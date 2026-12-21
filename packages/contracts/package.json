@@ -2,7 +2,13 @@
   "name": "@sepia/contracts",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "dependencies": { "zod": "3.25.76", "@sepia/core": "workspace:*" }
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "zod": "3.25.76",
+    "@sepia/core": "workspace:*"
+  }
 }

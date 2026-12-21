@@ -2,6 +2,7 @@
   "name": "@sepia/site",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "astro dev --port 4321",

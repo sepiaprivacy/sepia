@@ -48,3 +48,10 @@ product. Its dashboard design carries over into `apps/web`.
 `packages/core/src/laws.ts` and `packages/core/src/letters.ts` contain statements about the law and the letters sent
 in users' names. Counsel reviews both. Laws whose citations are not yet verified are named in letters without a
 section number.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Use it, fork it, host it.
+
+The name "Sepia Privacy" and the Sepia mascot artwork are not covered by the license: please use your own name and
+art if you run your own copy, so people can tell the services apart.

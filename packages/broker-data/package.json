@@ -2,8 +2,15 @@
   "name": "@sepia/broker-data",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "sync": "node --experimental-strip-types src/sync.ts" },
-  "dependencies": { "@sepia/core": "workspace:*" }
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "sync": "node --experimental-strip-types src/sync.ts"
+  },
+  "dependencies": {
+    "@sepia/core": "workspace:*"
+  }
 }

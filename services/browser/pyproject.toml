@@ -1,6 +1,7 @@
 [project]
 name = "sepia-browser"
 version = "0.1.0"
+license = "MIT"
 description = "Sepia browser service: a Browser Use agent that fills data-broker privacy forms behind POST /fill"
 requires-python = ">=3.12,<3.13"
 dependencies = [
