@@ -1,6 +1,5 @@
 ---
 import Base from '../layouts/Base.astro'
-import Mascot from '../components/Mascot.astro'
 import { links } from '../lib/site'
 ---
 
@@ -17,18 +16,16 @@ import { links } from '../lib/site'
     </div>
     <div class="nf__panel ink" aria-hidden="true">
       <canvas data-art data-field="ring" data-x="0.5" data-y="0.5" data-scale="0.9"></canvas>
-      <Mascot pose="thinking" width={96} class="nf__m" alt="" />
     </div>
   </section>
 </Base>
 
 <style>
   .nf { display: grid; min-height: min(100svh, 760px); }
-  .nf__copy { padding: 148px var(--gutter) 56px; display: grid; gap: 22px; align-content: center; justify-items: start; }
+  .nf__copy { padding: 140px var(--gutter) 56px; display: grid; gap: 22px; align-content: center; justify-items: start; }
   .nf .h1 { max-width: 12em; }
   .nf__acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  .nf__panel { position: relative; min-height: 320px; display: grid; place-items: center; }
+  .nf__panel { position: relative; min-height: 320px; }
   .nf__panel canvas { position: absolute; inset: 0; }
-  .nf__panel :global(.nf__m) { position: relative; width: 96px; height: 96px; }
   @media (min-width: 900px) { .nf { grid-template-columns: 1fr 1fr; } .nf__copy { padding-right: 56px; } }
 </style>

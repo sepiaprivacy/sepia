@@ -127,8 +127,14 @@ export function field(canvas: HTMLCanvasElement, shapes: string[], opts: { x?: n
       cell = w < 900 ? 11 : 13
       A = atlas(LEGAL + '·', [PAPER, SEPIA], w < 900 ? 9.5 : 11, dpr, 440)
       if (!motion) draw(0)
-    }, 1.75)
-    whileVisible(canvas, (time) => draw(time))
+    }, innerWidth < 900 ? 1.5 : 1.75)
+    // The text drifts by whole cells a few times a second; repaint on a morph change, otherwise about 20 times a second.
+    let lastF = -1, lastT = 0
+    whileVisible(canvas, (time) => {
+      if (f === lastF && time - lastT < 48) return
+      lastF = f; lastT = time
+      draw(time)
+    })
   })
 
   return { set: (v) => { f = v } }

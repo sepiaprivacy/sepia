@@ -32,7 +32,7 @@ const split = (price: string) => {
           {p.id === 'family' && <li>Everything in Sepia Privacy</li>}
           {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' && f.label !== 'People covered' ? `${f.label} (${f.plans[p.id]})` : f.label === 'People covered' ? `${f.plans[p.id]} people` : f.label}</li>)}
         </ul>
-        <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} href={links.register(p.id)}>{p.cta}</a>
+        <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} href={links.register(p.id)} {...(p.id === 'self' ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{p.cta}</a>
       </article>
     )
   })}

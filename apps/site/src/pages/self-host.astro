@@ -20,7 +20,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
 <Base title="Self-host, free and open source" og="self-host" description="Run Sepia Privacy yourself, free: the same data broker removal agent on your own computer, with your own mailbox and AI key. Open source on GitHub.">
   <PageHead label="Self-host · MIT licensed" shape="terminal" title="Run the whole thing yourself. Free." lede="The agent, the letters, the deadline engine and the dashboard are open source under the MIT license. On your own computer, letters go out from your own mailbox, forms are filled from your own connection, and nobody else ever sees your data.">
     <div class="acts">
-      <a class="btn btn--ink" href={REPO_URL}><GitHubMark size={15} />Get it on GitHub</a>
+      <a class="btn btn--ink" href={REPO_URL} target="_blank" rel="noopener noreferrer"><GitHubMark size={15} />Get it on GitHub</a>
       <a class="btn btn--ghost" href={links.audit}>Try the hosted audit</a>
     </div>
   </PageHead>
@@ -41,7 +41,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
 <span class="p">$</span> scripts/dev.sh --self
 <span class="o">Sepia is running</span>
 <span class="o">  Web app      http://localhost:8081</span></code></pre>
-        <p class="fine">Full guide, provider settings and troubleshooting: <a href={`${REPO_URL}/blob/main/docs/self-host.md`}>docs/self-host.md</a></p>
+        <p class="fine">Full guide, provider settings and troubleshooting: <a href={`${REPO_URL}/blob/main/docs/self-host.md`} target="_blank" rel="noopener noreferrer">docs/self-host.md</a></p>
       </div>
       <ol class="steps">
         {steps.map((s, i) => (
