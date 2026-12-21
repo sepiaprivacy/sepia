@@ -128,5 +128,6 @@ if [ "$MODE" = dev ]; then
 else
   echo "  Web app      http://localhost:${web_port}"
 fi
+echo "  Website      run: pnpm --filter @sepia/site dev   (sepiaprivacy.com locally, http://localhost:4321)"
 echo
 echo "  Logs: docker compose logs -f api browser     Stop: scripts/dev.sh --down"

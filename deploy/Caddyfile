@@ -1,5 +1,6 @@
 # Production reverse proxy. Caddy obtains and renews Let's Encrypt certificates automatically.
-# Values come from the container environment (docker-compose.prod.yml): API_HOST, APP_HOST, ACME_EMAIL.
+# Values come from the container environment (docker-compose.prod.yml): API_HOST, APP_HOST, ACME_EMAIL, and optionally
+# SITE_HOST for the marketing site (default sepiaprivacy.com; www.<SITE_HOST> redirects to it).
 {
 	email {$ACME_EMAIL}
 }
@@ -33,4 +34,29 @@
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
 	try_files {path} {path}.html {path}/index.html /index.html
 	file_server
+}
+
+# Public marketing site (apps/site, Astro static build) at the apex; www redirects to it.
+{$SITE_HOST:sepiaprivacy.com} {
+	import security_headers
+	header X-Frame-Options "DENY"
+	encode zstd gzip
+	root * /srv/site
+	@immutable path /_astro/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	@pages not path /_astro/* /og/*
+	header @pages Cache-Control "public, max-age=300"
+	# Clean URLs: /pricing serves pricing.html (pages declare the clean URL as canonical).
+	try_files {path} {path}.html
+	file_server
+	handle_errors 404 {
+		root * /srv/site
+		rewrite * /404.html
+		file_server
+	}
+}
+
+www.{$SITE_HOST:sepiaprivacy.com} {
+	import security_headers
+	redir https://{$SITE_HOST:sepiaprivacy.com}{uri} permanent
 }

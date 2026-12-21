@@ -1,6 +1,8 @@
 **/node_modules
 **/dist
 **/.expo
+**/.astro
+packages/brand/assets/candidates
 **/.venv
 **/__pycache__
 **/*.tsbuildinfo

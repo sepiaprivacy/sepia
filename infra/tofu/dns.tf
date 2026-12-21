@@ -5,6 +5,9 @@ locals {
   web_records = [
     { key = "web-api", zone = "web", name = "api.${var.domain}", type = "A", ttl = 300, values = [aws_lightsail_static_ip.server.ip_address] },
     { key = "web-app", zone = "web", name = "app.${var.domain}", type = "A", ttl = 300, values = [aws_lightsail_static_ip.server.ip_address] },
+    # Marketing site (apps/site) at the apex; Caddy redirects www to it.
+    { key = "web-apex", zone = "web", name = var.domain, type = "A", ttl = 300, values = [aws_lightsail_static_ip.server.ip_address] },
+    { key = "web-www", zone = "web", name = "www.${var.domain}", type = "CNAME", ttl = 300, values = [var.domain] },
   ]
 
   mail_records = concat(

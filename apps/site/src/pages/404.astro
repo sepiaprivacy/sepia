@@ -1,0 +1,26 @@
+---
+import Base from '../layouts/Base.astro'
+import Mascot from '../components/Mascot.astro'
+import { links } from '../lib/site'
+---
+
+<Base title="Page not found" description="This page doesn't exist on Sepia Privacy." noindex>
+  <section class="wrap nf">
+    <Mascot pose="thinking" width={200} class="nf__m" eager alt="Sepia, thinking, one tentacle on its chin" />
+    <p class="mono nf__code">404 · no record found</p>
+    <h1 class="h1">We looked everywhere. <em>This page isn’t here.</em></h1>
+    <p class="lede">Which, for once, is not what a broker told us about you. Try the home page, or start the free audit.</p>
+    <div class="nf__acts">
+      <a class="btn btn--primary" href={links.audit}>Run my free audit <span class="arrow" aria-hidden="true">→</span></a>
+      <a class="link" href="/">Home</a>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .nf { padding-block: clamp(48px, 8vw, 120px); display: grid; gap: 24px; justify-items: start; }
+  .nf :global(.nf__m) { width: 160px; height: 160px; margin-left: -16px; }
+  .nf__code { color: var(--sepia); }
+  .nf .h1 { max-width: 13em; }
+  .nf__acts { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; margin-top: 16px; }
+</style>
