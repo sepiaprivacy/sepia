@@ -37,7 +37,11 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
   let db: Db
   let store: AppStore
   const files = new Map<string, Buffer>()
-  const memFiles: FileStore = { put: async (k, d) => void files.set(k, Buffer.from(d)), get: async (k) => files.get(k) ?? null }
+  const memFiles: FileStore = {
+    put: async (k, d) => void files.set(k, Buffer.from(d)),
+    get: async (k) => files.get(k) ?? null,
+    deletePrefix: async (p) => [...files.keys()].filter((k) => k.startsWith(p)).reduce((n, k) => (files.delete(k), n + 1), 0),
+  }
   const wakes: { userId: string; at: number; trigger: AgentTrigger }[] = []
   const tasksCreated: string[] = []
   const userId = 'user_store_test'

@@ -24,6 +24,25 @@ data "aws_iam_policy_document" "app" {
     resources = ["${aws_s3_bucket.files.arn}/*"]
   }
 
+  # Account deletion: list a deleted profile's files (every version, since the bucket is versioned) and remove them
+  # permanently. Limited to the app's own files/ prefix; backups/ stays denied below.
+  statement {
+    sid       = "ListOwnFiles"
+    actions   = ["s3:ListBucket", "s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.files.arn]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["files/*"]
+    }
+  }
+
+  statement {
+    sid       = "DeleteFiles"
+    actions   = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+    resources = ["${aws_s3_bucket.files.arn}/files/*"]
+  }
+
   statement {
     sid       = "NoBackups"
     effect    = "Deny"

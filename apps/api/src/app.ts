@@ -9,6 +9,7 @@ import { LAWS } from '@sepia/core'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
+import { accountRoutes } from './account.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { householdErrorResponse, householdRoutes } from './household.ts'
@@ -71,7 +72,8 @@ export function createApp(deps: Deps) {
     const t0 = performance.now()
     await next()
     c.header('x-request-id', reqId)
-    const path = c.req.path.startsWith('/api/emails/confirm') ? '/api/emails/confirm' : c.req.path
+    // Paths only, and no profile ids in them (a deleted dependent's id must not live on in logs).
+    const path = c.req.path.startsWith('/api/emails/confirm') ? '/api/emails/confirm' : c.req.path.replace(/^(\/api\/household\/(?:members|invites)\/)(?!accept$)[^/]+/, '$1:profileId')
     log.info('http', { reqId, method: c.req.method, path, status: c.res.status, ms: Math.round(performance.now() - t0) })
   })
   app.use(
@@ -81,7 +83,7 @@ export function createApp(deps: Deps) {
       credentials: true,
       allowHeaders: ['Content-Type', 'Authorization', 'expo-origin', 'x-request-id', PROFILE_HEADER],
       allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-      exposeHeaders: ['set-auth-token', 'x-request-id'],
+      exposeHeaders: ['set-auth-token', 'x-request-id', 'content-disposition'],
       maxAge: 600,
     }),
   )
@@ -162,6 +164,7 @@ export function createApp(deps: Deps) {
   app.use('/api/*', profileScope(store))
 
   householdRoutes(app, deps, input)
+  accountRoutes(app, deps, input, { onLocalUserDeleted: () => (localReady = null) })
 
   // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 

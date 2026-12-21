@@ -326,3 +326,43 @@ export const HOUSEHOLD_ROUTES = {
   removeMember: 'DELETE /api/household/members/:profileId', // -> Household (owner/admin; members may remove themselves)
   leave: 'POST /api/household/leave', // -> null
 } as const
+
+// ───────────────────────────── Your data: export and deletion ─────────────────────────────
+//
+// Export acts on the request's profile (tenancy as everywhere: your own, or a dependent you manage via
+// X-Sepia-Profile). Account deletion acts only on the signed-in login's *own* account and ignores the header.
+// A guardian permanently deletes a dependent through the household route with `?purge=1`.
+//
+// Error codes (409 unless noted): `owner_must_transfer_or_remove` (you own a household with other adults or pending
+// invites in it), `dependents_need_confirmation` (you own a household whose only other people are dependents you
+// manage: send `deleteDependents: true` to delete their data too), `export_rate_limited` (429), `invalid_input` (400).
+
+/** Typed confirmation for deleting your own account. */
+export const DeleteAccountInput = z.object({
+  confirm: z.literal('DELETE'),
+  /** Required when you own a household whose other people are all dependents you manage: they are deleted too. */
+  deleteDependents: z.boolean().optional(),
+})
+export type DeleteAccountInput = z.infer<typeof DeleteAccountInput>
+
+/** Typed confirmation for permanently deleting a dependent's data. */
+export const PurgeProfileInput = z.object({ confirm: z.literal('DELETE') })
+export type PurgeProfileInput = z.infer<typeof PurgeProfileInput>
+
+export interface AccountDeleted {
+  deleted: true
+  /** Profiles deleted: you, plus any dependents deleted with you. */
+  profiles: number
+  at: number
+  /** Days encrypted database backups that may still hold the data are kept before they expire. */
+  backupRetentionDays: number
+}
+
+/** Exports per profile per hour. */
+export const EXPORTS_PER_HOUR = 3
+
+export const ACCOUNT_ROUTES = {
+  exportData: 'GET /api/account/export', // -> application/zip (Content-Disposition: attachment), acting profile
+  deleteAccount: 'DELETE /api/account', // DeleteAccountInput -> AccountDeleted (own account; every session ends)
+  purgeDependent: 'DELETE /api/household/members/:profileId?purge=1', // PurgeProfileInput -> Household (owner/admin; dependents only)
+} as const

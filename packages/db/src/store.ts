@@ -8,15 +8,20 @@ import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail,
 import type { JurisdictionId, Profile, ReplyKind, Request } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { user } from './auth-schema.ts'
+import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, type HouseholdStore } from './households.ts'
-import { customers, events, formRuns, messages, pushTokens, requests, tasks } from './schema.ts'
+import { customers, deletionLog, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks } from './schema.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
 export interface FileStore {
   put(key: string, data: Uint8Array): Promise<void>
   get(key: string): Promise<Buffer | null>
+  /** Permanently delete every file whose key starts with `prefix` (S3: every version too). Returns how many. */
+  deletePrefix(prefix: string): Promise<number>
 }
+
+/** What `deleteProfile` removed, by table (plus scrubbed references elsewhere). Counts only: nothing personal. */
+export type DeletionCounts = Record<string, number>
 
 export type WakeScheduler = (userId: string, at: number, trigger: AgentTrigger) => Promise<void>
 
@@ -142,6 +147,20 @@ export interface AppStore extends Store, HouseholdStore {
   removePushTokens(tokens: string[]): Promise<void>
   // files
   readFile(key: string): Promise<Buffer | null>
+  /** Every form run of a profile, oldest first (export). */
+  listAllFormRuns(userId: string): Promise<StoredFormRun[]>
+  // deletion
+  /** Permanently delete a profile's stored files (raw mail, screenshots). Returns how many. */
+  deleteProfileFiles(userId: string): Promise<number>
+  /**
+   * Permanently delete every row of one profile, in one transaction: requests, messages, form runs, tasks, events,
+   * push tokens, the customer row and its household membership; with `login`, also the Better Auth user (sessions and
+   * accounts cascade) and pending magic links for its email. References to the id elsewhere are scrubbed. The mailbox
+   * is tombstoned (HMAC only) for `tombstoneDays`, and a count-only row goes to deletion_log.
+   */
+  deleteProfile(userId: string, opts: { login: boolean; kind: 'account' | 'dependent'; tombstoneDays: number }): Promise<DeletionCounts>
+  /** True while a deleted profile's mailbox is tombstoned: inbound to it is dropped, provisioning must not reuse it. */
+  isMailboxTombstoned(address: string): Promise<boolean>
 }
 
 const id = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
@@ -669,6 +688,84 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     readFile,
+
+    async listAllFormRuns(userId) {
+      const rows = await db.select().from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
+      return rows.map(toFormRun)
+    },
+
+    async deleteProfileFiles(userId) {
+      if (!options.files) return 0
+      if (!/^[A-Za-z0-9_-]+$/.test(userId)) throw new Error('refusing to delete files for an unsafe profile id')
+      let n = 0
+      for (const prefix of [`raw/${userId}/`, `screenshots/${userId}/`]) n += await options.files.deletePrefix(prefix)
+      return n
+    },
+
+    async deleteProfile(userId, opts) {
+      if (!userId) throw new Error('deleteProfile: no profile id')
+      const at = now()
+      return db.transaction(async (tx) => {
+        const counts: DeletionCounts = {}
+        const [cust] = await tx.select({ mailbox: customers.mailbox }).from(customers).where(eq(customers.userId, userId))
+        const [login] = opts.login ? await tx.select({ email: user.email }).from(user).where(eq(user.id, userId)) : []
+
+        counts.requests = (await tx.delete(requests).where(eq(requests.userId, userId)).returning({ k: requests.ref })).length
+        counts.messages = (await tx.delete(messages).where(eq(messages.userId, userId)).returning({ k: messages.id })).length
+        counts.formRuns = (await tx.delete(formRuns).where(eq(formRuns.userId, userId)).returning({ k: formRuns.id })).length
+        counts.tasks = (await tx.delete(tasks).where(eq(tasks.userId, userId)).returning({ k: tasks.id })).length
+        counts.events = (await tx.delete(events).where(eq(events.userId, userId)).returning({ k: events.id })).length
+        counts.pushTokens = (await tx.delete(pushTokens).where(eq(pushTokens.userId, userId)).returning({ k: pushTokens.token })).length
+        counts.householdMembers = (await tx.delete(householdMembers).where(eq(householdMembers.profileId, userId)).returning({ k: householdMembers.profileId })).length
+        counts.customers = (await tx.delete(customers).where(eq(customers.userId, userId)).returning({ k: customers.userId })).length
+        if (opts.login) {
+          counts.sessions = (await tx.delete(session).where(eq(session.userId, userId)).returning({ k: session.id })).length
+          counts.users = (await tx.delete(user).where(eq(user.id, userId)).returning({ k: user.id })).length // accounts cascade
+          if (login?.email) {
+            // Pending magic links hold the email in their JSON value.
+            const needle = JSON.stringify({ email: login.email }).slice(1, -1).toLowerCase()
+            counts.verifications = (await tx.delete(verification).where(sql`position(${needle} in lower(${verification.value})) > 0`).returning({ k: verification.id })).length
+          }
+        }
+
+        // References to this id in other profiles' rows (who attested for a dependent, who signed as guardian, who
+        // invited whom, who created a household) are replaced, so the id itself is gone from the database.
+        const gone = 'deleted'
+        const mentions = (col: unknown) => sql`position(${userId} in ${col}::text) > 0`
+        counts.scrubbedEvents = (
+          await tx.update(events).set({ data: sql`replace(${events.data}::text, ${userId}, ${gone})::jsonb` }).where(mentions(events.data)).returning({ k: events.id })
+        ).length
+        counts.scrubbedAuthorizations = (
+          await tx
+            .update(customers)
+            .set({ authorization: sql`replace(${customers.authorization}::text, ${userId}, ${gone})::jsonb` })
+            .where(mentions(customers.authorization))
+            .returning({ k: customers.userId })
+        ).length
+        await tx.update(householdMembers).set({ invitedBy: null }).where(eq(householdMembers.invitedBy, userId))
+        await tx.update(households).set({ createdBy: gone }).where(eq(households.createdBy, userId))
+
+        if (cust?.mailbox) {
+          const addressHash = cipher.digest(cust.mailbox.toLowerCase())
+          const expiresAt = at + opts.tombstoneDays * 86_400_000
+          await tx.insert(mailboxTombstones).values({ addressHash, deletedAt: at, expiresAt }).onConflictDoUpdate({ target: mailboxTombstones.addressHash, set: { deletedAt: at, expiresAt } })
+          counts.mailboxTombstoned = 1
+        }
+        await tx.delete(mailboxTombstones).where(sql`${mailboxTombstones.expiresAt} < ${at}`)
+        await tx.insert(deletionLog).values({ id: id('del'), at, kind: opts.kind, counts })
+        return counts
+      })
+    },
+
+    async isMailboxTombstoned(address) {
+      const clean = (address.match(/<([^>]+)>/)?.[1] ?? address).trim().toLowerCase()
+      if (!clean) return false
+      const [row] = await db
+        .select({ k: mailboxTombstones.addressHash })
+        .from(mailboxTombstones)
+        .where(and(eq(mailboxTombstones.addressHash, cipher.digest(clean)), sql`${mailboxTombstones.expiresAt} >= ${now()}`))
+      return !!row
+    },
   }
   return store
 }

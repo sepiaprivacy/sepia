@@ -171,3 +171,22 @@ export const householdMembers = pgTable('household_members', {
   uniqueIndex('household_members_invite_token').on(t.inviteTokenHash),
   uniqueIndex('household_members_one_owner').on(t.householdId).where(sql`${t.role} = 'owner'`),
 ])
+
+/**
+ * Mailboxes of deleted profiles. Only an HMAC of the lower-cased address is kept (never the address), so the address
+ * cannot be read back, yet it can be recognised: inbound mail to it is dropped unstored, and provisioning never hands
+ * it to someone else until `expires_at`.
+ */
+export const mailboxTombstones = pgTable('mailbox_tombstones', {
+  addressHash: text('address_hash').primaryKey(),
+  deletedAt: ms('deleted_at').notNull(),
+  expiresAt: ms('expires_at').notNull(),
+}, (t) => [index('mailbox_tombstones_expires').on(t.expiresAt)])
+
+/** A minimal, non-personal record that a deletion happened: when, what kind, how many rows and files. No ids. */
+export const deletionLog = pgTable('deletion_log', {
+  id: text('id').primaryKey(),
+  at: ms('at').notNull(),
+  kind: text('kind').$type<'account' | 'dependent'>().notNull(),
+  counts: jsonb('counts').$type<Record<string, number>>().notNull(),
+})

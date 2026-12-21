@@ -5,13 +5,16 @@
 // - An adult who leaves or is removed keeps their own profile and all its data; only the membership row goes.
 // - A removed dependent is detached, not deleted: their agent is paused, their row keeps removed_at, and their data
 //   (requests, letters, replies) stays until someone explicitly deletes it. Nobody can open the profile afterwards.
+// - `?purge=1` with { confirm: 'DELETE' } permanently deletes a dependent (active or already removed) instead:
+//   account.ts deleteProfileEverywhere, the same routine as account deletion.
 // - The owner cannot leave while anyone else (member, invite or dependent) is in the household; when they are alone,
 //   leaving deletes the household. There is no ownership transfer route yet.
 
 import { createHash, randomBytes } from 'node:crypto'
-import { AcceptInviteInput, CreateHouseholdInput, DependentInput, InviteInput, type Household, type HouseholdMember } from '@sepia/contracts'
+import { AcceptInviteInput, CreateHouseholdInput, DependentInput, InviteInput, PurgeProfileInput, type Household, type HouseholdMember } from '@sepia/contracts'
 import { HouseholdError, newProfileId, type MemberRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
+import { deleteProfileEverywhere } from './account.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, planForNewHousehold, visibility, type Vars } from './tenancy.ts'
 import { onboardingStep, toRow, totalsFor } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -31,6 +34,8 @@ const ERRORS: Record<string, { status: 400 | 403 | 404 | 409 | 410 | 429; messag
   rate_limited: { status: 429, message: `At most ${INVITES_PER_DAY} invites a day.` },
   invalid_invite: { status: 404, message: 'This invite link is not valid. Ask for a new one.' },
   invite_expired: { status: 410, message: 'This invite has expired. Ask for a new one.' },
+  use_account_deletion: { status: 400, message: 'To delete your own data, delete your account (DELETE /api/account).' },
+  not_a_dependent: { status: 409, message: 'Only a dependent can be deleted this way. Adults delete their own accounts.' },
   owner_cannot_leave: { status: 409, message: 'Remove everyone else first: the owner cannot leave a household with other people in it.' },
 }
 
@@ -183,6 +188,20 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     const userId = c.get('userId')
     const actor = await actorOf(c)
     const targetId = c.req.param('profileId')
+    if (c.req.query('purge') === '1') {
+      await input(c, PurgeProfileInput)
+      if (targetId === userId) refuse('use_account_deletion')
+      if (!canAddPeople(actor)) refuse('forbidden')
+      // Including a dependent removed (detached) earlier: its data was kept until someone deletes it, and this is that.
+      const target = await store.dependentIn(actor.householdId, targetId)
+      if (!target) {
+        if ((await store.membershipOf(targetId))?.householdId === actor.householdId) refuse('not_a_dependent')
+        refuse('not_found')
+      }
+      await deleteProfileEverywhere(deps, targetId, { login: false, kind: 'dependent' })
+      await store.addEvent(userId, { actor: 'user', kind: 'dependent_deleted', ref: null, summary: 'You permanently deleted the data of someone you managed.' })
+      return view(c)
+    }
     if (targetId === userId) {
       await leave(actor)
       return c.json(null)
