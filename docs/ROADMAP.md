@@ -31,11 +31,43 @@ The current product. Finish it, launch it, make it trustworthy.
 | Payments: Stripe on web, RevenueCat on iOS/Android | next | The seam exists in `apps/app/src/billing`; beta is free today |
 | Plan entitlements enforced by the API | next | Today the plan is recorded, not enforced |
 | Separate letters domain (`sepialetters.com`) | next | Waiting on registration; protects the main domain's reputation |
-| **California DROP** | next | Since August 2026 California's free DROP portal sends one deletion request to every registered broker. Sepia should file DROP for California customers as their authorized agent, then do what DROP doesn't: verify each broker complied, chase the ones that didn't, and cover the people-search sites and unregistered brokers DROP never reaches. Make this the honest pitch in California rather than competing with a free government tool. |
+| **California DROP** | next | See [California DROP](#california-drop) below. Use the free state tool, then do what it doesn't. |
 | Oregon, Texas and Vermont registries merged into the broker list | next | More brokers, fewer gaps outside California |
 | Real-device QA on iPhone and Android | next | Web is verified; native isn't |
 | Company: LLC, business bank account, terms, privacy policy, authorized-agent authorization reviewed by a lawyer | next | Needed before taking money |
 | Move the AWS account to its own billing | next | Separate from the other business; ~7 days after creation |
+
+### California DROP
+
+Since August 1, 2026, California's Delete Request and Opt-out Platform (privacy.ca.gov/drop) sends one deletion
+request to every registered broker. Brokers must check it at least every 45 days, delete within 45 days, keep
+deleting new data, and report a status per broker; the penalty is $200 per request per day. Researched 2026-12-21
+from the adopted regulations (11 CCR §§ 7601–7622) and Civ. Code § 1798.99.86.
+
+What it means for Sepia:
+
+- **The customer has to start it.** Only the consumer can verify California residency (through the state's identity
+  gateway); an authorized agent can help only after that. There is no agent portal, API or bulk filing. The consumer
+  then adds the agent (name, email, trade name) to their DROP request.
+- **Sepia's flow for California customers:**
+  1. Onboarding offers a guided DROP step: what to have ready, a link to DROP, and Sepia's agent details to paste in.
+     Required identifiers are name, date of birth and ZIP code; we suggest adding the emails and phone numbers Sepia
+     already knows.
+  2. The customer gives Sepia their 8-digit DROP ID, stored encrypted like other personal fields.
+  3. Sepia tracks the per-broker status DROP reports (Deleted, Opted out, Exempted, Record not found, Pending). Status
+     can take up to 90 days to appear.
+  4. Sepia acts on what DROP leaves open:
+     - **Pending past the deadline:** a follow-up letter citing the Delete Act, then a complaint to CalPrivacy.
+     - **Exempted:** ask which exemption applies.
+     - **Record not found, but Sepia's own search still finds a listing:** a direct CCPA letter with the details DROP
+       can't carry (DROP takes ZIP code, not the street address).
+     - **Deleted:** re-check the listing later; brokers must keep deleting new data.
+  5. Everything DROP never reaches gets Sepia's normal letters and forms: people-search sites and brokers that
+     aren't registered, data DROP exempts, and first-party data.
+- **The pitch in California:** "DROP is free and you should use it. Sepia sets it up with you, checks the brokers
+  actually complied, chases the ones that didn't, and covers the sites DROP can't reach."
+- **Open questions:** whether an agent can check status with the DROP ID alone or needs the consumer's sign-in each
+  time, and whether AB 883 moves brokers to a 30-day cycle from January 1, 2027.
 
 ## Phase 2. Know your exposure ("dox yourself first")
 
