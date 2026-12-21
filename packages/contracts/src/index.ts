@@ -263,3 +263,66 @@ export interface Store {
 export interface AgentRunner {
   runTurn(userId: string, trigger: AgentTrigger): Promise<AgentTurnResult>
 }
+
+// ───────────────────────────── Accounts, households and profiles ─────────────────────────────
+//
+// Registration comes first: in cloud/dev every customer route needs a signed-in user. A *profile* is one person
+// whose data we remove (legal name, emails, mailbox, requests). A *user* is a login. Every user owns one profile (their
+// own). A *household* groups profiles under one plan (Sepia Family: up to 4).
+//
+// Tenancy rules, enforced by the API on every request and covered by tests:
+// - A request acts on exactly one profile: the caller's own, or the one named in the `X-Sepia-Profile` header.
+// - You may act on a profile only if it is yours, or it is a *dependent* (a minor or someone you manage with their
+//   consent who has no login) in a household where you are owner or admin.
+// - Other adults in your household keep their own data private: owners and admins see only their progress totals
+//   (HouseholdMember.totals), never their letters, replies, emails or tasks.
+// - An adult joins only by accepting an invite with their own login, and signs their own authorization.
+
+export const PROFILE_HEADER = 'X-Sepia-Profile'
+
+export type HouseholdRole = 'owner' | 'admin' | 'member'
+
+export interface HouseholdMember {
+  profileId: string
+  /** Legal name once set up; null until the person completes their profile. */
+  name: string | null
+  role: HouseholdRole
+  kind: 'adult' | 'dependent'
+  status: 'invited' | 'active'
+  /** Invite email (only shown to owner/admin while the invite is pending). */
+  inviteEmail: string | null
+  isMe: boolean
+  /** True when the caller may open this profile (own profile, or a dependent they manage). */
+  canManage: boolean
+  onboardingStep: OnboardingStep | null
+  totals: Pick<Totals, 'contacted' | 'removed' | 'waiting' | 'needsYou'> | null
+}
+
+export interface Household {
+  id: string
+  name: string
+  plan: 'free' | 'sepia' | 'family'
+  seats: number
+  members: HouseholdMember[]
+}
+
+export const CreateHouseholdInput = z.object({ name: z.string().min(1).max(80) })
+export const InviteInput = z.object({ email: z.string().email(), role: z.enum(['admin', 'member']).default('member') })
+export const AcceptInviteInput = z.object({ token: z.string().min(16) })
+export const DependentInput = z.object({
+  legalName: z.string().min(2).max(120),
+  relationship: z.enum(['child', 'managed_adult']),
+  /** The guardian/manager confirms they have the right to act for this person. */
+  attest: z.literal(true),
+})
+
+export const HOUSEHOLD_ROUTES = {
+  household: 'GET /api/household', // -> Household | null (null when you are in none)
+  createHousehold: 'POST /api/household', // CreateHouseholdInput -> Household (you become owner)
+  invite: 'POST /api/household/invites', // InviteInput -> Household (emails an invite link; owner/admin only)
+  revokeInvite: 'DELETE /api/household/invites/:profileId', // -> Household
+  acceptInvite: 'POST /api/household/invites/accept', // AcceptInviteInput -> Household (signed-in invitee)
+  addDependent: 'POST /api/household/dependents', // DependentInput -> Household (owner/admin only)
+  removeMember: 'DELETE /api/household/members/:profileId', // -> Household (owner/admin; members may remove themselves)
+  leave: 'POST /api/household/leave', // -> null
+} as const

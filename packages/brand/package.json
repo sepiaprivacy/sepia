@@ -1,0 +1,16 @@
+{
+  "name": "@sepia/brand",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./assets/*": "./assets/*"
+  },
+  "scripts": {
+    "mascot": "python3 scripts/generate-mascot-agy.py"
+  },
+  "devDependencies": {
+    "@fal-ai/client": "1.11.0"
+  }
+}

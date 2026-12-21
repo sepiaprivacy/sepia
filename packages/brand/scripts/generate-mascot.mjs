@@ -2,11 +2,11 @@
 // Generates Sepia mascot images with fal.ai Nano Banana 3, building every prompt from docs/SEPIA.md.
 //
 //   FAL_KEY=... node scripts/generate-mascot.mjs sheet                 4 candidate reference designs
-//   FAL_KEY=... node scripts/generate-mascot.mjs poses                 every pose, consistent with assets/mascot/reference.png
+//   FAL_KEY=... node scripts/generate-mascot.mjs poses                 every pose, consistent with assets/reference.png
 //   FAL_KEY=... node scripts/generate-mascot.mjs poses --only sepia-writing,sepia-sad
 //   FAL_KEY=... node scripts/generate-mascot.mjs icon                  the app icon
 //
-// Output: transparent PNGs in assets/mascot/. Cost is about $0.06 per image at 2K.
+// Output: transparent PNGs in assets/. Cost is about $0.06 per image at 2K.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { fal } from '@fal-ai/client'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const OUT = join(ROOT, 'assets', 'mascot')
+const OUT = join(ROOT, 'assets')
 const BIBLE = readFileSync(join(ROOT, 'docs', 'SEPIA.md'), 'utf8')
 const MODEL = 'google/nano-banana-3'
 
@@ -76,10 +76,10 @@ if (command === 'sheet') {
     output_format: 'png',
   })
   for (const [i, img] of images.entries()) await save(img.url, join(OUT, 'candidates', `candidate-${i + 1}.png`))
-  console.log('\nPick the best one and copy it to assets/mascot/reference.png, then run: poses')
+  console.log('\nPick the best one and copy it to assets/reference.png, then run: poses')
 } else if (command === 'poses' || command === 'icon') {
   const ref = join(OUT, 'reference.png')
-  if (!existsSync(ref)) throw new Error('assets/mascot/reference.png is missing: run "sheet" and pick one first')
+  if (!existsSync(ref)) throw new Error('assets/reference.png is missing: run "sheet" and pick one first')
   const refUrl = await fal.storage.upload(new Blob([readFileSync(ref)], { type: 'image/png' }))
   const keep = 'Keep exactly the same character design, proportions, colors, outline weight and style as the reference image. '
   if (command === 'icon') {
