@@ -1,0 +1,16 @@
+# cp terraform.tfvars.example terraform.tfvars, then edit. terraform.tfvars is not committed.
+domain      = "example.com"     # api.example.com, app.example.com
+mail_domain = "example-mail.com" # customer mailboxes: jordan.k7x2@example-mail.com
+region      = "us-east-1"
+
+# Route 53 hosted zone ids. Leave "" to create the records yourself from `terraform output dns_records`.
+route53_zone_id      = ""
+mail_route53_zone_id = ""
+
+# Your SSH public key for the ubuntu user (or "" to use the Lightsail default key pair).
+ssh_public_key = ""
+
+# Step 2 of docs/aws-setup.md: flip to true once https://api.<domain>/api/health answers.
+subscribe_api_to_sns = false
+
+# instance_bundle_id = "small_3_0" # 2 GB; "medium_3_0" for 4 GB
