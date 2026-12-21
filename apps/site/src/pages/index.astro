@@ -70,46 +70,52 @@ const subject = firstLetter.subject
 ---
 
 <Base description={`Sepia Privacy gets your personal data deleted from data brokers. A free audit shows where you’re listed; then an AI agent sends legal deletion letters, fills broker forms, tracks deadlines and keeps you removed, with proof of every step.`} jsonLd={jsonLd}>
-  <!-- Hero: the data globe, the ink, and the paper circle that opens onto the registry. -->
+  <!-- Hero: the data globe, the ink, and the paper disc that opens onto the registry. -->
   <section class="hero" data-hero aria-labelledby="hero-h">
     <div class="hero__stage" data-stage>
       <div class="hero__copy" data-copy>
-        <p class="label label--lg hero__eyebrow">Data broker removal · CCPA + {stateLaws - 1} state laws · GDPR · UK · Canada</p>
-        <h1 id="hero-h" class="hero__h">Unlist yourself.<span>Sepia does the paperwork.</span></h1>
-        <p class="lede hero__lede">Hundreds of companies sell your name, address, phone number and relatives. Sepia is an AI agent that makes them delete it: legal letters from a private mailbox, broker forms filled, excuses answered, deadlines enforced. You get proof of every step.</p>
-        <div class="hero__acts">
-          <a class="btn btn--ink" href={links.audit}>Run free audit<span class="dot" aria-hidden="true"></span></a>
-          <a class="btn btn--ghost" href="#how">How it works</a>
+        <div class="hero__copy-in">
+          <h1 id="hero-h" class="hero__h">Unlist yourself.<span>Sepia does the paperwork.</span></h1>
+          <p class="lede hero__lede">Hundreds of companies sell your name, address, phone number and relatives. Sepia is an AI agent that makes them delete it: legal letters from a private mailbox, broker forms filled, excuses answered, deadlines enforced. You get proof of every step.</p>
+          <div class="hero__acts">
+            <a class="btn btn--ink" href={links.audit}>Run free audit<span class="dot" aria-hidden="true"></span></a>
+            <a class="btn btn--ghost" href="#how">How it works</a>
+          </div>
+          <p class="label hero__fine">Free · no card · never asks for your ID</p>
         </div>
-        <p class="label hero__fine">Free · no card · never asks for your ID</p>
       </div>
       <p class="label hero__cue" aria-hidden="true"><span class="hero__cue-ring"></span>Scroll to disappear</p>
 
       <div class="hero__panel ink" data-panel aria-hidden="true">
-        <canvas data-art></canvas>
-        <div class="hud">
-          <p class="label hud__tl">What brokers trade<br />about one person</p>
-          <p class="label hud__tr">Sample data · names fictional</p>
-          <div class="hud__bl">
-            <p class="label">Data points for sale</p>
-            <p class="hud__count num" data-points>0</p>
+        <div class="hero__pin" data-pin>
+          <canvas data-art></canvas>
+          <div class="hud hud--b">
+            <p class="label hud__tr hud--wide">Sample data · names fictional</p>
+            <div class="hud__bl hud--narrow"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
+            <p class="label hud__br"><span class="dot"></span><span data-status>Listed</span></p>
+            <p class="hud__clean" data-clean>Nothing left to sell.</p>
           </div>
-          <p class="label hud__br"><span class="dot"></span><span data-status>Listed</span></p>
-          <p class="label hud__clean" data-clean>Nothing left to sell.</p>
+        </div>
+        <div class="hud hud--a">
+          <p class="label hud__tl">What brokers trade<br />about one person</p>
+          <p class="label hud__tr hud--narrow">Sample data</p>
+          <div class="hud__bl hud--wide"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
         </div>
       </div>
 
-      <!-- Scene 1: revealed inside the paper circle. -->
+      <!-- Scene 1: a paper disc opens and the registry numbers arrive on it. -->
       <div class="reveal" data-reveal-circle>
-        <div class="reveal__in">
+        <span class="reveal__disc" data-disc aria-hidden="true"></span>
+        <div class="reveal__in" data-reveal-in>
           <div class="reveal__main">
-            <p class="label label--lg">California data broker registry · synced {registry.syncedLabel}</p>
+            <p class="label label--lg">What brokers admit · California Delete Act reports, synced {registry.syncedLabel}</p>
             <p class="reveal__big num" data-big={registry.denied} aria-describedby="big-cap">{fmt(registry.denied)}</p>
-            <p id="big-cap" class="reveal__cap">deletion requests denied by data brokers in their latest filings with California. <span>By their own count.</span></p>
+            <p id="big-cap" class="reveal__cap">deletion requests that data brokers denied, in their latest reports. <span>Only California makes brokers publish these numbers, under the 2023 Delete Act. This is what they admit to.</span></p>
             <dl class="reveal__facts label">
               <div><dt>Received</dt><dd class="num">{fmt(registry.requests)}</dd></div>
               <div><dt>Registered brokers</dt><dd class="num">{fmt(registry.brokers)}</dd></div>
               <div><dt>Denied more than half</dt><dd class="num">{registry.deniedMostly}</dd></div>
+              <div><dt>Slowest median answer</dt><dd class="num">{slow.medianDays} days</dd></div>
             </dl>
           </div>
           <div class="reveal__side">
@@ -123,7 +129,7 @@ const subject = firstLetter.subject
                 </li>
               ))}
             </ol>
-            <p class="reveal__note">A request with no follow-up is easy to ignore. {slow.name} took a median {slow.medianDays} days to answer; the law gives {CCPA_DAYS}. Sepia counts the days and follows up.</p>
+            <p class="reveal__where"><span class="dot" aria-hidden="true"></span>Sepia works wherever you live: letters under {stateLaws} US state privacy laws, the GDPR, the UK and Canada. In other states, brokers still get a letter, sent as a request.</p>
           </div>
         </div>
       </div>
@@ -255,45 +261,50 @@ const subject = firstLetter.subject
 
 <style>
   /* ── Hero ─────────────────────────────────────────────── */
+  /* Base layout (no script, reduced motion, and the first paint with motion): words, then the panel. */
   .hero { position: relative; }
-  .hero__stage { display: grid; }
-  .hero__copy { padding: 132px var(--gutter) 48px; display: flex; flex-direction: column; justify-content: center; position: relative; z-index: 2; }
-  .hero__eyebrow { color: var(--ink); max-width: 30em; }
-  .hero__h { margin-top: 24px; font-weight: 500; font-size: clamp(2.25rem, 1.55rem + 2vw, 3rem); line-height: 1.04; letter-spacing: -0.03em; }
+  .hero__stage { display: grid; position: relative; }
+  .hero__copy { padding: 104px var(--gutter) 40px; display: flex; align-items: center; justify-content: center; position: relative; z-index: 2; }
+  .hero__copy-in { max-width: 33rem; text-align: center; display: grid; justify-items: center; }
+  .hero__h { font-weight: 500; font-size: clamp(2.125rem, 1.55rem + 2vw, 3rem); line-height: 1.04; letter-spacing: -0.03em; text-wrap: balance; }
   .hero__h span { display: block; color: var(--faint); }
-  .hero__lede { margin-top: 28px; max-width: 31em; }
-  .hero__acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 32px; }
-  .hero__fine { margin-top: 18px; color: var(--faint); }
+  .hero__lede { margin-top: 22px; font-size: 1rem; text-wrap: balance; }
+  .hero__acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
+  .hero__fine { margin-top: 16px; color: var(--faint); }
   .hero__cue { display: none; }
-  .hero__panel { position: relative; min-height: 72vw; overflow: hidden; }
-  .hero__panel canvas { position: absolute; inset: 0; }
+  .hero__panel { position: relative; min-height: 78vw; overflow: hidden; }
+  .hero__pin { position: absolute; inset: 0; }
+  .hero__pin canvas { position: absolute; inset: 0; }
   .hud { position: absolute; inset: 0; pointer-events: none; }
   .hud > * { position: absolute; color: var(--on-ink-muted); }
-  .hud__tl { left: 20px; top: 20px; }
-  .hud__tr { right: 20px; top: 20px; text-align: right; color: var(--on-ink-faint); display: none; }
-  .hud__bl { left: 20px; bottom: 20px; }
-  .hud__count { font-family: var(--f-mono); font-size: 1.75rem; line-height: 1.1; color: var(--on-ink); margin-top: 6px; letter-spacing: -0.02em; }
-  .hud__br { right: 20px; bottom: 22px; display: flex; align-items: center; gap: 8px; color: var(--on-ink); }
+  .hud__tl { left: 16px; top: 16px; }
+  .hud__tr { right: 16px; top: 16px; text-align: right; color: var(--on-ink-faint); }
+  .hud__bl { left: 16px; bottom: 16px; }
+  .hud__br { right: 16px; bottom: 18px; display: flex; align-items: center; gap: 8px; color: var(--on-ink); }
   .hud__br .dot { width: 6px; height: 6px; }
-  .hud__clean { left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--on-ink); font-family: var(--f-sans); text-transform: none; font-size: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem); font-weight: 500; letter-spacing: -0.025em; opacity: 0; white-space: nowrap; }
+  .hud__count { font-family: var(--f-mono); font-size: 1.5rem; line-height: 1.1; color: var(--on-ink); margin-top: 4px; letter-spacing: -0.02em; }
+  .hud__clean { left: 50%; top: 50%; transform: translate(-50%, -50%); color: var(--on-ink); font-size: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem); font-weight: 500; letter-spacing: -0.025em; opacity: 0; white-space: nowrap; }
+  .hud--wide { display: none; }
 
-  .reveal { background: var(--paper); padding: 72px var(--gutter); }
-  .reveal__in { max-width: var(--max); margin-inline: auto; display: grid; gap: 40px; }
-  .reveal__big { font-weight: 500; font-size: clamp(4.25rem, 19vw, 13.5rem); line-height: 0.9; letter-spacing: -0.055em; margin: 20px 0 0 -0.04em; }
-  .reveal__cap { margin-top: 20px; font-size: clamp(1.125rem, 0.95rem + 0.6vw, 1.5rem); line-height: 1.25; letter-spacing: -0.015em; font-weight: 500; max-width: 22em; text-wrap: balance; }
+  .reveal { background: var(--paper); padding: 64px var(--gutter); position: relative; }
+  .reveal__disc { display: none; }
+  .reveal__in { max-width: var(--max); margin-inline: auto; display: grid; gap: 36px; position: relative; }
+  .reveal__big { font-weight: 500; font-size: clamp(4rem, 19vw, 13rem); line-height: 0.9; letter-spacing: -0.055em; margin: 18px 0 0 -0.04em; }
+  .reveal__cap { margin-top: 18px; font-size: clamp(1.125rem, 0.95rem + 0.6vw, 1.5rem); line-height: 1.25; letter-spacing: -0.015em; font-weight: 500; max-width: 24em; text-wrap: balance; }
   .reveal__cap span { color: var(--faint); }
-  .reveal__facts { display: flex; flex-wrap: wrap; gap: 8px 28px; margin-top: 28px; color: var(--faint); }
+  .reveal__facts { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 24px; color: var(--faint); }
   .reveal__facts div { display: flex; gap: 8px; }
   .reveal__facts dd { margin: 0; color: var(--ink); }
   .reveal__side-h { display: flex; justify-content: space-between; color: var(--faint); padding-bottom: 10px; }
   .rows { list-style: none; border-top: 1px dashed var(--line); }
-  .row { display: grid; grid-template-columns: 1fr auto 64px; gap: 12px; align-items: baseline; padding: 9px 8px; margin-inline: -8px; font-family: var(--f-mono); font-size: 0.8125rem; text-transform: uppercase; border-bottom: 1px dashed var(--line); transition: background-color 0.25s, color 0.25s; }
+  .row { display: grid; grid-template-columns: 1fr auto 64px; gap: 12px; align-items: baseline; padding: 8px; margin-inline: -8px; font-family: var(--f-mono); font-size: 0.8125rem; text-transform: uppercase; border-bottom: 1px dashed var(--line); transition: background-color 0.25s, color 0.25s; }
   .row__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row__n i { font-style: normal; color: var(--faint); }
   .row__rate { text-align: right; }
   .row.is-on { background: var(--ink); color: var(--on-ink); border-bottom-color: transparent; }
   .row.is-on .row__n i { color: var(--on-ink-faint); }
-  .reveal__note { margin-top: 20px; font-size: 0.9375rem; color: var(--muted); max-width: 30em; }
+  .reveal__where { margin-top: 20px; font-size: 0.9375rem; color: var(--ink); max-width: 30em; display: flex; gap: 10px; align-items: baseline; text-wrap: pretty; }
+  .reveal__where .dot { transform: translateY(-2px); }
 
   @media (max-width: 599px) {
     .row { grid-template-columns: 1fr 56px; font-size: 0.75rem; }
@@ -301,48 +312,82 @@ const subject = firstLetter.subject
     .reveal__side-h span:last-child { display: none; }
   }
 
-  @media (min-width: 900px) {
+  /* Wide: side by side. Includes phones in landscape. */
+  @media (min-width: 900px), (orientation: landscape) and (min-width: 640px) {
     .hero__stage { grid-template-columns: 1fr 1fr; min-height: 100svh; }
-    .hero__copy { padding: 120px 48px 64px var(--gutter); }
+    .hero__copy { padding: 96px 40px 56px; }
     .hero__panel { min-height: 100svh; }
-    .hud__tl { left: 28px; top: 112px; }
-    .hud__tr { display: block; right: 28px; top: 112px; }
-    .hud__bl { left: 28px; bottom: 28px; }
-    .hud__br { right: 28px; bottom: 30px; }
+    .hud--wide { display: block; }
+    .hud--narrow { display: none; }
+    .hud__tl, .hud__tr { top: 104px; }
+    .hud__tl, .hud__bl { left: 28px; }
+    .hud__tr, .hud__br { right: 28px; }
+    .hud__bl { bottom: 28px; }
+    .hud__br { bottom: 30px; }
+    .hud__count { font-size: 1.75rem; }
     .reveal { grid-column: 1 / -1; padding: 96px var(--gutter); }
-    .reveal__in { grid-template-columns: 1.35fr 1fr; gap: 64px; align-items: end; }
+    .reveal__in { grid-template-columns: 1.3fr 1fr; gap: 56px; align-items: end; }
   }
-  @media (min-width: 1500px) { .hero__copy { padding-left: calc((100vw - var(--max)) / 2 + var(--gutter)); } }
+  @media (min-width: 1100px) { .hero__lede { font-size: 1.0625rem; } }
 
-  /* With motion: one sticky stage on a five-screen track. */
-  :global(html.motion) .hero { height: 460vh; }
-  :global(html.motion) .hero__stage { position: sticky; top: 0; height: 100svh; overflow: hidden; display: block; }
-  :global(html.motion) .hero__copy { position: absolute; left: 0; top: 0; right: 0; will-change: opacity, transform; }
-  :global(html.motion) .hero__panel { position: absolute; inset: 0; min-height: 0; clip-path: inset(60% 0 0 0); z-index: 3; }
-  :global(html.motion) .hud { top: var(--split, 60%); }
-  :global(html.motion) .hud__tl { top: 16px; }
-  :global(html.motion) .reveal { position: absolute; inset: 0; z-index: 4; visibility: hidden; clip-path: circle(0 at 50% 50%); display: flex; align-items: center; padding-top: 96px; padding-bottom: 32px; }
-  :global(html.motion) .reveal__in { width: 100%; }
-  :global(html.motion) .hero__cue { display: flex; align-items: center; gap: 10px; position: absolute; left: var(--gutter); bottom: 24px; z-index: 2; color: var(--muted); }
+  /* With motion: one pinned stage on a 2.8-screen track. The panel is a full-stage layer from the first paint, pushed
+     aside by a transform (CSS sets the starting position, the script only ever changes transforms), so nothing in
+     the layout moves when the script arrives. --split is where the panel starts: below the words on narrow screens,
+     halfway across on wide ones. */
+  :global(html.motion) .hero { height: 280vh; }
+  :global(html.motion) .hero__stage { --split: 56svh; position: sticky; top: 0; height: 100svh; min-height: 0; overflow: hidden; display: block; }
+  :global(html.motion) .hero__copy { position: absolute; left: 0; right: 0; top: 0; height: var(--split); will-change: opacity, transform; }
+  :global(html.motion) .hero__panel { position: absolute; inset: 0; min-height: 0; z-index: 3; transform: translate3d(0, var(--split), 0); will-change: transform; }
+  :global(html.motion) .hero__pin { transform: translate3d(0, calc(-1 * var(--split)), 0); will-change: transform; }
+  @media (min-width: 900px), (orientation: landscape) and (min-width: 640px) {
+    :global(html.motion) .hero__copy { right: 50%; height: 100%; }
+    :global(html.motion) .hero__panel { transform: translate3d(50%, 0, 0); }
+    :global(html.motion) .hero__pin { transform: translate3d(-50%, 0, 0); }
+  }
+  @media (max-width: 899px) and (orientation: portrait) and (max-height: 700px) {
+    :global(html.motion) .hero__stage { --split: 58svh; }
+  }
+  :global(html.motion) .reveal { position: absolute; inset: 0; z-index: 4; visibility: hidden; display: flex; align-items: center; padding: 88px var(--gutter) 24px; overflow: hidden; background: none; }
+  :global(html.motion) .reveal__disc { display: block; position: absolute; left: 0; top: 0; border-radius: 50%; background: var(--paper); transform: scale(0); will-change: transform; }
+  :global(html.motion) .reveal__in { width: 100%; opacity: 0; will-change: opacity; }
+  :global(html.motion) .hero__cue { display: flex; align-items: center; gap: 10px; position: absolute; left: 0; width: 50%; justify-content: center; bottom: 24px; z-index: 2; color: var(--muted); }
   .hero__cue-ring { width: 13px; height: 13px; border-radius: 50%; border: 1px solid currentColor; position: relative; }
   .hero__cue-ring::after { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: var(--sepia); }
-  @media (min-width: 900px) {
-    :global(html.motion) .hero__copy { right: 50%; bottom: 0; }
-    :global(html.motion) .hero__panel { clip-path: inset(0 0 0 50%); }
-    :global(html.motion) .hud { top: 0; left: var(--split, 50%); }
-    :global(html.motion) .hud__tl { top: 112px; }
-  }
-  @media (max-width: 899px) {
+  @media (max-width: 899px) and (orientation: portrait), (max-width: 639px) {
     :global(html.motion) .hero__cue { display: none; }
-    :global(html.motion) .hero__copy { padding-top: 112px; padding-bottom: 0; }
-    :global(html.motion) .reveal__in { gap: 24px; }
-    :global(html.motion) .reveal__note { display: none; }
-    :global(html.motion) .row:nth-child(n + 6) { display: none; }
+    :global(html.motion) .hero__copy { padding: 88px var(--gutter) 20px; }
+    :global(html.motion) .hero__lede { font-size: 0.9375rem; margin-top: 16px; }
+    :global(html.motion) .hero__acts { margin-top: 20px; }
+    :global(html.motion) .hero__fine { margin-top: 12px; }
+    :global(html.motion) .reveal__in { gap: 20px; }
+    :global(html.motion) .reveal__big { font-size: clamp(3.5rem, 18vw, 6rem); margin-top: 12px; }
+    :global(html.motion) .reveal__cap { font-size: 1.0625rem; margin-top: 12px; }
+    :global(html.motion) .reveal__facts { margin-top: 14px; }
+    :global(html.motion) .row:nth-child(n + 5) { display: none; }
+    :global(html.motion) .reveal__where { margin-top: 12px; font-size: 0.875rem; }
   }
-  @media (max-width: 899px) and (max-height: 760px) {
-    :global(html.motion) .hero__lede { font-size: 0.9375rem; margin-top: 18px; }
-    :global(html.motion) .hero__fine { display: none; }
+  @media (max-width: 899px) and (orientation: portrait) and (max-height: 760px), (max-width: 639px) and (max-height: 760px) {
+    :global(html.motion) .hero__lede { display: none; }
     :global(html.motion) .reveal__facts { display: none; }
+    :global(html.motion) .row:nth-child(n + 4) { display: none; }
+  }
+  /* Short landscape screens (phones turned sideways). */
+  @media (orientation: landscape) and (max-height: 560px) {
+    .hero__copy { padding: 72px 24px 20px; }
+    .hero__h { font-size: 1.75rem; }
+    .hero__lede { font-size: 0.875rem; margin-top: 12px; }
+    .hero__acts { margin-top: 16px; }
+    .hero__fine { margin-top: 10px; }
+    :global(html.motion) .hero__cue { display: none; }
+    .hud__tl { top: 76px; }
+    .hud__tr { display: none; }
+    :global(html.motion) .hero__lede { display: none; }
+    :global(html.motion) .reveal { padding-top: 72px; }
+    :global(html.motion) .reveal__big { font-size: 4.5rem; }
+    :global(html.motion) .reveal__cap { font-size: 1rem; }
+    :global(html.motion) .reveal__facts, :global(html.motion) .reveal__side-h { display: none; }
+    :global(html.motion) .row:nth-child(n + 4) { display: none; }
+    :global(html.motion) .reveal__where { font-size: 0.8125rem; }
   }
 
   /* ── Steps ────────────────────────────────────────────── */
@@ -395,13 +440,13 @@ const subject = firstLetter.subject
   .sheet__head dd { margin: 0; overflow-wrap: anywhere; text-transform: none; }
   .sheet__subj { color: var(--ink); }
   .sheet__body { padding: 18px 20px 22px; font-family: var(--f-mono); font-size: 0.75rem; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
-  .sheet__body :global(.rest) { display: none; }
+  .sheet__body :global(.rest) { visibility: hidden; }
   .sheet__body :global(.caret) { display: inline-block; width: 0.6em; height: 1.15em; vertical-align: -0.2em; background: var(--sepia); margin-right: -0.6em; animation: blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
 
   @media (min-width: 1000px) {
-    :global(html.motion) .letter__track { height: 320vh; }
-    :global(html.motion) .letter__stage { position: sticky; top: 0; height: 100svh; padding-top: max(112px, 13vh); padding-bottom: 24px; align-items: start; }
+    :global(html.motion) .letter__track { height: 240vh; }
+    :global(html.motion) .letter__stage { position: sticky; top: 0; height: 100svh; padding-top: max(96px, 11vh); padding-bottom: 24px; align-items: center; }
     .letter__stage { grid-template-columns: 0.85fr 1.15fr; gap: 64px; }
     .sheet__head { padding: 18px 28px; }
     .sheet__body { padding: 20px 28px 24px; font-size: min(0.78125rem, 1.42vh); }

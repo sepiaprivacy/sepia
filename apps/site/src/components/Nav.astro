@@ -1,122 +1,110 @@
 ---
-// The floating capsule: mark, mono links, the audit button, and a ticker of what California's registry says.
+// The floating capsule: one solid ink object above the page, with a hairline ring that reads on dark scenes and a soft
+// shadow that reads on paper. Mark, mono links, GitHub, sign in, and the audit as the one primary action.
 import Mark from './Mark.astro'
-import { links, nav, fmt } from '../lib/site'
-import { registry } from '../lib/registry'
-import { repoStars, compact } from '../lib/github'
 import GitHubMark from './GitHubMark.astro'
+import { links, nav } from '../lib/site'
+import { repoStars, compact } from '../lib/github'
 
 // The star count appears once there is one worth showing; a fresh repo just says GitHub.
 const fetched = await repoStars()
 const stars = fetched !== null && fetched >= 10 ? fetched : null
+const ghLabel = `Sepia Privacy on GitHub${stars !== null ? `, ${stars} stars` : ''} (opens in a new tab)`
 
 const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
-const slow = registry.slowest
-const tape = [
-  `${fmt(registry.brokers)} data brokers registered in California`,
-  `${fmt(registry.requests)} deletion requests received`,
-  `${fmt(registry.denied)} denied`,
-  `${registry.deniedMostly} brokers denied more than half`,
-  `${slow.name}: a median ${slow.medianDays} days to answer`,
-  'The law says 45',
-]
 ---
 
 <header class="nav">
   <div class="nav__cap">
     <div class="nav__row">
       <a class="nav__home" href="/" aria-label="Sepia Privacy, home">
-        <Mark size={26} />
+        <Mark size={24} />
         <span class="nav__word" aria-hidden="true">Sepia</span>
       </a>
       <nav class="nav__links" aria-label="Main">
         {nav.map((n) => <a href={n.href} aria-current={path === n.href ? 'page' : undefined}>{n.label}</a>)}
       </nav>
       <span class="nav__sep" aria-hidden="true"></span>
-      <a class="nav__gh" href={links.repo} aria-label={`Sepia Privacy on GitHub${stars !== null ? `, ${stars} stars` : ''}`}>
+      <a class="nav__gh" href={links.repo} target="_blank" rel="noopener noreferrer" aria-label={ghLabel}>
         <GitHubMark size={14} /><span class="nav__gh-l">GitHub</span>{stars !== null && <span class="nav__gh-n num">{compact(stars)}</span>}
       </a>
       <a class="nav__signin" href={links.signIn}>Sign in</a>
-      <a class="btn btn--paper btn--sm nav__cta" href={links.audit}>Free audit<span class="dot" aria-hidden="true"></span></a>
+      <a class="btn btn--paper nav__cta" href={links.audit}>Free audit<span class="dot" aria-hidden="true"></span></a>
       <details class="nav__menu" data-menu>
-        <summary><span>Menu</span><span class="nav__plus" aria-hidden="true">+</span></summary>
+        <summary aria-label="Menu"><span class="nav__menu-l">Menu</span><span class="nav__plus" aria-hidden="true"></span></summary>
         <div class="nav__sheet">
           <nav aria-label="Mobile">
             <a href="/" aria-current={path === '/' ? 'page' : undefined}>Home</a>
             {nav.map((n) => <a href={n.href} aria-current={path === n.href ? 'page' : undefined}>{n.label}</a>)}
             <a href={links.signIn}>Sign in</a>
-            <a href={links.repo} class="nav__sheet-gh"><GitHubMark size={20} />GitHub{stars !== null && <span class="label num">{compact(stars)} stars</span>}</a>
+            <a href={links.repo} target="_blank" rel="noopener noreferrer" class="nav__sheet-gh" aria-label={ghLabel}><GitHubMark size={20} />GitHub{stars !== null && <span class="label num">{compact(stars)} stars</span>}</a>
           </nav>
-          <a class="btn btn--paper" href={links.audit}>Run free audit</a>
+          <a class="btn btn--paper" href={links.audit}>Run free audit<span class="dot" aria-hidden="true"></span></a>
         </div>
       </details>
-    </div>
-    <div class="nav__tick" aria-hidden="true">
-      <div class="nav__tape">
-        {[0, 1].map(() => <span>{tape.map((t) => <span class="nav__item">{t}<i class="dot"></i></span>)}</span>)}
-      </div>
     </div>
   </div>
 </header>
 
 <style>
-  .nav { position: fixed; top: 12px; left: 0; right: 0; z-index: 60; display: flex; justify-content: center; pointer-events: none; padding-inline: 12px; }
+  .nav { position: fixed; top: 10px; left: 0; right: 0; z-index: 60; display: flex; justify-content: center; pointer-events: none; padding-inline: 10px; }
   .nav__cap {
-    pointer-events: auto; background: var(--ink); color: var(--on-ink); border-radius: 8px; padding: 6px;
-    box-shadow: 0 0 0 1px rgb(241 238 231 / 0.08); width: min(100%, 760px);
+    position: relative; pointer-events: auto; width: min(100%, 520px);
+    background: var(--ink); color: var(--on-ink); border-radius: 10px; padding: 4px;
+    box-shadow:
+      0 0 0 1px rgb(241 238 231 / 0.14),
+      inset 0 1px 0 rgb(241 238 231 / 0.06),
+      0 12px 32px -12px rgb(20 16 13 / 0.55),
+      0 2px 8px -2px rgb(20 16 13 / 0.3);
   }
-  .nav__row { display: flex; align-items: center; gap: 4px; height: 40px; }
-  .nav__home { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px 0 6px; text-decoration: none; border-radius: 5px; }
+  .nav__row { display: flex; align-items: center; gap: 4px; height: 44px; }
+  .nav__home { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 8px; text-decoration: none; border-radius: 7px; }
   .nav__home:hover { background: rgb(241 238 231 / 0.08); }
   .nav__word { font-family: var(--f-mono); font-size: 0.8125rem; text-transform: uppercase; letter-spacing: 0.02em; }
   .nav__links { display: none; }
-  .nav__links a, .nav__signin {
+  .nav__links a, .nav__signin, .nav__gh {
     font-family: var(--f-mono); font-size: 0.75rem; text-transform: uppercase; color: var(--on-ink-muted); text-decoration: none;
-    height: 32px; display: inline-flex; align-items: center; padding: 0 10px; border-radius: 4px; transition: color 0.2s, background-color 0.2s;
+    height: 36px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: 6px; transition: color 0.2s, background-color 0.2s;
   }
-  .nav__links a:hover, .nav__signin:hover { color: var(--on-ink); }
+  .nav__links a:hover, .nav__signin:hover, .nav__gh:hover { color: var(--on-ink); }
   .nav__links a[aria-current='page'] { color: var(--on-ink); background: rgb(241 238 231 / 0.1); }
   .nav__sep { flex: 1; }
-  .nav__signin { display: none; }
-  .nav__gh { display: none; align-items: center; gap: 7px; height: 32px; padding: 0 10px; border-radius: 4px; color: var(--on-ink-muted); text-decoration: none; font-family: var(--f-mono); font-size: 0.75rem; text-transform: uppercase; transition: color 0.2s; }
-  .nav__gh:hover { color: var(--on-ink); }
+  .nav__signin, .nav__gh { display: none; }
   .nav__gh-n { padding: 1px 5px; border-radius: 3px; background: rgb(241 238 231 / 0.1); color: var(--on-ink); font-size: 0.6875rem; }
-  .nav__sheet-gh { display: flex; align-items: center; gap: 12px; }
-  .nav__sheet-gh .label { margin-left: auto; color: var(--on-ink-faint); }
-  .nav__cta { --h: 32px; padding: 0 14px; }
-  .nav__cta .dot { top: 5px; right: 5px; width: 4px; height: 4px; }
+  .nav__cta { --h: 44px; padding: 0 16px; border-radius: 7px; }
+  .nav__cta .dot { top: 6px; right: 6px; width: 4px; height: 4px; }
 
-  .nav__menu { position: static; }
   .nav__menu summary {
-    list-style: none; cursor: pointer; height: 32px; padding: 0 10px; margin-left: 4px; border-radius: 4px; display: inline-flex; align-items: center; gap: 10px;
+    list-style: none; cursor: pointer; height: 44px; padding: 0 14px; border-radius: 7px; display: inline-flex; align-items: center; gap: 10px;
     font-family: var(--f-mono); font-size: 0.75rem; text-transform: uppercase; background: rgb(241 238 231 / 0.1);
   }
   .nav__menu summary::-webkit-details-marker { display: none; }
-  .nav__plus { display: inline-block; transition: transform 0.3s var(--ease); }
+  .nav__plus { position: relative; width: 10px; height: 10px; transition: transform 0.3s var(--ease); }
+  .nav__plus::before, .nav__plus::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1.5px; margin-top: -0.75px; background: currentColor; }
+  .nav__plus::after { transform: rotate(90deg); }
   .nav__menu[open] .nav__plus { transform: rotate(45deg); }
-  .nav__sheet { position: absolute; left: 0; right: 0; top: calc(100% + 6px); background: var(--ink); border-radius: 8px; padding: 12px 16px 16px; display: grid; gap: 16px; box-shadow: 0 0 0 1px rgb(241 238 231 / 0.08); }
+  .nav__sheet {
+    position: absolute; left: 0; right: 0; top: calc(100% + 6px); background: var(--ink); border-radius: 10px; padding: 8px 16px 16px; display: grid; gap: 12px;
+    box-shadow: 0 0 0 1px rgb(241 238 231 / 0.14), 0 18px 40px -16px rgb(20 16 13 / 0.6);
+  }
   .nav__sheet nav { display: grid; }
-  .nav__sheet nav a { font-size: 1.5rem; font-weight: 500; letter-spacing: -0.02em; text-decoration: none; padding: 8px 0; color: var(--on-ink-muted); }
+  .nav__sheet nav a { font-size: 1.375rem; font-weight: 500; letter-spacing: -0.02em; text-decoration: none; min-height: 48px; display: flex; align-items: center; color: var(--on-ink-muted); border-bottom: 1px solid rgb(241 238 231 / 0.08); }
   .nav__sheet nav a[aria-current='page'] { color: var(--on-ink); }
+  .nav__sheet-gh { gap: 12px; }
+  .nav__sheet-gh .label { margin-left: auto; color: var(--on-ink-faint); }
   .nav__sheet .btn { width: 100%; }
-  .nav__cap { position: relative; }
-
-  .nav__tick { contain: inline-size; margin-top: 6px; height: 20px; overflow: hidden; border-radius: 3px; background: rgb(241 238 231 / 0.9); color: var(--ink); mask-image: none; }
-  .nav__tape { display: flex; width: max-content; animation: tape 60s linear infinite; }
-  .nav__tape > span { display: flex; }
-  .nav__item { font-family: var(--f-mono); font-size: 0.6875rem; line-height: 20px; text-transform: uppercase; white-space: nowrap; display: inline-flex; align-items: center; gap: 14px; padding-right: 14px; }
-  .nav__item .dot { width: 4px; height: 4px; }
-  @media (max-width: 1099px) { .nav__gh-l { display: none; } }
-  @keyframes tape { to { transform: translateX(-50%); } }
-  @media (prefers-reduced-motion: reduce) { .nav__tape { animation: none; } }
+  @media (max-width: 359px) { .nav__word { display: none; } .nav__menu-l { display: none; } }
 
   @media (min-width: 900px) {
     .nav { top: 16px; }
     .nav__cap { width: auto; }
-    .nav__links { display: flex; gap: 2px; margin-left: 6px; }
+    .nav__row { height: 40px; }
+    .nav__home { height: 40px; }
+    .nav__links { display: flex; gap: 2px; margin-left: 4px; }
     .nav__signin, .nav__gh { display: inline-flex; }
-    .nav__sep { width: 8px; flex: none; }
+    .nav__sep { width: 6px; flex: none; }
+    .nav__cta { --h: 36px; padding: 0 14px; }
     .nav__menu { display: none; }
-    .nav__tick { max-width: 100%; }
   }
+  @media (max-width: 1099px) { .nav__gh-l { display: none; } }
 </style>

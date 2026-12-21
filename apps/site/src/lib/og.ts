@@ -6,11 +6,13 @@ import { join } from 'node:path'
 import satori from 'satori'
 import sharp from 'sharp'
 import { brand } from '@sepia/brand'
-import { posePath } from './poses'
 import { palette } from './site'
 
 const req = createRequire(join(process.cwd(), 'package.json'))
 const font = (spec: string) => readFileSync(req.resolve(spec))
+/** The official logo files from @sepia/brand (packages/brand/assets, written by scripts/build-logo.mjs). */
+export const logo = (name: 'logo-mark' | 'logo-mark-light' | 'logo-tile' | 'logo-lockup') => readFileSync(req.resolve(`@sepia/brand/assets/${name}.svg`), 'utf8')
+const dataUri = (svg: string) => `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
 
 let fonts: Parameters<typeof satori>[1]['fonts'] | undefined
 const loadFonts = () =>
@@ -75,7 +77,7 @@ export async function renderCard(card: Card): Promise<Buffer> {
   const tree = el('div', { width: 1200, height: 630, display: 'flex', background: palette.paper, fontFamily: 'Geist', color: palette.ink }, [
     el('div', { display: 'flex', flexDirection: 'column', width: 600, height: 630, boxSizing: 'border-box', padding: '56px 56px 52px 64px' }, [
       el('div', { display: 'flex', alignItems: 'center', gap: 12, fontFamily: 'Geist Mono', fontSize: 20, letterSpacing: 1, textTransform: 'uppercase' }, [
-        el('div', { width: 10, height: 10, borderRadius: 10, background: palette.sepia }),
+        { type: 'img', props: { src: dataUri(logo('logo-mark')), width: 40, height: 40, style: { marginLeft: -8 } } },
         el('span', {}, brand.name),
       ]),
       el('div', { marginTop: 'auto', fontFamily: 'Geist Mono', fontSize: 19, textTransform: 'uppercase', color: '#5f5852' }, card.kicker),
@@ -88,12 +90,9 @@ export async function renderCard(card: Card): Promise<Buffer> {
   return sharp(Buffer.from(svg)).png({ compressionLevel: 9, palette: true, quality: 90 }).toBuffer()
 }
 
-/** A square icon: Sepia on paper. */
-export async function renderIcon(size: number, pad = 0.08): Promise<Buffer> {
-  const inner = Math.round(size * (1 - pad * 2))
-  const m = await sharp(posePath('neutral')).resize(inner, inner).toBuffer()
-  return sharp({ create: { width: size, height: size, channels: 4, background: palette.paper } })
-    .composite([{ input: m, gravity: 'centre' }])
-    .png()
-    .toBuffer()
+/** A square icon: the logo tile, the mark in paper on ink. `rounded: false` for Apple's touch icon, which iOS masks. */
+export async function renderIcon(size: number, rounded = true): Promise<Buffer> {
+  let svg = logo('logo-tile')
+  if (!rounded) svg = svg.replace(/ rx="[^"]*"/, '')
+  return sharp(Buffer.from(svg), { density: Math.ceil((72 * size) / 32) }).resize(size, size).png({ compressionLevel: 9 }).toBuffer()
 }
