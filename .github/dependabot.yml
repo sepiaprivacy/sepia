@@ -1,0 +1,42 @@
+version: 2
+updates:
+  # pnpm workspace (root pnpm-lock.yaml covers apps/* and packages/*).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # Repo rule: dependencies published at least two weeks ago (does not delay security updates).
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      npm-security:
+        applies-to: security-updates
+        update-types: [minor, patch]
+    ignore:
+      # zod 3.x is kept deliberately in contracts/agent/app (better-auth brings zod 4 on its own).
+      - dependency-name: zod
+        update-types: [version-update:semver-major]
+
+  # Browser service (services/browser/uv.lock).
+  - package-ecosystem: uv
+    directory: /services/browser
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    open-pull-requests-limit: 5
+    groups:
+      uv-minor-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      uv-security:
+        applies-to: security-updates
+        update-types: [minor, patch]
+    ignore:
+      # browser-use is pinned to 0.13.x on purpose: 1.x lets the model run arbitrary Python.
+      - dependency-name: browser-use
+        update-types: [version-update:semver-major, version-update:semver-minor]
