@@ -1,0 +1,107 @@
+# Broker Hub browser service
+
+`POST /fill` takes one data-broker privacy form job and has an AI browser agent open the page, type only the values it
+was given, get through the CAPTCHA, submit once and return evidence. Built on the open-source
+[Browser Use](https://github.com/browser-use/browser-use) agent (pinned `browser-use==0.13.14`) driving the Chromium
+build that Playwright installs, with a vision model from OpenRouter.
+
+The request and response match `FillRequest` / `FillResult` in `packages/contracts/src/index.ts`.
+
+## Run it locally
+
+```bash
+cd services/browser
+uv sync                                   # Python 3.12 venv with exact pins from uv.lock
+uv run playwright install chromium        # once: downloads Chromium to ~/Library/Caches/ms-playwright (macOS)
+export OPENROUTER_API_KEY=sk-or-...
+uv run uvicorn app.main:app --port 8790
+```
+
+Watch the browser work (macOS): `BROWSER_HEADLESS=false BROWSER_USE_LOGGING_LEVEL=info uv run uvicorn app.main:app --port 8790`.
+
+```bash
+curl -s localhost:8790/health
+curl -s localhost:8790/fill -H 'content-type: application/json' -d '{
+  "url": "https://www.example-broker.com/privacy/optout",
+  "goal": "Submit a deletion and do-not-sell request",
+  "values": {"fullName": "Jordan Testperson", "email": "jordan@example.com", "requestText": "Please delete ..."},
+  "timeoutSeconds": 300
+}' | jq 'del(.screenshot)'
+```
+
+Callers should allow `timeoutSeconds` + about 60 s, plus queue wait, as their HTTP timeout. When more than
+`BROWSER_CONCURRENCY` jobs run and `BROWSER_QUEUE_MAX` wait, `/fill` answers `503` with `Retry-After: 60`.
+
+## Try a real broker form
+
+```bash
+uv run python scripts/try_form.py https://www.example-broker.com/optout --headed
+uv run python scripts/try_form.py URL --model google/gemini-helium --out /tmp/result.png
+uv run python scripts/try_form.py --fixture form-hcaptcha        # local test page with hCaptcha's test sitekey
+```
+
+It uses a fake identity (`Jordan Testperson`, `jordan.testperson@example.com`) or `--values file.json`, prints the
+`FillResult` and saves the final screenshot. **It really submits the form**: use broker forms you are allowed to test
+against, and never put a real person's data in it without their authorization.
+
+## Docker
+
+```bash
+docker build -t brokerhub-browser services/browser
+docker run --rm -p 8790:8790 --shm-size=1g -e OPENROUTER_API_KEY -e BROWSER_MODEL brokerhub-browser
+```
+
+Based on `mcr.microsoft.com/playwright/python:v1.65.3-noble` (matches the `playwright` pin), runs as `pwuser`,
+always headless, healthcheck on `/health`. In compose give the service `shm_size: 1gb`.
+
+## Environment
+
+| Variable | Default | |
+|---|---|---|
+| `OPENROUTER_API_KEY` | — | Required for real jobs. Without it `/fill` returns `failed`. |
+| `BROWSER_MODEL` | `openai/gpt-6.1-terra` | Vision-capable OpenRouter model id. A request's `model` overrides it. |
+| `BROWSER_CONCURRENCY` | `2` | Jobs that run at once (each is one Chromium, ~300–500 MB). |
+| `BROWSER_QUEUE_MAX` | `20` | Jobs that may wait; beyond that `503`. |
+| `BROWSER_HEADLESS` | `true` | `false` shows the window (local only). |
+| `BROWSER_MAX_STEPS` | `40` | Agent steps per job. The job's `timeoutSeconds` also applies. |
+| `BROWSER_CAPTCHA_ATTEMPTS` | `3` | How many tries the agent gets at a CAPTCHA before `captcha_failed`. |
+| `BROWSER_COORDINATE_CLICKS` | `true` | Let the model click by screen coordinates (needed for image-grid challenges). |
+| `BROWSER_EXECUTABLE_PATH` | Playwright's Chromium | Set in Docker to the bundled Chromium. |
+| `BROWSER_USE_LOGGING_LEVEL` | `warning` | `info` logs every step, **including the typed personal data**. Local debugging only. |
+
+Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded extensions are disabled.
+
+## How a job runs
+
+1. A fresh Chromium profile in a temporary directory, deleted afterwards: no cookies or storage shared between jobs
+   or customers.
+2. Navigation is limited to the form URL's registrable domain (`*.broker.com`), the privacy vendors from
+   `packages/core` `PRIVACY_VENDORS` (OneTrust, TrustArc, Transcend, Ketch, Osano, privacy-center.org) and the CAPTCHA
+   providers (hCaptcha, Google reCAPTCHA paths, recaptcha.net, Cloudflare challenges). Browser Use's security watchdog
+   blocks anything else, including redirects.
+3. The model only gets page actions: click, input, select, scroll, keys, navigate, tabs, done. Removed: file upload,
+   search engines, JavaScript evaluation, file writing, PDF saving. Clicking a file input never opens a chooser.
+4. `input` is checked against the request's values: anything else is refused, except a short answer typed into a
+   CAPTCHA box. `send_keys` may press control keys only.
+5. CAPTCHAs: the agent sees the screenshot (vision) and the DOM, including cross-origin iframes. It clicks the
+   checkbox of hCaptcha / reCAPTCHA / Turnstile, and for image challenges clicks the tiles by coordinates and presses
+   Verify, like a person, for up to `BROWSER_CAPTCHA_ATTEMPTS` tries. No solver service, no stealth or fingerprint
+   tricks.
+6. The model ends with a structured report (`outcome`, `notes`, `confirmation`, `captcha`). The service then checks
+   what it can itself: a `submitted` whose final page is off the allowed domains becomes `failed`; an unfinished run
+   with a CAPTCHA still on the page becomes `captcha_failed`; a timeout becomes `failed`. The final page is always
+   screenshotted.
+
+## Tests
+
+```bash
+uv run pytest                    # API schema, guard, outcome mapping, and end to end on local fixture pages
+uv run pytest -m llm -s          # also real-model runs (needs OPENROUTER_API_KEY; skipped otherwise)
+```
+
+The end-to-end tests run real Chromium and the real Browser Use loop against a local fixture site, with a scripted
+model (`tests/scripted_llm.py`) standing in for the LLM. They check: fill and submit exactly once with a confirmation
+and screenshot; a refused attempt to type an unprovided date of birth ends in `needs_id` with nothing submitted;
+`not_found`; job timeout; off-site navigation is blocked. `tests/test_live_llm.py` runs a real model on the same
+form and on a page with hCaptcha's official test sitekey `10000000-ffff-ffff-ffff-000000000001` (always passes).
+`python tests/fixture_site.py` serves the fixture pages on port 8799 for manual runs.

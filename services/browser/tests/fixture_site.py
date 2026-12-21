@@ -1,0 +1,113 @@
+"""A tiny local data-broker site for tests and manual runs: privacy forms, a confirmation page, an hCaptcha form."""
+
+from __future__ import annotations
+
+import html
+import http.server
+import threading
+import urllib.parse
+from dataclasses import dataclass, field
+
+# hCaptcha's published test keys: the widget always passes and returns this token.
+HCAPTCHA_TEST_SITEKEY = '10000000-ffff-ffff-ffff-000000000001'
+HCAPTCHA_TEST_TOKEN = '10000000-aaaa-bbbb-cccc-000000000001'
+
+_STYLE = '<style>body{font-family:sans-serif;max-width:640px;margin:40px auto}label{display:block;margin:12px 0}input,textarea{width:100%;padding:6px}</style>'
+
+FORM = f"""<!doctype html><html><head><title>Acme Data - Privacy request</title>{_STYLE}</head><body>
+<h1>Acme Data privacy request</h1>
+<p>Use this form to ask us to delete your personal information.</p>
+<form action="/submit" method="post">
+  <label>Full name <input name="fullName" required></label>
+  <label>Email address <input name="email" type="email" required></label>
+  <label>Your request <textarea name="requestText" rows="4"></textarea></label>
+  <button type="submit">Submit request</button>
+</form></body></html>"""
+
+FORM_DOB = f"""<!doctype html><html><head><title>Acme Data - Verify identity</title>{_STYLE}</head><body>
+<h1>Acme Data privacy request</h1>
+<form action="/submit" method="post">
+  <label>Full name <input name="fullName" required></label>
+  <label>Date of birth (required) <input name="dob" required placeholder="YYYY-MM-DD"></label>
+  <button type="submit">Submit request</button>
+</form></body></html>"""
+
+FORM_HCAPTCHA = f"""<!doctype html><html><head><title>Acme Data - Privacy request</title>{_STYLE}
+<script src="https://js.hcaptcha.com/1/api.js" async defer></script></head><body>
+<h1>Acme Data privacy request</h1>
+<form action="/submit" method="post">
+  <label>Full name <input name="fullName" required></label>
+  <label>Email address <input name="email" type="email" required></label>
+  <label>Your request <textarea name="requestText" rows="4"></textarea></label>
+  <div class="h-captcha" data-sitekey="{HCAPTCHA_TEST_SITEKEY}"></div>
+  <button type="submit">Submit request</button>
+</form></body></html>"""
+
+PAGES = {'/form': FORM, '/form-dob': FORM_DOB, '/form-hcaptcha': FORM_HCAPTCHA}
+
+
+@dataclass
+class Submission:
+	path: str
+	fields: dict[str, str]
+
+
+@dataclass
+class FixtureSite:
+	base_url: str
+	submissions: list[Submission] = field(default_factory=list)
+	_server: http.server.ThreadingHTTPServer | None = None
+
+	def close(self) -> None:
+		if self._server:
+			self._server.shutdown()
+			self._server.server_close()
+
+
+def start_fixture_site(host: str = '127.0.0.1', port: int = 0) -> FixtureSite:
+	site = FixtureSite(base_url='')
+
+	class Handler(http.server.BaseHTTPRequestHandler):
+		def _send(self, status: int, body: str) -> None:
+			data = body.encode()
+			self.send_response(status)
+			self.send_header('content-type', 'text/html; charset=utf-8')
+			self.send_header('content-length', str(len(data)))
+			self.end_headers()
+			self.wfile.write(data)
+
+		def do_GET(self) -> None:  # noqa: N802
+			page = PAGES.get(self.path.split('?')[0])
+			if page is None:
+				self._send(404, '<h1>Not found</h1>')
+			else:
+				self._send(200, page)
+
+		def do_POST(self) -> None:  # noqa: N802
+			length = int(self.headers.get('content-length') or 0)
+			raw = self.rfile.read(length).decode()
+			fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
+			referer = urllib.parse.urlparse(self.headers.get('referer') or '').path
+			site.submissions.append(Submission(path=referer, fields=fields))
+			if referer == '/form-hcaptcha' and not fields.get('h-captcha-response'):
+				self._send(400, '<h1>Please complete the CAPTCHA</h1><p>Your request was not submitted.</p>')
+				return
+			ref = f'ACME-{len(site.submissions):04d}'
+			name = html.escape(fields.get('fullName', ''))
+			self._send(200, f'<!doctype html><html><head><title>Request received</title>{_STYLE}</head><body>'
+				f'<h1>Thank you, {name}</h1><p>Your privacy request has been received. Reference number: <b>{ref}</b>.</p></body></html>')
+
+		def log_message(self, *args: object) -> None:
+			pass
+
+	server = http.server.ThreadingHTTPServer((host, port), Handler)
+	site._server = server
+	site.base_url = f'http://{host}:{server.server_address[1]}'
+	threading.Thread(target=server.serve_forever, daemon=True).start()
+	return site
+
+
+if __name__ == '__main__':
+	s = start_fixture_site(port=8799)
+	print(f'Fixture site on {s.base_url}: {", ".join(PAGES)}')
+	threading.Event().wait()
