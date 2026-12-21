@@ -1,0 +1,235 @@
+import { forwardRef, useState, type ComponentRef, type ReactNode } from 'react'
+import { ActivityIndicator, Pressable, StyleSheet, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import Svg, { Circle } from 'react-native-svg'
+import type { Group } from '@brokerhub/contracts'
+import { haptics } from '../lib/haptics'
+import { GROUPS } from '../lib/format'
+import { useTheme } from '../theme/ThemeProvider'
+import { radius, space, type } from '../theme/tokens'
+import { Text } from './Text'
+
+export type IconName = keyof typeof Ionicons.glyphMap
+
+export function Icon({ name, size = 20, color, label }: { name: IconName; size?: number; color?: string; label?: string }) {
+  const { c } = useTheme()
+  return <Ionicons name={name} size={size} color={color ?? c.ink} accessibilityLabel={label} accessibilityElementsHidden={!label} importantForAccessibility={label ? 'yes' : 'no-hide-descendants'} />
+}
+
+export function Card({ children, style, padded = true }: { children: ReactNode; style?: StyleProp<ViewStyle>; padded?: boolean }) {
+  const { c } = useTheme()
+  return <View style={[{ backgroundColor: c.surface, borderColor: c.line, borderWidth: StyleSheet.hairlineWidth * 2, borderRadius: radius.lg }, padded && { padding: space.lg }, style]}>{children}</View>
+}
+
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
+
+export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> {
+  label: string
+  variant?: ButtonVariant
+  icon?: IconName
+  loading?: boolean
+  size?: 'md' | 'lg' | 'sm'
+  style?: StyleProp<ViewStyle>
+  /** Accessible hint read after the label. */
+  hint?: string
+}
+
+/** Buttons give a light haptic tap and dim while disabled (the onboarding "disabled until valid" CTA). */
+export function Button({ label, variant = 'primary', icon, loading, size = 'md', disabled, onPress, style, hint, ...rest }: ButtonProps) {
+  const { c } = useTheme()
+  const off = disabled || loading
+  const bg = { primary: c.accent, secondary: c.surface, ghost: 'transparent', danger: c.surface }[variant]
+  const fg = { primary: c.accentInk, secondary: c.ink, ghost: c.accent, danger: c.danger }[variant]
+  const height = size === 'lg' ? 56 : size === 'sm' ? 36 : 46
+  return (
+    <Pressable
+      role="button"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={{ disabled: !!off, busy: !!loading }}
+      disabled={off}
+      onPress={(e) => {
+        haptics.tap()
+        onPress?.(e)
+      }}
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
+        {
+          minHeight: height,
+          paddingHorizontal: size === 'sm' ? space.md : space.xl,
+          borderRadius: size === 'lg' ? radius.lg : radius.md,
+          backgroundColor: bg,
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexDirection: 'row',
+          gap: space.sm,
+          borderWidth: variant === 'secondary' || variant === 'danger' ? 1 : 0,
+          borderColor: variant === 'danger' ? c.danger : c.line,
+          opacity: off && !loading ? 0.4 : 1,
+          transform: [{ scale: pressed ? 0.98 : 1 }],
+        },
+        hovered && !off && { opacity: 0.9 },
+        style,
+      ]}
+      {...rest}
+    >
+      {loading ? <ActivityIndicator color={fg} /> : icon ? <Ionicons name={icon} size={size === 'sm' ? 16 : 19} color={fg} /> : null}
+      <Text variant={size === 'sm' ? 'caption' : 'bodyStrong'} color={fg} style={size === 'lg' ? { fontSize: 17 } : undefined} numberOfLines={2}>
+        {label}
+      </Text>
+    </Pressable>
+  )
+}
+
+export function Dot({ group, size = 8 }: { group: Group; size?: number }) {
+  const { c } = useTheme()
+  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.group[group] }} />
+}
+
+export function Pill({ group, label }: { group: Group; label: string }) {
+  const { c } = useTheme()
+  const color = c.group[group]
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: color + (c.scheme === 'dark' ? '26' : '1A'), alignSelf: 'flex-start' }}>
+      <Dot group={group} size={7} />
+      <Text variant="caption" color={color} style={{ fontWeight: '600' }} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  )
+}
+
+export function Chip({ label, icon, tone = 'neutral' }: { label: string; icon?: IconName; tone?: 'neutral' | 'good' | 'warn' | 'bad' }) {
+  const { c } = useTheme()
+  const color = { neutral: c.muted, good: c.group.removed, warn: c.warn, bad: c.danger }[tone]
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, borderWidth: 1, borderColor: c.line, paddingHorizontal: 10, minHeight: 28, backgroundColor: c.surface, alignSelf: 'flex-start' }}>
+      {icon ? <Ionicons name={icon} size={13} color={color} /> : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
+      <Text variant="caption" tone="muted" numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  )
+}
+
+/** Progress ring: share of contacted brokers that are now removed. */
+export function Ring({ value, total, size = 132, stroke = 12, children }: { value: number; total: number; size?: number; stroke?: number; children?: ReactNode }) {
+  const { c } = useTheme()
+  const r = (size - stroke) / 2
+  const circ = 2 * Math.PI * r
+  const share = total ? Math.min(1, value / total) : 0
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <Svg width={size} height={size} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
+        <Circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={c.sunken} strokeWidth={stroke} />
+        <Circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={c.group.removed} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${circ} ${circ}`} strokeDashoffset={circ * (1 - share)} />
+      </Svg>
+      {children}
+    </View>
+  )
+}
+
+/** One bar split by group, in the dashboard's fixed group order. */
+export function StackBar({ counts, height = 12, onPick }: { counts: Partial<Record<Group, number>>; height?: number; onPick?: (g: Group) => void }) {
+  const { c } = useTheme()
+  const total = GROUPS.reduce((n, g) => n + (counts[g.id] ?? 0), 0)
+  if (!total) return <View style={{ height, borderRadius: height, backgroundColor: c.sunken }} />
+  return (
+    <View style={{ flexDirection: 'row', height, gap: 2, borderRadius: height, overflow: 'hidden' }} accessibilityLabel={GROUPS.filter((g) => counts[g.id]).map((g) => `${g.label} ${counts[g.id]}`).join(', ')}>
+      {GROUPS.filter((g) => counts[g.id]).map((g) => (
+        <Pressable key={g.id} onPress={onPress(onPick, g.id)} style={{ flex: counts[g.id], backgroundColor: c.group[g.id] }} accessibilityLabel={`${g.label}: ${counts[g.id]}`} role="button" />
+      ))}
+    </View>
+  )
+}
+const onPress = (fn: ((g: Group) => void) | undefined, g: Group) => (fn ? () => fn(g) : undefined)
+
+export function SectionTitle({ title, note, right }: { title: string; note?: string; right?: ReactNode }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: space.lg, marginBottom: space.md }}>
+      <View style={{ flexShrink: 1 }}>
+        <Text variant="headline">{title}</Text>
+        {note ? (
+          <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>
+            {note}
+          </Text>
+        ) : null}
+      </View>
+      {right}
+    </View>
+  )
+}
+
+export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps & { label: string; error?: string | null; help?: string; dark?: boolean }>(function Field({ label, error, help, style, onFocus, onBlur, ...rest }, ref) {
+  const { c } = useTheme()
+  const [focused, setFocused] = useState(false)
+  return (
+    <View style={{ gap: 6 }}>
+      <Text variant="caption" tone="muted" nativeID={`label-${label}`}>
+        {label}
+      </Text>
+      <TextInput
+        ref={ref}
+        accessibilityLabel={label}
+        aria-labelledby={`label-${label}`}
+        placeholderTextColor={c.faint}
+        onFocus={(e) => {
+          setFocused(true)
+          onFocus?.(e)
+        }}
+        onBlur={(e) => {
+          setFocused(false)
+          onBlur?.(e)
+        }}
+        style={[
+          type.body,
+          {
+            color: c.ink,
+            backgroundColor: c.surface,
+            borderColor: error ? c.danger : focused ? c.accent : c.line,
+            borderWidth: focused ? 2 : 1,
+            borderRadius: radius.md,
+            paddingHorizontal: space.lg - (focused ? 1 : 0),
+            minHeight: 52,
+            fontSize: 17,
+          },
+          style,
+        ]}
+        {...rest}
+      />
+      {error ? (
+        <Text variant="caption" tone="danger" role="alert">
+          {error}
+        </Text>
+      ) : help ? (
+        <Text variant="caption" tone="faint">
+          {help}
+        </Text>
+      ) : null}
+    </View>
+  )
+})
+
+export function Divider() {
+  const { c } = useTheme()
+  return <View style={{ height: StyleSheet.hairlineWidth * 2, backgroundColor: c.line }} />
+}
+
+export function Loading({ label = 'Loading' }: { label?: string }) {
+  const { c } = useTheme()
+  return (
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxl, gap: space.md }} accessibilityLabel={label} role="progressbar">
+      <ActivityIndicator color={c.accent} />
+    </View>
+  )
+}
+
+export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const message = error instanceof Error ? error.message : 'Something went wrong.'
+  return (
+    <Card style={{ alignItems: 'flex-start', gap: space.md }}>
+      <Text variant="bodyStrong">Couldn't load this</Text>
+      <Text tone="muted">{message}</Text>
+      {onRetry ? <Button label="Try again" variant="secondary" size="sm" icon="refresh" onPress={onRetry} /> : null}
+    </Card>
+  )
+}

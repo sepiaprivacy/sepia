@@ -1,0 +1,113 @@
+import { useMemo, useState } from 'react'
+import { View } from 'react-native'
+import Ionicons from '@expo/vector-icons/Ionicons'
+import { LAWS, type JurisdictionId, type Law } from '@brokerhub/core'
+import { Field } from '../../components/ui'
+import { Text } from '../../components/Text'
+import { Quill } from '../../guide/Quill'
+import { useTheme } from '../../theme/ThemeProvider'
+import { radius, space } from '../../theme/tokens'
+import { Cta, Headline, Lead, Option, Reveal, Step } from '../components'
+import type { OnboardingController } from '../state'
+
+const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
+  { icon: 'mail-outline', title: 'Letters', body: 'Sends a legal deletion letter to every broker, 20–50 a day, from a private address we host for you.' },
+  { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads every answer, pushes back on excuses, and never sends a broker your ID.' },
+  { icon: 'browsers-outline', title: 'Forms', body: "Fills in brokers' web forms itself, CAPTCHAs included, and keeps a screenshot as proof." },
+  { icon: 'alarm-outline', title: 'Deadlines', body: 'Chases every legal deadline with reminders and final notices, then prepares a regulator complaint.' },
+]
+
+export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
+  const { c } = useTheme()
+  return (
+    <Step footer={<Cta label="Let's set it up" onPress={ctl.next} />}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
+        <Quill pose="proud" size={100} />
+        <View style={{ flex: 1 }}>
+          <Headline text="That's what your agent is for." highlight="your agent" />
+        </View>
+      </View>
+      <View style={{ gap: space.md }}>
+        {JOBS.map((j, i) => (
+          <Reveal key={j.title} delay={150 + i * 220}>
+            <View style={{ flexDirection: 'row', gap: space.md, padding: space.lg, borderRadius: radius.lg, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
+              <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: c.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name={j.icon} size={21} color={c.accent} />
+              </View>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text variant="bodyStrong">{j.title}</Text>
+                <Text tone="muted" variant="callout">
+                  {j.body}
+                </Text>
+              </View>
+            </View>
+          </Reveal>
+        ))}
+      </View>
+      <Reveal delay={1100}>
+        <Lead>It works around the clock and only asks you when it truly needs a person.</Lead>
+      </Reveal>
+    </Step>
+  )
+}
+
+const US_CODES: Partial<Record<JurisdictionId, string>> = {
+  'us-ca': 'CA', 'us-va': 'VA', 'us-co': 'CO', 'us-ct': 'CT', 'us-ut': 'UT', 'us-tx': 'TX', 'us-or': 'OR', 'us-mt': 'MT', 'us-ia': 'IA', 'us-in': 'IN',
+  'us-tn': 'TN', 'us-de': 'DE', 'us-nh': 'NH', 'us-nj': 'NJ', 'us-ne': 'NE', 'us-md': 'MD', 'us-mn': 'MN', 'us-ky': 'KY', 'us-ri': 'RI',
+}
+
+/** Region and country for the profile, derived from the jurisdiction. */
+export function placeOf(id: JurisdictionId): { region?: string; country?: string } {
+  if (id.startsWith('us-')) return { region: US_CODES[id], country: 'US' }
+  if (id === 'uk') return { country: 'United Kingdom' }
+  if (id === 'canada') return { country: 'Canada' }
+  return {}
+}
+
+export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: OnboardingController; onContinue: () => void; saving: boolean }) {
+  const { c } = useTheme()
+  const [query, setQuery] = useState('')
+  const selected = ctl.data.jurisdiction
+  const list = useMemo(() => {
+    const all = Object.values(LAWS) as Law[]
+    const states = all.filter((l) => l.region === 'US' && l.id !== 'us-other').sort((a, b) => a.place.localeCompare(b.place))
+    const rest = all.filter((l) => l.id === 'us-other' || l.region !== 'US')
+    const q = query.trim().toLowerCase()
+    return [...states, ...rest].filter((l) => !q || l.place.toLowerCase().includes(q) || l.short.toLowerCase().includes(q))
+  }, [query])
+  const law = selected ? LAWS[selected] : null
+  return (
+    <Step footer={<Cta label="Continue" disabled={!selected} loading={saving} onPress={onContinue} />}>
+      <View style={{ gap: space.md }}>
+        <Headline text="Where do you live?" highlight="live" />
+        <Lead>Your law decides what brokers must do, and how fast.</Lead>
+      </View>
+      {law ? (
+        <Reveal delay={0} key={law.id}>
+          <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center', padding: space.lg, borderRadius: radius.lg, backgroundColor: c.accentSoft }}>
+            <Ionicons name="shield-checkmark" size={26} color={c.accent} />
+            <View style={{ flex: 1 }}>
+              <Text variant="bodyStrong">
+                {law.binding ? `${law.name} (${law.short})` : 'No state privacy law yet'}
+              </Text>
+              <Text variant="callout" tone="muted">
+                {law.binding
+                  ? `Brokers must answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent holds them to it.`
+                  : 'Your letters ask politely and many brokers comply for every US resident. California-registered brokers often honor them.'}
+              </Text>
+            </View>
+          </View>
+        </Reveal>
+      ) : null}
+      <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" />
+      <View style={{ gap: space.sm }} role="radiogroup" accessibilityLabel="Where you live">
+        {list.map((l) => (
+          <Option key={l.id} label={l.place} detail={l.binding ? l.short : undefined} selected={selected === l.id} onPress={() => ctl.update({ jurisdiction: l.id })} />
+        ))}
+      </View>
+      {selected ? (
+        <Field label="City (optional)" value={ctl.data.city} onChangeText={(city) => ctl.update({ city })} placeholder="Helps brokers find your records" autoComplete="postal-address-locality" textContentType="addressCity" />
+      ) : null}
+    </Step>
+  )
+}
