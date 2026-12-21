@@ -1,0 +1,53 @@
+# Conventions every package follows
+
+## Environment variables (one `.env` at the repo root; `.env.example` documents them)
+
+| Variable | Used by | Values / example |
+|---|---|---|
+| `MODE` | all | `dev` \| `self` \| `cloud` |
+| `DATABASE_URL` | api, agent | `postgres://brokerhub:brokerhub@localhost:5432/brokerhub` |
+| `PUBLIC_URL` | api | Base URL of the API, e.g. `http://localhost:8787` / `https://api.example.com` |
+| `APP_URL` | api | Base URL of the web app, e.g. `http://localhost:8081` / `https://app.example.com` |
+| `BETTER_AUTH_SECRET` | api | 32+ random bytes |
+| `ENCRYPTION_KEY` | db | 32 bytes, base64 — encrypts PII columns |
+| `FILES_DIR` / `S3_BUCKET` | api, agent | Local folder for raw mail + screenshots, or the S3 bucket in cloud |
+| `MAIL_DRIVER` | mail | `mailpit` \| `smtp` \| `ses` |
+| `MAIL_DOMAIN` | mail | Domain customer mailboxes live on: `mail.localhost` (dev), your mail domain (cloud) |
+| `MAILPIT_SMTP_HOST`, `MAILPIT_SMTP_PORT`, `MAILPIT_API_URL` | mail | `localhost`, `1025`, `http://localhost:8025` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE` | mail (self) | The person's own mailbox |
+| `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASS` | mail (self) | Same mailbox, for replies |
+| `SELF_MAILBOX` | mail (self) | The address letters are sent from in self mode |
+| `AWS_REGION`, `SES_INBOUND_BUCKET`, `SES_SNS_TOPIC_ARN`, `SES_CONFIGURATION_SET` | mail (cloud) | |
+| `MAIL_REDIRECT_TO` | mail | Staging safety: every outbound letter goes here instead |
+| `OPENROUTER_API_KEY` | agent, browser | |
+| `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
+| `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
+| `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose) |
+| `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
+| `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
+| `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |
+
+## Package entry points (names the integration relies on)
+
+- `@brokerhub/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
+- `@brokerhub/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv }): AgentRunner`
+  and `export function createBrowserClient(env: NodeJS.ProcessEnv): BrowserClient`
+  and `export function applyEffects(...)` (deterministic executor of `core` transition effects)
+- `@brokerhub/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
+- `apps/api`: `pnpm --filter @brokerhub/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @brokerhub/api migrate` applies migrations
+- `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `GET /health`
+- `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @brokerhub/app web` / `ios` / `android`; `expo export -p web` builds the static web app
+
+## Rules
+
+- TypeScript strict, ESM, Node 22, pnpm 10. Exact dependency versions, each published at least two weeks ago.
+- Never modify `packages/core`, `packages/broker-data` or `packages/contracts` in a feature branch. If a contract has to
+  change, say so in your report.
+- Letters are only ever produced by `@brokerhub/core` `letter()`. Models never write legal text.
+- Never upload or request identity documents. Never open links from mail unless `core.linkAllowed()` says so.
+- Every action that changes a request goes through `core.transition()` and writes an `events` row.
+- Commit messages end with:
+  ```
+  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
+  Claude-Session: https://claude.ai/code/session_01Ve35jY4w1FgC4MUrRe4ZN8
+  ```
