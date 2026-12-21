@@ -26,27 +26,27 @@ importers:
       '@better-auth/expo':
         specifier: 1.7.29
         version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.1)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.29(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.7))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@3.2.4(@types/node@22.15.30)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)))(better-call@1.4.6(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.1)(react@19.3.0))(expo-secure-store@58.0.3(expo@58.1.1))(expo-web-browser@58.1.0(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))
-      '@brokerhub/agent':
-        specifier: workspace:*
-        version: link:../../packages/agent
-      '@brokerhub/broker-data':
-        specifier: workspace:*
-        version: link:../../packages/broker-data
-      '@brokerhub/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@brokerhub/core':
-        specifier: workspace:*
-        version: link:../../packages/core
-      '@brokerhub/db':
-        specifier: workspace:*
-        version: link:../../packages/db
-      '@brokerhub/mail':
-        specifier: workspace:*
-        version: link:../../packages/mail
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.23)
+      '@quill/agent':
+        specifier: workspace:*
+        version: link:../../packages/agent
+      '@quill/broker-data':
+        specifier: workspace:*
+        version: link:../../packages/broker-data
+      '@quill/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@quill/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@quill/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@quill/mail':
+        specifier: workspace:*
+        version: link:../../packages/mail
       better-auth:
         specifier: 1.7.29
         version: 1.7.29(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.7))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@3.2.4(@types/node@22.15.30)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15))
@@ -71,18 +71,18 @@ importers:
       '@better-auth/expo':
         specifier: 1.7.29
         version: 1.7.29(@better-auth/core@1.7.29(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@3.25.76))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.29(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.7))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@3.2.4(@types/node@22.15.30)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)))(better-call@1.4.6(zod@3.25.76))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.1)(react@19.3.0))(expo-secure-store@58.0.3(expo@58.1.1))(expo-web-browser@58.1.0(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))
-      '@brokerhub/contracts':
-        specifier: workspace:*
-        version: link:../../packages/contracts
-      '@brokerhub/core':
-        specifier: workspace:*
-        version: link:../../packages/core
       '@expo/metro-runtime':
         specifier: 58.0.18
         version: 58.0.18(@expo/log-box@58.0.16)(expo@58.1.1)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
       '@expo/vector-icons':
         specifier: 15.1.1
         version: 15.1.1(expo-font@58.0.12(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
+      '@quill/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@quill/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@tanstack/react-query':
         specifier: 5.108.6
         version: 5.108.6(@types/react@19.3.3)(react@19.3.0)
@@ -180,34 +180,34 @@ importers:
 
   packages/agent:
     dependencies:
-      '@brokerhub/broker-data':
-        specifier: workspace:*
-        version: link:../broker-data
-      '@brokerhub/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@brokerhub/core':
-        specifier: workspace:*
-        version: link:../core
       '@earendil-works/pi-agent-core':
         specifier: 1.8.0
         version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.4)(zod@3.25.76)
       '@earendil-works/pi-ai':
         specifier: 1.8.0
         version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.4)(zod@3.25.76)
+      '@quill/broker-data':
+        specifier: workspace:*
+        version: link:../broker-data
+      '@quill/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@quill/core':
+        specifier: workspace:*
+        version: link:../core
       zod:
         specifier: 3.25.76
         version: 3.25.76
 
   packages/broker-data:
     dependencies:
-      '@brokerhub/core':
+      '@quill/core':
         specifier: workspace:*
         version: link:../core
 
   packages/contracts:
     dependencies:
-      '@brokerhub/core':
+      '@quill/core':
         specifier: workspace:*
         version: link:../core
       zod:
@@ -218,10 +218,10 @@ importers:
 
   packages/db:
     dependencies:
-      '@brokerhub/contracts':
+      '@quill/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@brokerhub/core':
+      '@quill/core':
         specifier: workspace:*
         version: link:../core
       drizzle-orm:
@@ -243,7 +243,7 @@ importers:
       '@aws-sdk/client-sesv2':
         specifier: 3.1185.0
         version: 3.1185.0
-      '@brokerhub/contracts':
+      '@quill/contracts':
         specifier: workspace:*
         version: link:../contracts
       imapflow:

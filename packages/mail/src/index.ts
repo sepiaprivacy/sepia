@@ -1,11 +1,11 @@
-// @brokerhub/mail: one mailbox per customer, behind MAIL_DRIVER.
+// @quill/mail: one mailbox per customer, behind MAIL_DRIVER.
 //   mailpit  local development (SMTP to Mailpit, poll its REST API)
 //   smtp     self-hosted: the person's own mailbox (SMTP out, IMAP in)
 //   ses      cloud: SES out, SES receipt rule -> S3 + SNS webhook in
 // All drivers send plain-text letters only, with our own Message-ID and proper threading headers, honour
 // MAIL_REDIRECT_TO (staging), and rate-limit sends per process (MAIL_MAX_PER_SECOND, default 5).
 
-import type { MailDriver } from '@brokerhub/contracts'
+import type { MailDriver } from '@quill/contracts'
 import { addressOf, createRateLimiter, domainOf, intEnv, required } from './common.ts'
 import { createMailpitDriver } from './mailpit.ts'
 import { createSesDriver } from './ses.ts'

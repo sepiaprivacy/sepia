@@ -1,5 +1,5 @@
 # Output names match the .env variable names (docs/CONVENTIONS.md), so they can be pasted as they are.
-#   terraform output -raw env_file      everything for /opt/brokerhub/.env (includes secret keys)
+#   terraform output -raw env_file      everything for /opt/quill/.env (includes secret keys)
 #   terraform output dns_records        records to create at your DNS provider when Route 53 is not used
 
 output "AWS_REGION" {
@@ -78,7 +78,7 @@ output "dns_records" {
 }
 
 output "env_file" {
-  description = "Lines for /opt/brokerhub/.env (merge with deploy/production.env.example)."
+  description = "Lines for /opt/quill/.env (merge with deploy/production.env.example)."
   sensitive   = true
   value       = <<-EOT
     MODE=cloud

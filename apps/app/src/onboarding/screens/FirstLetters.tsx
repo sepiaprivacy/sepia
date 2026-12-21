@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { letter, newRequest, type Broker, type JurisdictionId } from '@brokerhub/core'
+import { letter, newRequest, type Broker, type JurisdictionId } from '@quill/core'
 import { api, queryKeys } from '../../api'
 import { Text } from '../../components/Text'
 import { FAMOUS_BROKERS, REGISTRY } from '../../data/brokerFacts'
@@ -16,7 +16,7 @@ import type { OnboardingController } from '../state'
 
 export const FIRST_BATCH = 20
 
-/** Preview of the real first letter, rendered by @brokerhub/core from the person's own details. */
+/** Preview of the real first letter, rendered by @quill/core from the person's own details. */
 export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
   const me = useQuery({ queryKey: queryKeys.me, queryFn: () => api.me() })

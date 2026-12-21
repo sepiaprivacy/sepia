@@ -1,7 +1,7 @@
 variable "name" {
   description = "Prefix for every resource name."
   type        = string
-  default     = "brokerhub"
+  default     = "quill"
 }
 
 variable "region" {

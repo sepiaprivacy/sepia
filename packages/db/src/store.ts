@@ -4,8 +4,8 @@
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
-import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, Store, Task } from '@brokerhub/contracts'
-import type { JurisdictionId, Profile, ReplyKind, Request } from '@brokerhub/core'
+import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, Store, Task } from '@quill/contracts'
+import type { JurisdictionId, Profile, ReplyKind, Request } from '@quill/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { user } from './auth-schema.ts'

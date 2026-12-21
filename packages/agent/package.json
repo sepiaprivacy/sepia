@@ -1,5 +1,5 @@
 {
-  "name": "@brokerhub/agent",
+  "name": "@quill/agent",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -9,9 +9,9 @@
   },
   "files": ["src", "SKILL.md"],
   "dependencies": {
-    "@brokerhub/broker-data": "workspace:*",
-    "@brokerhub/contracts": "workspace:*",
-    "@brokerhub/core": "workspace:*",
+    "@quill/broker-data": "workspace:*",
+    "@quill/contracts": "workspace:*",
+    "@quill/core": "workspace:*",
     "@earendil-works/pi-agent-core": "1.8.0",
     "@earendil-works/pi-ai": "1.8.0",
     "zod": "3.25.76"

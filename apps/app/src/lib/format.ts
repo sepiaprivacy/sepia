@@ -1,4 +1,4 @@
-import type { Group } from '@brokerhub/contracts'
+import type { Group } from '@quill/contracts'
 
 /** "BeenVerified, LLC and its subsidiaries and affiliates" -> "BeenVerified". */
 export function brandName(name: string): string {

@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from .models import FillRequest, FillResult
 
-log = logging.getLogger('brokerhub.browser.jobs')
+log = logging.getLogger('quill.browser.jobs')
 
 Runner = Callable[[FillRequest], Awaitable[FillResult]]
 

@@ -5,7 +5,7 @@
 | Variable | Used by | Values / example |
 |---|---|---|
 | `MODE` | all | `dev` \| `self` \| `cloud` |
-| `DATABASE_URL` | api, agent | `postgres://brokerhub:brokerhub@localhost:5432/brokerhub` |
+| `DATABASE_URL` | api, agent | `postgres://quill:quill@localhost:5432/quill` |
 | `PUBLIC_URL` | api | Base URL of the API, e.g. `http://localhost:8787` / `https://api.example.com` |
 | `APP_URL` | api | Base URL of the web app, e.g. `http://localhost:8081` / `https://app.example.com` |
 | `BETTER_AUTH_SECRET` | api | 32+ random bytes |
@@ -30,21 +30,21 @@
 
 ## Package entry points (names the integration relies on)
 
-- `@brokerhub/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
-- `@brokerhub/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv }): AgentRunner`
+- `@quill/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
+- `@quill/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv }): AgentRunner`
   and `export function createBrowserClient(env: NodeJS.ProcessEnv): BrowserClient`
   and `export function applyEffects(...)` (deterministic executor of `core` transition effects)
-- `@brokerhub/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
-- `apps/api`: `pnpm --filter @brokerhub/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @brokerhub/api migrate` applies migrations
+- `@quill/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
+- `apps/api`: `pnpm --filter @quill/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @quill/api migrate` applies migrations
 - `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `GET /health`
-- `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @brokerhub/app web` / `ios` / `android`; `expo export -p web` builds the static web app
+- `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @quill/app web` / `ios` / `android`; `expo export -p web` builds the static web app
 
 ## Rules
 
 - TypeScript strict, ESM, Node 22, pnpm 10. Exact dependency versions, each published at least two weeks ago.
 - Never modify `packages/core`, `packages/broker-data` or `packages/contracts` in a feature branch. If a contract has to
   change, say so in your report.
-- Letters are only ever produced by `@brokerhub/core` `letter()`. Models never write legal text.
+- Letters are only ever produced by `@quill/core` `letter()`. Models never write legal text.
 - Never upload or request identity documents. Never open links from mail unless `core.linkAllowed()` says so.
 - Every action that changes a request goes through `core.transition()` and writes an `events` row.
 - Commit messages end with:

@@ -1,4 +1,4 @@
-// Quill, the Broker Hub guide: a small hedgehog postie. Spines because hedgehogs protect themselves; a quill because
+// Quill, the Quill guide: a small hedgehog postie. Spines because hedgehogs protect themselves; a quill because
 // Quill writes your letters; a green satchel because the letters go out from your own mailbox. See docs/QUILL.md.
 
 import { useEffect } from 'react'

@@ -1,4 +1,4 @@
-import { ROUTES, type Dashboard, type Me, type RequestDetail, type Task } from '@brokerhub/contracts'
+import { ROUTES, type Dashboard, type Me, type RequestDetail, type Task } from '@quill/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { ApiError, type Api } from './types'
@@ -27,7 +27,7 @@ async function call<T>(name: RouteName, opts: { params?: Record<string, string>;
       body: opts.body === undefined ? (method === 'POST' ? '{}' : undefined) : JSON.stringify(opts.body),
     })
   } catch {
-    throw new ApiError(0, `Can't reach Broker Hub at ${config.apiUrl}. Check your connection.`)
+    throw new ApiError(0, `Can't reach Quill at ${config.apiUrl}. Check your connection.`)
   }
   const text = await res.text()
   const data = text ? safeJson(text) : null

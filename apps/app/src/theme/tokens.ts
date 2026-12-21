@@ -1,4 +1,4 @@
-import type { Group } from '@brokerhub/contracts'
+import type { Group } from '@quill/contracts'
 
 /** Colour tokens. Every pair used for text on a background meets WCAG AA (4.5:1) in both schemes. */
 export interface Palette {

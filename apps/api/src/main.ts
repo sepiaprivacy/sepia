@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server'
-import { runMigrations } from '@brokerhub/db'
+import { runMigrations } from '@quill/db'
 import { createApp } from './app.ts'
 import { startRuntime } from './runtime.ts'
 import { loadDotEnv } from './env.ts'
@@ -11,7 +11,7 @@ const deps = createDeps(process.env)
 const { env, log } = deps
 
 if (env.mode !== 'cloud') {
-  // Local modes migrate on boot; cloud runs `pnpm --filter @brokerhub/api migrate` as a deploy step.
+  // Local modes migrate on boot; cloud runs `pnpm --filter @quill/api migrate` as a deploy step.
   await runMigrations(env.databaseUrl)
 }
 await ensureLocalUser(deps)

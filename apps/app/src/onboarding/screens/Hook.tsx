@@ -29,7 +29,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
       <View style={{ gap: space.md }}>
         <Headline size="display" text="Your name is for sale. Let's take it back." highlight="take it back" />
         <Lead>
-          {REGISTRY.brokers} registered data brokers buy and sell people's names, addresses, phone numbers and habits. Broker Hub gives you an agent that makes them delete yours.
+          {REGISTRY.brokers} registered data brokers buy and sell people's names, addresses, phone numbers and habits. Quill gives you an agent that makes them delete yours.
         </Lead>
         <Text variant="caption" tone="faint">
           About 3 minutes to set up. Nothing is sent until you approve it.

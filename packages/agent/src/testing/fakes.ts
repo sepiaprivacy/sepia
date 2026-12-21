@@ -1,4 +1,4 @@
-import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail } from '@brokerhub/contracts'
+import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail } from '@quill/contracts'
 
 export interface FakeMail extends MailDriver {
   sent: (OutboundMail & { messageId: string })[]

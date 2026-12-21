@@ -26,7 +26,7 @@ jobs:
           cp .env.example .env
           for p in dev self web; do docker compose --profile "$p" config --quiet; done
           cat > /tmp/prod.env <<'ENV'
-          IMAGE_PREFIX=ghcr.io/example/broker-hub
+          IMAGE_PREFIX=ghcr.io/example/quill
           API_HOST=api.example.com
           APP_HOST=app.example.com
           ACME_EMAIL=ops@example.com

@@ -14,7 +14,7 @@ from .jobs import JobQueue, QueueFull, Runner
 from .models import FillRequest, FillResult
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s %(message)s')
-log = logging.getLogger('brokerhub.browser')
+log = logging.getLogger('quill.browser')
 
 
 def create_app(settings: Settings | None = None, runner: Runner | None = None) -> FastAPI:
@@ -40,7 +40,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 		)
 		yield
 
-	app = FastAPI(title='Broker Hub browser service', version='0.1.0', lifespan=lifespan)
+	app = FastAPI(title='Quill browser service', version='0.1.0', lifespan=lifespan)
 	app.state.queue = queue
 	app.state.settings = settings
 

@@ -14,7 +14,7 @@ export type PushResult = 'granted' | 'denied' | 'unsupported'
 export async function enablePush(): Promise<PushResult> {
   if (Platform.OS === 'web') return 'unsupported'
   if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('default', { name: 'Broker Hub', importance: Notifications.AndroidImportance.DEFAULT })
+    await Notifications.setNotificationChannelAsync('default', { name: 'Quill', importance: Notifications.AndroidImportance.DEFAULT })
   }
   const current = await Notifications.getPermissionsAsync()
   const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status

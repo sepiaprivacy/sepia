@@ -1,7 +1,7 @@
-import { brokers as registry, type BrokerRecord } from '@brokerhub/broker-data'
-import type { Broker } from '@brokerhub/core'
+import { brokers as registry, type BrokerRecord } from '@quill/broker-data'
+import type { Broker } from '@quill/core'
 
-/** The brokers an agent works through. Defaults to the official registries in @brokerhub/broker-data. */
+/** The brokers an agent works through. Defaults to the official registries in @quill/broker-data. */
 export interface BrokerDirectory {
   get(id: string): Broker | undefined
   /** Brokers a first letter can be emailed to, in the fixed order letters go out. */

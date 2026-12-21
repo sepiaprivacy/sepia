@@ -3,8 +3,8 @@ import { Alert, Platform, Pressable, Switch, View } from 'react-native'
 import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { AddEmailInput } from '@brokerhub/contracts'
-import { LAWS } from '@brokerhub/core'
+import { AddEmailInput } from '@quill/contracts'
+import { LAWS } from '@quill/core'
 import { api, queryKeys, useDashboard, useMe } from '../../src/api'
 import { mockAuth } from '../../src/api/mock'
 import { useSession } from '../../src/auth/session'
@@ -166,7 +166,7 @@ export default function Settings() {
           onPress={async () => {
             // Placeholder: the API has no delete-account route yet (see README). Deleting must also revoke the
             // authorization, close the mailbox and erase stored mail and screenshots.
-            await confirm('Delete your account?', 'Account deletion is coming soon. Until then, email privacy@brokerhub.app and we will delete everything within 30 days.', 'OK')
+            await confirm('Delete your account?', 'Account deletion is coming soon. Until then, email privacy@quill.app and we will delete everything within 30 days.', 'OK')
           }}
         />
         {config.mock ? (
@@ -184,7 +184,7 @@ export default function Settings() {
         ) : null}
       </Section>
       <Text variant="caption" tone="faint" center>
-        Broker Hub · {config.mock ? 'demo data' : config.apiUrl}
+        Quill · {config.mock ? 'demo data' : config.apiUrl}
       </Text>
     </Screen>
   )

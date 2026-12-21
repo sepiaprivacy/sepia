@@ -1,6 +1,6 @@
-# Run Broker Hub for yourself
+# Run Quill for yourself
 
-Broker Hub can run entirely on your own computer, for you or your household. Nobody else sees your data: letters go
+Quill can run entirely on your own computer, for you or your household. Nobody else sees your data: letters go
 out from a mailbox you own, replies come back to it, and forms are filled in a browser on your own internet
 connection (which triggers fewer CAPTCHAs than a data-center server does). This is `MODE=self`.
 
@@ -41,7 +41,7 @@ Use an **app password**, never your main password. The app only needs this one m
 ## 3. Configure and start
 
 ```sh
-git clone <repo-url> broker-hub && cd broker-hub
+git clone <repo-url> quill && cd quill
 scripts/dev.sh --self
 ```
 
@@ -87,12 +87,12 @@ Containers restart on their own after a reboot once Docker is running (`restart:
 
 - Everything listens on `127.0.0.1` only. Other devices on your network cannot reach the API, the web app or the
   database.
-- Your data lives in Docker volumes on this computer (`brokerhub_pgdata`, `brokerhub_files`). Personal details are
+- Your data lives in Docker volumes on this computer (`quill_pgdata`, `quill_files`). Personal details are
   encrypted in the database with `ENCRYPTION_KEY` from `.env`: back up `.env` somewhere safe. Losing it means losing
   the encrypted data.
 - Back up the database now and then:
   ```sh
-  docker compose exec -T postgres pg_dump -U brokerhub -Fc brokerhub > brokerhub-$(date +%F).dump
+  docker compose exec -T postgres pg_dump -U quill -Fc quill > quill-$(date +%F).dump
   ```
 - The agent sends legal requests in your name, only from fixed templates, and never uploads ID documents.
 

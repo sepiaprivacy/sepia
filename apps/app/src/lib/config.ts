@@ -1,4 +1,4 @@
-import type { Mode } from '@brokerhub/contracts'
+import type { Mode } from '@quill/contracts'
 
 const rawMode = process.env.EXPO_PUBLIC_MODE
 const mode: Mode = rawMode === 'self' || rawMode === 'dev' ? rawMode : 'cloud'
@@ -14,7 +14,7 @@ export const config = {
     process.env.EXPO_PUBLIC_MOCK_START === 'dashboard' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('demo=dashboard'))
       ? ('dashboard' as const)
       : ('onboarding' as const),
-  scheme: 'brokerhub',
+  scheme: 'quillprivacy',
   /** Refresh cadence for the dashboard while the app is in the foreground. */
   refreshMs: 30_000,
 } as const

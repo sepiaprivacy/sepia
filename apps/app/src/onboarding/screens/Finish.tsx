@@ -24,7 +24,7 @@ function MockNotification({ title, body, delay }: { title: string; body: string;
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
             <Text variant="caption" style={{ fontWeight: '700' }}>
-              Broker Hub
+              Quill
             </Text>
             <Text variant="caption" tone="faint">
               now

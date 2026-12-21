@@ -1,9 +1,9 @@
 // Turning stored rows into the contract shapes: Me, Dashboard, RequestDetail.
 
-import { brokers, type BrokerRecord } from '@brokerhub/broker-data'
-import type { ActivityItem, Dashboard, Group, Me, Mode, OnboardingStep, RequestDetail, RequestRow, Totals } from '@brokerhub/contracts'
-import { law, type Request, type RequestState } from '@brokerhub/core'
-import type { Customer } from '@brokerhub/db'
+import { brokers, type BrokerRecord } from '@quill/broker-data'
+import type { ActivityItem, Dashboard, Group, Me, Mode, OnboardingStep, RequestDetail, RequestRow, Totals } from '@quill/contracts'
+import { law, type Request, type RequestState } from '@quill/core'
+import type { Customer } from '@quill/db'
 import type { Deps } from './wiring.ts'
 
 export const BROKERS: ReadonlyMap<string, BrokerRecord> = new Map(brokers.map((b) => [b.id, b]))

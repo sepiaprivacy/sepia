@@ -1,6 +1,6 @@
-# Broker Hub browser service: Browser Use + Playwright Chromium behind POST /fill on :8790.
-# Build from this directory:  docker build -t brokerhub-browser services/browser
-# Run:  docker run --rm -p 8790:8790 --shm-size=1g -e OPENROUTER_API_KEY -e BROWSER_MODEL brokerhub-browser
+# Quill browser service: Browser Use + Playwright Chromium behind POST /fill on :8790.
+# Build from this directory:  docker build -t quill-browser services/browser
+# Run:  docker run --rm -p 8790:8790 --shm-size=1g -e OPENROUTER_API_KEY -e BROWSER_MODEL quill-browser
 
 # Official Playwright image: Ubuntu 24.04 (Python 3.12), Chromium and every system library it needs, user pwuser.
 # Its Playwright version must match the `playwright` pin in pyproject.toml so the bundled browsers line up.

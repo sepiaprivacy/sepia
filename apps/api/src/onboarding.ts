@@ -2,9 +2,9 @@
 // The mailbox step needs no input: once everything before it is done, `advance` provisions the mailbox, writes a
 // draft request for every broker and puts the "approve your first letters" card in the person's queue.
 
-import { brokers } from '@brokerhub/broker-data'
-import { newRef, newRequest, type Request } from '@brokerhub/core'
-import type { Customer } from '@brokerhub/db'
+import { brokers } from '@quill/broker-data'
+import { newRef, newRequest, type Request } from '@quill/core'
+import type { Customer } from '@quill/db'
 import { onboardingStep } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -82,9 +82,9 @@ export async function sendEmailConfirmation(deps: Deps, userId: string, address:
   if (alreadyVerified || !token) return
   const link = `${deps.env.publicUrl}/api/emails/confirm?token=${encodeURIComponent(token)}`
   await deps.mail.send({
-    from: `Broker Hub <no-reply@${deps.env.mailDomain}>`,
+    from: `Quill Privacy <no-reply@${deps.env.mailDomain}>`,
     to: address,
-    subject: 'Confirm this address for Broker Hub',
+    subject: 'Confirm this address for Quill',
     text: `Confirm that brokers may know you by this address, so your agent can ask them to delete it:\n\n${link}\n\nIf you did not ask for this, ignore this email.`,
   })
   await deps.store.addEvent(userId, { actor: 'system', kind: 'email_confirmation_sent', ref: null, summary: 'Confirmation link sent to an address you added.' })

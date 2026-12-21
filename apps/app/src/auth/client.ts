@@ -6,7 +6,7 @@ import { magicLinkClient } from 'better-auth/client/plugins'
 import { expoClient, getSetCookie, storageAdapter } from '@better-auth/expo/client'
 import { config } from '../lib/config'
 
-const STORAGE_PREFIX = 'brokerhub'
+const STORAGE_PREFIX = 'quill'
 
 /**
  * Better Auth against `${EXPO_PUBLIC_API_URL}/api/auth`. On iOS/Android the session cookie lives in SecureStore and
