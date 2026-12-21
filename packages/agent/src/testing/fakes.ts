@@ -1,0 +1,62 @@
+import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail } from '@brokerhub/contracts'
+
+export interface FakeMail extends MailDriver {
+  sent: (OutboundMail & { messageId: string })[]
+}
+
+export function createFakeMail(domain = 'mail.test'): FakeMail {
+  let n = 0
+  const mail: FakeMail = {
+    kind: 'mailpit',
+    sent: [],
+    async send(m) {
+      const messageId = `<out-${++n}@${domain}>`
+      mail.sent.push({ ...m, messageId })
+      return { messageId }
+    },
+    async provisionMailbox(hint) {
+      return `${hint}@${domain}`
+    },
+    async poll() {
+      return []
+    },
+  }
+  return mail
+}
+
+export type FillScript = (req: FillRequest, call: number) => Partial<FillResult> & { outcome: FillResult['outcome'] }
+
+export interface FakeBrowser extends BrowserClient {
+  calls: FillRequest[]
+  script: FillScript
+}
+
+export function createFakeBrowser(script: FillScript = () => ({ outcome: 'submitted' })): FakeBrowser {
+  const browser: FakeBrowser = {
+    calls: [],
+    script,
+    async fill(req) {
+      browser.calls.push(structuredClone(req))
+      const r = browser.script(req, browser.calls.length)
+      return { finalUrl: req.url, screenshot: null, notes: '', steps: 3, model: 'fake-browser', seconds: 1, ...r }
+    },
+  }
+  return browser
+}
+
+/** A broker reply as the mail pipeline would hand it over. */
+export function inbound(p: { from: string; to: string; subject: string; text: string; inReplyTo?: string; spf?: InboundMail['spf']; dkim?: InboundMail['dkim']; at?: number }): InboundMail {
+  return {
+    to: p.to,
+    from: p.from,
+    subject: p.subject,
+    text: p.text,
+    messageId: `<in-${Math.random().toString(36).slice(2)}@${p.from.split('@')[1] ?? 'x'}>`,
+    ...(p.inReplyTo ? { inReplyTo: p.inReplyTo } : {}),
+    references: p.inReplyTo ? [p.inReplyTo] : [],
+    spf: p.spf ?? 'pass',
+    dkim: p.dkim ?? 'pass',
+    receivedAt: p.at ?? Date.now(),
+    raw: '',
+  }
+}

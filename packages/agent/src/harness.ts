@@ -1,0 +1,190 @@
+// The model loop behind one interface, so the harness can be swapped (Pi today; anything that can run a tool loop
+// tomorrow). A harness only knows how to ask a model and call the tools it is given. It gets no file, shell or edit
+// tools of any kind: the agent reads hostile content (broker mail, web pages), so our tools are all it can touch.
+
+import { Agent, type AgentTool, type StreamFn } from '@earendil-works/pi-agent-core'
+import { createModels, type Api, type AssistantMessage, type Model, type MutableModels } from '@earendil-works/pi-ai'
+import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
+import { z } from 'zod/v4'
+
+export interface ToolOutput {
+  ok: boolean
+  /** What the model reads. Short. */
+  result: string
+}
+
+export interface HarnessTool {
+  name: string
+  description: string
+  schema: z.ZodType
+  /** Receives the model's raw arguments; validation happens inside (see tools.ts). */
+  execute(args: unknown): Promise<ToolOutput>
+}
+
+export interface HarnessRun {
+  model: string
+  system: string
+  prompt: string
+  tools: HarnessTool[]
+  /** Model requests allowed. */
+  maxSteps: number
+  /** Tool calls allowed. */
+  maxToolCalls: number
+  /** Spend allowed, in US dollars. */
+  maxCostUsd: number
+  /** Called for every tool call the harness refused before it reached a tool: unknown tool, invalid arguments, budget. */
+  onRejected?: (tool: string, args: unknown, reason: string) => Promise<void>
+}
+
+export type HarnessStop = 'done' | 'max_steps' | 'max_tool_calls' | 'max_cost' | 'error'
+
+export interface HarnessResult {
+  model: string
+  steps: number
+  toolCalls: number
+  /** Billed cost when the provider reports it (OpenRouter does), otherwise the catalog estimate. */
+  costUsd: number
+  stop: HarnessStop
+  error?: string
+  finalText: string
+}
+
+export interface AgentHarness {
+  readonly name: string
+  run(run: HarnessRun): Promise<HarnessResult>
+}
+
+/** JSON Schema for a tool's arguments, as models expect it. */
+export function toolParameters(schema: z.ZodType): Record<string, unknown> {
+  const { $schema: _drop, ...json } = z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>
+  return json
+}
+
+export interface PiHarnessOptions {
+  /** OpenRouter key. Required unless `streamFn` is given. */
+  apiKey?: string
+  /** Replaces the OpenRouter call (tests use a scripted model here). */
+  streamFn?: StreamFn
+  /** Maps a model id to a Pi model. Defaults to OpenRouter's catalog. */
+  resolveModel?: (id: string) => Model<Api>
+}
+
+let openrouter: MutableModels | undefined
+function openrouterModels(): MutableModels {
+  if (!openrouter) {
+    openrouter = createModels()
+    openrouter.setProvider(openrouterProvider())
+  }
+  return openrouter
+}
+
+/** An OpenRouter model id Pi's bundled catalog does not know yet: same API, prices come from OpenRouter's bill. */
+export function openrouterModel(id: string): Model<Api> {
+  const models = openrouterModels()
+  const known = models.getModel('openrouter', id)
+  if (known) return known
+  const template = models.getModels('openrouter').find((m) => m.api === 'openai-completions')
+  if (!template) throw new Error('Pi has no OpenRouter models')
+  return { ...template, id, name: id, reasoning: false, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } as Model<Api>
+}
+
+/**
+ * Pi (`@earendil-works/pi-agent-core`): the smallest part of Pi that runs an agent loop. It ships no tools of its own;
+ * the agent gets only `run.tools`. OpenRouter runs in-process through `@earendil-works/pi-ai`.
+ */
+export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
+  const resolveModel = options.resolveModel ?? openrouterModel
+  const streamFn: StreamFn =
+    options.streamFn ??
+    ((model, context, streamOptions) => openrouterModels().streamSimple(model, context, { ...streamOptions, apiKey: options.apiKey }))
+
+  return {
+    name: 'pi',
+    async run(run) {
+      if (!options.streamFn && !options.apiKey) {
+        return { model: run.model, steps: 0, toolCalls: 0, costUsd: 0, stop: 'error', error: 'OPENROUTER_API_KEY is not set', finalText: '' }
+      }
+      let steps = 0
+      let toolCalls = 0
+      let costUsd = 0
+      let stop: HarnessStop = 'done'
+      let error: string | undefined
+      let finalText = ''
+      const executed = new Set<string>()
+      const started = new Map<string, unknown>()
+
+      const tools: AgentTool<any>[] = run.tools.map((t) => ({
+        name: t.name,
+        label: t.name,
+        description: t.description,
+        parameters: toolParameters(t.schema),
+        executionMode: 'sequential',
+        execute: async (id: string, params: unknown) => {
+          executed.add(id)
+          const out = await t.execute(params)
+          return { content: [{ type: 'text', text: out.result }], details: { ok: out.ok }, ...(out.ok ? {} : { isError: true }) }
+        },
+      }))
+
+      const agent = new Agent({
+        initialState: { systemPrompt: run.system, model: resolveModel(run.model), thinkingLevel: 'off', tools },
+        streamFn,
+        toolExecution: 'sequential',
+        // No attribution headers: providers do not need to know which app or customer is calling.
+        identity: { attribution: null },
+        beforeToolCall: async () => {
+          if (toolCalls >= run.maxToolCalls) {
+            stop = 'max_tool_calls'
+            return { block: true, reason: 'The tool budget for this turn is used up. Stop now; you will be woken again.', terminate: true }
+          }
+          toolCalls += 1
+          return undefined
+        },
+        finishTurn: async ({ message }) => {
+          steps += 1
+          costUsd += message.usage?.cost?.total ?? 0
+          if (message.stopReason === 'error' || message.stopReason === 'aborted') {
+            stop = 'error'
+            error = message.errorMessage ?? message.stopReason
+            return { action: 'end' }
+          }
+          const text = message.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n').trim()
+          if (text) finalText = text
+          if (stop === 'max_tool_calls') return { action: 'end' }
+          if (costUsd >= run.maxCostUsd) {
+            stop = 'max_cost'
+            return { action: 'end' }
+          }
+          if (steps >= run.maxSteps) {
+            stop = 'max_steps'
+            return { action: 'end' }
+          }
+          return undefined
+        },
+      })
+
+      agent.subscribe(async (event) => {
+        if (event.type === 'tool_execution_start') started.set(event.toolCallId, event.args)
+        if (event.type === 'tool_execution_end' && !executed.has(event.toolCallId) && run.onRejected) {
+          const content = (event.result as { content?: { type: string; text?: string }[] } | undefined)?.content ?? []
+          const reason = content.map((c) => c.text ?? '').join(' ').trim() || 'rejected'
+          await run.onRejected(event.toolName, started.get(event.toolCallId), reason)
+        }
+      })
+
+      try {
+        await agent.prompt(run.prompt)
+      } catch (err) {
+        stop = 'error'
+        error = err instanceof Error ? err.message : String(err)
+      }
+      if (!error && agent.state.errorMessage) {
+        stop = 'error'
+        error = agent.state.errorMessage
+      }
+      return { model: run.model, steps, toolCalls, costUsd, stop, ...(error ? { error } : {}), finalText }
+    },
+  }
+}
+
+export type { AssistantMessage }
