@@ -3710,43 +3710,6 @@ wheels = [
 ]
 
 [[package]]
-name = "quill-browser"
-version = "0.1.0"
-source = { virtual = "." }
-dependencies = [
-    { name = "browser-use" },
-    { name = "fastapi" },
-    { name = "httpx" },
-    { name = "playwright" },
-    { name = "pydantic" },
-    { name = "tldextract" },
-    { name = "uvicorn" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "browser-use", specifier = "==0.13.14" },
-    { name = "fastapi", specifier = "==0.165.2" },
-    { name = "httpx", specifier = "==0.28.1" },
-    { name = "playwright", specifier = "==1.65.3" },
-    { name = "pydantic", specifier = "==2.13.5" },
-    { name = "tldextract", specifier = "==5.4.0" },
-    { name = "uvicorn", specifier = "==0.55.0" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = "==9.2.0" },
-    { name = "pytest-asyncio", specifier = "==1.5.0" },
-]
-
-[[package]]
 name = "referencing"
 version = "0.37.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3884,6 +3847,43 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ec/bb/e69e5e628d43f118e0af4fc063c20058faa8635c95a1296764acc8167e27/screeninfo-0.8.1.tar.gz", hash = "sha256:9983076bcc7e34402a1a9e4d7dabf3729411fd2abb3f3b4be7eba73519cd2ed1", size = 10666, upload-time = "2022-09-09T11:35:23.419Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6e/bf/c5205d480307bef660e56544b9e3d7ff687da776abb30c9cb3f330887570/screeninfo-0.8.1-py3-none-any.whl", hash = "sha256:e97d6b173856edcfa3bd282f81deb528188aff14b11ec3e195584e7641be733c", size = 12907, upload-time = "2022-09-09T11:35:21.351Z" },
+]
+
+[[package]]
+name = "sepia-browser"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "browser-use" },
+    { name = "fastapi" },
+    { name = "httpx" },
+    { name = "playwright" },
+    { name = "pydantic" },
+    { name = "tldextract" },
+    { name = "uvicorn" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "browser-use", specifier = "==0.13.14" },
+    { name = "fastapi", specifier = "==0.165.2" },
+    { name = "httpx", specifier = "==0.28.1" },
+    { name = "playwright", specifier = "==1.65.3" },
+    { name = "pydantic", specifier = "==2.13.5" },
+    { name = "tldextract", specifier = "==5.4.0" },
+    { name = "uvicorn", specifier = "==0.55.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "pytest-asyncio", specifier = "==1.5.0" },
 ]
 
 [[package]]
