@@ -6,7 +6,7 @@ settings:
 
 overrides:
   '@esbuild-kit/core-utils>esbuild': 0.25.12
-  '@expo/fingerprint>minimatch': 11.0.8
+  '@expo/fingerprint>minimatch': 11.0.10
   css-select>css-what: 8.1.0
   simple-plist>plist: 5.0.1
   svgo>css-what: 8.1.0
@@ -4354,8 +4354,8 @@ packages:
     resolution: {integrity: sha512-jf84uxzwiuiIVKiOLpfYk7N46TSy8ubTonmneY9vrpHNAnp0QBt2BxWV9dO3/j+BoVAb+a5G6YDPW3M5HOdMWQ==}
     engines: {node: '>=4'}
 
-  minimatch@11.0.8:
-    resolution: {integrity: sha512-nFQuYSTVrGvysVBps5Ih+0BdnYFN/Cj3C816r6+p7yK+FHrVLGE4O4N9AFwykrlNlvM2HYt+Rad1Uiro6h88Ig==}
+  minimatch@11.0.10:
+    resolution: {integrity: sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw==}
     engines: {node: 20 || >=22}
 
   mrmime@2.0.1:
@@ -7292,7 +7292,7 @@ snapshots:
       chalk: 4.1.2
       debug: 4.4.3
       ignore: 5.3.2
-      minimatch: 11.0.8
+      minimatch: 11.0.10
       resolve-from: 5.0.0
       semver: 7.8.6
     transitivePeerDependencies:
@@ -10394,7 +10394,7 @@ snapshots:
 
   mimic-fn@1.2.0: {}
 
-  minimatch@11.0.8:
+  minimatch@11.0.10:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.9
       brace-expansion: 5.1.6
