@@ -42,7 +42,7 @@ const jsonLd = [
 const steps = [
   {
     n: '001', t: 'Audit',
-    b: `A free scan of the big people-search sites, with a screenshot of every listing that shows your address, phone, age or relatives. Plus a report on all ${registry.brokers} brokers registered in California.`,
+    b: `Sepia finds who’s selling you: a free scan of the big people-search sites, with a screenshot of every listing that shows your address, phone, age or relatives. Plus a report on all ${registry.brokers} brokers registered in California.`,
     m: '$0 · no card',
   },
   {
@@ -57,7 +57,7 @@ const steps = [
   },
   {
     n: '004', t: 'It stays gone',
-    b: 'Deadlines tracked to the day, then a reminder, a final notice and a complaint to the regulator. People-search sites re-scanned monthly, and you are removed again when a listing comes back.',
+    b: 'Deadlines tracked to the day, then a reminder, a final notice and a complaint to the regulator. People-search sites re-scanned monthly; if a broker puts you back up for sale, you’re removed again.',
     m: 'Next re-scan in 30 days',
   },
 ]
@@ -69,14 +69,14 @@ const finalDay = timeline[timeline.length - 1]!
 const subject = firstLetter.subject
 ---
 
-<Base description={`Sepia Privacy gets your personal data deleted from data brokers. A free audit shows where you’re listed; then an AI agent sends legal deletion letters, fills broker forms, tracks deadlines and keeps you removed, with proof of every step.`} jsonLd={jsonLd}>
+<Base tagline="Stop being sold by data brokers" description={`Data brokers sell your name, address and phone number. Sepia Privacy takes you off the market: a free audit shows who’s selling you, then an AI agent sends legal deletion letters, fills broker forms, tracks deadlines and keeps you off, with proof of every step.`} jsonLd={jsonLd}>
   <!-- Hero: the data globe, the ink, and the paper disc that opens onto the registry. -->
   <section class="hero" data-hero aria-labelledby="hero-h">
     <div class="hero__stage" data-stage>
       <div class="hero__copy" data-copy>
         <div class="hero__copy-in">
-          <h1 id="hero-h" class="hero__h">Be forgotten.<span>Sepia does the paperwork.</span></h1>
-          <p class="lede hero__lede">Hundreds of companies sell your name, address, phone number and relatives. Sepia is an AI agent that makes them delete it: legal letters from a private mailbox, broker forms filled, excuses answered, deadlines enforced. You get proof of every step.</p>
+          <h1 id="hero-h" class="hero__h">Disappear.<span>Let Sepia do the paperwork.</span></h1>
+          <p class="lede hero__lede">Hundreds of companies buy and sell your name, address, phone number and relatives. Sepia is an AI agent that takes you off the market: legal letters from a private mailbox, broker forms filled, excuses answered, deadlines enforced. You get proof of every step.</p>
           <div class="hero__acts">
             <a class="btn btn--ink" href={links.audit}>Run free audit</a>
             <a class="btn btn--ghost" href="#how">How it works</a>
@@ -90,7 +90,7 @@ const subject = firstLetter.subject
           <canvas data-art></canvas>
           <div class="hud hud--b">
             <div class="hud__bl hud--narrow"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
-            <p class="label hud__br"><span class="dot"></span><span data-status>Listed</span></p>
+            <p class="label hud__br"><span class="dot"></span><span data-status>For sale</span></p>
             <p class="hud__clean" data-clean>Nothing left to sell.</p>
           </div>
         </div>
@@ -107,7 +107,7 @@ const subject = firstLetter.subject
           <div class="reveal__main">
             <p class="label label--lg">What brokers admit · California Delete Act reports, synced {registry.syncedLabel}</p>
             <p class="reveal__big num" data-big={registry.denied} aria-describedby="big-cap">{fmt(registry.denied)}</p>
-            <p id="big-cap" class="reveal__cap">deletion requests that data brokers denied, in their latest reports. <span>Only California makes brokers publish these numbers, under the 2023 Delete Act. This is what they admit to.</span></p>
+            <p id="big-cap" class="reveal__cap">deletion requests that data brokers denied in their latest reports. People who asked to come off the market, and were told no. <span>Only California makes brokers publish these numbers, under the 2023 Delete Act. This is what they admit to.</span></p>
             <dl class="reveal__facts label">
               <div><dt>Received</dt><dd class="num">{fmt(registry.requests)}</dd></div>
               <div><dt>Registered brokers</dt><dd class="num">{fmt(registry.brokers)}</dd></div>
@@ -211,7 +211,7 @@ const subject = firstLetter.subject
   <section id="pricing" class="price ink" aria-labelledby="price-h">
     <div class="wrap">
       <div class="price__head">
-        <h2 id="price-h" class="h2">Find out free.<br />Pay to make it go away.</h2>
+        <h2 id="price-h" class="h2">See who’s selling you, free.<br />Pay to get off the market.</h2>
         <a class="arrow-link" href="/pricing">Every feature, plan by plan</a>
       </div>
       <PlanGrid />
@@ -243,7 +243,7 @@ const subject = firstLetter.subject
   <section class="final ink" aria-labelledby="final-h">
     <canvas data-art data-globe aria-hidden="true"></canvas>
     <div class="final__in">
-      <p class="label label--lg">{registry.brokers} brokers · one agent · your name off the list</p>
+      <p class="label label--lg">{registry.brokers} brokers · one agent · no longer for sale</p>
       <h2 id="final-h" class="final__h">Be hard to find.</h2>
       <p class="lede">Start with the free audit. See every listing, with screenshots, before you pay anything.</p>
       <div class="final__acts">

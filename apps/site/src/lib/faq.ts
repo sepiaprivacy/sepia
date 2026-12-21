@@ -19,7 +19,7 @@ export const faq = [
   },
   {
     q: 'Will brokers email my real inbox?',
-    a: 'No. Sepia gives you a private mailbox that exists only for this. Letters go out from it and brokers reply to it, so your own inbox never gets the replies and the broker never learns your everyday address from us. You see every message in the app.',
+    a: 'No. Sepia gives you a private mailbox that exists only for this. Letters go out from it and brokers reply to it, so your own inbox never gets the replies, and no broker gets your everyday address, one more thing to sell, from us. You see every message in the app.',
   },
   {
     q: 'Will you ask for my ID or Social Security number?',

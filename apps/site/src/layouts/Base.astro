@@ -15,10 +15,12 @@ interface Props {
   og?: string
   jsonLd?: Record<string, unknown>[]
   noindex?: boolean
+  /** The home page's line after the brand, when it should differ from the brand tagline. */
+  tagline?: string
 }
 
-const { title, description, og = 'home', jsonLd = [], noindex = false } = Astro.props
-const fullTitle = title ? `${title} · ${brand.name}` : `${brand.name}: ${brand.tagline}`
+const { title, description, og = 'home', jsonLd = [], noindex = false, tagline = brand.tagline } = Astro.props
+const fullTitle = title ? `${title} · ${brand.name}` : `${brand.name}: ${tagline}`
 const canonical = new URL(Astro.url.pathname.replace(/\/index$/, '/').replace(/(.)\/$/, '$1'), SITE_URL).href
 const ogImage = new URL(`/og/${og}.png`, SITE_URL).href
 
@@ -59,7 +61,7 @@ const ld = [organization, ...jsonLd]
     <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content={`${brand.name}: ${title ?? brand.tagline}`} />
+    <meta property="og:image:alt" content={`${brand.name}: ${title ?? tagline}`} />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content={fullTitle} />
     <meta name="twitter:description" content={description} />

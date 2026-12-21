@@ -24,8 +24,8 @@ const loadFonts = () =>
 export interface Card { title: string; kicker: string }
 
 export const CARDS: Record<string, Card> = {
-  home: { title: 'Unlist yourself. Sepia does the paperwork.', kicker: 'Data broker removal, with proof' },
-  pricing: { title: 'Find out free. Pay to make it go away.', kicker: 'Pricing' },
+  home: { title: 'Disappear. Let Sepia do the paperwork.', kicker: 'Stop being sold · data broker removal' },
+  pricing: { title: 'See who’s selling you, free. Pay to make it stop.', kicker: 'Pricing' },
   'how-it-works': { title: 'Letters, forms, deadlines. Then it keeps you gone.', kicker: 'How it works' },
   security: { title: 'No ID. Encrypted. Yours to delete.', kicker: 'Security' },
   'self-host': { title: 'Run the whole thing yourself. Free.', kicker: 'Open source · MIT' },

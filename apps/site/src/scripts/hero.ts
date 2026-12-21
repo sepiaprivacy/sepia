@@ -321,7 +321,7 @@ export function hero(root: HTMLElement) {
     // Read-outs.
     const shown = q === 0 ? fields : q >= 0.95 ? 0 : Math.round((fields * alive) / Math.max(1, seen))
     if (shown !== lastCount) { for (const el of countEls) el.textContent = shown.toLocaleString('en-US'); lastCount = shown }
-    const status = q === 0 ? 'Listed' : q < 0.2 ? 'Sepia is writing' : q < 0.9 ? 'Deleting' : 'Clean'
+    const status = q === 0 ? 'For sale' : q < 0.2 ? 'Sepia is writing' : q < 0.9 ? 'Deleting' : 'Off the market'
     if (statusEl && status !== lastStatus) { statusEl.textContent = status; lastStatus = status }
     if (!motion) return
     if (cleanEl) cleanEl.style.opacity = String(seg(sNow, T.clean[0], T.clean[1]) * (1 - seg(sNow, T.clean[2], T.clean[3])))
