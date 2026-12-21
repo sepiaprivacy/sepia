@@ -175,6 +175,12 @@ export function createApp(deps: Deps) {
       phone: p.phone ?? null,
     })
     await store.addEvent(userId, { actor: 'user', kind: 'profile_saved', ref: null, summary: 'You saved your profile.' })
+    // The sign-in email is already proven (the magic link was opened), so it is the first known email, confirmed.
+    const user = deps.env.mode === 'self' ? null : await store.getUser(userId)
+    if (user?.email) {
+      const { token } = await store.addKnownEmail(userId, user.email)
+      if (token) await store.confirmEmailToken(token)
+    }
     await advance(deps, userId)
     return c.json(await buildMe(deps, userId))
   })

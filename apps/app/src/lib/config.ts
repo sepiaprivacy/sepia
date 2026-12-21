@@ -19,7 +19,7 @@ export const config = {
   refreshMs: 30_000,
 } as const
 
-/** Sign-in exists only in cloud mode. Self and dev run as the one local user. */
-export const needsSignIn = config.mode === 'cloud'
-/** The signed authorization is a cloud-only step: in self mode the person is acting for themselves. */
-export const needsAuthorization = config.mode === 'cloud'
+/** Sign-in exists in cloud and dev (the API's dev mode is cloud with Mailpit). Self runs as the one local user. */
+export const needsSignIn = config.mode !== 'self'
+/** The signed authorization is skipped only in self mode, where the person is acting for themselves. */
+export const needsAuthorization = config.mode !== 'self'
