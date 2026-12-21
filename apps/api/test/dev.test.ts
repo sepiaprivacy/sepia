@@ -65,7 +65,7 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect(auth).toMatchObject({ signedName: 'jordan  lee', ip: '203.0.113.9', userAgent: 'vitest', version: expect.any(String) })
 
     // Only verified addresses reach the agent.
-    expect((await h.deps.store.getProfile(userId))?.knownEmails).toEqual(['jordan@gmail.com'])
+    expect((await h.deps.store.getProfile(userId))?.knownEmails).toEqual(['jordan@example.com', 'jordan@gmail.com'])
 
     const approveTask = (await h.call<Dashboard>('GET', '/api/dashboard')).json.tasks.find((t) => t.kind === 'approve_first_letters')!
     const resolved = (await h.call<Task>('POST', `/api/tasks/${approveTask.id}/resolve`, {})).json

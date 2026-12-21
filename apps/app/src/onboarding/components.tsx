@@ -74,7 +74,8 @@ export function Headline({ text, highlight, size = 'title' }: { text: string; hi
       {parts ? (
         <>
           {parts[0]}
-          <Text variant={size} color={c.accent}>
+          {/* An inline span inside the heading, not a second heading. */}
+          <Text variant={size} color={c.accent} role={undefined}>
             {parts[1]}
           </Text>
           {parts[2]}

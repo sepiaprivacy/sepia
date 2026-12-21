@@ -34,7 +34,7 @@ describe('createBrowserClient', () => {
     const timeout = (async () => {
       throw Object.assign(new Error('t'), { name: 'TimeoutError' })
     }) as unknown as typeof fetch
-    await expect(createBrowserClient({}, { fetch: timeout }).fill(fillReq)).rejects.toThrow(/timed out after 90s/)
+    await expect(createBrowserClient({}, { fetch: timeout }).fill(fillReq)).rejects.toThrow(/timed out after 180s/)
   })
 })
 
