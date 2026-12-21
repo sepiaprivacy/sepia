@@ -19,9 +19,9 @@ if [[ "$account" != "$ACCOUNT_EXPECTED" ]]; then
 fi
 
 if aws s3api head-bucket --bucket "$BUCKET" 2>/dev/null; then
-  echo "Bucket $BUCKET exists; re-applying settings."
+  echo "Bucket ${BUCKET} exists; re-applying settings."
 else
-  echo "Creating $BUCKET in $REGION…"
+  echo "Creating ${BUCKET} in ${REGION}..."
   aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" >/dev/null
 fi
 
