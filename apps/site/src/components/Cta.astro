@@ -1,0 +1,34 @@
+---
+// The close of an inner page: one line, two buttons, on ink.
+import Edge from './Edge.astro'
+import { links } from '../lib/site'
+interface Props { title?: string; body?: string; secondary?: { href: string; label: string } }
+const {
+  title = 'Start with the free audit.',
+  body = 'See every listing first, with screenshots. Decide about a plan afterwards, or never.',
+  secondary = { href: '/pricing', label: 'See plans' },
+} = Astro.props
+---
+
+<Edge from="paper" />
+<section class="cta ink" aria-label="Get started">
+  <div class="wrap cta__in">
+    <div>
+      <h2 class="h2">{title}</h2>
+      <p class="lede">{body}</p>
+    </div>
+    <div class="cta__acts">
+      <a class="btn btn--paper" href={links.audit}>Run free audit<span class="dot" aria-hidden="true"></span></a>
+      <a class="btn btn--ghost" href={secondary.href}>{secondary.label}</a>
+    </div>
+  </div>
+</section>
+<Edge from="ink" />
+
+<style>
+  .cta { padding-block: 40px 56px; }
+  .cta__in { display: grid; gap: 28px; align-items: end; }
+  .cta .lede { margin-top: 14px; }
+  .cta__acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  @media (min-width: 900px) { .cta__in { grid-template-columns: 1fr auto; } }
+</style>

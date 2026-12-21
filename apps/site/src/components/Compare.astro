@@ -1,0 +1,52 @@
+---
+// Sepia against the services people usually compare it with. Figures from @sepia/brand COMPETITORS.
+import type { Competitor } from '@sepia/brand'
+interface Props { rows: Competitor[]; tone?: 'ink' | 'paper' }
+const { rows, tone = 'ink' } = Astro.props
+---
+
+<figure class:list={['cmp', `cmp--${tone}`]}>
+  <figcaption class="cmp__cap">
+    <span class="label">Compared · cheapest removal plan, per person, per year</span>
+  </figcaption>
+  <div class="cmp__scroll" tabindex="0" role="region" aria-label="Comparison with other data removal services">
+    <table>
+      <thead>
+        <tr><th scope="col">Service</th><th scope="col">Price</th><th scope="col">Coverage</th><th scope="col">Family</th><th scope="col">Re-scans</th><th scope="col">Open source</th></tr>
+      </thead>
+      <tbody>
+        {rows.map((c, i) => (
+          <tr class:list={[i === 0 && 'us']}>
+            <th scope="row">{i === 0 && <span class="dot" aria-hidden="true"></span>}{c.name}</th>
+            <td class="num">{c.price}</td>
+            <td>{c.coverage}</td>
+            <td>{c.family}</td>
+            <td>{c.rescans}</td>
+            <td>{c.openSource ? 'Yes' : 'No'}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+  <p class="fine cmp__src">Competitor prices and coverage as reported by independent reviews in December 2026 (Gizmodo, Cyberpresso, offlist.me, Paperweight, TechRadar, CrabClear). Plans change often: check each provider’s own site before you decide.</p>
+</figure>
+
+<style>
+  .cmp { margin: 72px 0 0; --fg: var(--on-ink); --mute: var(--on-ink-muted); --ln: var(--line-ink); --bg: var(--ink); }
+  .cmp--paper { --fg: var(--ink); --mute: var(--muted); --ln: var(--line); --bg: var(--paper); }
+  .cmp__cap { color: var(--mute); padding-bottom: 14px; }
+  .cmp__scroll { overflow-x: auto; }
+  table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 0.875rem; }
+  th, td { text-align: left; vertical-align: top; padding: 14px 20px 14px 0; border-top: 1px solid var(--ln); }
+  thead th { font-family: var(--f-mono); font-weight: 400; font-size: 0.6875rem; text-transform: uppercase; color: var(--mute); padding-block: 10px; }
+  tbody th { font-weight: 500; white-space: nowrap; color: var(--fg); }
+  td { color: var(--mute); }
+  td.num { font-family: var(--f-mono); font-size: 0.8125rem; color: var(--fg); }
+  tr.us th, tr.us td { color: var(--fg); }
+  tr.us th { display: flex; align-items: center; gap: 8px; }
+  tbody th, thead th:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+  tbody tr:last-child th, tbody tr:last-child td { border-bottom: 1px solid var(--ln); }
+  .cmp__src { margin-top: 16px; max-width: 56em; }
+  .cmp--ink .cmp__src { color: var(--on-ink-faint); }
+  @media (max-width: 699px) { tbody th { min-width: 132px; white-space: normal; } }
+</style>

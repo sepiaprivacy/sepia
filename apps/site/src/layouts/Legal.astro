@@ -8,8 +8,8 @@ const { title, description } = Astro.props
 ---
 
 <Base title={title} og="legal" description={description} noindex>
-  <PageHead label="Legal" title={title}>
-    <p class="draft" role="note"><strong>Draft for counsel.</strong> This page is a placeholder outline, not a binding document. It will be replaced by counsel-reviewed text before launch.</p>
+  <PageHead label="Legal · draft" shape="page" title={title}>
+    <p class="draft" role="note"><span class="label">Draft for counsel</span>This page is a placeholder outline, not a binding document. It will be replaced by counsel-reviewed text before launch.</p>
   </PageHead>
   <article class="wrap legal">
     <div class="prose"><slot /></div>
@@ -17,8 +17,8 @@ const { title, description } = Astro.props
 </Base>
 
 <style>
-  .draft { margin-top: 32px; padding: 16px 20px; border: 1px dashed var(--alert); border-radius: var(--r-sm); background: color-mix(in srgb, var(--alert) 6%, var(--paper)); max-width: 40em; font-size: 0.9375rem; }
-  .draft strong { color: #a5321f; }
-  .legal { padding-bottom: clamp(64px, 8vw, 112px); }
-  .legal .prose { border-top: 1px solid var(--rule-strong); padding-top: 16px; }
+  .draft { margin-top: 28px; padding: 14px 16px; border-radius: 4px; background: var(--paper-2); max-width: 34em; font-size: 0.9375rem; display: grid; gap: 6px; }
+  .draft .label { color: var(--sepia); }
+  .legal { padding-block: 72px 112px; }
+  .legal .prose { margin-inline: auto; max-width: 44em; }
 </style>

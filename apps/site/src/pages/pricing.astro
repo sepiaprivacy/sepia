@@ -2,8 +2,10 @@
 import { brand, COMPETITORS, FEATURES, PLANS, type Cell } from '@sepia/brand'
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
-import PlanCards from '../components/PlanCards.astro'
-import FinalCta from '../components/FinalCta.astro'
+import PlanGrid from '../components/PlanGrid.astro'
+import Compare from '../components/Compare.astro'
+import Edge from '../components/Edge.astro'
+import Cta from '../components/Cta.astro'
 import { SITE_URL, monthly, paidPlans, yearlyPrice } from '../lib/site'
 import { registry } from '../lib/registry'
 
@@ -11,7 +13,7 @@ const groups = [...new Set(FEATURES.map((f) => f.group))]
 const family = PLANS.find((p) => p.id === 'family')!
 const single = PLANS.find((p) => p.id === 'sepia')!
 const perPerson = (yearlyPrice(family) / 4).toFixed(2).replace(/\.00$/, '')
-const mark = (v: Cell) => (typeof v === 'string' ? { text: v, label: v } : v ? { text: '✓', label: 'Included' } : { text: '—', label: 'Not included' })
+const mark = (v: Cell) => (typeof v === 'string' ? { text: v, label: v } : v ? { text: 'Yes', label: 'Included' } : { text: '—', label: 'Not included' })
 
 const jsonLd = [{
   '@context': 'https://schema.org',
@@ -25,118 +27,85 @@ const jsonLd = [{
 ---
 
 <Base title="Pricing" og="pricing" description={`Sepia Privacy pricing: a free audit, ${single.price} for one person (${monthly(single)}), ${family.price} for a household of up to four, or free and open source if you host it yourself.`} jsonLd={jsonLd}>
-  <PageHead label="Pricing" title="Find out free. <em>Pay to make it go away.</em>" lede={`The audit shows where you’re listed, with screenshots, and what the ${registry.brokers} registered brokers are. A plan removes it all and keeps it removed. Cancel any time; your letters and evidence stay yours to export.`} />
+  <PageHead label="Pricing" shape="coin" title="Find out free. Pay to make it go away." lede={`The audit shows where you’re listed, with screenshots, and who the ${registry.brokers} registered brokers are. A plan removes it all and keeps it removed. Cancel any time; your letters and evidence stay yours to export.`} />
 
-  <section class="wrap" aria-labelledby="plans-h"><h2 id="plans-h" class="sr-only">Plans</h2><PlanCards /></section>
-
-  <section class="wrap notes-row" aria-label="Billing">
-    <div data-reveal>
-      <h2 class="h3">Yearly or monthly</h2>
-      <p class="muted">{paidPlans.map((p) => `${p.name} is ${p.price}, or ${monthly(p)} billed monthly`).join('. ')}. Yearly is cheaper because removal is a yearly job: brokers re-buy data, and the monthly re-scans are what keep you off the list.</p>
-    </div>
-    <div data-reveal style="--d:.06s">
-      <h2 class="h3">Sepia Family, explained</h2>
-      <p class="muted">Up to four people in one household for {family.price}, about ${perPerson} each. Every person gets their own profile, their own letters and their own private mailbox, so a broker never links you together because of us. One dashboard shows everyone’s progress.</p>
-    </div>
-    <div data-reveal style="--d:.12s">
-      <h2 class="h3">Self-hosted is really free</h2>
-      <p class="muted">Same agent, same letters, on your own computer with your own mailbox and AI key. You pay your model provider directly, usually a few dollars in the first month. <a class="link" href="/self-host">How to run it</a></p>
-    </div>
-  </section>
-
-  <section class="section" aria-labelledby="matrix">
+  <Edge from="paper" />
+  <section class="ink plans-sec" aria-labelledby="plans-h">
     <div class="wrap">
-      <div class="runhead"><b>Every feature</b><span>{FEATURES.length} rows, from the same list the app uses</span></div>
-      <h2 id="matrix" class="h2" data-reveal>What each plan includes</h2>
-      <div class="scroller" tabindex="0" role="region" aria-labelledby="matrix">
-        <table class="matrix">
-          <thead>
-            <tr><th scope="col"><span class="sr-only">Feature</span></th>{PLANS.map((p) => <th scope="col" class:list={[p.highlight && 'hi']}>{p.name}</th>)}</tr>
-          </thead>
-          {groups.map((g) => (
-            <tbody>
-              <tr class="grp"><th scope="colgroup" colspan={PLANS.length + 1}>{g}</th></tr>
-              {FEATURES.filter((f) => f.group === g).map((f) => (
-                <tr>
-                  <th scope="row">{f.label}{f.soon && <> <span class="badge">Coming soon</span></>}</th>
-                  {PLANS.map((p) => {
-                    const m = mark(f.plans[p.id])
-                    return <td class:list={[p.highlight && 'hi', m.text === '✓' && 'yes', m.text === '—' && 'no']}><span aria-hidden={m.text.length === 1 ? 'true' : undefined}>{m.text}</span>{m.text.length === 1 && <span class="sr-only">{m.label}</span>}</td>
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          ))}
-        </table>
+      <h2 id="plans-h" class="sr-only">Plans</h2>
+      <PlanGrid />
+      <div class="notes">
+        <div>
+          <h3 class="label label--lg">Yearly or monthly</h3>
+          <p>{paidPlans.map((p) => `${p.name} is ${p.price}, or ${monthly(p)} billed monthly`).join('. ')}. Yearly is cheaper because removal is a yearly job: brokers re-buy data, and the monthly re-scans are what keep you off the list.</p>
+        </div>
+        <div>
+          <h3 class="label label--lg">Sepia Family</h3>
+          <p>Up to four people in one household for {family.price}, about ${perPerson} each. Everyone gets their own profile, letters and private mailbox, so a broker never links you together because of us. One dashboard shows everyone’s progress.</p>
+        </div>
+        <div>
+          <h3 class="label label--lg">Self-hosted is really free</h3>
+          <p>Same agent, same letters, on your own computer with your own mailbox and AI key. You pay your model provider directly, usually a few dollars in the first month. <a href="/self-host">How to run it</a></p>
+        </div>
       </div>
     </div>
   </section>
+  <Edge from="ink" />
 
-  <section class="section compare-sec" aria-labelledby="compare">
-    <div class="wrap">
-      <div class="runhead"><b>Compared</b><span>Price per person, per year</span></div>
-      <h2 id="compare" class="h2" data-reveal>How Sepia Privacy compares</h2>
-      <p class="lede" data-reveal style="--d:.1s">Most services remove you from a list of people-search sites. Sepia also writes to every broker registered in California under the law, follows up on the legal clock, and shows you the paper trail. And you can read its code.</p>
-      <div class="scroller" tabindex="0" role="region" aria-labelledby="compare">
-        <table class="cmp">
-          <thead><tr><th scope="col">Service</th><th scope="col">Price / person / year</th><th scope="col">Coverage</th><th scope="col">Family</th><th scope="col">Re-scans</th><th scope="col">Open source</th></tr></thead>
+  <section class="wrap matrix-sec" aria-labelledby="matrix">
+    <div class="matrix-head">
+      <h2 id="matrix" class="h2">What each plan includes</h2>
+      <p class="label">{FEATURES.length} rows, from the same list the app uses</p>
+    </div>
+    <div class="scroller" tabindex="0" role="region" aria-labelledby="matrix">
+      <table class="matrix">
+        <thead>
+          <tr><th scope="col"><span class="sr-only">Feature</span></th>{PLANS.map((p) => <th scope="col" class:list={['label', p.highlight && 'hi']}>{p.name}</th>)}</tr>
+        </thead>
+        {groups.map((g) => (
           <tbody>
-            {COMPETITORS.map((c, i) => (
-              <tr class:list={[i === 0 && 'us']}>
-                <th scope="row">{c.name}</th>
-                <td class="mono">{c.price}</td>
-                <td>{c.coverage}</td>
-                <td>{c.family}</td>
-                <td>{c.rescans}</td>
-                <td>{c.openSource ? 'Yes' : 'No'}</td>
+            <tr class="grp"><th scope="colgroup" colspan={PLANS.length + 1} class="label">{g}</th></tr>
+            {FEATURES.filter((f) => f.group === g).map((f) => (
+              <tr>
+                <th scope="row">{f.label}{f.soon && <> <span class="soon label">Soon</span></>}</th>
+                {PLANS.map((p) => {
+                  const m = mark(f.plans[p.id])
+                  return <td class:list={[p.highlight && 'hi', m.text === 'Yes' && 'yes', m.text === '—' && 'no']}><span aria-hidden={m.text === '—' ? 'true' : undefined}>{m.text}</span>{m.text === '—' && <span class="sr-only">{m.label}</span>}</td>
+                })}
               </tr>
             ))}
           </tbody>
-        </table>
-      </div>
-      <p class="fine cmp__note">Competitor prices and coverage as reported by independent reviews in December 2026 (Gizmodo, Cyberpresso, offlist.me, Paperweight, TechRadar, CrabClear). Plans change often: verify on each provider’s own site before you decide.</p>
+        ))}
+      </table>
     </div>
+    <Compare rows={COMPETITORS} tone="paper" />
   </section>
 
-  <FinalCta title="Start with the free audit." body="See every listing first, with screenshots. Decide about a plan afterwards, or never." secondary={{ href: '/how-it-works', label: 'How it works' }} />
+  <Cta secondary={{ href: '/how-it-works', label: 'How it works' }} />
 </Base>
 
 <style>
-  .notes-row { display: grid; gap: 40px; padding-block: 56px 0; }
-  .notes-row .h3 { margin-bottom: 12px; }
-  @media (min-width: 900px) { .notes-row { grid-template-columns: repeat(3, 1fr); gap: 48px; } }
+  .plans-sec { padding-block: 24px 48px; }
+  .notes { display: grid; gap: 32px; margin-top: 56px; }
+  .notes h3 { color: var(--on-ink); }
+  .notes p { margin-top: 12px; color: var(--on-ink-muted); font-size: 0.9375rem; text-wrap: pretty; }
+  .notes a { color: var(--on-ink); }
+  @media (min-width: 900px) { .notes { grid-template-columns: repeat(3, 1fr); gap: 48px; } }
 
-  .scroller { position: relative; overflow-x: auto; margin-top: 40px; -webkit-overflow-scrolling: touch; }
-  .scroller:focus-visible { outline-offset: 6px; }
-  table { width: 100%; border-collapse: collapse; }
-  .matrix { min-width: 640px; }
-  /* On phones the feature names stay pinned while the plan columns scroll under them. */
-  .matrix tbody th[scope='row'], .matrix thead th:first-child, .cmp tbody th, .cmp thead th:first-child { position: sticky; left: 0; z-index: 1; background: var(--paper); }
-  .cmp tbody th, .cmp thead th:first-child { background: var(--paper-deep); }
-  .cmp tr.us th { background: var(--sheet); }
-  @media (max-width: 719px) {
-    .matrix tbody th[scope='row'] { width: 170px; min-width: 170px; font-size: 0.875rem; box-shadow: 1px 0 0 var(--rule); }
-    .cmp tbody th { min-width: 120px; box-shadow: 1px 0 0 var(--rule); }
-  }
-  .matrix thead th { font-weight: 600; font-size: 0.9375rem; text-align: center; padding: 16px 12px; border-bottom: 1px solid var(--rule-strong); vertical-align: bottom; }
-  .matrix thead th:first-child { text-align: left; }
-  .matrix .grp th { font: 500 0.6875rem/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--sepia); text-align: left; padding: 32px 0 12px; border-bottom: 1px solid var(--rule); }
-  .matrix tbody th[scope='row'] { font-weight: 400; text-align: left; padding: 14px 16px 14px 0; border-bottom: 1px solid var(--rule); width: 40%; }
-  .matrix td { text-align: center; padding: 14px 12px; border-bottom: 1px solid var(--rule); font-size: 0.875rem; color: var(--muted); }
-  .matrix td.yes { color: var(--green-deep); font-weight: 700; font-size: 1rem; }
-  .matrix td.no { color: var(--muted); }
-  .matrix .hi { background: color-mix(in srgb, var(--green-soft) 55%, transparent); }
-  .matrix thead th.hi { box-shadow: inset 0 3px 0 var(--green); }
-
-  .compare-sec { background: var(--paper-deep); }
-  .compare-sec .lede { margin-top: 24px; }
-  .cmp { min-width: 880px; font-size: 0.9375rem; }
-  .cmp thead th { font: 500 0.6875rem/1.3 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 12px 16px 12px 0; border-bottom: 1px solid var(--rule-strong); }
-  .cmp tbody th, .cmp td { text-align: left; padding: 16px 16px 16px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
-  .cmp tbody th { font-weight: 600; }
-  .cmp td { color: var(--muted); }
-  .cmp td.mono { color: var(--ink); }
-  .cmp tr.us th, .cmp tr.us td { color: var(--ink); background: var(--sheet); }
-  .cmp tr.us th { box-shadow: inset 3px 0 0 var(--green); padding-left: 16px; }
-  .cmp__note { margin-top: 20px; max-width: 52em; }
+  .matrix-sec { padding-block: 48px 96px; }
+  .matrix-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 32px; }
+  .matrix-head .label { color: var(--faint); }
+  .scroller { overflow-x: auto; }
+  .matrix { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 0.9375rem; }
+  .matrix thead th { text-align: center; padding: 12px; color: var(--muted); font-weight: 400; vertical-align: bottom; }
+  .matrix thead th.hi { color: var(--ink); }
+  .matrix .grp th { text-align: left; color: var(--sepia); padding: 32px 0 10px; }
+  .matrix tbody th[scope='row'] { text-align: left; font-weight: 400; padding: 12px 16px 12px 0; border-top: 1px solid var(--line); width: 40%; }
+  .matrix td { text-align: center; padding: 12px; border-top: 1px solid var(--line); font-family: var(--f-mono); font-size: 0.75rem; text-transform: uppercase; color: var(--muted); }
+  .matrix td.yes { color: var(--ink); }
+  .matrix td.no { color: var(--paper-3); }
+  .matrix .hi { background: var(--paper-2); }
+  .matrix tbody th[scope='row'], .matrix thead th:first-child { position: sticky; left: 0; background: var(--paper); z-index: 1; }
+  .soon { color: var(--sepia); margin-left: 6px; }
+  @media (max-width: 719px) { .matrix tbody th[scope='row'] { min-width: 168px; font-size: 0.875rem; } }
 </style>

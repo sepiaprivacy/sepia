@@ -1,4 +1,5 @@
 ---
+import Mark from './Mark.astro'
 import Mascot from './Mascot.astro'
 import { links, nav } from '../lib/site'
 import { registry } from '../lib/registry'
@@ -9,53 +10,55 @@ const year = new Date().getUTCFullYear()
 <footer class="ftr">
   <div class="wrap">
     <div class="ftr__top">
-      <div class="ftr__sign">
-        <Mascot pose="sleeping" width={120} class="ftr__mascot" />
-        <p class="ftr__note">
-          Nothing needs you right now.<br />
-          <span>Sepia is keeping an eye on {registry.brokers} brokers.</span>
-        </p>
+      <div class="ftr__brand">
+        <a class="ftr__home" href="/" aria-label="Sepia Privacy, home"><Mark size={30} /><span class="label label--lg">Sepia Privacy</span></a>
+        <div class="ftr__sleep">
+          <Mascot pose="sleeping" width={88} class="ftr__mascot" alt="Sepia the cuttlefish, asleep" />
+          <p>Nothing needs you right now.<span>Sepia is keeping an eye on {registry.brokers} brokers.</span></p>
+        </div>
       </div>
       <nav class="ftr__cols" aria-label="Footer">
         <div>
-          <p class="eyebrow">Product</p>
+          <p class="label ftr__h">Product</p>
           <ul>
             {nav.map((n) => <li><a href={n.href}>{n.label}</a></li>)}
             <li><a href={links.audit}>Free audit</a></li>
           </ul>
         </div>
         <div>
-          <p class="eyebrow">Account</p>
+          <p class="label ftr__h">Account</p>
           <ul>
             <li><a href={links.signIn}>Sign in</a></li>
-            <li><a href={links.repo}>Source code</a></li>
+            <li><a href={links.repo}>GitHub</a></li>
             <li><a href="/privacy">Privacy</a></li>
             <li><a href="/terms">Terms</a></li>
           </ul>
         </div>
       </nav>
     </div>
-    <div class="ftr__base">
+    <div class="ftr__base label">
       <p>© {year} Sepia Privacy</p>
-      <p>Sepia Privacy is not a law firm and does not give legal advice. It sends requests you authorize, in your name.</p>
+      <p>Not a law firm. No legal advice. Requests you authorize, sent in your name.</p>
     </div>
   </div>
 </footer>
 
 <style>
-  .ftr { border-top: 1px solid var(--rule-strong); padding-block: 64px 32px; font-size: 0.9375rem; }
-  .ftr__top { display: grid; gap: 48px; }
-  .ftr__sign { display: flex; align-items: center; gap: 16px; }
-  .ftr__sign :global(.ftr__mascot) { width: 96px; height: 96px; flex: none; margin-left: -12px; }
-  .ftr__note { font-family: var(--f-display); font-size: 1.375rem; line-height: 1.2; letter-spacing: -0.02em; font-variation-settings: 'opsz' 48; }
-  .ftr__note span { font-family: var(--f-sans); font-size: 0.875rem; letter-spacing: 0; color: var(--muted); }
+  .ftr { padding-block: 24px 28px; }
+  .ftr__top { display: grid; gap: 48px; padding-block: 32px 72px; }
+  .ftr__home { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
+  .ftr__sleep { display: flex; align-items: center; gap: 12px; margin-top: 40px; }
+  .ftr__sleep :global(.ftr__mascot) { width: 72px; height: 72px; flex: none; margin-left: -6px; }
+  .ftr__sleep p { font-size: 1.125rem; font-weight: 500; letter-spacing: -0.01em; line-height: 1.3; }
+  .ftr__sleep span { display: block; font-size: 0.875rem; font-weight: 400; color: var(--muted); letter-spacing: 0; }
   .ftr__cols { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
-  .ftr__cols ul { list-style: none; margin-top: 16px; display: grid; gap: 8px; }
-  .ftr__cols a { color: var(--muted); text-decoration: none; }
-  .ftr__cols a:hover { color: var(--ink); text-decoration: underline; }
-  .ftr__base { margin-top: 64px; padding-top: 24px; border-top: 1px solid var(--rule); display: grid; gap: 8px; font-size: 0.8125rem; color: var(--muted); }
+  .ftr__h { color: var(--faint); }
+  .ftr__cols ul { list-style: none; margin-top: 14px; display: grid; gap: 6px; }
+  .ftr__cols a { text-decoration: none; font-size: 0.9375rem; }
+  .ftr__cols a:hover { text-decoration: underline; }
+  .ftr__base { display: grid; gap: 6px; color: var(--faint); }
   @media (min-width: 900px) {
-    .ftr__top { grid-template-columns: 1.4fr 1fr; align-items: end; }
+    .ftr__top { grid-template-columns: 1.6fr 1fr; align-items: end; }
     .ftr__base { grid-template-columns: auto 1fr; gap: 32px; }
     .ftr__base p:last-child { text-align: right; }
   }
