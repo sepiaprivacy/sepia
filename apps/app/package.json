@@ -10,7 +10,8 @@
     "android": "expo start --android",
     "export:web": "expo export -p web",
     "typecheck": "tsc --noEmit",
-    "gen:brokers": "node scripts/gen-broker-facts.mjs"
+    "gen:brokers": "node scripts/gen-broker-facts.mjs",
+    "mascot": "node scripts/generate-mascot.mjs"
   },
   "dependencies": {
     "@better-auth/core": "1.7.29",
@@ -50,6 +51,7 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@fal-ai/client": "1.11.0",
     "@types/react": "19.3.3",
     "typescript": "5.8.3"
   }
