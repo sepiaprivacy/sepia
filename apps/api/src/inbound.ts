@@ -4,12 +4,13 @@
 
 import { randomUUID } from 'node:crypto'
 import type { InboundMail } from '@brokerhub/contracts'
-import { authenticate, domainOf, type Broker } from '@brokerhub/core'
+import { authenticate, domainMatches, domainOf, refsIn, type Broker } from '@brokerhub/core'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
 export type InboundOutcome =
   | { status: 'unknown_mailbox' }
+  | { status: 'ignored' }
   | { status: 'stored'; userId: string; id: string; ref: string | null; authentic: boolean; reason?: string; duplicate: boolean }
 
 export async function handleInbound(deps: Deps, mail: InboundMail): Promise<InboundOutcome> {
@@ -30,6 +31,13 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   const verdict = authenticate(meta, sent, brokerFor)
   const ref = verdict.ok ? verdict.ref : null
   const reason = verdict.ok ? undefined : verdict.reason
+
+  // Self mode reads the person's own inbox. Their private mail is none of our business: keep only mail that names one
+  // of their requests or comes from a known broker domain, and never store or log anything else.
+  if (deps.env.mode === 'self' && !verdict.ok && !refsIn(mail.subject).length) {
+    const sender = domainOf(mail.from)
+    if (![...BROKERS.values()].some((b) => b.domains.some((d) => domainMatches(sender, d)))) return { status: 'ignored' }
+  }
 
   const stored = await deps.store.addInbound(userId, { mail, ref, authentic: verdict.ok, ...(reason ? { reason } : {}) })
   if (stored.duplicate) {
