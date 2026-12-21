@@ -6,3 +6,4 @@ dist/
 .env*
 .claude/worktrees/
 !.env.example
+apps/app/assets/mascot/raw/

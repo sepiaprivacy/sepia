@@ -274,7 +274,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
   return (
     <Step center footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
       <View style={{ alignItems: 'center', gap: space.md }}>
-        <Sepia pose="proud" size={150} />
+        <Sepia pose="envelope" size={150} />
         <SepiaSays>This is the only address brokers will ever see.</SepiaSays>
       </View>
       <View style={{ gap: space.md }}>

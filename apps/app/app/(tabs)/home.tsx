@@ -128,7 +128,7 @@ export default function Home() {
             </Animated.View>
           ) : (
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-              <Sepia pose="proud" size={72} />
+              <Sepia pose="camouflage" size={72} />
               <View style={{ flex: 1 }}>
                 <Text variant="bodyStrong">Nothing needs you.</Text>
                 <Text tone="muted" variant="callout">

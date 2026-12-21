@@ -25,7 +25,7 @@ export default function Pricing() {
     <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.lg, alignItems: 'center' }}>
       <View style={{ width: '100%', maxWidth: 1100, gap: space.xxl }}>
         <View style={{ alignItems: 'center', gap: space.sm }}>
-          <Image source={require('../assets/mascot/sepia-neutral.png')} style={{ width: 120, height: 120 }} accessibilityIgnoresInvertColors accessible={false} />
+          <Image source={require('../assets/mascot/sepia-writing.png')} style={{ width: 120, height: 120 }} accessibilityIgnoresInvertColors accessible={false} />
           <Text variant="display" center>
             Find out free. Pay to make it go away.
           </Text>
