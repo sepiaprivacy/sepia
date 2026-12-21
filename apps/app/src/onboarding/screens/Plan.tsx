@@ -22,7 +22,7 @@ export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
   return (
     <Step footer={<Cta label="Let's set it up" onPress={ctl.next} />}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-        <Sepia pose="proud" size={100} />
+        <Sepia pose="writing" size={110} />
         <View style={{ flex: 1 }}>
           <Headline text="That's what your agent is for." highlight="your agent" />
         </View>
