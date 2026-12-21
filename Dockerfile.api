@@ -1,0 +1,53 @@
+# syntax=docker/dockerfile:1.7
+# Broker Hub API image (apps/api + packages/*). Build from the repo root:
+#   docker build -f Dockerfile.api -t brokerhub-api .
+# The workspace packages export TypeScript sources and the API runs with tsx, so the image keeps the
+# workspace layout (apps/api, packages/*) with production node_modules only. Keeping the layout means
+# relative paths in migration configs resolve exactly as they do on a laptop.
+#
+# Requirement on apps/api: `tsx` and whatever `migrate` runs (e.g. drizzle-kit) must be in "dependencies",
+# not "devDependencies", because only production dependencies are installed here.
+
+ARG NODE_IMAGE=node:22.16.0-bookworm-slim
+ARG PNPM_VERSION=10.12.1
+
+# ── base: node + pnpm ─────────────────────────────────────────────────────────────────────────────
+FROM ${NODE_IMAGE} AS base
+ARG PNPM_VERSION
+ENV PNPM_HOME=/pnpm \
+    PATH=/pnpm:$PATH \
+    CI=true
+RUN npm install -g pnpm@${PNPM_VERSION} && npm cache clean --force
+WORKDIR /repo
+
+# ── fetch: download every production package in the lockfile (cached until the lockfile changes) ──
+FROM base AS fetch
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    pnpm config set store-dir /pnpm/store && \
+    pnpm fetch --prod
+
+# ── build: link only the API and the workspace packages it depends on, offline, prod deps only ────
+FROM fetch AS build
+COPY . .
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    pnpm install --offline --frozen-lockfile --prod --config.package-import-method=copy --filter "@brokerhub/api..." && \
+    rm -rf /repo/apps/app
+
+# ── runtime: small, non-root ──────────────────────────────────────────────────────────────────────
+FROM ${NODE_IMAGE} AS runtime
+ARG PNPM_VERSION
+ENV NODE_ENV=production \
+    HOST=0.0.0.0 \
+    PORT=8787 \
+    RUN_MIGRATIONS=true
+RUN npm install -g pnpm@${PNPM_VERSION} && npm cache clean --force && \
+    mkdir -p /data/files && chown -R node:node /data
+WORKDIR /repo
+COPY --from=build --chown=node:node /repo /repo
+USER node
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+# Migrations run on start. With more than one API container, set RUN_MIGRATIONS=false on all but one.
+CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS\" = \"true\" ]; then pnpm --filter @brokerhub/api migrate || exit 1; fi; exec pnpm --filter @brokerhub/api start"]

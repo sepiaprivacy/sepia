@@ -1,0 +1,143 @@
+# Broker Hub — production on one Lightsail instance (2 GB RAM + 2 GB swap, 2 vCPU).
+# Same api and browser images as local, pulled from GHCR, plus Caddy (HTTPS + static web app) and nightly backups.
+#
+# On the server (/opt/brokerhub): .env (from deploy/production.env.example), release.env (IMAGE_TAG, written by
+# deploy/deploy.sh) and this file. Run through deploy/deploy.sh, or by hand:
+#   docker compose --env-file .env --env-file release.env -f docker-compose.prod.yml up -d
+#
+# Memory budget (limits, not reservations): postgres 448M, api 512M, browser 896M, caddy 128M, backup 128M.
+# Chromium is capped hardest and is the first thing the kernel OOM killer picks (oom_score_adj), Postgres the last.
+
+name: brokerhub
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  caddy:
+    image: ${IMAGE_PREFIX:?set IMAGE_PREFIX in .env}-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      API_HOST: ${API_HOST:?set API_HOST in .env, e.g. api.example.com}
+      APP_HOST: ${APP_HOST:?set APP_HOST in .env, e.g. app.example.com}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+    deploy:
+      resources:
+        limits: { cpus: "0.50", memory: 128M }
+    logging: *logging
+
+  api:
+    image: ${IMAGE_PREFIX}-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      MODE: cloud
+      MAIL_DRIVER: ${MAIL_DRIVER:-ses}
+      DATABASE_URL: postgres://brokerhub:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/brokerhub
+      BROWSER_URL: http://browser:8790
+      PUBLIC_URL: https://${API_HOST}
+      APP_URL: https://${APP_HOST}
+      HOST: 0.0.0.0
+      PORT: "8787"
+      # Files go to S3_BUCKET in cloud; this volume is only scratch space.
+    volumes:
+      - files:/data/files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      browser:
+        condition: service_started
+    deploy:
+      resources:
+        limits: { cpus: "1.00", memory: 512M }
+    oom_score_adj: 0
+    logging: *logging
+
+  browser:
+    image: ${IMAGE_PREFIX}-browser:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    init: true
+    # Only what the browser needs: it visits untrusted sites, so it never sees database, mail or AWS secrets.
+    environment:
+      MODE: cloud
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
+      BROWSER_MODEL: ${BROWSER_MODEL:-}
+    shm_size: "512m"
+    deploy:
+      resources:
+        limits: { cpus: "1.25", memory: 896M, pids: 512 }
+    oom_score_adj: 800
+    logging: *logging
+
+  postgres:
+    image: postgres:17.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: brokerhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: brokerhub
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=512MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=40
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brokerhub -d brokerhub"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits: { cpus: "1.00", memory: 448M }
+    oom_score_adj: -800
+    logging: *logging
+
+  backup:
+    image: ${IMAGE_PREFIX}-backup:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGUSER: brokerhub
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: brokerhub
+      BACKUP_S3_URI: ${BACKUP_S3_URI:?set BACKUP_S3_URI in .env}
+      BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-17 3 * * *}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+      AWS_ACCESS_KEY_ID: ${BACKUP_AWS_ACCESS_KEY_ID:?set BACKUP_AWS_ACCESS_KEY_ID in .env}
+      AWS_SECRET_ACCESS_KEY: ${BACKUP_AWS_SECRET_ACCESS_KEY:?set BACKUP_AWS_SECRET_ACCESS_KEY in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits: { cpus: "0.50", memory: 128M }
+    logging: *logging
+
+volumes:
+  pgdata:
+  files:
+  caddy_data:
+  caddy_config:

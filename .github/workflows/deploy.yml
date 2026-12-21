@@ -1,0 +1,123 @@
+# Build the four images on every push to main, push them to GHCR, then deploy to the Lightsail instance over SSH.
+# Setup (docs/deploy.md):
+#   Repository variables:  API_HOST (api.example.com), DEPLOY_ENABLED ("true" once the server is ready),
+#                          DEPLOY_USER (optional, default "ubuntu")
+#   Repository secrets:    LIGHTSAIL_HOST (static IP), LIGHTSAIL_SSH_KEY (private key for DEPLOY_USER),
+#                          LIGHTSAIL_KNOWN_HOSTS (optional; `ssh-keyscan -t ed25519 <ip>` output, pins the host key)
+name: deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: api
+            context: .
+            file: Dockerfile.api
+          - name: browser
+            context: services/browser
+            file: services/browser/Dockerfile
+          - name: web
+            context: .
+            file: deploy/Dockerfile.web
+          - name: backup
+            context: deploy/backup
+            file: deploy/backup/Dockerfile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Image prefix (lowercase)
+        id: prefix
+        run: echo "value=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.prefix.outputs.value }}-${{ matrix.name }}
+          tags: |
+            type=sha,format=long,prefix=
+            type=raw,value=latest
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            EXPO_PUBLIC_API_URL=https://${{ vars.API_HOST }}
+            EXPO_PUBLIC_MODE=cloud
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    needs: build
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: production
+    env:
+      HOST: ${{ secrets.LIGHTSAIL_HOST }}
+      USER_NAME: ${{ vars.DEPLOY_USER || 'ubuntu' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SSH key
+        env:
+          SSH_KEY: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.LIGHTSAIL_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -T 15 "$HOST" > ~/.ssh/known_hosts
+          fi
+
+      - name: Copy compose file and deploy script
+        run: |
+          scp -i ~/.ssh/id_deploy docker-compose.prod.yml deploy/deploy.sh "$USER_NAME@$HOST:/opt/brokerhub/"
+
+      - name: Pull and restart
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy "$USER_NAME@$HOST" \
+            "docker login ghcr.io -u '${{ github.actor }}' --password-stdin >/dev/null && \
+             chmod +x /opt/brokerhub/deploy.sh && \
+             /opt/brokerhub/deploy.sh '${{ github.sha }}'; status=\$?; docker logout ghcr.io >/dev/null; exit \$status"
+
+      - name: Smoke test
+        run: |
+          for i in $(seq 1 20); do
+            curl -fsS "https://${{ vars.API_HOST }}/api/health" && exit 0
+            sleep 6
+          done
+          echo "health check failed" >&2
+          exit 1

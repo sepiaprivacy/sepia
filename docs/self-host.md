@@ -1,0 +1,106 @@
+# Run Broker Hub for yourself
+
+Broker Hub can run entirely on your own computer, for you or your household. Nobody else sees your data: letters go
+out from a mailbox you own, replies come back to it, and forms are filled in a browser on your own internet
+connection (which triggers fewer CAPTCHAs than a data-center server does). This is `MODE=self`.
+
+## What you need
+
+- **A computer that is on most of the day.** macOS, Linux or Windows (with WSL 2). 4 GB of free RAM and 5 GB of disk.
+  The agent wakes up for new mail and deadlines; if the computer sleeps, it catches up when it wakes.
+- **Docker Desktop** (macOS/Windows) or Docker Engine with the Compose plugin 2.24+ (Linux).
+- **A dedicated mailbox** (strongly recommended, see below).
+- **An OpenRouter API key**, or a local model (see below).
+- `git`, `openssl` and `curl` (preinstalled on macOS and most Linux).
+
+## 1. Make a mailbox just for this
+
+Brokers will reply, send verification links and sometimes newsletters to whichever address sends the requests. Keep
+that out of your personal inbox: create a new address, e.g. `jordan.privacy@fastmail.com`.
+
+Any provider with SMTP and IMAP and app passwords works:
+
+| Provider | SMTP | IMAP | App password |
+|---|---|---|---|
+| Gmail | `smtp.gmail.com:465` | `imap.gmail.com:993` | Turn on 2-Step Verification, then <https://myaccount.google.com/apppasswords> |
+| Fastmail | `smtp.fastmail.com:465` | `imap.fastmail.com:993` | Settings → Privacy & Security → App passwords (IMAP + SMTP access) |
+| iCloud | `smtp.mail.me.com:587` (STARTTLS) | `imap.mail.me.com:993` | appleid.apple.com → App-Specific Passwords |
+| Proton | Proton Mail Bridge on this computer, `127.0.0.1:1025` | `127.0.0.1:1143` | Shown in Bridge (paid plans). From Docker use `host.docker.internal` as the host. |
+
+Use an **app password**, never your main password. The app only needs this one mailbox.
+
+## 2. An AI model
+
+- **OpenRouter (recommended):** create a key at <https://openrouter.ai/keys> and add a few dollars of credit. A
+  typical first month for one person costs a few dollars of model calls. Leave `AGENT_MODEL`, `AGENT_MODEL_STRONG`
+  and `BROWSER_MODEL` empty to use the defaults.
+- **Local model through Ollama:** run Ollama on the same computer. Containers reach it at
+  `http://host.docker.internal:11434`. Form filling needs a capable vision model, so expect a lower success rate on
+  broker forms than with OpenRouter's larger models.
+
+## 3. Configure and start
+
+```sh
+git clone <repo-url> broker-hub && cd broker-hub
+scripts/dev.sh --self
+```
+
+The first run creates `.env` with self-mode defaults and fresh secrets, then stops and lists what is missing. Open
+`.env` and fill in:
+
+```ini
+OPENROUTER_API_KEY=sk-or-...
+SELF_MAILBOX=jordan.privacy@fastmail.com
+SMTP_HOST=smtp.fastmail.com
+SMTP_PORT=465
+SMTP_SECURE=true          # false for port 587 (STARTTLS)
+SMTP_USER=jordan.privacy@fastmail.com
+SMTP_PASS=<app password>
+IMAP_HOST=imap.fastmail.com
+IMAP_PORT=993
+IMAP_USER=jordan.privacy@fastmail.com
+IMAP_PASS=<app password>
+```
+
+Run `scripts/dev.sh --self` again. It builds the containers (a few minutes the first time) and prints:
+
+```
+  API          http://localhost:8787
+  Web app      http://localhost:8081
+```
+
+Open <http://localhost:8081>. There is no sign-in in self mode: the first-run wizard asks for your legal name, the
+email addresses brokers may know, and your state. Approve the first letters and the agent starts.
+
+## Day to day
+
+```sh
+scripts/dev.sh --self          # start (safe to run again; it only rebuilds what changed)
+scripts/dev.sh --down          # stop (your data stays)
+docker compose logs -f api     # what the agent is doing
+```
+
+Containers restart on their own after a reboot once Docker is running (`restart: unless-stopped`). On macOS, enable
+"Start Docker Desktop when you sign in".
+
+## Privacy and safety
+
+- Everything listens on `127.0.0.1` only. Other devices on your network cannot reach the API, the web app or the
+  database.
+- Your data lives in Docker volumes on this computer (`brokerhub_pgdata`, `brokerhub_files`). Personal details are
+  encrypted in the database with `ENCRYPTION_KEY` from `.env`: back up `.env` somewhere safe. Losing it means losing
+  the encrypted data.
+- Back up the database now and then:
+  ```sh
+  docker compose exec -T postgres pg_dump -U brokerhub -Fc brokerhub > brokerhub-$(date +%F).dump
+  ```
+- The agent sends legal requests in your name, only from fixed templates, and never uploads ID documents.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `port is already allocated` | Something else uses 5432, 8787, 8790 or 8081. Set `POSTGRES_PORT`, `API_PORT`, `BROWSER_PORT` or `WEB_PORT` in `.env` (if you move `API_PORT`, also change `PUBLIC_URL` and `EXPO_PUBLIC_API_URL`, then run with `--self` again so the web app is rebuilt). |
+| Gmail: `Username and Password not accepted` | Use an app password, and make sure 2-Step Verification is on. |
+| Letters sent but no replies picked up | Check `IMAP_*`; some providers need IMAP enabled in their settings. |
+| Forms keep failing | Check `docker compose logs browser`. Try a stronger `BROWSER_MODEL`. The agent puts a "Needs you" card up when a form needs a human. |
