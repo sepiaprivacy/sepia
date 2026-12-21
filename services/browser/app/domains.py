@@ -1,0 +1,67 @@
+"""Where the browser may navigate: the form's registrable domain, the privacy vendors and the CAPTCHA widgets."""
+
+from __future__ import annotations
+
+import ipaddress
+from urllib.parse import urlparse
+
+import tldextract
+
+# Same list as PRIVACY_VENDORS in packages/core/src/mail.ts. Keep in sync.
+PRIVACY_VENDORS = ['onetrust.com', 'trustarc.com', 'transcend.io', 'ketch.com', 'osano.com', 'privacy-center.org']
+
+# Hosts the CAPTCHA widgets load from or navigate their frames to. Sub-resources and iframes load regardless; these
+# matter when a challenge opens its own page or tab.
+CAPTCHA_PATTERNS = [
+	'*.hcaptcha.com',
+	'https://www.google.com/recaptcha/*',
+	'https://recaptcha.google.com/*',
+	'*.recaptcha.net',
+	'challenges.cloudflare.com',
+]
+
+# Offline public-suffix list (the one bundled with tldextract): no network fetch at runtime.
+_extract = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
+
+
+def registrable_domain(url: str) -> str:
+	"""`https://optout.www.example.co.uk/x` -> `example.co.uk`. IPs and single-label hosts come back as they are."""
+	host = (urlparse(url).hostname or '').lower()
+	if not host:
+		raise ValueError(f'no host in {url!r}')
+	try:
+		ipaddress.ip_address(host)
+		return host
+	except ValueError:
+		pass
+	parts = _extract(host)
+	if parts.domain and parts.suffix:
+		return f'{parts.domain}.{parts.suffix}'
+	return host
+
+
+def allowed_domains(url: str) -> list[str]:
+	"""Patterns for Browser Use's `allowed_domains` (its SecurityWatchdog enforces them on every navigation)."""
+	base = registrable_domain(url)
+	patterns = [base] if _is_ip_or_single_label(base) else [f'*.{base}']
+	patterns += [f'*.{v}' for v in PRIVACY_VENDORS]
+	patterns += CAPTCHA_PATTERNS
+	return patterns
+
+
+def host_allowed(url: str, form_url: str) -> bool:
+	"""Our own check of a final URL, independent of Browser Use's matcher."""
+	parsed = urlparse(url)
+	if parsed.scheme not in ('http', 'https'):
+		return url in ('about:blank', '')
+	host = (parsed.hostname or '').lower()
+	roots = [registrable_domain(form_url), *PRIVACY_VENDORS]
+	return any(host == r or host.endswith('.' + r) for r in roots)
+
+
+def _is_ip_or_single_label(host: str) -> bool:
+	try:
+		ipaddress.ip_address(host)
+		return True
+	except ValueError:
+		return '.' not in host
