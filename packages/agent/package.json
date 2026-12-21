@@ -2,12 +2,16 @@
   "name": "@sepia/agent",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./testing": "./src/testing/index.ts"
   },
-  "files": ["src", "SKILL.md"],
+  "files": [
+    "src",
+    "SKILL.md"
+  ],
   "dependencies": {
     "@sepia/broker-data": "workspace:*",
     "@sepia/contracts": "workspace:*",

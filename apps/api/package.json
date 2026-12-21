@@ -2,6 +2,7 @@
   "name": "@sepia/api",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "start": "tsx src/main.ts",
