@@ -44,6 +44,7 @@ function Navigator() {
         <Stack.Screen name="index" />
         <Stack.Screen name="onboarding" options={{ animation: 'fade', gestureEnabled: false }} />
         <Stack.Screen name="sign-in" options={{ animation: 'fade' }} />
+        <Stack.Screen name="pricing" options={{ animation: "fade" }} />
         <Stack.Screen name="auth/callback" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen name="request/[ref]" options={{ headerShown: true, title: '', headerBackTitle: 'Back' }} />
