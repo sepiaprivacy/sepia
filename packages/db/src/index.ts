@@ -1,1 +1,18 @@
 export * as schema from './schema.ts'
+export * as authSchema from './auth-schema.ts'
+export { createDb, closeDb, runMigrations, migrationsFolder, fullSchema, type Db } from './client.ts'
+export { createCipher, plaintextCipher, isEncrypted, parseKey, type Cipher } from './crypto.ts'
+export {
+  createStore,
+  referencesFromRaw,
+  type AppStore,
+  type Authorization,
+  type Customer,
+  type CustomerPatch,
+  type FileStore,
+  type KnownEmailRecord,
+  type StoreOptions,
+  type StoredFormRun,
+  type StoredMessage,
+  type WakeScheduler,
+} from './store.ts'

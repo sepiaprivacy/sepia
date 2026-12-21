@@ -1,0 +1,25 @@
+{
+  "name": "@brokerhub/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "dev": "tsx watch src/main.ts",
+    "migrate": "tsx src/migrate.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@better-auth/expo": "1.7.29",
+    "@brokerhub/broker-data": "workspace:*",
+    "@brokerhub/contracts": "workspace:*",
+    "@brokerhub/core": "workspace:*",
+    "@brokerhub/db": "workspace:*",
+    "@hono/node-server": "2.1.11",
+    "better-auth": "1.7.29",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "pg-boss": "12.41.0",
+    "tsx": "4.23.15"
+  }
+}

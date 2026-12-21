@@ -1,0 +1,74 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { Dashboard, Me } from '@brokerhub/contracts'
+import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
+
+describe.skipIf(!DATABASE_URL)('self mode', () => {
+  let h: Harness
+  beforeAll(async () => {
+    h = await setup('self')
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  it('binds to localhost and has no auth routes', async () => {
+    expect(h.deps.env.hostname).toBe('127.0.0.1')
+    expect(h.deps.auth).toBeNull()
+    expect((await h.call('GET', '/api/health')).json).toMatchObject({ ok: true, mode: 'self', db: true })
+  })
+
+  it('treats every request as the one local user', async () => {
+    const { status, json } = await h.call<Me>('GET', '/api/me')
+    expect(status).toBe(200)
+    expect(json.mode).toBe('self')
+    expect(json.user).toEqual({ id: 'local', email: 'me@example.com', name: null })
+    expect(json.customer?.onboardingStep).toBe('profile')
+  })
+
+  it('validates input', async () => {
+    expect((await h.call('POST', '/api/onboarding/profile', { legalName: 'J' })).status).toBe(400)
+    expect((await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'mars' })).status).toBe(400)
+    expect((await h.call('POST', '/api/onboarding/emails', { address: 'not-an-email' })).status).toBe(400)
+  })
+
+  it('onboards: profile → emails → (no authorize) → mailbox → approve → done', async () => {
+    let me = (await h.call<Me>('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })).json
+    expect(me.customer).toMatchObject({ legalName: 'Jordan Lee', jurisdiction: 'us-ca', onboardingStep: 'emails' })
+
+    me = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'jordan@gmail.com' })).json
+    expect(me.customer?.knownEmails).toEqual([{ address: 'jordan@gmail.com', verifiedAt: null }])
+    expect(me.customer?.onboardingStep).toBe('emails') // unverified addresses do not count
+
+    const res = await h.app.request(confirmLink(h.mail, 'jordan@gmail.com'))
+    expect(res.status).toBe(302)
+    expect(res.headers.get('location')).toBe('http://localhost:8081/onboarding?email=confirmed')
+
+    me = (await h.call<Me>('GET', '/api/me')).json
+    expect(me.customer?.knownEmails[0]?.verifiedAt).toEqual(expect.any(Number))
+    expect(me.customer?.mailbox).toBe('me@example.com') // SELF_MAILBOX
+    expect(me.customer?.onboardingStep).toBe('approve')
+    expect(me.customer?.authorizedAt).toBeNull()
+    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })).status).toBe(409)
+
+    const dash = (await h.call<Dashboard>('GET', '/api/dashboard')).json
+    expect(dash.totals.queued).toBeGreaterThan(500)
+    expect(dash.totals.brokersKnown).toBe(603)
+    expect(dash.tasks.map((t) => t.kind)).toEqual(['approve_first_letters'])
+
+    me = (await h.call<Me>('POST', '/api/onboarding/approve')).json
+    expect(me.customer).toMatchObject({ onboardingStep: 'done', status: 'active', firstLettersApprovedAt: expect.any(Number) })
+    const turn = await h.waitForTurn((t) => t.trigger.type === 'tick')
+    expect(turn.userId).toBe('local')
+    expect((await h.call<Dashboard>('GET', '/api/dashboard')).json.tasks).toEqual([])
+  })
+
+  it('pauses, resumes and runs the agent on demand; dev-only routes are hidden', async () => {
+    expect((await h.call<Me>('POST', '/api/agent/pause')).json.customer?.status).toBe('paused')
+    expect((await h.call<Dashboard>('GET', '/api/dashboard')).json.agent.status).toBe('paused')
+    expect((await h.call<Me>('POST', '/api/agent/resume')).json.customer?.status).toBe('active')
+    const run = await h.call('POST', '/api/agent/run')
+    expect(run.json).toMatchObject({ queued: true })
+    await h.waitForTurn((t) => t.trigger.type === 'user' && t.trigger.note === 'run now')
+    expect((await h.call('POST', '/api/dev/reply', { ref: 'req-00000000', text: 'hi' })).status).toBe(404)
+  })
+})
