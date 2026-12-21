@@ -1,0 +1,78 @@
+# Costs
+
+Prices are AWS list prices in us-east-1, checked December 2026 (lightsail and SES pricing pages). Check
+<https://aws.amazon.com/lightsail/pricing/> and <https://aws.amazon.com/ses/pricing/> before budgeting.
+
+## Fixed monthly cost
+
+| Item | Price | Monthly |
+|---|---|---|
+| Lightsail 2 GB plan (2 vCPU, 60 GB SSD, 3 TB transfer, public IPv4) | $12.00/mo | **$12.00** |
+| Lightsail static IP (attached) | included | $0.00 |
+| S3: database backups, 30 days × ~50–200 MB compressed dumps | $0.023/GB-month | ~$0.10 |
+| S3: app files + raw inbound mail at launch (< 5 GB) | $0.023/GB-month | ~$0.10 |
+| S3 requests (a few thousand PUT/GET) | $0.005 / 1,000 PUT, $0.0004 / 1,000 GET | ~$0.02 |
+| SNS HTTPS notifications | first 100,000/month free, then $0.60/million | $0.00 |
+| Route 53 hosted zones (only if your DNS is in Route 53) | $0.50 per zone | $0.00–1.00 |
+| GitHub Actions + GHCR (private repo, within the free minutes/storage) | free tier | $0.00 |
+| **Total** | | **≈ $12.25 (≈ $13.25 with two Route 53 zones)** |
+
+Why not $10: since AWS started charging for public IPv4, the 2 GB plan with an IPv4 address costs $12; the $10 plan
+is IPv6-only, and many broker websites, GitHub's registry and some mail servers are still IPv4-only. The 1 GB plan
+($7) cannot hold Chromium, Postgres and the API together.
+
+Not included: OpenRouter model calls (pay-as-you-go, see below) and the domains themselves (~$10–15/year each).
+
+Optional extras: Lightsail automatic snapshots (`auto_snapshots = true`) at $0.05/GB-month of snapshot data — the
+nightly S3 dump already covers the database; a dedicated SES IP ($24.95/mo) only makes sense well past 100,000
+emails a month.
+
+## Variable cost per customer
+
+| Item | Unit price | Per customer, first month | Per customer, later months |
+|---|---|---|---|
+| SES outbound (letters, reminders, notices) | $0.10 / 1,000 emails | ~800 emails → $0.08 | ~150 → $0.02 |
+| SES inbound (broker replies) | $0.10 / 1,000 emails + $0.09 / 1,000 256 KB chunks | ~600 replies → $0.12 | ~100 → $0.02 |
+| S3 storage (raw mail, screenshots, authorization) | $0.023/GB-month | ~50 MB → $0.001 | grows slowly |
+| Data transfer | 3 TB included in the plan; S3→server traffic within AWS's 100 GB/month free internet egress | $0.00 | $0.00 |
+| **AWS subtotal** | | **≈ $0.20** | **≈ $0.05** |
+| OpenRouter: agent turns (cheap model, escalation for unclear replies) | depends on model | $0.50–1.50 | $0.10–0.40 |
+| OpenRouter: browser form runs (vision model, ~50–150 forms) | depends on model | $0.50–2.00 | $0.05–0.20 |
+| **All in** | | **≈ $1–3.50** | **≈ $0.20–0.60** |
+
+Model calls dominate. The cost per form run and per turn is recorded per model (see ARCHITECTURE.md §3), so the
+cheapest model that still succeeds can be chosen from data.
+
+## How far one server goes
+
+The 2 GB instance runs one Chromium at a time comfortably. The browser is the bottleneck, not mail or the database:
+
+- Agent turns, mail and the dashboard: thousands of customers (an idle customer is just rows in Postgres).
+- Form filling: ~1–3 minutes per form, one at a time → roughly 500–1,000 forms a day → about 5–10 **new** customers
+  a day during their first weeks, while hundreds of established customers need only occasional forms.
+- Postgres: well under 1 GB of data per 1,000 customers.
+
+Signs it is time to grow: forms queue for more than a day, `docker stats` shows the browser at its memory limit
+often, or the instance's CPU burst capacity runs out (Lightsail console → Metrics → CPU burst capacity).
+
+## Scaling
+
+Each step changes configuration, never application code: the app talks to Postgres through `DATABASE_URL`, to the
+browser through `BROWSER_URL`, to mail through SES, to files through S3, and its jobs live in Postgres (pg-boss), so
+any number of API containers can share the work.
+
+1. **Bigger instance** (4 GB, $24/mo): run two Chromium workers. Lightsail cannot resize in place and Terraform's
+   `prevent_destroy` blocks a plan that would replace the server, so: take a snapshot (Lightsail console), create a
+   new instance from it on the larger plan, move the static IP to it, then update `instance_bundle_id` and import or
+   re-point the Terraform state. DNS does not change.
+2. **Managed Postgres** (Lightsail managed database, ~$15/mo for 1 GB; or RDS / Neon): restore the latest backup into
+   it (`pg_restore`, see deploy.md), set `DATABASE_URL` in `.env`, remove the `postgres` and `backup` services from
+   the compose file (the provider backs up), `./deploy.sh`. Frees ~450 MB on the instance for Chromium.
+3. **Separate browser workers:** start a second Lightsail instance (bootstrap.sh, same `browser` image), run only
+   the browser service on it with port 8790 open to the first instance's **private** IP (Lightsail instances in one
+   region can talk privately), and set `BROWSER_URL=http://<private-ip>:8790`. For several workers, put them behind
+   a small Caddy `reverse_proxy` with multiple upstreams, or run `--scale browser=N` on a bigger box.
+4. **More API containers / instances:** set `RUN_MIGRATIONS=false` on all but one, and either run more replicas
+   behind Caddy on the same box or add instances behind a Lightsail load balancer ($18/mo) once there are two
+   servers. pg-boss distributes jobs and timers across them.
+5. **Beyond Lightsail:** the same images run on ECS Fargate or any container host; SES, S3 and SNS stay as they are.

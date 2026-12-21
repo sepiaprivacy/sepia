@@ -1,0 +1,36 @@
+# Production reverse proxy. Caddy obtains and renews Let's Encrypt certificates automatically.
+# Values come from the container environment (docker-compose.prod.yml): API_HOST, APP_HOST, ACME_EMAIL.
+{
+	email {$ACME_EMAIL}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+# API for the web app, the iOS and Android apps, and SNS (POST /api/inbound/ses).
+{$API_HOST} {
+	import security_headers
+	encode zstd gzip
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy api:8787
+}
+
+# Static Expo web export.
+{$APP_HOST} {
+	import security_headers
+	header X-Frame-Options "DENY"
+	encode zstd gzip
+	root * /srv/app
+	@immutable path /_expo/static/* /assets/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	try_files {path} {path}.html {path}/index.html /index.html
+	file_server
+}

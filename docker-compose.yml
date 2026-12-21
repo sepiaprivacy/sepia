@@ -1,0 +1,129 @@
+# Broker Hub — local stack. `scripts/dev.sh` (or plain `docker compose up --build`) starts it.
+#
+# Profiles (set COMPOSE_PROFILES in .env, or pass --profile):
+#   dev   Mailpit catches all mail (http://localhost:8025). MODE=dev. The default in .env.example.
+#   self  No Mailpit: the person's own mailbox over SMTP/IMAP and their own OPENROUTER_API_KEY. Serves the web app
+#         on http://localhost:8081. Everything is bound to 127.0.0.1.
+#   web   Serve the static web export on :8081 in dev too (otherwise run `pnpm --filter @brokerhub/app web`).
+#
+# postgres, api and browser run in every profile. Ports bind to 127.0.0.1 only; set API_BIND=0.0.0.0 in .env to
+# reach the API from a phone on your LAN (dev only).
+# Production uses docker-compose.prod.yml (same images, plus Caddy and backups).
+
+name: brokerhub
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:17.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: brokerhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-brokerhub}
+      POSTGRES_DB: brokerhub
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U brokerhub -d brokerhub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  mailpit:
+    image: axllent/mailpit:v1.27.0
+    profiles: ["dev"]
+    restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+      MP_MAX_MESSAGES: "5000"
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    volumes:
+      - mailpit:/data
+    ports:
+      - "127.0.0.1:8025:8025" # web inbox + API
+      - "127.0.0.1:1025:1025" # SMTP
+    logging: *logging
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    image: brokerhub-api:local
+    restart: unless-stopped
+    init: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Values that differ inside the compose network override .env (which is written for running on the host).
+      MODE: ${MODE:-dev}
+      MAIL_DRIVER: ${MAIL_DRIVER:-mailpit}
+      DATABASE_URL: postgres://brokerhub:${POSTGRES_PASSWORD:-brokerhub}@postgres:5432/brokerhub
+      BROWSER_URL: http://browser:8790
+      MAILPIT_SMTP_HOST: mailpit
+      MAILPIT_SMTP_PORT: "1025"
+      MAILPIT_API_URL: http://mailpit:8025
+      FILES_DIR: /data/files
+      HOST: 0.0.0.0
+      PORT: "8787"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      browser:
+        condition: service_started
+      mailpit:
+        condition: service_started
+        required: false
+    volumes:
+      - files:/data/files
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8787}:8787"
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # reach Ollama or other host services
+    logging: *logging
+
+  browser:
+    build:
+      context: services/browser
+      dockerfile: Dockerfile
+    image: brokerhub-browser:local
+    restart: unless-stopped
+    init: true
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      MODE: ${MODE:-dev}
+    shm_size: "1gb" # Chromium needs more than Docker's 64 MB default
+    ports:
+      - "127.0.0.1:${BROWSER_PORT:-8790}:8790"
+    logging: *logging
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+      args:
+        EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-http://localhost:8787}
+        EXPO_PUBLIC_MODE: ${EXPO_PUBLIC_MODE:-dev}
+    image: brokerhub-web:local
+    profiles: ["self", "web"]
+    restart: unless-stopped
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.local", "--adapter", "caddyfile"]
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8081}:8081"
+    logging: *logging
+
+volumes:
+  pgdata:
+  mailpit:
+  files:

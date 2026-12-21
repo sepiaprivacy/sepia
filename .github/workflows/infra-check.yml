@@ -1,0 +1,55 @@
+# Lint the infrastructure on pull requests: compose files, Terraform, shell scripts.
+name: infra-check
+
+on:
+  pull_request:
+    paths:
+      - "docker-compose*.yml"
+      - "Dockerfile.api"
+      - "deploy/**"
+      - "infra/**"
+      - "scripts/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: docker compose config (each profile, and prod)
+        run: |
+          cp .env.example .env
+          for p in dev self web; do docker compose --profile "$p" config --quiet; done
+          cat > /tmp/prod.env <<'ENV'
+          IMAGE_PREFIX=ghcr.io/example/broker-hub
+          API_HOST=api.example.com
+          APP_HOST=app.example.com
+          ACME_EMAIL=ops@example.com
+          POSTGRES_PASSWORD=x
+          OPENROUTER_API_KEY=x
+          AWS_REGION=us-east-1
+          BACKUP_S3_URI=s3://example/backups
+          BACKUP_AWS_ACCESS_KEY_ID=x
+          BACKUP_AWS_SECRET_ACCESS_KEY=x
+          ENV
+          cp /tmp/prod.env .env
+          docker compose -f docker-compose.prod.yml config --quiet
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.3
+
+      - name: terraform fmt + validate
+        working-directory: infra/terraform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh deploy/*.sh deploy/backup/*.sh

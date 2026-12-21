@@ -1,0 +1,23 @@
+# Build context for Dockerfile.api (BuildKit uses <Dockerfile>.dockerignore automatically).
+**/node_modules
+**/dist
+**/.expo
+**/.venv
+**/__pycache__
+**/*.tsbuildinfo
+**/.DS_Store
+.git
+.github
+.claude
+.env
+.env.*
+infra
+deploy
+scripts
+prototype
+docs
+services
+# Keep every workspace manifest so the frozen lockfile matches, but not other apps' sources.
+apps/*
+!apps/api
+!apps/*/package.json

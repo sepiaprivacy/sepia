@@ -1,0 +1,12 @@
+# Local static server for the web export (compose profiles `self` and `web`): http://localhost:8081
+{
+	auto_https off
+	admin off
+}
+
+:8081 {
+	encode gzip
+	root * /srv/app
+	try_files {path} {path}.html {path}/index.html /index.html
+	file_server
+}
