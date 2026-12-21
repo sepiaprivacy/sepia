@@ -1,8 +1,10 @@
 # syntax=docker/dockerfile:1.7
-# Sepia web app: the Expo static web export baked into a Caddy image.
-# Production: this container is also the reverse proxy (deploy/Caddyfile: api.<domain> -> api, app.<domain> -> export).
+# Sepia web: the Expo static web export and the marketing site (apps/site, Astro) baked into a Caddy image.
+# Production: this container is also the reverse proxy (deploy/Caddyfile: api.<domain> -> api, app.<domain> -> export,
+# <domain> -> marketing site, www.<domain> -> redirect).
 # Local (compose profiles `self` / `web`): it only serves the export on :8081 (deploy/Caddyfile.local).
-#   docker build -f deploy/Dockerfile.web --build-arg EXPO_PUBLIC_API_URL=https://api.example.com -t sepia-web .
+#   docker build -f deploy/Dockerfile.web --build-arg EXPO_PUBLIC_API_URL=https://api.example.com \
+#     --build-arg PUBLIC_APP_URL=https://app.example.com -t sepia-web .
 
 ARG NODE_IMAGE=node:22.16.0-bookworm-slim
 ARG CADDY_IMAGE=caddy:2.10.0-alpine
@@ -17,15 +19,20 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && pnpm fetch
 COPY . .
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --offline --frozen-lockfile --config.package-import-method=copy --filter "@sepia/app..."
+    pnpm install --offline --frozen-lockfile --config.package-import-method=copy --filter "@sepia/app..." --filter "@sepia/site..."
 # EXPO_PUBLIC_* values are inlined into the bundle at export time, so they are build args.
 ARG EXPO_PUBLIC_API_URL=http://localhost:8787
 ARG EXPO_PUBLIC_MODE=cloud
 ENV EXPO_PUBLIC_API_URL=${EXPO_PUBLIC_API_URL} \
     EXPO_PUBLIC_MODE=${EXPO_PUBLIC_MODE}
 RUN pnpm --filter @sepia/app export:web && test -f apps/app/dist/index.html
+# The marketing site links to the app (sign in, free audit); PUBLIC_* values are inlined at build time.
+ARG PUBLIC_APP_URL=https://app.sepiaprivacy.com
+ENV PUBLIC_APP_URL=${PUBLIC_APP_URL}
+RUN pnpm --filter @sepia/site build && test -f apps/site/dist/index.html && test -f apps/site/dist/404.html
 
 FROM ${CADDY_IMAGE}
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY deploy/Caddyfile.local /etc/caddy/Caddyfile.local
 COPY --from=build /repo/apps/app/dist /srv/app
+COPY --from=build /repo/apps/site/dist /srv/site
