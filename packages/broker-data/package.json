@@ -1,9 +1,9 @@
 {
-  "name": "@quill/broker-data",
+  "name": "@sepia/broker-data",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
   "scripts": { "sync": "node --experimental-strip-types src/sync.ts" },
-  "dependencies": { "@quill/core": "workspace:*" }
+  "dependencies": { "@sepia/core": "workspace:*" }
 }

@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { LAWS, type JurisdictionId, type Law } from '@quill/core'
+import { LAWS, type JurisdictionId, type Law } from '@sepia/core'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
-import { Quill } from '../../guide/Quill'
+import { Sepia } from '../../guide/Sepia'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { Cta, Headline, Lead, Option, Reveal, Step } from '../components'
@@ -22,7 +22,7 @@ export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
   return (
     <Step footer={<Cta label="Let's set it up" onPress={ctl.next} />}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-        <Quill pose="proud" size={100} />
+        <Sepia pose="proud" size={100} />
         <View style={{ flex: 1 }}>
           <Headline text="That's what your agent is for." highlight="your agent" />
         </View>

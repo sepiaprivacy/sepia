@@ -1,8 +1,8 @@
 // The deterministic executor of `core` transition effects. No model is involved: `core.transition()` decides what has
 // to happen, this does it. Letters come only from `core.letter()`.
 
-import type { MailDriver, Store, Task } from '@quill/contracts'
-import { letter, type Broker, type Effect, type LetterKind, type Request } from '@quill/core'
+import type { MailDriver, Store, Task } from '@sepia/contracts'
+import { letter, type Broker, type Effect, type LetterKind, type Request } from '@sepia/core'
 
 export type AgentProfile = NonNullable<Awaited<ReturnType<Store['getProfile']>>>
 

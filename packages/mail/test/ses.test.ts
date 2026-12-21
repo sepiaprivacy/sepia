@@ -7,9 +7,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createMailDriver, WebhookError } from '../src/index.ts'
 import { clearCertCache, stringToSign, type SnsMessage } from '../src/sns.ts'
 
-const TOPIC = 'arn:aws:sns:us-east-1:123456789012:quill-inbound'
+const TOPIC = 'arn:aws:sns:us-east-1:123456789012:sepia-inbound'
 const CERT_URL = 'https://sns.us-east-1.amazonaws.com/SimpleNotificationService-0000000000000000000000.pem'
-const BUCKET = 'quill-inbound-test'
+const BUCKET = 'sepia-inbound-test'
 
 let certPem = ''
 let keyPem = ''

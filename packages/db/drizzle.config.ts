@@ -4,5 +4,5 @@ export default defineConfig({
   dialect: 'postgresql',
   schema: ['./src/schema.ts', './src/auth-schema.ts'],
   out: './drizzle',
-  dbCredentials: { url: process.env.DATABASE_URL ?? 'postgres://quill:quill@localhost:5432/quill' },
+  dbCredentials: { url: process.env.DATABASE_URL ?? 'postgres://sepia:sepia@localhost:5432/sepia' },
 })

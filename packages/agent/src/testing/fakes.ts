@@ -1,4 +1,4 @@
-import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail } from '@quill/contracts'
+import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail } from '@sepia/contracts'
 
 export interface FakeMail extends MailDriver {
   sent: (OutboundMail & { messageId: string })[]

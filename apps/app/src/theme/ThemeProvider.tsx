@@ -12,7 +12,7 @@ interface ThemeValue {
 }
 
 const ThemeContext = createContext<ThemeValue>({ c: light, pref: 'system', setPref: () => {} })
-const KEY = 'quill.scheme'
+const KEY = 'sepia.scheme'
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const system = useColorScheme()

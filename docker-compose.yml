@@ -1,16 +1,16 @@
-# Quill — local stack. `scripts/dev.sh` (or plain `docker compose up --build`) starts it.
+# Sepia — local stack. `scripts/dev.sh` (or plain `docker compose up --build`) starts it.
 #
 # Profiles (set COMPOSE_PROFILES in .env, or pass --profile):
 #   dev   Mailpit catches all mail (http://localhost:8025). MODE=dev. The default in .env.example.
 #   self  No Mailpit: the person's own mailbox over SMTP/IMAP and their own OPENROUTER_API_KEY. Serves the web app
 #         on http://localhost:8081. Everything is bound to 127.0.0.1.
-#   web   Serve the static web export on :8081 in dev too (otherwise run `pnpm --filter @quill/app web`).
+#   web   Serve the static web export on :8081 in dev too (otherwise run `pnpm --filter @sepia/app web`).
 #
 # postgres, api and browser run in every profile. Ports bind to 127.0.0.1 only; set API_BIND=0.0.0.0 in .env to
 # reach the API from a phone on your LAN (dev only).
 # Production uses docker-compose.prod.yml (same images, plus Caddy and backups).
 
-name: quill
+name: sepia
 
 x-logging: &logging
   driver: json-file
@@ -23,15 +23,15 @@ services:
     image: postgres:17.5-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: quill
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-quill}
-      POSTGRES_DB: quill
+      POSTGRES_USER: sepia
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sepia}
+      POSTGRES_DB: sepia
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U quill -d quill"]
+      test: ["CMD-SHELL", "pg_isready -U sepia -d sepia"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -57,7 +57,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
-    image: quill-api:local
+    image: sepia-api:local
     restart: unless-stopped
     init: true
     env_file:
@@ -67,7 +67,7 @@ services:
       # Values that differ inside the compose network override .env (which is written for running on the host).
       MODE: ${MODE:-dev}
       MAIL_DRIVER: ${MAIL_DRIVER:-mailpit}
-      DATABASE_URL: postgres://quill:${POSTGRES_PASSWORD:-quill}@postgres:5432/quill
+      DATABASE_URL: postgres://sepia:${POSTGRES_PASSWORD:-sepia}@postgres:5432/sepia
       BROWSER_URL: http://browser:8790
       MAILPIT_SMTP_HOST: mailpit
       MAILPIT_SMTP_PORT: "1025"
@@ -95,7 +95,7 @@ services:
     build:
       context: services/browser
       dockerfile: Dockerfile
-    image: quill-browser:local
+    image: sepia-browser:local
     restart: unless-stopped
     init: true
     env_file:
@@ -115,7 +115,7 @@ services:
       args:
         EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-http://localhost:8787}
         EXPO_PUBLIC_MODE: ${EXPO_PUBLIC_MODE:-dev}
-    image: quill-web:local
+    image: sepia-web:local
     profiles: ["self", "web"]
     restart: unless-stopped
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.local", "--adapter", "caddyfile"]

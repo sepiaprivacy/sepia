@@ -29,22 +29,22 @@ importers:
       '@hono/node-server':
         specifier: 2.1.11
         version: 2.1.11(hono@4.13.23)
-      '@quill/agent':
+      '@sepia/agent':
         specifier: workspace:*
         version: link:../../packages/agent
-      '@quill/broker-data':
+      '@sepia/broker-data':
         specifier: workspace:*
         version: link:../../packages/broker-data
-      '@quill/contracts':
+      '@sepia/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@quill/core':
+      '@sepia/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@quill/db':
+      '@sepia/db':
         specifier: workspace:*
         version: link:../../packages/db
-      '@quill/mail':
+      '@sepia/mail':
         specifier: workspace:*
         version: link:../../packages/mail
       better-auth:
@@ -77,10 +77,10 @@ importers:
       '@expo/vector-icons':
         specifier: 15.1.1
         version: 15.1.1(expo-font@58.0.12(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
-      '@quill/contracts':
+      '@sepia/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@quill/core':
+      '@sepia/core':
         specifier: workspace:*
         version: link:../../packages/core
       '@tanstack/react-query':
@@ -186,13 +186,13 @@ importers:
       '@earendil-works/pi-ai':
         specifier: 1.8.0
         version: 1.8.0(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(ws@8.23.4)(zod@3.25.76)
-      '@quill/broker-data':
+      '@sepia/broker-data':
         specifier: workspace:*
         version: link:../broker-data
-      '@quill/contracts':
+      '@sepia/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@quill/core':
+      '@sepia/core':
         specifier: workspace:*
         version: link:../core
       zod:
@@ -201,13 +201,13 @@ importers:
 
   packages/broker-data:
     dependencies:
-      '@quill/core':
+      '@sepia/core':
         specifier: workspace:*
         version: link:../core
 
   packages/contracts:
     dependencies:
-      '@quill/core':
+      '@sepia/core':
         specifier: workspace:*
         version: link:../core
       zod:
@@ -218,10 +218,10 @@ importers:
 
   packages/db:
     dependencies:
-      '@quill/contracts':
+      '@sepia/contracts':
         specifier: workspace:*
         version: link:../contracts
-      '@quill/core':
+      '@sepia/core':
         specifier: workspace:*
         version: link:../core
       drizzle-orm:
@@ -243,7 +243,7 @@ importers:
       '@aws-sdk/client-sesv2':
         specifier: 3.1185.0
         version: 3.1185.0
-      '@quill/contracts':
+      '@sepia/contracts':
         specifier: workspace:*
         version: link:../contracts
       imapflow:

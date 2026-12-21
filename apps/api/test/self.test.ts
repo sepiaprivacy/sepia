@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Dashboard, Me } from '@quill/contracts'
+import type { Dashboard, Me } from '@sepia/contracts'
 import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 describe.skipIf(!DATABASE_URL)('self mode', () => {

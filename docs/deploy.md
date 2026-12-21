@@ -7,7 +7,7 @@ builds the images, pushes them to GHCR and restarts the server.
 ```
  push to main ──▶ GitHub Actions ──build──▶ ghcr.io/<owner>/<repo>-{api,browser,web,backup}:<sha>
                          │
-                         └─ssh──▶ Lightsail /opt/quill/deploy.sh <sha> ──▶ docker compose pull && up -d
+                         └─ssh──▶ Lightsail /opt/sepia/deploy.sh <sha> ──▶ docker compose pull && up -d
 ```
 
 ## First deploy
@@ -16,7 +16,7 @@ builds the images, pushes them to GHCR and restarts the server.
 2. **Server bootstrap.** Terraform ran `deploy/bootstrap.sh` on first boot. Check, or run it by hand on a server you
    created yourself:
    ```sh
-   ssh -i ~/.ssh/quill ubuntu@<ip> 'docker --version && swapon --show && sudo ufw status'
+   ssh -i ~/.ssh/sepia ubuntu@<ip> 'docker --version && swapon --show && sudo ufw status'
    # by hand: scp deploy/bootstrap.sh ubuntu@<ip>: && ssh ubuntu@<ip> sudo bash bootstrap.sh
    ```
 3. **Secrets on the server.** Start from `deploy/production.env.example`, paste in
@@ -25,8 +25,8 @@ builds the images, pushes them to GHCR and restarts the server.
    openssl rand -hex 24      # POSTGRES_PASSWORD
    openssl rand -hex 32      # BETTER_AUTH_SECRET
    openssl rand -base64 32   # ENCRYPTION_KEY — also store it in your password manager
-   scp production.env ubuntu@<ip>:/opt/quill/.env
-   ssh ubuntu@<ip> chmod 600 /opt/quill/.env
+   scp production.env ubuntu@<ip>:/opt/sepia/.env
+   ssh ubuntu@<ip> chmod 600 /opt/sepia/.env
    ```
    Staging first: set `MAIL_REDIRECT_TO=you@yourmail` so no letter reaches a broker.
 4. **GitHub settings** (repository → Settings → Secrets and variables → Actions):
@@ -37,7 +37,7 @@ builds the images, pushes them to GHCR and restarts the server.
    | Variable | `DEPLOY_ENABLED` | `true` (until set, the workflow only builds and pushes images) |
    | Variable | `DEPLOY_USER` | optional, default `ubuntu` |
    | Secret | `LIGHTSAIL_HOST` | the static IP |
-   | Secret | `LIGHTSAIL_SSH_KEY` | private key matching `ssh_public_key` (contents of `~/.ssh/quill`) |
+   | Secret | `LIGHTSAIL_SSH_KEY` | private key matching `ssh_public_key` (contents of `~/.ssh/sepia`) |
    | Secret | `LIGHTSAIL_KNOWN_HOSTS` | optional, recommended: output of `ssh-keyscan -t ed25519 <ip>` |
 
    The workflow uses the built-in `GITHUB_TOKEN` to push to GHCR and to pull on the server for the length of the
@@ -49,7 +49,7 @@ builds the images, pushes them to GHCR and restarts the server.
 
 ## Everyday operations
 
-All on the server, in `/opt/quill`:
+All on the server, in `/opt/sepia`:
 
 ```sh
 alias dc='docker compose --env-file .env --env-file release.env -f docker-compose.prod.yml'
@@ -57,7 +57,7 @@ dc ps                              # status and health
 dc logs -f --tail 100 api          # logs (rotated: 10 MB × 5 per container)
 ./deploy.sh                        # re-deploy the current release (e.g. after editing .env)
 ./deploy.sh <older-commit-sha>     # roll back
-dc exec postgres psql -U quill # database shell
+dc exec postgres psql -U sepia # database shell
 docker stats --no-stream           # memory per container
 ```
 
@@ -70,7 +70,7 @@ Images are tagged with the commit SHA and `latest`; `release.env` on the server 
 ## Backups
 
 The `backup` container runs `pg_dump` every night at 03:17 UTC (`BACKUP_SCHEDULE`) and streams it to
-`s3://<files bucket>/backups/quill-<timestamp>.dump` (SSE-S3 encrypted; also AES-256 client-side when
+`s3://<files bucket>/backups/sepia-<timestamp>.dump` (SSE-S3 encrypted; also AES-256 client-side when
 `BACKUP_PASSPHRASE` is set). S3 deletes backups after 30 days.
 
 ```sh
@@ -86,16 +86,16 @@ without it.
 
 ```sh
 # on your laptop, with admin AWS credentials
-aws s3 cp s3://<files bucket>/backups/quill-20261221T031700Z.dump .
+aws s3 cp s3://<files bucket>/backups/sepia-20261221T031700Z.dump .
 # only if it ends in .enc:
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in quill-….dump.enc -out quill.dump
-scp quill.dump ubuntu@<ip>:/tmp/
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in sepia-….dump.enc -out sepia.dump
+scp sepia.dump ubuntu@<ip>:/tmp/
 
 # on the server
 dc stop api
-dc exec -T postgres pg_restore -U quill -d quill --clean --if-exists --no-owner < /tmp/quill.dump
+dc exec -T postgres pg_restore -U sepia -d sepia --clean --if-exists --no-owner < /tmp/sepia.dump
 dc start api
-rm /tmp/quill.dump
+rm /tmp/sepia.dump
 ```
 
 Test a restore once a quarter: run the stack locally (`scripts/dev.sh`), and restore into the local Postgres with

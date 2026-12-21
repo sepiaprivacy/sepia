@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start Quill locally.
+# Start Sepia locally.
 #   scripts/dev.sh           dev mode: Mailpit catches every letter (http://localhost:8025)
 #   scripts/dev.sh --self    self mode: your own mailbox (SMTP/IMAP) and OpenRouter key, web app on :8081
 #   scripts/dev.sh --web     dev mode, and also serve the static web export on :8081
@@ -88,7 +88,7 @@ else
 fi
 
 # ── start ─────────────────────────────────────────────────────────────────────────────────────────
-say "Starting Quill (mode: $MODE, profiles: $COMPOSE_PROFILES)"
+say "Starting Sepia (mode: $MODE, profiles: $COMPOSE_PROFILES)"
 # Host ports can be moved in .env (POSTGRES_PORT, API_PORT, BROWSER_PORT, WEB_PORT) if something else uses them.
 for key in POSTGRES_PORT API_PORT BROWSER_PORT WEB_PORT; do
   value="$(get_env "$key")"
@@ -113,16 +113,16 @@ if [ "${ok:-false}" != true ]; then
 fi
 
 echo
-say "Quill is running"
+say "Sepia is running"
 echo "  API          http://localhost:${api_port}   (health: /api/health)"
 echo "  Browser svc  http://localhost:${BROWSER_PORT:-8790}/health"
-echo "  Postgres     postgres://quill:***@localhost:${POSTGRES_PORT:-5432}/quill"
+echo "  Postgres     postgres://sepia:***@localhost:${POSTGRES_PORT:-5432}/sepia"
 if [ "$MODE" = dev ]; then
   echo "  Mailpit      http://localhost:8025   (every letter lands here)"
   if [ "$web" = true ]; then
     echo "  Web app      http://localhost:${web_port}"
   else
-    echo "  Web app      run: pnpm install && pnpm --filter @quill/app web   (Expo dev server on :8081)"
+    echo "  Web app      run: pnpm install && pnpm --filter @sepia/app web   (Expo dev server on :8081)"
   fi
   echo "  Fake a broker reply: scripts/reply.sh <ref> \"We have deleted your data.\""
 else

@@ -9,7 +9,7 @@ import { useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
 
 /**
- * Where the magic link lands. On phones the API redirects to quillprivacy://auth/callback?cookie=… (Better Auth's expo
+ * Where the magic link lands. On phones the API redirects to sepiaprivacy://auth/callback?cookie=… (Better Auth's expo
  * plugin); on web the browser already holds the session cookie. Either way, go back to the gate, which resumes
  * onboarding or opens the dashboard.
  */

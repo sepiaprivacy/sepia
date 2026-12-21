@@ -1,25 +1,25 @@
 {
   "expo": {
-    "name": "Quill",
-    "slug": "quill",
-    "scheme": "quillprivacy",
+    "name": "Sepia",
+    "slug": "sepia",
+    "scheme": "sepiaprivacy",
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "ios": {
-      "bundleIdentifier": "com.quillprivacy.app",
+      "bundleIdentifier": "com.sepiaprivacy.app",
       "supportsTablet": true
     },
     "android": {
-      "package": "com.quillprivacy.app",
+      "package": "com.sepiaprivacy.app",
       "adaptiveIcon": { "foregroundImage": "./assets/icon.png", "backgroundColor": "#0F7A5A" }
     },
     "web": {
       "bundler": "metro",
       "output": "single",
       "favicon": "./assets/favicon.png",
-      "name": "Quill",
+      "name": "Sepia",
       "themeColor": "#0F7A5A",
       "backgroundColor": "#F6F5F1"
     },

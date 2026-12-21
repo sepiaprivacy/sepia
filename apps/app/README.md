@@ -1,8 +1,8 @@
-# @quill/app
+# @sepia/app
 
-The customer app for Quill: iOS, Android and web from one Expo (expo-router) codebase. Customers sign up,
+The customer app for Sepia: iOS, Android and web from one Expo (expo-router) codebase. Customers sign up,
 onboard, approve their first letters and watch their agent work. It talks to the API only through the types in
-`@quill/contracts`, and renders letter previews with `@quill/core`'s `letter()`.
+`@sepia/contracts`, and renders letter previews with `@sepia/core`'s `letter()`.
 
 Expo SDK 58 (React Native 0.88, React 19.3), expo-router, Reanimated 4, react-native-svg, TanStack Query,
 Better Auth (`better-auth/react` + `@better-auth/expo`).
@@ -13,22 +13,22 @@ From the repo root, after `pnpm install`:
 
 ```sh
 # Whole app on fixtures, no backend (cloud mode: magic-link sign-in is simulated)
-EXPO_PUBLIC_API_MOCK=1 pnpm --filter @quill/app web        # http://localhost:8081
+EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app web        # http://localhost:8081
 # Jump straight to an established dashboard (or open http://localhost:8081/?demo=dashboard on web)
-EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MOCK_START=dashboard pnpm --filter @quill/app web
+EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MOCK_START=dashboard pnpm --filter @sepia/app web
 # Self-hosted mode: no sign-in, no authorization step
-EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MODE=self pnpm --filter @quill/app web
+EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MODE=self pnpm --filter @sepia/app web
 
 # Against the real API (apps/api on :8787)
-EXPO_PUBLIC_API_URL=http://localhost:8787 EXPO_PUBLIC_MODE=cloud pnpm --filter @quill/app web
+EXPO_PUBLIC_API_URL=http://localhost:8787 EXPO_PUBLIC_MODE=cloud pnpm --filter @sepia/app web
 
 # iOS simulator / Android emulator (Expo Go or a dev build; press i / a in the terminal)
-EXPO_PUBLIC_API_MOCK=1 pnpm --filter @quill/app ios
-EXPO_PUBLIC_API_MOCK=1 pnpm --filter @quill/app android
+EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app ios
+EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app android
 
 # Static web build -> apps/app/dist
-pnpm --filter @quill/app export:web
-pnpm --filter @quill/app exec tsc --noEmit
+pnpm --filter @sepia/app export:web
+pnpm --filter @sepia/app exec tsc --noEmit
 ```
 
 Put the variables in `apps/app/.env` instead if you prefer (see `.env.example`). Expo inlines `EXPO_PUBLIC_*` at
@@ -47,20 +47,20 @@ Netlify, Cloudflare Pages or an S3/CloudFront error-document rule do.
   iOS/Android the Better Auth cookie from SecureStore is sent as a `cookie` header.
 - **Mock** (`src/api/mock.ts`, `EXPO_PUBLIC_API_MOCK=1`): in-memory, persisted to local storage, with realistic
   latency. Fixtures use real broker names and registry stats (`src/data/brokerFacts.ts`, generated from
-  `packages/broker-data` by `pnpm --filter @quill/app gen:brokers`), and real letters from `core.letter()`.
+  `packages/broker-data` by `pnpm --filter @sepia/app gen:brokers`), and real letters from `core.letter()`.
   Emails "confirm" themselves a few seconds after you add them; the mailbox appears ~1.5 s after signing; resolving
   a task updates the dashboard. Settings has "Reset demo data".
 
 ## Auth
 
 Cloud mode only. `src/auth/client.ts` creates the Better Auth client at `${EXPO_PUBLIC_API_URL}/api/auth` with the
-`magicLinkClient()` and `expoClient({ scheme: 'quillprivacy', storage: SecureStore })` plugins.
+`magicLinkClient()` and `expoClient({ scheme: 'sepiaprivacy', storage: SecureStore })` plugins.
 
 - **Web:** `signIn.magicLink({ email, callbackURL: <origin>/auth/callback })`; the link verifies on the API, which
   sets its cookie and redirects back. The API must allow the app's origin (CORS with credentials, `trustedOrigins`)
   and use `SameSite=None; Secure` cookies if the app and API are on different sites.
-- **iOS/Android:** `callbackURL` is `quillprivacy://auth/callback`. The API needs Better Auth's `expo()` server plugin
-  and `quillprivacy://` in `trustedOrigins`; the plugin appends the session cookie to the deep link, and
+- **iOS/Android:** `callbackURL` is `sepiaprivacy://auth/callback`. The API needs Better Auth's `expo()` server plugin
+  and `sepiaprivacy://` in `trustedOrigins`; the plugin appends the session cookie to the deep link, and
   `app/auth/callback.tsx` stores it.
 - **Self / dev mode:** no sign-in at all; every request is the one local user.
 
@@ -71,7 +71,7 @@ Onboarding progress is saved on the device, so the magic-link round trip (or a r
 Onboarding (`src/onboarding`, one route, 16 screens in cloud mode, 14 in self mode), in phases shown on the
 progress bar:
 
-1. **Welcome** — hook, Quill waving, "Your name is for sale. Let's take it back."
+1. **Welcome** — hook, Sepia waving, "Your name is for sale. Let's take it back."
 2. **Full legal name** (used in letters; first name personalises everything after)
 3. **Quiz:** how old is your main email address
 4. **Quiz:** which of these have you done (multi-select)
@@ -87,7 +87,7 @@ progress bar:
 13. **Approve first letters** — the first 20 brokers, `POST /api/onboarding/approve`
 14. **Notifications** — expo-notifications permission, Expo push token, `POST /api/push-token` (web: email copy)
 15. **Plan** — "Free while we're in beta"; `src/billing` is the seam for RevenueCat (native) and Stripe (web)
-16. **Launch** — confetti, Quill celebrating, "Open my dashboard"
+16. **Launch** — confetti, Sepia celebrating, "Open my dashboard"
 
 App (tabs; a left rail on wide screens): **Home** (progress ring, waiting / needs you / overdue / escalate tiles,
 stacked bar by group, "Needs you" cards with answer buttons, live agent status, latest activity), **Requests**
@@ -117,4 +117,4 @@ Also `sign-in` (returning customers) and `auth/callback`.
 - `formRuns[].screenshotUrl` should be an absolute or API-relative URL the app can load with the session cookie
   (the app prefixes relative paths with `EXPO_PUBLIC_API_URL`).
 - A way to tell when onboarding's email step is "done" (the contract has no call; the app moves on itself).
-- Better Auth server: `magicLink` plugin, `expo()` plugin, `trustedOrigins` with the web origin and `quillprivacy://`.
+- Better Auth server: `magicLink` plugin, `expo()` plugin, `trustedOrigins` with the web origin and `sepiaprivacy://`.

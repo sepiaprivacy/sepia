@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 import { Text } from '../../components/Text'
 import { REGISTRY, TOP_DENIERS } from '../../data/brokerFacts'
-import { Quill } from '../../guide/Quill'
+import { Sepia } from '../../guide/Sepia'
 import { firstName, nf, pct } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { useTheme } from '../../theme/ThemeProvider'
@@ -21,7 +21,7 @@ export function EmailAgeScreen({ ctl }: { ctl: OnboardingController }) {
   const first = firstName(ctl.data.legalName)
   return (
     <Step footer={<Cta label="Continue" disabled={!ctl.data.emailAge} onPress={ctl.next} />}>
-      <Quill pose="thinking" size={96} />
+      <Sepia pose="thinking" size={96} />
       <View style={{ gap: space.md }}>
         <Headline text={`${first ? `${first}, how` : 'How'} long have you had your main email address?`} highlight="main email address" />
         <Lead>Be honest. Older addresses have been collected, sold and resold more times.</Lead>
@@ -141,7 +141,7 @@ export function RevealScreen({ ctl }: { ctl: OnboardingController }) {
 
       <Reveal delay={2100}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-          <Quill pose="shocked" size={110} />
+          <Sepia pose="shocked" size={110} />
           <Text variant="bodyStrong" color={c.warn} style={{ flex: 1 }}>
             Doing it yourself: {nf(estimate)} letters, each with a legal deadline to chase. That's roughly {nf(hours)} hours.
           </Text>

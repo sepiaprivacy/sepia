@@ -10,7 +10,7 @@ const workspaceRoot = path.resolve(projectRoot, '../..')
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(projectRoot)
 
-// @quill/core and @quill/contracts ship TypeScript source from packages/*.
+// @sepia/core and @sepia/contracts ship TypeScript source from packages/*.
 config.watchFolders = Array.from(new Set([...(config.watchFolders ?? []), workspaceRoot]))
 config.resolver.nodeModulesPaths = [path.resolve(projectRoot, 'node_modules'), path.resolve(workspaceRoot, 'node_modules')]
 

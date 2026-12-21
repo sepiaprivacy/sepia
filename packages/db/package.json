@@ -1,10 +1,10 @@
 {
-  "name": "@quill/db",
+  "name": "@sepia/db",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts", "./schema": "./src/schema.ts", "./auth-schema": "./src/auth-schema.ts", "./testing": "./src/testing.ts" },
   "scripts": { "generate": "drizzle-kit generate", "migrate": "drizzle-kit migrate" },
-  "dependencies": { "drizzle-orm": "0.45.4", "postgres": "3.4.7", "@quill/core": "workspace:*", "@quill/contracts": "workspace:*" },
+  "dependencies": { "drizzle-orm": "0.45.4", "postgres": "3.4.7", "@sepia/core": "workspace:*", "@sepia/contracts": "workspace:*" },
   "devDependencies": { "drizzle-kit": "0.31.11" }
 }

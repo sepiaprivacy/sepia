@@ -1,7 +1,7 @@
 variable "name" {
   description = "Prefix for every resource name."
   type        = string
-  default     = "quill"
+  default     = "sepia"
 }
 
 variable "region" {

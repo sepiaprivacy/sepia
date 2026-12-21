@@ -171,7 +171,7 @@ export function ActivityRow({ item, showTime = true }: { item: ActivityItem; sho
         <Text variant="callout">{item.summary}</Text>
         {showTime ? (
           <Text variant="caption" tone="faint">
-            {time(item.at)} · {item.actor === 'agent' ? 'Your agent' : item.actor === 'broker' ? 'Broker' : item.actor === 'user' ? 'You' : 'Quill'}
+            {time(item.at)} · {item.actor === 'agent' ? 'Your agent' : item.actor === 'broker' ? 'Broker' : item.actor === 'user' ? 'You' : 'Sepia'}
           </Text>
         ) : null}
       </View>

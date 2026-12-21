@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Dashboard, InboundMail, Me, RequestDetail, Task } from '@quill/contracts'
-import { transition, type Request, type RequestState } from '@quill/core'
+import type { Dashboard, InboundMail, Me, RequestDetail, Task } from '@sepia/contracts'
+import { transition, type Request, type RequestState } from '@sepia/core'
 import { STATES } from '../src/views.ts'
 import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
 

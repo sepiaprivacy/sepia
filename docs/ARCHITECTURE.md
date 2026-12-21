@@ -1,4 +1,4 @@
-# Quill — Architecture
+# Sepia — Architecture
 
 A hosted service that gets people's personal data deleted from data brokers. Each customer has an AI agent that
 works for them continuously. It sends the legal requests from a mailbox we host for them, reads and answers the
@@ -176,7 +176,7 @@ and keys change.
 ## 7. Repository
 
 ```
-quill/
+sepia/
   packages/core          ✅ letters, laws, state machine, deadlines, anti-spoofing
   packages/broker-data   ✅ 603 brokers from official registries
   packages/mail          send + inbound adapters (mailpit, ses)

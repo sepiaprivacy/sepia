@@ -10,7 +10,7 @@
 
 import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2'
-import type { InboundMail, MailDriver, OutboundMail } from '@quill/contracts'
+import type { InboundMail, MailDriver, OutboundMail } from '@sepia/contracts'
 import type { ParsedMail } from 'mailparser'
 import { aligned, type Verdict } from './auth-results.ts'
 import { assertOwnSender, compose, domainOf, mailboxFor } from './common.ts'

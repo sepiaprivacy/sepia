@@ -23,7 +23,7 @@ export default function Gate() {
   if (session.status === 'loading' || local === undefined || (canAsk && me.isPending)) {
     return (
       <View style={{ flex: 1, backgroundColor: c.bg }}>
-        <Loading label="Loading Quill" />
+        <Loading label="Loading Sepia" />
       </View>
     )
   }
@@ -32,7 +32,7 @@ export default function Gate() {
     if (me.error instanceof ApiError && me.error.unauthorized) return <Redirect href="/onboarding" />
     return (
       <View style={{ flex: 1, backgroundColor: c.bg, justifyContent: 'center', padding: space.xl }}>
-        <ErrorState error={me.error instanceof ApiError && me.error.status === 0 ? new Error(`Can't reach the Quill API at ${config.apiUrl}. Is it running?`) : me.error} onRetry={() => void me.refetch()} />
+        <ErrorState error={me.error instanceof ApiError && me.error.status === 0 ? new Error(`Can't reach the Sepia API at ${config.apiUrl}. Is it running?`) : me.error} onRetry={() => void me.refetch()} />
       </View>
     )
   }

@@ -2,8 +2,8 @@
 // let the model work through what is due with our tools, take a second reading of unclear replies with a stronger
 // model, then schedule the next wake-up.
 
-import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, MailDriver, Store } from '@quill/contracts'
-import { CLOSED, DAY, transition } from '@quill/core'
+import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, MailDriver, Store } from '@sepia/contracts'
+import { CLOSED, DAY, transition } from '@sepia/core'
 import { z } from 'zod/v4'
 import { createBrokerDirectory, type BrokerDirectory } from './brokers.ts'
 import { readConfig, type AgentConfig } from './config.ts'

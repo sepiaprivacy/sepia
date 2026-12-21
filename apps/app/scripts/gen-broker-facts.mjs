@@ -1,6 +1,6 @@
 // Derives the small set of broker facts the app needs (onboarding stats, mock fixtures, the first-letter preview)
 // from packages/broker-data so the app does not bundle all 603 registry records.
-// Run: pnpm --filter @quill/app gen:brokers
+// Run: pnpm --filter @sepia/app gen:brokers
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'

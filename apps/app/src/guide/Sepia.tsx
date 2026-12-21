@@ -1,12 +1,12 @@
-// Quill, the Quill guide: a small hedgehog postie. Spines because hedgehogs protect themselves; a quill because
-// Quill writes your letters; a green satchel because the letters go out from your own mailbox. See docs/QUILL.md.
+// Sepia, the Sepia guide: a small hedgehog postie. Spines because hedgehogs protect themselves; a sepia because
+// Sepia writes your letters; a green satchel because the letters go out from your own mailbox. See docs/SEPIA.md.
 
 import { useEffect } from 'react'
 import { View, type StyleProp, type ViewStyle } from 'react-native'
 import Svg, { Circle, Ellipse, G, Path, Rect } from 'react-native-svg'
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated'
 
-export type QuillPose = 'neutral' | 'waving' | 'thinking' | 'shocked' | 'proud' | 'celebrating'
+export type SepiaPose = 'neutral' | 'waving' | 'thinking' | 'shocked' | 'proud' | 'celebrating'
 
 const C = {
   outline: '#3A2A20',
@@ -51,7 +51,7 @@ function Arm({ d }: { d: string }) {
   )
 }
 
-function Eyes({ pose }: { pose: QuillPose }) {
+function Eyes({ pose }: { pose: SepiaPose }) {
   if (pose === 'proud' || pose === 'celebrating') {
     // Happy closed eyes.
     return (
@@ -83,7 +83,7 @@ function Eyes({ pose }: { pose: QuillPose }) {
   )
 }
 
-function Brows({ pose }: { pose: QuillPose }) {
+function Brows({ pose }: { pose: SepiaPose }) {
   const p = { stroke: C.outline, strokeWidth: 3.5, strokeLinecap: 'round' as const, fill: 'none' }
   switch (pose) {
     case 'shocked':
@@ -117,7 +117,7 @@ function Brows({ pose }: { pose: QuillPose }) {
   }
 }
 
-function Mouth({ pose }: { pose: QuillPose }) {
+function Mouth({ pose }: { pose: SepiaPose }) {
   switch (pose) {
     case 'shocked':
       return <Ellipse cx={100} cy={144} rx={5.5} ry={7} fill={C.outline} />
@@ -135,7 +135,7 @@ function Mouth({ pose }: { pose: QuillPose }) {
   }
 }
 
-function Arms({ pose }: { pose: QuillPose }) {
+function Arms({ pose }: { pose: SepiaPose }) {
   switch (pose) {
     case 'waving':
       return (
@@ -201,8 +201,8 @@ function Arms({ pose }: { pose: QuillPose }) {
   }
 }
 
-/** Quill as a static SVG. Use <Quill> for the animated version. */
-export function QuillArt({ pose = 'neutral', size = 160 }: { pose?: QuillPose; size?: number }) {
+/** Sepia as a static SVG. Use <Sepia> for the animated version. */
+export function SepiaArt({ pose = 'neutral', size = 160 }: { pose?: SepiaPose; size?: number }) {
   return (
     <Svg width={size} height={size * 1.1} viewBox="0 0 200 220">
       <Ellipse cx={100} cy={210} rx={54} ry={7} fill="#000" opacity={0.12} />
@@ -241,10 +241,10 @@ export function QuillArt({ pose = 'neutral', size = 160 }: { pose?: QuillPose; s
 }
 
 /**
- * Quill with life: pops in on every pose change and breathes gently. Decorative, so hidden from screen readers;
- * screens say what Quill "says" in their own text.
+ * Sepia with life: pops in on every pose change and breathes gently. Decorative, so hidden from screen readers;
+ * screens say what Sepia "says" in their own text.
  */
-export function Quill({ pose = 'neutral', size = 160, style }: { pose?: QuillPose; size?: number; style?: StyleProp<ViewStyle> }) {
+export function Sepia({ pose = 'neutral', size = 160, style }: { pose?: SepiaPose; size?: number; style?: StyleProp<ViewStyle> }) {
   const reduced = useReducedMotion()
   const pop = useSharedValue(1)
   const bob = useSharedValue(0)
@@ -272,7 +272,7 @@ export function Quill({ pose = 'neutral', size = 160, style }: { pose?: QuillPos
   return (
     <View style={style} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" aria-hidden>
       <Animated.View style={animated}>
-        <QuillArt pose={pose} size={size} />
+        <SepiaArt pose={pose} size={size} />
       </Animated.View>
     </View>
   )

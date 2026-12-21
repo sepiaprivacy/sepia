@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 import { router } from 'expo-router'
-import { AddEmailInput } from '@quill/contracts'
+import { AddEmailInput } from '@sepia/contracts'
 import { useSession } from '../src/auth/session'
 import { Button, Card, Field } from '../src/components/ui'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
-import { Quill } from '../src/guide/Quill'
+import { Sepia } from '../src/guide/Sepia'
 import { config } from '../src/lib/config'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
@@ -41,7 +41,7 @@ export default function SignIn() {
   return (
     <Screen width="column" contentStyle={{ paddingTop: space.xxl }}>
       <View style={{ alignItems: 'center' }}>
-        <Quill pose={sent ? 'proud' : 'waving'} size={140} />
+        <Sepia pose={sent ? 'proud' : 'waving'} size={140} />
       </View>
       <Text variant="title" center>
         {sent ? 'Check your inbox' : 'Welcome back'}

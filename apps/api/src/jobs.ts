@@ -6,7 +6,7 @@
 //   mail-poll   every minute, for pull drivers (mailpit, smtp/imap); SES arrives at POST /api/inbound/ses instead
 
 import { PgBoss } from 'pg-boss'
-import type { AgentTrigger } from '@quill/contracts'
+import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
 export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll' } as const
@@ -39,7 +39,7 @@ export interface Jobs {
 }
 
 export function createJobs(databaseUrl: string, log: Logger): Jobs {
-  const boss = new PgBoss({ connectionString: databaseUrl, application_name: 'quill-api', max: 5 })
+  const boss = new PgBoss({ connectionString: databaseUrl, application_name: 'sepia-api', max: 5 })
   boss.on('error', (err) => log.error('pg-boss error', { err }))
   let started = false
 

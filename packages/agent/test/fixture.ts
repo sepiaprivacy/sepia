@@ -1,5 +1,5 @@
-import type { BrokerRecord } from '@quill/broker-data'
-import type { Request } from '@quill/core'
+import type { BrokerRecord } from '@sepia/broker-data'
+import type { Request } from '@sepia/core'
 import { createAgentRunner } from '../src/index.ts'
 import { createBrokerDirectory } from '../src/brokers.ts'
 import { createFakeBrowser, createFakeMail, createMemoryStore, inbound, scriptedModel, type FillScript } from '../src/testing/index.ts'

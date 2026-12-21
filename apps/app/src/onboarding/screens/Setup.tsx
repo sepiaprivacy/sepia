@@ -2,19 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AddEmailInput } from '@quill/contracts'
+import { AddEmailInput } from '@sepia/contracts'
 import { api, queryKeys, type Me } from '../../api'
 import { useSession } from '../../auth/session'
 import { Button, Field } from '../../components/ui'
 import { Text } from '../../components/Text'
-import { Quill } from '../../guide/Quill'
+import { Sepia } from '../../guide/Sepia'
 import { config } from '../../lib/config'
 import { firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { authorizationText } from '../authorizationText'
-import { Cta, Headline, Lead, QuillSays, Reveal, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, SepiaSays, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 
 const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).success
@@ -56,7 +56,7 @@ export function AccountScreen({ ctl, onSignedIn, saving }: { ctl: OnboardingCont
   if (session.status === 'signedIn') {
     return (
       <Step center footer={<Cta label="Continue" loading={saving} onPress={onSignedIn} />}>
-        <Quill pose="proud" size={130} style={{ alignSelf: 'center' }} />
+        <Sepia pose="proud" size={130} style={{ alignSelf: 'center' }} />
         <Headline text={`You're signed in${first ? `, ${first}` : ''}.`} highlight="signed in" />
         <Lead>As {session.email}. Your progress is saved to your account.</Lead>
       </Step>
@@ -96,7 +96,7 @@ export function AccountScreen({ ctl, onSignedIn, saving }: { ctl: OnboardingCont
 
   return (
     <Step footer={<Cta label="Email me a sign-in link" disabled={!validEmail(email)} loading={busy} onPress={() => void send()} />}>
-      <Quill pose="waving" size={96} />
+      <Sepia pose="waving" size={96} />
       <View style={{ gap: space.md }}>
         <Headline text={`${first ? `${first}, let's` : "Let's"} save your progress.`} highlight="save your progress" />
         <Lead>No password. We'll email you a link that signs you in. Use an address brokers might know you by — it becomes the first one your agent protects.</Lead>
@@ -210,7 +210,7 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
     <Step footer={<Cta label="Sign authorization" icon="create-outline" disabled={!matches || !agree} loading={sign.isPending} onPress={() => sign.mutate()} />}>
       <View style={{ gap: space.md }}>
         <Headline text="Let your agent act for you." highlight="act for you" />
-        <Lead>Privacy laws let you name an authorized agent. This one page is what lets Quill write to brokers in your name.</Lead>
+        <Lead>Privacy laws let you name an authorized agent. This one page is what lets Sepia write to brokers in your name.</Lead>
       </View>
       <View style={{ borderRadius: radius.lg, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, maxHeight: 320 }}>
         <ScrollView contentContainerStyle={{ padding: space.lg }} nestedScrollEnabled accessibilityLabel="Authorization text">
@@ -261,7 +261,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
     return (
       <Step center>
         <View style={{ alignItems: 'center', gap: space.lg }} role="progressbar" accessibilityLabel="Creating your private mailbox">
-          <Quill pose="thinking" size={130} />
+          <Sepia pose="thinking" size={130} />
           <ActivityIndicator color={c.accent} />
           <Text tone="muted" center>
             Creating your private mailbox…
@@ -274,8 +274,8 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
   return (
     <Step center footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
       <View style={{ alignItems: 'center', gap: space.md }}>
-        <Quill pose="proud" size={150} />
-        <QuillSays>This is the only address brokers will ever see.</QuillSays>
+        <Sepia pose="proud" size={150} />
+        <SepiaSays>This is the only address brokers will ever see.</SepiaSays>
       </View>
       <View style={{ gap: space.md }}>
         <Text variant="headline" tone="muted" center>
