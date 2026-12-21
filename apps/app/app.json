@@ -20,15 +20,15 @@
       "output": "single",
       "favicon": "./assets/favicon.png",
       "name": "Sepia",
-      "themeColor": "#0F7A5A",
-      "backgroundColor": "#F6F5F1"
+      "themeColor": "#F6F1E7",
+      "backgroundColor": "#F6F1E7"
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-web-browser",
       ["expo-notifications", { "color": "#0F7A5A" }],
-      ["expo-splash-screen", { "backgroundColor": "#F6F5F1", "image": "./assets/icon.png", "imageWidth": 160, "dark": { "backgroundColor": "#0E1412" } }]
+      ["expo-splash-screen", { "backgroundColor": "#F6F1E7", "image": "./assets/icon.png", "imageWidth": 160, "dark": { "backgroundColor": "#0E1412" } }]
     ]
   }
 }

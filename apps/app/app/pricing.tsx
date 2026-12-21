@@ -1,5 +1,6 @@
 import { Image, Linking, ScrollView, StyleSheet, View } from 'react-native'
 import { router } from 'expo-router'
+import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { COMPETITORS, FEATURES, PLANS, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import { Card, Button } from '../src/components/ui'
@@ -18,7 +19,8 @@ export default function Pricing() {
 
   const choose = (p: PlanInfo) => {
     if (p.id === 'self') void Linking.openURL(REPO_URL)
-    else router.push('/onboarding')
+    // Signed-in visitors are bounced from /register to the gate, which resumes wherever they are.
+    else router.push({ pathname: '/register', params: { intent: p.id === 'free' ? 'audit' : p.id === 'family' ? 'family' : 'protect' } })
   }
 
   return (
@@ -36,9 +38,9 @@ export default function Pricing() {
 
         <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.md }}>
           {PLANS.map((p) => (
-            <Card key={p.id} style={[{ flex: 1, gap: space.sm }, p.highlight && { borderColor: c.accent, borderWidth: 2 }]}>
+            <Card key={p.id} style={[{ flex: 1, gap: space.sm }, p.highlight && { borderColor: c.ink, borderWidth: 2 }]}>
               {p.highlight && (
-                <Text variant="micro" color={c.accent}>
+                <Text variant="micro" color={c.brand}>
                   MOST POPULAR
                 </Text>
               )}
@@ -140,9 +142,10 @@ function FeatureRow({ f }: { f: Feature }) {
 function Mark({ value }: { value: Cell }) {
   const { c } = useTheme()
   if (typeof value === 'string') return <Text variant="caption" center>{value}</Text>
+  if (value) return <Ionicons name="checkmark" size={18} color={c.group.removed} accessibilityLabel="Included" />
   return (
-    <Text variant="bodyStrong" color={value ? c.accent : c.faint} accessibilityLabel={value ? 'Included' : 'Not included'}>
-      {value ? '✓' : '—'}
+    <Text variant="bodyStrong" color={c.faint} accessibilityLabel="Not included">
+      —
     </Text>
   )
 }

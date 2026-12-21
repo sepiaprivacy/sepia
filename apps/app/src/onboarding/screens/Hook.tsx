@@ -1,38 +1,43 @@
 import { useState } from 'react'
 import { View } from 'react-native'
-import { router } from 'expo-router'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { REGISTRY } from '../../data/brokerFacts'
 import { Sepia } from '../../guide/Sepia'
-import { needsSignIn } from '../../lib/config'
 import { firstName } from '../../lib/format'
-import { space } from '../../theme/tokens'
-import { Cta, Headline, Lead, SepiaSays, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, SepiaSays, Step } from '../components'
 import type { OnboardingController } from '../state'
+import { useWho } from '../subject'
+import { space } from '../../theme/tokens'
 
+/** First screen after registration (or after adding a dependent). */
 export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
+  const who = useWho(ctl.data.legalName)
   return (
-    <Step
-      center
-      footer={
-        <>
-          <Cta label="Get started" onPress={ctl.next} />
-          {needsSignIn ? <SecondaryCta label="I already have an account" onPress={() => router.push('/sign-in')} /> : null}
-        </>
-      }
-    >
+    <Step center footer={<Cta label={who.dep ? `Set up ${who.first}` : "Let's begin"} onPress={ctl.next} />}>
       <View style={{ alignItems: 'center', gap: space.lg }}>
-        <Sepia pose="waving" size={190} />
-        <SepiaSays>Hi, I'm Sepia. I write the letters.</SepiaSays>
+        <Sepia pose={who.dep ? 'shield' : 'waving'} size={180} />
+        <SepiaSays>{who.dep ? `I'll write ${who.first}'s letters too.` : "Hi, I'm Sepia. I write the letters."}</SepiaSays>
       </View>
       <View style={{ gap: space.md }}>
-        <Headline size="display" text="Your name is for sale. Let's take it back." highlight="take it back" />
-        <Lead>
-          {REGISTRY.brokers} registered data brokers buy and sell people's names, addresses, phone numbers and habits. Sepia gives you an agent that makes them delete yours.
-        </Lead>
+        {who.dep ? (
+          <>
+            <Headline size="display" text={`Let's take ${who.first}'s name off the market.`} highlight="off the market" />
+            <Lead>
+              The same steps as yours. You answer for {who.first}, and as {who.first}'s guardian you sign the authorization on their behalf. Brokers file children too, often from school,
+              sports and family records.
+            </Lead>
+          </>
+        ) : (
+          <>
+            <Headline size="display" text="You're in. Now let's take your name back." highlight="take your name back" />
+            <Lead>
+              {REGISTRY.brokers} registered data brokers buy and sell people's names, addresses, phone numbers and habits. A few questions, and your agent starts making them delete yours.
+            </Lead>
+          </>
+        )}
         <Text variant="caption" tone="faint">
-          About 3 minutes to set up. Nothing is sent until you approve it.
+          About 3 minutes. Nothing is sent until you approve it.
         </Text>
       </View>
     </Step>
@@ -40,35 +45,38 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
 }
 
 export function NameScreen({ ctl }: { ctl: OnboardingController }) {
+  const who = useWho(ctl.data.legalName)
   const [touched, setTouched] = useState(false)
   const name = ctl.data.legalName
   const words = name.trim().split(/\s+/).filter(Boolean)
   const valid = name.trim().length >= 2 && name.trim().length <= 120 && words.length >= 2
-  const error = touched && !valid ? (words.length < 2 ? 'Add your last name too — brokers file people by full name.' : 'Enter your full legal name.') : null
+  const error = touched && !valid ? (words.length < 2 ? 'Add the last name too — brokers file people by full name.' : 'Enter the full legal name.') : null
   return (
     <Step footer={<Cta label="Continue" disabled={!valid} onPress={ctl.next} />}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
-        <Sepia pose="neutral" size={96} />
-      </View>
+      <Sepia pose="neutral" size={96} />
       <View style={{ gap: space.md }}>
-        <Headline text="First things first: what's your full legal name?" highlight="full legal name" />
-        <Lead>Brokers file you under the name on official records. Your letters will use it exactly as you type it.</Lead>
+        {who.dep ? (
+          <Headline text={`What's ${who.first}'s full legal name?`} highlight="full legal name" />
+        ) : (
+          <Headline text="First things first: what's your full legal name?" highlight="full legal name" />
+        )}
+        <Lead>Brokers file people under the name on official records. {who.Your} letters will use it exactly as typed here.</Lead>
       </View>
       <Field
-        label="Full legal name"
+        label={who.dep ? `${who.first}'s full legal name` : 'Full legal name'}
         value={name}
         onChangeText={(v) => ctl.update({ legalName: v })}
         onBlur={() => setTouched(true)}
         onSubmitEditing={() => valid && ctl.next()}
-        placeholder="e.g. Jordan Alexis Rivera"
-        autoComplete="name"
-        textContentType="name"
+        placeholder={who.dep ? 'e.g. Maya Grace Rivera' : 'e.g. Jordan Alexis Rivera'}
+        autoComplete={who.dep ? 'off' : 'name'}
+        textContentType={who.dep ? 'none' : 'name'}
         autoCapitalize="words"
         autoCorrect={false}
         returnKeyType="next"
-        autoFocus
+        autoFocus={!name}
         error={error}
-        help={valid ? `Nice to meet you, ${firstName(name)}.` : 'Include any middle name you use on official documents.'}
+        help={valid ? (who.dep ? `${firstName(name)} it is.` : `Nice to meet you, ${firstName(name)}.`) : 'Include any middle name used on official documents.'}
       />
     </Step>
   )

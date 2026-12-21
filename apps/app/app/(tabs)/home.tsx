@@ -9,6 +9,9 @@ import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
 import { Button, Card, Dot, ErrorState, Loading, Ring, SectionTitle, StackBar } from '../../src/components/ui'
 import { Sepia } from '../../src/guide/Sepia'
+import { FamilyCard } from '../../src/family/FamilyCard'
+import { useProfile } from '../../src/profile/ProfileProvider'
+import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
 import { firstName, GROUPS, nf, pct } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
@@ -21,6 +24,7 @@ export default function Home() {
   const q = useDashboard()
   const d = q.data
   const name = firstName(me.data?.customer?.legalName)
+  const { activeId } = useProfile()
   const counts = useMemo(() => {
     const out: Partial<Record<Group, number>> = {}
     for (const r of d?.requests ?? []) out[r.group] = (out[r.group] ?? 0) + 1
@@ -36,7 +40,8 @@ export default function Home() {
   return (
     <Screen
       onRefresh={() => q.refetch()}
-      title={name ? `Hi, ${name}` : 'Your dashboard'}
+      top={<ProfileSwitcher />}
+      title={activeId ? `${name || 'Their'}'s dashboard` : name ? `Hi, ${name}` : 'Your dashboard'}
       subtitle={d ? `${nf(d.totals.brokersKnown)} brokers on the registries` : undefined}
       right={d ? <AgentStatus agent={d.agent} /> : undefined}
     >
@@ -138,8 +143,12 @@ export default function Home() {
             </Card>
           )}
 
+          <Animated.View entering={FadeInDown.delay(110).duration(350)}>
+            <FamilyCard />
+          </Animated.View>
+
           <Animated.View entering={FadeInDown.delay(140).duration(350)}>
-            <SectionTitle title="Latest from your agent" right={<Button label="See all" size="sm" variant="ghost" onPress={() => router.push('/activity')} />} />
+            <SectionTitle title={activeId ? `Latest from ${name ? `${name}'s` : 'their'} agent` : 'Latest from your agent'} right={<Button label="See all" size="sm" variant="ghost" onPress={() => router.push('/activity')} />} />
             <Card style={{ paddingVertical: space.sm }}>
               {d.activity.slice(0, 6).map((a) => (
                 <ActivityRow key={a.id} item={a} />

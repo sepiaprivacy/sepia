@@ -9,36 +9,38 @@ import { haptics } from '../lib/haptics'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { maxColumnWidth, radius, space } from '../theme/tokens'
 
-/** Thin progress bar with the phase name, like the original flow's, plus a back chevron. */
+/** Thin sepia progress rule with the phase name, plus a back chevron. */
 export function ProgressHeader({ progress, phase, onBack }: { progress: number; phase: string; onBack?: () => void }) {
   const { c } = useTheme()
+  const reduced = useReducedMotion()
   const w = useSharedValue(progress)
   useEffect(() => {
-    w.value = withTiming(progress, { duration: 300, easing: Easing.inOut(Easing.ease) })
-  }, [progress, w])
+    w.value = reduced ? progress : withTiming(progress, { duration: 300, easing: Easing.inOut(Easing.ease) })
+  }, [progress, w, reduced])
   const bar = useAnimatedStyle(() => ({ width: `${Math.round(w.value * 1000) / 10}%` }))
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, height: 44 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, height: 48 }}>
       <Pressable
         onPress={onBack}
         disabled={!onBack}
         role="button"
         accessibilityLabel="Back"
+        aria-hidden={!onBack}
         hitSlop={12}
         style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', opacity: onBack ? 1 : 0 }}
       >
         <Ionicons name="chevron-back" size={24} color={c.muted} />
       </Pressable>
-      <View style={{ flex: 1, gap: 6 }}>
+      <View style={{ flex: 1 }}>
         <View
-          style={{ height: 5, borderRadius: 5, backgroundColor: c.line, overflow: 'hidden' }}
+          style={{ height: 4, borderRadius: 4, backgroundColor: c.line, overflow: 'hidden' }}
           role="progressbar"
           accessibilityLabel={`${phase}, ${Math.round(progress * 100)} percent`}
           aria-valuenow={Math.round(progress * 100)}
           aria-valuemin={0}
           aria-valuemax={100}
         >
-          <Animated.View style={[{ height: 5, borderRadius: 5, backgroundColor: c.accent }, bar]} />
+          <Animated.View style={[{ height: 4, borderRadius: 4, backgroundColor: c.brand }, bar]} />
         </View>
       </View>
       <Text variant="micro" tone="faint" style={{ minWidth: 32, textAlign: 'right', textTransform: 'uppercase' }} maxFontSizeMultiplier={1.3}>
@@ -61,7 +63,7 @@ export function Step({ children, footer, center = false }: { children: ReactNode
   )
 }
 
-/** Headline with one phrase picked out in the accent colour. */
+/** Headline in Fraunces with one phrase picked out in sepia ink. */
 export function Headline({ text, highlight, size = 'title' }: { text: string; highlight?: string; size?: 'title' | 'display' }) {
   const { c } = useTheme()
   const parts = useMemo(() => {
@@ -75,7 +77,7 @@ export function Headline({ text, highlight, size = 'title' }: { text: string; hi
         <>
           {parts[0]}
           {/* An inline span inside the heading, not a second heading. */}
-          <Text variant={size} color={c.accent} role={undefined}>
+          <Text variant={size} color={c.brand} role={undefined}>
             {parts[1]}
           </Text>
           {parts[2]}
@@ -89,7 +91,7 @@ export function Headline({ text, highlight, size = 'title' }: { text: string; hi
 
 export function Lead({ children }: { children: ReactNode }) {
   return (
-    <Text tone="muted" style={{ fontSize: 17, lineHeight: 25 }}>
+    <Text tone="muted" style={{ fontSize: 17, lineHeight: 26 }}>
       {children}
     </Text>
   )
@@ -103,7 +105,7 @@ export function SecondaryCta({ label, onPress }: { label: string; onPress: () =>
   return <Button size="md" variant="ghost" label={label} onPress={onPress} />
 }
 
-/** A selectable answer row (single or multi select). */
+/** A selectable answer row (single or multi select). Selection is ink, not the action green. */
 export function Option({ label, detail, icon, selected, onPress, multi }: { label: string; detail?: string; icon?: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void; multi?: boolean }) {
   const { c } = useTheme()
   return (
@@ -116,21 +118,21 @@ export function Option({ label, detail, icon, selected, onPress, multi }: { labe
         haptics.select()
         onPress()
       }}
-      style={({ pressed }) => ({
+      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
         flexDirection: 'row',
         alignItems: 'center',
         gap: space.md,
         minHeight: 56,
-        paddingHorizontal: space.lg,
+        paddingHorizontal: space.lg - (selected ? 1 : 0),
         paddingVertical: space.md,
         borderRadius: radius.md,
         borderWidth: selected ? 2 : 1,
-        borderColor: selected ? c.accent : c.line,
-        backgroundColor: selected ? c.accentSoft : c.surface,
+        borderColor: selected ? c.ink : hovered ? c.lineStrong : c.line,
+        backgroundColor: selected ? c.brandSoft : c.surface,
         transform: [{ scale: pressed ? 0.99 : 1 }],
       })}
     >
-      {icon ? <Ionicons name={icon} size={20} color={selected ? c.accent : c.muted} /> : null}
+      {icon ? <Ionicons name={icon} size={20} color={selected ? c.ink : c.muted} /> : null}
       <View style={{ flex: 1 }}>
         <Text variant="bodyStrong">{label}</Text>
         {detail ? (
@@ -145,13 +147,13 @@ export function Option({ label, detail, icon, selected, onPress, multi }: { labe
           height: 22,
           borderRadius: multi ? 6 : 11,
           borderWidth: 2,
-          borderColor: selected ? c.accent : c.line,
-          backgroundColor: selected ? c.accent : 'transparent',
+          borderColor: selected ? c.ink : c.lineStrong,
+          backgroundColor: selected ? c.ink : 'transparent',
           alignItems: 'center',
           justifyContent: 'center',
         }}
       >
-        {selected ? <Ionicons name="checkmark" size={15} color={c.accentInk} /> : null}
+        {selected ? <Ionicons name="checkmark" size={15} color={c.bg} /> : null}
       </View>
     </Pressable>
   )
@@ -186,18 +188,18 @@ export function CountUp({ to, duration = 1400, delay = 0, format = (n: number) =
     }
   }, [to, duration, delay, reduced])
   return (
-    <Text variant={variant} color={color} style={{ fontVariant: ['tabular-nums'], fontSize: variant === 'display' ? 64 : undefined, lineHeight: variant === 'display' ? 70 : undefined }} accessibilityLabel={format(to)}>
+    <Text variant={variant} color={color} style={{ fontVariant: ['tabular-nums'], fontSize: variant === 'display' ? 72 : undefined, lineHeight: variant === 'display' ? 78 : undefined, letterSpacing: -2 }} accessibilityLabel={format(to)}>
       {format(n)}
     </Text>
   )
 }
 
-/** Celebration confetti, from the top centre outwards. Skipped with reduced motion. */
+/** Ink-splash confetti in the mascot's palette (docs/SEPIA.md), one drop of green. Skipped with reduced motion. */
 export function Confetti({ active, count = 36 }: { active: boolean; count?: number }) {
   const reduced = useReducedMotion()
   const { width, height } = useLayout()
   const { c } = useTheme()
-  const colors = [c.accent, '#F5B83D', '#74A8FF', '#F2998F', '#3DD9A0', '#FFFFFF']
+  const colors = ['#8A5A3B', '#C79A72', '#E9D3B4', '#F2B9A0', '#5A3A26', c.accent]
   const pieces = useMemo(
     () =>
       Array.from({ length: count }, (_, i) => ({
@@ -207,7 +209,7 @@ export function Confetti({ active, count = 36 }: { active: boolean; count?: numb
         r: Math.random() * 720 - 360,
         delay: i * 18,
         color: colors[i % colors.length]!,
-        w: 6 + Math.random() * 5,
+        w: 6 + Math.random() * 6,
       })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [count, width, height],
@@ -231,7 +233,8 @@ function Piece({ x, y, r, delay, color, w }: { x: number; y: number; r: number; 
     opacity: 1 - t.value * t.value,
     transform: [{ translateX: x * t.value }, { translateY: 80 + y * t.value }, { rotate: `${r * t.value}deg` }],
   }))
-  return <Animated.View style={[{ position: 'absolute', top: 0, width: w, height: w * 1.5, borderRadius: 2, backgroundColor: color }, style]} />
+  // Round drops, like ink, rather than paper strips.
+  return <Animated.View style={[{ position: 'absolute', top: 0, width: w, height: w, borderRadius: w / 2, backgroundColor: color }, style]} />
 }
 
 /** A speech line from Sepia under the character. */

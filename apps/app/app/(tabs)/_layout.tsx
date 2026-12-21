@@ -1,23 +1,27 @@
-import { Redirect } from 'expo-router'
 import { Tabs } from 'expo-router/js-tabs'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useDashboard } from '../../src/api'
-import { useSession } from '../../src/auth/session'
+import { useAuthGate } from '../../src/auth/guard'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
+import { fonts } from '../../src/theme/tokens'
 
 type IconName = keyof typeof Ionicons.glyphMap
 
-/** Bottom tabs on phones; a left rail on wide screens (web, tablets). */
+/** Bottom tabs on phones; a left rail on wide screens (web, tablets). Behind registration. */
 export default function TabsLayout() {
+  const gate = useAuthGate()
+  if (gate) return gate
+  return <AppTabs />
+}
+
+function AppTabs() {
   const { c } = useTheme()
   const { wide } = useLayout()
-  const session = useSession()
   const dashboard = useDashboard()
-  if (session.status === 'signedOut') return <Redirect href="/" />
   const needs = dashboard.data?.tasks.length ?? 0
   const icon =
     (name: IconName, active: IconName) =>
-    ({ color, focused, size }: { color: unknown; focused: boolean; size: number }) => <Ionicons name={focused ? active : name} color={typeof color === "string" ? color : c.muted} size={size} />
+    ({ color, focused, size }: { color: unknown; focused: boolean; size: number }) => <Ionicons name={focused ? active : name} color={typeof color === 'string' ? color : c.muted} size={size} />
   return (
     <Tabs
       screenOptions={{
@@ -25,10 +29,11 @@ export default function TabsLayout() {
         tabBarPosition: wide ? 'left' : 'bottom',
         tabBarVariant: wide ? 'material' : 'uikit',
         tabBarLabelPosition: wide ? 'beside-icon' : 'below-icon',
-        tabBarActiveTintColor: c.accent,
-        tabBarInactiveTintColor: c.muted,
+        tabBarActiveTintColor: c.ink,
+        tabBarInactiveTintColor: c.faint,
+        tabBarActiveBackgroundColor: wide ? c.sunken : undefined,
         tabBarStyle: { backgroundColor: c.surface, borderColor: c.line, ...(wide ? { minWidth: 220, paddingTop: 24 } : {}) },
-        tabBarLabelStyle: { fontWeight: '600' },
+        tabBarLabelStyle: { fontFamily: fonts.semibold, fontWeight: 'normal' },
         sceneStyle: { backgroundColor: c.bg },
       }}
     >

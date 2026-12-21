@@ -22,7 +22,7 @@ export function AgentStatus({ agent }: { agent: Dashboard['agent'] }) {
     pulse.value = working && !reduced ? withRepeat(withTiming(0.25, { duration: 700 }), -1, true) : 1
   }, [working, reduced, pulse])
   const dot = useAnimatedStyle(() => ({ opacity: pulse.value }))
-  const color = agent.status === 'paused' ? c.warn : working ? c.accent : c.group.queued
+  const color = agent.status === 'paused' ? c.warn : working ? c.group.removed : c.group.queued
   const label =
     agent.status === 'paused'
       ? 'Agent paused'
@@ -160,8 +160,8 @@ const ACTIVITY_ICON: Record<string, IconName> = {
 /** One line of the agent's feed. */
 export function ActivityRow({ item, showTime = true }: { item: ActivityItem; showTime?: boolean }) {
   const { c } = useTheme()
-  const tone = item.actor === 'broker' ? c.group.waiting : item.actor === 'user' ? c.group.needs_you : c.accent
-  const icon = ACTIVITY_ICON[item.kind] ?? (item.actor === 'broker' ? 'business-outline' : 'sparkles-outline')
+  const tone = item.actor === 'broker' ? c.group.waiting : item.actor === 'user' ? c.group.needs_you : c.brand
+  const icon = ACTIVITY_ICON[item.kind] ?? (item.actor === 'broker' ? 'business-outline' : 'document-text-outline')
   const body = (
     <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start', paddingVertical: space.sm }}>
       <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: tone + '1F', alignItems: 'center', justifyContent: 'center' }}>

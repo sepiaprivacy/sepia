@@ -13,12 +13,14 @@ import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { Cta, Headline, Lead, Reveal, Step } from '../components'
 import type { OnboardingController } from '../state'
+import { useWho } from '../subject'
 
 export const FIRST_BATCH = 20
 
 /** Preview of the real first letter, rendered by @sepia/core from the person's own details. */
 export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
+  const who = useWho(ctl.data.legalName)
   const me = useQuery({ queryKey: queryKeys.me, queryFn: () => api.me() })
   const customer = me.data?.customer
   const target = FAMOUS_BROKERS[0]!
@@ -45,8 +47,10 @@ export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
   return (
     <Step footer={<Cta label="Looks good" onPress={ctl.next} />}>
       <View style={{ gap: space.md }}>
-        <Headline text={`Here's your first letter, to ${target.display}.`} highlight={target.display} />
-        <Lead>It goes out in your name, from your privacy address. The wording comes from fixed templates for your law — the AI never improvises legal text.</Lead>
+        <Headline text={`Here's ${who.your} first letter, to ${target.display}.`} highlight={target.display} />
+        <Lead>
+          It goes out in {who.your} name, from {who.your} privacy address. The wording comes from fixed templates for the law where {who.dep ? `${who.first} lives` : 'you live'} — the AI never improvises legal text.
+        </Lead>
       </View>
       <Reveal delay={150}>
         <View style={{ borderRadius: radius.lg, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, overflow: 'hidden' }} accessibilityLabel="Letter preview">
@@ -89,6 +93,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
   const qc = useQueryClient()
   const first = firstName(ctl.data.legalName)
+  const who = useWho(ctl.data.legalName)
   const batch = FAMOUS_BROKERS.slice(0, FIRST_BATCH)
   const approve = useMutation({
     mutationFn: () => api.approveFirstLetters(),
@@ -115,7 +120,11 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
         <Sepia pose="neutral" size={96} />
         <View style={{ flex: 1 }}>
-          <Headline text={`${first ? `${first}, ready` : 'Ready'} to send the first ${FIRST_BATCH}?`} highlight={`first ${FIRST_BATCH}`} />
+          {who.dep ? (
+            <Headline text={`Ready to send ${who.first}'s first ${FIRST_BATCH}?`} highlight={`first ${FIRST_BATCH}`} />
+          ) : (
+            <Headline text={`${first ? `${first}, ready` : 'Ready'} to send the first ${FIRST_BATCH}?`} highlight={`first ${FIRST_BATCH}`} />
+          )}
         </View>
       </View>
       <Lead>
@@ -125,7 +134,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
         {batch.map((b, i) => (
           <Reveal key={b.id} delay={i * 40}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
-              <Ionicons name="mail-outline" size={13} color={c.accent} />
+              <Ionicons name="mail-outline" size={13} color={c.brand} />
               <Text variant="caption">{b.display}</Text>
             </View>
           </Reveal>

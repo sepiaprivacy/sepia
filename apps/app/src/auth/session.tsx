@@ -1,14 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { mockAuth } from '../api/mock'
+import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
-import { authClient, magicLinkCallbackURL } from './client'
+import { authCallbackURL, authClient } from './client'
+import { memory } from './memory'
+
+export interface SendLinkOptions {
+  /** In-app path to continue to after the link is opened. */
+  next?: string | null
+}
 
 export interface Session {
-  /** none: this mode has no sign-in (self/dev). */
+  /** none: this mode has no sign-in (self). */
   status: 'loading' | 'signedOut' | 'signedIn' | 'none'
   email: string | null
-  sendMagicLink(email: string): Promise<void>
+  /** Has this device ever been signed in? undefined while reading. */
+  hasAccount: boolean | undefined
+  sendMagicLink(email: string, opts?: SendLinkOptions): Promise<void>
+  /** Present when Google sign-in is configured. */
+  signInWithGoogle?(opts?: SendLinkOptions): Promise<void>
   /** Mock mode only: stands in for clicking the link in the email. */
   completeMockSignIn?(email: string): Promise<void>
   signOut(): Promise<void>
@@ -22,9 +33,29 @@ export function useSession(): Session {
   return s
 }
 
+function useHasAccount(signedIn: boolean) {
+  const [hasAccount, setHasAccount] = useState<boolean | undefined>(undefined)
+  useEffect(() => {
+    void memory.hasAccount().then(setHasAccount)
+  }, [])
+  useEffect(() => {
+    if (signedIn) {
+      setHasAccount(true)
+      void memory.markHasAccount()
+    }
+  }, [signedIn])
+  return hasAccount
+}
+
 function NoSignIn({ children }: { children: ReactNode }) {
-  const value = useMemo<Session>(() => ({ status: 'none', email: null, sendMagicLink: async () => {}, signOut: async () => {} }), [])
+  const value = useMemo<Session>(() => ({ status: 'none', email: null, hasAccount: true, sendMagicLink: async () => {}, signOut: async () => {} }), [])
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+}
+
+/** Everything that belongs to the signed-in person on this device goes on sign-out. */
+async function forgetUser() {
+  await setActiveProfile(null)
+  await memory.setReturnTo(null)
 }
 
 function MockSession({ children }: { children: ReactNode }) {
@@ -33,6 +64,7 @@ function MockSession({ children }: { children: ReactNode }) {
   useEffect(() => {
     void mockAuth.session().then(setEmail)
   }, [])
+  const hasAccount = useHasAccount(!!email)
   const completeMockSignIn = useCallback(
     async (address: string) => {
       await mockAuth.signIn(address)
@@ -45,17 +77,24 @@ function MockSession({ children }: { children: ReactNode }) {
     () => ({
       status: email === undefined ? 'loading' : email ? 'signedIn' : 'signedOut',
       email: email ?? null,
-      sendMagicLink: async () => {
+      hasAccount,
+      sendMagicLink: async (_address, opts) => {
+        await memory.setReturnTo(opts?.next ?? null)
         await new Promise((r) => setTimeout(r, 600))
+      },
+      signInWithGoogle: async (opts) => {
+        await memory.setReturnTo(opts?.next ?? null)
+        await completeMockSignIn('jordan.rivera@gmail.com')
       },
       completeMockSignIn,
       signOut: async () => {
         await mockAuth.signOut()
+        await forgetUser()
         setEmail(null)
         qc.clear()
       },
     }),
-    [email, completeMockSignIn, qc],
+    [email, hasAccount, completeMockSignIn, qc],
   )
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
@@ -64,6 +103,7 @@ function LiveSession({ children }: { children: ReactNode }) {
   const qc = useQueryClient()
   const { data, isPending } = authClient.useSession()
   const email = data?.user?.email ?? null
+  const hasAccount = useHasAccount(!!email)
   useEffect(() => {
     // A new session (magic link return) changes what /api/me says.
     void qc.invalidateQueries()
@@ -72,19 +112,30 @@ function LiveSession({ children }: { children: ReactNode }) {
     () => ({
       status: isPending ? 'loading' : email ? 'signedIn' : 'signedOut',
       email,
-      sendMagicLink: async (address: string) => {
-        const res = await authClient.signIn.magicLink({ email: address.trim(), callbackURL: magicLinkCallbackURL() })
+      hasAccount,
+      sendMagicLink: async (address: string, opts) => {
+        await memory.setReturnTo(opts?.next ?? null)
+        const callbackURL = authCallbackURL(opts?.next)
+        const res = await authClient.signIn.magicLink({ email: address.trim(), callbackURL, newUserCallbackURL: callbackURL })
         if (res.error) throw new Error(res.error.message || 'Could not send the link. Try again.')
       },
+      signInWithGoogle: config.google
+        ? async (opts) => {
+            await memory.setReturnTo(opts?.next ?? null)
+            const res = await authClient.signIn.social({ provider: 'google', callbackURL: authCallbackURL(opts?.next) })
+            if (res.error) throw new Error(res.error.message || 'Could not start Google sign-in.')
+          }
+        : undefined,
       signOut: async () => {
         await authClient.signOut()
+        await forgetUser()
         qc.clear()
       },
     }),
-    [email, isPending, qc],
+    [email, isPending, hasAccount, qc],
   )
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
 
-/** Sign-in state for the current mode: none (self/dev), mock, or Better Auth magic link (cloud). */
+/** Sign-in state for the current mode: none (self), mock, or Better Auth magic link / Google (cloud, dev). */
 export const SessionProvider = !needsSignIn ? NoSignIn : config.mock ? MockSession : LiveSession
