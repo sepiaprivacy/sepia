@@ -59,7 +59,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     ? overrides.agent({ store, mail, browser, env: env.raw })
     : createAgentRunner({ store, mail, browser, env: env.raw })
 
-  const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, log: log.child({ component: 'auth' }) })
+  const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })
 
   return {
     env,
@@ -80,7 +80,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   }
 }
 
-/** self mode: the one implicit local user (and its customer row), created on first boot. */
+/** self mode: the one implicit local user (and its own profile), created on first boot. Households are off in self mode. */
 export async function ensureLocalUser(deps: Deps): Promise<void> {
   if (deps.env.mode !== 'self') return
   await deps.store.ensureUser({ id: LOCAL_USER_ID, email: deps.env.selfMailbox ?? 'me@localhost', name: null })
