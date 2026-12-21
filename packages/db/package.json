@@ -1,0 +1,10 @@
+{
+  "name": "@brokerhub/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./schema": "./src/schema.ts" },
+  "scripts": { "generate": "drizzle-kit generate", "migrate": "drizzle-kit migrate" },
+  "dependencies": { "drizzle-orm": "0.44.2", "postgres": "3.4.7", "@brokerhub/core": "workspace:*", "@brokerhub/contracts": "workspace:*" },
+  "devDependencies": { "drizzle-kit": "0.31.4" }
+}

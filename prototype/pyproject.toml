@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "brokerhub"
+version = "0.1.0"
+description = "Run data broker removals for yourself and the people you help: one MCP server, a schedule per person, a local-first dashboard."
+requires-python = ">=3.10"
+dependencies = [
+  # Pinned to a reviewed commit so an upstream change never alters what gets sent without a look first.
+  "fuck-data-brokers @ git+https://github.com/gary23w/f-ck_data_brokers@beef1f95baeabc0dcfee3e6cf38e9b1de5ea7d70",
+]
+
+[project.scripts]
+brokerhub = "brokerhub.cli:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["brokerhub"]

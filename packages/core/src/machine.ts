@@ -1,0 +1,155 @@
+import { law } from './laws.ts'
+import { CLOSED, type Effect, type Event, type Request } from './types.ts'
+
+export const DAY = 86_400_000
+/** Days a broker gets after a reminder, and after a final notice, before we escalate again. */
+export const REMINDER_GRACE_DAYS = 15
+export const NOTICE_GRACE_DAYS = 10
+
+export function newRequest(ref: string, brokerId: string, jurisdiction: Request['jurisdiction'], channel: Request['channel'] = 'email'): Request {
+  return { ref, brokerId, jurisdiction, channel, state: 'draft', escalation: 0, refusals: 0, answered: [], deletionChased: false }
+}
+
+export interface Transition {
+  request: Request
+  effects: Effect[]
+}
+
+/**
+ * The only way a request changes. Pure: same request and event, same result. Workflows, webhooks and the agent
+ * produce events; this decides what they mean and what to do next.
+ */
+export function transition(current: Request, event: Event): Transition {
+  const r: Request = { ...current, answered: [...current.answered] }
+  const effects: Effect[] = []
+  const l = law(r.jurisdiction)
+  const schedule = (at: number) => {
+    r.dueAt = at
+    effects.push({ type: 'schedule', at })
+  }
+  const close = (state: Request['state'], at: number) => {
+    r.state = state
+    r.closedAt = at
+    delete r.dueAt
+    effects.push({ type: 'cancel_schedule' })
+  }
+  /** A broker cannot restart the legal clock by stalling: keep the original deadline unless it has passed. */
+  const keepClock = (at: number) => schedule(Math.max(r.dueAt ?? 0, at + REMINDER_GRACE_DAYS * DAY))
+  const answer = (kind: Event & { type: 'reply' }) => {
+    if (r.answered.includes(kind.kind)) return false
+    r.answered.push(kind.kind)
+    return true
+  }
+
+  if (CLOSED.has(r.state) && event.type !== 'reply') return { request: current, effects: [] }
+
+  switch (event.type) {
+    case 'sent':
+    case 'form_submitted': {
+      if (event.type === 'sent' && event.channel) r.channel = event.channel
+      if (event.type === 'form_submitted') r.channel = 'form'
+      r.sentAt ??= event.at
+      r.state = 'sent'
+      schedule(Math.max(r.dueAt ?? 0, event.at + l.responseDays * DAY))
+      break
+    }
+    case 'verified':
+      r.state = 'sent'
+      keepClock(event.at)
+      break
+    case 'bounced':
+      if (event.hasForm) {
+        r.state = 'form_needed'
+        effects.push({ type: 'form', reason: 'bounced' })
+      } else close('bounced', event.at)
+      break
+    case 'skip':
+      close('skipped', event.at)
+      break
+    case 'deadline': {
+      if (r.state === 'draft' || r.state === 'form_needed' || r.state === 'verify_needed' || r.state === 'complaint_ready' || r.state === 'opted_out') break
+      if (r.dueAt && event.at < r.dueAt) break // a stale timer
+      if (r.escalation === 0) {
+        r.escalation = 1
+        effects.push({ type: 'send', letter: 'reminder' })
+        schedule(event.at + REMINDER_GRACE_DAYS * DAY)
+      } else if (r.escalation === 1) {
+        r.escalation = 2
+        effects.push({ type: 'send', letter: 'final_notice' })
+        schedule(event.at + NOTICE_GRACE_DAYS * DAY)
+      } else {
+        r.state = 'complaint_ready'
+        delete r.dueAt
+        effects.push({ type: 'task', kind: 'complaint', note: `${l.regulator.name}: the broker did not complete the request after a reminder and a final notice.` })
+      }
+      break
+    }
+    case 'reply': {
+      if (CLOSED.has(r.state) && event.kind !== 'deleted') break
+      switch (event.kind) {
+        case 'deleted':
+          close('deleted', event.at)
+          break
+        case 'no_record':
+          close('no_record', event.at)
+          break
+        case 'not_a_broker':
+          close('not_a_broker', event.at)
+          break
+        case 'opted_out':
+          // Opting out is not deleting. Ask once more for deletion, then accept the opt-out as the outcome.
+          if (!r.deletionChased) {
+            r.deletionChased = true
+            r.state = 'answered'
+            effects.push({ type: 'send', letter: 'deletion_followup' })
+            keepClock(event.at)
+          } else {
+            r.state = 'opted_out'
+            r.closedAt = event.at
+            delete r.dueAt
+            effects.push({ type: 'cancel_schedule' })
+          }
+          break
+        case 'acknowledged':
+        case 'auto_reply':
+          if (r.state === 'sent') r.state = event.kind === 'acknowledged' ? 'acknowledged' : r.state
+          break
+        case 'wants_form':
+          r.state = 'form_needed'
+          effects.push({ type: 'form', reason: 'wants_form' })
+          break
+        case 'wants_id':
+          r.state = 'answered'
+          if (answer(event)) effects.push({ type: 'send', letter: 'refuse_id' })
+          keepClock(event.at)
+          break
+        case 'wants_more_info':
+          r.state = 'answered'
+          if (answer(event)) effects.push({ type: 'send', letter: 'more_info' })
+          keepClock(event.at)
+          break
+        case 'refused':
+          r.refusals += 1
+          if (r.refusals === 1) {
+            r.state = 'answered'
+            effects.push({ type: 'send', letter: 'refusal_response' })
+            keepClock(event.at)
+          } else {
+            r.state = 'complaint_ready'
+            delete r.dueAt
+            effects.push({ type: 'cancel_schedule' }, { type: 'task', kind: 'complaint', note: `${l.regulator.name}: the broker refused twice.` })
+          }
+          break
+        case 'verify_link':
+          r.state = 'verify_needed'
+          effects.push({ type: 'verify' })
+          break
+        case 'unclear':
+          effects.push({ type: 'task', kind: 'unclear_reply', note: 'A reply needs a person to read it.' })
+          break
+      }
+      break
+    }
+  }
+  return { request: r, effects }
+}
