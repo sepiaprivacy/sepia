@@ -25,7 +25,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : e ? 'Somethi
  */
 export default function Family() {
   const gate = useAuthGate()
-  const params = useLocalSearchParams<{ create?: string; joined?: string }>()
+  const params = useLocalSearchParams<{ create?: string; joined?: string; purged?: string }>()
   const q = useHousehold()
   const { wide } = useLayout()
   if (!familiesEnabled) return <Redirect href="/settings" />
@@ -41,6 +41,7 @@ export default function Family() {
       onRefresh={() => q.refetch()}
     >
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+      {params.purged ? <Notice icon="checkmark-circle-outline">{params.purged}'s data is permanently deleted from Sepia, and their mailbox is closed.</Notice> : null}
       {params.joined && h ? <Notice icon="checkmark-circle-outline">You've joined {h.name}. Your own letters, replies and emails stay private to you.</Notice> : null}
       {h ? <HouseholdView h={h} wide={wide} /> : !q.error ? <CreateHousehold autoFocus={!!params.create} /> : null}
     </Screen>
@@ -131,7 +132,7 @@ function HouseholdView({ h, wide }: { h: Household; wide: boolean }) {
         : m.kind === 'dependent'
           ? await confirm({
               title: `Remove ${who}?`,
-              message: `${who}'s agent stops, no new letters go out, and their profile, mailbox and history are deleted from Sepia. Brokers that already deleted their data stay deleted.`,
+              message: `${who} leaves the household and their agent stops, so no new letters go out. Their data is kept (not deleted): to erase it for good, open their profile and use "Delete ${memberFirstName(m)}'s data permanently" in Settings first.`,
               confirmLabel: `Remove ${memberFirstName(m)}`,
               destructive: true,
             })

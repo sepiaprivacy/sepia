@@ -8,9 +8,10 @@
 // - other adults in the household are visible only as progress totals.
 
 import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, type ActivityItem, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, type ActivityItem, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
+import { deliverText } from '../lib/files'
 import { kv } from '../lib/storage'
 import { getActiveProfile } from './profile'
 import { ApiError, type Api, type Customer } from './types'
@@ -59,6 +60,8 @@ interface MockState {
   signedInEmail: string | null
   profiles: Record<string, ProfileState>
   household: MockHousehold | null
+  /** Export times per profile, for the same 3-per-hour limit the API enforces. */
+  exports?: Record<string, number[]>
 }
 
 const demoCustomer = (approvedAt: number, who: { legalName: string; emails: string[]; mailbox: string; city?: string }): Customer => ({
@@ -801,6 +804,82 @@ export const mockApi: Api = {
     leave(requireHousehold())
     await save()
     return null
+  },
+
+  // ── your data ──
+
+  /**
+   * Mock export. The real API streams a ZIP (README.txt, profile, letters and replies as .eml, screenshots, …); the
+   * mock has no ZIP writer, so it hands over the same facts as a single JSON file named `.json`, never `.zip`.
+   */
+  async exportData() {
+    await load()
+    const { id, p } = current()
+    const now = Date.now()
+    const recent = (state.exports?.[id] ?? []).filter((t) => t > now - HOUR)
+    if (recent.length >= EXPORTS_PER_HOUR) throw new ApiError(429, 'Too many exports', 'export_rate_limited')
+    state.exports = { ...state.exports, [id]: [...recent, now] }
+    await save()
+    const [me, dash] = [meOf(), await mockApi.dashboard()]
+    const archive = {
+      note: 'Demo data (EXPO_PUBLIC_API_MOCK). The real export is a ZIP with a README, your profile, every letter and reply as .eml, form-run screenshots, tasks and activity.',
+      exportedAt: new Date(now).toISOString(),
+      profile: me.customer,
+      requests: dash.requests,
+      tasks: dash.tasks,
+      activity: dash.activity,
+      household: householdView(),
+    }
+    await wait(600)
+    const slug = (p.customer.legalName ?? 'profile').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'profile'
+    const filename = `sepia-export-${slug}-${new Date(now).toISOString().slice(0, 10)}.json`
+    const via = await deliverText(JSON.stringify(archive, null, 2), filename, 'application/json')
+    return { filename, via }
+  },
+
+  async deleteAccount(input) {
+    await load()
+    await wait(900)
+    requireUser()
+    if (input.confirm !== 'DELETE') throw new ApiError(400, 'Type DELETE to confirm', 'invalid_input')
+    let profiles = 1
+    const h = needsSignIn ? state.household : null
+    const me = myMember()
+    if (h && me) {
+      const others = h.members.filter((m) => m.profileId !== MOCK_ME)
+      if (me.role === 'owner') {
+        if (others.some((m) => m.kind !== 'dependent')) {
+          throw new ApiError(409, 'You own a household with other adults in it. Remove them (and revoke pending invites) first, then delete your account.', 'owner_must_transfer_or_remove')
+        }
+        if (others.length && !input.deleteDependents) {
+          throw new ApiError(409, `Your household has ${others.length} ${others.length === 1 ? 'person' : 'people'} you manage. Deleting your account deletes their data too.`, 'dependents_need_confirmation', { error: 'dependents_need_confirmation', dependents: others.length })
+        }
+        for (const m of others) delete state.profiles[m.profileId]
+        profiles += others.length
+        state.household = null
+      } else {
+        h.members = h.members.filter((m) => m.profileId !== MOCK_ME)
+      }
+    }
+    delete state.profiles[MOCK_ME]
+    state.exports = {}
+    state.signedInEmail = null
+    fixtureCache.clear()
+    await save()
+    return { deleted: true, profiles, at: Date.now(), backupRetentionDays: 30 }
+  },
+
+  async purgeDependent(profileId) {
+    await load()
+    await wait(700)
+    const h = requireAdmin()
+    const m = h.members.find((x) => x.profileId === profileId)
+    if (!m || m.kind !== 'dependent') throw new ApiError(404, 'No such dependent', 'not_found')
+    h.members = h.members.filter((x) => x.profileId !== profileId)
+    delete state.profiles[profileId]
+    if (state.exports) delete state.exports[profileId]
+    await save()
+    return householdView()
   },
 }
 

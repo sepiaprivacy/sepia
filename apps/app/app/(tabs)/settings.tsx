@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Platform, Pressable, Switch, View } from 'react-native'
-import { useConfirm } from '../../src/components/Confirm'
+import { useExportData } from '../../src/account/useExportData'
 import { memberFirstName, useProfile } from '../../src/profile/ProfileProvider'
 import { ViewingBanner } from '../../src/profile/ProfileSwitcher'
 import { setActiveProfile } from '../../src/api/profile'
@@ -15,7 +15,7 @@ import { mockAuth } from '../../src/api/mock'
 import { useSession } from '../../src/auth/session'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Button, Card, Divider, Field, Loading } from '../../src/components/ui'
+import { Button, Card, Divider, Field, Loading, Notice } from '../../src/components/ui'
 import { clearOnboarding } from '../../src/onboarding/state'
 import { config, familiesEnabled } from '../../src/lib/config'
 import { haptics } from '../../src/lib/haptics'
@@ -38,10 +38,9 @@ export default function Settings() {
   const { c, pref, setPref } = useTheme()
   const qc = useQueryClient()
   const session = useSession()
-  const ask = useConfirm()
   const { household, viewing, activeId, switchTo } = useProfile()
   const viewingName = activeId && viewing ? memberFirstName(viewing) : null
-  const confirm = (title: string, message: string, ok: string) => ask({ title, message, confirmLabel: ok, alertOnly: true })
+  const exporter = useExportData()
   const me = useMe()
   const dash = useDashboard()
   const [newEmail, setNewEmail] = useState('')
@@ -168,6 +167,47 @@ export default function Settings() {
         </View>
       </Section>
 
+      <Section title={viewingName ? `${viewingName}'s data` : 'Your data'}>
+        <Row
+          icon="download-outline"
+          label={viewingName ? `Everything Sepia holds for ${viewingName}` : 'Everything Sepia holds for you'}
+          detail="One archive: profile, emails, authorization, every request and its history, every letter and reply (as .eml), form runs with screenshots, tasks and activity, plus a README that explains it. Up to 3 times an hour."
+        />
+        <Button
+          label={viewingName ? `Download ${viewingName}'s data` : 'Download my data'}
+          variant="secondary"
+          size="sm"
+          icon="download-outline"
+          loading={exporter.pending}
+          onPress={exporter.run}
+          style={{ alignSelf: 'flex-start' }}
+        />
+        {exporter.note ? (
+          <Notice tone={exporter.note.tone} icon={exporter.note.tone === 'danger' ? 'alert-circle-outline' : 'checkmark-circle-outline'}>
+            {exporter.note.text}
+          </Notice>
+        ) : null}
+        <Divider />
+        <Row
+          icon="trash-outline"
+          iconColor={c.danger}
+          label={viewingName ? `Delete ${viewingName}'s data permanently` : 'Delete my account'}
+          detail={
+            viewingName
+              ? `Stops ${viewingName}'s agent, closes their mailbox and erases their letters, replies and screenshots. This can't be undone.`
+              : "Stops your agent, closes your mailbox and erases your letters, replies, screenshots and sign-in. This can't be undone."
+          }
+        />
+        <Button
+          label={viewingName ? `Delete ${viewingName}'s data permanently` : 'Delete my account'}
+          variant="danger"
+          size="sm"
+          icon="trash-outline"
+          onPress={() => router.push(activeId && viewingName ? { pathname: '/delete-account', params: { profile: activeId } } : '/delete-account')}
+          style={{ alignSelf: 'flex-start' }}
+        />
+      </Section>
+
       <Section title="Account">
         {viewingName ? <Button label="Back to my own profile" variant="secondary" icon="person-outline" onPress={() => void switchTo(null)} /> : null}
         {session.status === 'signedIn' ? (
@@ -181,16 +221,6 @@ export default function Settings() {
             }}
           />
         ) : null}
-        <Button
-          label="Delete my account"
-          variant="danger"
-          icon="trash-outline"
-          onPress={async () => {
-            // Placeholder: the API has no delete-account route yet (see README). Deleting must also revoke the
-            // authorization, close the mailbox and erase stored mail and screenshots.
-            await confirm('Delete your account?', 'Account deletion is coming soon. Until then, email privacy@sepia.app and we will delete everything within 30 days.', 'OK')
-          }}
-        />
         {config.mock ? (
           <Button
             label="Reset demo data"

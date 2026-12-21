@@ -16,6 +16,11 @@ export const memory = {
   async markHasAccount() {
     await kv.set(HAS_ACCOUNT, true)
   },
+  /** After deleting the account: the next visit starts at /register. */
+  async forgetAccount() {
+    await kv.remove(HAS_ACCOUNT)
+    await kv.remove(INTENT)
+  },
   /** Only in-app paths ("/invite?token=…"), never full URLs. */
   async setReturnTo(path: string | null) {
     if (path && isSafePath(path)) await kv.set(RETURN_TO, path)

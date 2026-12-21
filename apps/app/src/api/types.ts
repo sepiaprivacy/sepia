@@ -1,9 +1,15 @@
-import type { AuthorizeInput, CreateHouseholdInput, Dashboard, DependentInput, Household, InviteInput, Me, ProfileInput, PushTokenInput, RequestDetail, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizeInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, Me, ProfileInput, PushTokenInput, RequestDetail, Task } from '@sepia/contracts'
 import type { z } from 'zod'
 
-export type { ActivityItem, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
+export type { AccountDeleted, ActivityItem, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
+
+/** Where an export went: downloaded by the browser, or saved and handed to the share sheet on a phone. */
+export interface ExportResult {
+  filename: string
+  via: 'download' | 'share' | 'saved'
+}
 
 /** Everything the app asks of the API. Both the HTTP client and the mock implement it. */
 export interface Api {
@@ -30,6 +36,14 @@ export interface Api {
   /** Household, or null when you removed yourself. */
   removeMember(profileId: string): Promise<Household | null>
   leaveHousehold(): Promise<null>
+
+  // Your data. Export acts on the active profile (yours, or a dependent you manage); deleteAccount always on your own
+  // account, never the active profile.
+  /** Web: downloads the archive. iOS/Android: saves it and opens the share sheet. */
+  exportData(): Promise<ExportResult>
+  deleteAccount(input: DeleteAccountInput): Promise<AccountDeleted>
+  /** A guardian permanently deletes a dependent's data (DELETE /api/household/members/:id?purge=1). */
+  purgeDependent(profileId: string): Promise<Household | null>
 }
 
 /** Error codes the API returns as `{ error: code, message }`. */
@@ -48,8 +62,11 @@ export type ApiErrorCode =
   | 'invite_expired'
   | 'rate_limited'
   | 'invalid_input'
+  | 'export_rate_limited'
+  | 'owner_must_transfer_or_remove'
+  | 'dependents_need_confirmation'
 
-/** What we tell people for each code; the server's own message is the fallback. */
+/** What we tell people for each code; the server's own message is the fallback (and wins when the copy is empty). */
 const FRIENDLY: Record<ApiErrorCode, string> = {
   unauthorized: 'Your session has ended. Sign in again to continue.',
   profile_forbidden: "You can't open that profile. Only dependents you manage can be opened.",
@@ -65,6 +82,10 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   invite_expired: 'This invite has expired. Ask the person who invited you to send a new one.',
   rate_limited: "That's a lot of requests in a short time. Wait a minute and try again.",
   invalid_input: "Something in that wasn't quite right. Check it and try again.",
+  export_rate_limited: "You've downloaded this data 3 times in the last hour. Try again a little later.",
+  // The server's message explains the household situation exactly; keep it.
+  owner_must_transfer_or_remove: '',
+  dependents_need_confirmation: '',
 }
 
 export class ApiError extends Error {
@@ -72,8 +93,10 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
     readonly code: ApiErrorCode | string | null = null,
+    /** The whole error body, for codes that carry details (`dependents_need_confirmation` has `dependents`). */
+    readonly body: Record<string, unknown> | null = null,
   ) {
-    super(code && code in FRIENDLY ? FRIENDLY[code as ApiErrorCode] : message)
+    super((code && code in FRIENDLY && FRIENDLY[code as ApiErrorCode]) || message)
     this.name = 'ApiError'
   }
   get unauthorized() {
