@@ -24,6 +24,7 @@
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
 | `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
 | `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose) |
+| `FAMILY_BETA` | api | `1` gives new households 4 seats (Family) before billing exists. On by default in dev, off in cloud and self |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
 | `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |

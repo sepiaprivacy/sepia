@@ -171,6 +171,19 @@ and keys change.
 - **Later, if needed: a native app with Expo (React Native)** on the same API, for App Store presence and more
   reliable push. Nothing in the backend changes.
 
+## 6c. Accounts, households and tenancy
+
+- **Logins and profiles:** a *login* (Better Auth user) owns one *profile*, the person whose data we remove. A
+  *dependent* (a child, or an adult managed with their consent) is a profile with no login, managed by a household
+  owner or admin. Domain tables are keyed by the profile id.
+- **Households:** they group up to `seats` profiles under one plan. Adults join only by invite and keep their own
+  data private: owners see only their progress totals.
+- **The single check:** `apps/api/src/tenancy.ts` resolves the profile each request acts on, from the session plus an
+  optional `X-Sepia-Profile` header. It allows only your own profile or a dependent you manage; anything else gets
+  403 `profile_forbidden`. `apps/api/test/tenancy.test.ts` proves every rule.
+- **Removing a dependent:** this detaches and pauses the profile but keeps its data. Permanent deletion is a manual
+  operations step for now.
+
 ---
 
 ## 7. Repository
