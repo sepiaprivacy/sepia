@@ -63,8 +63,9 @@ export function onboardingStep(c: Customer, mode: Mode): OnboardingStep {
   return 'done'
 }
 
-export async function buildMe(deps: Deps, userId: string): Promise<Me> {
-  const [u, c] = await Promise.all([deps.store.getUser(userId), deps.store.getCustomer(userId)])
+/** `user` is the signed-in login; `customer` is the profile the request acts on (their own, or a dependent's). */
+export async function buildMe(deps: Deps, userId: string, profileId: string = userId): Promise<Me> {
+  const [u, c] = await Promise.all([deps.store.getUser(userId), deps.store.getCustomer(profileId)])
   return {
     mode: deps.env.mode,
     user: u,

@@ -19,7 +19,8 @@ export function trustedOrigins(env: Env): string[] {
   return [env.appUrl, APP_SCHEME, ...(env.mode === 'cloud' ? [] : EXPO_DEV_ORIGINS)]
 }
 
-export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logger }) {
+/** `onUserCreated` gives every new login its own profile (profile id = user id) the moment it signs up. */
+export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logger; onUserCreated: (userId: string) => Promise<unknown> }) {
   const { env, mail, log } = deps
   const google = env.googleClientId && env.googleClientSecret ? { google: { clientId: env.googleClientId, clientSecret: env.googleClientSecret } } : undefined
   return betterAuth({
@@ -30,6 +31,16 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
     database: drizzleAdapter(deps.db, { provider: 'pg', schema: authSchema }),
     trustedOrigins: trustedOrigins(env),
     emailAndPassword: { enabled: false },
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (user) => {
+            await deps.onUserCreated(user.id)
+            log.info('user registered', { userId: user.id })
+          },
+        },
+      },
+    },
     ...(google ? { socialProviders: google } : {}),
     plugins: [
       magicLink({

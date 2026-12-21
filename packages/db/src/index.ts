@@ -16,3 +16,4 @@ export {
   type StoredMessage,
   type WakeScheduler,
 } from './store.ts'
+export { HouseholdError, newProfileId, type HouseholdErrorCode, type HouseholdRecord, type HouseholdStore, type MemberRecord, type Plan, type Role } from './households.ts'

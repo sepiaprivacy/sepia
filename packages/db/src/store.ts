@@ -9,6 +9,7 @@ import type { JurisdictionId, Profile, ReplyKind, Request } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { user } from './auth-schema.ts'
+import { createHouseholdStore, type HouseholdStore } from './households.ts'
 import { customers, events, formRuns, messages, pushTokens, requests, tasks } from './schema.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
@@ -41,6 +42,10 @@ export interface Authorization {
   ip: string | null
   userAgent: string | null
   version: string
+  /** Dependents only: the guardian signs (signedName is the guardian's name) on behalf of this person. */
+  onBehalfOf?: string
+  signedByUserId?: string
+  relationship?: 'child' | 'managed_adult'
 }
 
 export interface Customer {
@@ -97,7 +102,8 @@ export interface StoredFormRun {
   at: number
 }
 
-export interface AppStore extends Store {
+/** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
+export interface AppStore extends Store, HouseholdStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -168,7 +174,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     knownEmails: row.knownEmails.map((e) => ({ ...e, address: cipher.decrypt(e.address) })),
     mailbox: row.mailbox,
     status: row.status,
-    authorization: row.authorization ? { ...row.authorization, signedName: cipher.decrypt(row.authorization.signedName) } : null,
+    authorization: row.authorization
+      ? { ...row.authorization, signedName: cipher.decrypt(row.authorization.signedName), ...(row.authorization.onBehalfOf ? { onBehalfOf: cipher.decrypt(row.authorization.onBehalfOf) } : {}) }
+      : null,
     firstLettersApprovedAt: row.firstLettersApprovedAt,
     lastAgentRunAt: row.lastAgentRunAt,
     nextAgentRunAt: row.nextAgentRunAt,
@@ -311,6 +319,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
   const store: AppStore = {
     db,
+    ...createHouseholdStore(db, cipher, now),
 
     // ───────────── contracts Store ─────────────
 
@@ -505,7 +514,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if ('phone' in patch) set.phone = enc(patch.phone)
       if ('mailbox' in patch) set.mailbox = patch.mailbox ? patch.mailbox.toLowerCase() : null
       if (patch.status) set.status = patch.status
-      if ('authorization' in patch) set.authorization = patch.authorization ? { ...patch.authorization, signedName: cipher.encrypt(patch.authorization.signedName) } : null
+      if ('authorization' in patch)
+      set.authorization = patch.authorization
+        ? { ...patch.authorization, signedName: cipher.encrypt(patch.authorization.signedName), ...(patch.authorization.onBehalfOf ? { onBehalfOf: cipher.encrypt(patch.authorization.onBehalfOf) } : {}) }
+        : null
       if ('firstLettersApprovedAt' in patch) set.firstLettersApprovedAt = patch.firstLettersApprovedAt ?? null
       if ('lastAgentRunAt' in patch) set.lastAgentRunAt = patch.lastAgentRunAt ?? null
       if ('nextAgentRunAt' in patch) set.nextAgentRunAt = patch.nextAgentRunAt ?? null

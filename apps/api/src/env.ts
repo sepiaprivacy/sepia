@@ -21,6 +21,8 @@ export interface Env {
   googleClientId: string | null
   googleClientSecret: string | null
   sesTopicArn: string | null
+  /** Households get the Family plan (4 seats) without billing. FAMILY_BETA=1; on by default in dev, off elsewhere. */
+  familyBeta: boolean
   /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
   raw: NodeJS.ProcessEnv
 }
@@ -72,6 +74,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     googleClientId: raw.GOOGLE_CLIENT_ID || null,
     googleClientSecret: raw.GOOGLE_CLIENT_SECRET || null,
     sesTopicArn: raw.SES_SNS_TOPIC_ARN || null,
+    familyBeta: raw.FAMILY_BETA ? raw.FAMILY_BETA === '1' || raw.FAMILY_BETA === 'true' : mode === 'dev',
     raw,
   }
 }

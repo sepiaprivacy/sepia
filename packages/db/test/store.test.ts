@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AgentTrigger, InboundMail } from '@sepia/contracts'
 import { newRequest, transition } from '@sepia/core'
-import { closeDb, createCipher, createDb, createStore, isEncrypted, type AppStore, type Db, type FileStore } from '../src/index.ts'
+import { closeDb, createCipher, createDb, createStore, isEncrypted, newProfileId, type AppStore, type Db, type FileStore } from '../src/index.ts'
 import { createTestDatabase } from '../src/testing.ts'
 
 const KEY = randomBytes(32).toString('base64')
@@ -180,5 +180,41 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
   it('throws on scheduleWake without a scheduler', async () => {
     const bare = createStore(db, { cipher: createCipher(KEY) })
     await expect(bare.scheduleWake(userId, Date.now(), { type: 'tick' })).rejects.toThrow(/no scheduler/)
+  })
+
+  it('households: one check decides cross-profile access; seats hold under concurrency; a profile joins one household', async () => {
+    const hh = await store.createHousehold({ name: 'The Lees', plan: 'family', seats: 3, ownerProfileId: 'u_owner' })
+    const [raw] = await db.$client`select name from households where id = ${hh.id}`
+    expect(isEncrypted(raw!.name)).toBe(true)
+    expect((await store.getHousehold(hh.id))?.name).toBe('The Lees')
+    await expect(store.createHousehold({ name: 'x', plan: 'family', seats: 4, ownerProfileId: 'u_owner' })).rejects.toThrow(/already_in_household/)
+
+    const kid = newProfileId()
+    await store.addDependent({ householdId: hh.id, profileId: kid, relationship: 'child', createdBy: 'u_owner' })
+    expect(await store.canManageDependent('u_owner', kid)).toBe(true)
+    expect(await store.canManageDependent('u_stranger', kid)).toBe(false)
+    expect(await store.canManageDependent('u_owner', 'u_owner')).toBe(false)
+
+    // Two concurrent seat grabs for the last seat: exactly one wins.
+    const results = await Promise.allSettled([
+      store.addDependent({ householdId: hh.id, profileId: newProfileId(), relationship: 'child', createdBy: 'u_owner' }),
+      store.addInvite({ householdId: hh.id, email: 'a@example.com', role: 'member', tokenHash: 'h'.repeat(64), expiresAt: Date.now() + 1e6, invitedBy: 'u_owner' }),
+    ])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(String((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/seats_full/)
+
+    // A member (not admin) never manages the dependent; a removed dependent is unreachable for everyone.
+    const other = await store.createHousehold({ name: 'Other', plan: 'family', seats: 4, ownerProfileId: 'u_other' })
+    const tok = 'f'.repeat(64)
+    await store.addInvite({ householdId: other.id, email: 'm@example.com', role: 'member', tokenHash: tok, expiresAt: Date.now() + 1e6, invitedBy: 'u_other' })
+    expect(await store.acceptInvite(tok, 'u_member')).toBe(other.id)
+    await expect(store.acceptInvite(tok, 'u_member2')).rejects.toThrow(/invalid_invite/)
+    const kid2 = newProfileId()
+    await store.addDependent({ householdId: other.id, profileId: kid2, relationship: 'child', createdBy: 'u_other' })
+    expect(await store.canManageDependent('u_member', kid2)).toBe(false)
+    expect(await store.canManageDependent('u_other', kid2)).toBe(true)
+    expect(await store.markDependentRemoved(other.id, kid2)).toBe(true)
+    expect(await store.canManageDependent('u_other', kid2)).toBe(false)
+    expect(await store.membershipOf(kid2)).toBeNull()
   })
 })
