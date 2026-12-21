@@ -1,0 +1,85 @@
+import type { BrokerRecord } from '@brokerhub/broker-data'
+import type { Request } from '@brokerhub/core'
+import { createAgentRunner } from '../src/index.ts'
+import { createBrokerDirectory } from '../src/brokers.ts'
+import { createFakeBrowser, createFakeMail, createMemoryStore, inbound, scriptedModel, type FillScript } from '../src/testing/index.ts'
+
+export const T0 = Date.UTC(2027, 0, 4, 10, 0, 0)
+export const DAY = 86_400_000
+
+const b = (id: string, name: string, domain: string, deleteRequests: number, extra: Partial<BrokerRecord> = {}): BrokerRecord => ({
+  id,
+  name,
+  email: `privacy@${domain}`,
+  website: `https://${domain}`,
+  privacyUrl: `https://${domain}/privacy-request`,
+  domains: [domain],
+  sources: ['test'],
+  stats: { deleteRequests },
+  ...extra,
+})
+
+export const BROKERS: BrokerRecord[] = [
+  b('acme', 'Acme Data', 'acme-data.com', 5_000),
+  b('peoplefind', 'PeopleFind', 'peoplefind.com', 9_000),
+  b('datacorp', 'DataCorp', 'datacorp.io', 3_000),
+  b('bigbroker', 'Big Broker', 'bigbroker.com', 12_000),
+  b('smallfry', 'Small Fry', 'smallfry.net', 10),
+  { id: 'formonly', name: 'Form Only', website: 'https://formonly.com', domains: ['formonly.com'], sources: ['test'], stats: { deleteRequests: 50_000 } },
+]
+
+export const USER = 'u1'
+
+export function setup(opts: { env?: Record<string, string>; approved?: boolean; fill?: FillScript } = {}) {
+  let now = T0
+  const clock = () => now
+  const brokers = createBrokerDirectory(BROKERS)
+  const store = createMemoryStore({ brokerFor: (id) => brokers.get(id), clock })
+  const mail = createFakeMail()
+  const browser = createFakeBrowser(opts.fill)
+  const model = scriptedModel()
+  store.setProfile({
+    userId: USER,
+    legalName: 'Jordan Lee',
+    replyTo: 'jordan.k7x2@mail.test',
+    knownEmails: ['jordan@gmail.com'],
+    city: 'Oakland',
+    region: 'CA',
+    country: 'US',
+    jurisdiction: 'us-ca',
+    firstLettersApprovedAt: opts.approved === false ? null : T0 - DAY,
+    paused: false,
+  })
+  const env = { AGENT_MODEL: 'cheap', AGENT_MODEL_STRONG: 'strong', LETTERS_PER_DAY: '4', ...opts.env }
+  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock })
+
+  const requestFor = async (brokerId: string): Promise<Request> => {
+    const r = (await store.listRequests(USER)).find((x) => x.brokerId === brokerId)
+    if (!r) throw new Error(`no request for ${brokerId}`)
+    return r
+  }
+  /** A genuine reply from the broker, threaded under our letter. */
+  const replyFrom = async (brokerId: string, text: string, over: Parameters<typeof inbound>[0] extends infer P ? Partial<P> : never = {}) => {
+    const r = await requestFor(brokerId)
+    const letter = mail.sent.find((m) => m.subject.includes(r.ref))!
+    const broker = brokers.get(brokerId)!
+    return store.deliver(USER, inbound({ from: broker.email!, to: letter.from, subject: `Re: ${letter.subject}`, text, inReplyTo: letter.messageId, at: now, ...over }))
+  }
+
+  return {
+    store,
+    mail,
+    browser,
+    model,
+    runner,
+    brokers,
+    env,
+    requestFor,
+    replyFrom,
+    profile: async () => (await store.getProfile(USER))!,
+    advance: (ms: number) => {
+      now += ms
+    },
+    now: () => now,
+  }
+}
