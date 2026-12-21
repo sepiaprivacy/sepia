@@ -8,6 +8,7 @@ data "aws_iam_policy_document" "app" {
     actions = ["ses:SendEmail", "ses:SendRawEmail"]
     resources = [
       aws_sesv2_email_identity.mail.arn,
+      aws_sesv2_email_identity.notify.arn,
       aws_sesv2_configuration_set.main.arn,
     ]
   }

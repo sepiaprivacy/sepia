@@ -17,6 +17,8 @@ export interface Env {
   encryptionKey: string
   filesDir: string
   mailDomain: string
+  /** Sender domain for customer email (sign-in links, invites). Kept apart from broker letters' reputation. */
+  notifyDomain: string
   selfMailbox: string | null
   googleClientId: string | null
   googleClientSecret: string | null
@@ -70,6 +72,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     encryptionKey,
     filesDir,
     mailDomain: raw.MAIL_DOMAIN || 'mail.localhost',
+    notifyDomain: raw.NOTIFY_DOMAIN || raw.MAIL_DOMAIN || 'mail.localhost',
     selfMailbox: raw.SELF_MAILBOX || null,
     googleClientId: raw.GOOGLE_CLIENT_ID || null,
     googleClientSecret: raw.GOOGLE_CLIENT_SECRET || null,

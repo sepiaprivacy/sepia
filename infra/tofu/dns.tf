@@ -31,7 +31,26 @@ locals {
     }],
   )
 
+  # Customer email from notify.<domain>: SPF, DMARC, custom MAIL FROM and DKIM, all in the brand zone.
+  notify_records = concat(
+    [
+      { key = "notify-spf", zone = "web", name = local.notify_domain, type = "TXT", ttl = 300, values = ["v=spf1 include:amazonses.com -all"] },
+      { key = "notify-dmarc", zone = "web", name = "_dmarc.${local.notify_domain}", type = "TXT", ttl = 300, values = [var.dmarc_policy] },
+      { key = "notify-mailfrom-mx", zone = "web", name = local.notify_mail_from_domain, type = "MX", ttl = 300, values = ["10 feedback-smtp.${var.region}.amazonses.com"] },
+      { key = "notify-mailfrom-spf", zone = "web", name = local.notify_mail_from_domain, type = "TXT", ttl = 300, values = ["v=spf1 include:amazonses.com -all"] },
+    ],
+    [for i in range(3) : {
+      key    = "notify-dkim-${i}"
+      zone   = "web"
+      name   = "${aws_sesv2_email_identity.notify.dkim_signing_attributes[0].tokens[i]}._domainkey.${local.notify_domain}"
+      type   = "CNAME"
+      ttl    = 1800
+      values = ["${aws_sesv2_email_identity.notify.dkim_signing_attributes[0].tokens[i]}.dkim.amazonses.com"]
+    }],
+  )
+
   route53_records = concat(
+    [for r in local.notify_records : r if var.route53_zone_id != ""],
     [for r in local.web_records : r if var.route53_zone_id != ""],
     [for r in local.mail_records : r if var.mail_route53_zone_id != ""],
   )

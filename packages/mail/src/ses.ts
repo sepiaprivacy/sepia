@@ -21,6 +21,8 @@ import type { DriverDeps, Limiter } from './types.ts'
 export interface SesConfig {
   region: string
   domain: string
+  /** Second sending domain for customer email (sign-in links, invites, alerts); never receives. */
+  notifyDomain?: string | undefined
   inboundBucket: string
   topicArn: string
   /** Optional second topic carrying configuration-set events (bounces, complaints). Verified, then ignored for now. */
@@ -108,6 +110,8 @@ function lowerKeys(h: Record<string, string>): Record<string, string> {
 export function createSesDriver(cfg: SesConfig, limiter: Limiter, deps: DriverDeps = {}): MailDriver {
   const domain = cfg.domain.toLowerCase()
   const isOurs = (a: string) => domainOf(a) === domain
+  const notify = cfg.notifyDomain?.toLowerCase()
+  const canSendAs = (a: string) => isOurs(a) || (!!notify && domainOf(a) === notify)
   const fetchFn = deps.fetch ?? fetch
   const fetchCert = deps.fetchCert ?? httpsCertFetcher(fetchFn)
   const topicRegion = regionOfTopic(cfg.topicArn)
@@ -161,8 +165,8 @@ export function createSesDriver(cfg: SesConfig, limiter: Limiter, deps: DriverDe
   return {
     kind: 'ses',
     async send(mail: OutboundMail) {
-      assertOwnSender(mail.from, isOurs)
-      const composed = await compose(mail, { messageIdDomain: domain, redirectTo: cfg.redirectTo })
+      assertOwnSender(mail.from, canSendAs)
+      const composed = await compose(mail, { messageIdDomain: domainOf(mail.from), redirectTo: cfg.redirectTo })
       const res = await limiter.run(() => sesSendRaw({ raw: composed.raw, from: composed.envelopeFrom, to: composed.envelopeTo, configurationSet: cfg.configurationSet }))
       return { messageId: res.MessageId ? sesMessageIdHeader(res.MessageId, cfg.region) : composed.messageId }
     },

@@ -47,7 +47,7 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
         expiresIn: 15 * 60,
         sendMagicLink: async ({ email, url }) => {
           await mail.send({
-            from: `Sepia Privacy <no-reply@${env.mailDomain}>`,
+            from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
             to: email,
             subject: 'Your Sepia sign-in link',
             text: `Sign in to Sepia:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,

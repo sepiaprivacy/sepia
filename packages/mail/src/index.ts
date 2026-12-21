@@ -29,6 +29,7 @@ export function createMailDriver(env: NodeJS.ProcessEnv, deps: DriverDeps = {}):
           smtpPort: intEnv(env.MAILPIT_SMTP_PORT, 1025),
           apiUrl: env.MAILPIT_API_URL || 'http://localhost:8025',
           domain: env.MAIL_DOMAIN || 'mail.localhost',
+          notifyDomain: env.NOTIFY_DOMAIN || undefined,
           redirectTo,
         },
         limiter,
@@ -63,6 +64,7 @@ export function createMailDriver(env: NodeJS.ProcessEnv, deps: DriverDeps = {}):
         {
           region: required(env, 'AWS_REGION'),
           domain: required(env, 'MAIL_DOMAIN'),
+          notifyDomain: env.NOTIFY_DOMAIN || undefined,
           inboundBucket: required(env, 'SES_INBOUND_BUCKET'),
           topicArn: required(env, 'SES_SNS_TOPIC_ARN'),
           eventsTopicArn: env.SES_EVENTS_TOPIC_ARN || undefined,

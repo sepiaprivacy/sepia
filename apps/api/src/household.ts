@@ -129,7 +129,7 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     const [household, inviter] = await Promise.all([store.getHousehold(actor.householdId), store.getUser(userId)])
     const link = `${env.appUrl}/invite?token=${encodeURIComponent(token)}`
     await deps.mail.send({
-      from: `Sepia Privacy <no-reply@${env.mailDomain}>`,
+      from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
       to: address,
       subject: `${inviter?.name || 'Someone'} invited you to their Sepia household`,
       text:

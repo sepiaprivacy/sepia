@@ -73,7 +73,7 @@ output "ssh" {
 output "dns_records" {
   description = "Every DNS record the service needs. Created automatically only for zones you passed to OpenTofu."
   value = [
-    for r in concat(local.web_records, local.mail_records) : "${r.name}  ${r.type}  ${join(" | ", r.values)}"
+    for r in concat(local.web_records, local.notify_records, local.mail_records) : "${r.name}  ${r.type}  ${join(" | ", r.values)}"
   ]
 }
 
@@ -86,6 +86,7 @@ output "env_file" {
     API_HOST=api.${var.domain}
     APP_HOST=app.${var.domain}
     MAIL_DOMAIN=${var.mail_domain}
+    NOTIFY_DOMAIN=${local.notify_domain}
     AWS_REGION=${var.region}
     SES_INBOUND_BUCKET=${aws_s3_bucket.inbound.id}
     SES_SNS_TOPIC_ARN=${aws_sns_topic.inbound.arn}
