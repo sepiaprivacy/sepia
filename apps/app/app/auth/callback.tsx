@@ -2,20 +2,22 @@ import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { acceptCallbackCookie } from '../../src/auth/client'
+import { isSafePath, memory } from '../../src/auth/memory'
 import { useSession } from '../../src/auth/session'
 import { Button, Loading } from '../../src/components/ui'
 import { Text } from '../../src/components/Text'
+import { Sepia } from '../../src/guide/Sepia'
 import { useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
 
 /**
- * Where the magic link lands. On phones the API redirects to sepiaprivacy://auth/callback?cookie=… (Better Auth's expo
- * plugin); on web the browser already holds the session cookie. Either way, go back to the gate, which resumes
- * onboarding or opens the dashboard.
+ * Where the magic link (or Google) lands. On phones the API redirects to sepiaprivacy://auth/callback?cookie=… (Better
+ * Auth's expo plugin); on web the browser already holds the session cookie. Then continue to `?next=` (e.g. an
+ * invite), or the gate, which starts onboarding or opens the dashboard.
  */
 export default function AuthCallback() {
   const { c } = useTheme()
-  const params = useLocalSearchParams<{ cookie?: string; error?: string }>()
+  const params = useLocalSearchParams<{ cookie?: string; error?: string; next?: string }>()
   const session = useSession()
   const [failed, setFailed] = useState<string | null>(params.error ? 'That sign-in link has expired or was already used.' : null)
 
@@ -24,8 +26,13 @@ export default function AuthCallback() {
   }, [params.cookie])
 
   useEffect(() => {
-    if (session.status === 'signedIn' || session.status === 'none') router.replace('/')
-  }, [session.status])
+    if (session.status !== 'signedIn' && session.status !== 'none') return
+    const next = params.next && isSafePath(params.next) ? params.next : null
+    if (next) {
+      void memory.setReturnTo(null)
+      router.replace(next as never)
+    } else router.replace('/')
+  }, [session.status, params.next])
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -37,16 +44,13 @@ export default function AuthCallback() {
   if (failed) {
     return (
       <View style={{ flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: space.xl, gap: space.lg }}>
-        <Text variant="headline" center>
+        <Sepia pose="sad" size={120} />
+        <Text variant="title" center>
           {failed}
         </Text>
         <Button label="Send a new link" onPress={() => router.replace('/sign-in')} />
       </View>
     )
   }
-  return (
-    <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Loading label="Signing you in" />
-    </View>
-  )
+  return <Loading label="Signing you in" />
 }

@@ -139,7 +139,7 @@ export default function Requests() {
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
-          tintColor={c.accent}
+          tintColor={c.brand}
           onRefresh={async () => {
             setRefreshing(true)
             await q.refetch()

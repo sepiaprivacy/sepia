@@ -9,6 +9,7 @@ import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { Cta, Headline, Lead, Option, Reveal, Step } from '../components'
 import type { OnboardingController } from '../state'
+import { useWho } from '../subject'
 
 const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
   { icon: 'mail-outline', title: 'Letters', body: 'Sends a legal deletion letter to every broker, 20–50 a day, from a private address we host for you.' },
@@ -19,20 +20,21 @@ const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string 
 
 export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
+  const who = useWho(ctl.data.legalName)
   return (
     <Step footer={<Cta label="Let's set it up" onPress={ctl.next} />}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
         <Sepia pose="writing" size={110} />
         <View style={{ flex: 1 }}>
-          <Headline text="That's what your agent is for." highlight="your agent" />
+          <Headline text={`That's what ${who.your} agent is for.`} highlight={`${who.your} agent`} />
         </View>
       </View>
       <View style={{ gap: space.md }}>
         {JOBS.map((j, i) => (
           <Reveal key={j.title} delay={150 + i * 220}>
             <View style={{ flexDirection: 'row', gap: space.md, padding: space.lg, borderRadius: radius.lg, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
-              <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: c.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
-                <Ionicons name={j.icon} size={21} color={c.accent} />
+              <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name={j.icon} size={21} color={c.brand} />
               </View>
               <View style={{ flex: 1, gap: 2 }}>
                 <Text variant="bodyStrong">{j.title}</Text>
@@ -66,6 +68,7 @@ export function placeOf(id: JurisdictionId): { region?: string; country?: string
 
 export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: OnboardingController; onContinue: () => void; saving: boolean }) {
   const { c } = useTheme()
+  const who = useWho(ctl.data.legalName)
   const [query, setQuery] = useState('')
   const selected = ctl.data.jurisdiction
   const list = useMemo(() => {
@@ -79,13 +82,13 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
   return (
     <Step footer={<Cta label="Continue" disabled={!selected} loading={saving} onPress={onContinue} />}>
       <View style={{ gap: space.md }}>
-        <Headline text="Where do you live?" highlight="live" />
+        {who.dep ? <Headline text={`Where does ${who.first} live?`} highlight="live" /> : <Headline text="Where do you live?" highlight="live" />}
         <Lead>Your law decides what brokers must do, and how fast.</Lead>
       </View>
       {law ? (
         <Reveal delay={0} key={law.id}>
-          <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center', padding: space.lg, borderRadius: radius.lg, backgroundColor: c.accentSoft }}>
-            <Ionicons name="shield-checkmark" size={26} color={c.accent} />
+          <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center', padding: space.lg, borderRadius: radius.lg, backgroundColor: c.brandSoft }}>
+            <Ionicons name="shield-checkmark" size={26} color={c.brand} />
             <View style={{ flex: 1 }}>
               <Text variant="bodyStrong">
                 {law.binding ? `${law.name} (${law.short})` : 'No state privacy law yet'}

@@ -1,5 +1,10 @@
 import { useState, type ReactNode } from 'react'
-import { Alert, Platform, Pressable, Switch, View } from 'react-native'
+import { Platform, Pressable, Switch, View } from 'react-native'
+import { useConfirm } from '../../src/components/Confirm'
+import { memberFirstName, useProfile } from '../../src/profile/ProfileProvider'
+import { ViewingBanner } from '../../src/profile/ProfileSwitcher'
+import { setActiveProfile } from '../../src/api/profile'
+import { kv } from '../../src/lib/storage'
 import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -12,7 +17,7 @@ import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
 import { Button, Card, Divider, Field, Loading } from '../../src/components/ui'
 import { clearOnboarding } from '../../src/onboarding/state'
-import { config } from '../../src/lib/config'
+import { config, familiesEnabled } from '../../src/lib/config'
 import { haptics } from '../../src/lib/haptics'
 import { enablePush } from '../../src/lib/push'
 import { useTheme, type SchemePref } from '../../src/theme/ThemeProvider'
@@ -29,20 +34,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function confirm(title: string, message: string, ok: string): Promise<boolean> {
-  if (Platform.OS === 'web') return Promise.resolve(globalThis.confirm?.(`${title}\n\n${message}`) ?? false)
-  return new Promise((resolve) =>
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-      { text: ok, style: 'destructive', onPress: () => resolve(true) },
-    ]),
-  )
-}
-
 export default function Settings() {
   const { c, pref, setPref } = useTheme()
   const qc = useQueryClient()
   const session = useSession()
+  const ask = useConfirm()
+  const { household, viewing, activeId, switchTo } = useProfile()
+  const viewingName = activeId && viewing ? memberFirstName(viewing) : null
+  const confirm = (title: string, message: string, ok: string) => ask({ title, message, confirmLabel: ok, alertOnly: true })
   const me = useMe()
   const dash = useDashboard()
   const [newEmail, setNewEmail] = useState('')
@@ -72,15 +71,37 @@ export default function Settings() {
   const emailOk = AddEmailInput.safeParse({ address: newEmail.trim() }).success
 
   return (
-    <Screen title="Settings" width="column">
-      <Section title="You">
+    <Screen title="Settings" width="column" top={<ViewingBanner />}>
+      <Section title={viewingName ? `${viewingName}'s profile` : 'You'}>
         <Row icon="person-outline" label={customer?.legalName ?? '—'} detail={law ? `${law.place} · ${law.short === 'request' ? 'no state privacy law' : law.short}` : undefined} />
-        {session.email ? <Row icon="log-in-outline" label={session.email} detail="Signed in with a magic link" /> : <Row icon="laptop-outline" label="This computer" detail={`Running in ${config.mode} mode`} />}
+        {viewingName ? (
+          <Row icon="shield-checkmark-outline" label={`Managed by you`} detail={`You signed ${viewingName}'s authorization as their guardian.`} />
+        ) : session.email ? (
+          <Row icon="log-in-outline" label={session.email} detail="Your sign-in email" />
+        ) : (
+          <Row icon="laptop-outline" label="This computer" detail={`Running in ${config.mode} mode`} />
+        )}
       </Section>
 
-      <Section title="Your agent">
+      {familiesEnabled ? (
+        <Section title="Family">
+          {household ? (
+            <>
+              <Row icon="people-outline" label={household.name} detail={`Sepia Family · ${household.members.filter((m) => m.status === 'active').length} protected${household.members.some((m) => m.status === 'invited') ? ` · ${household.members.filter((m) => m.status === 'invited').length} invited` : ''}`} />
+              <Button label="Manage family" variant="secondary" size="sm" icon="arrow-forward" onPress={() => router.push('/family')} style={{ alignSelf: 'flex-start' }} />
+            </>
+          ) : (
+            <>
+              <Row icon="people-outline" label="Protect your household" detail="Sepia Family covers up to 4 people: invite the adults you live with and add your children." />
+              <Button label="Create a household" variant="secondary" size="sm" icon="add" onPress={() => router.push('/family')} style={{ alignSelf: 'flex-start' }} />
+            </>
+          )}
+        </Section>
+      ) : null}
+
+      <Section title={viewingName ? `${viewingName}'s agent` : 'Your agent'}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-          <Ionicons name={paused ? 'pause-circle-outline' : 'play-circle-outline'} size={24} color={paused ? c.warn : c.accent} />
+          <Ionicons name={paused ? 'pause-circle-outline' : 'play-circle-outline'} size={24} color={paused ? c.warn : c.group.removed} />
           <View style={{ flex: 1 }}>
             <Text variant="bodyStrong">{paused ? 'Paused' : 'Working for you'}</Text>
             <Text variant="caption" tone="muted">
@@ -137,7 +158,7 @@ export default function Settings() {
                 haptics.select()
                 setPref(p)
               }}
-              style={{ flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: radius.md, borderWidth: pref === p ? 2 : 1, borderColor: pref === p ? c.accent : c.line, backgroundColor: pref === p ? c.accentSoft : c.surface }}
+              style={{ flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: radius.md, borderWidth: pref === p ? 2 : 1, borderColor: pref === p ? c.ink : c.line, backgroundColor: pref === p ? c.brandSoft : c.surface }}
             >
               <Text variant="callout" style={{ fontWeight: '600', textTransform: 'capitalize' }}>
                 {p}
@@ -148,6 +169,7 @@ export default function Settings() {
       </Section>
 
       <Section title="Account">
+        {viewingName ? <Button label="Back to my own profile" variant="secondary" icon="person-outline" onPress={() => void switchTo(null)} /> : null}
         {session.status === 'signedIn' ? (
           <Button
             label="Sign out"
@@ -177,6 +199,9 @@ export default function Settings() {
             onPress={async () => {
               await mockAuth.reset()
               await clearOnboarding()
+              if (activeId) await clearOnboarding(activeId)
+              await setActiveProfile(null)
+              await kv.remove('sepia.hasAccount')
               qc.clear()
               router.replace('/')
             }}

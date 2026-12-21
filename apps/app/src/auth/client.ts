@@ -5,6 +5,7 @@ import { createAuthClient } from 'better-auth/react'
 import { magicLinkClient } from 'better-auth/client/plugins'
 import { expoClient, getSetCookie, storageAdapter } from '@better-auth/expo/client'
 import { config } from '../lib/config'
+import { isSafePath } from './memory'
 
 const STORAGE_PREFIX = 'sepia'
 
@@ -21,10 +22,17 @@ export const authClient = createAuthClient({
   ],
 })
 
-/** Where the magic link sends the person back to: the app's deep link on phones, this site on web. */
-export function magicLinkCallbackURL(): string {
-  if (Platform.OS === 'web') return `${globalThis.location?.origin ?? ''}/auth/callback`
-  return Linking.createURL('/auth/callback', { scheme: config.scheme })
+/**
+ * Where the magic link (or Google) sends the person back to: the app's deep link on phones, this site on web.
+ * `next` is an in-app path to continue to afterwards (e.g. "/invite?token=…").
+ */
+export function authCallbackURL(next?: string | null): string {
+  const safeNext = next && isSafePath(next) ? next : null
+  if (Platform.OS === 'web') {
+    const base = `${globalThis.location?.origin ?? ''}/auth/callback`
+    return safeNext ? `${base}?next=${encodeURIComponent(safeNext)}` : base
+  }
+  return Linking.createURL('/auth/callback', { scheme: config.scheme, queryParams: safeNext ? { next: safeNext } : undefined })
 }
 
 /**
