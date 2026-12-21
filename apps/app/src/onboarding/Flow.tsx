@@ -112,7 +112,7 @@ export function OnboardingFlow({ initial, profileId, subject }: { initial: Parti
         <View style={{ flex: 1, backgroundColor: palette.bg, paddingTop: insets.top }}>
           <View style={{ paddingHorizontal: space.lg, width: '100%', maxWidth: 640, alignSelf: 'center' }}>
             {dependent ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.sm, paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: palette.brandSoft, alignSelf: 'center' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.sm, paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.sm, backgroundColor: palette.brandSoft, alignSelf: 'center' }}>
                 <Ionicons name="people-outline" size={15} color={palette.brand} />
                 <Text variant="caption" color={palette.brand} style={{ fontWeight: '600' }}>
                   Setting up {subject.name ?? 'a family member'}

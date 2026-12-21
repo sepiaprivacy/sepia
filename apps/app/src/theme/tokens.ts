@@ -1,27 +1,31 @@
 import type { Group } from '@sepia/contracts'
-import { color as brand } from '@sepia/brand'
+import { color as brand, radius as brandRadius } from '@sepia/brand'
 
 /**
- * Colour tokens, from @sepia/brand: sepia ink on warm paper, one green for the primary action, and the "abyss" for
- * dark mode. Every text/background pair used meets WCAG AA (4.5:1) in both schemes (checked for bg, surface, sunken).
+ * Colour tokens, from @sepia/brand: the marketing site's paper and ink, one muted sepia accent. Light (paper) is the
+ * default; dark mode is the site's ink panels. Every text/background pair used meets WCAG AA (4.5:1) in both schemes.
  *
- * `accent` is the action green: primary buttons, switches, the one thing to press. Everything decorative (highlights,
- * links, selection, progress) uses `brand` (sepia) or ink instead, so green keeps meaning "do this".
+ * `accent` is the primary action: an ink button on paper, a paper button on ink, like the site's buttons. Green and red
+ * exist only as status colours (`group`, `danger`), never as actions. `brand` (sepia) is for small emphasis: dots,
+ * labels, links, selection.
  */
 export interface Palette {
   scheme: 'light' | 'dark'
   bg: string
   surface: string
   sunken: string
+  /** A step deeper than sunken: hover and pressed fills on quiet buttons. */
+  sunken2: string
   line: string
-  /** A stronger rule, for selected outlines and dividers that must be seen. */
+  /** A stronger rule, for input borders, selected outlines and dividers that must be seen. */
   lineStrong: string
   ink: string
   muted: string
   faint: string
-  /** Primary action only. */
+  /** Primary action fill and its text. */
   accent: string
   accentInk: string
+  /** Hover fill for the primary action. */
   accentSoft: string
   /** Sepia: highlights, links, selection, quiet emphasis. */
   brand: string
@@ -36,104 +40,110 @@ export interface Palette {
 export const light: Palette = {
   scheme: 'light',
   bg: brand.paper,
-  surface: '#FFFCF7',
-  sunken: brand.paperDeep,
-  line: '#E4D9C6',
-  lineStrong: '#CDBBA0',
+  surface: brand.paper,
+  sunken: brand.paper2,
+  sunken2: brand.paper3,
+  line: brand.line,
+  lineStrong: 'rgba(31,27,24,0.3)',
   ink: brand.ink,
-  muted: brand.inkSoft,
-  faint: '#75604F',
-  accent: brand.green,
-  accentInk: '#FFFFFF',
-  accentSoft: brand.greenSoft,
+  muted: brand.muted,
+  faint: brand.faint,
+  accent: brand.ink,
+  accentInk: brand.onInk,
+  accentSoft: brand.ink3,
   brand: brand.sepia,
-  brandSoft: '#F1E3D2',
-  danger: '#B23A26',
-  dangerSoft: '#F7E1DA',
-  warn: '#8F5A0A',
-  overlay: 'rgba(42,29,21,0.42)',
+  brandSoft: '#E8DED2',
+  danger: brand.alert,
+  dangerSoft: '#EEDDD6',
+  warn: '#85581A',
+  overlay: 'rgba(31,27,24,0.45)',
   group: {
-    removed: '#2E6B4E',
-    waiting: '#2F5D8A',
-    queued: '#6E6155',
-    needs_you: '#94590A',
-    stuck: '#B23A26',
-    off: '#716558',
+    removed: brand.success,
+    waiting: '#3C5F80',
+    queued: '#6A625B',
+    needs_you: '#8A5A1E',
+    stuck: brand.alert,
+    off: '#7A736C',
   },
 }
-
-export const dark: Palette = {
-  scheme: 'dark',
-  bg: brand.abyss,
-  surface: brand.abyssRaised,
-  sunken: '#1D2925',
-  line: '#2A3732',
-  lineStrong: '#3F4F48',
-  ink: '#F2EADD',
-  muted: '#C9BBA8',
-  faint: '#A3937F',
-  accent: '#4CC79A',
-  accentInk: '#06281C',
-  accentSoft: '#143328',
-  brand: '#D9AE86',
-  brandSoft: '#2B241D',
-  danger: '#FF8E7A',
-  dangerSoft: '#3A1F1A',
-  warn: '#E9B35B',
-  overlay: 'rgba(0,0,0,0.6)',
-  group: {
-    removed: '#6CC79B',
-    waiting: '#86AEE0',
-    queued: '#AFA190',
-    needs_you: '#E9B35B',
-    stuck: '#FF8E7A',
-    off: '#9C9183',
-  },
-}
-
-/** The "deep water" palette used by onboarding's confrontation screens, whatever the system scheme. */
-export const night: Palette = { ...dark, bg: '#0B100E', surface: '#131C18' }
-
-export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 } as const
-export const radius = { sm: 8, md: 12, lg: 18, xl: 28, pill: 999 } as const
 
 /**
- * Font families, bundled with the app (assets/fonts, loaded by expo-font; no network). Fraunces for big headlines
- * only, Inter for everything else. One file per weight, so `fontWeight` is resolved to a family by <Text>.
+ * The site's ink panels. Muted and faint are the site's on-ink alphas flattened onto ink, so they stay solid hex values
+ * (some components append a hex alpha to a colour).
+ */
+export const dark: Palette = {
+  scheme: 'dark',
+  bg: brand.ink,
+  surface: brand.ink2,
+  sunken: brand.ink3,
+  sunken2: '#4A443F',
+  line: brand.lineInk,
+  lineStrong: 'rgba(241,238,231,0.28)',
+  ink: brand.onInk,
+  muted: '#B2AEA7',
+  faint: '#9A958F',
+  accent: brand.paper,
+  accentInk: brand.ink,
+  accentSoft: brand.paper2,
+  brand: '#C99B76',
+  brandSoft: '#3A2F27',
+  danger: '#E8907E',
+  dangerSoft: '#3D2620',
+  warn: '#D9AE6A',
+  overlay: 'rgba(0,0,0,0.6)',
+  group: {
+    removed: '#7DBF9C',
+    waiting: '#8FB0D6',
+    queued: '#ADA79F',
+    needs_you: '#D9AE6A',
+    stuck: '#E8907E',
+    off: '#958F88',
+  },
+}
+
+/** Onboarding's confrontation screens sit on an ink panel, whatever the system scheme. */
+export const night: Palette = dark
+
+export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32, xxxl: 48 } as const
+/** Small, square-ish corners, as on the site: 4 for buttons, 6 for inputs, 8 for cards. */
+export const radius = brandRadius
+
+/**
+ * Font families, bundled with the app (assets/fonts, loaded by expo-font; no network). Geist for text and headlines,
+ * Geist Mono for small uppercase labels, buttons and data. One file per weight, so `fontWeight` is resolved to a family
+ * by <Text>.
  */
 export const fonts = {
-  display: 'Fraunces-SemiBold',
-  displayMedium: 'Fraunces-Medium',
-  regular: 'Inter-Regular',
-  medium: 'Inter-Medium',
-  semibold: 'Inter-SemiBold',
-  bold: 'Inter-Bold',
+  regular: 'Geist-Regular',
+  medium: 'Geist-Medium',
+  semibold: 'Geist-SemiBold',
+  mono: 'GeistMono-Regular',
+  monoMedium: 'GeistMono-Medium',
 } as const
 
-/** Type scale. Sizes are base sizes; Text scales them with the OS text size setting. */
+/** Type scale, after the site: headings in Geist 500 with tight tracking, labels in Geist Mono caps. */
 export const type = {
-  display: { fontSize: 36, lineHeight: 42, fontWeight: '600' as const, letterSpacing: -0.8 },
-  title: { fontSize: 29, lineHeight: 35, fontWeight: '600' as const, letterSpacing: -0.5 },
-  headline: { fontSize: 19, lineHeight: 25, fontWeight: '600' as const, letterSpacing: -0.2 },
+  display: { fontSize: 36, lineHeight: 40, fontWeight: '500' as const, letterSpacing: -1 },
+  title: { fontSize: 28, lineHeight: 32, fontWeight: '500' as const, letterSpacing: -0.7 },
+  headline: { fontSize: 19, lineHeight: 24, fontWeight: '500' as const, letterSpacing: -0.2 },
   body: { fontSize: 16, lineHeight: 24, fontWeight: '400' as const },
-  bodyStrong: { fontSize: 16, lineHeight: 24, fontWeight: '600' as const },
+  bodyStrong: { fontSize: 16, lineHeight: 24, fontWeight: '500' as const },
   callout: { fontSize: 15, lineHeight: 22, fontWeight: '400' as const },
-  caption: { fontSize: 13, lineHeight: 18, fontWeight: '500' as const },
-  micro: { fontSize: 11, lineHeight: 14, fontWeight: '600' as const, letterSpacing: 0.8 },
-  number: { fontSize: 30, lineHeight: 34, fontWeight: '600' as const, fontVariant: ['tabular-nums' as const] },
+  caption: { fontSize: 13, lineHeight: 19, fontWeight: '400' as const },
+  micro: { fontSize: 12, lineHeight: 16, fontWeight: '400' as const, letterSpacing: 0.12, textTransform: 'uppercase' as const },
+  number: { fontSize: 30, lineHeight: 34, fontWeight: '500' as const, letterSpacing: -0.6, fontVariant: ['tabular-nums' as const] },
   mono: { fontSize: 13, lineHeight: 19, fontWeight: '400' as const },
 } as const
 
 export type TypeVariant = keyof typeof type
 
-/** Variants set in Fraunces. */
-export const DISPLAY_VARIANTS: ReadonlySet<TypeVariant> = new Set(['display', 'title', 'number'])
+/** Variants set in Geist Mono. */
+export const MONO_VARIANTS: ReadonlySet<TypeVariant> = new Set(['micro', 'mono'])
 
-/** Pick the bundled family for a weight (Inter) or the display face. */
-export function familyFor(weight: string | number | undefined, display = false): string {
+/** Pick the bundled family for a weight: Geist, or Geist Mono. Geist stops at SemiBold; heavier weights use it. */
+export function familyFor(weight: string | number | undefined, mono = false): string {
   const w = typeof weight === 'number' ? weight : weight === 'bold' ? 700 : weight === 'normal' || !weight ? 400 : Number(weight) || 400
-  if (display) return w >= 600 ? fonts.display : fonts.displayMedium
-  if (w >= 700) return fonts.bold
+  if (mono) return w >= 500 ? fonts.monoMedium : fonts.mono
   if (w >= 600) return fonts.semibold
   if (w >= 500) return fonts.medium
   return fonts.regular

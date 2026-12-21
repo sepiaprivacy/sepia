@@ -133,7 +133,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }} accessibilityLabel={`First letters go to ${batch.map((b) => b.display).join(', ')}`}>
         {batch.map((b, i) => (
           <Reveal key={b.id} delay={i * 40}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.pill, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
               <Ionicons name="mail-outline" size={13} color={c.brand} />
               <Text variant="caption">{b.display}</Text>
             </View>

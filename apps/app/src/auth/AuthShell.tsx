@@ -1,102 +1,115 @@
 import type { ReactNode } from 'react'
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { brand } from '@sepia/brand'
+import { LogoLockup } from '../components/Logo'
 import { Text } from '../components/Text'
-import { Sepia, type SepiaPose } from '../guide/Sepia'
-import { useLayout, useTheme } from '../theme/ThemeProvider'
-import { radius, space } from '../theme/tokens'
+import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
+import { night, space } from '../theme/tokens'
 
-/** The wordmark: "Sepia" in Fraunces with a small ink rule. */
-export function Wordmark({ size = 22 }: { size?: number }) {
-  const { c } = useTheme()
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }} accessibilityLabel={brand.name} role="img">
-      <Text display variant="title" style={{ fontSize: size, lineHeight: size * 1.2, letterSpacing: -0.3 }} aria-hidden>
-        Sepia
-      </Text>
-      <Text variant="micro" tone="brand" style={{ textTransform: 'uppercase' }} aria-hidden>
-        Privacy
-      </Text>
-    </View>
-  )
+/** A gentle fade for the content, nothing more; none at all with reduced motion. */
+function Fade({ children }: { children: ReactNode }) {
+  const reduced = useReducedMotion()
+  return <Animated.View entering={reduced ? undefined : FadeIn.duration(320)}>{children}</Animated.View>
 }
 
 /**
- * The frame for /register, /sign-in and /invite: on wide screens a quiet paper panel with Sepia and the promise on the
- * left and the form on the right; on phones the same, stacked, with the form first in reading order after the title.
+ * The frame for /register, /sign-in and /invite, after the site's hero. Wide screens: a paper column with the logo and
+ * the form, beside an ink panel with one line of copy. Phones: a single paper column, logo, heading, form.
  */
-export function AuthShell({ pose = 'waving', eyebrow, title, lead, children, aside }: { pose?: SepiaPose; eyebrow?: string; title: string; lead?: string; children: ReactNode; aside?: ReactNode }) {
+export function AuthShell({ eyebrow, title, lead, children, aside }: { eyebrow?: string; title: string; lead?: string; children: ReactNode; aside?: ReactNode }) {
   const { c } = useTheme()
   const { wide } = useLayout()
   const insets = useSafeAreaInsets()
   const heading = (
     <View style={{ gap: space.md }}>
       {eyebrow ? (
-        <Text variant="micro" tone="brand" style={{ textTransform: 'uppercase' }}>
-          {eyebrow}
-        </Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+          <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: c.brand }} />
+          <Text variant="micro" tone="muted">
+            {eyebrow}
+          </Text>
+        </View>
       ) : null}
       <Text variant="display">{title}</Text>
       {lead ? (
-        <Text tone="muted" style={{ fontSize: 17, lineHeight: 26 }}>
+        <Text tone="muted" style={{ fontSize: 17, lineHeight: 25 }}>
           {lead}
         </Text>
       ) : null}
     </View>
   )
-  const form = <View style={{ backgroundColor: c.surface, borderRadius: radius.xl, borderWidth: 1, borderColor: c.line, padding: wide ? space.xxl : space.xl, gap: space.lg }}>{children}</View>
+  const form = <View style={{ gap: space.lg }}>{children}</View>
 
   if (wide) {
     return (
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.bg }}>
-        <View style={{ flex: 1, backgroundColor: c.sunken, padding: space.xxxl, justifyContent: 'space-between', borderRightWidth: 1, borderRightColor: c.line }}>
-          <Wordmark />
-          <View style={{ gap: space.xl, maxWidth: 460 }}>
-            <Sepia pose={pose} size={200} />
-            <Text display variant="title" style={{ fontSize: 34, lineHeight: 40 }}>
-              {brand.tagline}
-            </Text>
-            {aside ?? (
-              <View style={{ gap: space.sm }}>
-                <Pledge text="Legal deletion letters to every registered data broker." />
-                <Pledge text="A private mailbox, so brokers never see your inbox." />
-                <Pledge text="Never sends your ID. You approve before anything goes out." />
-              </View>
-            )}
-          </View>
-          <Text variant="caption" tone="faint">
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, padding: space.xxxl, justifyContent: 'space-between', gap: space.xxl }} keyboardShouldPersistTaps="handled">
+          <LogoLockup height={28} />
+          <Fade>
+            <View style={{ width: '100%', maxWidth: 420, alignSelf: 'center', gap: space.xxl }}>
+              {heading}
+              {form}
+            </View>
+          </Fade>
+          <Text variant="micro" tone="faint">
             {brand.domain}
           </Text>
-        </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: space.xxxl }} keyboardShouldPersistTaps="handled">
-          <View style={{ width: '100%', maxWidth: 460, alignSelf: 'center', gap: space.xl }}>
-            {heading}
-            {form}
-          </View>
         </ScrollView>
+        <PaletteOverride palette={night}>
+          <InkPanel aside={aside} />
+        </PaletteOverride>
       </View>
     )
   }
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.lg }} keyboardShouldPersistTaps="handled">
-        <View style={{ width: '100%', maxWidth: 520, alignSelf: 'center', gap: space.xl }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Wordmark size={20} />
-            <Sepia pose={pose} size={72} />
-          </View>
-          {heading}
-          {form}
-          {aside}
+      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }} keyboardShouldPersistTaps="handled">
+        <View style={{ width: '100%', maxWidth: 480, alignSelf: 'center', gap: space.xxl }}>
+          <LogoLockup height={26} />
+          <Fade>
+            <View style={{ gap: space.xxl }}>
+              {heading}
+              {form}
+              {aside}
+            </View>
+          </Fade>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
   )
 }
 
-function Pledge({ text }: { text: string }) {
+/** The ink half: the promise in one line, three plain facts, and the site's small print. */
+function InkPanel({ aside }: { aside?: ReactNode }) {
+  const { c } = useTheme()
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg, padding: space.xxxl, justifyContent: 'space-between', borderLeftWidth: 1, borderLeftColor: c.line }}>
+      <Text variant="micro" tone="faint">
+        What your agent does
+      </Text>
+      <View style={{ gap: space.xxl, maxWidth: 480 }}>
+        <Text variant="display" style={{ fontSize: 44, lineHeight: 47, letterSpacing: -1.3 }}>
+          {brand.tagline}
+        </Text>
+        {aside ?? (
+          <View style={{ gap: space.md, borderTopWidth: 1, borderTopColor: c.line, paddingTop: space.xl }}>
+            <Fact text="Legal deletion letters to every registered data broker." />
+            <Fact text="A private mailbox, so brokers never see your inbox." />
+            <Fact text="Never sends your ID. You approve before anything goes out." />
+          </View>
+        )}
+      </View>
+      <Text variant="micro" tone="faint">
+        No password · A sign-in link by email
+      </Text>
+    </View>
+  )
+}
+
+function Fact({ text }: { text: string }) {
   const { c } = useTheme()
   return (
     <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start' }}>

@@ -91,7 +91,7 @@ export default function Requests() {
                 haptics.select()
                 setFilter(chip.id)
               }}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 34, borderRadius: radius.pill, backgroundColor: on ? c.ink : c.surface, borderWidth: 1, borderColor: on ? c.ink : c.line }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 34, borderRadius: radius.sm, backgroundColor: on ? c.ink : c.surface, borderWidth: 1, borderColor: on ? c.ink : c.line }}
             >
               {chip.group ? <Dot group={chip.group} size={7} /> : null}
               <Text variant="caption" color={on ? c.bg : c.muted} style={{ fontWeight: '600' }}>

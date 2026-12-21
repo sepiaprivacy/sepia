@@ -3,7 +3,7 @@ import { router, useLocalSearchParams } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Text } from '../src/components/Text'
 import { Button } from '../src/components/ui'
-import { Sepia } from '../src/guide/Sepia'
+import { LogoMark } from '../src/components/Logo'
 import { config } from '../src/lib/config'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { maxColumnWidth, space } from '../src/theme/tokens'
@@ -18,7 +18,7 @@ export default function Goodbye() {
   return (
     <View style={{ flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xl, paddingHorizontal: space.xl }}>
       <View style={{ width: '100%', maxWidth: maxColumnWidth, alignItems: 'center', gap: space.lg }}>
-        <Sepia pose="camouflage" size={140} />
+        <LogoMark size={40} />
         <Text variant="title" center role="heading">
           {config.mode === 'self' ? 'Everything is erased' : 'Your account is deleted'}
         </Text>

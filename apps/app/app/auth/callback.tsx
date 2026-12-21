@@ -6,7 +6,7 @@ import { isSafePath, memory } from '../../src/auth/memory'
 import { useSession } from '../../src/auth/session'
 import { Button, Loading } from '../../src/components/ui'
 import { Text } from '../../src/components/Text'
-import { Sepia } from '../../src/guide/Sepia'
+import { LogoMark } from '../../src/components/Logo'
 import { useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
 
@@ -44,7 +44,7 @@ export default function AuthCallback() {
   if (failed) {
     return (
       <View style={{ flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: space.xl, gap: space.lg }}>
-        <Sepia pose="sad" size={120} />
+        <LogoMark size={40} />
         <Text variant="title" center>
           {failed}
         </Text>
