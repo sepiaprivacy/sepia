@@ -1,0 +1,34 @@
+{
+  "expo": {
+    "name": "Broker Hub",
+    "slug": "broker-hub",
+    "scheme": "brokerhub",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "icon": "./assets/icon.png",
+    "ios": {
+      "bundleIdentifier": "com.brokerhub.app",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.brokerhub.app",
+      "adaptiveIcon": { "foregroundImage": "./assets/icon.png", "backgroundColor": "#0F7A5A" }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "Broker Hub",
+      "themeColor": "#0F7A5A",
+      "backgroundColor": "#F6F5F1"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-web-browser",
+      ["expo-notifications", { "color": "#0F7A5A" }],
+      ["expo-splash-screen", { "backgroundColor": "#F6F5F1", "image": "./assets/icon.png", "imageWidth": 160, "dark": { "backgroundColor": "#0E1412" } }]
+    ]
+  }
+}
