@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { Mode, PORTS } from '@brokerhub/contracts'
+import { Mode, PORTS } from '@quill/contracts'
 
 export interface Env {
   mode: Mode
@@ -30,7 +30,7 @@ export function loadDotEnv(path = resolve(import.meta.dirname, '../../../.env'))
   if (existsSync(path)) process.loadEnvFile(path)
 }
 
-const DEV_SECRET ='brokerhub-dev-only-secret-change-me-0000000000'
+const DEV_SECRET ='quill-dev-only-secret-change-me-0000000000'
 
 export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   const parsed = Mode.safeParse(raw.MODE ?? 'dev')
@@ -54,14 +54,14 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
   if (!encryptionKey) {
     // dev: a fixed throwaway key. self: generate one on first boot and keep it next to the data it protects.
-    encryptionKey = mode === 'self' ? selfKey(filesDir) : createHash('sha256').update('brokerhub-dev-encryption-key').digest('base64')
+    encryptionKey = mode === 'self' ? selfKey(filesDir) : createHash('sha256').update('quill-dev-encryption-key').digest('base64')
   }
 
   return {
     mode,
     port: Number(raw.PORT) || PORTS.api,
     hostname: mode === 'self' ? '127.0.0.1' : raw.HOST || '0.0.0.0',
-    databaseUrl: raw.DATABASE_URL || 'postgres://brokerhub:brokerhub@localhost:5432/brokerhub',
+    databaseUrl: raw.DATABASE_URL || 'postgres://quill:quill@localhost:5432/quill',
     publicUrl: (raw.PUBLIC_URL || `http://localhost:${PORTS.api}`).replace(/\/$/, ''),
     appUrl: (raw.APP_URL || `http://localhost:${PORTS.app}`).replace(/\/$/, ''),
     betterAuthSecret,

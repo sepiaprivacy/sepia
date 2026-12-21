@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AddEmailInput } from '@brokerhub/contracts'
+import { AddEmailInput } from '@quill/contracts'
 import { api, queryKeys, type Me } from '../../api'
 import { useSession } from '../../auth/session'
 import { Button, Field } from '../../components/ui'
@@ -210,7 +210,7 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
     <Step footer={<Cta label="Sign authorization" icon="create-outline" disabled={!matches || !agree} loading={sign.isPending} onPress={() => sign.mutate()} />}>
       <View style={{ gap: space.md }}>
         <Headline text="Let your agent act for you." highlight="act for you" />
-        <Lead>Privacy laws let you name an authorized agent. This one page is what lets Broker Hub write to brokers in your name.</Lead>
+        <Lead>Privacy laws let you name an authorized agent. This one page is what lets Quill write to brokers in your name.</Lead>
       </View>
       <View style={{ borderRadius: radius.lg, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, maxHeight: 320 }}>
         <ScrollView contentContainerStyle={{ padding: space.lg }} nestedScrollEnabled accessibilityLabel="Authorization text">

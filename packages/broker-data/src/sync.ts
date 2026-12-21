@@ -22,7 +22,7 @@ function num(value: string | undefined) {
 }
 
 async function california(): Promise<RegistryBroker[]> {
-  const res = await fetch(CA_URL, { headers: { 'user-agent': 'broker-hub registry sync' } })
+  const res = await fetch(CA_URL, { headers: { 'user-agent': 'quill registry sync' } })
   if (!res.ok) throw new Error(`California registry answered ${res.status}`)
   const [header, ...rows] = parseCsv((await res.text()).replace(/^﻿/, ''))
   if (!header) throw new Error('California registry is empty')

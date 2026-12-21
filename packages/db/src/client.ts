@@ -18,7 +18,7 @@ export type Db = ReturnType<typeof createDb>
 export const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url))
 
 /** Apply every pending migration. Safe to run on each boot and from several instances (drizzle takes a lock-free
- * journal approach, so run it from one place in production: `pnpm --filter @brokerhub/api migrate`). */
+ * journal approach, so run it from one place in production: `pnpm --filter @quill/api migrate`). */
 export async function runMigrations(url: string): Promise<void> {
   const client = postgres(url, { max: 1, onnotice: () => {} })
   try {

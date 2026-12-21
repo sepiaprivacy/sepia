@@ -1,11 +1,11 @@
 // ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// LOCAL STUBS — stand-ins for @brokerhub/mail and @brokerhub/agent, which are being built in parallel and do not
+// LOCAL STUBS — stand-ins for @quill/mail and @quill/agent, which are being built in parallel and do not
 // exist in this branch. wiring.ts uses these; the integrator swaps them for the real factories (see wiring.ts).
 // Tests keep using them because they are deterministic and record what they were asked to do.
 // ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 import { randomBytes, randomUUID } from 'node:crypto'
-import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail, Store } from '@brokerhub/contracts'
+import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail, Store } from '@quill/contracts'
 import type { Logger } from './log.ts'
 
 /** In-memory MailDriver: `send` records to `outbox` and logs; `poll` returns whatever was `inject`ed. */

@@ -1,11 +1,11 @@
-# Quill, the Broker Hub guide
+# Quill, the Quill guide
 
 Quill is a small hedgehog postie who writes your letters.
 
 - **Why a hedgehog:** it protects itself by curling up behind its spines. That is the product: you, made a lot
   harder to sell.
 - **Why "Quill":** a hedgehog's spines are quills, and a quill is a pen. Quill writes the deletion letters.
-- **The satchel:** Broker Hub green, with an envelope poking out. The letters go out from your own private mailbox.
+- **The satchel:** Quill green, with an envelope poking out. The letters go out from your own private mailbox.
 
 ## Personality
 
@@ -35,4 +35,4 @@ both light and dark backgrounds.
 `<Quill pose size />` pops in with a spring on every pose change and breathes gently; all motion is skipped when
 the OS asks for reduced motion. Quill is decorative (hidden from screen readers); what Quill "says" is ordinary
 on-screen text. `<QuillArt>` is the static SVG; `assets/icon.png` and `assets/favicon.png` are the same drawing
-(waving) on Broker Hub green, rendered to PNG.
+(waving) on Quill green, rendered to PNG.

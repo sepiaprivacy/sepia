@@ -3,7 +3,7 @@ import { FlatList, Pressable, RefreshControl, TextInput, View } from 'react-nati
 import { useLocalSearchParams } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import type { Group } from '@brokerhub/contracts'
+import type { Group } from '@quill/contracts'
 import { useDashboard } from '../../src/api'
 import { RequestRowItem } from '../../src/components/dashboard'
 import { Text } from '../../src/components/Text'

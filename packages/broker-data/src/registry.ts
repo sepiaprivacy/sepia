@@ -1,4 +1,4 @@
-import type { Broker } from '@brokerhub/core'
+import type { Broker } from '@quill/core'
 
 export interface RegistryBroker {
   source: string

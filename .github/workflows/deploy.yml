@@ -102,7 +102,7 @@ jobs:
 
       - name: Copy compose file and deploy script
         run: |
-          scp -i ~/.ssh/id_deploy docker-compose.prod.yml deploy/deploy.sh "$USER_NAME@$HOST:/opt/brokerhub/"
+          scp -i ~/.ssh/id_deploy docker-compose.prod.yml deploy/deploy.sh "$USER_NAME@$HOST:/opt/quill/"
 
       - name: Pull and restart
         env:
@@ -110,8 +110,8 @@ jobs:
         run: |
           printf '%s' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy "$USER_NAME@$HOST" \
             "docker login ghcr.io -u '${{ github.actor }}' --password-stdin >/dev/null && \
-             chmod +x /opt/brokerhub/deploy.sh && \
-             /opt/brokerhub/deploy.sh '${{ github.sha }}'; status=\$?; docker logout ghcr.io >/dev/null; exit \$status"
+             chmod +x /opt/quill/deploy.sh && \
+             /opt/quill/deploy.sh '${{ github.sha }}'; status=\$?; docker logout ghcr.io >/dev/null; exit \$status"
 
       - name: Smoke test
         run: |

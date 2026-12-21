@@ -1,8 +1,8 @@
 // Expo push notifications for new "Needs you" tasks. No tokens, no request. Tokens Expo reports as
 // DeviceNotRegistered are removed.
 
-import type { Task } from '@brokerhub/contracts'
-import type { AppStore } from '@brokerhub/db'
+import type { Task } from '@quill/contracts'
+import type { AppStore } from '@quill/db'
 import type { Logger } from './log.ts'
 
 export const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'

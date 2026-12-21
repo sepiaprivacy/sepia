@@ -1,14 +1,14 @@
-# Broker Hub — production on one Lightsail instance (2 GB RAM + 2 GB swap, 2 vCPU).
+# Quill — production on one Lightsail instance (2 GB RAM + 2 GB swap, 2 vCPU).
 # Same api and browser images as local, pulled from GHCR, plus Caddy (HTTPS + static web app) and nightly backups.
 #
-# On the server (/opt/brokerhub): .env (from deploy/production.env.example), release.env (IMAGE_TAG, written by
+# On the server (/opt/quill): .env (from deploy/production.env.example), release.env (IMAGE_TAG, written by
 # deploy/deploy.sh) and this file. Run through deploy/deploy.sh, or by hand:
 #   docker compose --env-file .env --env-file release.env -f docker-compose.prod.yml up -d
 #
 # Memory budget (limits, not reservations): postgres 448M, api 512M, browser 896M, caddy 128M, backup 128M.
 # Chromium is capped hardest and is the first thing the kernel OOM killer picks (oom_score_adj), Postgres the last.
 
-name: brokerhub
+name: quill
 
 x-logging: &logging
   driver: json-file
@@ -46,7 +46,7 @@ services:
     environment:
       MODE: cloud
       MAIL_DRIVER: ${MAIL_DRIVER:-ses}
-      DATABASE_URL: postgres://brokerhub:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/brokerhub
+      DATABASE_URL: postgres://quill:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/quill
       BROWSER_URL: http://browser:8790
       PUBLIC_URL: https://${API_HOST}
       APP_URL: https://${APP_HOST}
@@ -86,9 +86,9 @@ services:
     image: postgres:17.5-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: brokerhub
+      POSTGRES_USER: quill
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: brokerhub
+      POSTGRES_DB: quill
     command:
       - postgres
       - -c
@@ -104,7 +104,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U brokerhub -d brokerhub"]
+      test: ["CMD-SHELL", "pg_isready -U quill -d quill"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -119,9 +119,9 @@ services:
     restart: unless-stopped
     environment:
       PGHOST: postgres
-      PGUSER: brokerhub
+      PGUSER: quill
       PGPASSWORD: ${POSTGRES_PASSWORD}
-      PGDATABASE: brokerhub
+      PGDATABASE: quill
       BACKUP_S3_URI: ${BACKUP_S3_URI:?set BACKUP_S3_URI in .env}
       BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-17 3 * * *}
       BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}

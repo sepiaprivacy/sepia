@@ -1,9 +1,9 @@
 {
-  "name": "@brokerhub/broker-data",
+  "name": "@quill/broker-data",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
   "scripts": { "sync": "node --experimental-strip-types src/sync.ts" },
-  "dependencies": { "@brokerhub/core": "workspace:*" }
+  "dependencies": { "@quill/core": "workspace:*" }
 }

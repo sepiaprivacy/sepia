@@ -1,25 +1,25 @@
 {
   "expo": {
-    "name": "Broker Hub",
-    "slug": "broker-hub",
-    "scheme": "brokerhub",
+    "name": "Quill",
+    "slug": "quill",
+    "scheme": "quillprivacy",
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "ios": {
-      "bundleIdentifier": "com.brokerhub.app",
+      "bundleIdentifier": "com.quillprivacy.app",
       "supportsTablet": true
     },
     "android": {
-      "package": "com.brokerhub.app",
+      "package": "com.quillprivacy.app",
       "adaptiveIcon": { "foregroundImage": "./assets/icon.png", "backgroundColor": "#0F7A5A" }
     },
     "web": {
       "bundler": "metro",
       "output": "single",
       "favicon": "./assets/favicon.png",
-      "name": "Broker Hub",
+      "name": "Quill",
       "themeColor": "#0F7A5A",
       "backgroundColor": "#F6F5F1"
     },

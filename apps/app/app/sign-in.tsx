@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 import { router } from 'expo-router'
-import { AddEmailInput } from '@brokerhub/contracts'
+import { AddEmailInput } from '@quill/contracts'
 import { useSession } from '../src/auth/session'
 import { Button, Card, Field } from '../src/components/ui'
 import { Screen } from '../src/components/Screen'

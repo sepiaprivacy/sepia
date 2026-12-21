@@ -1,9 +1,9 @@
-// The contracts every part of Broker Hub builds against: API shapes (shared by the server, the Expo app and the web
+// The contracts every part of Quill builds against: API shapes (shared by the server, the Expo app and the web
 // app), the mail driver, the browser service, the agent runner and the store. Change these only on purpose: several
 // packages depend on them.
 
 import { z } from 'zod'
-import type { Channel, JurisdictionId, Profile, ReplyKind, Request, RequestState } from '@brokerhub/core'
+import type { Channel, JurisdictionId, Profile, ReplyKind, Request, RequestState } from '@quill/core'
 
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
@@ -241,7 +241,7 @@ export interface AgentTurnResult {
   nextWakeAt: number | null
 }
 
-/** Everything the agent may read or change, implemented by @brokerhub/db for real and in memory for tests. */
+/** Everything the agent may read or change, implemented by @quill/db for real and in memory for tests. */
 export interface Store {
   getProfile(userId: string): Promise<(Profile & { userId: string; firstLettersApprovedAt: number | null; paused: boolean }) | null>
   listRequests(userId: string): Promise<Request[]>

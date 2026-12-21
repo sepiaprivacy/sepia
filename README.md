@@ -1,4 +1,4 @@
-# Broker Hub
+# Quill
 
 A hosted service that gets people's personal data deleted from data brokers, end to end. The design is in
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

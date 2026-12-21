@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1.7
-# Broker Hub web app: the Expo static web export baked into a Caddy image.
+# Quill web app: the Expo static web export baked into a Caddy image.
 # Production: this container is also the reverse proxy (deploy/Caddyfile: api.<domain> -> api, app.<domain> -> export).
 # Local (compose profiles `self` / `web`): it only serves the export on :8081 (deploy/Caddyfile.local).
-#   docker build -f deploy/Dockerfile.web --build-arg EXPO_PUBLIC_API_URL=https://api.example.com -t brokerhub-web .
+#   docker build -f deploy/Dockerfile.web --build-arg EXPO_PUBLIC_API_URL=https://api.example.com -t quill-web .
 
 ARG NODE_IMAGE=node:22.16.0-bookworm-slim
 ARG CADDY_IMAGE=caddy:2.10.0-alpine
@@ -17,13 +17,13 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm config set store-dir /pnpm/store && pnpm fetch
 COPY . .
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --offline --frozen-lockfile --config.package-import-method=copy --filter "@brokerhub/app..."
+    pnpm install --offline --frozen-lockfile --config.package-import-method=copy --filter "@quill/app..."
 # EXPO_PUBLIC_* values are inlined into the bundle at export time, so they are build args.
 ARG EXPO_PUBLIC_API_URL=http://localhost:8787
 ARG EXPO_PUBLIC_MODE=cloud
 ENV EXPO_PUBLIC_API_URL=${EXPO_PUBLIC_API_URL} \
     EXPO_PUBLIC_MODE=${EXPO_PUBLIC_MODE}
-RUN pnpm --filter @brokerhub/app export:web && test -f apps/app/dist/index.html
+RUN pnpm --filter @quill/app export:web && test -f apps/app/dist/index.html
 
 FROM ${CADDY_IMAGE}
 COPY deploy/Caddyfile /etc/caddy/Caddyfile

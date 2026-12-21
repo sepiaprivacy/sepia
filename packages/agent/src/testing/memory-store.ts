@@ -1,7 +1,7 @@
 // An in-memory Store for tests and local experiments. It runs the same authenticity check as the real inbound path.
 
-import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, Task } from '@brokerhub/contracts'
-import { authenticate, type Broker, type Profile, type ReplyKind, type Request } from '@brokerhub/core'
+import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, Task } from '@quill/contracts'
+import { authenticate, type Broker, type Profile, type ReplyKind, type Request } from '@quill/core'
 import type { AgentStore } from '../turn.ts'
 
 export type StoredProfile = Profile & { userId: string; firstLettersApprovedAt: number | null; paused: boolean }

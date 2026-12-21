@@ -1,5 +1,5 @@
 {
-  "name": "@brokerhub/app",
+  "name": "@quill/app",
   "version": "0.1.0",
   "private": true,
   "main": "expo-router/entry",
@@ -15,8 +15,8 @@
   "dependencies": {
     "@better-auth/core": "1.7.29",
     "@better-auth/expo": "1.7.29",
-    "@brokerhub/contracts": "workspace:*",
-    "@brokerhub/core": "workspace:*",
+    "@quill/contracts": "workspace:*",
+    "@quill/core": "workspace:*",
     "@expo/metro-runtime": "58.0.18",
     "@expo/vector-icons": "15.1.1",
     "@tanstack/react-query": "5.108.6",

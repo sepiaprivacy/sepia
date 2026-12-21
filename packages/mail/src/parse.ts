@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto'
 import { simpleParser, type AddressObject, type ParsedMail } from 'mailparser'
-import type { InboundMail } from '@brokerhub/contracts'
+import type { InboundMail } from '@quill/contracts'
 import { verdictsFromAuthenticationResults, type Verdict } from './auth-results.ts'
 import { messageIdList, normalizeMessageId } from './common.ts'
 

@@ -1,4 +1,4 @@
-// The billing seam. Today Broker Hub is free during beta, so the only provider is `beta`.
+// The billing seam. Today Quill is free during beta, so the only provider is `beta`.
 //
 // Later:
 // - iOS/Android: RevenueCat (react-native-purchases). Add `provider.native.ts` exporting a BillingProvider whose

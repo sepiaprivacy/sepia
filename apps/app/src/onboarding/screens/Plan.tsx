@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { LAWS, type JurisdictionId, type Law } from '@brokerhub/core'
+import { LAWS, type JurisdictionId, type Law } from '@quill/core'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { Quill } from '../../guide/Quill'

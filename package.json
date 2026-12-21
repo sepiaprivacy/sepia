@@ -1,12 +1,12 @@
 {
-  "name": "broker-hub",
+  "name": "quill",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.12.1",
   "scripts": {
     "test": "vitest run",
     "typecheck": "for p in packages/* apps/api; do tsc -p $p || exit 1; done",
-    "sync:brokers": "pnpm --filter @brokerhub/broker-data sync"
+    "sync:brokers": "pnpm --filter @quill/broker-data sync"
   },
   "devDependencies": {
     "@types/node": "22.15.30",

@@ -21,7 +21,7 @@ from .guard import GuardedTools
 from .models import FillRequest, FillResult, FormOutcome
 from .prompt import SYSTEM_EXTENSION, FormReport, build_task
 
-log = logging.getLogger('brokerhub.browser.agent')
+log = logging.getLogger('quill.browser.agent')
 
 # Seconds kept back from the job's budget for the screenshot and teardown.
 _EVIDENCE_RESERVE = 15
@@ -99,7 +99,7 @@ def make_llm(model: str, settings: Settings) -> ChatOpenRouter:
 		model=model,
 		api_key=settings.openrouter_api_key,
 		base_url=OPENROUTER_BASE_URL,
-		http_referer='https://github.com/brokerhub',
+		http_referer='https://github.com/quill',
 		max_retries=3,
 		timeout=90,
 	)
@@ -131,7 +131,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	except ValueError as e:
 		return result('failed', f'Bad url: {e}')
 
-	workdir = Path(tempfile.mkdtemp(prefix='brokerhub-job-'))
+	workdir = Path(tempfile.mkdtemp(prefix='quill-job-'))
 	session: BrowserSession | None = None
 	agent: Agent | None = None
 	tools = GuardedTools(req.values)

@@ -1,6 +1,6 @@
 # cp terraform.tfvars.example terraform.tfvars, then edit. terraform.tfvars is not committed.
-domain      = "example.com"     # api.example.com, app.example.com
-mail_domain = "example-mail.com" # customer mailboxes: jordan.k7x2@example-mail.com
+domain      = "quillprivacy.com"      # api.quillprivacy.com, app.quillprivacy.com
+mail_domain = "mail.quillprivacy.com" # customer mailboxes: jordan.k7x2@mail.quillprivacy.com
 region      = "us-east-1"
 
 # Route 53 hosted zone ids. Leave "" to create the records yourself from `terraform output dns_records`.

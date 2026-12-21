@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs ON the Lightsail instance, in /opt/brokerhub. Pulls the images for one release and restarts what changed.
+# Runs ON the Lightsail instance, in /opt/quill. Pulls the images for one release and restarts what changed.
 #   ./deploy.sh <image-tag>      deploy (the GitHub Action passes the commit SHA)
 #   ./deploy.sh <older-sha>      roll back to an earlier release
 #   ./deploy.sh                  re-deploy the tag already in release.env
@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-[ -f .env ] || { echo "missing /opt/brokerhub/.env (copy deploy/production.env.example and fill it)" >&2; exit 1; }
+[ -f .env ] || { echo "missing /opt/quill/.env (copy deploy/production.env.example and fill it)" >&2; exit 1; }
 [ -f docker-compose.prod.yml ] || { echo "missing docker-compose.prod.yml" >&2; exit 1; }
 
 if [ $# -ge 1 ]; then

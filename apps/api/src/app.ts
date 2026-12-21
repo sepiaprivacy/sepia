@@ -3,8 +3,8 @@
 
 import { randomUUID } from 'node:crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { AddEmailInput, AuthorizeInput, DevReplyInput, ProfileInput, PushTokenInput, ResolveTaskInput } from '@brokerhub/contracts'
-import { LAWS } from '@brokerhub/core'
+import { AddEmailInput, AuthorizeInput, DevReplyInput, ProfileInput, PushTokenInput, ResolveTaskInput } from '@quill/contracts'
+import { LAWS } from '@quill/core'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
@@ -198,7 +198,7 @@ export function createApp(deps: Deps) {
 
   app.post('/api/onboarding/authorize', async (c) => {
     const userId = c.get('userId')
-    if (env.mode === 'self') return c.json({ error: 'No authorization is needed when you run Broker Hub yourself' }, 409)
+    if (env.mode === 'self') return c.json({ error: 'No authorization is needed when you run Quill yourself' }, 409)
     const { signedName } = await input(c, AuthorizeInput)
     const customer = await store.ensureCustomer(userId)
     if (!customer.legalName) throw new OnboardingError('Finish the "profile" step first')
