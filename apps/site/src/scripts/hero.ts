@@ -7,7 +7,7 @@
 // paint needs no script. It is revealed by transforms alone: the panel slides, the canvas inside slides back.
 
 import { atlas, fbm, noise, PAPER, rng, SEPIA, SEPIA_HI, RAMP, sstep, type Atlas } from './glyphs'
-import { clamp, easeInOut, easeOut, fit, lerp, monoReady, motion, onMeasure, seg, trackProgress, whileVisible } from './engine'
+import { clamp, coarse, easeInOut, easeOut, fit, lerp, monoReady, motion, onMeasure, seg, trackProgress, whileVisible } from './engine'
 
 const FIRST = ['JORDAN', 'MARIA', 'DAVID', 'PRIYA', 'JAMES', 'LINDA', 'KEVIN', 'ANA', 'ROBERT', 'MEI', 'CARLOS', 'SARAH', 'DANIEL', 'AISHA', 'THOMAS', 'EMILY', 'MARCUS', 'NINA', 'PAUL', 'GRACE']
 const LAST = ['KIM', 'GARCIA', 'NGUYEN', 'PATEL', 'SMITH', 'JOHNSON', 'LOPEZ', 'CHEN', 'BROWN', 'DAVIS', 'MARTINEZ', 'WILSON', 'TAYLOR', 'REYES', 'MOORE', 'LEE', 'WALKER', 'HALL', 'YOUNG', 'OKAFOR']
@@ -115,8 +115,9 @@ export function hero(root: HTMLElement) {
     bands.forEach((b, k) => {
       const n = Math.max(12, Math.floor((2 * Math.PI * R * Math.cos(b.lat)) / (fontPx * 0.64)))
       per.push(n)
-      // A small globe can't hold 26 lines of type legibly: drop every third band (fewer glyphs, more air).
-      if (!wide && k % 3 === 1) return
+      // A small globe can't hold 26 lines of type legibly, and phones have less to spare.
+      // Touch screens draw every other band (half the glyphs); other small screens drop every third.
+      if (coarse ? k % 2 === 1 : !wide && k % 3 === 1) return
       for (let j = 0; j < n; j++) glyphs.push({ band: k, j, code: A!.index(b.text[j % b.text.length]!), jit: Math.random() })
     })
   }

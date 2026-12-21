@@ -1,7 +1,9 @@
 ---
-// The four plans side by side, on ink. Sepia Privacy is the one printed on paper. Everything comes from @sepia/brand.
+// The plans, on ink: the free audit, Sepia Privacy (printed on paper) and Sepia Family side by side, and self-hosting
+// as one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
 import { FEATURES, PLANS, type PlanId } from '@sepia/brand'
 import { links } from '../lib/site'
+import GitHubMark from './GitHubMark.astro'
 
 const by = (id: PlanId) => {
   const groups: Record<PlanId, string[]> = {
@@ -16,38 +18,49 @@ const split = (price: string) => {
   const m = price.match(/^(\$[\d.]+)(.*)$/)
   return m ? { amount: m[1]!, unit: m[2]!.replace('/', 'per ') } : { amount: price, unit: '' }
 }
+const tiers = PLANS.filter((p) => p.id !== 'self')
+const self = PLANS.find((p) => p.id === 'self')!
 ---
 
 <div class="plans">
-  {PLANS.map((p) => {
-    const { amount, unit } = split(p.price)
-    const rows = by(p.id)
-    return (
-      <article class:list={['plan', p.highlight && 'plan--hi']} aria-labelledby={`plan-${p.id}`}>
-        <p class="label plan__name" id={`plan-${p.id}`}>{p.name}{p.highlight && <span class="dot" aria-hidden="true"></span>}</p>
-        <p class="plan__price"><span class="num">{amount}</span>{unit && <span class="label">{unit}</span>}</p>
-        <p class="label plan__note">{p.priceNote} · {p.people}</p>
-        <p class="plan__tag">{p.tagline}</p>
-        <ul class="plan__list">
-          {p.id === 'family' && <li>Everything in Sepia Privacy</li>}
-          {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' && f.label !== 'People covered' ? `${f.label} (${f.plans[p.id]})` : f.label === 'People covered' ? `${f.plans[p.id]} people` : f.label}</li>)}
-        </ul>
-        <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} href={links.register(p.id)} {...(p.id === 'self' ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{p.cta}</a>
-      </article>
-    )
-  })}
+  <div class="plans__grid">
+    {tiers.map((p) => {
+      const { amount, unit } = split(p.price)
+      const rows = by(p.id)
+      return (
+        <article class:list={['plan', p.highlight && 'plan--hi']} aria-labelledby={`plan-${p.id}`}>
+          <p class="label plan__name" id={`plan-${p.id}`}>{p.name}</p>
+          <p class="plan__price"><span class="num">{amount}</span>{unit && <span class="label">{unit}</span>}</p>
+          <p class="label plan__note">{p.priceNote} · {p.people}</p>
+          <p class="plan__tag">{p.tagline}</p>
+          <ul class="plan__list">
+            {p.id === 'family' && <li>Everything in Sepia Privacy</li>}
+            {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' && f.label !== 'People covered' ? `${f.label} (${f.plans[p.id]})` : f.label === 'People covered' ? `${f.plans[p.id]} people` : f.label}</li>)}
+          </ul>
+          <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} href={links.register(p.id)}>{p.cta}</a>
+        </article>
+      )
+    })}
+  </div>
+  <a class="self" href={links.register('self')} target="_blank" rel="noopener noreferrer" aria-label={`${self.name}: ${self.price}, ${self.priceNote}. ${self.tagline} Get the code on GitHub (opens in a new tab)`}>
+    <span class="label self__name">{self.name}</span>
+    <span class="label self__price">{self.price}, {self.priceNote}</span>
+    <span class="self__tag">{self.tagline}</span>
+    <span class="label self__cta"><GitHubMark size={14} />Get the code<span aria-hidden="true">→</span></span>
+  </a>
 </div>
 
 <style>
-  .plans { display: grid; gap: 1px; background: var(--line-ink); border: 1px solid var(--line-ink); border-radius: 8px; overflow: hidden; }
+  .plans { border: 1px solid var(--line-ink); border-radius: 8px; overflow: hidden; background: var(--line-ink); display: grid; gap: 1px; }
+  .plans__grid { display: grid; gap: 1px; }
   .plan { background: var(--ink); padding: 24px 22px 22px; display: flex; flex-direction: column; color: var(--on-ink); }
-  .plan__name { display: flex; align-items: center; gap: 8px; color: var(--on-ink-muted); }
+  .plan__name { color: var(--on-ink-muted); }
   .plan__price { display: flex; align-items: baseline; gap: 10px; margin-top: 28px; }
   .plan__price .num { font-size: 3.25rem; font-weight: 500; letter-spacing: -0.045em; line-height: 1; }
   .plan__price .label { color: var(--on-ink-muted); }
   .plan__note { margin-top: 10px; color: var(--on-ink-faint); }
   .plan__tag { margin-top: 24px; font-weight: 500; line-height: 1.35; }
-  .plan__list { list-style: none; margin-top: 16px; display: grid; gap: 8px; font-size: 0.875rem; color: var(--on-ink-muted); flex: 1; }
+  .plan__list { list-style: none; margin-top: 16px; display: grid; gap: 8px; align-content: start; font-size: 0.875rem; color: var(--on-ink-muted); flex: 1; }
   .plan__list li { padding-left: 16px; position: relative; }
   .plan__list li::before { content: ''; position: absolute; left: 0; top: 0.62em; width: 7px; height: 1px; background: currentColor; }
   .plan__cta { margin-top: 28px; width: 100%; }
@@ -58,9 +71,22 @@ const split = (price: string) => {
   .plan--hi .plan__list { color: var(--muted); }
   .plan--hi .plan__price .num { font-size: 4.5rem; }
 
-  @media (min-width: 700px) { .plans { grid-template-columns: 1fr 1fr; } }
-  @media (min-width: 1100px) {
-    .plans { grid-template-columns: 1fr 1.25fr 1fr 1fr; }
+  /* Self-hosted: one slim row across the full width, the whole row is the link. */
+  .self {
+    background: var(--ink); color: var(--on-ink); text-decoration: none; min-height: 64px; padding: 16px 22px;
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: center; transition: background-color 0.2s;
+  }
+  .self:hover { background: var(--ink-2); }
+  .self__name { color: var(--on-ink); }
+  .self__price { color: var(--on-ink-faint); grid-column: 1; }
+  .self__tag { grid-column: 1; font-size: 0.9375rem; color: var(--on-ink-muted); }
+  .self__cta { grid-column: 2; grid-row: 1 / span 3; display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px; border-radius: 4px; background: rgb(241 238 231 / 0.1); }
+  .self:hover .self__cta { background: rgb(241 238 231 / 0.18); }
+
+  @media (min-width: 900px) {
+    .plans__grid { grid-template-columns: 1fr 1.25fr 1fr; }
     .plan { padding: 28px 26px 26px; min-height: 520px; }
+    .self { grid-template-columns: auto auto 1fr auto; gap: 24px; padding: 12px 12px 12px 26px; }
+    .self__name, .self__price, .self__tag, .self__cta { grid-column: auto; grid-row: auto; }
   }
 </style>

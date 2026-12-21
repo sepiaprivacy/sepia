@@ -75,13 +75,12 @@ const subject = firstLetter.subject
     <div class="hero__stage" data-stage>
       <div class="hero__copy" data-copy>
         <div class="hero__copy-in">
-          <h1 id="hero-h" class="hero__h">Unlist yourself.<span>Sepia does the paperwork.</span></h1>
+          <h1 id="hero-h" class="hero__h">Be forgotten.<span>Sepia does the paperwork.</span></h1>
           <p class="lede hero__lede">Hundreds of companies sell your name, address, phone number and relatives. Sepia is an AI agent that makes them delete it: legal letters from a private mailbox, broker forms filled, excuses answered, deadlines enforced. You get proof of every step.</p>
           <div class="hero__acts">
-            <a class="btn btn--ink" href={links.audit}>Run free audit<span class="dot" aria-hidden="true"></span></a>
+            <a class="btn btn--ink" href={links.audit}>Run free audit</a>
             <a class="btn btn--ghost" href="#how">How it works</a>
           </div>
-          <p class="label hero__fine">Free · no card · never asks for your ID</p>
         </div>
       </div>
       <p class="label hero__cue" aria-hidden="true"><span class="hero__cue-ring"></span>Scroll to disappear</p>
@@ -90,7 +89,6 @@ const subject = firstLetter.subject
         <div class="hero__pin" data-pin>
           <canvas data-art></canvas>
           <div class="hud hud--b">
-            <p class="label hud__tr hud--wide">Sample data · names fictional</p>
             <div class="hud__bl hud--narrow"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
             <p class="label hud__br"><span class="dot"></span><span data-status>Listed</span></p>
             <p class="hud__clean" data-clean>Nothing left to sell.</p>
@@ -98,7 +96,6 @@ const subject = firstLetter.subject
         </div>
         <div class="hud hud--a">
           <p class="label hud__tl">What brokers trade<br />about one person</p>
-          <p class="label hud__tr hud--narrow">Sample data</p>
           <div class="hud__bl hud--wide"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
         </div>
       </div>
@@ -250,7 +247,7 @@ const subject = firstLetter.subject
       <h2 id="final-h" class="final__h">Be hard to find.</h2>
       <p class="lede">Start with the free audit. See every listing, with screenshots, before you pay anything.</p>
       <div class="final__acts">
-        <a class="btn btn--paper" href={links.audit}>Run free audit<span class="dot" aria-hidden="true"></span></a>
+        <a class="btn btn--paper" href={links.audit}>Run free audit</a>
         <a class="btn btn--ghost" href="/pricing">See plans</a>
       </div>
     </div>
@@ -270,7 +267,6 @@ const subject = firstLetter.subject
   .hero__h span { display: block; color: var(--faint); }
   .hero__lede { margin-top: 22px; font-size: 1rem; text-wrap: balance; }
   .hero__acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 28px; }
-  .hero__fine { margin-top: 16px; color: var(--faint); }
   .hero__cue { display: none; }
   .hero__panel { position: relative; min-height: 78vw; overflow: hidden; }
   .hero__pin { position: absolute; inset: 0; }
@@ -278,7 +274,6 @@ const subject = firstLetter.subject
   .hud { position: absolute; inset: 0; pointer-events: none; }
   .hud > * { position: absolute; color: var(--on-ink-muted); }
   .hud__tl { left: 16px; top: 16px; }
-  .hud__tr { right: 16px; top: 16px; text-align: right; color: var(--on-ink-faint); }
   .hud__bl { left: 16px; bottom: 16px; }
   .hud__br { right: 16px; bottom: 18px; display: flex; align-items: center; gap: 8px; color: var(--on-ink); }
   .hud__br .dot { width: 6px; height: 6px; }
@@ -319,9 +314,9 @@ const subject = firstLetter.subject
     .hero__panel { min-height: 100svh; }
     .hud--wide { display: block; }
     .hud--narrow { display: none; }
-    .hud__tl, .hud__tr { top: 104px; }
+    .hud__tl { top: 104px; }
     .hud__tl, .hud__bl { left: 28px; }
-    .hud__tr, .hud__br { right: 28px; }
+    .hud__br { right: 28px; }
     .hud__bl { bottom: 28px; }
     .hud__br { bottom: 30px; }
     .hud__count { font-size: 1.75rem; }
@@ -334,7 +329,9 @@ const subject = firstLetter.subject
      aside by a transform (CSS sets the starting position, the script only ever changes transforms), so nothing in
      the layout moves when the script arrives. --split is where the panel starts: below the words on narrow screens,
      halfway across on wide ones. */
-  :global(html.motion) .hero { height: 280vh; }
+  :global(html.motion) .hero { height: 280svh; }
+  /* Touch screens: a shorter hold, so a fling is never caught in the pin for long. */
+  @media (pointer: coarse) { :global(html.motion) .hero { height: 220svh; } }
   :global(html.motion) .hero__stage { --split: 56svh; position: sticky; top: 0; height: 100svh; min-height: 0; overflow: hidden; display: block; }
   :global(html.motion) .hero__copy { position: absolute; left: 0; right: 0; top: 0; height: var(--split); will-change: opacity, transform; }
   :global(html.motion) .hero__panel { position: absolute; inset: 0; min-height: 0; z-index: 3; transform: translate3d(0, var(--split), 0); will-change: transform; }
@@ -358,7 +355,6 @@ const subject = firstLetter.subject
     :global(html.motion) .hero__copy { padding: 88px var(--gutter) 20px; }
     :global(html.motion) .hero__lede { font-size: 0.9375rem; margin-top: 16px; }
     :global(html.motion) .hero__acts { margin-top: 20px; }
-    :global(html.motion) .hero__fine { margin-top: 12px; }
     :global(html.motion) .reveal__in { gap: 20px; }
     :global(html.motion) .reveal__big { font-size: clamp(3.5rem, 18vw, 6rem); margin-top: 12px; }
     :global(html.motion) .reveal__cap { font-size: 1.0625rem; margin-top: 12px; }
@@ -377,10 +373,8 @@ const subject = firstLetter.subject
     .hero__h { font-size: 1.75rem; }
     .hero__lede { font-size: 0.875rem; margin-top: 12px; }
     .hero__acts { margin-top: 16px; }
-    .hero__fine { margin-top: 10px; }
     :global(html.motion) .hero__cue { display: none; }
     .hud__tl { top: 76px; }
-    .hud__tr { display: none; }
     :global(html.motion) .hero__lede { display: none; }
     :global(html.motion) .reveal { padding-top: 72px; }
     :global(html.motion) .reveal__big { font-size: 4.5rem; }
@@ -445,7 +439,7 @@ const subject = firstLetter.subject
   @keyframes blink { 50% { opacity: 0; } }
 
   @media (min-width: 1000px) {
-    :global(html.motion) .letter__track { height: 240vh; }
+    :global(html.motion) .letter__track { height: 240svh; }
     :global(html.motion) .letter__stage { position: sticky; top: 0; height: 100svh; padding-top: max(96px, 11vh); padding-bottom: 24px; align-items: center; }
     .letter__stage { grid-template-columns: 0.85fr 1.15fr; gap: 64px; }
     .sheet__head { padding: 18px 28px; }
