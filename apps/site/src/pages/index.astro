@@ -1,0 +1,401 @@
+---
+import { brand, PLANS } from '@sepia/brand'
+import Base from '../layouts/Base.astro'
+import Mascot from '../components/Mascot.astro'
+import Deniers from '../components/Deniers.astro'
+import Letter from '../components/Letter.astro'
+import Timeline from '../components/Timeline.astro'
+import Camouflage from '../components/Camouflage.astro'
+import AppPreview from '../components/AppPreview.astro'
+import PlanCards from '../components/PlanCards.astro'
+import Faq from '../components/Faq.astro'
+import FinalCta from '../components/FinalCta.astro'
+import { links, fmt, SITE_URL, yearlyPrice } from '../lib/site'
+import { registry, pct, CCPA_DAYS } from '../lib/registry'
+import { firstLetter, sentLabel, REF, law, profile } from '../lib/sample'
+import { faq } from '../lib/faq'
+import { LAWS } from '@sepia/core'
+
+const stateLaws = Object.values(LAWS).filter((l) => l.region === 'US' && l.binding).length
+const worst = registry.worstRates[0]!
+const slow = registry.slowest
+
+const jsonLd = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: brand.name,
+    description: 'An AI agent that gets your personal data deleted from data brokers: legal letters, web forms, deadlines, escalation and monthly re-scans, with proof.',
+    brand: { '@type': 'Brand', name: brand.name },
+    url: SITE_URL,
+    offers: PLANS.map((p) => ({
+      '@type': 'Offer',
+      name: p.name,
+      price: yearlyPrice(p),
+      priceCurrency: 'USD',
+      url: `${SITE_URL}/pricing`,
+      availability: 'https://schema.org/InStock',
+      ...(yearlyPrice(p) > 0 ? { priceSpecification: { '@type': 'UnitPriceSpecification', price: yearlyPrice(p), priceCurrency: 'USD', unitText: 'YEAR' } } : {}),
+    })),
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: faq.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
+  },
+]
+
+const steps = [
+  {
+    t: 'See where you’re listed',
+    b: `A free scan of the biggest people-search sites, with a screenshot of every listing that shows your address, phone, age or relatives. Plus a report on all ${registry.brokers} brokers registered in California.`,
+    m: '$0 · no card · screenshots included',
+  },
+  {
+    t: 'Sign one page',
+    b: 'A short authorization that makes Sepia your authorized agent. You give your name, the email addresses brokers might know, and your state. Never an ID, never a Social Security number.',
+    m: 'authorization.pdf · signed',
+  },
+  {
+    t: 'Sepia writes, files and follows up',
+    b: 'Deletion letters under the law where you live go out from a private mailbox we host for you. When a broker insists on its web form, Sepia fills it in its own browser, CAPTCHA included, and keeps a screenshot. Every reply is read and answered.',
+    m: profile.replyTo,
+  },
+  {
+    t: 'It keeps you gone',
+    b: 'Deadlines tracked to the day, then a reminder, a final notice and a regulator complaint if needed. People-search sites are re-scanned every month and you’re re-removed when a listing comes back.',
+    m: 'next re-scan · in 30 days',
+  },
+]
+
+const promises = [
+  { t: 'We never ask for your ID.', b: 'Not to sign up, not for brokers. When a broker demands one, Sepia refuses in writing and points to what the law requires instead.' },
+  { t: 'Your details are encrypted.', b: 'Your name, address, phone, email addresses and every message are encrypted with AES-256 before they touch the database or storage.' },
+  { t: 'The code is open.', b: 'Every letter template, every rule the agent follows, in public. Don’t trust us? Run the whole thing on your own computer, free.' },
+  { t: 'You can leave with everything.', b: 'Export every letter, reply and screenshot, or delete your account and all of it. Pausing the agent is one tap.' },
+]
+---
+
+<Base description={`Sepia Privacy gets your personal data deleted from data brokers. A free audit shows where you’re listed; then an AI agent sends legal deletion letters, fills broker forms, tracks deadlines and keeps you removed, with proof of every step.`} jsonLd={jsonLd}>
+  <!-- Hero -->
+  <section class="hero">
+    <div class="wrap hero__grid">
+      <div class="hero__copy">
+        <p class="eyebrow hero__kicker" data-reveal>Data broker removal · CCPA and {stateLaws - 1} more state laws</p>
+        <h1 class="display">
+          Make data brokers <span class="ink-word"><em>forget</em><svg class="ink-line" data-observe viewBox="0 0 300 24" preserveAspectRatio="none" aria-hidden="true"><path pathLength="1" d="M4 16 C 70 6, 150 22, 296 9" /></svg></span> you.
+        </h1>
+        <p class="lede hero__lede">
+          Hundreds of companies sell your name, address and phone number. Sepia is an agent that makes them delete it: it sends the legal letters, fills their forms, answers their excuses, and shows you the receipts.
+        </p>
+        <div class="hero__acts" data-reveal style="--d:.25s">
+          <a class="btn btn--primary btn--lg" href={links.audit}>Run my free audit <span class="arrow" aria-hidden="true">→</span></a>
+          <a class="link" href="/how-it-works">How it works</a>
+        </div>
+        <p class="hero__fine mono" data-reveal style="--d:.3s">Free · no card · we never ask for your ID</p>
+      </div>
+
+      <figure class="hero__fig" data-reveal style="--d:.2s">
+        <div class="hero__stack">
+        <div class="hero__sheet" aria-hidden="true">
+          <p class="mono hero__sheet-h">To: privacy@…  ·  {sentLabel}</p>
+          <p class="hero__sheet-s">{firstLetter.subject.replace(REF, '').replace(/\s*\[\]$/, '')} <span class="ref">{REF}</span></p>
+          <p class="hero__sheet-b">I am a resident of California. Under the California Consumer Privacy Act ({law.deleteCite}), I request that you delete all personal information you hold about me…</p>
+          <span class="hero__rule"></span><span class="hero__rule"></span><span class="hero__rule"></span><span class="hero__rule hero__rule--s"></span>
+        </div>
+        <Mascot pose="writing" width={300} sizes="(min-width: 1000px) 270px, 52vw" class="hero__mascot" eager alt="Sepia, a small cartoon cuttlefish, writing a letter with a quill" />
+        </div>
+        <figcaption class="hero__cap">
+          <span class="mono">Fig. 1</span> Sepia, at work. Cuttlefish vanish by changing color, and their ink, <em>sepia</em>, wrote letters for centuries.
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <!-- Ledger: the registry in three numbers -->
+  <section class="ledger" aria-label="California data broker registry, in numbers">
+    <div class="wrap">
+      <dl class="ledger__row" data-observe>
+        <div><dt>Data brokers registered with California</dt><dd class="num" data-count={registry.brokers}>{fmt(registry.brokers)}</dd></div>
+        <div><dt>Deletion requests they reported receiving</dt><dd class="num" data-count={registry.requests}>{fmt(registry.requests)}</dd></div>
+        <div><dt>Requests they denied</dt><dd class="num ledger__alert" data-count={registry.denied}>{fmt(registry.denied)}</dd></div>
+      </dl>
+      <p class="fine ledger__src">From each broker’s own annual filing with the California Privacy Protection Agency. Synced {registry.syncedLabel}.</p>
+    </div>
+  </section>
+
+  <!-- 01 The problem -->
+  <section class="section" aria-labelledby="problem">
+    <div class="wrap">
+      <div class="runhead"><b>§ 01</b><span>The problem</span></div>
+      <div class="split">
+        <div class="split__a">
+          <h2 id="problem" class="h2" data-reveal>They have to delete you. <em>Many</em> would rather not.</h2>
+          <div class="prose" data-reveal style="--d:.1s">
+            <p>Data brokers are legal in the US. So is telling them to stop: privacy laws in California and {stateLaws - 1} other states give you the right to have your data deleted, within a deadline.</p>
+            <p>But every broker files its own numbers, and they show how the system treats people who ask once and wait. <strong>{registry.deniedMostly} brokers denied more than half the deletion requests they got.</strong> {worst.name} denied {pct(worst.rate)} of {fmt(worst.requests)}. At the median, {registry.slowerThanLaw} brokers took longer to answer than the law’s {CCPA_DAYS}-day deadline; {slow.name} took {slow.medianDays} days.</p>
+            <p>A request with no follow-up is easy to ignore. A request that cites the law, refuses the ID trap, counts the days and copies the regulator is not.</p>
+          </div>
+        </div>
+        <div class="split__b"><Deniers /></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 How it works -->
+  <section class="section steps-sec" aria-labelledby="how">
+    <div class="wrap">
+      <div class="runhead"><b>§ 02</b><span>How it works</span></div>
+      <div class="steps">
+        <div class="steps__head">
+          <h2 id="how" class="h2" data-reveal>Four steps. You do the first two.</h2>
+          <p class="lede" data-reveal style="--d:.1s">About ten minutes of your time. After that, Sepia works through the list every day and only asks you when a decision is yours to make.</p>
+          <a class="link" href="/how-it-works" data-reveal style="--d:.15s">The full walkthrough</a>
+        </div>
+        <ol class="steps__list">
+          {steps.map((s, i) => (
+            <li class="step" data-reveal>
+              <span class="step__n" aria-hidden="true">{i + 1}</span>
+              <div>
+                <h3 class="h3">{s.t}</h3>
+                <p class="step__b">{s.b}</p>
+                <p class="step__m mono">{s.m}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- 03 The paper trail -->
+  <section class="section trail" aria-labelledby="trail">
+    <div class="wrap">
+      <div class="runhead"><b>§ 03</b><span>The paper trail</span></div>
+      <div class="trail__head">
+        <h2 id="trail" class="h2" data-reveal>Real letters, <em>real deadlines</em>, in your name.</h2>
+        <p class="lede" data-reveal style="--d:.1s">This is the letter Sepia sends, word for word, from the same templates the product uses. Nothing in it is written by an AI on the fly; the agent picks the right letter and the law picks the words.</p>
+      </div>
+      <div class="trail__grid">
+        <div class="trail__letter" data-reveal>
+          <Letter
+            letter={firstLetter}
+            date={sentLabel}
+            refText={REF}
+            notes={[
+              { text: law.deleteCite, n: 1 },
+              { text: 'I will not send identity documents.', n: 2 },
+              { text: `You must respond within ${law.responseDays} days of receipt.`, n: 3 },
+            ]}
+          />
+          <ol class="notes">
+            <li><span>1</span>The exact section of the law, not a vague “your rights”. Each state gets its own.</li>
+            <li><span>2</span>No ID, said up front. Brokers can verify you against what they already hold.</li>
+            <li><span>3</span>The clock, in writing. The reference in the subject ties every reply to this request.</li>
+          </ol>
+        </div>
+        <div class="trail__tl">
+          <p class="eyebrow">One request, start to finish</p>
+          <Timeline />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 Deep water -->
+  <section class="deep" aria-labelledby="deep">
+    <div class="wrap deep__grid">
+      <div class="deep__copy">
+        <div class="runhead runhead--dark"><b>§ 04</b><span>Staying gone</span></div>
+        <h2 id="deep" class="h2" data-reveal>Then you disappear. <em>And stay that way.</em></h2>
+        <p class="lede" data-reveal style="--d:.1s">A cuttlefish vanishes by changing color to match the water around it. Removal works the same way: not once, but continuously. Listings come back when brokers buy fresh data, so Sepia keeps looking.</p>
+        <dl class="deep__facts" data-reveal style="--d:.15s">
+          <div><dt class="mono">Monthly</dt><dd>Re-scan of the people-search sites, with new screenshots.</dd></div>
+          <div><dt class="mono">Comes back?</dt><dd>Removed again, with a new letter or form and a fresh screenshot.</dd></div>
+          <div><dt class="mono">On refusal</dt><dd>A complaint packet for the regulator, with every letter attached.</dd></div>
+        </dl>
+      </div>
+      <div class="deep__stage">
+        <Camouflage id="camo" size={380} />
+        <button class="deep__btn mono" type="button" data-camo-toggle aria-controls="camo" aria-pressed="false" hidden>Find Sepia</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 The app -->
+  <section class="section" aria-labelledby="app">
+    <div class="wrap">
+      <div class="runhead"><b>§ 05</b><span>What you’ll see</span></div>
+      <div class="app-sec__head">
+        <h2 id="app" class="h2" data-reveal>Proof, not promises.</h2>
+        <p class="lede" data-reveal style="--d:.1s">The app shows every broker’s status, every letter and reply, and a live feed of what your agent did today. If it needs a decision from you, it asks once, plainly.</p>
+      </div>
+      <div data-reveal style="--d:.1s"><AppPreview /></div>
+      <p class="fine app-sec__note">On iPhone, Android and the web. Broker names in this preview are made up.</p>
+    </div>
+  </section>
+
+  <!-- 06 Pricing -->
+  <section class="section" aria-labelledby="price">
+    <div class="wrap">
+      <div class="runhead"><b>§ 06</b><span>Pricing</span></div>
+      <div class="price-head">
+        <h2 id="price" class="h2" data-reveal>Find out free. Pay to make it go away.</h2>
+        <a class="link" href="/pricing" data-reveal>Compare every feature and competitor</a>
+      </div>
+      <PlanCards compact />
+    </div>
+  </section>
+
+  <!-- 07 Promises -->
+  <section class="section promises-sec" aria-labelledby="trust">
+    <div class="wrap">
+      <div class="runhead"><b>§ 07</b><span>Our side of the deal</span></div>
+      <div class="split">
+        <div class="split__a">
+          <h2 id="trust" class="h2" data-reveal>You’re handing us the thing you want hidden. <em>We take that seriously.</em></h2>
+          <a class="link" href="/security" data-reveal style="--d:.1s">How we handle your data</a>
+        </div>
+        <ol class="clauses split__b">
+          {promises.map((p, i) => (
+            <li data-reveal style={`--d:${i * 0.06}s`}>
+              <span class="clauses__n mono">{String(i + 1).padStart(2, '0')}</span>
+              <div><h3 class="h3">{p.t}</h3><p class="muted">{p.b}</p></div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 FAQ -->
+  <section class="section" aria-labelledby="faq">
+    <div class="wrap">
+      <div class="runhead"><b>§ 08</b><span>Questions</span></div>
+      <div class="split">
+        <h2 id="faq" class="h2 split__a" data-reveal>Fair questions.</h2>
+        <div class="split__b"><Faq items={faq} /></div>
+      </div>
+    </div>
+  </section>
+
+  <FinalCta />
+</Base>
+
+<style>
+  /* Hero */
+  .hero { padding-block: clamp(40px, 7vw, 104px) clamp(56px, 8vw, 120px); }
+  .hero__grid { display: grid; gap: 56px; align-items: center; }
+  .hero__kicker { margin-bottom: 28px; }
+  .hero__lede { margin-top: 32px; max-width: 34em; }
+  .hero__acts { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; margin-top: 40px; }
+  .hero__fine { margin-top: 20px; color: var(--muted); font-size: 0.75rem; }
+  .hero .display em { color: var(--ink); }
+
+  .hero__fig { margin: 0; position: relative; padding: 0 0 0 0; max-width: 520px; justify-self: center; width: 100%; }
+  .hero__sheet {
+    background: var(--sheet); border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); border-radius: 4px;
+    padding: 24px 24px 168px; margin-left: 22%;
+    box-shadow: 0 30px 60px -36px rgb(42 29 21 / 0.4), 0 2px 6px -2px rgb(42 29 21 / 0.08);
+  }
+  .hero__sheet-h { font-size: 0.6875rem; color: var(--muted); }
+  .hero__sheet-s { font-weight: 600; font-size: 0.875rem; line-height: 1.45; margin-top: 12px; padding-bottom: 12px; border-bottom: 1px dashed var(--rule); }
+  .hero__sheet-b { font-family: var(--f-display); font-variation-settings: 'opsz' 14; font-size: 0.9375rem; line-height: 1.6; margin-top: 14px; color: var(--ink); }
+  .hero__rule { display: block; height: 8px; border-radius: 4px; background: var(--paper-deep); margin-top: 12px; }
+  .hero__rule--s { width: 55%; }
+  .hero__stack { position: relative; }
+  .hero__fig :global(.hero__mascot) { position: absolute; left: -6%; bottom: -28px; width: 52%; height: auto; filter: drop-shadow(0 18px 18px rgb(42 29 21 / 0.16)); }
+  .hero__cap { margin-top: 40px; margin-left: 22%; font-size: 0.8125rem; color: var(--muted); line-height: 1.5; font-family: var(--f-display); font-style: italic; font-variation-settings: 'opsz' 14; }
+  .hero__cap .mono { font-style: normal; color: var(--sepia); margin-right: 6px; font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.06em; }
+
+  @media (min-width: 1000px) {
+    .hero__grid { grid-template-columns: 1.35fr 1fr; gap: 64px; }
+    .hero__fig { justify-self: end; }
+  }
+
+  /* Ledger */
+  .ledger { border-block: 1px solid var(--rule-strong); }
+  .ledger__row { margin: 0; display: grid; }
+  .ledger__row > div { padding: 28px 0; border-bottom: 1px solid var(--rule); display: flex; flex-direction: column; gap: 8px; }
+  .ledger__row dd { order: -1; }
+  .ledger__row dt { font-size: 0.875rem; color: var(--muted); max-width: 18em; }
+  .ledger__row dd { margin: 0; font-family: var(--f-display); font-variation-settings: 'opsz' 144; font-weight: 340; font-size: clamp(2.75rem, 2rem + 3vw, 4.5rem); line-height: 1; letter-spacing: -0.03em; }
+  .ledger__alert { color: var(--alert); }
+  .ledger__src { padding-block: 16px 20px; }
+  @media (min-width: 900px) {
+    .ledger__row { grid-template-columns: 0.8fr 1.2fr 1fr; }
+    .ledger__row > div { border-bottom: 0; border-left: 1px solid var(--rule); padding: 40px 32px 32px; }
+    .ledger__row > div:first-child { border-left: 0; padding-left: 0; }
+    .ledger__src { border-top: 1px solid var(--rule); }
+  }
+
+  /* Two-column editorial split */
+  .split { display: grid; gap: 48px; }
+  .split__a { display: grid; gap: 32px; align-content: start; }
+  @media (min-width: 1000px) {
+    .split { grid-template-columns: 5fr 7fr; gap: 80px; }
+    .split__a { position: sticky; top: 120px; align-self: start; }
+  }
+
+  /* Steps */
+  .steps { display: grid; gap: 56px; }
+  .steps__head { display: grid; gap: 24px; align-content: start; }
+  .steps__list { list-style: none; border-top: 1px solid var(--rule-strong); }
+  .step { display: grid; grid-template-columns: 56px 1fr; gap: 16px; padding: 32px 0; border-bottom: 1px solid var(--rule); }
+  .step__n { font-family: var(--f-display); font-variation-settings: 'opsz' 144; font-weight: 300; font-size: 3.5rem; line-height: 0.8; color: var(--sepia); letter-spacing: -0.04em; }
+  .step__b { color: var(--muted); margin-top: 10px; max-width: 34em; }
+  .step__m { margin-top: 14px; font-size: 0.75rem; color: var(--sepia); overflow-wrap: anywhere; }
+  @media (min-width: 1000px) {
+    .steps { grid-template-columns: 5fr 7fr; gap: 80px; }
+    .steps__head { position: sticky; top: 120px; align-self: start; }
+    .step { grid-template-columns: 96px 1fr; padding: 40px 0; }
+    .step__n { font-size: 5rem; }
+  }
+
+  /* Paper trail */
+  .trail { background: var(--paper-deep); }
+  .trail__head { display: grid; gap: 24px; max-width: 52em; margin-bottom: 64px; }
+  .trail__grid { display: grid; gap: 64px; }
+  .notes { list-style: none; display: grid; gap: 12px; margin-top: 28px; font-size: 0.875rem; color: var(--muted); }
+  .notes li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; }
+  .notes span { font: 600 0.625rem/16px var(--f-mono); width: 16px; height: 16px; border-radius: 99px; background: var(--sepia); color: #fff; text-align: center; margin-top: 3px; }
+  .trail__tl .eyebrow { margin-bottom: 16px; }
+  @media (min-width: 1000px) {
+    .trail__grid { grid-template-columns: 7fr 5fr; gap: 72px; align-items: start; }
+    .trail__tl { position: sticky; top: 120px; }
+  }
+
+  /* Deep water */
+  .deep { background: var(--abyss); color: var(--paper); padding-block: clamp(80px, 12vw, 160px); overflow: hidden; }
+  .deep .h2 { color: var(--paper); }
+  .deep .h2 em { color: var(--sepia-light); }
+  .deep .lede { color: color-mix(in srgb, var(--paper) 78%, var(--abyss)); margin-top: 28px; }
+  .runhead--dark { border-top-color: color-mix(in srgb, var(--paper) 55%, transparent); color: var(--sepia-light); }
+  .runhead--dark b { color: var(--paper); }
+  .deep__grid { display: grid; gap: 48px; align-items: center; }
+  .deep__facts { margin: 40px 0 0; display: grid; border-top: 1px solid color-mix(in srgb, var(--paper) 18%, transparent); }
+  .deep__facts div { display: grid; grid-template-columns: 112px 1fr; gap: 16px; padding: 16px 0; border-bottom: 1px solid color-mix(in srgb, var(--paper) 18%, transparent); }
+  .deep__facts dt { color: var(--sepia-light); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; padding-top: 3px; }
+  .deep__facts dd { margin: 0; color: var(--paper); }
+  .deep__stage { display: grid; justify-items: center; gap: 24px; }
+  .deep__btn {
+    background: transparent; color: var(--sepia-light); border: 1px solid color-mix(in srgb, var(--sepia-light) 45%, transparent);
+    border-radius: 99px; padding: 10px 18px; min-height: 44px; cursor: pointer; font-size: 0.75rem; letter-spacing: 0.04em;
+    transition: background-color 0.2s, color 0.2s;
+  }
+  .deep__btn:hover { background: var(--sepia-light); color: var(--abyss); }
+  @media (min-width: 1000px) { .deep__grid { grid-template-columns: 1fr 1fr; gap: 80px; } }
+
+  /* App */
+  .app-sec__head { display: grid; gap: 24px; max-width: 48em; margin-bottom: 56px; }
+  .app-sec__note { margin-top: 20px; }
+
+  .price-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 24px; margin-bottom: 48px; }
+  .price-head .h2 { max-width: 14em; }
+
+  /* Promises as numbered clauses */
+  .clauses { list-style: none; border-top: 1px solid var(--rule-strong); }
+  .clauses li { display: grid; grid-template-columns: 48px 1fr; gap: 16px; padding: 28px 0; border-bottom: 1px solid var(--rule); }
+  .clauses__n { color: var(--sepia); padding-top: 8px; }
+  .clauses p { margin-top: 8px; max-width: 34em; }
+</style>

@@ -1,0 +1,34 @@
+import { brand, PLANS, type PlanInfo } from '@sepia/brand'
+
+/** The app (sign in, register, dashboard). PUBLIC_APP_URL wins; otherwise the dev server or production. */
+export const APP_URL = (import.meta.env.PUBLIC_APP_URL || (import.meta.env.DEV ? 'http://localhost:8081' : brand.appUrl)).replace(/\/$/, '')
+
+export const REPO_URL = 'https://github.com/sepiaprivacy/sepia'
+export const SITE_URL = `https://${brand.domain}`
+
+export const links = {
+  audit: `${APP_URL}/register?intent=audit`,
+  register: (plan: PlanInfo['id']) => (plan === 'self' ? REPO_URL : plan === 'free' ? `${APP_URL}/register?intent=audit` : `${APP_URL}/register?plan=${plan}`),
+  signIn: `${APP_URL}/sign-in`,
+  repo: REPO_URL,
+}
+
+export const nav = [
+  { href: '/how-it-works', label: 'How it works' },
+  { href: '/pricing', label: 'Pricing' },
+  { href: '/security', label: 'Security' },
+  { href: '/self-host', label: 'Self-host' },
+]
+
+/** "$69/year" -> 69, "$0" / "Free" -> 0. For JSON-LD offers. */
+export function yearlyPrice(p: PlanInfo): number {
+  const m = p.price.match(/\$([\d.]+)/)
+  return m ? Number(m[1]) : 0
+}
+
+/** "or $8/month" -> "$8/month", for the monthly line. */
+export const monthly = (p: PlanInfo) => p.priceNote.replace(/^or\s+/, '')
+
+export const paidPlans = PLANS.filter((p) => p.id === 'sepia' || p.id === 'family')
+
+export const fmt = (n: number) => n.toLocaleString('en-US')

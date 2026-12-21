@@ -1,0 +1,34 @@
+---
+// The top of an inner page: a running head, a big title, a lede, and optionally Sepia in the margin.
+import type { Pose } from '@sepia/brand'
+import Mascot from './Mascot.astro'
+
+interface Props { label: string; title: string; lede?: string; pose?: Pose; poseAlt?: string }
+const { label, title, lede, pose, poseAlt = '' } = Astro.props
+---
+
+<header class="ph">
+  <div class="wrap">
+    <div class="runhead"><b>{label}</b><span>Sepia Privacy</span></div>
+    <div class:list={['ph__grid', pose && 'ph__grid--fig']}>
+      <div>
+        <h1 class="h1" data-reveal set:html={title} />
+        {lede && <p class="lede ph__lede" data-reveal style="--d:.1s">{lede}</p>}
+        <slot />
+      </div>
+      {pose && <Mascot pose={pose} width={220} class="ph__mascot" eager alt={poseAlt} />}
+    </div>
+  </div>
+</header>
+
+<style>
+  .ph { padding-top: clamp(32px, 5vw, 64px); padding-bottom: clamp(48px, 6vw, 80px); }
+  .ph__grid { display: grid; gap: 32px; align-items: end; }
+  .ph .h1 { max-width: 15em; }
+  .ph__lede { margin-top: 28px; }
+  .ph__grid :global(.ph__mascot) { width: 140px; height: 140px; justify-self: start; order: -1; }
+  @media (min-width: 900px) {
+    .ph__grid--fig { grid-template-columns: 1fr 220px; gap: 64px; }
+    .ph__grid :global(.ph__mascot) { width: 220px; height: 220px; order: 0; justify-self: end; }
+  }
+</style>
