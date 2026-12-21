@@ -1,6 +1,6 @@
 # Output names match the .env variable names (docs/CONVENTIONS.md), so they can be pasted as they are.
-#   terraform output -raw env_file      everything for /opt/sepia/.env (includes secret keys)
-#   terraform output dns_records        records to create at your DNS provider when Route 53 is not used
+#   tofu output -raw env_file      everything for /opt/sepia/.env (includes secret keys)
+#   tofu output dns_records        records to create at your DNS provider when Route 53 is not used
 
 output "AWS_REGION" {
   value = var.region
@@ -71,7 +71,7 @@ output "ssh" {
 }
 
 output "dns_records" {
-  description = "Every DNS record the service needs. Created automatically only for zones you passed to Terraform."
+  description = "Every DNS record the service needs. Created automatically only for zones you passed to OpenTofu."
   value = [
     for r in concat(local.web_records, local.mail_records) : "${r.name}  ${r.type}  ${join(" | ", r.values)}"
   ]

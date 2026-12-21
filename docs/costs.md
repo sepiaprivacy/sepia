@@ -61,10 +61,10 @@ Each step changes configuration, never application code: the app talks to Postgr
 browser through `BROWSER_URL`, to mail through SES, to files through S3, and its jobs live in Postgres (pg-boss), so
 any number of API containers can share the work.
 
-1. **Bigger instance** (4 GB, $24/mo): run two Chromium workers. Lightsail cannot resize in place and Terraform's
+1. **Bigger instance** (4 GB, $24/mo): run two Chromium workers. Lightsail cannot resize in place and OpenTofu's
    `prevent_destroy` blocks a plan that would replace the server, so: take a snapshot (Lightsail console), create a
    new instance from it on the larger plan, move the static IP to it, then update `instance_bundle_id` and import or
-   re-point the Terraform state. DNS does not change.
+   re-point the OpenTofu state. DNS does not change.
 2. **Managed Postgres** (Lightsail managed database, ~$15/mo for 1 GB; or RDS / Neon): restore the latest backup into
    it (`pg_restore`, see deploy.md), set `DATABASE_URL` in `.env`, remove the `postgres` and `backup` services from
    the compose file (the provider backs up), `./deploy.sh`. Frees ~450 MB on the instance for Chromium.

@@ -93,7 +93,13 @@ variable "backup_retention_days" {
 }
 
 variable "create_access_keys" {
-  description = "Create access keys for the app and backup IAM users (the secrets land in Terraform state). Set false to create them by hand in the IAM console."
+  description = "Create access keys for the app and backup IAM users (the secrets land in OpenTofu state). Set false to create them by hand in the IAM console."
   type        = bool
   default     = true
+}
+
+variable "state_passphrase" {
+  description = "State and plan encryption passphrase (16+ characters). Set TF_VAR_state_passphrase from 1Password; never commit it."
+  type        = string
+  sensitive   = true
 }

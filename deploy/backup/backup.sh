@@ -3,7 +3,7 @@
 #   PGHOST, PGUSER, PGPASSWORD, PGDATABASE   Postgres connection (set by docker-compose.prod.yml)
 #   BACKUP_S3_URI                            e.g. s3://sepia-files-123456789012/backups
 #   BACKUP_PASSPHRASE                        optional: also encrypt client-side (AES-256, PBKDF2) before upload
-#   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_REGION   the backup IAM user (terraform output)
+#   AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_REGION   the backup IAM user (tofu output)
 # The bucket encrypts at rest (SSE-S3) and its lifecycle rule deletes backups/ objects after 30 days.
 # Restore: see docs/deploy.md ("Restore a backup").
 set -eu
