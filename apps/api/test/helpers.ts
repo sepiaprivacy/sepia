@@ -26,9 +26,13 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
 
   let token: string | null = null
   async function call<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: T; res: Response }> {
+    return callAs<T>(token, method, path, body, headers)
+  }
+  /** Like `call`, with an explicit bearer token (null: no session). */
+  async function callAs<T = any>(as: string | null, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: T; res: Response }> {
     const res = await app.request(path, {
       method,
-      headers: { 'content-type': 'application/json', origin: 'http://localhost:8081', ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers },
+      headers: { 'content-type': 'application/json', origin: 'http://localhost:8081', ...(as ? { authorization: `Bearer ${as}` } : {}), ...headers },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     })
     const text = await res.text()
@@ -74,6 +78,7 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
       return agent
     },
     call,
+    callAs,
     signIn,
     setToken: (t: string | null) => (token = t),
     waitForTurn,

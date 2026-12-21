@@ -25,6 +25,16 @@ describe.skipIf(!DATABASE_URL)('self mode', () => {
     expect(json.customer?.onboardingStep).toBe('profile')
   })
 
+  it('has no households, and the profile header cannot reach any other profile', async () => {
+    for (const [m, p] of [['GET', '/api/household'], ['POST', '/api/household'], ['POST', '/api/household/invites'], ['POST', '/api/household/dependents'], ['POST', '/api/household/leave']] as const) {
+      const r = await h.call(m, p, m === 'GET' ? undefined : { name: 'x' })
+      expect(r.status, p).toBe(404)
+      expect(r.json).toMatchObject({ error: 'not_available_in_self_mode' })
+    }
+    expect((await h.call('GET', '/api/me', undefined, { 'X-Sepia-Profile': 'prf_' + 'a'.repeat(32) })).status).toBe(403)
+    expect((await h.call('GET', '/api/me', undefined, { 'X-Sepia-Profile': 'local' })).status).toBe(200)
+  })
+
   it('validates input', async () => {
     expect((await h.call('POST', '/api/onboarding/profile', { legalName: 'J' })).status).toBe(400)
     expect((await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'mars' })).status).toBe(400)
