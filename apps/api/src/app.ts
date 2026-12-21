@@ -10,6 +10,7 @@ import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
+import { applyTaskAnswer } from './answers.ts'
 import { advance, approveFirstLetters, AUTHORIZATION_VERSION, OnboardingError, sendEmailConfirmation } from './onboarding.ts'
 import { buildDashboard, buildMe, buildRequestDetail } from './views.ts'
 import { ensureLocalUser, LOCAL_USER_ID, type Deps } from './wiring.ts'
@@ -237,7 +238,8 @@ export function createApp(deps: Deps) {
       return c.json((await store.getTask(userId, task.id))!)
     }
     const done = (await store.resolveTask(userId, task.id, answer ?? null))!
-    await store.addEvent(userId, { actor: 'user', kind: 'task_resolved', ref: task.ref, summary: `You answered: ${task.title}`, data: { taskId: task.id } })
+    await store.addEvent(userId, { actor: 'user', kind: 'task_resolved', ref: task.ref, summary: `You answered: ${task.title}`, data: { taskId: task.id, answer: answer ?? null } })
+    await applyTaskAnswer(deps, userId, done, answer ?? null)
     await deps.jobs.enqueueTurn(userId, { type: 'task_resolved', taskId: task.id })
     return c.json(done)
   })

@@ -11,10 +11,12 @@
   },
   "dependencies": {
     "@better-auth/expo": "1.7.29",
+    "@brokerhub/agent": "workspace:*",
     "@brokerhub/broker-data": "workspace:*",
     "@brokerhub/contracts": "workspace:*",
     "@brokerhub/core": "workspace:*",
     "@brokerhub/db": "workspace:*",
+    "@brokerhub/mail": "workspace:*",
     "@hono/node-server": "2.1.11",
     "better-auth": "1.7.29",
     "drizzle-orm": "0.45.4",

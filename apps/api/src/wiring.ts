@@ -8,7 +8,8 @@ import { createLocalFiles } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createPush, type Push } from './push.ts'
-import { StubAgentRunner, StubBrowserClient, StubMailDriver } from './stubs.ts'
+import { createAgentRunner, createBrowserClient } from '@brokerhub/agent'
+import { createMailDriver } from '@brokerhub/mail'
 
 export interface Deps {
   env: Env
@@ -52,14 +53,11 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     onTaskCreated: (userId, task) => void push.notifyTask(userId, task),
   })
 
-  // INTEGRATION: replace with @brokerhub/mail createMailDriver(env.raw)
-  const mail: MailDriver = overrides.mail ?? new StubMailDriver({ domain: env.mailDomain, selfMailbox: env.mode === 'self' ? env.selfMailbox : null, log: log.child({ component: 'mail-stub' }) })
-  // INTEGRATION: replace with @brokerhub/agent createBrowserClient(env.raw)
-  const browser: BrowserClient = overrides.browser ?? new StubBrowserClient()
-  // INTEGRATION: replace with @brokerhub/agent createAgentRunner({ store, mail, browser, env: env.raw })
+  const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)
+  const browser: BrowserClient = overrides.browser ?? createBrowserClient(env.raw)
   const agent: AgentRunner = overrides.agent
     ? overrides.agent({ store, mail, browser, env: env.raw })
-    : new StubAgentRunner({ store, log: log.child({ component: 'agent-stub' }) })
+    : createAgentRunner({ store, mail, browser, env: env.raw })
 
   const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, log: log.child({ component: 'auth' }) })
 

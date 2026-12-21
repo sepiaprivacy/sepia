@@ -123,6 +123,10 @@ export interface AppStore extends Store {
   listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
   getFormRun(userId: string, id: string): Promise<StoredFormRun | null>
   listTasks(userId: string, status?: Task['status']): Promise<Task[]>
+  /** Open tasks; the agent uses these so it never re-asks the customer about the same request. */
+  openTasks(userId: string): Promise<Task[]>
+  /** Record what the agent decided an inbound message means (accepts our row id or the RFC Message-ID). */
+  classifyMessage(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
   getTask(userId: string, id: string): Promise<Task | null>
   resolveTask(userId: string, id: string, answer: string | null, status?: 'done' | 'dismissed'): Promise<Task | null>
   listEvents(userId: string, opts?: { ref?: string; limit?: number }): Promise<ActivityItem[]>
@@ -383,6 +387,17 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           return item
         }),
       )
+    },
+
+    async openTasks(userId) {
+      return store.listTasks(userId, 'open')
+    },
+
+    async classifyMessage(userId, messageId, kind, quote) {
+      await db
+        .update(messages)
+        .set({ classifiedAs: kind, quote: enc(quote) })
+        .where(and(eq(messages.userId, userId), or(eq(messages.id, messageId), eq(messages.messageId, messageId))))
     },
 
     async markHandled(userId, messageId) {
