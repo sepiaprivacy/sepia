@@ -1,0 +1,149 @@
+// Turning stored rows into the contract shapes: Me, Dashboard, RequestDetail.
+
+import { brokers, type BrokerRecord } from '@brokerhub/broker-data'
+import type { ActivityItem, Dashboard, Group, Me, Mode, OnboardingStep, RequestDetail, RequestRow, Totals } from '@brokerhub/contracts'
+import { law, type Request, type RequestState } from '@brokerhub/core'
+import type { Customer } from '@brokerhub/db'
+import type { Deps } from './wiring.ts'
+
+export const BROKERS: ReadonlyMap<string, BrokerRecord> = new Map(brokers.map((b) => [b.id, b]))
+
+export const STATES: Record<RequestState, { group: Group; label: string }> = {
+  draft: { group: 'queued', label: 'Queued' },
+  sent: { group: 'waiting', label: 'Request sent' },
+  acknowledged: { group: 'waiting', label: 'Broker acknowledged' },
+  answered: { group: 'waiting', label: 'We answered the broker' },
+  form_needed: { group: 'needs_you', label: 'Needs a web form' },
+  verify_needed: { group: 'needs_you', label: 'Needs a confirmation' },
+  complaint_ready: { group: 'stuck', label: 'Ready for a complaint' },
+  bounced: { group: 'stuck', label: 'Could not reach the broker' },
+  deleted: { group: 'removed', label: 'Deleted' },
+  no_record: { group: 'removed', label: 'No data held' },
+  opted_out: { group: 'removed', label: 'Opted out' },
+  skipped: { group: 'off', label: 'Skipped' },
+  not_a_broker: { group: 'off', label: 'Not a data broker' },
+}
+
+export function brokerSite(b: BrokerRecord | undefined): string {
+  if (!b) return ''
+  if (b.website) {
+    try {
+      return new URL(b.website).hostname.replace(/^www\./, '')
+    } catch {
+      // fall through
+    }
+  }
+  return b.domains[0] ?? ''
+}
+
+export function toRow(r: Request, now: number): RequestRow {
+  const b = BROKERS.get(r.brokerId)
+  const { group, label } = STATES[r.state] ?? { group: 'off' as const, label: r.state }
+  return {
+    ref: r.ref,
+    brokerId: r.brokerId,
+    broker: b?.name ?? r.brokerId,
+    site: brokerSite(b),
+    state: r.state,
+    label,
+    group,
+    channel: r.channel,
+    sentAt: r.sentAt ?? null,
+    dueAt: r.dueAt ?? null,
+    overdue: group === 'waiting' && r.dueAt != null && r.dueAt < now,
+  }
+}
+
+export function onboardingStep(c: Customer, mode: Mode): OnboardingStep {
+  if (!c.legalName || !c.jurisdiction) return 'profile'
+  if (!c.knownEmails.some((e) => e.verifiedAt != null)) return 'emails'
+  if (mode !== 'self' && !c.authorization) return 'authorize'
+  if (!c.mailbox) return 'mailbox'
+  if (!c.firstLettersApprovedAt) return 'approve'
+  return 'done'
+}
+
+export async function buildMe(deps: Deps, userId: string): Promise<Me> {
+  const [u, c] = await Promise.all([deps.store.getUser(userId), deps.store.getCustomer(userId)])
+  return {
+    mode: deps.env.mode,
+    user: u,
+    customer: c && {
+      legalName: c.legalName,
+      jurisdiction: c.jurisdiction,
+      city: c.city,
+      region: c.region,
+      country: c.country,
+      knownEmails: c.knownEmails.map((e) => ({ address: e.address, verifiedAt: e.verifiedAt })),
+      mailbox: c.mailbox,
+      status: c.status,
+      onboardingStep: onboardingStep(c, deps.env.mode),
+      firstLettersApprovedAt: c.firstLettersApprovedAt,
+      authorizedAt: c.authorization?.signedAt ?? null,
+    },
+  }
+}
+
+export function totalsFor(rows: RequestRow[]): Totals {
+  const count = (g: Group) => rows.filter((r) => r.group === g).length
+  const state = (s: RequestState) => rows.filter((r) => r.state === s).length
+  return {
+    brokersKnown: BROKERS.size,
+    contacted: rows.filter((r) => r.sentAt != null).length,
+    removed: count('removed'),
+    waiting: count('waiting'),
+    queued: count('queued'),
+    needsYou: count('needs_you'),
+    stuck: count('stuck'),
+    overdue: rows.filter((r) => r.overdue).length,
+    confirmedDeleted: state('deleted'),
+    noRecord: state('no_record'),
+    optedOut: state('opted_out'),
+  }
+}
+
+export async function buildDashboard(deps: Deps, userId: string): Promise<Dashboard> {
+  const now = Date.now()
+  const [list, tasks, activity, customer, working] = await Promise.all([
+    deps.store.listRequests(userId),
+    deps.store.listTasks(userId, 'open'),
+    deps.store.listEvents(userId, { limit: 50 }),
+    deps.store.getCustomer(userId),
+    deps.jobs.isWorking(userId),
+  ])
+  const requests = list.map((r) => toRow(r, now))
+  return {
+    generatedAt: now,
+    totals: totalsFor(requests),
+    requests,
+    tasks,
+    activity,
+    agent: {
+      lastRunAt: customer?.lastAgentRunAt ?? null,
+      nextRunAt: customer?.nextAgentRunAt ?? null,
+      status: customer?.status === 'paused' ? 'paused' : working ? 'working' : 'idle',
+    },
+  }
+}
+
+export async function buildRequestDetail(deps: Deps, userId: string, ref: string): Promise<RequestDetail | null> {
+  const r = await deps.store.getRequest(userId, ref)
+  if (!r) return null
+  const [timeline, msgs, runs] = await Promise.all([
+    deps.store.listEvents(userId, { ref, limit: 500 }),
+    deps.store.listMessages(userId, { ref }),
+    deps.store.listFormRuns(userId, ref),
+  ])
+  return {
+    request: { ...toRow(r, Date.now()), law: law(r.jurisdiction).name, escalation: r.escalation },
+    timeline: [...timeline].sort((a: ActivityItem, b: ActivityItem) => a.at - b.at),
+    messages: msgs.map((m) => ({ id: m.id, direction: m.direction, at: m.at, from: m.from, to: m.to, subject: m.subject, text: m.text, classifiedAs: m.classifiedAs })),
+    formRuns: runs.map((f) => ({
+      id: f.id,
+      at: f.at,
+      outcome: f.outcome,
+      screenshotUrl: f.screenshotKey ? `${deps.env.publicUrl}/api/requests/${encodeURIComponent(ref)}/form-runs/${f.id}/screenshot` : null,
+      notes: f.notes,
+    })),
+  }
+}
