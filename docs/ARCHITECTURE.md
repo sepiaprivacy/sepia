@@ -1,0 +1,212 @@
+# Broker Hub — Architecture
+
+A hosted service that gets people's personal data deleted from data brokers. Each customer has an AI agent that
+works for them continuously. It sends the legal requests from a mailbox we host for them, reads and answers the
+replies, fills in broker web forms (CAPTCHAs included) in its own browser, chases deadlines and escalates to
+regulators. The customer watches it on a dashboard.
+
+Design goals: **agent-first**, **cheap** (about $10/month fixed), **runs the same locally and in the cloud**, and
+**built on AWS**.
+
+---
+
+## 1. The picture
+
+```
+                        ONE SERVER (AWS Lightsail, 2 GB, ~$10/mo) — same docker-compose as your laptop
+ ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
+ │  app (Node/TypeScript)                                   browser (Python)                        │
+ │  ┌────────────────────────────────────────────────┐     ┌──────────────────────────────────┐    │
+ │  │ API + dashboard (Hono + React)                 │     │ Browser Use agent                │    │
+ │  │ Auth (Better Auth, magic link)                 │     │ + Playwright Chromium            │    │
+ │  │ Scheduler (pg-boss: jobs + timers in Postgres) │     │ fills forms, solves CAPTCHAs,    │    │
+ │  │ Agent runner: Pi harness ─ tools ─────────────────▶ │ submits, screenshots             │    │
+ │  │   core (letters, laws, state machine) ✅       │     └──────────────────────────────────┘    │
+ │  │   mail (send / inbound)                        │                                             │
+ │  │   db (customer record)                         │     postgres                                │
+ │  └────────────────────────────────────────────────┘     (customers, requests, messages, jobs)   │
+ └────────────────────────────────────────────────────────────────────────────────────────────────┘
+        │  models                    │  email out / in                       │ backups, raw mail
+        ▼                            ▼                                       ▼
+   OpenRouter                   AWS SES  ◀──── brokers reply ────        AWS S3
+   (any model)                  (customer mailboxes on your mail domain)
+```
+
+Locally the same compose file runs with **Mailpit** (a fake mail server with a web inbox) in place of SES, and the
+local disk in place of S3.
+
+---
+
+## 2. Components
+
+| Part | What it is | Local | Cloud |
+|---|---|---|---|
+| **App** | One Node/TypeScript container: API, dashboard, auth, scheduler, agent runner | Docker | Same image on Lightsail |
+| **Agent brain** | [Pi](https://pi.dev/) harness with OpenRouter models. Its shell and file tools are off; it only gets our tools. | OpenRouter | OpenRouter |
+| **Core** ✅ | `packages/core`: law table, letter templates, request state machine, deadline engine, anti-spoofing check | — | — |
+| **Broker list** ✅ | `packages/broker-data`: 603 brokers from California's official registry (plus Oregon and Texas exports) | — | — |
+| **Browser** | Python container: open-source Browser Use agent with Playwright Chromium, behind a small HTTP API (`POST /fill`) | Docker | Same image |
+| **Database** | Postgres: customers, requests, messages, events, plus the job queue (pg-boss) | Docker | Same container, backed up nightly to S3 |
+| **Email** | One mailbox per customer on your mail domain, behind a `MAIL_DRIVER` setting | Mailpit | AWS SES (send and receive) |
+| **Files** | Raw emails, confirmation screenshots, signed authorizations | Local volume | S3 |
+
+**Fixed cost: about $10/month.** Variable cost is roughly $1–2 per customer: SES at about $0.10 per 1,000 emails,
+plus model calls.
+
+---
+
+## 3. "One agent per customer"
+
+A customer's agent is not a running process. It is their record in Postgres plus scheduled jobs. Something wakes it:
+
+- **New mail** arrives at their address.
+- **The daily tick** says it is time for the next batch of letters.
+- **A deadline** passes on one of their requests.
+- **The customer** asks for something in the dashboard.
+
+Each wake-up runs one **agent turn**:
+
+1. Load the customer's state.
+2. Start Pi with their context and our tools.
+3. Pi decides what to do and calls tools.
+4. Every tool call is checked by `core` and written to the activity feed.
+5. Save the state and schedule the next wake-up.
+
+It behaves like an always-on agent (the Grok Bot or Muse pattern) but costs nothing while idle, and thousands of
+customers fit on one server.
+
+### The agent's tools
+
+| Tool | What it does | Guardrail |
+|---|---|---|
+| `next_steps` | What is due for this customer now | Computed by `core` |
+| `write_and_send_letter(broker, kind)` | Writes the letter from fixed templates and sends it from the customer's mailbox | The agent never writes legal text itself |
+| `read_inbox` | Unread broker mail for this customer | Only mail that passed the anti-spoofing check |
+| `record_reply(ref, kind, quote)` | Says what a reply means | `kind` must be one of the fixed list, `quote` must appear in the mail, and `core` decides what follows |
+| `fill_form(ref)` | Sends the browser service to the broker's form with the allowed values | Values come only from `core.formValues`; no ID uploads; screenshot required |
+| `open_verification_link(ref, url)` | Confirms a broker's "verify your request" email | Only `https` links on the broker's own domain |
+| `ask_customer(question)` | Puts a card in the customer's "Needs you" queue | Used for decisions, or a form that keeps failing |
+| `schedule(when, why)` | Wakes the agent later | — |
+
+The browser agent handles CAPTCHAs itself as part of filling the form. Each run records the outcome (submitted,
+blocked, or needs the customer) by broker and model, so the best model for forms is chosen from data.
+
+---
+
+## 4. A customer's life
+
+1. **Sign up:** magic link. Profile: legal name, every email brokers may know (each confirmed by a link), and state.
+2. **Authorize:** a one-page signed authorization letting us act for them.
+3. **Mailbox:** `jordan.k7x2@yourbrand-mail.com` is created. Everything with brokers goes through it.
+4. **Agent starts:**
+   - **Day 1 onward:** 20–50 letters a day.
+   - **Replies:** read and answered as they arrive.
+   - **Forms:** filled as brokers ask for them.
+   - **Silence:** the deadline brings a reminder, then a final notice, then a complaint packet for the regulator.
+5. **Every 90 days:** brokers that said "deleted" are asked again, because data comes back.
+6. **Dashboard:** progress, every request with its timeline and evidence, the agent's activity feed, and the rare
+   "Needs you" card.
+
+---
+
+## 5. Email: local vs cloud
+
+| | Local (`MAIL_DRIVER=mailpit`) | Cloud (`MAIL_DRIVER=ses`) |
+|---|---|---|
+| Sending | Caught by Mailpit and viewable at `localhost:8025`; never reaches a broker | SES, from the customer's address |
+| Receiving | Reply in Mailpit, or `pnpm reply <ref> "<text>"` | SES receive rule stores the mail in S3 and notifies the app's `/inbound` endpoint |
+| Safety | — | `MAIL_REDIRECT_TO=you@…` on staging sends every letter to you instead |
+
+Both paths turn mail into the same format and go through the same anti-spoofing check, the same agent and the same
+`core`.
+
+**One-time cloud setup:**
+1. A separate mail domain, to protect your brand domain's reputation.
+2. Its MX record pointed at SES.
+3. SPF, DKIM and DMARC records.
+4. A request to AWS to lift the SES sandbox.
+
+---
+
+## 6. Deploying
+
+- **Local:** `docker compose up`.
+- **Cloud:**
+  - **The server:** a Lightsail instance with Docker.
+  - **Deploying:** `git pull && docker compose up -d`, or a GitHub Action that does it on every push to `main`.
+  - **Secrets:** an `.env` file on the server.
+- **One-time AWS resources:** SES domain, receive rule, S3 bucket and an IAM user. They are a checklist in
+  `docs/aws-setup.md`, and can become a small Terraform file later.
+- **Growing out of one server:**
+  1. Move Postgres to RDS or Neon.
+  2. Run more app and browser containers.
+
+  The app does not change.
+
+---
+
+## 6a. Three ways to run it (one codebase, `MODE` setting)
+
+| | `MODE=dev` | `MODE=self` (anyone, on their own machine) | `MODE=cloud` (your hosted service) |
+|---|---|---|---|
+| Who | Us, building it | Anyone who runs `docker compose up` (later a desktop app) | Your customers |
+| Users | Test customers | One person, or a household | Many, with accounts |
+| Login | None | None. Bound to `localhost`, with an optional local password. | Better Auth: magic link, Google, passkeys |
+| Onboarding | Seed script | First-run setup wizard (the same screens, no account or authorization) | Sign up, profile, confirm emails, sign authorization, mailbox created, (payment later) |
+| Email | Mailpit (fake) | **Their own mailbox over SMTP and IMAP.** Ideally a new address made just for this (Gmail, Fastmail or Proton Bridge with an app password). | SES mailbox on our mail domain |
+| AI | Our OpenRouter key | **Their** OpenRouter key, or a local model through Ollama | Our OpenRouter key |
+| Browser | Local Chromium | Local Chromium on their home connection, which triggers fewer CAPTCHAs than a server does | Chromium on the server |
+| Cost to us | — | Nothing | ~$10/mo plus usage |
+
+The agent, the tools, `core` and the dashboard are identical in all three modes. Only the adapters for login, email
+and keys change.
+
+## 6b. Mobile
+
+- **Now: a Progressive Web App.** The dashboard is built mobile-first and can be installed to the home screen.
+  - **Push notifications** for "Needs you" cards, which work on iOS once the app is installed.
+  - **Phone-first tasks:** approving the first letters, answering a question from the agent, and the rare "finish
+    this form" fallback.
+  - **No extra codebase and no app store.**
+- **Later, if needed: a native app with Expo (React Native)** on the same API, for App Store presence and more
+  reliable push. Nothing in the backend changes.
+
+---
+
+## 7. Repository
+
+```
+broker-hub/
+  packages/core          ✅ letters, laws, state machine, deadlines, anti-spoofing
+  packages/broker-data   ✅ 603 brokers from official registries
+  packages/mail          send + inbound adapters (mailpit, ses)
+  packages/agent         Pi runner, tools, SKILL.md (the agent's playbook)
+  services/browser       Python: Browser Use + Chromium behind POST /fill
+  apps/web               API, dashboard, auth, scheduler
+  docker-compose.yml     app, browser, postgres, mailpit
+  docs/
+  prototype/             earlier experiments, not shipped
+```
+
+---
+
+## 8. Build order
+
+| Step | Deliverable | Needs |
+|---|---|---|
+| 1 ✅ | Core and broker list | — |
+| 2 | Docker Compose, Postgres schema, mail adapters with Mailpit, Pi agent turn with tools, one test customer end to end locally | OpenRouter key |
+| 3 | Browser service: Browser Use and Chromium. Measure form and CAPTCHA success across models on real broker forms | OpenRouter key |
+| 4 | Dashboard and auth: signup, authorization, progress, activity feed, "Needs you" | — |
+| 5 | Cloud: Lightsail and SES, staging with redirected mail, then production | AWS account, mail domain |
+| 6 | Escalation packets, 90-day re-requests, billing | Stripe (later) |
+
+---
+
+## 9. Before launch
+
+- Legal review of `packages/core/src/laws.ts` and `letters.ts`, which are sent in customers' names.
+- A signed authorization from every customer. Registration as an authorized agent where required, such as the
+  California Secretary of State.
+- A privacy policy, terms of service, and customer data export and deletion.
+- Healthy SES reputation: warm up gradually and keep an eye on bounces.

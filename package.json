@@ -1,0 +1,16 @@
+{
+  "name": "broker-hub",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.12.1",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "for p in packages/*; do tsc -p $p || exit 1; done",
+    "sync:brokers": "pnpm --filter @brokerhub/broker-data sync"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.30",
+    "typescript": "5.8.3",
+    "vitest": "3.2.4"
+  }
+}

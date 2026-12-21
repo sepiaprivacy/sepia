@@ -1,0 +1,422 @@
+[
+{
+"id": "california",
+"label": "California",
+"law": "California Consumer Privacy Act deletion and opt-out request",
+"us": true
+},
+{
+"id": "colorado",
+"label": "Colorado",
+"law": "Colorado Privacy Act deletion and opt-out request (C.R.S. 6-1-1306)",
+"us": true
+},
+{
+"id": "connecticut",
+"label": "Connecticut",
+"law": "Connecticut Data Privacy Act deletion and opt-out request (Conn. Gen. Stat. section 42-518)",
+"us": true
+},
+{
+"id": "delaware",
+"label": "Delaware",
+"law": "Delaware Personal Data Privacy Act deletion and opt-out request (6 Del. C. section 12D-104)",
+"us": true
+},
+{
+"id": "indiana",
+"label": "Indiana",
+"law": "Indiana Consumer Data Protection deletion and opt-out request (Ind. Code 24-15-3-1)",
+"us": true
+},
+{
+"id": "iowa",
+"label": "Iowa",
+"law": "Iowa Code chapter 715D deletion and opt-out request (Iowa Code section 715D.3)",
+"us": true
+},
+{
+"id": "kentucky",
+"label": "Kentucky",
+"law": "Kentucky consumer data protection deletion and opt-out request (KRS 367.3615)",
+"us": true
+},
+{
+"id": "maryland",
+"label": "Maryland",
+"law": "Maryland Online Data Privacy Act deletion and opt-out request (Md. Code, Commercial Law section 14-4705)",
+"us": true
+},
+{
+"id": "minnesota",
+"label": "Minnesota",
+"law": "Minnesota Consumer Data Privacy Act deletion and opt-out request (Minnesota Statutes, section 325M.14)",
+"us": true
+},
+{
+"id": "montana",
+"label": "Montana",
+"law": "Montana Consumer Data Privacy Act deletion and opt-out request (MCA 30-14-2808)",
+"us": true
+},
+{
+"id": "nebraska",
+"label": "Nebraska",
+"law": "Nebraska Data Privacy Act deletion and opt-out request (Neb. Rev. Stat. section 87-1107)",
+"us": true
+},
+{
+"id": "new_hampshire",
+"label": "New Hampshire",
+"law": "New Hampshire RSA 507-H deletion and opt-out request (RSA 507-H:4)",
+"us": true
+},
+{
+"id": "new_jersey",
+"label": "New Jersey",
+"law": "New Jersey Data Privacy Act deletion and opt-out request (N.J.S.A. 56:8-166.10)",
+"us": true
+},
+{
+"id": "oregon",
+"label": "Oregon",
+"law": "Oregon Consumer Privacy Act deletion and opt-out request (ORS 646A.574)",
+"us": true
+},
+{
+"id": "rhode_island",
+"label": "Rhode Island",
+"law": "Rhode Island Data Transparency and Privacy Protection Act deletion and opt-out request (R.I. Gen. Laws section 6-48.1-5(e))",
+"us": true
+},
+{
+"id": "tennessee",
+"label": "Tennessee",
+"law": "Tennessee Information Protection Act deletion and opt-out request (Tenn. Code Ann. 47-18-3304)",
+"us": true
+},
+{
+"id": "texas",
+"label": "Texas",
+"law": "Texas Business and Commerce Code chapter 541 deletion and opt-out request (section 541.051)",
+"us": true
+},
+{
+"id": "utah",
+"label": "Utah",
+"law": "Utah Consumer Privacy Act deletion and opt-out request (Utah Code section 13-61-201)",
+"us": true
+},
+{
+"id": "virginia",
+"label": "Virginia",
+"law": "Virginia Consumer Data Protection Act deletion and opt-out request (Code of Virginia section 59.1-577)",
+"us": true
+},
+{
+"id": "us_other",
+"label": "Another US state",
+"law": "State privacy law deletion and opt-out request",
+"us": true
+},
+{
+"id": "quebec",
+"label": "Quebec",
+"law": "Quebec Law 25 cessation of dissemination request",
+"us": false
+},
+{
+"id": "canada_other",
+"label": "Canada, outside Quebec",
+"law": "PIPEDA withdrawal of consent and deletion request",
+"us": false
+},
+{
+"id": "eu",
+"label": "European Union, Norway, Iceland or Liechtenstein",
+"law": "GDPR Article 17 erasure and Article 21 objection",
+"us": false
+},
+{
+"id": "spain",
+"label": "Spain",
+"law": "GDPR Article 17 erasure and Article 21 objection (Spain, with the LOPDGDD)",
+"us": false
+},
+{
+"id": "uk",
+"label": "United Kingdom",
+"law": "UK GDPR Article 17 erasure and Article 21 objection",
+"us": false
+},
+{
+"id": "brazil",
+"label": "Brazil",
+"law": "LGPD Article 18 elimination and objection request",
+"us": false
+},
+{
+"id": "australia",
+"label": "Australia",
+"law": "Privacy Act 1988 direct marketing opt-out and destruction request",
+"us": false
+},
+{
+"id": "new_zealand",
+"label": "New Zealand",
+"law": "Privacy Act 2020 access request and request to stop disclosing and destroy",
+"us": false
+},
+{
+"id": "switzerland",
+"label": "Switzerland",
+"law": "Swiss FADP objection, deletion and access request",
+"us": false
+},
+{
+"id": "mexico",
+"label": "Mexico",
+"law": "LFPDPPP Article 24 cancellation request and withdrawal of consent",
+"us": false
+},
+{
+"id": "south_africa",
+"label": "South Africa",
+"law": "POPIA section 11 objection and section 24 deletion request",
+"us": false
+},
+{
+"id": "japan",
+"label": "Japan",
+"law": "APPI request to stop third-party provision and delete (Articles 27 and 35)",
+"us": false
+},
+{
+"id": "chile",
+"label": "Chile",
+"law": "Chile Law 19.628 Article 12 elimination and blocking request",
+"us": false
+},
+{
+"id": "argentina",
+"label": "Argentina",
+"law": "Argentina Law 25,326 withdrawal from advertising databases and suppression request",
+"us": false
+},
+{
+"id": "colombia",
+"label": "Colombia",
+"law": "Colombia Law 1581 claim to revoke authorization and suppress data",
+"us": false
+},
+{
+"id": "ecuador",
+"label": "Ecuador",
+"law": "Ecuador LOPDP objection to direct marketing and deletion request",
+"us": false
+},
+{
+"id": "peru",
+"label": "Peru",
+"law": "Peru Law 29733 refusal of advertising use and suppression request",
+"us": false
+},
+{
+"id": "uruguay",
+"label": "Uruguay",
+"law": "Uruguay Law 18,331 withdrawal from advertising databases and suppression request",
+"us": false
+},
+{
+"id": "israel",
+"label": "Israel",
+"law": "Israel Protection of Privacy Law section 17F deletion demand",
+"us": false
+},
+{
+"id": "india",
+"label": "India",
+"law": "Personal data deletion request (India)",
+"us": false
+},
+{
+"id": "turkey",
+"label": "T\u00fcrkiye",
+"law": "KVKK 11. madde kapsam\u0131nda silme ba\u015fvurusu (T\u00fcrkiye Law No. 6698, Article 11 erasure request)",
+"us": false
+},
+{
+"id": "south_korea",
+"label": "South Korea",
+"law": "South Korea PIPA access, erasure and suspension request",
+"us": false
+},
+{
+"id": "singapore",
+"label": "Singapore",
+"law": "Singapore PDPA withdrawal of consent and deletion request",
+"us": false
+},
+{
+"id": "hong_kong",
+"label": "Hong Kong",
+"law": "Hong Kong direct marketing opt-out under sections 35G and 35L",
+"us": false
+},
+{
+"id": "taiwan",
+"label": "Taiwan",
+"law": "Taiwan PDPA objection to marketing and deletion request",
+"us": false
+},
+{
+"id": "albania",
+"label": "Albania",
+"law": "Albania direct marketing objection and erasure request",
+"us": false
+},
+{
+"id": "bosnia_herzegovina",
+"label": "Bosnia and Herzegovina",
+"law": "Bosnia and Herzegovina objection to direct marketing",
+"us": false
+},
+{
+"id": "kosovo",
+"label": "Kosovo",
+"law": "Kosovo objection to direct marketing and erasure request",
+"us": false
+},
+{
+"id": "montenegro",
+"label": "Montenegro",
+"law": "Montenegro objection to direct marketing and deletion request",
+"us": false
+},
+{
+"id": "north_macedonia",
+"label": "North Macedonia",
+"law": "North Macedonia withdrawal of direct marketing consent",
+"us": false
+},
+{
+"id": "serbia",
+"label": "Serbia",
+"law": "Serbia objection to direct advertising and erasure request",
+"us": false
+},
+{
+"id": "ukraine",
+"label": "Ukraine",
+"law": "Ukraine objection to processing of personal data",
+"us": false
+},
+{
+"id": "moldova",
+"label": "Moldova",
+"law": "Moldova direct marketing objection and erasure request",
+"us": false
+},
+{
+"id": "costa_rica",
+"label": "Costa Rica",
+"law": "Costa Rica personal data access and deletion request",
+"us": false
+},
+{
+"id": "el_salvador",
+"label": "El Salvador",
+"law": "El Salvador objection and cancellation request",
+"us": false
+},
+{
+"id": "nicaragua",
+"label": "Nicaragua",
+"law": "Nicaragua removal from advertising lists",
+"us": false
+},
+{
+"id": "panama",
+"label": "Panama",
+"law": "Panama access, cancellation and objection request",
+"us": false
+},
+{
+"id": "dominican_republic",
+"label": "Dominican Republic",
+"law": "Dominican Republic removal from advertising databases",
+"us": false
+},
+{
+"id": "jamaica",
+"label": "Jamaica",
+"law": "Jamaica direct marketing objection",
+"us": false
+},
+{
+"id": "barbados",
+"label": "Barbados",
+"law": "Barbados written notice to stop direct marketing",
+"us": false
+},
+{
+"id": "bahamas",
+"label": "The Bahamas",
+"law": "Bahamas request to stop using data for direct marketing",
+"us": false
+},
+{
+"id": "belize",
+"label": "Belize",
+"law": "Deletion request under your privacy policy",
+"us": false
+},
+{
+"id": "guatemala",
+"label": "Guatemala",
+"law": "Deletion request under your privacy policy",
+"us": false
+},
+{
+"id": "honduras",
+"label": "Honduras",
+"law": "Deletion request under your privacy policy",
+"us": false
+},
+{
+"id": "trinidad_tobago",
+"label": "Trinidad and Tobago",
+"law": "Deletion request under your privacy policy",
+"us": false
+},
+{
+"id": "guyana",
+"label": "Guyana",
+"law": "Deletion request under your privacy policy",
+"us": false
+},
+{
+"id": "suriname",
+"label": "Suriname",
+"law": "Deletion request under your privacy policy",
+"us": false
+},
+{
+"id": "paraguay",
+"label": "Paraguay",
+"law": "Paraguay Law 7593/2025 deletion and direct marketing objection",
+"us": false
+},
+{
+"id": "philippines",
+"label": "Philippines",
+"law": "Philippines Data Privacy Act erasure and blocking request",
+"us": false
+},
+{
+"id": "other",
+"label": "Anywhere else",
+"law": "Deletion request under your privacy policy",
+"us": false
+}
+]
