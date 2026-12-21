@@ -14,12 +14,12 @@ export function createBrowserClient(env: NodeJS.ProcessEnv, options: BrowserClie
     async fill(input) {
       const req = FillRequest.parse(input)
       // The service has its own timeout; give it 30 seconds on top to answer.
-      const signal = AbortSignal.timeout((req.timeoutSeconds + 30) * 1000)
+      const signal = AbortSignal.timeout((req.timeoutSeconds + 120) * 1000)
       let res: Response
       try {
         res = await doFetch(`${base}/fill`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(req), signal })
       } catch (err) {
-        const why = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError') ? `timed out after ${req.timeoutSeconds + 30}s` : String(err)
+        const why = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError') ? `timed out after ${req.timeoutSeconds + 120}s` : String(err)
         throw new Error(`Browser service unreachable: ${why}`)
       }
       if (!res.ok) throw new Error(`Browser service answered ${res.status}: ${(await res.text()).slice(0, 300)}`)
