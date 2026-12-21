@@ -19,7 +19,7 @@ import { NIGHT, NO_BACK, phaseOf, STEPS, useOnboardingState, type OnboardingData
 
 /**
  * The onboarding: one question per screen, asymmetric slide transitions (in from the right, out to the left; reversed
- * going back), a progress bar with the phase name, and Quill as the guide.
+ * going back), a progress bar with the phase name, and Sepia as the guide.
  */
 export function OnboardingFlow({ initial }: { initial: Partial<OnboardingData> }) {
   const ctl = useOnboardingState(initial)

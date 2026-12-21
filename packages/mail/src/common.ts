@@ -3,7 +3,7 @@
 
 import { randomBytes } from 'node:crypto'
 import nodemailer from 'nodemailer'
-import type { OutboundMail } from '@quill/contracts'
+import type { OutboundMail } from '@sepia/contracts'
 
 const B32 = 'abcdefghijklmnopqrstuvwxyz234567'
 

@@ -4,7 +4,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
-import type { FileStore } from '@quill/db'
+import type { FileStore } from '@sepia/db'
 
 export function createLocalFiles(dir: string): FileStore {
   const root = resolve(dir)

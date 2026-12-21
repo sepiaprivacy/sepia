@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { AgentTrigger, InboundMail } from '@quill/contracts'
-import { newRequest, transition } from '@quill/core'
+import type { AgentTrigger, InboundMail } from '@sepia/contracts'
+import { newRequest, transition } from '@sepia/core'
 import { closeDb, createCipher, createDb, createStore, isEncrypted, type AppStore, type Db, type FileStore } from '../src/index.ts'
 import { createTestDatabase } from '../src/testing.ts'
 

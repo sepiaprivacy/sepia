@@ -5,7 +5,7 @@ import { ActivityRow, AgentStatus } from '../../src/components/dashboard'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
 import { Card, ErrorState, Loading } from '../../src/components/ui'
-import { Quill } from '../../src/guide/Quill'
+import { Sepia } from '../../src/guide/Sepia'
 import { dayLabel } from '../../src/lib/format'
 import { space } from '../../src/theme/tokens'
 
@@ -29,7 +29,7 @@ export default function Activity() {
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
       {days.length === 0 && !q.error ? (
         <Card style={{ alignItems: 'center', gap: space.md, paddingVertical: space.xxl }}>
-          <Quill pose="thinking" size={110} />
+          <Sepia pose="thinking" size={110} />
           <Text tone="muted" center>
             Nothing yet. Your agent's first moves will show up here.
           </Text>

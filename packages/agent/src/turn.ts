@@ -1,8 +1,8 @@
 // What one agent turn knows and the deterministic views of it: what is due now (`next_steps`), the inbox as the model
 // sees it, and applying a classified reply. Nothing here asks a model.
 
-import type { BrowserClient, InboundMail, MailDriver, Store, Task } from '@quill/contracts'
-import { CLOSED, DAY, transition, type ReplyKind, type Request, type RequestState } from '@quill/core'
+import type { BrowserClient, InboundMail, MailDriver, Store, Task } from '@sepia/contracts'
+import { CLOSED, DAY, transition, type ReplyKind, type Request, type RequestState } from '@sepia/core'
 import type { BrokerDirectory } from './brokers.ts'
 import type { AgentConfig } from './config.ts'
 import { applyEffects, describeOutcomes, type AgentProfile, type EffectContext } from './effects.ts'

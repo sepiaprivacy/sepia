@@ -1,8 +1,8 @@
 {
-  "name": "@quill/contracts",
+  "name": "@sepia/contracts",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "dependencies": { "zod": "3.25.76", "@quill/core": "workspace:*" }
+  "dependencies": { "zod": "3.25.76", "@sepia/core": "workspace:*" }
 }

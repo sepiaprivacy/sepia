@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Prepare a fresh Lightsail Ubuntu 24.04 LTS instance for Quill. Idempotent: safe to run again.
+# Prepare a fresh Lightsail Ubuntu 24.04 LTS instance for Sepia. Idempotent: safe to run again.
 # Terraform passes this file as the instance's launch script (runs as root on first boot). By hand:
 #   scp deploy/bootstrap.sh ubuntu@<ip>: && ssh ubuntu@<ip> sudo bash bootstrap.sh
 # Does: Docker Engine + Compose plugin, Docker log rotation, 2 GB swap, firewall (22/80/443 only),
-# unattended security upgrades, /opt/quill owned by the deploy user.
+# unattended security upgrades, /opt/sepia owned by the deploy user.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
 DEPLOY_USER="${DEPLOY_USER:-ubuntu}"
-APP_DIR="${APP_DIR:-/opt/quill}"
+APP_DIR="${APP_DIR:-/opt/sepia}"
 SWAP_SIZE="${SWAP_SIZE:-2G}"
 
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo bash $0)" >&2; exit 1; }
@@ -55,7 +55,7 @@ if ! grep -q /swapfile <<< "$(swapon --show)"; then
   swapon /swapfile
   grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
 fi
-cat > /etc/sysctl.d/99-quill.conf <<'SYSCTL'
+cat > /etc/sysctl.d/99-sepia.conf <<'SYSCTL'
 vm.swappiness=10
 SYSCTL
 sysctl --system >/dev/null
@@ -72,7 +72,7 @@ ufw --force enable
 
 # SSH: keys only.
 if [ -d /etc/ssh/sshd_config.d ]; then
-  cat > /etc/ssh/sshd_config.d/99-quill.conf <<'SSH'
+  cat > /etc/ssh/sshd_config.d/99-sepia.conf <<'SSH'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
@@ -88,7 +88,7 @@ APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::AutocleanInterval "7";
 APT
-cat > /etc/apt/apt.conf.d/52quill-unattended <<'APT'
+cat > /etc/apt/apt.conf.d/52sepia-unattended <<'APT'
 Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "04:30";
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
@@ -97,7 +97,7 @@ systemctl enable --now unattended-upgrades
 
 # Journal size cap.
 mkdir -p /etc/systemd/journald.conf.d
-printf '[Journal]\nSystemMaxUse=200M\n' > /etc/systemd/journald.conf.d/99-quill.conf
+printf '[Journal]\nSystemMaxUse=200M\n' > /etc/systemd/journald.conf.d/99-sepia.conf
 systemctl restart systemd-journald
 
 # ── app directory ─────────────────────────────────────────────────────────────────────────────────

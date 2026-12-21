@@ -234,8 +234,8 @@ function Piece({ x, y, r, delay, color, w }: { x: number; y: number; r: number; 
   return <Animated.View style={[{ position: 'absolute', top: 0, width: w, height: w * 1.5, borderRadius: 2, backgroundColor: color }, style]} />
 }
 
-/** A speech line from Quill under the character. */
-export function QuillSays({ children }: { children: ReactNode }) {
+/** A speech line from Sepia under the character. */
+export function SepiaSays({ children }: { children: ReactNode }) {
   const { c } = useTheme()
   return (
     <View style={{ alignSelf: 'center', maxWidth: 340, backgroundColor: c.surface, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, paddingHorizontal: space.lg, paddingVertical: space.md }}>

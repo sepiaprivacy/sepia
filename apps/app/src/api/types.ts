@@ -1,7 +1,7 @@
-import type { AuthorizeInput, Dashboard, Me, ProfileInput, PushTokenInput, RequestDetail, Task } from '@quill/contracts'
+import type { AuthorizeInput, Dashboard, Me, ProfileInput, PushTokenInput, RequestDetail, Task } from '@sepia/contracts'
 import type { z } from 'zod'
 
-export type { ActivityItem, Dashboard, Group, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@quill/contracts'
+export type { ActivityItem, Dashboard, Group, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
 

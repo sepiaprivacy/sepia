@@ -1,9 +1,9 @@
 // When the customer answers a task, the answers that have a fixed legal meaning are applied here, by code, through
 // core.transition(). The agent never has to interpret "Skip this broker" or "I submitted it myself".
 
-import { applyEffects } from '@quill/agent'
-import type { Task } from '@quill/contracts'
-import { transition, type Event } from '@quill/core'
+import { applyEffects } from '@sepia/agent'
+import type { Task } from '@sepia/contracts'
+import { transition, type Event } from '@sepia/core'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 

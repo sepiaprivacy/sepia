@@ -9,7 +9,7 @@ from collections.abc import Awaitable, Callable
 
 from .models import FillRequest, FillResult
 
-log = logging.getLogger('quill.browser.jobs')
+log = logging.getLogger('sepia.browser.jobs')
 
 Runner = Callable[[FillRequest], Awaitable[FillResult]]
 

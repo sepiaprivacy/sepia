@@ -6,7 +6,7 @@
 // sender-domain check, state transitions) be exercised locally. The sender-domain check in core still applies.
 
 import nodemailer from 'nodemailer'
-import type { InboundMail, MailDriver, OutboundMail } from '@quill/contracts'
+import type { InboundMail, MailDriver, OutboundMail } from '@sepia/contracts'
 import { assertOwnSender, compose, domainOf, mailboxFor } from './common.ts'
 import { parseInbound } from './parse.ts'
 import type { DriverDeps, Limiter } from './types.ts'

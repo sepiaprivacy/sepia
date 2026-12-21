@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { JurisdictionId } from '@quill/core'
-import type { OnboardingStep } from '@quill/contracts'
+import type { JurisdictionId } from '@sepia/core'
+import type { OnboardingStep } from '@sepia/contracts'
 import { needsAuthorization, needsSignIn } from '../lib/config'
 import { kv } from '../lib/storage'
 
@@ -57,7 +57,7 @@ export interface OnboardingData {
 export type EmailAge = 'lt2' | '2to5' | '5to10' | '10plus'
 
 const EMPTY: OnboardingData = { step: 'welcome', legalName: '', emailAge: null, footprint: [], jurisdiction: null, city: '', notifications: null, completed: false }
-const KEY = 'quill.onboarding.v1'
+const KEY = 'sepia.onboarding.v1'
 
 export async function loadOnboarding(): Promise<OnboardingData | null> {
   const saved = await kv.get<OnboardingData>(KEY)

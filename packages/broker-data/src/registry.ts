@@ -1,4 +1,4 @@
-import type { Broker } from '@quill/core'
+import type { Broker } from '@sepia/core'
 
 export interface RegistryBroker {
   source: string

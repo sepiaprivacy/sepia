@@ -11,7 +11,7 @@ from browser_use import ActionResult, Tools
 
 from .prompt import FormReport, allowed_texts, normalize
 
-log = logging.getLogger('quill.browser.guard')
+log = logging.getLogger('sepia.browser.guard')
 
 # Not available to the model at all.
 EXCLUDED_ACTIONS = [

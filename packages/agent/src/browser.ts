@@ -1,6 +1,6 @@
 // HTTP client for the browser service (services/browser): POST /fill with a FillRequest, get a FillResult back.
 
-import { FillRequest, FillResult, type BrowserClient } from '@quill/contracts'
+import { FillRequest, FillResult, type BrowserClient } from '@sepia/contracts'
 import { readConfig } from './config.ts'
 
 export interface BrowserClientOptions {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Platform, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { Text } from '../../components/Text'
-import { Quill } from '../../guide/Quill'
+import { Sepia } from '../../guide/Sepia'
 import { billing, type Plan } from '../../billing'
 import { firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
@@ -24,7 +24,7 @@ function MockNotification({ title, body, delay }: { title: string; body: string;
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
             <Text variant="caption" style={{ fontWeight: '700' }}>
-              Quill
+              Sepia
             </Text>
             <Text variant="caption" tone="faint">
               now
@@ -76,7 +76,7 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
         )
       }
     >
-      <Quill pose="waving" size={96} />
+      <Sepia pose="waving" size={96} />
       <View style={{ gap: space.md }}>
         <Headline text="I'll tap you on the shoulder — rarely." highlight="rarely" />
         <Lead>
@@ -164,7 +164,7 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
     <View style={{ flex: 1 }}>
       <Step center footer={<Cta label="Open my dashboard" icon="arrow-forward" onPress={onFinish} />}>
         <View style={{ alignItems: 'center', gap: space.lg }}>
-          <Quill pose="celebrating" size={200} />
+          <Sepia pose="celebrating" size={200} />
           <Reveal delay={200}>
             <Text variant="display" center>
               You're all set, {first}!

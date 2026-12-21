@@ -3,8 +3,8 @@
 // with the verdict → activity event → enqueue an agent turn { type: 'inbound' }.
 
 import { randomUUID } from 'node:crypto'
-import type { InboundMail } from '@quill/contracts'
-import { authenticate, domainMatches, domainOf, refsIn, type Broker } from '@quill/core'
+import type { InboundMail } from '@sepia/contracts'
+import { authenticate, domainMatches, domainOf, refsIn, type Broker } from '@sepia/core'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -76,7 +76,7 @@ export async function buildDevReply(deps: Deps, userId: string, input: { ref: st
     `Message-ID: ${messageId}`,
     ...(last ? [`In-Reply-To: ${last.messageId}`, `References: ${last.messageId}`] : []),
     `Date: ${new Date(receivedAt).toUTCString()}`,
-    `Authentication-Results: dev.quill; spf=pass smtp.mailfrom=${domain}; dkim=pass header.d=${domain}`,
+    `Authentication-Results: dev.sepia; spf=pass smtp.mailfrom=${domain}; dkim=pass header.d=${domain}`,
     'Content-Type: text/plain; charset=utf-8',
   ]
   return {

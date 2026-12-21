@@ -2,11 +2,11 @@ import { useMemo } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { letter, newRequest, type Broker, type JurisdictionId } from '@quill/core'
+import { letter, newRequest, type Broker, type JurisdictionId } from '@sepia/core'
 import { api, queryKeys } from '../../api'
 import { Text } from '../../components/Text'
 import { FAMOUS_BROKERS, REGISTRY } from '../../data/brokerFacts'
-import { Quill } from '../../guide/Quill'
+import { Sepia } from '../../guide/Sepia'
 import { firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { useTheme } from '../../theme/ThemeProvider'
@@ -16,7 +16,7 @@ import type { OnboardingController } from '../state'
 
 export const FIRST_BATCH = 20
 
-/** Preview of the real first letter, rendered by @quill/core from the person's own details. */
+/** Preview of the real first letter, rendered by @sepia/core from the person's own details. */
 export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
   const me = useQuery({ queryKey: queryKeys.me, queryFn: () => api.me() })
@@ -113,7 +113,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
       }
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-        <Quill pose="neutral" size={96} />
+        <Sepia pose="neutral" size={96} />
         <View style={{ flex: 1 }}>
           <Headline text={`${first ? `${first}, ready` : 'Ready'} to send the first ${FIRST_BATCH}?`} highlight={`first ${FIRST_BATCH}`} />
         </View>

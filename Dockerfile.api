@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
-# Quill API image (apps/api + packages/*). Build from the repo root:
-#   docker build -f Dockerfile.api -t quill-api .
+# Sepia API image (apps/api + packages/*). Build from the repo root:
+#   docker build -f Dockerfile.api -t sepia-api .
 # The workspace packages export TypeScript sources and the API runs with tsx, so the image keeps the
 # workspace layout (apps/api, packages/*) with production node_modules only. Keeping the layout means
 # relative paths in migration configs resolve exactly as they do on a laptop.
@@ -31,7 +31,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 FROM fetch AS build
 COPY . .
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --offline --frozen-lockfile --prod --config.package-import-method=copy --filter "@quill/api..." && \
+    pnpm install --offline --frozen-lockfile --prod --config.package-import-method=copy --filter "@sepia/api..." && \
     rm -rf /repo/apps/app
 
 # ── runtime: small, non-root ──────────────────────────────────────────────────────────────────────
@@ -50,4 +50,4 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:8787/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 # Migrations run on start. With more than one API container, set RUN_MIGRATIONS=false on all but one.
-CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS\" = \"true\" ]; then pnpm --filter @quill/api migrate || exit 1; fi; exec pnpm --filter @quill/api start"]
+CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS\" = \"true\" ]; then pnpm --filter @sepia/api migrate || exit 1; fi; exec pnpm --filter @sepia/api start"]

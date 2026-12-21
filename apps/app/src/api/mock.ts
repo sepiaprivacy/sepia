@@ -1,8 +1,8 @@
-// In-memory Quill API with realistic fixtures (real broker names and registry stats from packages/broker-data,
-// letters rendered by @quill/core). Lets the whole app run with EXPO_PUBLIC_API_MOCK=1 and no backend.
+// In-memory Sepia API with realistic fixtures (real broker names and registry stats from packages/broker-data,
+// letters rendered by @sepia/core). Lets the whole app run with EXPO_PUBLIC_API_MOCK=1 and no backend.
 
-import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@quill/core'
-import type { ActivityItem, Dashboard, Group, Me, RequestDetail, RequestRow, Task, Totals } from '@quill/contracts'
+import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
+import type { ActivityItem, Dashboard, Group, Me, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 
@@ -11,7 +11,7 @@ import { ApiError, type Api, type Customer } from './types'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-const KEY = 'quill.mock.v1'
+const KEY = 'sepia.mock.v1'
 export const MOCK_SCREENSHOT = 'mock-asset://form-confirmation'
 
 interface MockState {
@@ -34,7 +34,7 @@ const demoCustomer = (approvedAt: number): Customer => ({
     { address: 'jrivera@hey.com', verifiedAt: approvedAt - DAY },
     { address: 'jordan@riverastudio.co', verifiedAt: null },
   ],
-  mailbox: 'jordan.k7x2@quill-mail.com',
+  mailbox: 'jordan.k7x2@sepia-mail.com',
   status: 'active',
   onboardingStep: 'done',
   firstLettersApprovedAt: approvedAt,
@@ -320,7 +320,7 @@ function totalsOf(rows: RequestRow[], openTasks: number): Totals {
 function profileOf(c: Customer): Profile {
   return {
     legalName: c.legalName ?? 'Your Name',
-    replyTo: c.mailbox ?? 'you@quill-mail.com',
+    replyTo: c.mailbox ?? 'you@sepia-mail.com',
     knownEmails: c.knownEmails.filter((e) => e.verifiedAt).map((e) => e.address),
     city: c.city ?? undefined,
     region: c.region ?? undefined,
@@ -359,7 +359,7 @@ function meOf(): Me {
 function mailboxFor(legalName: string | null) {
   const first = (legalName ?? 'you').split(/\s+/)[0]!.toLowerCase().replace(/[^a-z]/g, '') || 'you'
   const tag = Math.random().toString(36).slice(2, 6)
-  return config.mode === 'self' ? `${first}.privacy@fastmail.com` : `${first}.${tag}@quill-mail.com`
+  return config.mode === 'self' ? `${first}.privacy@fastmail.com` : `${first}.${tag}@sepia-mail.com`
 }
 
 export const mockApi: Api = {

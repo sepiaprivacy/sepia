@@ -1,4 +1,4 @@
-# Quill browser service
+# Sepia browser service
 
 `POST /fill` takes one data-broker privacy form job and has an AI browser agent open the page, type only the values it
 was given, get through the CAPTCHA, submit once and return evidence. Built on the open-source
@@ -47,8 +47,8 @@ against, and never put a real person's data in it without their authorization.
 ## Docker
 
 ```bash
-docker build -t quill-browser services/browser
-docker run --rm -p 8790:8790 --shm-size=1g -e OPENROUTER_API_KEY -e BROWSER_MODEL quill-browser
+docker build -t sepia-browser services/browser
+docker run --rm -p 8790:8790 --shm-size=1g -e OPENROUTER_API_KEY -e BROWSER_MODEL sepia-browser
 ```
 
 Based on `mcr.microsoft.com/playwright/python:v1.65.3-noble` (matches the `playwright` pin), runs as `pwuser`,

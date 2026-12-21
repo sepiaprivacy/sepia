@@ -2,13 +2,13 @@ import { useMemo } from 'react'
 import { Pressable, View } from 'react-native'
 import { router } from 'expo-router'
 import Animated, { FadeInDown } from 'react-native-reanimated'
-import type { Group } from '@quill/contracts'
+import type { Group } from '@sepia/contracts'
 import { useDashboard, useMe } from '../../src/api'
 import { ActivityRow, AgentStatus, TaskCard } from '../../src/components/dashboard'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
 import { Button, Card, Dot, ErrorState, Loading, Ring, SectionTitle, StackBar } from '../../src/components/ui'
-import { Quill } from '../../src/guide/Quill'
+import { Sepia } from '../../src/guide/Sepia'
 import { firstName, GROUPS, nf, pct } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
@@ -43,7 +43,7 @@ export default function Home() {
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
       {d && d.totals.contacted === 0 && d.requests.length === 0 ? (
         <Card style={{ alignItems: 'center', gap: space.md, paddingVertical: space.xxl }}>
-          <Quill pose="thinking" size={120} />
+          <Sepia pose="thinking" size={120} />
           <Text variant="headline" center>
             Your agent is getting started
           </Text>
@@ -128,7 +128,7 @@ export default function Home() {
             </Animated.View>
           ) : (
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-              <Quill pose="proud" size={72} />
+              <Sepia pose="proud" size={72} />
               <View style={{ flex: 1 }}>
                 <Text variant="bodyStrong">Nothing needs you.</Text>
                 <Text tone="muted" variant="callout">

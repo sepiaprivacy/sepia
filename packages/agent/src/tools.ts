@@ -1,8 +1,8 @@
 // The agent's tools. Each one checks its arguments (zod), checks the request's state, lets `core` decide every state
 // change and letter, and returns a short line for the model plus a human-readable summary for the activity feed.
 
-import type { FillResult } from '@quill/contracts'
-import { formValues, linkAllowed, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@quill/core'
+import type { FillResult } from '@sepia/contracts'
+import { formValues, linkAllowed, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
 import { applyEffects, describeOutcomes, sendLetter } from './effects.ts'
 import { applyReply, computeDue, describeDue, effectContext, formatInbox, quoteFound, type InboxItem, type Turn } from './turn.ts'
@@ -255,7 +255,7 @@ const openVerificationLink = tool({
       const out = describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request }))
       return { ok: true, result: `Confirmed ${ref} with ${broker.name}. ${out}.`, summary: `Confirmed the request with ${broker.name}.`, ref }
     }
-    await turn.store.addTask(turn.userId, { ref, kind: 'verify_email', title: `Confirm your request with ${broker.name}`, body: `${broker.name} asked to confirm the request by link, and the browser could not do it (${result.outcome}). Open ${broker.name}'s email in your Quill mailbox and confirm it.`, options: ['I confirmed it', 'Skip this broker'] })
+    await turn.store.addTask(turn.userId, { ref, kind: 'verify_email', title: `Confirm your request with ${broker.name}`, body: `${broker.name} asked to confirm the request by link, and the browser could not do it (${result.outcome}). Open ${broker.name}'s email in your Sepia mailbox and confirm it.`, options: ['I confirmed it', 'Skip this broker'] })
     return fail(`Could not confirm (${result.outcome}). Asked the customer.`, `Could not confirm the request with ${broker.name}; asked the customer.`, ref)
   },
 })

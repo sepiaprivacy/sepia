@@ -4,11 +4,11 @@ import { router } from 'expo-router'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { REGISTRY } from '../../data/brokerFacts'
-import { Quill } from '../../guide/Quill'
+import { Sepia } from '../../guide/Sepia'
 import { needsSignIn } from '../../lib/config'
 import { firstName } from '../../lib/format'
 import { space } from '../../theme/tokens'
-import { Cta, Headline, Lead, QuillSays, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, SepiaSays, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 
 export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
@@ -23,13 +23,13 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
       }
     >
       <View style={{ alignItems: 'center', gap: space.lg }}>
-        <Quill pose="waving" size={190} />
-        <QuillSays>Hi, I'm Quill. I write the letters.</QuillSays>
+        <Sepia pose="waving" size={190} />
+        <SepiaSays>Hi, I'm Sepia. I write the letters.</SepiaSays>
       </View>
       <View style={{ gap: space.md }}>
         <Headline size="display" text="Your name is for sale. Let's take it back." highlight="take it back" />
         <Lead>
-          {REGISTRY.brokers} registered data brokers buy and sell people's names, addresses, phone numbers and habits. Quill gives you an agent that makes them delete yours.
+          {REGISTRY.brokers} registered data brokers buy and sell people's names, addresses, phone numbers and habits. Sepia gives you an agent that makes them delete yours.
         </Lead>
         <Text variant="caption" tone="faint">
           About 3 minutes to set up. Nothing is sent until you approve it.
@@ -48,7 +48,7 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
   return (
     <Step footer={<Cta label="Continue" disabled={!valid} onPress={ctl.next} />}>
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
-        <Quill pose="neutral" size={96} />
+        <Sepia pose="neutral" size={96} />
       </View>
       <View style={{ gap: space.md }}>
         <Headline text="First things first: what's your full legal name?" highlight="full legal name" />

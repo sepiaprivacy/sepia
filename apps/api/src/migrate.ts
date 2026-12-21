@@ -1,7 +1,7 @@
-// `pnpm --filter @quill/api migrate`: apply the committed Drizzle migrations (packages/db/drizzle). pg-boss
+// `pnpm --filter @sepia/api migrate`: apply the committed Drizzle migrations (packages/db/drizzle). pg-boss
 // creates and migrates its own `pgboss` schema when the API starts.
 
-import { runMigrations } from '@quill/db'
+import { runMigrations } from '@sepia/db'
 import { loadDotEnv, loadEnv } from './env.ts'
 import { createLogger } from './log.ts'
 

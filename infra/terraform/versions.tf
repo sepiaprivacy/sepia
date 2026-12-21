@@ -11,8 +11,8 @@ terraform {
   # State is local by default (terraform.tfstate holds the generated IAM secret keys: keep it private and backed up).
   # To share state, create an S3 bucket by hand and uncomment:
   # backend "s3" {
-  #   bucket       = "quill-tfstate-<account-id>"
-  #   key          = "quill/terraform.tfstate"
+  #   bucket       = "sepia-tfstate-<account-id>"
+  #   key          = "sepia/terraform.tfstate"
   #   region       = "us-east-1"
   #   use_lockfile = true
   #   encrypt      = true
