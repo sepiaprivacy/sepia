@@ -1,4 +1,4 @@
-# Lint the infrastructure on pull requests: compose files, Terraform, shell scripts.
+# Lint the infrastructure on pull requests: compose files, OpenTofu, shell scripts.
 name: infra-check
 
 on:
@@ -40,16 +40,16 @@ jobs:
           cp /tmp/prod.env .env
           docker compose -f docker-compose.prod.yml config --quiet
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: opentofu/setup-opentofu@v1
         with:
-          terraform_version: 1.11.3
+          tofu_version: 1.13.12
 
-      - name: terraform fmt + validate
-        working-directory: infra/terraform
+      - name: tofu fmt + validate
+        working-directory: infra/tofu
         run: |
-          terraform fmt -check -recursive
-          terraform init -backend=false -input=false
-          terraform validate
+          tofu fmt -check -recursive
+          tofu init -backend=false -input=false
+          tofu validate
 
       - name: shellcheck
         run: shellcheck scripts/*.sh deploy/*.sh deploy/backup/*.sh

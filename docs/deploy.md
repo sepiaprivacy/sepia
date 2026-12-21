@@ -12,15 +12,15 @@ builds the images, pushes them to GHCR and restarts the server.
 
 ## First deploy
 
-1. **AWS and DNS:** [aws-setup.md](aws-setup.md) steps 1–3. `terraform output server_ip` is the server.
-2. **Server bootstrap.** Terraform ran `deploy/bootstrap.sh` on first boot. Check, or run it by hand on a server you
+1. **AWS and DNS:** [aws-setup.md](aws-setup.md) steps 1–3. `tofu output server_ip` is the server.
+2. **Server bootstrap.** OpenTofu ran `deploy/bootstrap.sh` on first boot. Check, or run it by hand on a server you
    created yourself:
    ```sh
    ssh -i ~/.ssh/sepia ubuntu@<ip> 'docker --version && swapon --show && sudo ufw status'
    # by hand: scp deploy/bootstrap.sh ubuntu@<ip>: && ssh ubuntu@<ip> sudo bash bootstrap.sh
    ```
 3. **Secrets on the server.** Start from `deploy/production.env.example`, paste in
-   `terraform -chdir=infra/terraform output -raw env_file`, and fill the rest:
+   `tofu -chdir=infra/tofu output -raw env_file`, and fill the rest:
    ```sh
    openssl rand -hex 24      # POSTGRES_PASSWORD
    openssl rand -hex 32      # BETTER_AUTH_SECRET
@@ -121,7 +121,7 @@ instance (see [costs.md](costs.md#scaling)).
 
 - Only 22, 80 and 443 are open (Lightsail firewall and `ufw`). Postgres, the API port and the browser service are
   reachable only inside the Docker network.
-- SSH: keys only, root login off, fail2ban on. To restrict SSH to your IP, set `ssh_allowed_cidrs` in Terraform —
+- SSH: keys only, root login off, fail2ban on. To restrict SSH to your IP, set `ssh_allowed_cidrs` in OpenTofu —
   but GitHub-hosted runners deploy over SSH from changing addresses, so you would need a self-hosted runner or the
   published GitHub IP ranges.
 - The browser container gets only `OPENROUTER_API_KEY` and `BROWSER_MODEL`, never database, mail or AWS secrets:

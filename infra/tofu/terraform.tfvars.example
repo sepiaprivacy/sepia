@@ -3,7 +3,7 @@ domain      = "sepiaprivacy.com"      # api.sepiaprivacy.com, app.sepiaprivacy.c
 mail_domain = "mail.sepiaprivacy.com" # customer mailboxes: jordan.k7x2@mail.sepiaprivacy.com
 region      = "us-east-1"
 
-# Route 53 hosted zone ids. Leave "" to create the records yourself from `terraform output dns_records`.
+# Route 53 hosted zone ids. Leave "" to create the records yourself from `tofu output dns_records`.
 route53_zone_id      = ""
 mail_route53_zone_id = ""
 

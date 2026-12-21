@@ -18,7 +18,7 @@
 | `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASS` | mail (self) | Same mailbox, for replies |
 | `SELF_MAILBOX` | mail (self) | The address letters are sent from in self mode |
 | `AWS_REGION`, `SES_INBOUND_BUCKET`, `SES_SNS_TOPIC_ARN`, `SES_EVENTS_TOPIC_ARN`, `SES_CONFIGURATION_SET` | mail (cloud) | |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | mail, api (cloud) | The app's IAM user keys (from Terraform output) |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | mail, api (cloud) | The app's IAM user keys (from OpenTofu output) |
 | `MAIL_REDIRECT_TO` | mail | Staging safety: every outbound letter goes here instead |
 | `OPENROUTER_API_KEY` | agent, browser | |
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |

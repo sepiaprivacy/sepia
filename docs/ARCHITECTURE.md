@@ -136,7 +136,7 @@ Both paths turn mail into the same format and go through the same anti-spoofing 
   - **Deploying:** `git pull && docker compose up -d`, or a GitHub Action that does it on every push to `main`.
   - **Secrets:** an `.env` file on the server.
 - **One-time AWS resources:** SES domain, receive rule, S3 bucket and an IAM user. They are a checklist in
-  `docs/aws-setup.md`, and can become a small Terraform file later.
+  `docs/aws-setup.md`, and can become a small OpenTofu file later.
 - **Growing out of one server:**
   1. Move Postgres to RDS or Neon.
   2. Run more app and browser containers.

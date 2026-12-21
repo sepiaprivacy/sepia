@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepare a fresh Lightsail Ubuntu 24.04 LTS instance for Sepia. Idempotent: safe to run again.
-# Terraform passes this file as the instance's launch script (runs as root on first boot). By hand:
+# OpenTofu passes this file as the instance's launch script (runs as root on first boot). By hand:
 #   scp deploy/bootstrap.sh ubuntu@<ip>: && ssh ubuntu@<ip> sudo bash bootstrap.sh
 # Does: Docker Engine + Compose plugin, Docker log rotation, 2 GB swap, firewall (22/80/443 only),
 # unattended security upgrades, /opt/sepia owned by the deploy user.
@@ -60,7 +60,7 @@ vm.swappiness=10
 SYSCTL
 sysctl --system >/dev/null
 
-# ── firewall: 22, 80, 443 only (the Lightsail firewall from Terraform does the same at the edge) ───
+# ── firewall: 22, 80, 443 only (the Lightsail firewall from OpenTofu does the same at the edge) ───
 log "firewall"
 ufw default deny incoming
 ufw default allow outgoing
