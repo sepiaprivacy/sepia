@@ -30,7 +30,7 @@ export function AgentStatus({ agent }: { agent: Dashboard['agent'] }) {
         ? 'Agent working…'
         : `Agent idle${agent.nextRunAt ? ` · next run ${relative(agent.nextRunAt)}` : ''}`
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, minHeight: 32, borderRadius: radius.pill, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, alignSelf: 'flex-start' }} accessibilityLabel={label} accessibilityLiveRegion="polite" aria-live="polite">
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, minHeight: 32, borderRadius: radius.sm, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, alignSelf: 'flex-start' }} accessibilityLabel={label} accessibilityLiveRegion="polite" aria-live="polite">
       <Animated.View style={[{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }, dot]} />
       <Text variant="caption" tone="muted">
         {label}

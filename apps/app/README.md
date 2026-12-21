@@ -118,7 +118,7 @@ dependent), in phases shown on the progress bar. Progress is saved per profile o
 13. **Notifications** — expo-notifications permission, Expo push token, `POST /api/push-token` (web: email copy)
 14. **Plan** — Free audit / Sepia Privacy / Sepia Family from `@sepia/brand`, all free during beta via `src/billing`;
     choosing Family leads to creating the household after launch
-15. **Launch** — ink-splash confetti, Sepia celebrating
+15. **Launch** — Sepia celebrating (a small static illustration)
 
 App (tabs; a left rail on wide screens): **Home** (progress ring, waiting / needs you / overdue / escalate tiles,
 stacked bar by group, "Needs you" cards with answer buttons, live agent status, latest activity), **Requests**
@@ -153,12 +153,21 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
 
 ## Design
 
-Theme tokens (`src/theme/tokens.ts`) come from `@sepia/brand`: warm paper (`#F6F1E7`) and sepia ink in light mode, the
-"abyss" palette in dark mode. Green (`accent`) is only for the primary action; highlights, links, selection and
-progress use sepia (`brand`) or ink. Every text/background pair is AA in both schemes. Fraunces (display) and Inter
-(text) are bundled in `assets/fonts` (SIL OFL) and loaded by `expo-font`: no runtime network fetch. `<Text>` maps a
-weight to the matching font file. Confirmations use an in-app dialog (`src/components/Confirm.tsx`), not
-`window.confirm`.
+The app follows sepiaprivacy.com. Theme tokens (`src/theme/tokens.ts`) come from `@sepia/brand`, which mirrors the
+site's CSS: paper (`#F1EEE7`) and ink (`#1F1B18`) in light mode (the default), the site's ink panels in dark mode, one
+muted sepia accent (`brand`) for dots, labels and links. The primary action (`accent`) is an ink button on paper, or a
+paper button on ink; green and red appear only as status colours. Flat surfaces, hairline borders, 4 to 8 px radii, no
+gradients, and no motion beyond short fades. Every text/background pair is AA in both schemes.
+
+Geist (text and headlines) and Geist Mono (labels, buttons, data) are bundled in `assets/fonts` (SIL OFL) and loaded
+by `expo-font`: no runtime network fetch. `<Text>` maps a weight to the matching font file; the `micro` and `mono`
+variants use Geist Mono. The logo (`src/components/Logo.tsx`) is drawn from `@sepia/brand`'s geometry. The cartoon
+mascot (`src/guide/Sepia.tsx`) is a small static illustration for onboarding and empty states only, never on the auth
+screens. Confirmations use an in-app dialog (`src/components/Confirm.tsx`), not `window.confirm`.
+
+`node apps/app/scripts/build-brand-assets.mjs` regenerates the fonts (from the site's `@fontsource` packages), the
+icon, adaptive icon, splash and favicon PNGs (from `packages/brand/assets/logo-tile.svg`, with the site's `sharp`), and
+`packages/brand/src/logo.ts`. The output is committed.
 
 ## What is stubbed
 

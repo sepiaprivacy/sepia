@@ -12,7 +12,7 @@ import { haptics } from '../../lib/haptics'
 import { enablePush } from '../../lib/push'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
-import { Confetti, Cta, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 import { FIRST_BATCH } from './FirstLetters'
@@ -222,11 +222,8 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
 export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onFinish: () => void }) {
   const { c } = useTheme()
   const who = useWho(ctl.data.legalName)
-  const [party, setParty] = useState(false)
   useEffect(() => {
     haptics.success()
-    const t = setTimeout(() => setParty(true), 250)
-    return () => clearTimeout(t)
   }, [])
   const first = firstName(ctl.data.legalName) || 'friend'
   const family = !who.dep && ctl.data.plan === 'family'
@@ -244,7 +241,7 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
             <Lead>{who.dep ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.` : "Your agent is sending its first letters now. I'll let you know when brokers answer."}</Lead>
           </Reveal>
           <Reveal delay={700}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderRadius: radius.pill, backgroundColor: c.brandSoft }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderRadius: radius.sm, backgroundColor: c.brandSoft }}>
               <Ionicons name="paper-plane-outline" size={18} color={c.brand} />
               <Text variant="headline" tone="brand">
                 {FIRST_BATCH}
@@ -254,7 +251,6 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
           </Reveal>
         </View>
       </Step>
-      <Confetti active={party} />
     </View>
   )
 }

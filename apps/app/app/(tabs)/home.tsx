@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { Pressable, View } from 'react-native'
 import { router } from 'expo-router'
-import Animated, { FadeInDown } from 'react-native-reanimated'
+import Animated, { FadeIn } from 'react-native-reanimated'
 import type { Group } from '@sepia/contracts'
 import { useDashboard, useMe } from '../../src/api'
 import { ActivityRow, AgentStatus, TaskCard } from '../../src/components/dashboard'
@@ -59,7 +59,7 @@ export default function Home() {
       ) : null}
       {d && d.requests.length > 0 ? (
         <>
-          <Animated.View entering={FadeInDown.duration(350)} style={{ flexDirection: wide ? 'row' : 'column', gap: space.lg }}>
+          <Animated.View entering={FadeIn.duration(300)} style={{ flexDirection: wide ? 'row' : 'column', gap: space.lg }}>
             <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.xl, flex: wide ? 1 : undefined, minWidth: wide ? 340 : undefined }}>
               <Ring value={d.totals.removed} total={d.totals.contacted}>
                 <Text variant="number" accessibilityLabel={`${pct(d.totals.removed, d.totals.contacted)} percent removed`}>
@@ -123,7 +123,7 @@ export default function Home() {
           </Animated.View>
 
           {d.tasks.length > 0 ? (
-            <Animated.View entering={FadeInDown.delay(80).duration(350)}>
+            <Animated.View entering={FadeIn.delay(80).duration(300)}>
               <SectionTitle title="Needs you" note="Only a person can answer these. Everything else is handled." />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
                 {d.tasks.map((t) => (
@@ -143,11 +143,11 @@ export default function Home() {
             </Card>
           )}
 
-          <Animated.View entering={FadeInDown.delay(110).duration(350)}>
+          <Animated.View entering={FadeIn.delay(110).duration(300)}>
             <FamilyCard />
           </Animated.View>
 
-          <Animated.View entering={FadeInDown.delay(140).duration(350)}>
+          <Animated.View entering={FadeIn.delay(140).duration(300)}>
             <SectionTitle title={activeId ? `Latest from ${name ? `${name}'s` : 'their'} agent` : 'Latest from your agent'} right={<Button label="See all" size="sm" variant="ghost" onPress={() => router.push('/activity')} />} />
             <Card style={{ paddingVertical: space.sm }}>
               {d.activity.slice(0, 6).map((a) => (

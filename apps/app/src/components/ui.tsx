@@ -35,15 +35,17 @@ export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> 
 }
 
 /**
- * Buttons give a light haptic tap and dim while disabled (the onboarding "disabled until valid" CTA). Only `primary`
- * is green: it is the one action on a screen. Secondary is ink on paper, ghost is a sepia text button.
+ * The site's buttons: flat, square-ish, labels in Geist Mono caps. Buttons give a light haptic tap and dim while
+ * disabled (the onboarding "disabled until valid" CTA). `primary` is ink on paper (paper on ink in dark panels): the one
+ * action on a screen. Secondary is a quiet paper-2 fill, ghost is a text button, danger is outlined in red.
  */
 export function Button({ label, variant = 'primary', icon, loading, size = 'md', disabled, onPress, style, hint, ...rest }: ButtonProps) {
   const { c } = useTheme()
   const off = disabled || loading
-  const bg = { primary: c.accent, secondary: c.surface, ghost: 'transparent', danger: c.surface }[variant]
-  const fg = { primary: c.accentInk, secondary: c.ink, ghost: c.brand, danger: c.danger }[variant]
-  const height = size === 'lg' ? 56 : size === 'sm' ? 38 : 48
+  const bg = { primary: c.accent, secondary: c.sunken, ghost: 'transparent', danger: 'transparent' }[variant]
+  const hover = { primary: c.accentSoft, secondary: c.sunken2, ghost: c.sunken, danger: c.dangerSoft }[variant]
+  const fg = { primary: c.accentInk, secondary: c.ink, ghost: c.ink, danger: c.danger }[variant]
+  const height = size === 'lg' ? 52 : size === 'sm' ? 36 : 48
   return (
     <Pressable
       role="button"
@@ -59,25 +61,23 @@ export function Button({ label, variant = 'primary', icon, loading, size = 'md',
       style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [
         {
           minHeight: height,
-          paddingHorizontal: size === 'sm' ? space.md : space.xl,
-          borderRadius: radius.pill,
-          backgroundColor: bg,
+          paddingHorizontal: size === 'sm' ? 14 : 20,
+          borderRadius: radius.sm,
+          backgroundColor: (hovered || pressed) && !off ? hover : bg,
           alignItems: 'center',
           justifyContent: 'center',
           flexDirection: 'row',
-          gap: space.sm,
-          borderWidth: variant === 'secondary' || variant === 'danger' ? 1 : 0,
-          borderColor: variant === 'danger' ? c.danger : c.lineStrong,
+          gap: 10,
+          borderWidth: variant === 'danger' ? 1 : 0,
+          borderColor: c.danger,
           opacity: off && !loading ? 0.42 : 1,
-          transform: [{ scale: pressed ? 0.985 : 1 }],
         },
-        hovered && !off && (variant === 'primary' ? { opacity: 0.92 } : { backgroundColor: variant === 'ghost' ? c.brandSoft : c.sunken }),
         style,
       ]}
       {...rest}
     >
-      {loading ? <ActivityIndicator color={fg} /> : icon ? <Ionicons name={icon} size={size === 'sm' ? 16 : 19} color={fg} /> : null}
-      <Text variant={size === 'sm' ? 'caption' : 'bodyStrong'} color={fg} style={[{ fontWeight: '600' }, size === 'lg' ? { fontSize: 17 } : null]} numberOfLines={2}>
+      {loading ? <ActivityIndicator color={fg} /> : icon ? <Ionicons name={icon} size={size === 'sm' ? 15 : 17} color={fg} /> : null}
+      <Text variant="micro" color={fg} style={{ fontSize: size === 'sm' ? 12 : 13, lineHeight: 17, letterSpacing: 0.13 }} numberOfLines={2}>
         {label}
       </Text>
     </Pressable>
@@ -93,7 +93,7 @@ export function Pill({ group, label }: { group: Group; label: string }) {
   const { c } = useTheme()
   const color = c.group[group]
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, paddingHorizontal: 9, paddingVertical: 3, backgroundColor: color + (c.scheme === 'dark' ? '26' : '17'), alignSelf: 'flex-start' }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.sm, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: color + (c.scheme === 'dark' ? '26' : '17'), alignSelf: 'flex-start' }}>
       <Dot group={group} size={7} />
       <Text variant="caption" color={color} style={{ fontWeight: '600' }} numberOfLines={1}>
         {label}
@@ -106,7 +106,7 @@ export function Chip({ label, icon, tone = 'neutral' }: { label: string; icon?: 
   const { c } = useTheme()
   const color = { neutral: c.muted, good: c.group.removed, warn: c.warn, bad: c.danger }[tone]
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, borderWidth: 1, borderColor: c.line, paddingHorizontal: 10, minHeight: 28, backgroundColor: c.surface, alignSelf: 'flex-start' }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.sm, borderWidth: 1, borderColor: c.line, paddingHorizontal: 10, minHeight: 28, backgroundColor: c.surface, alignSelf: 'flex-start' }}>
       {icon ? <Ionicons name={icon} size={13} color={color} /> : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
       <Text variant="caption" tone="muted" numberOfLines={1}>
         {label}
@@ -135,7 +135,7 @@ export function Avatar({ name, size = 40, dependent }: { name: string; size?: nu
   const initial = (name.trim()[0] ?? '?').toUpperCase()
   return (
     <View aria-hidden style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: dependent ? c.brandSoft : c.sunken, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}>
-      <Text display variant="headline" color={dependent ? c.brand : c.ink} style={{ fontSize: size * 0.44, lineHeight: size * 0.56 }} maxFontSizeMultiplier={1}>
+      <Text variant="headline" color={dependent ? c.brand : c.ink} style={{ fontSize: size * 0.44, lineHeight: size * 0.56 }} maxFontSizeMultiplier={1}>
         {initial}
       </Text>
     </View>
@@ -198,7 +198,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
   const [id] = useState(() => `field-${++fieldSeq}`)
   return (
     <View style={{ gap: 6 }}>
-      <Text variant="caption" tone="muted" nativeID={`${id}-label`} style={{ fontWeight: '600' }}>
+      <Text variant="micro" tone="muted" nativeID={`${id}-label`}>
         {label}
       </Text>
       <TextInput
@@ -261,7 +261,7 @@ export function Checkbox({ checked, onChange, children, label }: { checked: bool
       }}
       style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start', minHeight: 44 }}
     >
-      <View style={{ width: 24, height: 24, borderRadius: 6, borderWidth: 2, borderColor: checked ? c.ink : c.lineStrong, backgroundColor: checked ? c.ink : c.surface, alignItems: 'center', justifyContent: 'center', marginTop: 1 }}>
+      <View style={{ width: 22, height: 22, borderRadius: radius.sm, borderWidth: 1.5, borderColor: checked ? c.ink : c.lineStrong, backgroundColor: checked ? c.ink : c.surface, alignItems: 'center', justifyContent: 'center', marginTop: 1 }}>
         {checked ? <Ionicons name="checkmark" size={16} color={c.bg} /> : null}
       </View>
       <View style={{ flex: 1 }}>{children}</View>
@@ -273,7 +273,7 @@ export function Checkbox({ checked, onChange, children, label }: { checked: bool
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; label: string }) {
   const { c } = useTheme()
   return (
-    <View role="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', gap: 4, padding: 4, borderRadius: radius.pill, backgroundColor: c.sunken, alignSelf: 'flex-start', flexWrap: 'wrap' }}>
+    <View role="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', gap: 4, padding: 3, borderRadius: radius.md, backgroundColor: c.sunken, alignSelf: 'flex-start', flexWrap: 'wrap' }}>
       {options.map((o) => {
         const on = o.id === value
         return (
@@ -286,7 +286,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
               haptics.select()
               onChange(o.id)
             }}
-            style={{ paddingHorizontal: space.md, minHeight: 34, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: on ? c.surface : 'transparent', borderWidth: on ? 1 : 0, borderColor: c.line }}
+            style={{ paddingHorizontal: space.md, minHeight: 34, justifyContent: 'center', borderRadius: radius.sm, backgroundColor: on ? c.bg : 'transparent', borderWidth: on ? 1 : 0, borderColor: c.line }}
           >
             <Text variant="caption" tone={on ? 'ink' : 'muted'} style={{ fontWeight: '600' }}>
               {o.label}

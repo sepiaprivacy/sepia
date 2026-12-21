@@ -40,7 +40,7 @@ export default function Register() {
   if (redirect) return redirect
   const copy = COPY[intent ?? 'default']
   return (
-    <AuthShell pose={intent === 'audit' ? 'pointing' : 'waving'} eyebrow={copy.eyebrow} title={copy.title} lead={copy.lead}>
+    <AuthShell eyebrow={copy.eyebrow} title={copy.title} lead={copy.lead}>
       <AuthForm mode="register" next={params.next ?? null} onSwitchMode={() => router.replace({ pathname: '/sign-in', params: params.next ? { next: params.next } : {} })} />
     </AuthShell>
   )

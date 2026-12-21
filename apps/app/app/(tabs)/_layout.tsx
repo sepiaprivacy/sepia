@@ -3,7 +3,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { useDashboard } from '../../src/api'
 import { useAuthGate } from '../../src/auth/guard'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
-import { fonts } from '../../src/theme/tokens'
+import { fonts, radius } from '../../src/theme/tokens'
 
 type IconName = keyof typeof Ionicons.glyphMap
 
@@ -33,11 +33,12 @@ function AppTabs() {
         tabBarInactiveTintColor: c.faint,
         tabBarActiveBackgroundColor: wide ? c.sunken : undefined,
         tabBarStyle: { backgroundColor: c.surface, borderColor: c.line, ...(wide ? { minWidth: 220, paddingTop: 24 } : {}) },
-        tabBarLabelStyle: { fontFamily: fonts.semibold, fontWeight: 'normal' },
+        tabBarLabelStyle: { fontFamily: fonts.mono, fontWeight: 'normal', fontSize: wide ? 12 : 10, lineHeight: wide ? 16 : 13, letterSpacing: 0.1, textTransform: 'uppercase' },
+        tabBarItemStyle: wide ? { borderRadius: radius.sm, marginHorizontal: 12, overflow: 'hidden' } : undefined,
         sceneStyle: { backgroundColor: c.bg },
       }}
     >
-      <Tabs.Screen name="home" options={{ title: 'Home', tabBarIcon: icon('home-outline', 'home'), tabBarBadge: needs || undefined, tabBarBadgeStyle: { backgroundColor: c.group.needs_you, color: '#fff' } }} />
+      <Tabs.Screen name="home" options={{ title: 'Home', tabBarIcon: icon('home-outline', 'home'), tabBarBadge: needs || undefined, tabBarBadgeStyle: { backgroundColor: c.group.needs_you, color: c.accentInk } }} />
       <Tabs.Screen name="requests" options={{ title: 'Requests', tabBarIcon: icon('list-outline', 'list') }} />
       <Tabs.Screen name="activity" options={{ title: 'Activity', tabBarIcon: icon('pulse-outline', 'pulse') }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: icon('settings-outline', 'settings') }} />

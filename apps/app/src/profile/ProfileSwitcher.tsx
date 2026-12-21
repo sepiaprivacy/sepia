@@ -50,7 +50,7 @@ export function ProfileSwitcher() {
           minHeight: 40,
           paddingLeft: 6,
           paddingRight: space.md,
-          borderRadius: radius.pill,
+          borderRadius: radius.sm,
           borderWidth: 1,
           borderColor: activeId ? c.brand : c.line,
           backgroundColor: activeId ? c.brandSoft : hovered || pressed ? c.sunken : c.surface,

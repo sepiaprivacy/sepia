@@ -57,8 +57,8 @@ export function AuthForm({ mode, next, onSwitchMode }: { mode: 'register' | 'sig
     return (
       <View style={{ gap: space.lg }} aria-live="polite">
         <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center' }}>
-          <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: c.brandSoft, alignItems: 'center', justifyContent: 'center' }}>
-            <Ionicons name="mail-unread-outline" size={22} color={c.brand} />
+          <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: c.sunken, alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name="mail-unread-outline" size={20} color={c.ink} />
           </View>
           <View style={{ flex: 1 }}>
             <Text variant="headline">Check your inbox</Text>
@@ -94,23 +94,23 @@ export function AuthForm({ mode, next, onSwitchMode }: { mode: 'register' | 'sig
             onPress={() => void google()}
             style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
               minHeight: 52,
-              borderRadius: radius.pill,
-              borderWidth: 1,
-              borderColor: c.lineStrong,
-              backgroundColor: hovered || pressed ? c.sunken : c.surface,
+              borderRadius: radius.sm,
+              backgroundColor: hovered || pressed ? c.sunken2 : c.sunken,
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: space.sm,
+              gap: 10,
               opacity: busy && busy !== 'google' ? 0.5 : 1,
             })}
           >
-            {busy === 'google' ? <ActivityIndicator color={c.ink} /> : <Ionicons name="logo-google" size={18} color={c.ink} />}
-            <Text variant="bodyStrong">Continue with Google</Text>
+            {busy === 'google' ? <ActivityIndicator color={c.ink} /> : <Ionicons name="logo-google" size={16} color={c.ink} />}
+            <Text variant="micro" style={{ fontSize: 13, lineHeight: 17, letterSpacing: 0.13 }}>
+              Continue with Google
+            </Text>
           </Pressable>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }} aria-hidden>
             <View style={{ flex: 1, height: 1, backgroundColor: c.line }} />
-            <Text variant="caption" tone="faint">
+            <Text variant="micro" tone="faint">
               or with email
             </Text>
             <View style={{ flex: 1, height: 1, backgroundColor: c.line }} />

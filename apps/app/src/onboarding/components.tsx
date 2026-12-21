@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import Animated, { Easing, FadeIn, FadeInDown, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withTiming } from 'react-native-reanimated'
+import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
 import { Button, type ButtonProps } from '../components/ui'
 import { Text } from '../components/Text'
 import { haptics } from '../lib/haptics'
-import { useLayout, useTheme } from '../theme/ThemeProvider'
+import { useTheme } from '../theme/ThemeProvider'
 import { maxColumnWidth, radius, space } from '../theme/tokens'
 
 /** Thin sepia progress rule with the phase name, plus a back chevron. */
@@ -63,7 +63,7 @@ export function Step({ children, footer, center = false }: { children: ReactNode
   )
 }
 
-/** Headline in Fraunces with one phrase picked out in sepia ink. */
+/** Headline in Geist with one phrase set in muted ink, like the second line of the site's hero. */
 export function Headline({ text, highlight, size = 'title' }: { text: string; highlight?: string; size?: 'title' | 'display' }) {
   const { c } = useTheme()
   const parts = useMemo(() => {
@@ -77,7 +77,7 @@ export function Headline({ text, highlight, size = 'title' }: { text: string; hi
         <>
           {parts[0]}
           {/* An inline span inside the heading, not a second heading. */}
-          <Text variant={size} color={c.brand} role={undefined}>
+          <Text variant={size} color={c.muted} role={undefined}>
             {parts[1]}
           </Text>
           {parts[2]}
@@ -105,7 +105,7 @@ export function SecondaryCta({ label, onPress }: { label: string; onPress: () =>
   return <Button size="md" variant="ghost" label={label} onPress={onPress} />
 }
 
-/** A selectable answer row (single or multi select). Selection is ink, not the action green. */
+/** A selectable answer row (single or multi select). Selection is an ink outline. */
 export function Option({ label, detail, icon, selected, onPress, multi }: { label: string; detail?: string; icon?: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void; multi?: boolean }) {
   const { c } = useTheme()
   return (
@@ -129,7 +129,7 @@ export function Option({ label, detail, icon, selected, onPress, multi }: { labe
         borderWidth: selected ? 2 : 1,
         borderColor: selected ? c.ink : hovered ? c.lineStrong : c.line,
         backgroundColor: selected ? c.brandSoft : c.surface,
-        transform: [{ scale: pressed ? 0.99 : 1 }],
+        opacity: pressed ? 0.85 : 1,
       })}
     >
       {icon ? <Ionicons name={icon} size={20} color={selected ? c.ink : c.muted} /> : null}
@@ -159,10 +159,10 @@ export function Option({ label, detail, icon, selected, onPress, multi }: { labe
   )
 }
 
-/** Fades lines in one after another (the gut-punch reveal). */
+/** Fades lines in one after another: opacity only, no movement. */
 export function Reveal({ delay, children }: { delay: number; children: ReactNode }) {
   const reduced = useReducedMotion()
-  return <Animated.View entering={reduced ? FadeIn.duration(1) : FadeInDown.delay(delay).duration(450)}>{children}</Animated.View>
+  return <Animated.View entering={reduced ? FadeIn.duration(1) : FadeIn.delay(delay).duration(400)}>{children}</Animated.View>
 }
 
 /** Counts a number up from zero. */
@@ -192,49 +192,6 @@ export function CountUp({ to, duration = 1400, delay = 0, format = (n: number) =
       {format(n)}
     </Text>
   )
-}
-
-/** Ink-splash confetti in the mascot's palette (docs/SEPIA.md), one drop of green. Skipped with reduced motion. */
-export function Confetti({ active, count = 36 }: { active: boolean; count?: number }) {
-  const reduced = useReducedMotion()
-  const { width, height } = useLayout()
-  const { c } = useTheme()
-  const colors = ['#8A5A3B', '#C79A72', '#E9D3B4', '#F2B9A0', '#5A3A26', c.accent]
-  const pieces = useMemo(
-    () =>
-      Array.from({ length: count }, (_, i) => ({
-        i,
-        x: (Math.random() - 0.5) * Math.min(width, 700),
-        y: height * (0.35 + Math.random() * 0.55),
-        r: Math.random() * 720 - 360,
-        delay: i * 18,
-        color: colors[i % colors.length]!,
-        w: 6 + Math.random() * 6,
-      })),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [count, width, height],
-  )
-  if (!active || reduced) return null
-  return (
-    <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center' }} aria-hidden>
-      {pieces.map((p) => (
-        <Piece key={p.i} {...p} />
-      ))}
-    </View>
-  )
-}
-
-function Piece({ x, y, r, delay, color, w }: { x: number; y: number; r: number; delay: number; color: string; w: number }) {
-  const t = useSharedValue(0)
-  useEffect(() => {
-    t.value = withDelay(delay, withTiming(1, { duration: 1500 + Math.random() * 700, easing: Easing.out(Easing.quad) }))
-  }, [t, delay])
-  const style = useAnimatedStyle(() => ({
-    opacity: 1 - t.value * t.value,
-    transform: [{ translateX: x * t.value }, { translateY: 80 + y * t.value }, { rotate: `${r * t.value}deg` }],
-  }))
-  // Round drops, like ink, rather than paper strips.
-  return <Animated.View style={[{ position: 'absolute', top: 0, width: w, height: w, borderRadius: w / 2, backgroundColor: color }, style]} />
 }
 
 /** A speech line from Sepia under the character. */

@@ -49,7 +49,7 @@ export default function Invite() {
 
   if (!valid) {
     return (
-      <AuthShell pose="sad" eyebrow="Invite" title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
+      <AuthShell eyebrow="Invite" title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
         <Button label="Go to Sepia" onPress={() => router.replace('/')} />
       </AuthShell>
     )
@@ -58,7 +58,6 @@ export default function Invite() {
   if (session.status === 'signedOut') {
     return (
       <AuthShell
-        pose="envelope"
         eyebrow="You're invited"
         title="Join your family on Sepia."
         lead={mode === 'register' ? 'Create your account to accept. You get your own agent and your own private dashboard.' : 'Sign in to accept the invite.'}
@@ -72,7 +71,7 @@ export default function Invite() {
   const error = accept.error
   const already = error instanceof ApiError && error.status === 409
   return (
-    <AuthShell pose="envelope" eyebrow="You're invited" title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the family plan that invited you.`} aside={<Privacy />}>
+    <AuthShell eyebrow="You're invited" title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the family plan that invited you.`} aside={<Privacy />}>
       <View style={{ gap: space.md }}>
         <Text variant="bodyStrong">What the household can see</Text>
         <Text tone="muted">The owner and admins see your progress totals: how many brokers were contacted, how many removed, and how many need you.</Text>

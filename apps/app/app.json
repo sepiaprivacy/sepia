@@ -13,22 +13,22 @@
     },
     "android": {
       "package": "com.sepiaprivacy.app",
-      "adaptiveIcon": { "foregroundImage": "./assets/icon.png", "backgroundColor": "#0F7A5A" }
+      "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#1F1B18" }
     },
     "web": {
       "bundler": "metro",
       "output": "single",
       "favicon": "./assets/favicon.png",
       "name": "Sepia",
-      "themeColor": "#F6F1E7",
-      "backgroundColor": "#F6F1E7"
+      "themeColor": "#F1EEE7",
+      "backgroundColor": "#F1EEE7"
     },
     "plugins": [
       "expo-router",
       "expo-secure-store",
       "expo-web-browser",
-      ["expo-notifications", { "color": "#0F7A5A" }],
-      ["expo-splash-screen", { "backgroundColor": "#F6F1E7", "image": "./assets/icon.png", "imageWidth": 160, "dark": { "backgroundColor": "#0E1412" } }]
+      ["expo-notifications", { "color": "#1F1B18" }],
+      ["expo-splash-screen", { "backgroundColor": "#F1EEE7", "image": "./assets/splash-icon.png", "imageWidth": 96, "dark": { "backgroundColor": "#1F1B18" } }]
     ]
   }
 }

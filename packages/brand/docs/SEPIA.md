@@ -3,6 +3,10 @@
 The single source of truth for every image of Sepia, the Sepia Privacy mascot. Every image-generation prompt is built
 from this file by `scripts/generate-mascot.mjs`. Change the character here, not in prompts.
 
+> **Where Sepia appears:** only in the app, only in onboarding and empty states, as a small static illustration
+> (no animation). Never on the sign-in screens, the site, the app icon or anywhere the logo belongs; the logo is the
+> line-drawn mark ([LOGO.md](LOGO.md)).
+
 ---
 
 ## Who Sepia is
@@ -100,7 +104,7 @@ centered, transparent background.
 | File | Where it's used | Pose modifier |
 |---|---|---|
 | `sepia-neutral` | Default, settings, empty states | neutral friendly expression, small smile, tentacles relaxed at sides, floating upright |
-| `sepia-waving` | Welcome screen, sign-in | waving hello with one tentacle raised, open happy smile, eyes squinted with joy |
+| `sepia-waving` | Onboarding welcome | waving hello with one tentacle raised, open happy smile, eyes squinted with joy |
 | `sepia-writing` | "What your agent does", letters | writing a letter with a quill pen held in one tentacle, nib dipped in sepia ink, focused determined face, a small sealed envelope beside it |
 | `sepia-thinking` | Quiz screens | thinking pose, one tentacle tip on its chin, eyes looking up, one brow raised, contemplative |
 | `sepia-shocked` | The exposure reveal | shocked, eyes very wide, small round open mouth, both tentacles up beside its face, fin frill ruffled, small sweat drop, mantle flushed slightly red-brown |

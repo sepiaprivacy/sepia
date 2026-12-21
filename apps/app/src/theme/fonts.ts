@@ -2,14 +2,16 @@ import { useEffect, useState } from 'react'
 import { useFonts } from 'expo-font'
 import { fonts } from './tokens'
 
-/** Bundled font files (assets/fonts, SIL Open Font License). Loaded from the app bundle: no runtime network fetch. */
+/**
+ * Bundled font files (assets/fonts, SIL Open Font License): Geist and Geist Mono, the marketing site's faces, converted
+ * by scripts/build-brand-assets.mjs. Loaded from the app bundle: no runtime network fetch.
+ */
 const FONT_FILES = {
-  [fonts.display]: require('../../assets/fonts/Fraunces_600SemiBold.ttf'),
-  [fonts.displayMedium]: require('../../assets/fonts/Fraunces_500Medium.ttf'),
-  [fonts.regular]: require('../../assets/fonts/Inter_400Regular.ttf'),
-  [fonts.medium]: require('../../assets/fonts/Inter_500Medium.ttf'),
-  [fonts.semibold]: require('../../assets/fonts/Inter_600SemiBold.ttf'),
-  [fonts.bold]: require('../../assets/fonts/Inter_700Bold.ttf'),
+  [fonts.regular]: require('../../assets/fonts/Geist-Regular.ttf'),
+  [fonts.medium]: require('../../assets/fonts/Geist-Medium.ttf'),
+  [fonts.semibold]: require('../../assets/fonts/Geist-SemiBold.ttf'),
+  [fonts.mono]: require('../../assets/fonts/GeistMono-Regular.ttf'),
+  [fonts.monoMedium]: require('../../assets/fonts/GeistMono-Medium.ttf'),
 }
 
 /**

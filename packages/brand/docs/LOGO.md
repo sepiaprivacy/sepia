@@ -3,7 +3,8 @@
 The Sepia Privacy logo is a line-drawn mark of Sepia the cuttlefish: a pointed mantle, scalloped fins on each side,
 two eyes and three tentacles. The mark and the wordmark "Sepia Privacy" in Geist (weight 500) are the brand's
 official logo. The cartoon mascot (`sepia-*.png`, [SEPIA.md](SEPIA.md)) belongs to the app only: it isn't the logo,
-and the marketing site doesn't use it.
+and the marketing site doesn't use it. Even in the app it appears only as a small, static illustration in onboarding
+and empty states, never animated and never on the sign-in screens.
 
 ## Files
 
@@ -20,6 +21,16 @@ change the paths in the script and run it again.
 
 The site serves `logo-tile.svg` as `/favicon.svg`, with PNG fallbacks at `/favicon.png` (64 px) and
 `/apple-touch-icon.png` (180 px, square corners, since iOS applies its own mask). The OG cards use `logo-mark.svg`.
+
+The app (`apps/app`) uses the same files. `node apps/app/scripts/build-brand-assets.mjs` renders them into the app's
+`assets/`: `icon.png` (1024 px, the tile with square corners), `adaptive-icon.png` (the paper mark alone inside
+Android's safe zone, on an ink background set in `app.json`), `splash-icon.png` (the tile, on paper, or ink in dark
+mode) and `favicon.png` (64 px). It also writes `src/logo.ts`, the mark and lockup geometry, which the app draws with
+react-native-svg (`LogoMark`, `LogoLockup` in `apps/app/src/components/Logo.tsx`). Re-run it after `build-logo.mjs`.
+
+In the app the lockup heads the sign-in, register and invite screens; the mark stands in wherever the mascot used to
+on screens that should feel official (pricing, the sign-in callback, goodbye). The cartoon mascot stays in onboarding
+and empty states only, small and static.
 
 ## Using it
 

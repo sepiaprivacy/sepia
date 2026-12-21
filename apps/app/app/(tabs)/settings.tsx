@@ -112,8 +112,10 @@ export default function Settings() {
             disabled={toggle.isPending}
             onValueChange={(on) => toggle.mutate(!on)}
             accessibilityLabel={paused ? 'Resume agent' : 'Pause agent'}
-            trackColor={{ true: c.accent, false: c.line }}
-            thumbColor="#fff"
+            trackColor={{ true: c.accent, false: c.lineStrong }}
+            thumbColor={c.bg}
+            // react-native-web paints the "on" thumb teal unless told otherwise.
+            {...(Platform.OS === 'web' ? ({ activeThumbColor: c.bg } as object) : {})}
           />
         </View>
         {config.mode !== 'cloud' || config.mock ? <Button label="Run a turn now" variant="secondary" size="sm" icon="flash-outline" loading={runNow.isPending} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
