@@ -10,16 +10,16 @@
     "android": "expo start --android",
     "export:web": "expo export -p web",
     "typecheck": "tsc --noEmit",
-    "gen:brokers": "node scripts/gen-broker-facts.mjs",
-    "mascot": "node scripts/generate-mascot.mjs"
+    "gen:brokers": "node scripts/gen-broker-facts.mjs"
   },
   "dependencies": {
     "@better-auth/core": "1.7.29",
     "@better-auth/expo": "1.7.29",
-    "@sepia/contracts": "workspace:*",
-    "@sepia/core": "workspace:*",
     "@expo/metro-runtime": "58.0.18",
     "@expo/vector-icons": "15.1.1",
+    "@sepia/brand": "workspace:*",
+    "@sepia/contracts": "workspace:*",
+    "@sepia/core": "workspace:*",
     "@tanstack/react-query": "5.108.6",
     "better-auth": "1.7.29",
     "better-call": "1.4.6",
@@ -51,7 +51,6 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
-    "@fal-ai/client": "1.11.0",
     "@types/react": "19.3.3",
     "typescript": "5.8.3"
   }

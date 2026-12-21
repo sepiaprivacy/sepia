@@ -4,9 +4,9 @@
     python3 scripts/generate-mascot-agy.py              every pose in docs/SEPIA.md
     python3 scripts/generate-mascot-agy.py sepia-writing sepia-sad
 
-Each pose is one headless agy run that is shown assets/mascot/reference.jpg and the prompt built from the character
+Each pose is one headless agy run that is shown assets/reference.jpg and the prompt built from the character
 bible. agy saves the image in its conversation folder; this script copies it here and turns the white background
-transparent, writing assets/mascot/<pose>.png.
+transparent, writing assets/<pose>.png.
 """
 
 import json
@@ -19,7 +19,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / 'assets' / 'mascot'
+OUT = ROOT / 'assets'
 REF = OUT / 'reference.jpg'
 BIBLE = (ROOT / 'docs' / 'SEPIA.md').read_text()
 BRAIN = Path.home() / '.gemini' / 'antigravity-cli' / 'brain'

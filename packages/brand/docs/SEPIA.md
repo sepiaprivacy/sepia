@@ -121,7 +121,7 @@ Also generated:
 ## Workflow
 
 1. `node scripts/generate-mascot.mjs sheet` makes 4 candidate reference images of the base design
-   (`assets/mascot/candidates/`). Pick the one that is most "Sepia" and copy it to `assets/mascot/reference.png`.
+   (`assets/candidates/`). Pick the one that is most "Sepia" and copy it to `assets/reference.png`.
 2. `node scripts/generate-mascot.mjs poses` makes every pose with the reference image attached
    (Nano Banana 3 edit), so the character stays consistent. Re-run a single pose with `--only sepia-writing`.
-3. Review in `assets/mascot/`. Regenerate any pose that drifts from this bible.
+3. Review in `assets/`. Regenerate any pose that drifts from this bible.

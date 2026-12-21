@@ -77,6 +77,9 @@ importers:
       '@expo/vector-icons':
         specifier: 15.1.1
         version: 15.1.1(expo-font@58.0.12(expo@58.1.1)(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
+      '@sepia/brand':
+        specifier: workspace:*
+        version: link:../../packages/brand
       '@sepia/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -171,9 +174,6 @@ importers:
         specifier: 3.25.76
         version: 3.25.76
     devDependencies:
-      '@fal-ai/client':
-        specifier: 1.11.0
-        version: 1.11.0
       '@types/react':
         specifier: 19.3.3
         version: 19.3.3
@@ -201,6 +201,12 @@ importers:
       zod:
         specifier: 3.25.76
         version: 3.25.76
+
+  packages/brand:
+    devDependencies:
+      '@fal-ai/client':
+        specifier: 1.11.0
+        version: 1.11.0
 
   packages/broker-data:
     dependencies:

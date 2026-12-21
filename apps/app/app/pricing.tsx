@@ -1,7 +1,7 @@
 import { Image, Linking, ScrollView, StyleSheet, View } from 'react-native'
 import { router } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { COMPETITORS, FEATURES, PLANS, type Cell, type Feature, type PlanInfo } from '../src/billing/plans'
+import { COMPETITORS, FEATURES, PLANS, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import { Card, Button } from '../src/components/ui'
 import { Text } from '../src/components/Text'
 import { radius, space } from '../src/theme/tokens'
@@ -25,7 +25,7 @@ export default function Pricing() {
     <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.lg, alignItems: 'center' }}>
       <View style={{ width: '100%', maxWidth: 1100, gap: space.xxl }}>
         <View style={{ alignItems: 'center', gap: space.sm }}>
-          <Image source={require('../assets/mascot/sepia-writing.png')} style={{ width: 120, height: 120 }} accessibilityIgnoresInvertColors accessible={false} />
+          <Image source={require('@sepia/brand/assets/sepia-writing.png')} style={{ width: 120, height: 120 }} accessibilityIgnoresInvertColors accessible={false} />
           <Text variant="display" center>
             Find out free. Pay to make it go away.
           </Text>

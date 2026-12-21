@@ -1,26 +1,26 @@
 // Sepia, the Sepia Privacy guide: a small cuttlefish. Cuttlefish vanish in plain sight, and their ink (sepia) once
 // wrote letters, so Sepia makes you disappear and writes your letters. The art comes from docs/SEPIA.md via
-// scripts/generate-mascot-agy.py (Nano Banana); every pose is a transparent PNG in assets/mascot/.
+// scripts/generate-mascot-agy.py (Nano Banana); every pose is a transparent PNG in packages/brand/assets/.
 
 import { useEffect } from 'react'
 import { Image, View, type ImageSourcePropType, type StyleProp, type ViewStyle } from 'react-native'
 import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withSequence, withSpring, withTiming } from 'react-native-reanimated'
 
 const ART = {
-  neutral: require('../../assets/mascot/sepia-neutral.png'),
-  waving: require('../../assets/mascot/sepia-waving.png'),
-  writing: require('../../assets/mascot/sepia-writing.png'),
-  thinking: require('../../assets/mascot/sepia-thinking.png'),
-  shocked: require('../../assets/mascot/sepia-shocked.png'),
-  proud: require('../../assets/mascot/sepia-proud.png'),
-  celebrating: require('../../assets/mascot/sepia-celebrating.png'),
-  camouflage: require('../../assets/mascot/sepia-camouflage.png'),
-  shield: require('../../assets/mascot/sepia-shield.png'),
-  envelope: require('../../assets/mascot/sepia-envelope.png'),
-  sleeping: require('../../assets/mascot/sepia-sleeping.png'),
-  determined: require('../../assets/mascot/sepia-determined.png'),
-  sad: require('../../assets/mascot/sepia-sad.png'),
-  pointing: require('../../assets/mascot/sepia-pointing.png'),
+  neutral: require('@sepia/brand/assets/sepia-neutral.png'),
+  waving: require('@sepia/brand/assets/sepia-waving.png'),
+  writing: require('@sepia/brand/assets/sepia-writing.png'),
+  thinking: require('@sepia/brand/assets/sepia-thinking.png'),
+  shocked: require('@sepia/brand/assets/sepia-shocked.png'),
+  proud: require('@sepia/brand/assets/sepia-proud.png'),
+  celebrating: require('@sepia/brand/assets/sepia-celebrating.png'),
+  camouflage: require('@sepia/brand/assets/sepia-camouflage.png'),
+  shield: require('@sepia/brand/assets/sepia-shield.png'),
+  envelope: require('@sepia/brand/assets/sepia-envelope.png'),
+  sleeping: require('@sepia/brand/assets/sepia-sleeping.png'),
+  determined: require('@sepia/brand/assets/sepia-determined.png'),
+  sad: require('@sepia/brand/assets/sepia-sad.png'),
+  pointing: require('@sepia/brand/assets/sepia-pointing.png'),
 } satisfies Record<string, ImageSourcePropType>
 
 export type SepiaPose = keyof typeof ART
