@@ -1,0 +1,184 @@
+import { randomBytes } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { AgentTrigger, InboundMail } from '@brokerhub/contracts'
+import { newRequest, transition } from '@brokerhub/core'
+import { closeDb, createCipher, createDb, createStore, isEncrypted, type AppStore, type Db, type FileStore } from '../src/index.ts'
+import { createTestDatabase } from '../src/testing.ts'
+
+const KEY = randomBytes(32).toString('base64')
+
+describe('crypto', () => {
+  const c = createCipher(KEY)
+  it('round-trips strings and bytes', () => {
+    const s = c.encrypt('Jordan Lee')
+    expect(isEncrypted(s)).toBe(true)
+    expect(s).not.toContain('Jordan')
+    expect(c.decrypt(s)).toBe('Jordan Lee')
+    expect(c.encrypt('x')).not.toBe(c.encrypt('x')) // random IV
+    const b = c.encryptBytes(Buffer.from('raw mail'))
+    expect(c.decryptBytes(b).toString()).toBe('raw mail')
+  })
+  it('passes legacy plaintext through and rejects tampering', () => {
+    expect(c.decrypt('plain')).toBe('plain')
+    const s = c.encrypt('secret')
+    const tampered = s.slice(0, -2) + (s.endsWith('A') ? 'B' : 'A') + s.slice(-1)
+    expect(() => c.decrypt(tampered)).toThrow()
+    expect(() => createCipher(KEY).decrypt(createCipher(randomBytes(32).toString('base64')).encrypt('x'))).toThrow()
+  })
+  it('requires a 32-byte key', () => {
+    expect(() => createCipher(Buffer.from('short').toString('base64'))).toThrow(/32 bytes/)
+  })
+})
+
+const DATABASE_URL = process.env.DATABASE_URL
+
+describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
+  let drop: () => Promise<void>
+  let db: Db
+  let store: AppStore
+  const files = new Map<string, Buffer>()
+  const memFiles: FileStore = { put: async (k, d) => void files.set(k, Buffer.from(d)), get: async (k) => files.get(k) ?? null }
+  const wakes: { userId: string; at: number; trigger: AgentTrigger }[] = []
+  const tasksCreated: string[] = []
+  const userId = 'user_store_test'
+
+  beforeAll(async () => {
+    const t = await createTestDatabase(DATABASE_URL!)
+    drop = t.drop
+    db = createDb(t.url)
+    store = createStore(db, {
+      cipher: createCipher(KEY),
+      files: memFiles,
+      scheduleWake: async (u, at, trigger) => void wakes.push({ userId: u, at, trigger }),
+      onTaskCreated: (_u, task) => void tasksCreated.push(task.id),
+    })
+  })
+  afterAll(async () => {
+    await closeDb(db)
+    await drop()
+  })
+
+  it('stores customer PII encrypted and returns plaintext', async () => {
+    await store.ensureCustomer(userId)
+    await store.updateCustomer(userId, { legalName: 'Jordan Lee', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA', phone: '+1 555 0100', mailbox: 'Jordan.K7X2@mail.localhost' })
+    await store.addKnownEmail(userId, 'Jordan@Gmail.com')
+    const raw = await db.$client`select legal_name, city, phone, known_emails, mailbox from customers where user_id = ${userId}`
+    expect(isEncrypted(raw[0]!.legal_name)).toBe(true)
+    expect(isEncrypted(raw[0]!.city)).toBe(true)
+    expect(isEncrypted(raw[0]!.phone)).toBe(true)
+    expect(JSON.stringify(raw[0]!.known_emails)).not.toContain('gmail')
+    expect(raw[0]!.mailbox).toBe('jordan.k7x2@mail.localhost')
+
+    const c = await store.getCustomer(userId)
+    expect(c).toMatchObject({ legalName: 'Jordan Lee', city: 'Oakland', phone: '+1 555 0100', knownEmails: [{ address: 'jordan@gmail.com', verifiedAt: null }] })
+    expect((await store.findCustomerByMailbox('Jordan <JORDAN.k7x2@mail.localhost>'))?.userId).toBe(userId)
+  })
+
+  it('confirms known emails by token; only verified ones reach the profile', async () => {
+    let p = await store.getProfile(userId)
+    expect(p?.knownEmails).toEqual([])
+    const { token } = await store.addKnownEmail(userId, 'jordan@gmail.com')
+    expect(await store.confirmEmailToken('nope')).toBeNull()
+    expect(await store.confirmEmailToken(token!)).toEqual({ userId, address: 'jordan@gmail.com' })
+    p = await store.getProfile(userId)
+    expect(p).toMatchObject({ userId, legalName: 'Jordan Lee', replyTo: 'jordan.k7x2@mail.localhost', knownEmails: ['jordan@gmail.com'], jurisdiction: 'us-ca', paused: false, firstLettersApprovedAt: null })
+    expect((await store.addKnownEmail(userId, 'JORDAN@gmail.com')).alreadyVerified).toBe(true)
+  })
+
+  it('round-trips requests through transitions, scoped to the user', async () => {
+    const r0 = newRequest('req-0000aaaa', '01advertising-inc', 'us-ca')
+    await store.saveRequest(userId, r0)
+    expect(await store.getRequest(userId, r0.ref)).toEqual(r0)
+    const sent = transition(r0, { type: 'sent', at: 1_700_000_000_000 }).request
+    await store.saveRequest(userId, sent)
+    expect(await store.getRequest(userId, r0.ref)).toEqual(sent)
+    expect(await store.getRequest('someone-else', r0.ref)).toBeNull()
+    await expect(store.saveRequest('someone-else', sent)).rejects.toThrow(/another user/)
+    expect(await store.seedRequests(userId, [newRequest('req-0000bbbb', '01advertising-inc', 'us-ca'), newRequest('req-0000cccc', '33across-inc', 'us-ca')])).toBe(1)
+    expect((await store.listRequests(userId)).map((r) => r.ref).sort()).toEqual(['req-0000aaaa', 'req-0000cccc'])
+  })
+
+  it('stores messages encrypted, matches threads and tracks handling', async () => {
+    const outId = await store.addMessage(userId, {
+      ref: 'req-0000aaaa',
+      direction: 'out',
+      messageId: '<letter-1@mail.localhost>',
+      mail: { from: 'jordan.k7x2@mail.localhost', to: 'privacy@01advertising.com', subject: 'CCPA request: Jordan Lee [req-0000aaaa]', text: 'Name: Jordan Lee' },
+    })
+    const ids = await store.sentMessageIds(userId)
+    expect(ids.get('<letter-1@mail.localhost>')).toBe('req-0000aaaa')
+    expect(ids.get('letter-1@mail.localhost')).toBe('req-0000aaaa')
+
+    const inbound: InboundMail = {
+      to: 'jordan.k7x2@mail.localhost',
+      from: 'privacy@01advertising.com',
+      subject: 'Re: CCPA request: Jordan Lee [req-0000aaaa]',
+      text: 'We deleted Jordan Lee.',
+      messageId: '<reply-1@01advertising.com>',
+      inReplyTo: '<letter-1@mail.localhost>',
+      references: ['<letter-1@mail.localhost>'],
+      spf: 'pass',
+      dkim: 'pass',
+      receivedAt: Date.now() + 1000,
+      raw: 'From: privacy@01advertising.com\r\nReferences: <letter-1@mail.localhost>\r\n <older@x>\r\n\r\nWe deleted Jordan Lee.',
+    }
+    const first = await store.addInbound(userId, { mail: inbound, ref: 'req-0000aaaa', authentic: true })
+    expect(first.duplicate).toBe(false)
+    expect(await store.addInbound(userId, { mail: inbound, ref: 'req-0000aaaa', authentic: true })).toEqual({ id: first.id, duplicate: true })
+
+    const rows = await db.$client`select subject, text from messages where user_id = ${userId}`
+    for (const r of rows) {
+      expect(isEncrypted(r.subject)).toBe(true)
+      expect(isEncrypted(r.text)).toBe(true)
+    }
+    const rawKey = (await db.$client`select raw_key from messages where id = ${first.id}`)[0]!.raw_key as string
+    expect(files.get(rawKey)!.toString()).not.toContain('Jordan') // encrypted at rest
+
+    const pending = await store.unhandledInbound(userId)
+    expect(pending).toHaveLength(1)
+    expect(pending[0]).toMatchObject({ id: first.id, ref: 'req-0000aaaa', authentic: true })
+    expect(pending[0]!.mail).toMatchObject({ text: 'We deleted Jordan Lee.', subject: inbound.subject, references: ['<letter-1@mail.localhost>', '<older@x>'], spf: 'pass', receivedAt: inbound.receivedAt, raw: inbound.raw })
+
+    await store.markHandled(userId, first.id)
+    expect(await store.unhandledInbound(userId)).toHaveLength(0)
+    const listed = await store.listMessages(userId, { ref: 'req-0000aaaa' })
+    expect(listed.map((m) => m.id)).toEqual([outId, first.id])
+    expect((await store.lastOutbound(userId, 'req-0000aaaa'))?.messageId).toBe('<letter-1@mail.localhost>')
+  })
+
+  it('records form runs with an encrypted screenshot', async () => {
+    const png = Buffer.from('89504e47', 'hex')
+    const id = await store.addFormRun(userId, 'req-0000aaaa', { outcome: 'submitted', finalUrl: 'https://x.example/done', screenshot: png.toString('base64'), notes: 'ok', steps: 7, model: 'm', seconds: 12.6 })
+    const run = await store.getFormRun(userId, id)
+    expect(run).toMatchObject({ outcome: 'submitted', seconds: 13, steps: 7 })
+    expect(await store.readFile(run!.screenshotKey!)).toEqual(png)
+  })
+
+  it('tasks, events, wakes and push tokens', async () => {
+    const taskId = await store.addTask(userId, { ref: 'req-0000aaaa', kind: 'question', title: 'Q', body: 'B', options: ['Yes', 'No'] })
+    expect(tasksCreated).toContain(taskId)
+    expect(await store.listTasks(userId, 'open')).toMatchObject([{ id: taskId, options: ['Yes', 'No'], status: 'open' }])
+    expect(await store.resolveTask(userId, taskId, 'Yes')).toMatchObject({ status: 'done' })
+
+    await store.addEvent(userId, { actor: 'agent', kind: 'sent', ref: 'req-0000aaaa', summary: 'Sent', data: { a: 1 } })
+    expect((await store.listEvents(userId, { ref: 'req-0000aaaa' }))[0]).toMatchObject({ actor: 'agent', kind: 'sent', summary: 'Sent' })
+
+    const at = Date.now() + 86_400_000
+    await store.scheduleWake(userId, at, { type: 'deadline', ref: 'req-0000aaaa' })
+    expect(wakes).toEqual([{ userId, at, trigger: { type: 'deadline', ref: 'req-0000aaaa' } }])
+    expect((await store.getCustomer(userId))?.nextAgentRunAt).toBe(at)
+    await store.scheduleWake(userId, at + 1000, { type: 'tick' })
+    expect((await store.getCustomer(userId))?.nextAgentRunAt).toBe(at) // keeps the earliest
+
+    await store.addPushToken(userId, 'ExponentPushToken[abc]', 'ios')
+    await store.addPushToken(userId, 'ExponentPushToken[abc]', 'android')
+    expect(await store.listPushTokens(userId)).toEqual([{ token: 'ExponentPushToken[abc]', platform: 'android' }])
+    await store.removePushTokens(['ExponentPushToken[abc]'])
+    expect(await store.listPushTokens(userId)).toEqual([])
+  })
+
+  it('throws on scheduleWake without a scheduler', async () => {
+    const bare = createStore(db, { cipher: createCipher(KEY) })
+    await expect(bare.scheduleWake(userId, Date.now(), { type: 'tick' })).rejects.toThrow(/no scheduler/)
+  })
+})

@@ -1,0 +1,87 @@
+// Inbound mail pipeline, shared by mail-poll (pull drivers), POST /api/inbound/ses (push) and POST /api/dev/reply:
+// find the customer by mailbox → core.authenticate() against our sent Message-IDs and the broker's domains → store
+// with the verdict → activity event → enqueue an agent turn { type: 'inbound' }.
+
+import { randomUUID } from 'node:crypto'
+import type { InboundMail } from '@brokerhub/contracts'
+import { authenticate, domainOf, type Broker } from '@brokerhub/core'
+import { BROKERS } from './views.ts'
+import type { Deps } from './wiring.ts'
+
+export type InboundOutcome =
+  | { status: 'unknown_mailbox' }
+  | { status: 'stored'; userId: string; id: string; ref: string | null; authentic: boolean; reason?: string; duplicate: boolean }
+
+export async function handleInbound(deps: Deps, mail: InboundMail): Promise<InboundOutcome> {
+  const customer = await deps.store.findCustomerByMailbox(mail.to)
+  if (!customer) {
+    deps.log.warn('inbound mail for unknown mailbox', { toDomain: domainOf(mail.to) })
+    return { status: 'unknown_mailbox' }
+  }
+  const userId = customer.userId
+  const [sent, requests] = await Promise.all([deps.store.sentMessageIds(userId), deps.store.listRequests(userId)])
+  const brokerOfRef = new Map(requests.map((r) => [r.ref, r.brokerId]))
+  const brokerFor = (ref: string): Broker | undefined => {
+    const id = brokerOfRef.get(ref)
+    return id ? BROKERS.get(id) : undefined
+  }
+
+  const meta = { from: mail.from, subject: mail.subject, references: mail.references, spf: mail.spf, dkim: mail.dkim, ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}) }
+  const verdict = authenticate(meta, sent, brokerFor)
+  const ref = verdict.ok ? verdict.ref : null
+  const reason = verdict.ok ? undefined : verdict.reason
+
+  const stored = await deps.store.addInbound(userId, { mail, ref, authentic: verdict.ok, ...(reason ? { reason } : {}) })
+  if (stored.duplicate) {
+    deps.log.info('inbound duplicate ignored', { userId, id: stored.id })
+    return { status: 'stored', userId, id: stored.id, ref, authentic: verdict.ok, ...(reason ? { reason } : {}), duplicate: true }
+  }
+
+  const brokerName = ref ? brokerFor(ref)?.name : undefined
+  await deps.store.addEvent(userId, {
+    actor: verdict.ok ? 'broker' : 'system',
+    kind: verdict.ok ? 'mail_received' : 'mail_unverified',
+    ref,
+    summary: verdict.ok ? `Reply from ${brokerName ?? 'the broker'}` : `Mail that could not be verified as from a broker (${reason})`,
+    data: { messageId: stored.id, via: verdict.ok ? verdict.via : null, senderDomain: domainOf(mail.from) },
+  })
+  await deps.jobs.enqueueTurn(userId, { type: 'inbound', messageId: stored.id })
+  deps.log.info('inbound stored', { userId, id: stored.id, ref, authentic: verdict.ok, reason })
+  return { status: 'stored', userId, id: stored.id, ref, authentic: verdict.ok, ...(reason ? { reason } : {}), duplicate: false }
+}
+
+/** dev: a reply as the broker would send it — from its own domain, SPF/DKIM pass, threaded on our last letter. */
+export async function buildDevReply(deps: Deps, userId: string, input: { ref: string; text: string; from?: string }): Promise<InboundMail | null> {
+  const [request, customer] = await Promise.all([deps.store.getRequest(userId, input.ref), deps.store.getCustomer(userId)])
+  if (!request || !customer?.mailbox) return null
+  const broker = BROKERS.get(request.brokerId)
+  const domain = broker?.domains[0] ?? 'broker.example'
+  const from = input.from ?? (broker?.email && broker.email.endsWith('@' + domain) ? broker.email : `privacy@${domain}`)
+  const last = await deps.store.lastOutbound(userId, request.ref)
+  const subject = last ? (last.subject.startsWith('Re:') ? last.subject : `Re: ${last.subject}`) : `Re: Your privacy request [${request.ref}]`
+  const messageId = `<dev-${randomUUID()}@${domain}>`
+  const receivedAt = Date.now()
+  const headers = [
+    `From: ${from}`,
+    `To: ${customer.mailbox}`,
+    `Subject: ${subject}`,
+    `Message-ID: ${messageId}`,
+    ...(last ? [`In-Reply-To: ${last.messageId}`, `References: ${last.messageId}`] : []),
+    `Date: ${new Date(receivedAt).toUTCString()}`,
+    `Authentication-Results: dev.brokerhub; spf=pass smtp.mailfrom=${domain}; dkim=pass header.d=${domain}`,
+    'Content-Type: text/plain; charset=utf-8',
+  ]
+  return {
+    to: customer.mailbox,
+    from,
+    subject,
+    text: input.text,
+    messageId,
+    ...(last ? { inReplyTo: last.messageId } : {}),
+    references: last ? [last.messageId] : [],
+    spf: 'pass',
+    dkim: 'pass',
+    receivedAt,
+    raw: headers.join('\r\n') + '\r\n\r\n' + input.text,
+  }
+}

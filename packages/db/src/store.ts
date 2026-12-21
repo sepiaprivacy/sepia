@@ -1,0 +1,647 @@
+// The Postgres implementation of the contracts `Store` (what the agent may read and change), plus the extra queries
+// the API needs (`AppStore`). PII is encrypted on the way in and decrypted on the way out, so callers only ever see
+// plaintext. Wake-ups are delegated to an injected scheduler (pg-boss in the API), so this package has no job queue.
+
+import { randomBytes, randomUUID } from 'node:crypto'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
+import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, Store, Task } from '@brokerhub/contracts'
+import type { JurisdictionId, Profile, ReplyKind, Request } from '@brokerhub/core'
+import type { Db } from './client.ts'
+import type { Cipher } from './crypto.ts'
+import { user } from './auth-schema.ts'
+import { customers, events, formRuns, messages, pushTokens, requests, tasks } from './schema.ts'
+
+/** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
+export interface FileStore {
+  put(key: string, data: Uint8Array): Promise<void>
+  get(key: string): Promise<Buffer | null>
+}
+
+export type WakeScheduler = (userId: string, at: number, trigger: AgentTrigger) => Promise<void>
+
+export interface StoreOptions {
+  cipher: Cipher
+  /** Enqueues the delayed agent turn. The API passes pg-boss; without it `scheduleWake` throws. */
+  scheduleWake?: WakeScheduler
+  files?: FileStore
+  /** Called after a task row is written (push notifications). Errors are swallowed. */
+  onTaskCreated?: (userId: string, task: Task) => void | Promise<void>
+  now?: () => number
+}
+
+export interface KnownEmailRecord {
+  address: string
+  verifiedAt: number | null
+  token?: string
+}
+
+export interface Authorization {
+  signedName: string
+  signedAt: number
+  ip: string | null
+  userAgent: string | null
+  version: string
+}
+
+export interface Customer {
+  userId: string
+  legalName: string | null
+  jurisdiction: JurisdictionId | null
+  city: string | null
+  region: string | null
+  country: string | null
+  phone: string | null
+  knownEmails: KnownEmailRecord[]
+  mailbox: string | null
+  status: 'onboarding' | 'active' | 'paused'
+  authorization: Authorization | null
+  firstLettersApprovedAt: number | null
+  lastAgentRunAt: number | null
+  nextAgentRunAt: number | null
+  createdAt: number
+}
+
+export type CustomerPatch = Partial<Omit<Customer, 'userId' | 'createdAt' | 'knownEmails'>>
+
+export interface StoredMessage {
+  id: string
+  ref: string | null
+  direction: 'out' | 'in'
+  messageId: string
+  inReplyTo: string | null
+  from: string
+  to: string
+  subject: string
+  text: string
+  spf: string | null
+  dkim: string | null
+  authentic: boolean | null
+  authReason: string | null
+  classifiedAs: ReplyKind | null
+  quote: string | null
+  rawKey: string | null
+  handledAt: number | null
+  at: number
+}
+
+export interface StoredFormRun {
+  id: string
+  ref: string
+  outcome: FillResult['outcome']
+  model: string
+  steps: number
+  seconds: number
+  finalUrl: string | null
+  screenshotKey: string | null
+  notes: string
+  at: number
+}
+
+export interface AppStore extends Store {
+  readonly db: Db
+  // users and customers
+  ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
+  getUser(id: string): Promise<{ id: string; email: string; name: string | null } | null>
+  getCustomer(userId: string): Promise<Customer | null>
+  ensureCustomer(userId: string): Promise<Customer>
+  updateCustomer(userId: string, patch: CustomerPatch): Promise<Customer>
+  findCustomerByMailbox(address: string): Promise<Customer | null>
+  /** Customers the daily tick should wake: approved and not paused. */
+  listActiveUserIds(): Promise<string[]>
+  setAgentRun(userId: string, run: { lastRunAt?: number | null; nextRunAt?: number | null }): Promise<void>
+  // known emails
+  addKnownEmail(userId: string, address: string): Promise<{ token: string | null; alreadyVerified: boolean }>
+  confirmEmailToken(token: string): Promise<{ userId: string; address: string } | null>
+  // requests
+  /** Insert requests that do not exist yet (by ref, or by user + broker). Returns how many were inserted. */
+  seedRequests(userId: string, list: Request[]): Promise<number>
+  // messages
+  addInbound(userId: string, m: { mail: InboundMail; ref: string | null; authentic: boolean; reason?: string }): Promise<{ id: string; duplicate: boolean }>
+  listMessages(userId: string, opts?: { ref?: string; limit?: number }): Promise<StoredMessage[]>
+  lastOutbound(userId: string, ref: string): Promise<StoredMessage | null>
+  // form runs, tasks, events
+  listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
+  getFormRun(userId: string, id: string): Promise<StoredFormRun | null>
+  listTasks(userId: string, status?: Task['status']): Promise<Task[]>
+  getTask(userId: string, id: string): Promise<Task | null>
+  resolveTask(userId: string, id: string, answer: string | null, status?: 'done' | 'dismissed'): Promise<Task | null>
+  listEvents(userId: string, opts?: { ref?: string; limit?: number }): Promise<ActivityItem[]>
+  // push
+  addPushToken(userId: string, token: string, platform: string): Promise<void>
+  listPushTokens(userId: string): Promise<{ token: string; platform: string }[]>
+  removePushTokens(tokens: string[]): Promise<void>
+  // files
+  readFile(key: string): Promise<Buffer | null>
+}
+
+const id = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
+const opt = <T>(v: T | null | undefined): T | undefined => (v === null ? undefined : v)
+const bare = (messageId: string) => messageId.trim().replace(/^<|>$/g, '')
+
+/** References header from raw RFC 822 source (unfolded), for thread matching on stored inbound mail. */
+export function referencesFromRaw(raw: string): string[] {
+  const head = raw.split(/\r?\n\r?\n/, 1)[0] ?? ''
+  const unfolded = head.replace(/\r?\n[ \t]+/g, ' ')
+  const line = unfolded.split(/\r?\n/).find((l) => /^references:/i.test(l))
+  if (!line) return []
+  return line.slice(line.indexOf(':') + 1).match(/<[^>]+>/g) ?? []
+}
+
+export function createStore(db: Db, options: StoreOptions): AppStore {
+  const { cipher } = options
+  const now = options.now ?? Date.now
+  const enc = (v: string | null | undefined) => (v == null ? null : cipher.encrypt(v))
+  const dec = (v: string | null | undefined) => (v == null ? null : cipher.decrypt(v))
+
+  const toCustomer = (row: typeof customers.$inferSelect): Customer => ({
+    userId: row.userId,
+    legalName: dec(row.legalName),
+    jurisdiction: row.jurisdiction as JurisdictionId | null,
+    city: dec(row.city),
+    region: dec(row.region),
+    country: row.country,
+    phone: dec(row.phone),
+    knownEmails: row.knownEmails.map((e) => ({ ...e, address: cipher.decrypt(e.address) })),
+    mailbox: row.mailbox,
+    status: row.status,
+    authorization: row.authorization ? { ...row.authorization, signedName: cipher.decrypt(row.authorization.signedName) } : null,
+    firstLettersApprovedAt: row.firstLettersApprovedAt,
+    lastAgentRunAt: row.lastAgentRunAt,
+    nextAgentRunAt: row.nextAgentRunAt,
+    createdAt: row.createdAt,
+  })
+
+  const toRequest = (row: typeof requests.$inferSelect): Request => {
+    const r: Request = {
+      ref: row.ref,
+      brokerId: row.brokerId,
+      jurisdiction: row.jurisdiction as JurisdictionId,
+      channel: row.channel as Request['channel'],
+      state: row.state as Request['state'],
+      escalation: Math.min(2, Math.max(0, row.escalation)) as Request['escalation'],
+      refusals: row.refusals,
+      answered: row.answered as ReplyKind[],
+      deletionChased: row.deletionChased,
+    }
+    if (row.sentAt != null) r.sentAt = row.sentAt
+    if (row.dueAt != null) r.dueAt = row.dueAt
+    if (row.closedAt != null) r.closedAt = row.closedAt
+    return r
+  }
+
+  const requestValues = (userId: string, r: Request) => ({
+    ref: r.ref,
+    userId,
+    brokerId: r.brokerId,
+    jurisdiction: r.jurisdiction,
+    channel: r.channel,
+    state: r.state,
+    escalation: r.escalation,
+    refusals: r.refusals,
+    answered: r.answered,
+    deletionChased: r.deletionChased,
+    sentAt: r.sentAt ?? null,
+    dueAt: r.dueAt ?? null,
+    closedAt: r.closedAt ?? null,
+    updatedAt: now(),
+  })
+
+  const toMessage = (row: typeof messages.$inferSelect): StoredMessage => ({
+    id: row.id,
+    ref: row.ref,
+    direction: row.direction,
+    messageId: row.messageId,
+    inReplyTo: row.inReplyTo,
+    from: row.fromAddr,
+    to: row.toAddr,
+    subject: cipher.decrypt(row.subject),
+    text: cipher.decrypt(row.text),
+    spf: row.spf,
+    dkim: row.dkim,
+    authentic: row.authentic,
+    authReason: row.authReason,
+    classifiedAs: row.classifiedAs as ReplyKind | null,
+    quote: dec(row.quote),
+    rawKey: row.rawKey,
+    handledAt: row.handledAt,
+    at: row.at,
+  })
+
+  const toTask = (row: typeof tasks.$inferSelect): Task => ({
+    id: row.id,
+    ref: row.ref,
+    kind: row.kind as Task['kind'],
+    title: row.title,
+    body: row.body,
+    options: row.options,
+    status: row.status,
+    createdAt: row.createdAt,
+  })
+
+  const toFormRun = (row: typeof formRuns.$inferSelect): StoredFormRun => ({
+    id: row.id,
+    ref: row.ref,
+    outcome: row.outcome as StoredFormRun['outcome'],
+    model: row.model,
+    steps: row.steps,
+    seconds: row.seconds,
+    finalUrl: row.finalUrl,
+    screenshotKey: row.screenshotKey,
+    notes: row.notes,
+    at: row.at,
+  })
+
+  const putFile = async (key: string, data: Uint8Array): Promise<string | null> => {
+    if (!options.files) return null
+    await options.files.put(key, cipher.encryptBytes(data))
+    return key
+  }
+  const readFile = async (key: string): Promise<Buffer | null> => {
+    if (!options.files) return null
+    const data = await options.files.get(key)
+    return data ? cipher.decryptBytes(data) : null
+  }
+
+  async function getCustomer(userId: string) {
+    const [row] = await db.select().from(customers).where(eq(customers.userId, userId))
+    return row ? toCustomer(row) : null
+  }
+
+  async function insertMessage(
+    userId: string,
+    m: { ref: string | null; direction: 'out' | 'in'; mail: OutboundMail | InboundMail; messageId: string; classifiedAs?: ReplyKind; quote?: string },
+    extra: { authentic?: boolean; reason?: string } = {},
+  ): Promise<{ id: string; duplicate: boolean }> {
+    const inbound = 'receivedAt' in m.mail ? (m.mail as InboundMail) : null
+    const msgId = id('msg')
+    const rawKey = inbound?.raw ? await putFile(`raw/${userId}/${msgId}.eml`, Buffer.from(inbound.raw, 'utf8')) : null
+    const inserted = await db
+      .insert(messages)
+      .values({
+        id: msgId,
+        userId,
+        ref: m.ref,
+        direction: m.direction,
+        messageId: m.messageId,
+        inReplyTo: m.mail.inReplyTo ?? null,
+        fromAddr: m.mail.from,
+        toAddr: m.mail.to,
+        subject: cipher.encrypt(m.mail.subject),
+        text: cipher.encrypt(m.mail.text),
+        spf: inbound?.spf ?? null,
+        dkim: inbound?.dkim ?? null,
+        authentic: extra.authentic ?? null,
+        authReason: extra.reason ?? null,
+        classifiedAs: m.classifiedAs ?? null,
+        quote: enc(m.quote),
+        rawKey,
+        at: inbound?.receivedAt ?? now(),
+      })
+      .onConflictDoNothing({ target: [messages.userId, messages.messageId] })
+      .returning({ id: messages.id })
+    if (inserted[0]) return { id: inserted[0].id, duplicate: false }
+    const [existing] = await db.select({ id: messages.id }).from(messages).where(and(eq(messages.userId, userId), eq(messages.messageId, m.messageId)))
+    if (!existing) throw new Error('message insert conflicted but no row found')
+    return { id: existing.id, duplicate: true }
+  }
+
+  const store: AppStore = {
+    db,
+
+    // ───────────── contracts Store ─────────────
+
+    async getProfile(userId) {
+      const c = await getCustomer(userId)
+      if (!c || !c.legalName || !c.jurisdiction) return null
+      const profile: Profile & { userId: string; firstLettersApprovedAt: number | null; paused: boolean } = {
+        userId,
+        legalName: c.legalName,
+        replyTo: c.mailbox ?? '',
+        knownEmails: c.knownEmails.filter((e) => e.verifiedAt != null).map((e) => e.address),
+        jurisdiction: c.jurisdiction,
+        firstLettersApprovedAt: c.firstLettersApprovedAt,
+        paused: c.status === 'paused',
+      }
+      if (c.city) profile.city = c.city
+      if (c.region) profile.region = c.region
+      if (c.country) profile.country = c.country
+      if (c.phone) profile.phone = c.phone
+      return profile
+    },
+
+    async listRequests(userId) {
+      const rows = await db.select().from(requests).where(eq(requests.userId, userId)).orderBy(asc(requests.brokerId))
+      return rows.map(toRequest)
+    },
+
+    async getRequest(userId, ref) {
+      const [row] = await db.select().from(requests).where(and(eq(requests.userId, userId), eq(requests.ref, ref)))
+      return row ? toRequest(row) : null
+    },
+
+    async saveRequest(userId, request) {
+      const values = requestValues(userId, request)
+      const { ref: _ref, userId: _user, ...set } = values
+      const rows = await db
+        .insert(requests)
+        .values(values)
+        .onConflictDoUpdate({ target: requests.ref, set, setWhere: eq(requests.userId, userId) })
+        .returning({ ref: requests.ref })
+      if (!rows[0]) throw new Error(`request ${request.ref} belongs to another user`)
+    },
+
+    async addMessage(userId, m) {
+      return (await insertMessage(userId, m)).id
+    },
+
+    async unhandledInbound(userId) {
+      const rows = await db
+        .select()
+        .from(messages)
+        .where(and(eq(messages.userId, userId), eq(messages.direction, 'in'), isNull(messages.handledAt)))
+        .orderBy(asc(messages.at))
+      return Promise.all(
+        rows.map(async (row) => {
+          const m = toMessage(row)
+          const raw = row.rawKey ? (await readFile(row.rawKey))?.toString('utf8') ?? '' : ''
+          const references = raw ? referencesFromRaw(raw) : m.inReplyTo ? [m.inReplyTo] : []
+          const mail: InboundMail = {
+            to: m.to,
+            from: m.from,
+            subject: m.subject,
+            text: m.text,
+            messageId: m.messageId,
+            references,
+            spf: (m.spf ?? 'unknown') as InboundMail['spf'],
+            dkim: (m.dkim ?? 'unknown') as InboundMail['dkim'],
+            receivedAt: m.at,
+            raw,
+          }
+          if (m.inReplyTo) mail.inReplyTo = m.inReplyTo
+          const item: { id: string; ref: string | null; mail: InboundMail; authentic: boolean; reason?: string } = { id: m.id, ref: m.ref, mail, authentic: m.authentic ?? false }
+          if (m.authReason) item.reason = m.authReason
+          return item
+        }),
+      )
+    },
+
+    async markHandled(userId, messageId) {
+      // Accepts our row id (what unhandledInbound returns) or the RFC Message-ID.
+      await db
+        .update(messages)
+        .set({ handledAt: now() })
+        .where(and(eq(messages.userId, userId), or(eq(messages.id, messageId), eq(messages.messageId, messageId))))
+    },
+
+    async sentMessageIds(userId) {
+      const rows = await db
+        .select({ messageId: messages.messageId, ref: messages.ref })
+        .from(messages)
+        .where(and(eq(messages.userId, userId), eq(messages.direction, 'out'), isNotNull(messages.ref)))
+      const map = new Map<string, string>()
+      for (const r of rows) {
+        if (!r.ref) continue
+        // Drivers differ on angle brackets; register both spellings so thread matching never misses.
+        const b = bare(r.messageId)
+        map.set(b, r.ref)
+        map.set(`<${b}>`, r.ref)
+      }
+      return map
+    },
+
+    async addFormRun(userId, ref, result) {
+      const runId = id('form')
+      const screenshotKey = result.screenshot ? await putFile(`screenshots/${userId}/${runId}.png`, Buffer.from(result.screenshot, 'base64')) : null
+      await db.insert(formRuns).values({
+        id: runId,
+        userId,
+        ref,
+        outcome: result.outcome,
+        model: result.model,
+        steps: result.steps,
+        seconds: Math.round(result.seconds),
+        finalUrl: result.finalUrl,
+        screenshotKey,
+        notes: result.notes,
+        at: now(),
+      })
+      return runId
+    },
+
+    async addTask(userId, t) {
+      const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: t.title, body: t.body, options: t.options, status: 'open' as const, createdAt: now() }
+      await db.insert(tasks).values(row)
+      if (options.onTaskCreated) {
+        try {
+          await options.onTaskCreated(userId, toTask({ ...row, answer: null, resolvedAt: null }))
+        } catch {
+          // notifications never fail the write
+        }
+      }
+      return row.id
+    },
+
+    async addEvent(userId, e) {
+      await db.insert(events).values({ id: id('evt'), userId, ref: e.ref, actor: e.actor, kind: e.kind, summary: e.summary, data: e.data ?? null, at: now() })
+    },
+
+    async scheduleWake(userId, at, trigger) {
+      if (!options.scheduleWake) throw new Error('scheduleWake: no scheduler injected into createStore')
+      await options.scheduleWake(userId, at, trigger)
+      const t = now()
+      await db
+        .update(customers)
+        .set({
+          nextAgentRunAt: sql`CASE WHEN ${customers.nextAgentRunAt} IS NULL OR ${customers.nextAgentRunAt} < ${t} OR ${customers.nextAgentRunAt} > ${at} THEN ${at}::bigint ELSE ${customers.nextAgentRunAt} END`,
+        })
+        .where(eq(customers.userId, userId))
+    },
+
+    // ───────────── API extras ─────────────
+
+    async ensureUser(u) {
+      await db
+        .insert(user)
+        .values({ id: u.id, email: u.email, name: u.name ?? '', emailVerified: true })
+        .onConflictDoNothing()
+    },
+
+    async getUser(userId) {
+      const [row] = await db.select({ id: user.id, email: user.email, name: user.name }).from(user).where(eq(user.id, userId))
+      return row ? { id: row.id, email: row.email, name: row.name || null } : null
+    },
+
+    getCustomer,
+
+    async ensureCustomer(userId) {
+      await db.insert(customers).values({ userId, createdAt: now() }).onConflictDoNothing()
+      const c = await getCustomer(userId)
+      if (!c) throw new Error('customer insert failed')
+      return c
+    },
+
+    async updateCustomer(userId, patch) {
+      const set: Partial<typeof customers.$inferInsert> = {}
+      if ('legalName' in patch) set.legalName = enc(patch.legalName)
+      if ('jurisdiction' in patch) set.jurisdiction = patch.jurisdiction ?? null
+      if ('city' in patch) set.city = enc(patch.city)
+      if ('region' in patch) set.region = enc(patch.region)
+      if ('country' in patch) set.country = patch.country ?? null
+      if ('phone' in patch) set.phone = enc(patch.phone)
+      if ('mailbox' in patch) set.mailbox = patch.mailbox ? patch.mailbox.toLowerCase() : null
+      if (patch.status) set.status = patch.status
+      if ('authorization' in patch) set.authorization = patch.authorization ? { ...patch.authorization, signedName: cipher.encrypt(patch.authorization.signedName) } : null
+      if ('firstLettersApprovedAt' in patch) set.firstLettersApprovedAt = patch.firstLettersApprovedAt ?? null
+      if ('lastAgentRunAt' in patch) set.lastAgentRunAt = patch.lastAgentRunAt ?? null
+      if ('nextAgentRunAt' in patch) set.nextAgentRunAt = patch.nextAgentRunAt ?? null
+      if (Object.keys(set).length) await db.update(customers).set(set).where(eq(customers.userId, userId))
+      const c = await getCustomer(userId)
+      if (!c) throw new Error(`no customer ${userId}`)
+      return c
+    },
+
+    async findCustomerByMailbox(address) {
+      const clean = (address.match(/<([^>]+)>/)?.[1] ?? address).trim().toLowerCase()
+      const [row] = await db.select().from(customers).where(eq(customers.mailbox, clean))
+      return row ? toCustomer(row) : null
+    },
+
+    async listActiveUserIds() {
+      const rows = await db
+        .select({ userId: customers.userId })
+        .from(customers)
+        .where(and(eq(customers.status, 'active'), isNotNull(customers.firstLettersApprovedAt)))
+      return rows.map((r) => r.userId)
+    },
+
+    async setAgentRun(userId, run) {
+      const set: Partial<typeof customers.$inferInsert> = {}
+      if (run.lastRunAt !== undefined) set.lastAgentRunAt = run.lastRunAt
+      if (run.nextRunAt !== undefined) set.nextAgentRunAt = run.nextRunAt
+      if (Object.keys(set).length) await db.update(customers).set(set).where(eq(customers.userId, userId))
+    },
+
+    async addKnownEmail(userId, address) {
+      const c = await getCustomer(userId)
+      if (!c) throw new Error(`no customer ${userId}`)
+      const lower = address.trim().toLowerCase()
+      const list = c.knownEmails
+      const existing = list.find((e) => e.address.toLowerCase() === lower)
+      if (existing?.verifiedAt != null) return { token: null, alreadyVerified: true }
+      const token = randomBytes(24).toString('base64url')
+      const next = existing ? list.map((e) => (e === existing ? { ...e, token } : e)) : [...list, { address: lower, verifiedAt: null, token }]
+      await db
+        .update(customers)
+        .set({ knownEmails: next.map((e) => ({ ...e, address: cipher.encrypt(e.address) })) })
+        .where(eq(customers.userId, userId))
+      return { token, alreadyVerified: false }
+    },
+
+    async confirmEmailToken(token) {
+      if (!token) return null
+      const [row] = await db
+        .select()
+        .from(customers)
+        .where(sql`${customers.knownEmails} @> ${JSON.stringify([{ token }])}::jsonb`)
+      if (!row) return null
+      let address = ''
+      const next = row.knownEmails.map((e) => {
+        if (e.token !== token) return e
+        address = cipher.decrypt(e.address)
+        return { address: e.address, verifiedAt: now() }
+      })
+      await db.update(customers).set({ knownEmails: next }).where(eq(customers.userId, row.userId))
+      return { userId: row.userId, address }
+    },
+
+    async seedRequests(userId, list) {
+      if (!list.length) return 0
+      let inserted = 0
+      for (let i = 0; i < list.length; i += 500) {
+        const rows = await db
+          .insert(requests)
+          .values(list.slice(i, i + 500).map((r) => requestValues(userId, r)))
+          .onConflictDoNothing()
+          .returning({ ref: requests.ref })
+        inserted += rows.length
+      }
+      return inserted
+    },
+
+    async addInbound(userId, m) {
+      const extra: { authentic: boolean; reason?: string } = { authentic: m.authentic }
+      if (m.reason) extra.reason = m.reason
+      return insertMessage(userId, { ref: m.ref, direction: 'in', mail: m.mail, messageId: m.mail.messageId }, extra)
+    },
+
+    async listMessages(userId, opts = {}) {
+      const where = opts.ref ? and(eq(messages.userId, userId), eq(messages.ref, opts.ref)) : eq(messages.userId, userId)
+      const rows = await db.select().from(messages).where(where).orderBy(asc(messages.at)).limit(opts.limit ?? 500)
+      return rows.map(toMessage)
+    },
+
+    async lastOutbound(userId, ref) {
+      const [row] = await db
+        .select()
+        .from(messages)
+        .where(and(eq(messages.userId, userId), eq(messages.ref, ref), eq(messages.direction, 'out')))
+        .orderBy(desc(messages.at))
+        .limit(1)
+      return row ? toMessage(row) : null
+    },
+
+    async listFormRuns(userId, ref) {
+      const rows = await db.select().from(formRuns).where(and(eq(formRuns.userId, userId), eq(formRuns.ref, ref))).orderBy(asc(formRuns.at))
+      return rows.map(toFormRun)
+    },
+
+    async getFormRun(userId, runId) {
+      const [row] = await db.select().from(formRuns).where(and(eq(formRuns.userId, userId), eq(formRuns.id, runId)))
+      return row ? toFormRun(row) : null
+    },
+
+    async listTasks(userId, status) {
+      const where = status ? and(eq(tasks.userId, userId), eq(tasks.status, status)) : eq(tasks.userId, userId)
+      const rows = await db.select().from(tasks).where(where).orderBy(desc(tasks.createdAt))
+      return rows.map(toTask)
+    },
+
+    async getTask(userId, taskId) {
+      const [row] = await db.select().from(tasks).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId)))
+      return row ? toTask(row) : null
+    },
+
+    async resolveTask(userId, taskId, answer, status = 'done') {
+      const [row] = await db
+        .update(tasks)
+        .set({ status, answer, resolvedAt: now() })
+        .where(and(eq(tasks.userId, userId), eq(tasks.id, taskId)))
+        .returning()
+      return row ? toTask(row) : null
+    },
+
+    async listEvents(userId, opts = {}) {
+      const where = opts.ref ? and(eq(events.userId, userId), eq(events.ref, opts.ref)) : eq(events.userId, userId)
+      const rows = await db.select().from(events).where(where).orderBy(desc(events.at)).limit(opts.limit ?? 100)
+      return rows.map((r) => ({ id: r.id, at: r.at, actor: r.actor, kind: r.kind, ref: r.ref, summary: r.summary }))
+    },
+
+    async addPushToken(userId, token, platform) {
+      await db
+        .insert(pushTokens)
+        .values({ userId, token, platform, createdAt: now() })
+        .onConflictDoUpdate({ target: [pushTokens.userId, pushTokens.token], set: { platform } })
+    },
+
+    async listPushTokens(userId) {
+      return db.select({ token: pushTokens.token, platform: pushTokens.platform }).from(pushTokens).where(eq(pushTokens.userId, userId))
+    },
+
+    async removePushTokens(list) {
+      if (list.length) await db.delete(pushTokens).where(inArray(pushTokens.token, list))
+    },
+
+    readFile,
+  }
+  return store
+}

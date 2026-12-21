@@ -1,0 +1,86 @@
+// Reads the variables docs/CONVENTIONS.md defines. Everything else in the API reads `Env`, never process.env.
+
+import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { Mode, PORTS } from '@brokerhub/contracts'
+
+export interface Env {
+  mode: Mode
+  port: number
+  /** 127.0.0.1 in self mode (no auth, so never reachable from the network); 0.0.0.0 otherwise. */
+  hostname: string
+  databaseUrl: string
+  publicUrl: string
+  appUrl: string
+  betterAuthSecret: string
+  encryptionKey: string
+  filesDir: string
+  mailDomain: string
+  selfMailbox: string | null
+  googleClientId: string | null
+  googleClientSecret: string | null
+  sesTopicArn: string | null
+  /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
+  raw: NodeJS.ProcessEnv
+}
+
+/** Load the repo-root `.env` (docs/CONVENTIONS.md) if present. Variables already set win. */
+export function loadDotEnv(path = resolve(import.meta.dirname, '../../../.env')): void {
+  if (existsSync(path)) process.loadEnvFile(path)
+}
+
+const DEV_SECRET ='brokerhub-dev-only-secret-change-me-0000000000'
+
+export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
+  const parsed = Mode.safeParse(raw.MODE ?? 'dev')
+  if (!parsed.success) throw new Error(`MODE must be dev, self or cloud (got ${raw.MODE})`)
+  const mode = parsed.data
+  const need = (name: string) => {
+    const v = raw[name]
+    if (!v) throw new Error(`${name} is required in ${mode} mode`)
+    return v
+  }
+  const filesDir = resolve(raw.FILES_DIR || '.data/files')
+
+  let betterAuthSecret = raw.BETTER_AUTH_SECRET ?? ''
+  let encryptionKey = raw.ENCRYPTION_KEY ?? ''
+  if (mode === 'cloud') {
+    betterAuthSecret = need('BETTER_AUTH_SECRET')
+    encryptionKey = need('ENCRYPTION_KEY')
+    need('PUBLIC_URL')
+    need('APP_URL')
+  }
+  if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
+  if (!encryptionKey) {
+    // dev: a fixed throwaway key. self: generate one on first boot and keep it next to the data it protects.
+    encryptionKey = mode === 'self' ? selfKey(filesDir) : createHash('sha256').update('brokerhub-dev-encryption-key').digest('base64')
+  }
+
+  return {
+    mode,
+    port: PORTS.api,
+    hostname: mode === 'self' ? '127.0.0.1' : '0.0.0.0',
+    databaseUrl: raw.DATABASE_URL || 'postgres://brokerhub:brokerhub@localhost:5432/brokerhub',
+    publicUrl: (raw.PUBLIC_URL || `http://localhost:${PORTS.api}`).replace(/\/$/, ''),
+    appUrl: (raw.APP_URL || `http://localhost:${PORTS.app}`).replace(/\/$/, ''),
+    betterAuthSecret,
+    encryptionKey,
+    filesDir,
+    mailDomain: raw.MAIL_DOMAIN || 'mail.localhost',
+    selfMailbox: raw.SELF_MAILBOX || null,
+    googleClientId: raw.GOOGLE_CLIENT_ID || null,
+    googleClientSecret: raw.GOOGLE_CLIENT_SECRET || null,
+    sesTopicArn: raw.SES_SNS_TOPIC_ARN || null,
+    raw,
+  }
+}
+
+function selfKey(filesDir: string): string {
+  const path = join(filesDir, '.encryption-key')
+  if (existsSync(path)) return readFileSync(path, 'utf8').trim()
+  mkdirSync(filesDir, { recursive: true })
+  const key = randomBytes(32).toString('base64')
+  writeFileSync(path, key + '\n', { mode: 0o600 })
+  return key
+}
