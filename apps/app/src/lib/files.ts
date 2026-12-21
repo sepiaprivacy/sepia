@@ -1,0 +1,69 @@
+// Handing a file to the person: a browser download on web; on iOS/Android a file in the app's cache handed to the
+// share sheet (Save to Files, AirDrop, email…). Used by the data export.
+
+import { Platform } from 'react-native'
+import { Directory, File, Paths } from 'expo-file-system'
+import * as Sharing from 'expo-sharing'
+
+/** Web: save a Blob through a temporary object-URL link. */
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  try {
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.rel = 'noopener'
+    a.style.display = 'none'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } finally {
+    // Give the browser a moment to start the download before the URL is revoked.
+    setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  }
+}
+
+/** Native: a fresh folder for exports in the cache (the OS may clear it; the share sheet is where people keep it). */
+export function exportsDir(): Directory {
+  const dir = new Directory(Paths.cache, 'exports')
+  dir.create({ idempotent: true, intermediates: true })
+  return dir
+}
+
+/** Native: open the share sheet for a saved file. Returns false when sharing is not available on this device. */
+export async function shareFile(file: File, mimeType: string, title: string): Promise<boolean> {
+  if (!(await Sharing.isAvailableAsync())) return false
+  await Sharing.shareAsync(file.uri, { mimeType, dialogTitle: title, UTI: mimeType === 'application/zip' ? 'public.zip-archive' : 'public.json' })
+  return true
+}
+
+/** Text content to the person, on any platform (the mock export uses it). */
+export async function deliverText(text: string, filename: string, mimeType: string): Promise<'download' | 'share' | 'saved'> {
+  if (Platform.OS === 'web') {
+    downloadBlob(new Blob([text], { type: mimeType }), filename)
+    return 'download'
+  }
+  const file = new File(exportsDir(), filename)
+  if (file.exists) file.delete()
+  file.create()
+  file.write(text)
+  return (await shareFile(file, mimeType, filename)) ? 'share' : 'saved'
+}
+
+/** `attachment; filename="sepia-export-….zip"` (or RFC 5987 filename*) -> the name, safe for a file system. */
+export function filenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback
+  const star = header.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i)?.[1]
+  const plain = header.match(/filename\s*=\s*"?([^";]+)"?/i)?.[1]
+  let name = star ? safeDecode(star.trim().replace(/^"|"$/g, '')) : plain?.trim()
+  name = name?.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').trim()
+  return name || fallback
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}

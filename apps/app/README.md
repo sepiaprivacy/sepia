@@ -124,10 +124,32 @@ App (tabs; a left rail on wide screens): **Home** (progress ring, waiting / need
 stacked bar by group, "Needs you" cards with answer buttons, live agent status, latest activity), **Requests**
 (search, status filters, list → **request detail** with facts, letters and replies, form runs with screenshots, and
 a timeline), **Activity** (the agent's feed by day), **Settings** (pause/resume, run now in dev/self, known emails,
-mailbox, notifications, appearance, sign out, delete account placeholder, reset demo). Pull to refresh everywhere;
+mailbox, notifications, **Your data**, appearance, sign out, reset demo). Pull to refresh everywhere;
 the dashboard refetches every 30 s while the app is in the foreground.
 
-Also `/register`, `/sign-in`, `/invite`, `/family`, `/pricing` and `/auth/callback`.
+Also `/register`, `/sign-in`, `/invite`, `/family`, `/pricing`, `/delete-account`, `/goodbye` and `/auth/callback`.
+
+## Your data (export and deletion)
+
+Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
+
+- **Download my data** (`GET /api/account/export`, for the active profile). Web: fetched with the session cookie and
+  the `X-Sepia-Profile` header, then saved through an object-URL link with the name from `Content-Disposition`.
+  iOS/Android: `expo-file-system` downloads it into the cache with the cookie and profile headers, then `expo-sharing`
+  opens the share sheet (`src/lib/files.ts`). The server allows 3 exports per profile per hour (`export_rate_limited`).
+- **Delete my account** → `/delete-account`: what is deleted, what deletion can't reach (requests already sent,
+  brokers' own records, backups expiring within 30 days, an anonymous deletion count), the household consequences
+  (an owner with other adults or invites must remove them first, `owner_must_transfer_or_remove`; an owner whose
+  household holds only dependents ticks a box to delete their data too, `deleteDependents: true`; a member is just
+  removed), "Download my data first", and DELETE typed before the button works. `DELETE /api/account` never carries
+  `X-Sepia-Profile`. Afterwards the app forgets the session, active profile, cached queries, onboarding progress and
+  "this device has an account" (`session.forgetLocally()`), and shows `/goodbye`, which is outside the auth gate.
+- **Viewing a dependent** (guardian): "Download Maya's data" and "Delete Maya's data permanently" →
+  `/delete-account?profile=<id>` → `DELETE /api/household/members/:id?purge=1`, then back to your own profile and
+  `/family` with a notice. Plain "Remove" in Family only detaches a dependent and keeps their data.
+
+Mock mode implements the same rules against the fixtures, including the 3-per-hour limit and both 409s. The mock has
+no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.json`, not a fake `.zip`.
 
 ## Design
 
@@ -141,7 +163,6 @@ weight to the matching font file. Confirmations use an in-app dialog (`src/compo
 ## What is stubbed
 
 - **Paywall:** free during beta (`src/billing/index.ts` documents where RevenueCat and Stripe plug in).
-- **Delete account:** shows a placeholder dialog; there is no API route yet.
 - **Web push:** not implemented (needs a service worker and VAPID keys); web users are told they get email.
 - **Push tokens on devices** need an EAS project id (`extra.eas.projectId` in app config) once the app is on EAS.
 - **Authorization text** lives in `src/onboarding/authorizationText.ts` and needs legal review.
@@ -151,7 +172,6 @@ weight to the matching font file. Confirmations use an in-app dialog (`src/compo
 - `GET /api/authorization` returning the versioned authorization text, so the server stores exactly what was signed
   (today the app renders it locally and sends only `signedName` + `agree`).
 - `DELETE /api/onboarding/emails/:address` (remove a known email) and a "resend confirmation" route.
-- `DELETE /api/account` (account deletion: revoke authorization, close mailbox, erase mail and screenshots).
 - `Task` could carry the broker name; `ActivityItem` could carry the broker name and a screenshot URL so the feed
   can show the "confirmation screenshot" inline.
 - `formRuns[].screenshotUrl` should be an absolute or API-relative URL the app can load with the session cookie

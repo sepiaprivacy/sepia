@@ -1,12 +1,16 @@
-import { HOUSEHOLD_ROUTES, PROFILE_HEADER, ROUTES, type Dashboard, type Household, type Me, type RequestDetail, type Task } from '@sepia/contracts'
+import { Platform } from 'react-native'
+import { File } from 'expo-file-system'
+import { ACCOUNT_ROUTES, HOUSEHOLD_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type Dashboard, type Household, type Me, type RequestDetail, type Task } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
+import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
 import { getActiveProfile } from './profile'
-import { ApiError, type Api } from './types'
+import { ApiError, type Api, type ExportResult } from './types'
 
-const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES } as const
+const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES } as const
 type RouteName = keyof typeof ALL_ROUTES
-const HOUSEHOLD_ROUTE_NAMES = new Set<string>(Object.keys(HOUSEHOLD_ROUTES))
+/** Routes that act on the signed-in user, not the active profile: they never carry X-Sepia-Profile. */
+const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), 'deleteAccount', 'purgeDependent'])
 
 /** Split a contracts route ("POST /api/tasks/:id/resolve") and fill its params. */
 function route(name: RouteName, params: Record<string, string> = {}): { method: string; path: string } {
@@ -40,15 +44,63 @@ async function call<T>(name: RouteName, opts: { params?: Record<string, string>;
   }
   const text = await res.text()
   const data = text ? safeJson(text) : null
-  if (!res.ok) {
-    const fromBody = data && typeof data === 'object' ? (data as { error?: unknown; message?: unknown }) : null
-    // { error: code, message: human } (older routes may send only `error` as text).
-    const code = typeof fromBody?.error === 'string' && /^[a-z_]+$/.test(fromBody.error) ? fromBody.error : null
-    const detail = typeof fromBody?.message === 'string' ? fromBody.message : typeof fromBody?.error === 'string' && !code ? fromBody.error : null
-    const message = detail || res.statusText || `Request failed (${res.status})`
-    throw new ApiError(res.status, message, code)
-  }
+  if (!res.ok) throw errorFrom(res, data)
   return data as T
+}
+
+/** `{ error: code, message: human, ...details }` (older routes may send only `error` as text) -> ApiError. */
+function errorFrom(res: Response, data: unknown): ApiError {
+  const fromBody = data && typeof data === 'object' ? (data as { error?: unknown; message?: unknown }) : null
+  const code = typeof fromBody?.error === 'string' && /^[a-z_]+$/.test(fromBody.error) ? fromBody.error : null
+  const detail = typeof fromBody?.message === 'string' ? fromBody.message : typeof fromBody?.error === 'string' && !code ? fromBody.error : null
+  const message = detail || res.statusText || `Request failed (${res.status})`
+  return new ApiError(res.status, message, code, fromBody as Record<string, unknown> | null)
+}
+
+const exportFallbackName = () => `sepia-export-${new Date().toISOString().slice(0, 10)}.zip`
+
+/**
+ * GET /api/account/export for the active profile. Web: fetch with the browser's cookie, then save the blob. Native:
+ * download straight to a file with the session cookie and profile header, then open the share sheet.
+ */
+async function exportData(): Promise<ExportResult> {
+  const { path } = route('exportData')
+  const url = config.apiUrl + path
+  const headers: Record<string, string> = { accept: 'application/zip' }
+  const profile = getActiveProfile()
+  if (profile) headers[PROFILE_HEADER] = profile
+
+  if (Platform.OS === 'web') {
+    let res: Response
+    try {
+      res = await fetch(url, { headers, credentials: 'include' })
+    } catch {
+      throw new ApiError(0, `Can't reach Sepia at ${config.apiUrl}. Check your connection.`)
+    }
+    if (!res.ok) {
+      const text = await res.text()
+      throw errorFrom(res, text ? safeJson(text) : null)
+    }
+    const filename = filenameFromDisposition(res.headers.get('content-disposition'), exportFallbackName())
+    downloadBlob(await res.blob(), filename)
+    return { filename, via: 'download' }
+  }
+
+  const cookie = await authCookieHeader()
+  if (cookie) headers.cookie = cookie
+  let file: File
+  try {
+    // A directory destination: the file is named from Content-Disposition. Rejects on any non-2xx status.
+    file = await File.downloadFileAsync(url, exportsDir(), { headers, idempotent: true })
+  } catch (e) {
+    const status = Number(String(e instanceof Error ? e.message : e).match(/\b([45]\d\d)\b/)?.[1] ?? 0)
+    if (status === 429) throw new ApiError(429, 'Too many exports', 'export_rate_limited')
+    if (status === 401) throw new ApiError(401, 'Signed out', 'unauthorized')
+    if (status === 403) throw new ApiError(403, 'Forbidden', 'profile_forbidden')
+    throw new ApiError(status, status ? `The export failed (${status}). Try again.` : `Can't reach Sepia at ${config.apiUrl}. Check your connection.`)
+  }
+  const filename = file.name || exportFallbackName()
+  return { filename, via: (await shareFile(file, 'application/zip', filename)) ? 'share' : 'saved' }
 }
 
 /**
@@ -94,4 +146,8 @@ export const httpApi: Api = {
   addDependent: (input) => call<Household>('addDependent', { body: input }),
   removeMember: (profileId) => call<Household | null>('removeMember', { params: { profileId } }),
   leaveHousehold: () => call<null>('leave'),
+
+  exportData,
+  deleteAccount: (input) => call<AccountDeleted>('deleteAccount', { body: input }),
+  purgeDependent: (profileId) => call<Household | null>('purgeDependent', { params: { profileId }, body: { confirm: 'DELETE' } }),
 }

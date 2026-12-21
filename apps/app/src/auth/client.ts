@@ -48,6 +48,27 @@ export async function acceptCallbackCookie(setCookie: string): Promise<void> {
   authClient.$store.notify('$sessionSignal')
 }
 
+/**
+ * Forget the session on this device without asking the server (after account deletion the server has already
+ * deleted every session, so a normal sign-out call would fail). Native: drop the stored cookie. Web: the cookie now
+ * names no session; Better Auth re-checks and reports signed out.
+ */
+export async function clearLocalAuth(): Promise<void> {
+  try {
+    // The expo plugin clears its stored cookie before the request goes out, so this works even though the server
+    // answers that there is no session.
+    await authClient.signOut()
+  } catch {
+    // expected: the session no longer exists
+  }
+  if (Platform.OS !== 'web') {
+    const storage = storageAdapter(SecureStore)
+    await storage.setItemAsync(`${STORAGE_PREFIX}_cookie`, '{}').catch(() => {})
+    await storage.setItemAsync(`${STORAGE_PREFIX}_session_data`, 'null').catch(() => {})
+  }
+  authClient.$store.notify('$sessionSignal')
+}
+
 /** Cookie header for our own API calls on native (web relies on the browser's cookie jar). */
 export async function authCookieHeader(): Promise<string | null> {
   if (Platform.OS === 'web') return null

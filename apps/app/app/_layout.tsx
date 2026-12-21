@@ -54,6 +54,8 @@ function Navigator() {
         <Stack.Screen name="onboarding" options={{ animation: 'fade', gestureEnabled: false }} />
         <Stack.Screen name="pricing" options={{ animation: 'fade', title: 'Pricing' }} />
         <Stack.Screen name="family" options={{ animation: 'slide_from_right', title: 'Family' }} />
+        <Stack.Screen name="delete-account" options={{ animation: 'slide_from_bottom', title: 'Delete' }} />
+        <Stack.Screen name="goodbye" options={{ animation: 'fade', gestureEnabled: false }} />
         <Stack.Screen name="auth/callback" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen name="request/[ref]" options={{ headerShown: true, title: '', headerBackTitle: 'Back' }} />

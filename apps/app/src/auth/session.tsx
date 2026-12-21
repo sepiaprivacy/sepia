@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { mockAuth } from '../api/mock'
 import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
-import { authCallbackURL, authClient } from './client'
+import { authCallbackURL, authClient, clearLocalAuth } from './client'
 import { memory } from './memory'
 
 export interface SendLinkOptions {
@@ -23,6 +23,11 @@ export interface Session {
   /** Mock mode only: stands in for clicking the link in the email. */
   completeMockSignIn?(email: string): Promise<void>
   signOut(): Promise<void>
+  /**
+   * After the account was deleted: forget the session, the active profile, cached data and that this device ever had
+   * an account, without asking the server (it has already ended every session).
+   */
+  forgetLocally(): Promise<void>
 }
 
 const SessionContext = createContext<Session | null>(null)
@@ -33,7 +38,7 @@ export function useSession(): Session {
   return s
 }
 
-function useHasAccount(signedIn: boolean) {
+function useHasAccount(signedIn: boolean): [boolean | undefined, (v: boolean) => void] {
   const [hasAccount, setHasAccount] = useState<boolean | undefined>(undefined)
   useEffect(() => {
     void memory.hasAccount().then(setHasAccount)
@@ -44,11 +49,25 @@ function useHasAccount(signedIn: boolean) {
       void memory.markHasAccount()
     }
   }, [signedIn])
-  return hasAccount
+  return [hasAccount, setHasAccount]
 }
 
 function NoSignIn({ children }: { children: ReactNode }) {
-  const value = useMemo<Session>(() => ({ status: 'none', email: null, hasAccount: true, sendMagicLink: async () => {}, signOut: async () => {} }), [])
+  const qc = useQueryClient()
+  const value = useMemo<Session>(
+    () => ({
+      status: 'none',
+      email: null,
+      hasAccount: true,
+      sendMagicLink: async () => {},
+      signOut: async () => {},
+      forgetLocally: async () => {
+        await forgetUser()
+        qc.clear()
+      },
+    }),
+    [qc],
+  )
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
 
@@ -58,13 +77,19 @@ async function forgetUser() {
   await memory.setReturnTo(null)
 }
 
+/** The account is gone: this device should greet the next person as new (/register, not /sign-in). */
+async function forgetAccount() {
+  await forgetUser()
+  await memory.forgetAccount()
+}
+
 function MockSession({ children }: { children: ReactNode }) {
   const qc = useQueryClient()
   const [email, setEmail] = useState<string | null | undefined>(undefined)
   useEffect(() => {
     void mockAuth.session().then(setEmail)
   }, [])
-  const hasAccount = useHasAccount(!!email)
+  const [hasAccount, setHasAccount] = useHasAccount(!!email)
   const completeMockSignIn = useCallback(
     async (address: string) => {
       await mockAuth.signIn(address)
@@ -93,8 +118,15 @@ function MockSession({ children }: { children: ReactNode }) {
         setEmail(null)
         qc.clear()
       },
+      forgetLocally: async () => {
+        await mockAuth.signOut()
+        await forgetAccount()
+        setHasAccount(false)
+        setEmail(null)
+        qc.clear()
+      },
     }),
-    [email, hasAccount, completeMockSignIn, qc],
+    [email, hasAccount, setHasAccount, completeMockSignIn, qc],
   )
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
@@ -103,7 +135,7 @@ function LiveSession({ children }: { children: ReactNode }) {
   const qc = useQueryClient()
   const { data, isPending } = authClient.useSession()
   const email = data?.user?.email ?? null
-  const hasAccount = useHasAccount(!!email)
+  const [hasAccount, setHasAccount] = useHasAccount(!!email)
   useEffect(() => {
     // A new session (magic link return) changes what /api/me says.
     void qc.invalidateQueries()
@@ -131,8 +163,14 @@ function LiveSession({ children }: { children: ReactNode }) {
         await forgetUser()
         qc.clear()
       },
+      forgetLocally: async () => {
+        await clearLocalAuth()
+        await forgetAccount()
+        setHasAccount(false)
+        qc.clear()
+      },
     }),
-    [email, isPending, hasAccount, qc],
+    [email, isPending, hasAccount, setHasAccount, qc],
   )
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
