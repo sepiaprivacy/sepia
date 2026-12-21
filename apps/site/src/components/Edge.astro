@@ -10,7 +10,7 @@ const kind = from === 'paper' ? 'paper-ink' : 'ink-paper'
 </div>
 
 <style>
-  .edge { position: relative; height: clamp(150px, 26vh, 300px); background: var(--ink); }
+  .edge { position: relative; height: clamp(150px, 26svh, 300px); background: var(--ink); }
   .edge::before { content: ''; position: absolute; inset: 0 0 50% 0; background: var(--paper); }
   .edge--ink-paper { background: var(--paper); }
   .edge--ink-paper::before { background: var(--ink); }

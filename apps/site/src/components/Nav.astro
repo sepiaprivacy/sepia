@@ -29,7 +29,7 @@ const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
         <GitHubMark size={14} /><span class="nav__gh-l">GitHub</span>{stars !== null && <span class="nav__gh-n num">{compact(stars)}</span>}
       </a>
       <a class="nav__signin" href={links.signIn}>Sign in</a>
-      <a class="btn btn--paper nav__cta" href={links.audit}>Free audit<span class="dot" aria-hidden="true"></span></a>
+      <a class="btn btn--paper nav__cta" href={links.audit}>Free audit</a>
       <details class="nav__menu" data-menu>
         <summary aria-label="Menu"><span class="nav__menu-l">Menu</span><span class="nav__plus" aria-hidden="true"></span></summary>
         <div class="nav__sheet">
@@ -39,7 +39,7 @@ const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
             <a href={links.signIn}>Sign in</a>
             <a href={links.repo} target="_blank" rel="noopener noreferrer" class="nav__sheet-gh" aria-label={ghLabel}><GitHubMark size={20} />GitHub{stars !== null && <span class="label num">{compact(stars)} stars</span>}</a>
           </nav>
-          <a class="btn btn--paper" href={links.audit}>Run free audit<span class="dot" aria-hidden="true"></span></a>
+          <a class="btn btn--paper" href={links.audit}>Run free audit</a>
         </div>
       </details>
     </div>
@@ -72,7 +72,6 @@ const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
   .nav__signin, .nav__gh { display: none; }
   .nav__gh-n { padding: 1px 5px; border-radius: 3px; background: rgb(241 238 231 / 0.1); color: var(--on-ink); font-size: 0.6875rem; }
   .nav__cta { --h: 44px; padding: 0 16px; border-radius: 7px; }
-  .nav__cta .dot { top: 6px; right: 6px; width: 4px; height: 4px; }
 
   .nav__menu summary {
     list-style: none; cursor: pointer; height: 44px; padding: 0 14px; border-radius: 7px; display: inline-flex; align-items: center; gap: 10px;

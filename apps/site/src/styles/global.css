@@ -96,7 +96,6 @@ button { font: inherit; color: inherit; }
 .btn--ghost:hover { background: var(--paper-3); }
 .ink .btn--ghost { background: rgb(241 238 231 / 0.1); color: var(--on-ink); }
 .ink .btn--ghost:hover { background: rgb(241 238 231 / 0.18); }
-.btn .dot { position: absolute; top: 7px; right: 7px; width: 5px; height: 5px; }
 .btn--sm { --h: 36px; padding: 0 14px; font-size: 0.75rem; }
 
 .arrow-link { font-family: var(--f-mono); font-size: 0.8125rem; text-transform: uppercase; text-decoration: none; display: inline-flex; gap: 8px; align-items: center; min-height: 44px; }

@@ -1,14 +1,21 @@
-// The motion engine: one requestAnimationFrame loop for the whole page. Lenis smooths the mouse wheel only (touch keeps
-// the platform's own momentum); every scene registers a frame callback that runs only while it is on screen.
+// The motion engine: one requestAnimationFrame loop for the whole page, running only while some scene is on screen.
+// With a mouse, Lenis smooths the wheel. On touch screens there is no Lenis at all (it listens to touch and wheel
+// with passive: false), so the browser's own momentum scrolling is untouched.
 //
 // Nothing in the loop reads layout. Element positions are measured once, cached as page offsets, and re-measured only
-// when the window or the page height changes; each frame works from window.scrollY alone and writes transforms and
-// opacity. With prefers-reduced-motion there is no smooth scrolling and no loop: scenes paint one composed frame.
+// when the layout really changes. The viewport height used for scroll maths is the small viewport (100svh), which
+// stays put while iOS Safari's address bar slides in and out; on touch screens, resizes that only change the height
+// are ignored entirely. Each frame works from window.scrollY and writes transforms and opacity.
+// With prefers-reduced-motion there is no loop: scenes paint one composed frame.
 
 import Lenis from 'lenis'
 
 export const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
 export const motion = !reduced
+/** Touch-first devices: no smooth-scroll library, lighter canvases. */
+export const coarse = matchMedia('(pointer: coarse)').matches
+/** Device pixel ratio cap for the canvases. */
+export const dprCap = (max = 2) => Math.min(max, coarse ? 1.5 : max)
 
 export type Frame = (time: number, dt: number) => void
 
@@ -16,10 +23,17 @@ const active = new Set<Frame>()
 let lenis: Lenis | null = null
 let last = 0
 let running = false
-/** Scroll position for this frame, read once after Lenis has moved the page. */
+let ticking = false
+/** Scroll position for this frame. */
 export let sy = 0
-/** Viewport height, cached. */
-export let vh = innerHeight
+
+// The small-viewport height, read from a 100svh probe: unlike innerHeight it doesn't change with the address bar.
+const probe = document.createElement('div')
+probe.setAttribute('aria-hidden', 'true')
+probe.style.cssText = 'position:absolute;top:0;left:0;width:0;height:100vh;height:100svh;visibility:hidden;pointer-events:none'
+document.documentElement.append(probe)
+/** Viewport height (small viewport), cached. */
+export let vh = probe.offsetHeight || innerHeight
 export let vw = innerWidth
 
 function loop(time: number) {
@@ -28,29 +42,27 @@ function loop(time: number) {
   lenis?.raf(time)
   sy = window.scrollY
   for (const f of active) f(time, dt)
-  requestAnimationFrame(loop)
+  // Idle when nothing is on screen and nothing is smoothing.
+  if (active.size || lenis) requestAnimationFrame(loop)
+  else { ticking = false; last = 0 }
 }
+const kick = () => { if (!ticking && running) { ticking = true; requestAnimationFrame(loop) } }
 
 export function start() {
   if (running || reduced) return
   running = true
   document.documentElement.classList.add('motion')
-  lenis = new Lenis({
-    lerp: 0.085,
-    smoothWheel: true,
-    syncTouch: false,
-    wheelMultiplier: 0.85,
-    anchors: { offset: -96 },
-    autoRaf: false,
-  })
-  requestAnimationFrame(loop)
+  if (!coarse) {
+    lenis = new Lenis({ lerp: 0.085, smoothWheel: true, syncTouch: false, wheelMultiplier: 0.85, anchors: { offset: -96 }, autoRaf: false })
+  }
+  kick()
 }
 
 /** Run `frame` every animation frame while `el` is within (or near) the viewport. */
 export function whileVisible(el: Element, frame: Frame, margin = '15% 0px') {
   if (reduced) return
   new IntersectionObserver(
-    ([e]) => (e!.isIntersecting ? active.add(frame) : active.delete(frame)),
+    ([e]) => { if (e!.isIntersecting) { active.add(frame); kick() } else active.delete(frame) },
     { rootMargin: margin },
   ).observe(el)
 }
@@ -64,7 +76,7 @@ const read = (el: Element): Box => {
   return { top: r.top + window.scrollY, height: r.height }
 }
 function remeasure() {
-  vh = innerHeight
+  vh = probe.offsetHeight || innerHeight
   vw = innerWidth
   sy = window.scrollY
   for (const el of boxes.keys()) boxes.set(el, read(el))
@@ -75,8 +87,22 @@ const schedule = () => {
   if (queued) return
   queued = requestAnimationFrame(() => { queued = 0; remeasure() })
 }
-addEventListener('resize', schedule)
-new ResizeObserver(schedule).observe(document.documentElement)
+let lastW = innerWidth
+addEventListener('resize', () => {
+  // On touch screens the address bar changes only the height: nothing on the page depends on it, so do nothing.
+  if (coarse && innerWidth === lastW) return
+  lastW = innerWidth
+  schedule()
+}, { passive: true })
+// Content height changes (a FAQ answer opening, fonts arriving) still re-measure, on every device.
+let lastDocH = 0
+new ResizeObserver(([e]) => {
+  const hgt = Math.round(e!.contentRect.height)
+  if (hgt === lastDocH) return
+  lastDocH = hgt
+  schedule()
+}).observe(document.body)
+
 
 /** An element's page offset and height, measured once and kept current on resize. Don't use on sticky elements. */
 export function box(el: Element): Box {
@@ -113,8 +139,11 @@ export function fit(canvas: HTMLCanvasElement, onResize: (w: number, h: number, 
   const apply = (entries: ResizeObserverEntry[]) => {
     const r = entries[0]!.contentRect
     const nw = Math.round(r.width), nh = Math.round(r.height)
-    const nd = Math.min(maxDpr, devicePixelRatio || 1)
+    const nd = Math.min(dprCap(maxDpr), devicePixelRatio || 1)
     if (nw === w && nh === h && nd === dpr) return
+    // On touch screens a height-only change (the address bar) keeps the backing store: the canvas stretches by a few
+    // pixels for a moment rather than being reallocated and redrawn from scratch mid-scroll.
+    if (coarse && w && nw === w && nd === dpr) return
     w = nw; h = nh; dpr = nd
     canvas.width = Math.max(1, Math.round(w * dpr))
     canvas.height = Math.max(1, Math.round(h * dpr))
