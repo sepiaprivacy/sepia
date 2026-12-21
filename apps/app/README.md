@@ -14,8 +14,10 @@ From the repo root, after `pnpm install`:
 ```sh
 # Whole app on fixtures, no backend (cloud mode: magic-link sign-in is simulated)
 EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app web        # http://localhost:8081
-# Jump straight to an established dashboard (or open http://localhost:8081/?demo=dashboard on web)
+# Jump straight to an established dashboard with a household (you, Sam with totals only, Maya a dependent child)
+# (or open http://localhost:8081/?demo=dashboard on web)
 EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MOCK_START=dashboard pnpm --filter @sepia/app web
+# Try accepting an invite: http://localhost:8081/invite?token=demo-invite-7Kq2xP9mW4rT
 # Self-hosted mode: no sign-in, no authorization step
 EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MODE=self pnpm --filter @sepia/app web
 
@@ -62,32 +64,61 @@ Cloud mode only. `src/auth/client.ts` creates the Better Auth client at `${EXPO_
 - **iOS/Android:** `callbackURL` is `sepiaprivacy://auth/callback`. The API needs Better Auth's `expo()` server plugin
   and `sepiaprivacy://` in `trustedOrigins`; the plugin appends the session cookie to the deep link, and
   `app/auth/callback.tsx` stores it.
-- **Self / dev mode:** no sign-in at all; every request is the one local user.
+- **Google:** "Continue with Google" (`signIn.social`) shows when `EXPO_PUBLIC_AUTH_GOOGLE=1` (always in mock mode);
+  the API has no route that lists configured providers.
+- **Self mode:** no sign-in at all; every request is the one local user. No families UI.
 
-Onboarding progress is saved on the device, so the magic-link round trip (or a restart) resumes on the same screen.
+**Registration comes first.** In cloud/dev, every app route is behind `useAuthGate()` (`src/auth/guard.tsx`): signed-out
+visitors go to `/register`, or `/sign-in` if this device has signed in before. Routes:
+
+- `/register?intent=audit|protect|family` — "Create your account" (magic link, Google), copy tailored by `intent`; the
+  intent also preselects the plan in onboarding. The marketing site links here.
+- `/sign-in` — returning customers. Both take `?next=<in-app path>` to continue after the link.
+- `/invite?token=…` — from an invite email. Signed out: register or sign in, then return here (the path rides on the
+  magic link's `callbackURL` as `?next=` and is also kept on the device). Signed in: an explicit "Accept and join"
+  (it explains that the household sees totals only), then `/family`.
+- `/auth/callback` — where links land; continues to `?next=` or the gate.
+
+## Families and profiles
+
+- **Active profile** (`src/api/profile.ts`, `src/profile/ProfileProvider.tsx`): null = your own profile, else a
+  dependent's `profileId`. `src/api/http.ts` adds `X-Sepia-Profile` to every customer call when set, and never to
+  household routes; `resourceHeaders()` gives the same headers to `ApiImage` for form-run screenshots (web fetches a
+  blob, native passes `headers`). Persisted per device; cleared on sign-out; reset to you if the household no longer
+  lists that profile as `canManage`. Switching cancels in-flight profile queries and resets them.
+- **`/family`**: create a household; members with role/kind/status badges, your and your dependents' progress, other
+  adults' totals only; "Open"/"Set up" a dependent (switches profile); invite an adult (member/admin) and revoke
+  pending invites; add a dependent (legal name, child / adult I care for, legal attestation); remove; leave. Actions
+  follow `role` and `canManage`; the owner sees why they can't leave while others remain (`owner_cannot_leave`).
+- **Switcher**: "Viewing: Maya ▾" at the top of Home when you manage dependents; other screens show a "viewing Maya"
+  banner with "Back to me". Home shows the household card; Settings has a Family section.
+- **Dependent onboarding**: the same flow with their copy ("What's Maya's full legal name?"), without notifications
+  and plan; the guardian signs the authorization on their behalf with the guardian's own saved legal name.
+- API errors carry `{ error: code, message }`; `ApiError` maps each code to friendly copy (`src/api/types.ts`).
 
 ## Screens
 
-Onboarding (`src/onboarding`, one route, 16 screens in cloud mode, 14 in self mode), in phases shown on the
-progress bar:
+Onboarding (`src/onboarding`, one route, after registration; 15 screens in cloud mode, 14 in self mode, 13 for a
+dependent), in phases shown on the progress bar. Progress is saved per profile on the device:
 
-1. **Welcome** — hook, Sepia waving, "Your name is for sale. Let's take it back."
-2. **Full legal name** (used in letters; first name personalises everything after)
-3. **Quiz:** how old is your main email address
+1. **Welcome** — "You're in. Now let's take your name back." (dependent: "Let's take Maya's name off the market.")
+2. **Full legal name** (used in letters; prefilled for a dependent)
+3. **Quiz:** how old is your main email address (dependent: "doesn't have one yet" option)
 4. **Quiz:** which of these have you done (multi-select)
 5. **Gut punch** — personal estimate of brokers holding a file on you (count-up), then the registry's own numbers:
    the brokers that denied the most deletion requests last year, and the hours it would take to do it yourself
 6. **What your agent does** — letters, replies, forms, deadlines
-7. **Where you live** — jurisdiction picker from `core.LAWS`, shows your law and its deadline; optional city
-8. **Save your progress** (cloud) — magic link, "check your inbox", auto-continues when the link is opened
-9. **Known emails** — add several; each gets a confirmation link; live confirmed/pending status
-10. **Authorization** (cloud) — the one-page text, typed full legal name + checkbox
-11. **Mailbox reveal** — "Your private privacy address is …" (waits for the server to create it)
-12. **First letter preview** — the real letter from `core.letter()` to Acxiom, in your name, from your mailbox
-13. **Approve first letters** — the first 20 brokers, `POST /api/onboarding/approve`
-14. **Notifications** — expo-notifications permission, Expo push token, `POST /api/push-token` (web: email copy)
-15. **Plan** — "Free while we're in beta"; `src/billing` is the seam for RevenueCat (native) and Stripe (web)
-16. **Launch** — confetti, Sepia celebrating, "Open my dashboard"
+7. **Where you live** — jurisdiction picker from `core.LAWS`; continuing saves the profile (`POST /api/onboarding/profile`)
+8. **Known emails** — your sign-in email shows as already confirmed; others get a confirmation link (a dependent may
+   have none)
+9. **Authorization** (cloud) — the one-page text, typed full legal name + checkbox (guardian version for dependents)
+10. **Mailbox reveal** — "Your private privacy address is …" (waits for the server to create it)
+11. **First letter preview** — the real letter from `core.letter()` to Acxiom, in your name, from your mailbox
+12. **Approve first letters** — the first 20 brokers, `POST /api/onboarding/approve`
+13. **Notifications** — expo-notifications permission, Expo push token, `POST /api/push-token` (web: email copy)
+14. **Plan** — Free audit / Sepia Privacy / Sepia Family from `@sepia/brand`, all free during beta via `src/billing`;
+    choosing Family leads to creating the household after launch
+15. **Launch** — ink-splash confetti, Sepia celebrating
 
 App (tabs; a left rail on wide screens): **Home** (progress ring, waiting / needs you / overdue / escalate tiles,
 stacked bar by group, "Needs you" cards with answer buttons, live agent status, latest activity), **Requests**
@@ -96,7 +127,16 @@ a timeline), **Activity** (the agent's feed by day), **Settings** (pause/resume,
 mailbox, notifications, appearance, sign out, delete account placeholder, reset demo). Pull to refresh everywhere;
 the dashboard refetches every 30 s while the app is in the foreground.
 
-Also `sign-in` (returning customers) and `auth/callback`.
+Also `/register`, `/sign-in`, `/invite`, `/family`, `/pricing` and `/auth/callback`.
+
+## Design
+
+Theme tokens (`src/theme/tokens.ts`) come from `@sepia/brand`: warm paper (`#F6F1E7`) and sepia ink in light mode, the
+"abyss" palette in dark mode. Green (`accent`) is only for the primary action; highlights, links, selection and
+progress use sepia (`brand`) or ink. Every text/background pair is AA in both schemes. Fraunces (display) and Inter
+(text) are bundled in `assets/fonts` (SIL OFL) and loaded by `expo-font`: no runtime network fetch. `<Text>` maps a
+weight to the matching font file. Confirmations use an in-app dialog (`src/components/Confirm.tsx`), not
+`window.confirm`.
 
 ## What is stubbed
 
@@ -118,3 +158,8 @@ Also `sign-in` (returning customers) and `auth/callback`.
   (the app prefixes relative paths with `EXPO_PUBLIC_API_URL`).
 - A way to tell when onboarding's email step is "done" (the contract has no call; the app moves on itself).
 - Better Auth server: `magicLink` plugin, `expo()` plugin, `trustedOrigins` with the web origin and `sepiaprivacy://`.
+- Households: `HouseholdMember` has no `relationship` (child / managed adult), so the authorization text can't say
+  which, and lists can't label "Child". No ownership-transfer route (an owner can't leave while others remain). No
+  route listing the auth providers configured (Google is a build flag). No plan/entitlement on `Me` and no billing
+  route, so the plan chosen in onboarding is kept on the device. `AuthorizeInput` has no field saying who signed for
+  a dependent (the server infers the guardian from the session). `core.letter()` has no guardian line for minors.

@@ -19,7 +19,10 @@ export function Screen({
   width = 'wide',
   contentStyle,
   topInset = true,
+  top,
 }: {
+  /** Above the title: the profile switcher or the "viewing someone else" banner. */
+  top?: ReactNode
   children: ReactNode
   title?: string
   subtitle?: string
@@ -42,8 +45,8 @@ export function Screen({
         onRefresh ? (
           <RefreshControl
             refreshing={refreshing}
-            tintColor={c.accent}
-            colors={[c.accent]}
+            tintColor={c.brand}
+            colors={[c.brand]}
             onRefresh={async () => {
               setRefreshing(true)
               haptics.select()
@@ -58,6 +61,7 @@ export function Screen({
       }
     >
       <View style={[{ width: '100%', maxWidth: width === 'wide' ? maxContentWidth : maxColumnWidth + 120, alignSelf: 'center', gap: space.xl }, contentStyle]}>
+        {top}
         {title ? (
           <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
             <View style={{ flexShrink: 1 }}>

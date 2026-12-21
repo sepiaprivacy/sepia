@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Image, Pressable, View } from 'react-native'
+import { Pressable, View } from 'react-native'
+import { ApiImage } from '../../src/components/ApiImage'
 import { Stack, useLocalSearchParams } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { LAWS, type JurisdictionId } from '@sepia/core'
@@ -9,7 +10,7 @@ import { MOCK_SCREENSHOT } from '../../src/api/mock'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
 import { Card, Chip, ErrorState, Loading, Pill, SectionTitle } from '../../src/components/ui'
-import { config } from '../../src/lib/config'
+
 import { longDate, relative, shortDate, time } from '../../src/lib/format'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { radius, space } from '../../src/theme/tokens'
@@ -23,10 +24,8 @@ const OUTCOME: Record<FormOutcome, { label: string; tone: 'good' | 'warn' | 'bad
   failed: { label: 'Failed', tone: 'bad' },
 }
 
-function screenshotSource(url: string) {
-  if (url === MOCK_SCREENSHOT) return require('../../assets/mock/form-confirmation.png')
-  return { uri: url.startsWith('http') ? url : `${config.apiUrl}${url}` }
-}
+/** The mock's stand-in confirmation screenshot (real ones come from the API through ApiImage). */
+const MOCK_IMAGE = require('../../assets/mock/form-confirmation.png')
 
 export default function RequestScreen() {
   const { ref } = useLocalSearchParams<{ ref: string }>()
@@ -122,10 +121,10 @@ function Message({ m, initiallyOpen }: { m: RequestDetail['messages'][number]; i
   const [open, setOpen] = useState(initiallyOpen)
   const out = m.direction === 'out'
   return (
-    <Card padded={false} style={{ overflow: 'hidden', borderLeftWidth: 3, borderLeftColor: out ? c.accent : c.group.waiting }}>
+    <Card padded={false} style={{ overflow: 'hidden', borderLeftWidth: 3, borderLeftColor: out ? c.brand : c.group.waiting }}>
       <Pressable role="button" aria-expanded={open} accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={{ padding: space.lg, gap: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-          <Ionicons name={out ? 'arrow-up-circle' : 'arrow-down-circle'} size={18} color={out ? c.accent : c.group.waiting} />
+          <Ionicons name={out ? 'arrow-up-circle' : 'arrow-down-circle'} size={18} color={out ? c.brand : c.group.waiting} />
           <Text variant="caption" tone="muted" style={{ flex: 1 }}>
             {out ? 'Sent by your agent' : `From ${m.from}`} · {shortDate(m.at)} {time(m.at)}
           </Text>
@@ -134,7 +133,7 @@ function Message({ m, initiallyOpen }: { m: RequestDetail['messages'][number]; i
         <Text variant="bodyStrong" numberOfLines={open ? undefined : 1}>
           {m.subject}
         </Text>
-        {m.classifiedAs ? <Chip label={`Your agent read this as: ${m.classifiedAs.replace(/_/g, ' ')}`} icon="sparkles-outline" /> : null}
+        {m.classifiedAs ? <Chip label={`Your agent read this as: ${m.classifiedAs.replace(/_/g, ' ')}`} icon="reader-outline" /> : null}
       </Pressable>
       {open ? (
         <View style={{ paddingHorizontal: space.lg, paddingBottom: space.lg, gap: space.sm }}>
@@ -171,7 +170,7 @@ function FormRuns({ d }: { d: RequestDetail }) {
             </Text>
             {f.screenshotUrl ? (
               <View style={{ borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: c.line }}>
-                <Image source={screenshotSource(f.screenshotUrl)} style={{ width: '100%', aspectRatio: 16 / 10, backgroundColor: c.sunken }} resizeMode="contain" accessibilityLabel={`Screenshot of ${d.request.broker}'s confirmation page`} />
+                <ApiImage path={f.screenshotUrl} fallback={f.screenshotUrl === MOCK_SCREENSHOT ? MOCK_IMAGE : undefined} style={{ width: "100%", aspectRatio: 16 / 10, backgroundColor: c.sunken }} accessibilityLabel={`Screenshot of ${d.request.broker}'s confirmation page`} />
               </View>
             ) : null}
           </Card>
@@ -196,7 +195,7 @@ function Timeline({ d }: { d: RequestDetail }) {
               return (
                 <View key={e.id} style={{ flexDirection: 'row', gap: space.md }}>
                   <View style={{ alignItems: 'center', width: 12 }}>
-                    <View style={{ width: 10, height: 10, borderRadius: 5, marginTop: 5, backgroundColor: last ? c.accent : c.line, borderWidth: 2, borderColor: c.surface }} />
+                    <View style={{ width: 10, height: 10, borderRadius: 5, marginTop: 5, backgroundColor: last ? c.brand : c.line, borderWidth: 2, borderColor: c.surface }} />
                     {!last ? <View style={{ flex: 1, width: 2, backgroundColor: c.line }} /> : null}
                   </View>
                   <View style={{ flex: 1, paddingBottom: last ? 0 : space.lg }}>
