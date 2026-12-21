@@ -1,0 +1,31 @@
+---
+import { links } from '../lib/site'
+import { registry } from '../lib/registry'
+
+interface Props { title?: string; body?: string; secondary?: { href: string; label: string } }
+const {
+  title = 'Find out who is selling you.',
+  body = `The audit is free: a scan of the biggest people-search sites with a screenshot of every listing, and a report on all ${registry.brokers} brokers registered in California. No card, no ID.`,
+  secondary = { href: '/pricing', label: 'See plans' },
+} = Astro.props
+---
+
+<section class="cta section" aria-labelledby="cta-title">
+  <div class="wrap cta__in" data-reveal>
+    <h2 id="cta-title" class="h1" set:html={title} />
+    <div class="cta__side">
+      <p class="lede">{body}</p>
+      <div class="cta__acts">
+        <a class="btn btn--primary btn--lg" href={links.audit}>Run my free audit <span class="arrow" aria-hidden="true">→</span></a>
+        <a class="link" href={secondary.href}>{secondary.label}</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .cta { border-top: 1px solid var(--rule-strong); }
+  .cta__in { display: grid; gap: 32px; }
+  .cta__acts { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; margin-top: 32px; }
+  @media (min-width: 900px) { .cta__in { grid-template-columns: 1.2fr 1fr; gap: 64px; align-items: end; } }
+</style>

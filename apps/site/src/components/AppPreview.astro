@@ -1,0 +1,128 @@
+---
+// The dashboard, rebuilt in HTML/CSS with the app's own palette (apps/app/src/theme/tokens.ts, light scheme).
+// Broker names are fictional; the layout, states and wording follow the app.
+import { registry } from '../lib/registry'
+import { REF, broker } from '../lib/sample'
+
+const total = registry.brokers
+const groups = [
+  { key: 'removed', label: 'Removed', n: 214, color: '#0B7F57' },
+  { key: 'waiting', label: 'Waiting on broker', n: 297, color: '#1F5FD6' },
+  { key: 'needs', label: 'Needs you', n: 1, color: '#A75A00' },
+  { key: 'stuck', label: 'Escalating', n: 19, color: '#C8193F' },
+]
+const queued = total - groups.reduce((s, g) => s + g.n, 0)
+const all = [...groups, { key: 'queued', label: 'Queued', n: queued, color: '#5F6E84' }]
+
+const feed = [
+  { t: '09:14', what: `Sent CCPA request to ${broker.name.replace(', Inc.', '')}`, ref: REF, tone: 'ink' },
+  { t: '09:21', what: 'Filled the opt-out form on Fabrikam People Search, CAPTCHA solved', ref: 'req-9c04e7b1', tone: 'ink', shot: true },
+  { t: '10:02', what: 'Contoso Records asked for a photo ID. Refused, verification details sent instead', ref: 'req-55d2a0fe', tone: 'warn' },
+  { t: '11:40', what: 'Tailspin Lookup confirmed deletion in writing', ref: 'req-3e8f6c21', tone: 'ok' },
+  { t: '13:05', what: 'Litware Marketing passed its deadline. Reminder sent', ref: 'req-b71a92d3', tone: 'ink' },
+]
+---
+
+<div class="app" role="img" aria-label="Sepia Privacy dashboard: 214 brokers removed, 297 waiting, one decision needed, and a feed of what the agent did today.">
+  <div class="app__bar" aria-hidden="true">
+    <span class="app__url mono">app.sepiaprivacy.com</span>
+  </div>
+  <div class="app__body" aria-hidden="true">
+    <div class="app__main">
+      <div class="app__hello">
+        <p class="app__h">Good afternoon, Jordan</p>
+        <span class="pill"><span class="pulse"></span>Agent working…</span>
+      </div>
+
+      <div class="card">
+        <div class="card__row">
+          <p class="card__label">Progress</p>
+          <p class="card__label mono">{total} brokers</p>
+        </div>
+        <p class="big"><span>214</span> removed</p>
+        <div class="seg">{all.map((g) => <span style={`flex:${g.n};background:${g.color}`} />)}</div>
+        <ul class="legend">
+          {all.map((g) => <li><span class="sw" style={`background:${g.color}`} />{g.label}<b>{g.n}</b></li>)}
+        </ul>
+      </div>
+
+      <div class="card card--needs">
+        <p class="card__label" style="color:#A75A00">Needs you · 1</p>
+        <p class="needs__t">Ridgeline Data ignored the final notice</p>
+        <p class="needs__b">Sepia has a complaint ready for the California Privacy Protection Agency, with all three letters attached. File it in your name?</p>
+        <div class="needs__acts"><span class="b b--p">Review and file</span><span class="b">Give them a week</span></div>
+      </div>
+    </div>
+
+    <div class="app__side">
+      <div class="card card--feed">
+        <div class="card__row"><p class="card__label">Activity</p><p class="card__label mono">today</p></div>
+        <ol class="feed">
+          {feed.map((f) => (
+            <li class={`feed__i feed__i--${f.tone}`}>
+              <span class="feed__t mono">{f.t}</span>
+              <div>
+                <p>{f.what}</p>
+                <p class="mono feed__ref">{f.ref}{f.shot && <span class="shot">screenshot</span>}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  .app {
+    --bg: #F6F5F1; --surface: #FFFFFF; --sunken: #EEECE6; --line: #E2DFD6; --aink: #15201B; --amuted: #55615B; --afaint: #6F7A74; --accent: #0F7A5A;
+    background: var(--bg); color: var(--aink); border-radius: var(--r-lg); border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+    box-shadow: 0 40px 80px -48px rgb(42 29 21 / 0.45), 0 2px 8px -4px rgb(42 29 21 / 0.12);
+    overflow: hidden; font-family: var(--f-sans); font-size: 14px; line-height: 1.45;
+  }
+  .app__bar { height: 40px; border-bottom: 1px solid var(--line); background: var(--surface); display: grid; place-items: center; }
+  .app__url { font-size: 11px; color: var(--amuted); background: var(--sunken); padding: 3px 12px; border-radius: 6px; }
+  .app__body { display: grid; gap: 12px; padding: 16px; }
+  .app__main { display: grid; gap: 12px; align-content: start; }
+  .app__hello { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 4px 2px 6px; }
+  .app__h { font-size: 22px; font-weight: 800; letter-spacing: -0.4px; line-height: 1.2; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); font-size: 12.5px; color: var(--amuted); font-weight: 500; }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  @media (prefers-reduced-motion: no-preference) { .pulse { animation: pulse 1.4s ease-in-out infinite alternate; } }
+  @keyframes pulse { to { opacity: 0.25; } }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+  .card__row { display: flex; justify-content: space-between; align-items: baseline; }
+  .card__label { font-size: 11px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; color: var(--afaint); }
+  .card__label.mono { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .big { font-size: 15px; color: var(--amuted); margin-top: 6px; }
+  .big span { font-size: 34px; font-weight: 700; color: var(--aink); letter-spacing: -0.6px; font-variant-numeric: tabular-nums; margin-right: 4px; }
+  .seg { display: flex; gap: 2px; height: 10px; border-radius: 6px; overflow: hidden; margin-top: 12px; }
+  .seg span { min-width: 3px; }
+  .legend { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin-top: 14px; font-size: 12.5px; color: var(--amuted); }
+  .legend li { display: flex; align-items: center; gap: 8px; }
+  .legend b { margin-left: auto; color: var(--aink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .sw { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+
+  .card--needs { border-color: #E9C9A0; }
+  .needs__t { font-weight: 600; font-size: 15px; margin-top: 8px; }
+  .needs__b { color: var(--amuted); margin-top: 4px; font-size: 13px; }
+  .needs__acts { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .b { height: 34px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); display: inline-flex; align-items: center; font-weight: 600; font-size: 13px; }
+  .b--p { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  .feed { list-style: none; margin-top: 8px; }
+  .feed__i { display: grid; grid-template-columns: 44px 1fr; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
+  .feed__i:first-child { border-top: 0; }
+  .feed__t { color: var(--afaint); font-size: 11px; padding-top: 2px; }
+  .feed__ref { font-size: 11px; color: var(--afaint); margin-top: 2px; display: flex; gap: 8px; align-items: center; }
+  .feed__i--ok p:first-child { color: #0B7F57; font-weight: 600; }
+  .feed__i--warn p:first-child::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #A75A00; margin-right: 6px; vertical-align: 2px; }
+  .shot { font-family: var(--f-sans); font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; padding: 1px 6px; border-radius: 4px; background: var(--sunken); color: var(--amuted); }
+
+  @media (min-width: 820px) {
+    .app__body { grid-template-columns: 1.15fr 1fr; padding: 24px; gap: 16px; }
+    .card { padding: 20px; }
+    .app__h { font-size: 26px; }
+  }
+</style>

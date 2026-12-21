@@ -23,6 +23,23 @@ pnpm typecheck
 pnpm sync:brokers    # refresh packages/broker-data/data/brokers.json from the registries
 ```
 
+### Marketing site
+
+`apps/site` is the public website at sepiaprivacy.com: Astro, static output, a few hundred bytes of client JS. Plans,
+features, competitors and brand tokens come from `@sepia/brand`; the registry numbers are computed at build time from
+`packages/broker-data`; the sample letters are rendered with `@sepia/core`'s own templates.
+
+```sh
+pnpm --filter @sepia/site dev       # http://localhost:4321 (links to the app at http://localhost:8081)
+pnpm --filter @sepia/site build     # astro check + static build into apps/site/dist
+pnpm --filter @sepia/site preview   # serve the build on :4321 (stop with: pnpm --filter @sepia/site exec astro preview stop)
+```
+
+`PUBLIC_APP_URL` sets where "Sign in" and "Free audit" point (default `http://localhost:8081` in dev,
+`https://app.sepiaprivacy.com` in builds). In production the site is built into the web image
+(`deploy/Dockerfile.web`) and Caddy serves it at the apex domain, redirecting `www` (`SITE_HOST`, default
+`sepiaprivacy.com`).
+
 `prototype/` holds the first local-only experiments (a Python wrapper and a Vite dashboard). It is not part of the
 product. Its dashboard design carries over into `apps/web`.
 
