@@ -12,7 +12,8 @@ resource "aws_lightsail_instance" "server" {
   blueprint_id      = var.instance_blueprint_id
   bundle_id         = var.instance_bundle_id
   key_pair_name     = var.ssh_public_key == "" ? null : aws_lightsail_key_pair.deploy[0].name
-  user_data         = file("${path.module}/../../deploy/bootstrap.sh")
+  # Lightsail prepends its own setup and runs the result with /bin/sh (dash), so hand our script to bash explicitly.
+  user_data = "bash -s <<'SEPIA_BOOTSTRAP'\n${file("${path.module}/../../deploy/bootstrap.sh")}\nSEPIA_BOOTSTRAP\n"
 
   dynamic "add_on" {
     for_each = var.auto_snapshots ? [1] : []
