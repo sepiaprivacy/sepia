@@ -1,0 +1,105 @@
+import { useEffect, useState } from 'react'
+import { View } from 'react-native'
+import { Redirect, router, useLocalSearchParams } from 'expo-router'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { AcceptInviteInput } from '@sepia/contracts'
+import { api, ApiError, queryKeys } from '../src/api'
+import { AuthForm } from '../src/auth/AuthForm'
+import { AuthShell } from '../src/auth/AuthShell'
+import { memory } from '../src/auth/memory'
+import { useSession } from '../src/auth/session'
+import { Text } from '../src/components/Text'
+import { Button, Loading, Notice } from '../src/components/ui'
+import { familiesEnabled } from '../src/lib/config'
+import { haptics } from '../src/lib/haptics'
+import { useProfile } from '../src/profile/ProfileProvider'
+import { space } from '../src/theme/tokens'
+
+/**
+ * /invite?token=… from an invite email. Signed out: register (or sign in), then come back here. Signed in: accept,
+ * and land in the household. Accepting is explicit because it shares your progress totals with the household.
+ */
+export default function Invite() {
+  const { token = '' } = useLocalSearchParams<{ token?: string }>()
+  const session = useSession()
+  const qc = useQueryClient()
+  const { household, switchTo } = useProfile()
+  const [mode, setMode] = useState<'register' | 'signIn'>('register')
+  const path = `/invite?token=${encodeURIComponent(token)}`
+  const valid = AcceptInviteInput.safeParse({ token }).success
+
+  useEffect(() => {
+    if (valid && session.status === 'signedOut') void memory.setReturnTo(path)
+    if (session.hasAccount) setMode('signIn')
+  }, [valid, session.status, session.hasAccount, path])
+
+  const accept = useMutation({
+    mutationFn: () => api.acceptInvite(token),
+    onSuccess: async (h) => {
+      haptics.success()
+      await memory.setReturnTo(null)
+      await switchTo(null)
+      qc.setQueryData(queryKeys.household, h)
+      router.replace({ pathname: '/family', params: { joined: '1' } })
+    },
+  })
+
+  if (!familiesEnabled) return <Redirect href="/" />
+  if (session.status === 'loading') return <Loading />
+
+  if (!valid) {
+    return (
+      <AuthShell pose="sad" eyebrow="Invite" title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
+        <Button label="Go to Sepia" onPress={() => router.replace('/')} />
+      </AuthShell>
+    )
+  }
+
+  if (session.status === 'signedOut') {
+    return (
+      <AuthShell
+        pose="envelope"
+        eyebrow="You're invited"
+        title="Join your family on Sepia."
+        lead={mode === 'register' ? 'Create your account to accept. You get your own agent and your own private dashboard.' : 'Sign in to accept the invite.'}
+        aside={<Privacy />}
+      >
+        <AuthForm mode={mode} next={path} onSwitchMode={() => setMode(mode === 'register' ? 'signIn' : 'register')} />
+      </AuthShell>
+    )
+  }
+
+  const error = accept.error
+  const already = error instanceof ApiError && error.status === 409
+  return (
+    <AuthShell pose="envelope" eyebrow="You're invited" title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the family plan that invited you.`} aside={<Privacy />}>
+      <View style={{ gap: space.md }}>
+        <Text variant="bodyStrong">What the household can see</Text>
+        <Text tone="muted">The owner and admins see your progress totals: how many brokers were contacted, how many removed, and how many need you.</Text>
+        <Text tone="muted">They never see your letters, replies, emails, mailbox or tasks. You sign your own authorization, and you can leave at any time.</Text>
+      </View>
+      {error ? (
+        <Notice tone="danger" icon="alert-circle-outline" action={already && household ? <Button label="Open my household" size="sm" variant="secondary" onPress={() => router.replace('/family')} /> : undefined}>
+          {error instanceof Error ? error.message : 'Could not accept the invite.'}
+        </Notice>
+      ) : null}
+      <Button label="Accept and join" size="lg" loading={accept.isPending} onPress={() => accept.mutate()} />
+      <Button
+        label="Not now"
+        variant="ghost"
+        onPress={() => {
+          void memory.setReturnTo(null)
+          router.replace('/')
+        }}
+      />
+    </AuthShell>
+  )
+}
+
+function Privacy() {
+  return (
+    <Notice icon="lock-closed-outline">
+      <Text variant="callout">Your data stays yours. Family members see each other's totals, never each other's letters or emails.</Text>
+    </Notice>
+  )
+}

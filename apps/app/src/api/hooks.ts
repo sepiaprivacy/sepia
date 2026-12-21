@@ -1,12 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
-import { config } from '../lib/config'
+import { config, familiesEnabled } from '../lib/config'
 import { api } from './client'
 
 export const queryKeys = {
   me: ['me'] as const,
   dashboard: ['dashboard'] as const,
   request: (ref: string) => ['request', ref] as const,
+  /** Household queries are per user, not per profile: they survive a profile switch. */
+  household: ['household'] as const,
 }
+
+/** Query keys that belong to the active profile (cleared when you switch profiles). */
+export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request'])
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })
@@ -19,4 +24,15 @@ export function useDashboard() {
 
 export function useRequestDetail(ref: string) {
   return useQuery({ queryKey: queryKeys.request(ref), queryFn: () => api.request(ref), enabled: !!ref })
+}
+
+/** Your household, or null. Never fetched in self mode. */
+export function useHousehold(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.household,
+    queryFn: () => api.household(),
+    enabled: enabled && familiesEnabled,
+    // Pending invites turn into members while you watch.
+    refetchInterval: (q) => (q.state.data?.members.some((m) => m.status === 'invited') ? 10_000 : false),
+  })
 }

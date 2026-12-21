@@ -2,18 +2,24 @@ import type { Mode } from '@sepia/contracts'
 
 const rawMode = process.env.EXPO_PUBLIC_MODE
 const mode: Mode = rawMode === 'self' || rawMode === 'dev' ? rawMode : 'cloud'
+const mock = process.env.EXPO_PUBLIC_API_MOCK === '1' || process.env.EXPO_PUBLIC_API_MOCK === 'true'
 
 /** Build-time settings (Expo inlines EXPO_PUBLIC_* when bundling). */
 export const config = {
   apiUrl: (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8787').replace(/\/+$/, ''),
   mode,
   /** Run against in-memory fixtures instead of the API. */
-  mock: process.env.EXPO_PUBLIC_API_MOCK === '1' || process.env.EXPO_PUBLIC_API_MOCK === 'true',
+  mock,
   /** Mock only: start a fresh session in onboarding or on an established dashboard (web: also `?demo=dashboard`). */
   mockStart:
     process.env.EXPO_PUBLIC_MOCK_START === 'dashboard' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('demo=dashboard'))
       ? ('dashboard' as const)
       : ('onboarding' as const),
+  /**
+   * Show "Continue with Google". The API has no route that lists configured providers, so this is a build flag
+   * (EXPO_PUBLIC_AUTH_GOOGLE=1) and on in mock mode.
+   */
+  google: process.env.EXPO_PUBLIC_AUTH_GOOGLE === '1' || process.env.EXPO_PUBLIC_AUTH_GOOGLE === 'true' || mock,
   scheme: 'sepiaprivacy',
   /** Refresh cadence for the dashboard while the app is in the foreground. */
   refreshMs: 30_000,
@@ -23,3 +29,5 @@ export const config = {
 export const needsSignIn = config.mode !== 'self'
 /** The signed authorization is skipped only in self mode, where the person is acting for themselves. */
 export const needsAuthorization = config.mode !== 'self'
+/** Households, invites, dependents and the profile switcher: cloud and dev only. */
+export const familiesEnabled = needsSignIn

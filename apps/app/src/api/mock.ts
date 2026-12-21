@@ -1,47 +1,81 @@
 // In-memory Sepia API with realistic fixtures (real broker names and registry stats from packages/broker-data,
 // letters rendered by @sepia/core). Lets the whole app run with EXPO_PUBLIC_API_MOCK=1 and no backend.
+//
+// It follows the contract's tenancy rules so the UI is exercised against the real semantics:
+// - every customer route acts on the caller's own profile, or the one in X-Sepia-Profile (read from the same
+//   active-profile store the HTTP client sends from), and refuses (403) anything that is not yours or a dependent you
+//   manage as owner/admin;
+// - other adults in the household are visible only as progress totals.
 
 import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import type { ActivityItem, Dashboard, Group, Me, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
+import { AcceptInviteInput, type ActivityItem, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
-
 import { kv } from '../lib/storage'
+import { getActiveProfile } from './profile'
 import { ApiError, type Api, type Customer } from './types'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-const KEY = 'sepia.mock.v1'
+const KEY = 'sepia.mock.v2'
 export const MOCK_SCREENSHOT = 'mock-asset://form-confirmation'
+/** The signed-in user's own profile id. */
+export const MOCK_ME = 'prf_5e1f0000000000000000000000000001'
+/** Open /invite?token=<this> to try accepting an invite in mock mode. */
+export const MOCK_INVITE_TOKEN = 'demo-invite-7Kq2xP9mW4rT'
 
-interface MockState {
-  signedInEmail: string | null
-  customer: Customer | null
+interface ProfileState {
+  customer: Customer
   taskStatus: Record<string, Task['status']>
   answers: Record<string, string>
   lastRunAt: number | null
   workingUntil: number
 }
 
-const demoCustomer = (approvedAt: number): Customer => ({
-  legalName: 'Jordan Rivera',
+type Totals4 = NonNullable<HouseholdMember['totals']>
+
+interface MockMember {
+  profileId: string
+  /** For adults who are not you: their name and totals as the server would report them. */
+  name: string | null
+  role: HouseholdRole
+  kind: 'adult' | 'dependent'
+  status: 'invited' | 'active'
+  inviteEmail: string | null
+  relationship?: 'child' | 'managed_adult'
+  totals?: Totals4 | null
+  onboardingStep?: HouseholdMember['onboardingStep']
+}
+
+interface MockHousehold {
+  id: string
+  name: string
+  plan: Household['plan']
+  seats: number
+  members: MockMember[]
+}
+
+interface MockState {
+  signedInEmail: string | null
+  profiles: Record<string, ProfileState>
+  household: MockHousehold | null
+}
+
+const demoCustomer = (approvedAt: number, who: { legalName: string; emails: string[]; mailbox: string; city?: string }): Customer => ({
+  legalName: who.legalName,
   jurisdiction: 'us-ca',
-  city: 'Oakland',
+  city: who.city ?? 'Oakland',
   region: 'CA',
   country: 'US',
-  knownEmails: [
-    { address: 'jordan.rivera@gmail.com', verifiedAt: approvedAt - DAY },
-    { address: 'jrivera@hey.com', verifiedAt: approvedAt - DAY },
-    { address: 'jordan@riverastudio.co', verifiedAt: null },
-  ],
-  mailbox: 'jordan.k7x2@sepia-mail.com',
+  knownEmails: who.emails.map((address, i) => ({ address, verifiedAt: i < 2 ? approvedAt - DAY : null })),
+  mailbox: who.mailbox,
   status: 'active',
   onboardingStep: 'done',
   firstLettersApprovedAt: approvedAt,
   authorizedAt: needsAuthorization ? approvedAt - HOUR : null,
 })
 
-const freshCustomer = (): Customer => ({
+const freshCustomer = (patch: Partial<Customer> = {}): Customer => ({
   legalName: null,
   jurisdiction: null,
   city: null,
@@ -53,27 +87,57 @@ const freshCustomer = (): Customer => ({
   onboardingStep: 'profile',
   firstLettersApprovedAt: null,
   authorizedAt: null,
+  ...patch,
 })
+
+const profileState = (customer: Customer, extra: Partial<ProfileState> = {}): ProfileState => ({ customer, taskStatus: {}, answers: {}, lastRunAt: null, workingUntil: 0, ...extra })
 
 function initialState(): MockState {
   if (config.mockStart === 'dashboard') {
     const approvedAt = Date.now() - 38 * DAY
-    return { signedInEmail: 'jordan.rivera@gmail.com', customer: demoCustomer(approvedAt), taskStatus: {}, answers: {}, lastRunAt: Date.now() - 47 * 60_000, workingUntil: 0 }
+    const mayaAt = Date.now() - 12 * DAY
+    return {
+      signedInEmail: 'jordan.rivera@gmail.com',
+      profiles: {
+        [MOCK_ME]: profileState(demoCustomer(approvedAt, { legalName: 'Jordan Rivera', emails: ['jordan.rivera@gmail.com', 'jrivera@hey.com', 'jordan@riverastudio.co'], mailbox: 'jordan.k7x2@sepia-mail.com' }), { lastRunAt: Date.now() - 47 * 60_000 }),
+        ['prf_5e1f0000000000000000000000000003']: profileState({ ...demoCustomer(mayaAt, { legalName: 'Maya Rivera', emails: [], mailbox: 'maya.q3n8@sepia-mail.com' }) }, { lastRunAt: Date.now() - 2 * HOUR }),
+      },
+      household: {
+        id: 'hh_demo',
+        name: 'The Rivera family',
+        plan: 'family',
+        seats: 4,
+        members: [
+          { profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null },
+          { profileId: 'prf_5e1f0000000000000000000000000002', name: 'Sam Rivera', role: 'admin', kind: 'adult', status: 'active', inviteEmail: null, totals: { contacted: 212, removed: 131, waiting: 74, needsYou: 2 }, onboardingStep: 'done' },
+          { profileId: 'prf_5e1f0000000000000000000000000003', name: null, role: 'member', kind: 'dependent', status: 'active', inviteEmail: null, relationship: 'child' },
+        ],
+      },
+    }
   }
-  return { signedInEmail: null, customer: null, taskStatus: {}, answers: {}, lastRunAt: null, workingUntil: 0 }
+  return { signedInEmail: null, profiles: {}, household: null }
 }
 
 let state: MockState = initialState()
 let loaded: Promise<void> | null = null
 function load() {
   loaded ??= kv.get<MockState>(KEY).then((saved) => {
-    if (saved) state = { ...initialState(), ...saved }
+    if (saved && saved.profiles) state = { ...initialState(), ...saved }
+    // Keep the ?demo=dashboard seed across reloads and deep links that drop the query string.
+    else if (config.mockStart === 'dashboard') void kv.set(KEY, state)
   })
   return loaded
 }
 const save = () => kv.set(KEY, state)
 
 const wait = (ms = 250 + Math.random() * 350) => new Promise((r) => setTimeout(r, ms))
+
+function ensureOwnProfile(email: string | null): ProfileState {
+  const own = (state.profiles[MOCK_ME] ??= profileState(freshCustomer()))
+  // Registration confirms the sign-in email: it is the first known email, already verified.
+  if (email && !own.customer.knownEmails.some((e) => e.address === email)) own.customer.knownEmails.unshift({ address: email, verifiedAt: Date.now() })
+  return own
+}
 
 /** Mock session: called by the auth layer in mock mode. */
 export const mockAuth = {
@@ -85,7 +149,7 @@ export const mockAuth = {
     await load()
     await wait(700)
     state.signedInEmail = email.trim().toLowerCase()
-    state.customer ??= freshCustomer()
+    ensureOwnProfile(state.signedInEmail)
     await save()
   },
   async signOut() {
@@ -96,7 +160,7 @@ export const mockAuth = {
   /** Start over (Settings > Reset demo). */
   async reset() {
     state = initialState()
-    fixtureCache = null
+    fixtureCache.clear()
     await kv.remove(KEY)
   },
 }
@@ -293,12 +357,17 @@ function buildFixture(customer: Customer): Fixture {
   return { rows, events, tasks, states }
 }
 
-let fixtureCache: { key: string; fixture: Fixture } | null = null
+const fixtureCache = new Map<string, Fixture>()
 function fixture(customer: Customer): Fixture {
   const key = `${customer.firstLettersApprovedAt}|${customer.legalName}|${customer.mailbox}`
-  if (fixtureCache?.key !== key) fixtureCache = { key, fixture: buildFixture(customer) }
-  return fixtureCache.fixture
+  let f = fixtureCache.get(key)
+  if (!f) {
+    f = buildFixture(customer)
+    fixtureCache.set(key, f)
+  }
+  return f
 }
+
 
 function totalsOf(rows: RequestRow[], openTasks: number): Totals {
   const count = (g: Group) => rows.filter((r) => r.group === g).length
@@ -339,20 +408,44 @@ const REPLIES: Partial<Record<RequestState, string>> = {
   not_a_broker: 'We do not sell personal information and are not a data broker under California law.',
 }
 
-// ───────────────────────────── the API ─────────────────────────────
+
+// ───────────────────────────── tenancy ─────────────────────────────
+
+function requireUser() {
+  if (needsSignIn && !state.signedInEmail) throw new ApiError(401, 'Not signed in', 'unauthorized')
+}
+
+function myMember(): MockMember | null {
+  return state.household?.members.find((m) => m.profileId === MOCK_ME) ?? null
+}
+
+const canAdmin = (m: MockMember | null) => !!m && (m.role === 'owner' || m.role === 'admin')
+
+/** The profile this request acts on: yours, or the X-Sepia-Profile one if you may act on it. */
+function current(): { id: string; p: ProfileState } {
+  requireUser()
+  const header = getActiveProfile()
+  if (!header || header === MOCK_ME) return { id: MOCK_ME, p: ensureOwnProfile(state.signedInEmail) }
+  if (!needsSignIn) throw new ApiError(404, 'Not available in self mode', 'not_available_in_self_mode')
+  const target = state.household?.members.find((m) => m.profileId === header)
+  if (!target) throw new ApiError(403, 'You cannot open that profile.', 'profile_forbidden')
+  if (target.kind !== 'dependent') throw new ApiError(403, "Other adults' details are private.", 'profile_forbidden')
+  if (!canAdmin(myMember())) throw new ApiError(403, 'Only owners and admins manage dependents.', 'profile_forbidden')
+  const p = (state.profiles[header] ??= profileState(freshCustomer({ legalName: target.name })))
+  return { id: header, p }
+}
 
 function requireCustomer(): Customer {
-  if (needsSignIn && !state.signedInEmail) throw new ApiError(401, 'Not signed in')
-  state.customer ??= freshCustomer()
-  return state.customer
+  return current().p.customer
 }
 
 function meOf(): Me {
-  const customer = requireCustomer()
+  const { p } = current()
+  const own = state.profiles[MOCK_ME]?.customer
   return {
     mode: config.mode,
-    user: needsSignIn && state.signedInEmail ? { id: 'u_demo', email: state.signedInEmail, name: customer.legalName } : null,
-    customer: { ...customer, knownEmails: customer.knownEmails.map((e) => ({ ...e })) },
+    user: needsSignIn && state.signedInEmail ? { id: 'u_demo', email: state.signedInEmail, name: own?.legalName ?? null } : null,
+    customer: { ...p.customer, knownEmails: p.customer.knownEmails.map((e) => ({ ...e })) },
   }
 }
 
@@ -361,6 +454,75 @@ function mailboxFor(legalName: string | null) {
   const tag = Math.random().toString(36).slice(2, 6)
   return config.mode === 'self' ? `${first}.privacy@fastmail.com` : `${first}.${tag}@sepia-mail.com`
 }
+
+// ───────────────────────────── households ─────────────────────────────
+
+function totalsFor(profileId: string): Totals4 | null {
+  const p = state.profiles[profileId]
+  if (!p?.customer.firstLettersApprovedAt) return p ? { contacted: 0, removed: 0, waiting: 0, needsYou: 0 } : null
+  const f = fixture(p.customer)
+  const open = f.tasks.filter((t) => (p.taskStatus[t.id] ?? t.status) === 'open').length
+  const t = totalsOf(f.rows, open)
+  return { contacted: t.contacted, removed: t.removed, waiting: t.waiting, needsYou: t.needsYou }
+}
+
+/** The household as the caller may see it: totals only for other adults, invite emails only for owner/admin. */
+function householdView(): Household | null {
+  const h = state.household
+  if (!h) return null
+  const me = myMember()
+  const admin = canAdmin(me)
+  const members: HouseholdMember[] = h.members.map((m) => {
+    const isMe = m.profileId === MOCK_ME
+    const own = state.profiles[m.profileId]
+    const dependent = m.kind === 'dependent'
+    const canManage = isMe || (dependent && admin)
+    const name = isMe || dependent ? (own?.customer.legalName ?? m.name) : m.name
+    return {
+      profileId: m.profileId,
+      name: m.status === 'invited' ? null : name,
+      role: m.role,
+      kind: m.kind,
+      status: m.status,
+      inviteEmail: m.status === 'invited' && admin ? m.inviteEmail : null,
+      isMe,
+      canManage,
+      onboardingStep: m.status === 'invited' ? null : isMe || dependent ? (own?.customer.onboardingStep ?? 'profile') : (m.onboardingStep ?? null),
+      totals: m.status === 'invited' ? null : canManage ? totalsFor(m.profileId) : admin ? (m.totals ?? null) : null,
+    }
+  })
+  return { id: h.id, name: h.name, plan: h.plan, seats: h.seats, members }
+}
+
+function requireHousehold(): MockHousehold {
+  requireUser()
+  if (!needsSignIn) throw new ApiError(404, 'Not available in self mode', 'not_available_in_self_mode')
+  if (!state.household) throw new ApiError(404, 'No household', 'no_household')
+  return state.household
+}
+
+function requireAdmin(): MockHousehold {
+  const h = requireHousehold()
+  if (!canAdmin(myMember())) throw new ApiError(403, 'Owner or admin only', 'forbidden')
+  return h
+}
+
+function requireSeat(h: MockHousehold) {
+  if (h.members.length >= h.seats) throw new ApiError(409, 'Seats full', 'seats_full')
+}
+
+/** Ids shaped like the API's: `prf_<32 hex>` for profiles, `inv_<32 hex>` for pending invites, `hh_…` households. */
+const newId = (prefix: 'prf' | 'inv' | 'hh') => `${prefix}_${Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
+
+/** "sam.rivera@x.com" -> "Sam Rivera" */
+function nameFromEmail(email: string): string {
+  const local = email.split('@')[0] ?? 'Someone'
+  const words = local.split(/[._-]+/).filter(Boolean).map((w) => w.replace(/\d+/g, '')).filter(Boolean)
+  const out = words.map((w) => w[0]!.toUpperCase() + w.slice(1)).join(' ')
+  return out.includes(' ') ? out : `${out || 'New'} Member`
+}
+
+// ───────────────────────────── the API ─────────────────────────────
 
 export const mockApi: Api = {
   async me() {
@@ -387,7 +549,7 @@ export const mockApi: Api = {
       c.knownEmails.push({ address: a, verifiedAt: null })
       // Pretend the person clicks the confirmation link a few seconds later.
       setTimeout(() => {
-        const e = state.customer?.knownEmails.find((x) => x.address === a)
+        const e = c.knownEmails.find((x) => x.address === a)
         if (e && !e.verifiedAt) {
           e.verifiedAt = Date.now()
           void save()
@@ -400,15 +562,20 @@ export const mockApi: Api = {
   async authorize(input) {
     await load()
     await wait(600)
-    const c = requireCustomer()
-    if (!c.legalName || input.signedName.trim().toLowerCase() !== c.legalName.trim().toLowerCase()) throw new ApiError(400, 'Type your full legal name exactly as above.')
+    const { id, p } = current()
+    const c = p.customer
+    // A dependent's authorization is signed by the guardian (the signed-in user), on their behalf.
+    const signer = id === MOCK_ME ? c.legalName : state.profiles[MOCK_ME]?.customer.legalName
+    const same = !!signer && input.signedName.trim().replace(/\s+/g, ' ').toLowerCase() === signer.trim().replace(/\s+/g, ' ').toLowerCase()
+    if (!same && id !== MOCK_ME) throw new ApiError(409, "The signature must match the guardian's own saved legal name.", null)
+    if (!same) throw new ApiError(400, 'Type your full legal name exactly as above.')
     c.authorizedAt = Date.now()
     c.onboardingStep = 'mailbox'
     await save()
     setTimeout(() => {
-      if (state.customer && !state.customer.mailbox) {
-        state.customer.mailbox = mailboxFor(state.customer.legalName)
-        state.customer.onboardingStep = 'approve'
+      if (!c.mailbox) {
+        c.mailbox = mailboxFor(c.legalName)
+        c.onboardingStep = 'approve'
         void save()
       }
     }, 1500)
@@ -417,36 +584,38 @@ export const mockApi: Api = {
   async approveFirstLetters() {
     await load()
     await wait(700)
-    const c = requireCustomer()
+    const { p } = current()
+    const c = p.customer
     c.mailbox ??= mailboxFor(c.legalName)
     c.firstLettersApprovedAt = Date.now()
     c.onboardingStep = 'done'
     c.status = 'active'
-    state.lastRunAt = Date.now()
-    state.workingUntil = Date.now() + 12_000
+    p.lastRunAt = Date.now()
+    p.workingUntil = Date.now() + 12_000
     await save()
     return meOf()
   },
   async dashboard() {
     await load()
     await wait(300)
-    const c = requireCustomer()
+    const { p } = current()
+    const c = p.customer
     const generatedAt = Date.now()
     const paused = c.status === 'paused'
     const agent: Dashboard['agent'] = {
-      lastRunAt: state.lastRunAt,
-      nextRunAt: paused ? null : (state.lastRunAt ?? generatedAt) + 3 * HOUR,
-      status: paused ? 'paused' : state.workingUntil > generatedAt ? 'working' : 'idle',
+      lastRunAt: p.lastRunAt,
+      nextRunAt: paused ? null : (p.lastRunAt ?? generatedAt) + 3 * HOUR,
+      status: paused ? 'paused' : p.workingUntil > generatedAt ? 'working' : 'idle',
     }
     if (!c.firstLettersApprovedAt) {
       return { generatedAt, totals: totalsOf([], 0), requests: [], tasks: [], activity: [], agent }
     }
     const f = fixture(c)
-    const tasks = f.tasks.map((t) => ({ ...t, status: state.taskStatus[t.id] ?? t.status }))
+    const tasks = f.tasks.map((t) => ({ ...t, status: p.taskStatus[t.id] ?? t.status }))
     const open = tasks.filter((t) => t.status === 'open')
     const doneRefs = new Set(tasks.filter((t) => t.status !== 'open' && t.ref).map((t) => t.ref))
     const rows = f.rows.map((row) => (doneRefs.has(row.ref) ? { ...row, group: 'waiting' as const, label: 'Agent is on it' } : row))
-    const answers: ActivityItem[] = Object.entries(state.answers).map(([id, answer], i) => ({ id: `ans${i}`, at: generatedAt - i * 1000, actor: 'user', kind: 'answered', ref: tasks.find((t) => t.id === id)?.ref ?? null, summary: `You answered: ${answer}` }))
+    const answers: ActivityItem[] = Object.entries(p.answers).map(([id, answer], i) => ({ id: `ans${i}`, at: generatedAt - i * 1000, actor: 'user', kind: 'answered', ref: tasks.find((t) => t.id === id)?.ref ?? null, summary: `You answered: ${answer}` }))
     return { generatedAt, totals: totalsOf(rows, open.length), requests: rows, tasks: open, activity: [...answers, ...f.events].slice(0, 80), agent }
   },
   async request(ref) {
@@ -455,7 +624,7 @@ export const mockApi: Api = {
     const c = requireCustomer()
     const f = fixture(c)
     const row = f.rows.find((x) => x.ref === ref)
-    if (!row) throw new ApiError(404, 'No such request')
+    if (!row) throw new ApiError(404, 'No such request', 'not_found')
     const fact = [...FAMOUS_BROKERS, ...MORE_BROKERS].find((b) => b.id === row.brokerId)!
     const profile = profileOf(c)
     const law = profile.jurisdiction
@@ -489,12 +658,12 @@ export const mockApi: Api = {
   async resolveTask(id, answer) {
     await load()
     await wait()
-    const c = requireCustomer()
-    const t = fixture(c).tasks.find((x) => x.id === id)
-    if (!t) throw new ApiError(404, 'No such task')
-    state.taskStatus[id] = 'done'
-    if (answer) state.answers[id] = answer
-    state.workingUntil = Date.now() + 6000
+    const { p } = current()
+    const t = fixture(p.customer).tasks.find((x) => x.id === id)
+    if (!t) throw new ApiError(404, 'No such task', 'not_found')
+    p.taskStatus[id] = 'done'
+    if (answer) p.answers[id] = answer
+    p.workingUntil = Date.now() + 6000
     await save()
     return { ...t, status: 'done' }
   },
@@ -507,19 +676,137 @@ export const mockApi: Api = {
   async resumeAgent() {
     await load()
     await wait()
-    requireCustomer().status = 'active'
-    state.lastRunAt = Date.now()
-    state.workingUntil = Date.now() + 8000
+    const { p } = current()
+    p.customer.status = 'active'
+    p.lastRunAt = Date.now()
+    p.workingUntil = Date.now() + 8000
     await save()
   },
   async runAgent() {
     await load()
     await wait()
-    state.lastRunAt = Date.now()
-    state.workingUntil = Date.now() + 8000
+    const { p } = current()
+    p.lastRunAt = Date.now()
+    p.workingUntil = Date.now() + 8000
     await save()
   },
   async pushToken() {
     await wait(200)
   },
+
+  // ── households ──
+  async household() {
+    await load()
+    await wait(200)
+    requireUser()
+    if (!needsSignIn) return null
+    return householdView()
+  },
+  async createHousehold(input) {
+    await load()
+    await wait()
+    requireUser()
+    if (!needsSignIn) throw new ApiError(404, 'Not available in self mode', 'not_available_in_self_mode')
+    if (state.household) throw new ApiError(409, 'Already in a household', 'already_in_household')
+    ensureOwnProfile(state.signedInEmail)
+    state.household = { id: newId('hh'), name: input.name.trim(), plan: 'family', seats: 4, members: [{ profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null }] }
+    await save()
+    return householdView()!
+  },
+  async invite(input) {
+    await load()
+    await wait()
+    const h = requireAdmin()
+    requireSeat(h)
+    const email = input.email.trim().toLowerCase()
+    if (email === state.signedInEmail) throw new ApiError(400, "That's your own email.")
+    if (h.members.some((m) => m.inviteEmail === email)) throw new ApiError(409, 'Already invited', 'already_invited')
+    const profileId = newId('inv')
+    h.members.push({ profileId, name: null, role: input.role ?? 'member', kind: 'adult', status: 'invited', inviteEmail: email })
+    // Pretend they open the email and join a little later; afterwards you see their totals only.
+    setTimeout(() => {
+      const m = state.household?.members.find((x) => x.profileId === profileId)
+      if (m && m.status === 'invited') {
+        Object.assign(m, { status: 'active', name: nameFromEmail(email), onboardingStep: 'emails', totals: { contacted: 0, removed: 0, waiting: 0, needsYou: 0 } })
+        void save()
+      }
+    }, 45_000)
+    await save()
+    return householdView()!
+  },
+  async revokeInvite(profileId) {
+    await load()
+    await wait()
+    const h = requireAdmin()
+    const m = h.members.find((x) => x.profileId === profileId)
+    if (!m || m.status !== 'invited') throw new ApiError(404, 'No such invite', 'not_found')
+    h.members = h.members.filter((x) => x.profileId !== profileId)
+    await save()
+    return householdView()!
+  },
+  async acceptInvite(token) {
+    await load()
+    await wait(600)
+    requireUser()
+    if (!needsSignIn) throw new ApiError(404, 'Not available in self mode', 'not_available_in_self_mode')
+    if (!AcceptInviteInput.safeParse({ token }).success || token !== MOCK_INVITE_TOKEN) throw new ApiError(404, 'Invalid invite', 'invalid_invite')
+    if (state.household) throw new ApiError(409, 'Already in a household', 'already_in_household')
+    ensureOwnProfile(state.signedInEmail)
+    state.household = {
+      id: newId('hh'),
+      name: 'The Okafor household',
+      plan: 'family',
+      seats: 4,
+      members: [
+        { profileId: 'prf_0ca10000000000000000000000000001', name: 'Dana Okafor', role: 'owner', kind: 'adult', status: 'active', inviteEmail: null, totals: { contacted: 340, removed: 251, waiting: 83, needsYou: 0 }, onboardingStep: 'done' },
+        { profileId: MOCK_ME, name: null, role: 'member', kind: 'adult', status: 'active', inviteEmail: null },
+        { profileId: 'prf_0ca10000000000000000000000000002', name: 'Tobi Okafor', role: 'member', kind: 'dependent', status: 'active', inviteEmail: null, relationship: 'child' },
+      ],
+    }
+    await save()
+    return householdView()!
+  },
+  async addDependent(input) {
+    await load()
+    await wait()
+    const h = requireAdmin()
+    requireSeat(h)
+    const profileId = newId('prf')
+    h.members.push({ profileId, name: input.legalName.trim(), role: 'member', kind: 'dependent', status: 'active', inviteEmail: null, relationship: input.relationship })
+    state.profiles[profileId] = profileState(freshCustomer({ legalName: input.legalName.trim() }))
+    await save()
+    return householdView()!
+  },
+  async removeMember(profileId) {
+    await load()
+    await wait()
+    const h = requireHousehold()
+    if (profileId !== MOCK_ME && !canAdmin(myMember())) throw new ApiError(403, 'Owner or admin only', 'forbidden')
+    const m = h.members.find((x) => x.profileId === profileId)
+    if (!m) throw new ApiError(404, 'No such member', 'not_found')
+    if (m.role === 'owner' && profileId !== MOCK_ME) throw new ApiError(403, "The owner can't be removed.", 'forbidden')
+    if (profileId === MOCK_ME) {
+      leave(h)
+      await save()
+      return null
+    }
+    h.members = h.members.filter((x) => x.profileId !== profileId)
+    if (m.kind === 'dependent') delete state.profiles[profileId]
+    await save()
+    return householdView()
+  },
+  async leaveHousehold() {
+    await load()
+    await wait()
+    leave(requireHousehold())
+    await save()
+    return null
+  },
+}
+
+/** The owner can leave only once everyone else (and every pending invite) is gone; there is no ownership transfer. */
+function leave(h: MockHousehold) {
+  const me = myMember()
+  if (me?.role === 'owner' && h.members.some((m) => m.profileId !== MOCK_ME)) throw new ApiError(409, 'Owner cannot leave', 'owner_cannot_leave')
+  state.household = null
 }
