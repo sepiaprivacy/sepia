@@ -1,0 +1,74 @@
+---
+// One request, day by day. The rail fills like ink as it scrolls into view; each event arrives in turn.
+import { timeline, REF, law, refuseIdLetter } from '../lib/sample'
+
+const last = timeline.at(-1)!.day
+const quote = refuseIdLetter.body.split('\n\n')[1]!
+---
+
+<div class="tl" data-observe>
+  <div class="tl__head">
+    <span class="mono">{REF}</span>
+    <span class="tl__state mono"><span class="tl__dot" aria-hidden="true"></span>Deleted · day {last}</span>
+  </div>
+  <ol class="tl__list">
+    {timeline.map((e, i) => (
+      <li class={`tl__item tl__item--${e.kind}`} style={`--i:${i}`}>
+        <span class="tl__node" aria-hidden="true">{e.kind === 'done' ? '✓' : ''}</span>
+        <p class="tl__when mono"><time>{e.date}</time> · day {e.day}</p>
+        <p class="tl__title">{e.title}</p>
+        <p class="tl__body">{e.body}</p>
+        {e.kind === 'excuse' && <blockquote class="tl__quote"><p>“{quote}”</p><footer class="mono">Sepia’s reply, same thread</footer></blockquote>}
+        {e.kind === 'sent' && (
+          <div class="tl__clock" aria-hidden="true">
+            <span class="mono">{law.responseDays}-day clock</span>
+            <span class="tl__bar"><span /></span>
+          </div>
+        )}
+      </li>
+    ))}
+  </ol>
+</div>
+
+<style>
+  .tl { position: relative; }
+  .tl__head { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--rule-strong); margin-bottom: 32px; }
+  .tl__state { display: inline-flex; align-items: center; gap: 8px; color: var(--green-deep); }
+  .tl__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+
+  .tl__list { list-style: none; position: relative; padding-left: 40px; }
+  /* The rail: a hairline track with an ink fill that draws down. */
+  .tl__list::before, .tl__list::after { content: ''; position: absolute; left: 11px; top: 12px; bottom: 28px; width: 2px; border-radius: 2px; }
+  .tl__list::before { background: var(--rule); }
+  .tl__list::after { background: var(--ink); transform-origin: top; }
+
+  .tl__item { position: relative; padding-bottom: 36px; }
+  .tl__item:last-child { padding-bottom: 0; }
+  .tl__node {
+    position: absolute; left: -40px; top: 2px; width: 24px; height: 24px; border-radius: 50%;
+    background: var(--paper); border: 2px solid var(--ink); display: grid; place-items: center;
+    font-size: 0.75rem; font-weight: 700; color: #fff; z-index: 1;
+  }
+  .tl__item--excuse .tl__node { border-color: var(--alert); }
+  .tl__item--clock .tl__node { border-style: dashed; border-color: var(--sepia); }
+  .tl__item--done .tl__node { background: var(--green); border-color: var(--green); }
+  .tl__when { color: var(--muted); font-size: 0.75rem; }
+  .tl__title { font-weight: 600; font-size: 1.0625rem; line-height: 1.35; margin-top: 4px; letter-spacing: -0.01em; }
+  .tl__item--done .tl__title { font-family: var(--f-display); font-weight: 450; font-size: 1.5rem; letter-spacing: -0.025em; color: var(--green-deep); }
+  .tl__body { color: var(--muted); margin-top: 6px; font-size: 0.9375rem; max-width: 34em; }
+  .tl__quote { margin: 14px 0 0; padding: 14px 16px; border-left: 2px solid var(--ink); background: var(--sheet); font-family: var(--f-display); font-variation-settings: 'opsz' 14; font-size: 0.9375rem; line-height: 1.55; }
+  .tl__quote footer { margin-top: 8px; color: var(--muted); font-size: 0.6875rem; }
+  .tl__clock { margin-top: 16px; display: grid; gap: 6px; max-width: 320px; }
+  .tl__clock .mono { font-size: 0.6875rem; color: var(--sepia); text-transform: uppercase; letter-spacing: 0.06em; }
+  .tl__bar { height: 4px; background: var(--paper-deep); border-radius: 4px; overflow: hidden; }
+  .tl__bar span { display: block; height: 100%; background: var(--sepia); transform-origin: left; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    :global(html.js) .tl__list::after { transform: scaleY(0); transition: transform 2.8s var(--ease-ink) 0.2s; }
+    :global(html.js) .tl.is-in .tl__list::after { transform: scaleY(1); }
+    :global(html.js) .tl__item { opacity: 0; transform: translateY(8px); transition: opacity 0.6s var(--ease-out), transform 0.6s var(--ease-out); transition-delay: calc(0.3s + var(--i) * 0.55s); }
+    :global(html.js) .tl.is-in .tl__item { opacity: 1; transform: none; }
+    :global(html.js) .tl__bar span { transform: scaleX(0); transition: transform 2.2s linear 0.6s; }
+    :global(html.js) .tl.is-in .tl__bar span { transform: scaleX(1); }
+  }
+</style>

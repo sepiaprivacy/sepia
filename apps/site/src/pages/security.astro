@@ -1,0 +1,120 @@
+---
+import Base from '../layouts/Base.astro'
+import PageHead from '../components/PageHead.astro'
+import FinalCta from '../components/FinalCta.astro'
+import { links } from '../lib/site'
+
+const stored = [
+  { what: 'Your legal name, city and state', why: 'Brokers need them to find your records.', how: 'Encrypted (AES-256-GCM)' },
+  { what: 'Email addresses you confirmed', why: 'So brokers can match the profiles they hold.', how: 'Encrypted' },
+  { what: 'Phone number, if you add one', why: 'Only sent when a broker says it can’t find you without it.', how: 'Encrypted' },
+  { what: 'Letters, broker replies, raw email', why: 'Your evidence, and how the agent knows what happened.', how: 'Encrypted before storage' },
+  { what: 'Form screenshots', why: 'Proof of each submission.', how: 'Encrypted before storage' },
+  { what: 'Your signed authorization', why: 'Brokers may ask to see it.', how: 'Encrypted before storage' },
+]
+const notStored = ['Driver’s license, passport or any ID document', 'Social Security number', 'Date of birth', 'Selfies or photos', 'Your bank or card details (payments go through the payment provider)', 'Your everyday email inbox: we never connect to it']
+---
+
+<Base title="Security and your data" og="security" description="What Sepia Privacy stores, how it is encrypted, why we never ask for your ID, how to export or delete everything, and how to run it all yourself.">
+  <PageHead
+    label="Security"
+    title="You’re trusting us with the thing you want hidden. <em>Here’s exactly how we handle it.</em>"
+    lede="Sepia only keeps what brokers need to find you, encrypts it before it’s stored, never asks for an ID, and lets you take everything with you or erase it."
+    pose="shield"
+    poseAlt="Sepia holding a small shield with a green check mark"
+  />
+
+  <section class="wrap sec" aria-labelledby="stored">
+    <div class="runhead"><b>01</b><span>What we store</span></div>
+    <h2 id="stored" class="h2" data-reveal>What we keep, and why</h2>
+    <div class="scroller" tabindex="0" role="region" aria-labelledby="stored">
+      <table class="tbl">
+        <thead><tr><th scope="col">What</th><th scope="col">Why</th><th scope="col">How it’s kept</th></tr></thead>
+        <tbody>{stored.map((s) => <tr><th scope="row">{s.what}</th><td>{s.why}</td><td class="mono">{s.how}</td></tr>)}</tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="wrap sec" aria-labelledby="never">
+    <div class="runhead"><b>02</b><span>No ID, ever</span></div>
+    <div class="two">
+      <div>
+        <h2 id="never" class="h2" data-reveal>What we never ask for</h2>
+        <div class="prose" data-reveal style="--d:.1s">
+          <p>Brokers often answer a deletion request with “send us a photo of your driver’s license.” Handing your ID to a company whose business is selling personal data is the opposite of the point.</p>
+          <p>So Sepia doesn’t collect one, and when a broker asks, it refuses in writing and explains how they can verify you with what they already hold.</p>
+        </div>
+      </div>
+      <ul class="nolist">{notStored.map((n) => <li>{n}</li>)}</ul>
+    </div>
+  </section>
+
+  <section class="wrap sec" aria-labelledby="enc">
+    <div class="runhead"><b>03</b><span>Encryption</span></div>
+    <div class="two">
+      <h2 id="enc" class="h2" data-reveal>Encrypted before it’s written</h2>
+      <div class="prose">
+        <p>Every personal field (name, location, phone, email addresses) and every message is encrypted in the application with <strong>AES-256-GCM</strong> before it reaches the database. Raw emails, screenshots and your authorization are encrypted the same way before they’re stored, and the storage bucket adds its own encryption on top.</p>
+        <p>Connections use HTTPS everywhere. The browser that fills broker forms runs separately and never sees the database, mail or storage credentials.</p>
+        <p>Nobody at Sepia reads your mail as a matter of course. When support needs to look at a request, we ask you first.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap sec" aria-labelledby="leave">
+    <div class="runhead"><b>04</b><span>Export and deletion</span></div>
+    <div class="two">
+      <h2 id="leave" class="h2" data-reveal>Take it all, or erase it all</h2>
+      <div class="prose">
+        <p><strong>Export:</strong> download every letter, reply, screenshot and status as a single archive, whenever you like.</p>
+        <p><strong>Pause:</strong> one tap stops the agent. Nothing is sent until you resume.</p>
+        <p><strong>Delete:</strong> closing your account deletes your profile, mailbox, letters, replies and screenshots. Encrypted backups roll off within their retention window.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap sec" aria-labelledby="self">
+    <div class="runhead"><b>05</b><span>Self-hosting</span></div>
+    <div class="two">
+      <h2 id="self" class="h2" data-reveal>Or don’t trust us at all</h2>
+      <div class="prose">
+        <p>The whole product is open source. Run it on your own computer with your own mailbox and your own AI key, and your data never touches our servers.</p>
+        <p><a class="link" href="/self-host">Self-hosting guide</a> · <a class="link" href={links.repo}>Source code</a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap sec" aria-labelledby="report">
+    <div class="runhead"><b>06</b><span>Reporting a problem</span></div>
+    <div class="two">
+      <h2 id="report" class="h2" data-reveal>Found a vulnerability?</h2>
+      <div class="prose"><p>Please email <a href="mailto:security@sepiaprivacy.com">security@sepiaprivacy.com</a>. We’ll reply within two working days and credit you if you’d like.</p></div>
+    </div>
+  </section>
+
+  <FinalCta />
+</Base>
+
+<style>
+  .sec { padding-block: clamp(48px, 6vw, 80px); }
+  .sec .h2 { margin-bottom: 32px; }
+  .two { display: grid; gap: 16px; }
+  @media (min-width: 900px) { .two { grid-template-columns: 5fr 7fr; gap: 80px; } }
+  .scroller { position: relative; overflow-x: auto; }
+  .tbl { width: 100%; min-width: 640px; border-collapse: collapse; }
+  .tbl thead th { font: 500 0.6875rem/1.3 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); text-align: left; padding: 12px 16px 12px 0; border-bottom: 1px solid var(--rule-strong); }
+  .tbl tbody th, .tbl td { text-align: left; padding: 16px 16px 16px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  .tbl tbody th { font-weight: 600; width: 34%; }
+  .tbl td { color: var(--muted); }
+  .tbl td.mono { color: var(--green-deep); font-size: 0.75rem; padding-top: 19px; }
+  @media (max-width: 639px) {
+    .tbl { min-width: 0; }
+    .tbl thead { display: none; }
+    .tbl tr { display: grid; gap: 4px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
+    .tbl tbody th, .tbl td { display: block; padding: 0; border: 0; width: auto; }
+    .tbl td.mono { padding-top: 4px; }
+  }
+  .nolist { list-style: none; border-top: 1px solid var(--rule-strong); align-self: start; }
+  .nolist li { padding: 14px 0 14px 32px; border-bottom: 1px solid var(--rule); position: relative; }
+  .nolist li::before { content: ''; position: absolute; left: 2px; top: 50%; width: 16px; height: 2px; background: var(--alert); }
+</style>

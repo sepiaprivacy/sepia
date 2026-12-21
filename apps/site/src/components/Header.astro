@@ -1,0 +1,89 @@
+---
+import Mascot from './Mascot.astro'
+import { links, nav } from '../lib/site'
+
+const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
+---
+
+<header class="hdr">
+  <div class="wrap hdr__in">
+    <a class="logo" href="/" aria-label="Sepia Privacy, home">
+      <Mascot pose="neutral" width={36} class="logo__mark" eager />
+      <span class="logo__word">Sepia <span>Privacy</span></span>
+    </a>
+
+    <nav class="hdr__nav" aria-label="Main">
+      {nav.map((n) => <a href={n.href} aria-current={path === n.href ? 'page' : undefined}>{n.label}</a>)}
+    </nav>
+
+    <div class="hdr__actions">
+      <a class="hdr__signin" href={links.signIn}>Sign in</a>
+      <a class="btn btn--primary btn--sm" href={links.audit}>Free audit</a>
+      <details class="menu">
+        <summary aria-label="Menu"><span class="menu__icon" aria-hidden="true"></span></summary>
+        <div class="menu__panel">
+          <nav aria-label="Mobile">
+            {nav.map((n) => <a href={n.href} aria-current={path === n.href ? 'page' : undefined}>{n.label}</a>)}
+            <a href={links.signIn}>Sign in</a>
+          </nav>
+          <a class="btn btn--primary" href={links.audit}>Run my free audit <span class="arrow" aria-hidden="true">→</span></a>
+        </div>
+      </details>
+    </div>
+  </div>
+</header>
+
+<style>
+  .hdr {
+    position: sticky; top: 0; z-index: 50;
+    background: color-mix(in srgb, var(--paper) 92%, transparent);
+    -webkit-backdrop-filter: saturate(1.2) blur(10px);
+    backdrop-filter: saturate(1.2) blur(10px);
+    border-bottom: 1px solid var(--rule);
+  }
+  .hdr__in { display: flex; align-items: center; gap: 32px; height: 72px; }
+  .logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; margin-right: auto; }
+  .logo :global(.logo__mark) { width: 36px; height: 36px; margin-block: -4px; transition: transform 0.5s var(--ease-out); }
+  .logo:hover :global(.logo__mark) { transform: rotate(-8deg) translateY(-1px); }
+  .logo__word { font-family: var(--f-display); font-size: 1.375rem; letter-spacing: -0.03em; font-weight: 500; font-variation-settings: 'opsz' 48; line-height: 1; }
+  .logo__word span { font-style: italic; font-weight: 360; color: var(--sepia); }
+
+  .hdr__nav { display: none; gap: 28px; font-size: 0.9375rem; }
+  .hdr__nav a, .hdr__signin { text-decoration: none; color: var(--muted); padding-block: 8px; position: relative; }
+  .hdr__nav a:hover, .hdr__signin:hover { color: var(--ink); }
+  .hdr__nav a[aria-current='page'] { color: var(--ink); }
+  .hdr__nav a[aria-current='page']::after { content: ''; position: absolute; left: 0; right: 0; bottom: 2px; height: 1px; background: var(--ink); }
+  .hdr__actions { display: flex; align-items: center; gap: 20px; }
+  .hdr__signin { display: none; font-size: 0.9375rem; }
+
+  .menu { position: relative; }
+  .menu summary { list-style: none; width: 44px; height: 44px; display: grid; place-items: center; cursor: pointer; border-radius: var(--r-sm); margin-right: -10px; }
+  .menu summary::-webkit-details-marker { display: none; }
+  .menu__icon, .menu__icon::before { display: block; width: 18px; height: 1.5px; background: var(--ink); position: relative; transition: transform 0.3s var(--ease-out); }
+  .menu__icon::before { content: ''; position: absolute; top: 6px; }
+  .menu__icon { top: -3px; }
+  .menu[open] .menu__icon { transform: translateY(3px) rotate(45deg); }
+  .menu[open] .menu__icon::before { transform: translateY(-6px) rotate(-90deg); }
+  .menu__panel {
+    position: fixed; left: 0; right: 0; top: 72px; padding: 16px var(--gutter) 32px;
+    background: var(--paper); border-bottom: 1px solid var(--rule-strong);
+    display: grid; gap: 24px;
+  }
+  .menu__panel nav { display: grid; }
+  .menu__panel nav a { font-family: var(--f-display); font-size: 1.75rem; letter-spacing: -0.02em; text-decoration: none; padding-block: 10px; border-bottom: 1px solid var(--rule); }
+  .menu__panel nav a[aria-current='page'] { font-style: italic; color: var(--sepia); }
+  .menu__panel .btn { width: 100%; }
+
+  @media (max-width: 479px) {
+    .hdr__in { gap: 12px; }
+    .hdr__actions { gap: 8px; }
+    .hdr__actions > .btn { padding: 0 12px; font-size: 0.8125rem; --h: 36px; }
+    .logo__word { font-size: 1.1875rem; }
+    .logo { gap: 8px; }
+  }
+  @media (max-width: 339px) { .hdr__actions > .btn { display: none; } }
+  @media (min-width: 960px) {
+    .hdr__nav, .hdr__signin { display: flex; }
+    .menu { display: none; }
+  }
+</style>

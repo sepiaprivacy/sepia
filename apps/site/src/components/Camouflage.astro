@@ -1,0 +1,50 @@
+---
+// Sepia vanishing into deep water: the body fades into the background and takes on a chromatophore pattern,
+// but the eyes stay (the character bible's one rule for camouflage). Three layers of one image, all CSS.
+import { getImage } from 'astro:assets'
+import { poses } from '../lib/poses'
+
+interface Props { id: string; size?: number }
+const { id, size = 360 } = Astro.props
+const img = await getImage({ src: poses.neutral, width: size * 2 > 768 ? 768 : size * 2, format: 'webp' })
+const src = img.src
+---
+
+<div class="camo" id={id} data-observe style={`--s:${size}px;--img:url("${src}")`}>
+  <img class="camo__body" src={src} width={size} height={size} alt="Sepia the cuttlefish, blending into the dark water until only its eyes show" loading="lazy" decoding="async" />
+  <span class="camo__skin" aria-hidden="true"></span>
+  <img class="camo__eyes" src={src} width={size} height={size} alt="" aria-hidden="true" loading="lazy" decoding="async" />
+</div>
+
+<style>
+  .camo { position: relative; width: min(var(--s), 72vw); aspect-ratio: 1; margin-inline: auto; }
+  .camo > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+  /* Chromatophores: a dot field in the water's own colors, cut to Sepia's silhouette. */
+  .camo__skin {
+    background:
+      radial-gradient(circle at 30% 30%, rgb(95 191 149 / 0.5) 0 1.4px, transparent 2px) 0 0 / 23px 19px,
+      radial-gradient(circle at 70% 60%, rgb(199 154 114 / 0.45) 0 1.1px, transparent 1.7px) 7px 11px / 17px 21px,
+      radial-gradient(circle at 50% 50%, rgb(95 191 149 / 0.3) 0 2.2px, transparent 3px) 3px 5px / 37px 31px;
+    -webkit-mask: var(--img) center / contain no-repeat;
+    mask: var(--img) center / contain no-repeat;
+    opacity: 0;
+  }
+  /* Only the eyes and smile survive the color change. */
+  .camo__eyes {
+    -webkit-mask: radial-gradient(ellipse 6.4% 6.2% at 36.8% 58.6%, #000 62%, transparent 100%), radial-gradient(ellipse 6.4% 6.2% at 62.8% 58.6%, #000 62%, transparent 100%), radial-gradient(ellipse 5% 3.4% at 50% 64.4%, #000 55%, transparent 100%);
+    mask: radial-gradient(ellipse 6.4% 6.2% at 36.8% 58.6%, #000 62%, transparent 100%), radial-gradient(ellipse 6.4% 6.2% at 62.8% 58.6%, #000 62%, transparent 100%), radial-gradient(ellipse 5% 3.4% at 50% 64.4%, #000 55%, transparent 100%);
+    opacity: 0;
+  }
+
+  /* Hidden state: after it scrolls into view, unless someone pressed "Find Sepia". */
+  .camo.is-in:not(.is-shown) .camo__body { opacity: 0.07; filter: saturate(0.3) brightness(0.7); }
+  .camo.is-in:not(.is-shown) .camo__skin { opacity: 0.55; }
+  .camo.is-in:not(.is-shown) .camo__eyes { opacity: 1; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .camo__body { transition: opacity 2.4s var(--ease-ink) 0.6s, filter 2.4s var(--ease-ink) 0.6s; }
+    .camo__skin { transition: opacity 1.8s var(--ease-ink) 1.2s; }
+    .camo__eyes { transition: opacity 0.6s 0.4s; }
+    .camo.is-shown .camo__body, .camo.is-shown .camo__skin { transition-delay: 0s; transition-duration: 0.9s; }
+  }
+</style>
