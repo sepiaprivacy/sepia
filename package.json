@@ -17,7 +17,7 @@
   "pnpm": {
     "overrides": {
       "@esbuild-kit/core-utils>esbuild": "0.25.12",
-      "@expo/fingerprint>minimatch": "11.0.8",
+      "@expo/fingerprint>minimatch": "11.0.10",
       "css-select>css-what": "8.1.0",
       "simple-plist>plist": "5.0.1",
       "svgo>css-what": "8.1.0"
