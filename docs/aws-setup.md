@@ -11,7 +11,8 @@ in order. Plan on an hour of work plus a day of waiting for AWS to lift the SES 
 - The state-encryption passphrase. Kai keeps it in 1Password as **"Sepia OpenTofu state"**. Every `tofu` command
   needs it in the environment:
   ```sh
-  export TF_VAR_state_passphrase="$(op read 'op://Private/Sepia OpenTofu state/password')"
+  export TF_VAR_state_passphrase="$(op read 'op://Private/Sepia OpenTofu state/password')"   # with the 1Password CLI
+  # or keep it in the repo's git-ignored .env (TF_VAR_state_passphrase=...) and load it: set -a; . ./.env; set +a
   ```
   **Losing this passphrase means losing the state.** The S3 copy is encrypted with it and cannot be read without it.
   Never commit it, never put it in `terraform.tfvars`.
