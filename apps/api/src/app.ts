@@ -3,19 +3,20 @@
 
 import { randomUUID } from 'node:crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { AddEmailInput, AuthorizeInput, DevReplyInput, ProfileInput, PushTokenInput, ResolveTaskInput } from '@sepia/contracts'
+import { AddEmailInput, AuthorizeInput, DevReplyInput, PROFILE_HEADER, ProfileInput, PushTokenInput, ResolveTaskInput } from '@sepia/contracts'
+import type { Authorization } from '@sepia/db'
 import { LAWS } from '@sepia/core'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
+import { householdErrorResponse, householdRoutes } from './household.ts'
+import { profileScope, type Vars } from './tenancy.ts'
 import { applyTaskAnswer } from './answers.ts'
 import { advance, approveFirstLetters, AUTHORIZATION_VERSION, OnboardingError, sendEmailConfirmation } from './onboarding.ts'
 import { buildDashboard, buildMe, buildRequestDetail } from './views.ts'
 import { ensureLocalUser, LOCAL_USER_ID, type Deps } from './wiring.ts'
-
-type Vars = { Variables: { userId: string; reqId: string } }
 
 interface Parser<T> {
   safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: unknown[] } }
@@ -60,6 +61,8 @@ export function createApp(deps: Deps) {
   const { env, store, log } = deps
   const app = new Hono<Vars>()
   let localReady: Promise<void> | null = null
+  /** Me for the acting profile; `user` is always the signed-in login. */
+  const me = (c: Context<Vars>) => buildMe(deps, c.get('userId'), c.get('profileId'))
 
   // ── cross-cutting ──
   app.use('*', async (c, next) => {
@@ -76,8 +79,8 @@ export function createApp(deps: Deps) {
     cors({
       origin: (origin) => (allowedOrigin(deps, origin) ? origin : null),
       credentials: true,
-      allowHeaders: ['Content-Type', 'Authorization', 'expo-origin', 'x-request-id'],
-      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      allowHeaders: ['Content-Type', 'Authorization', 'expo-origin', 'x-request-id', PROFILE_HEADER],
+      allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
       exposeHeaders: ['set-auth-token', 'x-request-id'],
       maxAge: 600,
     }),
@@ -85,6 +88,8 @@ export function createApp(deps: Deps) {
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse()
     if (err instanceof OnboardingError) return c.json({ error: err.message }, err.status)
+    const household = householdErrorResponse(c, err)
+    if (household) return household
     log.error('unhandled', { reqId: c.get('reqId'), err })
     return c.json({ error: 'internal_error' }, 500)
   })
@@ -141,7 +146,7 @@ export function createApp(deps: Deps) {
     return c.json({ ok: true, received: mails.length, stored })
   })
 
-  // ── signed in (self: the implicit local user) ──
+  // ── signed in (self: the implicit local user), then scoped to exactly one profile (tenancy.ts) ──
   app.use('/api/*', async (c, next) => {
     if (env.mode === 'self') {
       localReady ??= ensureLocalUser(deps)
@@ -154,19 +159,24 @@ export function createApp(deps: Deps) {
     c.set('userId', session.user.id)
     return next()
   })
+  app.use('/api/*', profileScope(store))
+
+  householdRoutes(app, deps, input)
+
+  // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 
   app.get('/api/me', async (c) => {
-    const userId = c.get('userId')
-    await advance(deps, userId)
-    return c.json(await buildMe(deps, userId))
+    const profileId = c.get('profileId')
+    await advance(deps, profileId)
+    return c.json(await me(c))
   })
 
   app.post('/api/onboarding/profile', async (c) => {
-    const userId = c.get('userId')
+    const profileId = c.get('profileId')
     const p = await input(c, ProfileInput)
     if (!(p.jurisdiction in LAWS)) return c.json({ error: 'invalid_input', issues: [{ path: ['jurisdiction'], message: 'Unknown jurisdiction' }] }, 400)
-    await store.ensureCustomer(userId)
-    await store.updateCustomer(userId, {
+    await store.ensureCustomer(profileId)
+    await store.updateCustomer(profileId, {
       legalName: p.legalName.trim(),
       jurisdiction: p.jurisdiction,
       city: p.city ?? null,
@@ -174,59 +184,77 @@ export function createApp(deps: Deps) {
       country: p.country ?? null,
       phone: p.phone ?? null,
     })
-    await store.addEvent(userId, { actor: 'user', kind: 'profile_saved', ref: null, summary: 'You saved your profile.' })
+    await store.addEvent(profileId, { actor: 'user', kind: 'profile_saved', ref: null, summary: 'You saved your profile.' })
     // The sign-in email is already proven (the magic link was opened), so it is the first known email, confirmed.
-    const user = deps.env.mode === 'self' ? null : await store.getUser(userId)
+    const user = deps.env.mode === 'self' ? null : await store.getUser(profileId)
     if (user?.email) {
-      const { token } = await store.addKnownEmail(userId, user.email)
+      const { token } = await store.addKnownEmail(profileId, user.email)
       if (token) await store.confirmEmailToken(token)
     }
-    await advance(deps, userId)
-    return c.json(await buildMe(deps, userId))
+    await advance(deps, profileId)
+    return c.json(await me(c))
   })
 
   app.post('/api/onboarding/emails', async (c) => {
-    const userId = c.get('userId')
+    const profileId = c.get('profileId')
     const { address } = await input(c, AddEmailInput)
-    const customer = await store.ensureCustomer(userId)
+    const customer = await store.ensureCustomer(profileId)
     const exists = customer.knownEmails.some((e) => e.address.toLowerCase() === address.toLowerCase())
     if (!exists && customer.knownEmails.length >= MAX_KNOWN_EMAILS) return c.json({ error: `At most ${MAX_KNOWN_EMAILS} addresses` }, 400)
-    await sendEmailConfirmation(deps, userId, address)
-    await advance(deps, userId)
-    return c.json(await buildMe(deps, userId))
+    await sendEmailConfirmation(deps, profileId, address)
+    await advance(deps, profileId)
+    return c.json(await me(c))
   })
 
   app.post('/api/onboarding/authorize', async (c) => {
     const userId = c.get('userId')
+    const profileId = c.get('profileId')
     if (env.mode === 'self') return c.json({ error: 'No authorization is needed when you run Sepia yourself' }, 409)
     const { signedName } = await input(c, AuthorizeInput)
-    const customer = await store.ensureCustomer(userId)
+    const customer = await store.ensureCustomer(profileId)
     if (!customer.legalName) throw new OnboardingError('Finish the "profile" step first')
-    if (normName(signedName) !== normName(customer.legalName)) throw new OnboardingError('Sign with your legal name as it appears on your profile', 400)
-    await store.updateCustomer(userId, {
-      authorization: { signedName: signedName.trim(), signedAt: Date.now(), ip: clientIp(c), userAgent: c.req.header('user-agent') ?? null, version: AUTHORIZATION_VERSION },
+    const base = { signedName: signedName.trim(), signedAt: Date.now(), ip: clientIp(c), userAgent: c.req.header('user-agent') ?? null, version: AUTHORIZATION_VERSION }
+    let authorization: Authorization
+    if (profileId === userId) {
+      // An adult signs their own authorization, with their own legal name.
+      if (normName(signedName) !== normName(customer.legalName)) throw new OnboardingError('Sign with your legal name as it appears on your profile', 400)
+      authorization = base
+    } else {
+      // A dependent (profileScope already proved the caller manages it): the guardian signs with their own legal name.
+      const guardian = await store.getCustomer(userId)
+      if (!guardian?.legalName) throw new OnboardingError('Add your own legal name (your "profile" step) first: you sign as their guardian')
+      if (normName(signedName) !== normName(guardian.legalName)) throw new OnboardingError('Sign with your own legal name: you sign on their behalf', 400)
+      const relationship = (await store.membershipOf(profileId))?.relationship
+      authorization = { ...base, onBehalfOf: customer.legalName, signedByUserId: userId, ...(relationship ? { relationship } : {}) }
+    }
+    await store.updateCustomer(profileId, { authorization })
+    await store.addEvent(profileId, {
+      actor: 'user',
+      kind: 'authorized',
+      ref: null,
+      summary: profileId === userId ? `You signed the authorization (version ${AUTHORIZATION_VERSION}).` : `Signed by a guardian on this person's behalf (version ${AUTHORIZATION_VERSION}).`,
+      ...(profileId === userId ? {} : { data: { signedByUserId: userId } }),
     })
-    await store.addEvent(userId, { actor: 'user', kind: 'authorized', ref: null, summary: `You signed the authorization (version ${AUTHORIZATION_VERSION}).` })
-    await advance(deps, userId)
-    return c.json(await buildMe(deps, userId))
+    await advance(deps, profileId)
+    return c.json(await me(c))
   })
 
   app.post('/api/onboarding/approve', async (c) => {
-    const userId = c.get('userId')
-    await advance(deps, userId)
-    await approveFirstLetters(deps, userId)
-    return c.json(await buildMe(deps, userId))
+    const profileId = c.get('profileId')
+    await advance(deps, profileId)
+    await approveFirstLetters(deps, profileId)
+    return c.json(await me(c))
   })
 
-  app.get('/api/dashboard', async (c) => c.json(await buildDashboard(deps, c.get('userId'))))
+  app.get('/api/dashboard', async (c) => c.json(await buildDashboard(deps, c.get('profileId'))))
 
   app.get('/api/requests/:ref', async (c) => {
-    const detail = await buildRequestDetail(deps, c.get('userId'), c.req.param('ref'))
+    const detail = await buildRequestDetail(deps, c.get('profileId'), c.req.param('ref'))
     return detail ? c.json(detail) : c.json({ error: 'not_found' }, 404)
   })
 
   app.get('/api/requests/:ref/form-runs/:id/screenshot', async (c) => {
-    const run = await store.getFormRun(c.get('userId'), c.req.param('id'))
+    const run = await store.getFormRun(c.get('profileId'), c.req.param('id'))
     if (!run || run.ref !== c.req.param('ref') || !run.screenshotKey) return c.json({ error: 'not_found' }, 404)
     const png = await store.readFile(run.screenshotKey)
     if (!png) return c.json({ error: 'not_found' }, 404)
@@ -234,61 +262,61 @@ export function createApp(deps: Deps) {
   })
 
   app.post('/api/tasks/:id/resolve', async (c) => {
-    const userId = c.get('userId')
+    const profileId = c.get('profileId')
     const { answer } = await input(c, ResolveTaskInput)
-    const task = await store.getTask(userId, c.req.param('id'))
+    const task = await store.getTask(profileId, c.req.param('id'))
     if (!task) return c.json({ error: 'not_found' }, 404)
     if (task.status !== 'open') return c.json(task)
     if (task.kind === 'approve_first_letters') {
-      await approveFirstLetters(deps, userId)
-      return c.json((await store.getTask(userId, task.id))!)
+      await approveFirstLetters(deps, profileId)
+      return c.json((await store.getTask(profileId, task.id))!)
     }
-    const done = (await store.resolveTask(userId, task.id, answer ?? null))!
-    await store.addEvent(userId, { actor: 'user', kind: 'task_resolved', ref: task.ref, summary: `You answered: ${task.title}`, data: { taskId: task.id, answer: answer ?? null } })
-    await applyTaskAnswer(deps, userId, done, answer ?? null)
-    await deps.jobs.enqueueTurn(userId, { type: 'task_resolved', taskId: task.id })
+    const done = (await store.resolveTask(profileId, task.id, answer ?? null))!
+    await store.addEvent(profileId, { actor: 'user', kind: 'task_resolved', ref: task.ref, summary: `You answered: ${task.title}`, data: { taskId: task.id, answer: answer ?? null } })
+    await applyTaskAnswer(deps, profileId, done, answer ?? null)
+    await deps.jobs.enqueueTurn(profileId, { type: 'task_resolved', taskId: task.id })
     return c.json(done)
   })
 
   app.post('/api/agent/pause', async (c) => {
-    const userId = c.get('userId')
-    const customer = await store.ensureCustomer(userId)
+    const profileId = c.get('profileId')
+    const customer = await store.ensureCustomer(profileId)
     if (customer.status !== 'paused') {
-      await store.updateCustomer(userId, { status: 'paused' })
-      await store.addEvent(userId, { actor: 'user', kind: 'paused', ref: null, summary: 'You paused your agent.' })
+      await store.updateCustomer(profileId, { status: 'paused' })
+      await store.addEvent(profileId, { actor: 'user', kind: 'paused', ref: null, summary: 'You paused your agent.' })
     }
-    return c.json(await buildMe(deps, userId))
+    return c.json(await me(c))
   })
 
   app.post('/api/agent/resume', async (c) => {
-    const userId = c.get('userId')
-    const customer = await store.ensureCustomer(userId)
+    const profileId = c.get('profileId')
+    const customer = await store.ensureCustomer(profileId)
     if (customer.status === 'paused') {
-      await store.updateCustomer(userId, { status: customer.firstLettersApprovedAt ? 'active' : 'onboarding' })
-      await store.addEvent(userId, { actor: 'user', kind: 'resumed', ref: null, summary: 'You resumed your agent.' })
-      if (customer.firstLettersApprovedAt) await deps.jobs.enqueueTurn(userId, { type: 'user', note: 'resumed' })
+      await store.updateCustomer(profileId, { status: customer.firstLettersApprovedAt ? 'active' : 'onboarding' })
+      await store.addEvent(profileId, { actor: 'user', kind: 'resumed', ref: null, summary: 'You resumed your agent.' })
+      if (customer.firstLettersApprovedAt) await deps.jobs.enqueueTurn(profileId, { type: 'user', note: 'resumed' })
     }
-    return c.json(await buildMe(deps, userId))
+    return c.json(await me(c))
   })
 
   app.post('/api/agent/run', async (c) => {
     if (env.mode === 'cloud') return c.json({ error: 'forbidden' }, 403)
-    const userId = c.get('userId')
-    const jobId = await deps.jobs.enqueueTurn(userId, { type: 'user', note: 'run now' })
+    const profileId = c.get('profileId')
+    const jobId = await deps.jobs.enqueueTurn(profileId, { type: 'user', note: 'run now' })
     return c.json({ queued: true, jobId })
   })
 
   app.post('/api/push-token', async (c) => {
     const { token, platform } = await input(c, PushTokenInput)
-    await store.addPushToken(c.get('userId'), token, platform)
+    await store.addPushToken(c.get('profileId'), token, platform)
     return c.json({ ok: true })
   })
 
   app.post('/api/dev/reply', async (c) => {
     if (env.mode !== 'dev') return c.json({ error: 'not_found' }, 404)
-    const userId = c.get('userId')
+    const profileId = c.get('profileId')
     const body = await input(c, DevReplyInput)
-    const mail = await buildDevReply(deps, userId, { ref: body.ref, text: body.text, ...(body.from ? { from: body.from } : {}) })
+    const mail = await buildDevReply(deps, profileId, { ref: body.ref, text: body.text, ...(body.from ? { from: body.from } : {}) })
     if (!mail) return c.json({ error: 'not_found' }, 404)
     return c.json(await handleInbound(deps, mail))
   })
