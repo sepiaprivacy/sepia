@@ -100,9 +100,9 @@ function initialState(): MockState {
     const approvedAt = Date.now() - 38 * DAY
     const mayaAt = Date.now() - 12 * DAY
     return {
-      signedInEmail: 'jordan.rivera@gmail.com',
+      signedInEmail: 'jordan.rivera@example.com',
       profiles: {
-        [MOCK_ME]: profileState(demoCustomer(approvedAt, { legalName: 'Jordan Rivera', emails: ['jordan.rivera@gmail.com', 'jrivera@hey.com', 'jordan@riverastudio.co'], mailbox: 'jordan.k7x2@sepia-mail.com' }), { lastRunAt: Date.now() - 47 * 60_000 }),
+        [MOCK_ME]: profileState(demoCustomer(approvedAt, { legalName: 'Jordan Rivera', emails: ['jordan.rivera@example.com', 'jrivera@example.org', 'jordan@riverastudio.co'], mailbox: 'jordan.k7x2@sepia-mail.com' }), { lastRunAt: Date.now() - 47 * 60_000 }),
         ['prf_5e1f0000000000000000000000000003']: profileState({ ...demoCustomer(mayaAt, { legalName: 'Maya Rivera', emails: [], mailbox: 'maya.q3n8@sepia-mail.com' }) }, { lastRunAt: Date.now() - 2 * HOUR }),
       },
       household: {

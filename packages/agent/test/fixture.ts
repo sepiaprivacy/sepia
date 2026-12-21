@@ -42,7 +42,7 @@ export function setup(opts: { env?: Record<string, string>; approved?: boolean; 
     userId: USER,
     legalName: 'Jordan Lee',
     replyTo: 'jordan.k7x2@mail.test',
-    knownEmails: ['jordan@gmail.com'],
+    knownEmails: ['jordan@example.com'],
     city: 'Oakland',
     region: 'CA',
     country: 'US',

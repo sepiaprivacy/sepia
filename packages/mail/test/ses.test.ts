@@ -204,7 +204,7 @@ describe('SES send', () => {
 
   it('refuses to send from an address outside MAIL_DOMAIN', async () => {
     const { driver, sent } = setup()
-    await expect(driver.send({ from: 'ceo@gmail.com', to: 'privacy@acme-data.com', subject: 's', text: 't' })).rejects.toThrow(/not one of our mailboxes/)
+    await expect(driver.send({ from: 'ceo@example.com', to: 'privacy@acme-data.com', subject: 's', text: 't' })).rejects.toThrow(/not one of our mailboxes/)
     expect(sent).toEqual([])
   })
 

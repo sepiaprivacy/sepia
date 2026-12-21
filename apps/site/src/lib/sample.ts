@@ -10,7 +10,7 @@ const ca = LAWS['us-ca']
 export const profile: Profile = {
   legalName: 'Jordan Kim',
   replyTo: 'jordan.k7x2@mail.sepiaprivacy.com',
-  knownEmails: ['jordan.kim@gmail.com'],
+  knownEmails: ['jordan.kim@example.com'],
   city: 'Oakland',
   region: 'CA',
   country: 'US',
