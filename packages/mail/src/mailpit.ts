@@ -28,6 +28,7 @@ export interface MailpitConfig {
   smtpPort: number
   apiUrl: string
   domain: string
+  notifyDomain?: string | undefined
   redirectTo?: string | undefined
 }
 
@@ -37,6 +38,8 @@ export function createMailpitDriver(cfg: MailpitConfig, limiter: Limiter, deps: 
   const domain = cfg.domain.toLowerCase()
   const api = cfg.apiUrl.replace(/\/+$/, '')
   const isOurs = (a: string) => domainOf(a) === domain
+  const notify = cfg.notifyDomain?.toLowerCase()
+  const canSendAs = (a: string) => isOurs(a) || (!!notify && domainOf(a) === notify)
   const seen = new Set<string>()
   let polling: Promise<InboundMail[]> | null = null
 
@@ -79,7 +82,7 @@ export function createMailpitDriver(cfg: MailpitConfig, limiter: Limiter, deps: 
   return {
     kind: 'mailpit',
     async send(mail: OutboundMail) {
-      assertOwnSender(mail.from, isOurs)
+      assertOwnSender(mail.from, canSendAs)
       const composed = await compose(mail, { messageIdDomain: domain, redirectTo: cfg.redirectTo })
       await limiter.run(() => transport.sendMail({ envelope: { from: composed.envelopeFrom, to: [composed.envelopeTo] }, raw: composed.raw }))
       return { messageId: composed.messageId }

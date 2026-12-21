@@ -147,3 +147,27 @@ resource "aws_sns_topic_subscription" "events_api" {
   raw_message_delivery            = false
   confirmation_timeout_in_minutes = 5
 }
+
+# ── customer email (sign-in links, invites, alerts) ─────────────────────────────────────────────────
+# A separate identity on the brand domain, so broker letters' reputation (var.mail_domain) never touches the mail
+# customers rely on. Sends only; it has no receipt rule.
+
+locals {
+  notify_domain           = "notify.${var.domain}"
+  notify_mail_from_domain = "bounce.notify.${var.domain}"
+}
+
+resource "aws_sesv2_email_identity" "notify" {
+  email_identity         = local.notify_domain
+  configuration_set_name = aws_sesv2_configuration_set.main.configuration_set_name
+
+  dkim_signing_attributes {
+    next_signing_key_length = "RSA_2048_BIT"
+  }
+}
+
+resource "aws_sesv2_email_identity_mail_from_attributes" "notify" {
+  email_identity         = aws_sesv2_email_identity.notify.email_identity
+  mail_from_domain       = local.notify_mail_from_domain
+  behavior_on_mx_failure = "USE_DEFAULT_VALUE"
+}

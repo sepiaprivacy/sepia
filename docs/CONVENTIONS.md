@@ -12,6 +12,7 @@
 | `ENCRYPTION_KEY` | db | 32 bytes, base64 — encrypts PII columns |
 | `FILES_DIR` / `S3_BUCKET` | api, agent | Local folder for raw mail + screenshots, or the S3 bucket in cloud |
 | `MAIL_DRIVER` | mail | `mailpit` \| `smtp` \| `ses` |
+| `NOTIFY_DOMAIN` | api, mail | Sender domain for customer email (sign-in links, invites): `notify.sepiaprivacy.com`. Defaults to `MAIL_DOMAIN` |
 | `MAIL_DOMAIN` | mail | Domain customer mailboxes live on: `mail.localhost` (dev), your mail domain (cloud) |
 | `MAILPIT_SMTP_HOST`, `MAILPIT_SMTP_PORT`, `MAILPIT_API_URL` | mail | `localhost`, `1025`, `http://localhost:8025` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE` | mail (self) | The person's own mailbox |

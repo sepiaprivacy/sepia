@@ -87,7 +87,7 @@ export async function sendEmailConfirmation(deps: Deps, userId: string, address:
   if (alreadyVerified || !token) return
   const link = `${deps.env.publicUrl}/api/emails/confirm?token=${encodeURIComponent(token)}`
   await deps.mail.send({
-    from: `Sepia Privacy <no-reply@${deps.env.mailDomain}>`,
+    from: `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`,
     to: address,
     subject: 'Confirm this address for Sepia',
     text: `Confirm that brokers may know you by this address, so your agent can ask them to delete it:\n\n${link}\n\nIf you did not ask for this, ignore this email.`,
