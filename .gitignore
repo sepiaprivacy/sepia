@@ -4,3 +4,4 @@ dist/
 .test-home/
 *.tsbuildinfo
 .env*
+.claude/worktrees/
