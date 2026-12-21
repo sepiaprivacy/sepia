@@ -9,6 +9,7 @@ export {
   type Authorization,
   type Customer,
   type CustomerPatch,
+  type DeletionCounts,
   type FileStore,
   type KnownEmailRecord,
   type StoreOptions,

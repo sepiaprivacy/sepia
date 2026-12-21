@@ -10,10 +10,16 @@ import type { Deps } from './wiring.ts'
 
 export type InboundOutcome =
   | { status: 'unknown_mailbox' }
+  | { status: 'discarded' }
   | { status: 'ignored' }
   | { status: 'stored'; userId: string; id: string; ref: string | null; authentic: boolean; reason?: string; duplicate: boolean }
 
 export async function handleInbound(deps: Deps, mail: InboundMail): Promise<InboundOutcome> {
+  // The mailbox of a deleted profile: drop the mail without storing or logging anything about it.
+  if (await deps.store.isMailboxTombstoned(mail.to)) {
+    deps.log.info('inbound mail for a deleted mailbox dropped')
+    return { status: 'discarded' }
+  }
   const customer = await deps.store.findCustomerByMailbox(mail.to)
   if (!customer) {
     deps.log.warn('inbound mail for unknown mailbox', { toDomain: domainOf(mail.to) })

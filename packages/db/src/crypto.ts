@@ -2,7 +2,7 @@
 // self-describing string `enc:v1:<iv>:<tag>:<data>` (base64url parts), so a plaintext value written before
 // encryption was switched on still reads back unchanged.
 
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto'
 
 const PREFIX = 'enc:v1:'
 
@@ -11,6 +11,8 @@ export interface Cipher {
   decrypt(stored: string): string
   encryptBytes(plain: Uint8Array): Buffer
   decryptBytes(stored: Uint8Array): Buffer
+  /** Keyed one-way digest (HMAC-SHA256, hex) for values we must recognise but never read back (tombstones). */
+  digest(value: string): string
 }
 
 /** Parse ENCRYPTION_KEY: 32 bytes, base64 (standard or url-safe). */
@@ -22,6 +24,8 @@ export function parseKey(keyB64: string): Buffer {
 
 export function createCipher(keyB64: string): Cipher {
   const key = parseKey(keyB64)
+  // A separate key for digests, derived from ENCRYPTION_KEY, so the HMAC never reuses the encryption key directly.
+  const digestKey = Buffer.from(hkdfSync('sha256', key, Buffer.alloc(0), 'sepia/digest/v1', 32))
 
   const seal = (plain: Uint8Array) => {
     const iv = randomBytes(12)
@@ -56,6 +60,9 @@ export function createCipher(keyB64: string): Cipher {
       if (buf.subarray(0, 4).toString() !== 'BHE1') return buf
       return open(buf.subarray(4, 16), buf.subarray(16, 32), buf.subarray(32))
     },
+    digest(value) {
+      return createHmac('sha256', digestKey).update(value, 'utf8').digest('hex')
+    },
   }
 }
 
@@ -65,6 +72,7 @@ export const plaintextCipher: Cipher = {
   decrypt: (s) => s,
   encryptBytes: (b) => Buffer.from(b),
   decryptBytes: (b) => Buffer.from(b),
+  digest: (v) => createHash('sha256').update(v, 'utf8').digest('hex'),
 }
 
 export function isEncrypted(value: string): boolean {

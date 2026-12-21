@@ -46,6 +46,10 @@ export class HouseholdError extends Error {
 export interface HouseholdStore {
   /** The household membership of a profile (removed dependents excluded). */
   membershipOf(profileId: string): Promise<MemberRecord | null>
+  /** Every dependent of a household, including ones already removed (detached) from it. */
+  listDependents(householdId: string): Promise<MemberRecord[]>
+  /** A dependent's row in a household, including one already removed (detached) from it: for permanent deletion. */
+  dependentIn(householdId: string, profileId: string): Promise<MemberRecord | null>
   /** THE cross-profile check: `profileId` is an active dependent in a household where `userId` is an active owner/admin. */
   canManageDependent(userId: string, profileId: string): Promise<boolean>
   getHousehold(id: string): Promise<HouseholdRecord | null>
@@ -108,6 +112,23 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
   return {
     async membershipOf(profileId) {
       const [row] = await db.select().from(householdMembers).where(and(eq(householdMembers.profileId, profileId), isNull(householdMembers.removedAt)))
+      return row ? toMember(row) : null
+    },
+
+    async listDependents(householdId) {
+      const rows = await db
+        .select()
+        .from(householdMembers)
+        .where(and(eq(householdMembers.householdId, householdId), eq(householdMembers.kind, 'dependent')))
+        .orderBy(householdMembers.createdAt)
+      return rows.map(toMember)
+    },
+
+    async dependentIn(householdId, profileId) {
+      const [row] = await db
+        .select()
+        .from(householdMembers)
+        .where(and(eq(householdMembers.householdId, householdId), eq(householdMembers.profileId, profileId), eq(householdMembers.kind, 'dependent')))
       return row ? toMember(row) : null
     },
 

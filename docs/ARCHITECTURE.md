@@ -181,8 +181,55 @@ and keys change.
 - **The single check:** `apps/api/src/tenancy.ts` resolves the profile each request acts on, from the session plus an
   optional `X-Sepia-Profile` header. It allows only your own profile or a dependent you manage; anything else gets
   403 `profile_forbidden`. `apps/api/test/tenancy.test.ts` proves every rule.
-- **Removing a dependent:** this detaches and pauses the profile but keeps its data. Permanent deletion is a manual
-  operations step for now.
+- **Removing a dependent:** this detaches and pauses the profile but keeps its data. A guardian (owner or admin)
+  deletes it permanently with `DELETE /api/household/members/:profileId?purge=1` and `{ "confirm": "DELETE" }`,
+  which also works on a dependent removed earlier (section 6d).
+
+## 6d. Your data: export and deletion
+
+`apps/api/src/account.ts`, routes in contracts `ACCOUNT_ROUTES`, tests in `apps/api/test/account.test.ts`.
+
+**Export** (`GET /api/account/export`): a ZIP streamed as it is built, for the profile the request acts on (your own,
+or a dependent you manage through `X-Sepia-Profile`; never another adult). Inside `sepia-export/`: `README.txt`,
+`profile.json`, `emails.json`, `authorization.json`, `requests.json`, `requests/<ref>_<broker>.json` (timeline,
+messages, form runs per request), `messages/*.eml` (replies byte for byte as received; letters rebuilt from the stored
+text, since no raw copy of outgoing mail is kept) with `messages/index.txt` and `index.json`, `form-runs/` (index and
+screenshots), `tasks.json`, `activity.json` and `household.json` (your membership only). Three exports per profile
+per hour; each writes "You exported your data." to the activity feed.
+
+**Deletion** (`DELETE /api/account` with `{ "confirm": "DELETE" }`): the signed-in login's own account only, whatever
+the header says. One routine (`deleteProfileEverywhere`) serves accounts and dependents:
+
+1. Pause the profile, delete its pg-boss jobs (queued turns, scheduled wake-ups, finished jobs), wait up to 30 s for a
+   running turn to end.
+2. Delete its files: `raw/<id>/` and `screenshots/<id>/` in `FILES_DIR`, or in S3 every object *version* under those
+   prefixes (the files bucket is versioned; a plain delete would leave the data as a noncurrent version for 30 days).
+3. In one transaction: requests, messages, form runs, tasks, events, push tokens, the customer row and the household
+   membership; for an account also the Better Auth user (sessions and accounts cascade, so every device is signed out)
+   and pending magic links for its email. Mentions of the id in other rows (a guardian's "added a dependent" event, a
+   dependent's guardian signature, `invited_by`, `households.created_by`) are replaced with `deleted`.
+4. The mailbox is **tombstoned** for 365 days: `mailbox_tombstones` keeps only an HMAC of the address (key derived from
+   `ENCRYPTION_KEY`). Inbound mail to it is dropped before lookup, unstored and unlogged, and onboarding never hands the
+   address to anyone else. Self mode never tombstones (the mailbox is the person's own).
+5. `deletion_log` gets one row: time, kind (`account` / `dependent`) and row counts. No ids, names or addresses. Logs
+   carry the same counts only.
+
+Households: an owner with other adults or pending invites gets 409 `owner_must_transfer_or_remove` (there is no
+ownership transfer yet: remove them first). An owner whose household holds only dependents they manage (active or
+removed earlier) gets 409 `dependents_need_confirmation` until they send `"deleteDependents": true`; then the
+dependents, the household and the account are deleted. A member or admin is just removed from their household.
+
+**What deletion cannot reach, stated honestly:**
+
+- **Database backups.** The nightly `pg_dump` in `s3://<files bucket>/backups/` is kept for 30 days
+  (`backup_retention_days`) and is not edited: deleted data leaves backups when they expire, 30 days after deletion
+  at most. If a backup is ever restored, re-run deletions recorded after the backup's date (the deletion log has
+  times, not ids, so keep a list of deleted ids outside the database for that window if restores become routine).
+- **The SES inbound bucket.** Raw inbound mail is written there by SES and expires after 90 days
+  (`inbound_retention_days`); the app keeps no key to it per message, so deletion does not remove it early.
+- **Brokers and regulators** keep their own records of the requests we sent.
+- **Encryption:** PII uses one global key (`ENCRYPTION_KEY`), not per-profile keys, so there is no crypto-shredding.
+  Deletion is row and file deletion. Per-profile keys would let deletion make backup copies unreadable at once.
 
 ---
 
@@ -221,5 +268,6 @@ sepia/
 - Legal review of `packages/core/src/laws.ts` and `letters.ts`, which are sent in customers' names.
 - A signed authorization from every customer. Registration as an authorized agent where required, such as the
   California Secretary of State.
-- A privacy policy, terms of service, and customer data export and deletion.
+- A privacy policy and terms of service. Customer data export and deletion exist (section 6d); the privacy policy must
+  say what they cannot reach: backups for up to 30 days, raw inbound mail at SES for up to 90.
 - Healthy SES reputation: warm up gradually and keep an eye on bounces.

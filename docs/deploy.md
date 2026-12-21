@@ -73,6 +73,11 @@ The `backup` container runs `pg_dump` every night at 03:17 UTC (`BACKUP_SCHEDULE
 `s3://<files bucket>/backups/sepia-<timestamp>.dump` (SSE-S3 encrypted; also AES-256 client-side when
 `BACKUP_PASSPHRASE` is set). S3 deletes backups after 30 days.
 
+This is the promise behind account deletion (docs/ARCHITECTURE.md 6d): deleted accounts are removed from the live
+database and files at once, and leave the backups when they expire, so within 30 days. Do not raise
+`backup_retention_days` without changing that promise (the API reports `BACKUP_RETENTION_DAYS`, default 30, to the
+app). If you restore a backup, deletions made after its timestamp are undone: re-run them.
+
 ```sh
 dc run --rm backup now                        # back up right now
 dc logs backup                                # last runs

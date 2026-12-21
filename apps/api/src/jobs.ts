@@ -33,6 +33,11 @@ export interface Jobs {
   enqueueTurn(userId: string, trigger: AgentTrigger, startAfter?: Date): Promise<string | null>
   scheduleWake(userId: string, at: number, trigger: AgentTrigger): Promise<void>
   isWorking(userId: string): Promise<boolean>
+  /**
+   * Delete every job (queued, scheduled, finished or failed) that names this profile, on every per-customer queue,
+   * so the job tables keep no trace of it. A turn already running is left to finish; returns how many are running.
+   */
+  forget(userId: string): Promise<{ deleted: number; active: number }>
   /** Process everything ready on a queue now (tests, `POST /api/agent/run` in self mode is still async). */
   drain(queue: string): Promise<void>
   stop(): Promise<void>
@@ -96,6 +101,27 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       } catch {
         return false
       }
+    },
+
+    async forget(userId) {
+      let deleted = 0
+      let active = 0
+      for (const queue of [QUEUES.turn, QUEUES.wake]) {
+        const found = [
+          ...(await boss.findJobs<TurnJob>(queue, { data: { userId }, limit: 100_000 })),
+          ...(await boss.findJobs<TurnJob>(queue, { key: userId, limit: 100_000 })),
+        ]
+        const ids = new Set<string>()
+        for (const j of found) {
+          if ((j as { state?: string }).state === 'active') active++
+          else ids.add(j.id)
+        }
+        if (ids.size) {
+          await boss.deleteJob(queue, [...ids])
+          deleted += ids.size
+        }
+      }
+      return { deleted, active }
     },
 
     async drain(queue) {

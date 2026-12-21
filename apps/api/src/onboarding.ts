@@ -45,7 +45,12 @@ export async function advance(deps: Deps, userId: string): Promise<Customer> {
   let c = await deps.store.ensureCustomer(userId)
   if (onboardingStep(c, deps.env.mode) !== 'mailbox') return c
 
-  const mailbox = deps.env.mode === 'self' && deps.env.selfMailbox ? deps.env.selfMailbox : await deps.mail.provisionMailbox(mailboxHint(c.legalName!))
+  let mailbox = deps.env.mode === 'self' && deps.env.selfMailbox ? deps.env.selfMailbox : await deps.mail.provisionMailbox(mailboxHint(c.legalName!))
+  // Never hand out the address of a deleted profile (account.ts tombstones it): its old brokers may still write to it.
+  for (let i = 0; deps.env.mode !== 'self' && (await deps.store.isMailboxTombstoned(mailbox)); i++) {
+    if (i >= 10) throw new OnboardingError('Could not create a fresh mailbox; try again')
+    mailbox = await deps.mail.provisionMailbox(mailboxHint(c.legalName!))
+  }
   c = await deps.store.updateCustomer(userId, { mailbox })
   const seeded = await deps.store.seedRequests(userId, draftsFor(c))
   await deps.store.addEvent(userId, { actor: 'system', kind: 'mailbox_ready', ref: null, summary: `Your mailbox ${mailbox} is ready; ${seeded} brokers are queued.`, data: { seeded } })
