@@ -45,9 +45,9 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
 
   it('onboards: profile → emails → authorize → mailbox → approve', async () => {
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })
-    await h.call('POST', '/api/onboarding/emails', { address: 'jordan@gmail.com' })
+    await h.call('POST', '/api/onboarding/emails', { address: 'jordan.lee@example.org' })
     await h.call('POST', '/api/onboarding/emails', { address: 'old@yahoo.com' })
-    expect((await h.app.request(confirmLink(h.mail, 'jordan@gmail.com'))).status).toBe(302)
+    expect((await h.app.request(confirmLink(h.mail, 'jordan.lee@example.org'))).status).toBe(302)
     expect((await h.app.request('/api/emails/confirm?token=bogus')).headers.get('location')).toBe('http://localhost:8081/onboarding?email=invalid')
 
     let me = (await h.call<Me>('GET', '/api/me')).json
@@ -65,7 +65,7 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect(auth).toMatchObject({ signedName: 'jordan  lee', ip: '203.0.113.9', userAgent: 'vitest', version: expect.any(String) })
 
     // Only verified addresses reach the agent.
-    expect((await h.deps.store.getProfile(userId))?.knownEmails).toEqual(['jordan@example.com', 'jordan@gmail.com'])
+    expect((await h.deps.store.getProfile(userId))?.knownEmails).toEqual(['jordan@example.com', 'jordan.lee@example.org'])
 
     const approveTask = (await h.call<Dashboard>('GET', '/api/dashboard')).json.tasks.find((t) => t.kind === 'approve_first_letters')!
     const resolved = (await h.call<Task>('POST', `/api/tasks/${approveTask.id}/resolve`, {})).json

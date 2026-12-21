@@ -3,7 +3,7 @@ import { parseAuthenticationResults, verdictsFromAuthenticationResults } from '.
 import { parseInbound } from '../src/parse.ts'
 
 const body = (from: string) =>
-  [`From: Acme Privacy <${from}>`, 'To: jordan@gmail.com', 'Subject: Re: Deletion request req-0000abcd', 'Message-ID: <reply-1@acme-data.com>', 'In-Reply-To: <letter-1@mail.example>', 'References: <letter-0@mail.example> <letter-1@mail.example>', 'Date: Mon, 21 Dec 2026 10:00:00 +0000', 'Content-Type: text/plain; charset=utf-8', '', 'We have deleted your data.', ''].join('\r\n')
+  [`From: Acme Privacy <${from}>`, 'To: jordan@example.com', 'Subject: Re: Deletion request req-0000abcd', 'Message-ID: <reply-1@acme-data.com>', 'In-Reply-To: <letter-1@mail.example>', 'References: <letter-0@mail.example> <letter-1@mail.example>', 'Date: Mon, 21 Dec 2026 10:00:00 +0000', 'Content-Type: text/plain; charset=utf-8', '', 'We have deleted your data.', ''].join('\r\n')
 
 async function verdicts(top: string[], from = 'privacy@acme-data.com', lower: string[] = []) {
   const raw = [...top, ...lower, body(from)].join('\r\n')
@@ -12,7 +12,7 @@ async function verdicts(top: string[], from = 'privacy@acme-data.com', lower: st
 }
 
 const GMAIL = [
-  'Delivered-To: jordan@gmail.com',
+  'Delivered-To: jordan@example.com',
   'Received: by 2002:a05:6a10:1234 with SMTP id abc; Mon, 21 Dec 2026 02:00:01 -0800 (PST)',
   'ARC-Authentication-Results: i=1; mx.google.com; dkim=pass header.i=@evil.example; spf=pass smtp.mailfrom=evil.example',
   'Return-Path: <bounce@acme-data.com>',
@@ -114,7 +114,7 @@ describe('parseInbound', () => {
     const raw = [...GMAIL, body('privacy@acme-data.com')].join('\r\n')
     const m = await parseInbound(raw, { auth: 'authentication-results', receivedAt: 123 })
     expect(m).toMatchObject({
-      to: 'jordan@gmail.com',
+      to: 'jordan@example.com',
       from: 'privacy@acme-data.com',
       subject: 'Re: Deletion request req-0000abcd',
       messageId: '<reply-1@acme-data.com>',

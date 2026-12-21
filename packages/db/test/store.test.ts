@@ -65,7 +65,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
   it('stores customer PII encrypted and returns plaintext', async () => {
     await store.ensureCustomer(userId)
     await store.updateCustomer(userId, { legalName: 'Jordan Lee', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA', phone: '+1 555 0100', mailbox: 'Jordan.K7X2@mail.localhost' })
-    await store.addKnownEmail(userId, 'Jordan@Gmail.com')
+    await store.addKnownEmail(userId, 'Jordan@example.com')
     const raw = await db.$client`select legal_name, city, phone, known_emails, mailbox from customers where user_id = ${userId}`
     expect(isEncrypted(raw[0]!.legal_name)).toBe(true)
     expect(isEncrypted(raw[0]!.city)).toBe(true)
@@ -74,19 +74,19 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(raw[0]!.mailbox).toBe('jordan.k7x2@mail.localhost')
 
     const c = await store.getCustomer(userId)
-    expect(c).toMatchObject({ legalName: 'Jordan Lee', city: 'Oakland', phone: '+1 555 0100', knownEmails: [{ address: 'jordan@gmail.com', verifiedAt: null }] })
+    expect(c).toMatchObject({ legalName: 'Jordan Lee', city: 'Oakland', phone: '+1 555 0100', knownEmails: [{ address: 'jordan@example.com', verifiedAt: null }] })
     expect((await store.findCustomerByMailbox('Jordan <JORDAN.k7x2@mail.localhost>'))?.userId).toBe(userId)
   })
 
   it('confirms known emails by token; only verified ones reach the profile', async () => {
     let p = await store.getProfile(userId)
     expect(p?.knownEmails).toEqual([])
-    const { token } = await store.addKnownEmail(userId, 'jordan@gmail.com')
+    const { token } = await store.addKnownEmail(userId, 'jordan@example.com')
     expect(await store.confirmEmailToken('nope')).toBeNull()
-    expect(await store.confirmEmailToken(token!)).toEqual({ userId, address: 'jordan@gmail.com' })
+    expect(await store.confirmEmailToken(token!)).toEqual({ userId, address: 'jordan@example.com' })
     p = await store.getProfile(userId)
-    expect(p).toMatchObject({ userId, legalName: 'Jordan Lee', replyTo: 'jordan.k7x2@mail.localhost', knownEmails: ['jordan@gmail.com'], jurisdiction: 'us-ca', paused: false, firstLettersApprovedAt: null })
-    expect((await store.addKnownEmail(userId, 'JORDAN@gmail.com')).alreadyVerified).toBe(true)
+    expect(p).toMatchObject({ userId, legalName: 'Jordan Lee', replyTo: 'jordan.k7x2@mail.localhost', knownEmails: ['jordan@example.com'], jurisdiction: 'us-ca', paused: false, firstLettersApprovedAt: null })
+    expect((await store.addKnownEmail(userId, 'JORDAN@example.com')).alreadyVerified).toBe(true)
   })
 
   it('round-trips requests through transitions, scoped to the user', async () => {

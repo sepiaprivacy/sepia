@@ -3,7 +3,7 @@ import { authenticate, DAY, letter, linkAllowed, LAWS, newRef, newRequest, trans
 
 const T0 = Date.UTC(2026, 0, 5)
 const broker: Broker = { id: 'acme', name: 'Acme Data', email: 'privacy@acme-data.com', website: 'https://acme-data.com', domains: ['acme-data.com'], sources: ['test'] }
-const profile: Profile = { legalName: 'Jordan Lee', replyTo: 'jordan.k7x2@mail.example', knownEmails: ['jordan@gmail.com'], city: 'Oakland', region: 'CA', jurisdiction: 'us-ca' }
+const profile: Profile = { legalName: 'Jordan Lee', replyTo: 'jordan.k7x2@mail.example', knownEmails: ['jordan@example.com'], city: 'Oakland', region: 'CA', jurisdiction: 'us-ca' }
 
 function run(events: Event[], start: Request = newRequest('req-0000abcd', 'acme', 'us-ca')) {
   let r = start
@@ -111,7 +111,7 @@ describe('letters', () => {
   it('cites verified California sections and never asks for more than it gives', () => {
     const body = letter({ kind: 'request', profile, broker, request: sent, now: T0 }).body
     expect(body).toContain('Cal. Civ. Code § 1798.105')
-    expect(body).toContain('jordan@gmail.com')
+    expect(body).toContain('jordan@example.com')
     expect(body).not.toMatch(/date of birth|social security|driver/i)
   })
 

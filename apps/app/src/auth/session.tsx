@@ -109,7 +109,7 @@ function MockSession({ children }: { children: ReactNode }) {
       },
       signInWithGoogle: async (opts) => {
         await memory.setReturnTo(opts?.next ?? null)
-        await completeMockSignIn('jordan.rivera@gmail.com')
+        await completeMockSignIn('jordan.rivera@example.com')
       },
       completeMockSignIn,
       signOut: async () => {
