@@ -59,8 +59,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
 
   return {
     mode,
-    port: PORTS.api,
-    hostname: mode === 'self' ? '127.0.0.1' : '0.0.0.0',
+    port: Number(raw.PORT) || PORTS.api,
+    hostname: mode === 'self' ? '127.0.0.1' : raw.HOST || '0.0.0.0',
     databaseUrl: raw.DATABASE_URL || 'postgres://brokerhub:brokerhub@localhost:5432/brokerhub',
     publicUrl: (raw.PUBLIC_URL || `http://localhost:${PORTS.api}`).replace(/\/$/, ''),
     appUrl: (raw.APP_URL || `http://localhost:${PORTS.app}`).replace(/\/$/, ''),
