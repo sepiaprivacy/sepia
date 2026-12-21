@@ -315,11 +315,11 @@ const subject = firstLetter.subject
   @media (min-width: 1500px) { .hero__copy { padding-left: calc((100vw - var(--max)) / 2 + var(--gutter)); } }
 
   /* With motion: one sticky stage on a five-screen track. */
-  :global(html.motion) .hero { height: 480vh; }
+  :global(html.motion) .hero { height: 460vh; }
   :global(html.motion) .hero__stage { position: sticky; top: 0; height: 100svh; overflow: hidden; display: block; }
   :global(html.motion) .hero__copy { position: absolute; left: 0; top: 0; right: 0; will-change: opacity, transform; }
-  :global(html.motion) .hero__panel { position: absolute; inset: 0; min-height: 0; clip-path: inset(56% 0 0 0); z-index: 3; }
-  :global(html.motion) .hud { top: var(--split, 56%); }
+  :global(html.motion) .hero__panel { position: absolute; inset: 0; min-height: 0; clip-path: inset(60% 0 0 0); z-index: 3; }
+  :global(html.motion) .hud { top: var(--split, 60%); }
   :global(html.motion) .hud__tl { top: 16px; }
   :global(html.motion) .reveal { position: absolute; inset: 0; z-index: 4; visibility: hidden; clip-path: circle(0 at 50% 50%); display: flex; align-items: center; padding-top: 96px; padding-bottom: 32px; }
   :global(html.motion) .reveal__in { width: 100%; }
@@ -356,9 +356,11 @@ const subject = firstLetter.subject
   .step { max-width: 25em; padding: 20px 22px 22px; margin-left: -22px; background: color-mix(in srgb, var(--ink) 82%, transparent); border-radius: 6px; transition: opacity 0.5s var(--ease); }
   .step__t { color: var(--on-ink); font-size: 0.875rem; }
   .step__b { margin-top: 12px; color: var(--on-ink-muted); text-wrap: pretty; }
-  .step__m { margin-top: 14px; color: var(--sepia); filter: brightness(1.45); overflow-wrap: anywhere; }
-  :global(html.motion) .step { opacity: 0.38; }
-  :global(html.motion) .step.is-on { opacity: 1; }
+  .step__m { margin-top: 14px; color: #b98660; overflow-wrap: anywhere; }
+  :global(html.motion) .step__t { color: var(--on-ink-muted); transition: color 0.4s; }
+  .step__t::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--sepia); margin-right: 10px; vertical-align: 2px; transform: scale(0); transition: transform 0.4s var(--ease); }
+  :global(html.motion) .step.is-on .step__t { color: var(--on-ink); }
+  .step.is-on .step__t::before, :global(html:not(.motion)) .step__t::before { transform: scale(1); }
   .steps__more { margin-top: 18vh; color: var(--on-ink); }
   @media (min-width: 900px) {
     .step { margin-left: calc(var(--i) * 9% - 22px); }

@@ -1,6 +1,7 @@
-// Where paper meets ink. No rule between scenes: the ink side bleeds into the paper side. Ink runs in drips of
-// different widths and lengths, its edge feathers into the paper as a density ramp of glyphs (the way ink wicks into
-// fibre), and a few words of the law show through the wet ink. The drips lengthen as you scroll past.
+// Where paper meets ink. No rule between scenes: the ink side creeps into the paper side as a front warped by 2D
+// noise (so it bulges and folds rather than stepping), with droplets thrown ahead of it as metaballs that merge in as
+// it arrives. The edge feathers into the paper as a density ramp of glyphs, the way ink wicks into fibre, and a few
+// words of the law show through the wet ink. The front advances as you scroll past.
 
 import { atlas, INK, LEGAL, noise, PAPER, RAMP, rng, SEPIA, sstep, type Atlas } from './glyphs'
 import { fit, monoReady, motion, passProgress, whileVisible } from './engine'

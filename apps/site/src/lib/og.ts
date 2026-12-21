@@ -73,13 +73,13 @@ export async function renderCard(card: Card): Promise<Buffer> {
     return el('div', { display: 'flex', whiteSpace: 'pre', height: 30, alignItems: 'center' }, spans.map((s) => el('span', { color: s.ink ? '#b07a55' : 'rgba(241,238,231,0.55)' }, s.text)))
   })
   const tree = el('div', { width: 1200, height: 630, display: 'flex', background: palette.paper, fontFamily: 'Geist', color: palette.ink }, [
-    el('div', { display: 'flex', flexDirection: 'column', width: 600, height: 630, padding: '56px 56px 52px 64px' }, [
+    el('div', { display: 'flex', flexDirection: 'column', width: 600, height: 630, boxSizing: 'border-box', padding: '56px 56px 52px 64px' }, [
       el('div', { display: 'flex', alignItems: 'center', gap: 12, fontFamily: 'Geist Mono', fontSize: 20, letterSpacing: 1, textTransform: 'uppercase' }, [
         el('div', { width: 10, height: 10, borderRadius: 10, background: palette.sepia }),
         el('span', {}, brand.name),
       ]),
       el('div', { marginTop: 'auto', fontFamily: 'Geist Mono', fontSize: 19, textTransform: 'uppercase', color: '#5f5852' }, card.kicker),
-      el('div', { marginTop: 18, fontSize: card.title.length > 36 ? 54 : 62, lineHeight: 1.04, letterSpacing: -2.2, fontWeight: 500 }, card.title),
+      el('div', { marginTop: 18, fontSize: card.title.length > 36 ? 50 : 60, lineHeight: 1.04, letterSpacing: -2.2, fontWeight: 500 }, card.title),
       el('div', { marginTop: 40, fontFamily: 'Geist Mono', fontSize: 18, color: '#8d857d', textTransform: 'uppercase', display: 'flex' }, `${brand.domain} · free audit, no card`),
     ]),
     el('div', { display: 'flex', flexDirection: 'column', justifyContent: 'center', width: 600, height: 630, background: palette.ink, fontFamily: 'Geist Mono', fontSize: 16, padding: '0 0 0 28px', overflow: 'hidden' }, panel),

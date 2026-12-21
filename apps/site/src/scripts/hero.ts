@@ -107,7 +107,7 @@ export function hero(root: HTMLElement) {
     let split = 0
     if (motion) {
       const copyBottom = copy.getBoundingClientRect().bottom - stage.getBoundingClientRect().top
-      const split0 = desktop ? w * 0.5 : Math.max(copyBottom + 28, h * 0.5)
+      const split0 = desktop ? w * 0.5 : Math.max(copyBottom + 20, h * 0.6) // matches the CSS start, so nothing shifts on load
       split = lerp(split0, 0, widen)
       panel.style.clipPath = desktop ? `inset(0 0 0 ${split}px)` : `inset(${split}px 0 0 0)`
       stage.style.setProperty('--split', `${split}px`)
@@ -266,15 +266,15 @@ export function hero(root: HTMLElement) {
     if (countEl && shown !== lastCount) { countEl.textContent = shown.toLocaleString('en-US'); lastCount = shown }
     const status = q === 0 ? 'Listed' : q < 0.25 ? 'Sepia is writing' : q < 0.8 ? 'Deleting' : 'Clean'
     if (statusEl && status !== lastStatus) { statusEl.textContent = status; lastStatus = status; statusEl.dataset.state = status === 'Clean' ? 'clean' : '' }
-    if (cleanEl) cleanEl.style.opacity = String(seg(sNow, 1.4, 1.6) * (1 - seg(sNow, 1.9, 2.05)))
+    if (cleanEl) cleanEl.style.opacity = String(seg(sNow, 1.4, 1.55) * (1 - seg(sNow, 1.72, 1.85)))
 
     // Paper circle, then the number.
     if (reveal && motion) {
-      const c = seg(sNow, 1.85, 2.45)
+      const c = seg(sNow, 1.7, 2.3)
       const rad = c <= 0 ? 0 : lerp(0, Math.hypot(w, h) * 0.56, easeInOut(c))
       reveal.style.clipPath = `circle(${rad.toFixed(1)}px at ${cx.toFixed(1)}px ${cy.toFixed(1)}px)`
       reveal.style.visibility = c > 0 ? 'visible' : 'hidden'
-      const n = seg(sNow, 2.4, 3.35)
+      const n = seg(sNow, 2.25, 3.2)
       const val = Math.round(bigTarget * (1 - Math.pow(1 - n, 3)))
       if (bigEl && val !== lastBig) { bigEl.textContent = val.toLocaleString('en-US'); lastBig = val }
       const row = n <= 0 ? -1 : Math.min(rows.length - 1, Math.floor(n * rows.length * 0.999))
@@ -286,7 +286,7 @@ export function hero(root: HTMLElement) {
     size()
     if (!motion) return
     whileVisible(stage, (time) => {
-      s = trackProgress(root) * 3.8
+      s = trackProgress(root) * 3.6
       draw(time, s)
     }, '0px')
   })
