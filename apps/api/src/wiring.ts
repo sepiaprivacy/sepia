@@ -4,7 +4,7 @@ import type { AgentRunner, BrowserClient, MailDriver } from '@brokerhub/contract
 import { closeDb, createCipher, createDb, createStore, type AppStore, type Db, type FileStore } from '@brokerhub/db'
 import { createAuth, type Auth } from './auth.ts'
 import { loadEnv, type Env } from './env.ts'
-import { createLocalFiles } from './files.ts'
+import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createPush, type Push } from './push.ts'
@@ -41,7 +41,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const env = loadEnv(rawEnv)
   const log = overrides.log ?? createLogger({ service: 'api', mode: env.mode })
   const db = createDb(env.databaseUrl)
-  const files = createLocalFiles(env.filesDir)
+  const files = env.raw.S3_BUCKET ? createS3Files(env.raw.S3_BUCKET, env.raw.AWS_REGION || 'us-east-1') : createLocalFiles(env.filesDir)
   const jobs = createJobs(env.databaseUrl, log.child({ component: 'jobs' }))
 
   let store: AppStore | undefined

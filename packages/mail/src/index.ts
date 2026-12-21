@@ -65,6 +65,7 @@ export function createMailDriver(env: NodeJS.ProcessEnv, deps: DriverDeps = {}):
           domain: required(env, 'MAIL_DOMAIN'),
           inboundBucket: required(env, 'SES_INBOUND_BUCKET'),
           topicArn: required(env, 'SES_SNS_TOPIC_ARN'),
+          eventsTopicArn: env.SES_EVENTS_TOPIC_ARN || undefined,
           configurationSet: env.SES_CONFIGURATION_SET?.trim() || undefined,
           redirectTo,
         },

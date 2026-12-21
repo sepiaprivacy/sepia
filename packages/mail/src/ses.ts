@@ -23,6 +23,8 @@ export interface SesConfig {
   domain: string
   inboundBucket: string
   topicArn: string
+  /** Optional second topic carrying configuration-set events (bounces, complaints). Verified, then ignored for now. */
+  eventsTopicArn?: string | undefined
   configurationSet?: string | undefined
   redirectTo?: string | undefined
 }
@@ -174,15 +176,16 @@ export function createSesDriver(cfg: SesConfig, limiter: Limiter, deps: DriverDe
       const m = parseSnsBody(body)
       const typeHeader = lowerKeys(headers)['x-amz-sns-message-type']
       if (typeHeader && typeHeader !== m.Type) throw new WebhookError('message type header does not match body', 400)
-      await verifySnsMessage(m, { topicArn: cfg.topicArn, fetchCert, ...(deps.now ? { now: deps.now() } : {}) })
+      const topicArn = cfg.eventsTopicArn && m.TopicArn === cfg.eventsTopicArn ? cfg.eventsTopicArn : cfg.topicArn
+      await verifySnsMessage(m, { topicArn, fetchCert, ...(deps.now ? { now: deps.now() } : {}) })
       if (m.Type === 'SubscriptionConfirmation') {
         const url = m.SubscribeURL ?? ''
-        if (!isSnsUrl(url, topicRegion) || new URL(url).searchParams.get('TopicArn') !== cfg.topicArn) throw new WebhookError('SubscribeURL is not for our topic', 403)
+        if (!isSnsUrl(url, topicRegion) || new URL(url).searchParams.get('TopicArn') !== topicArn) throw new WebhookError('SubscribeURL is not for our topic', 403)
         const res = await fetchFn(url, { redirect: 'error' })
         if (!res.ok) throw new Error(`mail: confirming SNS subscription -> ${res.status}`)
         return []
       }
-      if (m.Type !== 'Notification') return []
+      if (m.Type !== 'Notification' || topicArn !== cfg.topicArn) return []
       let n: SesReceivedNotification
       try {
         n = JSON.parse(m.Message) as SesReceivedNotification

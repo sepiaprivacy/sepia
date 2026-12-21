@@ -27,7 +27,7 @@ output "SES_SNS_TOPIC_ARN" {
 }
 
 output "SES_EVENTS_TOPIC_ARN" {
-  description = "Bounce/complaint events (same API endpoint subscribes to it). Not an app env variable."
+  description = "Bounce/complaint events (same API endpoint subscribes to it)."
   value       = aws_sns_topic.events.arn
 }
 
@@ -89,6 +89,7 @@ output "env_file" {
     AWS_REGION=${var.region}
     SES_INBOUND_BUCKET=${aws_s3_bucket.inbound.id}
     SES_SNS_TOPIC_ARN=${aws_sns_topic.inbound.arn}
+    SES_EVENTS_TOPIC_ARN=${aws_sns_topic.events.arn}
     SES_CONFIGURATION_SET=${aws_sesv2_configuration_set.main.configuration_set_name}
     S3_BUCKET=${aws_s3_bucket.files.id}
     AWS_ACCESS_KEY_ID=${var.create_access_keys ? aws_iam_access_key.app[0].id : ""}
