@@ -1,0 +1,18 @@
+---
+// The seam between a paper scene and an ink scene (src/scripts/edge.ts). Without script it is a clean cut.
+interface Props { from: 'paper' | 'ink'; class?: string }
+const { from, class: cls } = Astro.props
+const kind = from === 'paper' ? 'paper-ink' : 'ink-paper'
+---
+
+<div class:list={['edge', `edge--${kind}`, cls]} aria-hidden="true">
+  <canvas data-art data-edge={kind}></canvas>
+</div>
+
+<style>
+  .edge { position: relative; height: clamp(150px, 26vh, 300px); background: var(--ink); }
+  .edge::before { content: ''; position: absolute; inset: 0 0 50% 0; background: var(--paper); }
+  .edge--ink-paper { background: var(--paper); }
+  .edge--ink-paper::before { background: var(--ink); }
+  .edge canvas { position: absolute; inset: 0; }
+</style>

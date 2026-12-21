@@ -5,22 +5,30 @@ import { links } from '../lib/site'
 ---
 
 <Base title="Page not found" description="This page doesn't exist on Sepia Privacy." noindex>
-  <section class="wrap nf">
-    <Mascot pose="thinking" width={200} class="nf__m" eager alt="Sepia, thinking, one tentacle on its chin" />
-    <p class="mono nf__code">404 · no record found</p>
-    <h1 class="h1">We looked everywhere. <em>This page isn’t here.</em></h1>
-    <p class="lede">Which, for once, is not what a broker told us about you. Try the home page, or start the free audit.</p>
-    <div class="nf__acts">
-      <a class="btn btn--primary" href={links.audit}>Run my free audit <span class="arrow" aria-hidden="true">→</span></a>
-      <a class="link" href="/">Home</a>
+  <section class="nf">
+    <div class="nf__copy">
+      <p class="label label--lg">404 · no record found</p>
+      <h1 class="h1">We looked everywhere. This page isn’t here.</h1>
+      <p class="lede">Which, for once, is not what a broker told us about you. Try the home page, or start the free audit.</p>
+      <div class="nf__acts">
+        <a class="btn btn--ink" href={links.audit}>Run free audit<span class="dot" aria-hidden="true"></span></a>
+        <a class="btn btn--ghost" href="/">Home</a>
+      </div>
+    </div>
+    <div class="nf__panel ink" aria-hidden="true">
+      <canvas data-art data-field="ring" data-x="0.5" data-y="0.5" data-scale="0.9"></canvas>
+      <Mascot pose="thinking" width={96} class="nf__m" alt="" />
     </div>
   </section>
 </Base>
 
 <style>
-  .nf { padding-block: clamp(48px, 8vw, 120px); display: grid; gap: 24px; justify-items: start; }
-  .nf :global(.nf__m) { width: 160px; height: 160px; margin-left: -16px; }
-  .nf__code { color: var(--sepia); }
-  .nf .h1 { max-width: 13em; }
-  .nf__acts { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; margin-top: 16px; }
+  .nf { display: grid; min-height: min(100svh, 760px); }
+  .nf__copy { padding: 148px var(--gutter) 56px; display: grid; gap: 22px; align-content: center; justify-items: start; }
+  .nf .h1 { max-width: 12em; }
+  .nf__acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .nf__panel { position: relative; min-height: 320px; display: grid; place-items: center; }
+  .nf__panel canvas { position: absolute; inset: 0; }
+  .nf__panel :global(.nf__m) { position: relative; width: 96px; height: 96px; }
+  @media (min-width: 900px) { .nf { grid-template-columns: 1fr 1fr; } .nf__copy { padding-right: 56px; } }
 </style>

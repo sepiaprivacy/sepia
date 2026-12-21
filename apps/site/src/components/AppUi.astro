@@ -1,0 +1,126 @@
+---
+// The dashboard, redrawn in the site's paper and ink. The structure and wording follow apps/app; broker names are
+// fictional. The activity log ticks while it's on screen (src/scripts/scenes.ts).
+import Mark from './Mark.astro'
+import { registry } from '../lib/registry'
+import { REF, broker } from '../lib/sample'
+
+const total = registry.brokers
+const groups = [
+  { key: 'removed', label: 'Removed', n: 214 },
+  { key: 'waiting', label: 'Waiting on broker', n: 297 },
+  { key: 'needs', label: 'Needs you', n: 1 },
+  { key: 'escalating', label: 'Escalating', n: 19 },
+]
+const queued = total - groups.reduce((s, g) => s + g.n, 0)
+const all = [...groups, { key: 'queued', label: 'Queued', n: queued }]
+
+const feed = [
+  { t: '13:05', what: 'Litware Marketing passed its deadline. Reminder sent', ref: 'req-b71a92d3', tone: '' },
+  { t: '11:40', what: 'Tailspin Lookup confirmed deletion in writing', ref: 'req-3e8f6c21', tone: 'ok' },
+  { t: '10:02', what: 'Contoso Records asked for a photo ID. Refused; verification details sent instead', ref: 'req-55d2a0fe', tone: 'warn' },
+  { t: '09:21', what: 'Opt-out form filled on Fabrikam People Search, CAPTCHA solved', ref: 'req-9c04e7b1', tone: '', shot: true },
+  { t: '09:14', what: `CCPA request sent to ${broker.name.replace(', Inc.', '')}`, ref: REF, tone: '' },
+  { t: '08:52', what: 'Adatum Directory listing is back. Removal filed again', ref: 'req-7d10ab44', tone: '', shot: true },
+  { t: '08:30', what: 'Wingtip Data confirmed deletion in writing', ref: 'req-c2e95f08', tone: 'ok' },
+]
+---
+
+<div class="ui" role="img" aria-label={`Sepia Privacy dashboard: 214 of ${total} brokers removed, 297 waiting, one decision needed, and a log of what the agent did today.`}>
+  <div class="ui__bar" aria-hidden="true">
+    <span class="ui__brand"><Mark size={18} /> Sepia</span>
+    <span class="label ui__url">app.sepiaprivacy.com</span>
+    <span class="label ui__who">Jordan K.</span>
+  </div>
+  <div class="ui__body" aria-hidden="true">
+    <div class="ui__main">
+      <div class="ui__hello">
+        <p class="ui__h">Good afternoon, Jordan</p>
+        <span class="label ui__live"><span class="dot"></span>Agent working</span>
+      </div>
+      <div class="card">
+        <div class="card__row"><p class="label">Progress</p><p class="label">{total} brokers</p></div>
+        <p class="ui__big"><span class="num" data-removed>214</span> removed</p>
+        <div class="seg">{all.map((g) => <span class={`seg--${g.key}`} style={`flex:${g.n}`} />)}</div>
+        <ul class="legend label">
+          {all.map((g) => <li><span class={`sw seg--${g.key}`} />{g.label}<b class="num">{g.n}</b></li>)}
+        </ul>
+      </div>
+      <div class="card card--needs">
+        <p class="label needs__l"><span class="dot"></span>Needs you · 1</p>
+        <p class="needs__t">Ridgeline Data ignored the final notice</p>
+        <p class="needs__b">A complaint for the California Privacy Protection Agency is ready, with all three letters attached. File it in your name?</p>
+        <div class="needs__acts"><span class="b b--ink">Review and file</span><span class="b">Give them a week</span></div>
+      </div>
+    </div>
+    <div class="card ui__side">
+      <div class="card__row"><p class="label">Activity</p><p class="label">Today</p></div>
+      <ol class="feed" data-feed>
+        {feed.map((f) => (
+          <li class="feed__i" data-tone={f.tone}>
+            <span class="label feed__t">{f.t}</span>
+            <div>
+              <p class="feed__w">{f.tone === 'warn' && <span class="dot"></span>}{f.what}</p>
+              <p class="label feed__ref">{f.ref}{f.shot && <span class="shot">Screenshot</span>}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  </div>
+</div>
+
+<style>
+  .ui { background: #f7f5f0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 14px; line-height: 1.45; }
+  .ui__bar { display: flex; align-items: center; gap: 16px; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+  .ui__brand { display: inline-flex; align-items: center; gap: 8px; font-family: var(--f-mono); font-size: 12px; text-transform: uppercase; }
+  .ui__url { margin-inline: auto; color: var(--faint); }
+  .ui__who { color: var(--muted); }
+  .ui__body { display: grid; gap: 12px; padding: 12px; }
+  .ui__main { display: grid; gap: 12px; align-content: start; }
+  .ui__hello { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 6px 4px; }
+  .ui__h { font-size: 1.375rem; font-weight: 500; letter-spacing: -0.02em; }
+  .ui__live { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 4px; background: var(--paper-2); }
+  @media (prefers-reduced-motion: no-preference) { .ui__live .dot { animation: pulse 1.6s ease-in-out infinite alternate; } }
+  @keyframes pulse { to { opacity: 0.2; } }
+  .card { background: #fbfaf7; border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
+  .card__row { display: flex; justify-content: space-between; color: var(--faint); }
+  .ui__big { margin-top: 8px; color: var(--muted); font-size: 15px; }
+  .ui__big .num { font-size: 40px; font-weight: 500; letter-spacing: -0.04em; color: var(--ink); margin-right: 6px; }
+  .seg { display: flex; gap: 2px; height: 12px; margin-top: 14px; border-radius: 2px; overflow: hidden; }
+  .seg span { min-width: 3px; }
+  .seg--removed { background: var(--ink); }
+  .seg--waiting { background: #8f8780; }
+  .seg--needs { background: var(--sepia); }
+  .seg--escalating { background: #4f4741; }
+  .seg--queued { background: var(--paper-3); }
+  .legend { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; margin-top: 14px; color: var(--muted); }
+  .legend li { display: flex; align-items: center; gap: 8px; }
+  .legend b { margin-left: auto; font-weight: 400; color: var(--ink); }
+  .sw { width: 8px; height: 8px; border-radius: 1px; flex: none; }
+  .card--needs { border-color: color-mix(in srgb, var(--sepia) 45%, transparent); }
+  .needs__l { color: var(--sepia); display: flex; align-items: center; gap: 8px; }
+  .needs__t { font-weight: 500; font-size: 15px; margin-top: 10px; }
+  .needs__b { color: var(--muted); margin-top: 4px; font-size: 13px; }
+  .needs__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  .b { height: 32px; padding: 0 12px; border-radius: 4px; display: inline-flex; align-items: center; font-family: var(--f-mono); font-size: 11px; text-transform: uppercase; background: var(--paper-2); }
+  .b--ink { background: var(--ink); color: var(--on-ink); }
+  .feed { list-style: none; margin-top: 8px; max-height: 420px; overflow: hidden; }
+  .feed__i { display: grid; grid-template-columns: 44px 1fr; gap: 10px; padding: 11px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+  .feed__i:first-child { border-top: 0; }
+  .feed__t { color: var(--faint); padding-top: 1px; }
+  .feed__w { display: flex; gap: 8px; align-items: baseline; }
+  .feed__w .dot { transform: translateY(-2px); }
+  .feed__i[data-tone='ok'] .feed__w { font-weight: 500; }
+  .feed__ref { color: var(--faint); margin-top: 3px; display: flex; gap: 8px; text-transform: none; }
+  .shot { text-transform: uppercase; font-size: 10px; padding: 0 5px; border-radius: 2px; background: var(--paper-2); color: var(--muted); }
+  .feed__i:global(.is-new) { animation: arrive 1.2s var(--ease); }
+  @keyframes arrive { from { background: var(--paper-2); clip-path: inset(0 100% 0 0); } 40% { clip-path: inset(0 0 0 0); background: var(--paper-2); } to { background: transparent; } }
+  @media (max-width: 599px) { .ui__url, .ui__who { display: none; } .ui__bar { justify-content: space-between; } }
+  @media (min-width: 900px) {
+    .ui__body { grid-template-columns: 1.15fr 1fr; padding: 16px; gap: 16px; }
+    .card { padding: 20px; }
+    .ui__h { font-size: 1.625rem; }
+    .ui__hello { padding: 12px 8px 6px; }
+  }
+</style>

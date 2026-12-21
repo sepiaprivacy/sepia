@@ -3,6 +3,9 @@ import { brand, PLANS, type PlanInfo } from '@sepia/brand'
 /** The app (sign in, register, dashboard). PUBLIC_APP_URL wins; otherwise the dev server or production. */
 export const APP_URL = (import.meta.env.PUBLIC_APP_URL || (import.meta.env.DEV ? 'http://localhost:8081' : brand.appUrl)).replace(/\/$/, '')
 
+/** The site's palette. Paper and a warm near-black ink, with the brand's sepia as the only accent. */
+export const palette = { paper: '#F1EEE7', ink: '#1F1B18', sepia: '#8A5A3B' } as const
+
 export const REPO_URL = 'https://github.com/sepiaprivacy/sepia'
 export const SITE_URL = `https://${brand.domain}`
 

@@ -1,6 +1,8 @@
 ---
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
+import Cta from '../components/Cta.astro'
+import GitHubMark from '../components/GitHubMark.astro'
 import { PLANS } from '@sepia/brand'
 import { REPO_URL, links } from '../lib/site'
 
@@ -16,19 +18,19 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
 ---
 
 <Base title="Self-host, free and open source" og="self-host" description="Run Sepia Privacy yourself, free: the same data broker removal agent on your own computer, with your own mailbox and AI key. Open source on GitHub.">
-  <PageHead label="Self-host" title="Run the whole thing yourself. <em>Free.</em>" lede="The agent, the letters, the deadline engine and the dashboard are open source. On your own computer, letters go out from your own mailbox, forms are filled from your own connection, and nobody else ever sees your data.">
-    <div class="acts" data-reveal style="--d:.2s">
-      <a class="btn btn--primary" href={REPO_URL}>View on GitHub <span class="arrow" aria-hidden="true">→</span></a>
-      <a class="link" href={links.audit}>Rather not run Docker? Try the hosted audit</a>
+  <PageHead label="Self-host · MIT licensed" shape="terminal" title="Run the whole thing yourself. Free." lede="The agent, the letters, the deadline engine and the dashboard are open source under the MIT license. On your own computer, letters go out from your own mailbox, forms are filled from your own connection, and nobody else ever sees your data.">
+    <div class="acts">
+      <a class="btn btn--ink" href={REPO_URL}><GitHubMark size={15} />Get it on GitHub</a>
+      <a class="btn btn--ghost" href={links.audit}>Try the hosted audit</a>
     </div>
   </PageHead>
 
-  <section class="wrap qs" aria-labelledby="qs">
-    <div class="runhead"><b>Quick start</b><span>about 15 minutes</span></div>
-    <div class="qs__grid">
+  <div class="wrap page">
+    <section class="qs" aria-labelledby="qs">
       <div>
-        <h2 id="qs" class="h2" data-reveal>Three commands.</h2>
-        <pre class="term" data-reveal style="--d:.1s" aria-label="Terminal commands"><code><span class="c"># 1. get the code</span>
+        <h2 id="qs" class="h2">Three commands.</h2>
+        <p class="lede">About fifteen minutes, most of it making the mailbox.</p>
+        <pre class="term ink" aria-label="Terminal commands"><code><span class="c"># 1. get the code</span>
 <span class="p">$</span> git clone {REPO_URL}.git sepia
 <span class="p">$</span> cd sepia
 
@@ -39,56 +41,51 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
 <span class="p">$</span> scripts/dev.sh --self
 <span class="o">Sepia is running</span>
 <span class="o">  Web app      http://localhost:8081</span></code></pre>
-        <p class="fine">Full guide, provider settings and troubleshooting: <a class="link" href={`${REPO_URL}/blob/main/docs/self-host.md`}>docs/self-host.md</a></p>
+        <p class="fine">Full guide, provider settings and troubleshooting: <a href={`${REPO_URL}/blob/main/docs/self-host.md`}>docs/self-host.md</a></p>
       </div>
       <ol class="steps">
         {steps.map((s, i) => (
-          <li data-reveal style={`--d:${i * 0.06}s`}>
-            <span class="mono">{String(i + 1).padStart(2, '0')}</span>
-            <div><h3 class="h3">{s.t}</h3><p class="muted">{s.b}</p></div>
+          <li>
+            <h3 class="label label--lg">Step {i + 1} / {s.t}</h3>
+            <p class="muted">{s.b}</p>
           </li>
         ))}
       </ol>
-    </div>
-  </section>
+    </section>
 
-  <section class="wrap qs" aria-labelledby="need">
-    <div class="runhead"><b>You’ll need</b><span>and what you give up</span></div>
-    <div class="qs__grid">
+    <section class="qs" aria-labelledby="need">
       <div>
-        <h2 id="need" class="h2" data-reveal>Requirements</h2>
+        <h2 id="need" class="h2">You’ll need</h2>
         <ul class="needs">{needs.map((n) => <li>{n}</li>)}</ul>
       </div>
       <div class="prose">
         <h3>Same agent, different trade-offs</h3>
         <p>Self-hosted Sepia uses the same letters, rules and dashboard as the hosted plans. What you don’t get: the private mailbox we host (you use your own), our servers running around the clock (your computer has to be awake), and the iPhone and Android apps (it’s web only).</p>
         <p>Most people would rather pay {single.price.replace('/year', ' a year')} than run Docker. That’s fine too: <a href="/pricing">see plans</a>.</p>
+        <h3>The license, and the name</h3>
+        <p>The code is MIT-licensed: use it, change it, run it for your family. The name Sepia Privacy and the cuttlefish aren’t part of the license, so if you run a copy for other people, please give it your own name and art.</p>
         <h3>Contributing</h3>
         <p>Issues and pull requests are welcome on GitHub, especially new broker forms and corrections to the law table.</p>
       </div>
-    </div>
-  </section>
+    </section>
+  </div>
+
+  <Cta title="Rather not run Docker?" body="The hosted audit is free and shows every listing, with screenshots." secondary={{ href: REPO_URL, label: 'GitHub' }} />
 </Base>
 
 <style>
-  .acts { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; margin-top: 40px; }
-  .qs { padding-block: clamp(48px, 6vw, 80px); }
-  .qs__grid { display: grid; gap: 48px; }
-  .qs__grid > * { min-width: 0; }
-  .qs .h2 { margin-bottom: 32px; }
-  @media (min-width: 1000px) { .qs__grid { grid-template-columns: 7fr 5fr; gap: 72px; } }
-  .term {
-    margin: 0 0 16px; background: var(--abyss); color: var(--paper); border-radius: var(--r-md); padding: 24px;
-    font: 0.8125rem/1.75 var(--f-mono); overflow-x: auto; white-space: pre;
-    box-shadow: 0 30px 60px -40px rgb(14 20 18 / 0.7);
-  }
-  .term .c { color: #9aa79f; }
-  .term .p { color: var(--sepia-light); user-select: none; }
-  .term .o { color: #6fd3a8; }
-  .steps { list-style: none; border-top: 1px solid var(--rule-strong); }
-  .steps li { display: grid; grid-template-columns: 40px 1fr; gap: 12px; padding: 20px 0; border-bottom: 1px solid var(--rule); }
-  .steps .mono { color: var(--sepia); padding-top: 6px; }
-  .steps p { margin-top: 6px; }
-  .needs { list-style: none; border-top: 1px solid var(--rule-strong); }
-  .needs li { padding: 14px 0; border-bottom: 1px solid var(--rule); }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 32px; }
+  .page { display: grid; gap: clamp(72px, 10vw, 120px); padding-block: 72px 112px; }
+  .qs { display: grid; gap: 48px; }
+  .qs > * { min-width: 0; }
+  .qs .lede { margin-top: 14px; }
+  @media (min-width: 1000px) { .qs { grid-template-columns: 7fr 5fr; gap: 72px; } }
+  .term { margin: 28px 0 14px; border-radius: 8px; padding: 24px; font: 0.8125rem/1.75 var(--f-mono); overflow-x: auto; white-space: pre; }
+  .term .c { color: var(--on-ink-faint); }
+  .term .p { color: #b07a55; user-select: none; }
+  .term .o { color: var(--on-ink); }
+  .steps { list-style: none; display: grid; gap: 28px; align-content: start; }
+  .steps p { margin-top: 8px; }
+  .needs { list-style: none; margin-top: 24px; }
+  .needs li { padding: 12px 0; border-top: 1px dashed var(--line); }
 </style>

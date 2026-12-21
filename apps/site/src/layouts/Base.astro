@@ -1,11 +1,11 @@
 ---
 import '../styles/global.css'
-import { brand, color, font, radius } from '@sepia/brand'
-import Header from '../components/Header.astro'
+import { brand } from '@sepia/brand'
+import Nav from '../components/Nav.astro'
 import Footer from '../components/Footer.astro'
-import { SITE_URL, REPO_URL } from '../lib/site'
-import frauncesUrl from '@fontsource-variable/fraunces/files/fraunces-latin-opsz-normal.woff2?url'
-import interUrl from '@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?url'
+import { SITE_URL, REPO_URL, palette } from '../lib/site'
+import geistUrl from '@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url'
+import geistMonoUrl from '@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url'
 
 interface Props {
   /** Page title without the brand; the brand is always appended in full ("Sepia" alone means photo filters). */
@@ -21,15 +21,6 @@ const { title, description, og = 'home', jsonLd = [], noindex = false } = Astro.
 const fullTitle = title ? `${title} · ${brand.name}` : `${brand.name}: ${brand.tagline}`
 const canonical = new URL(Astro.url.pathname.replace(/\/index$/, '/').replace(/(.)\/$/, '$1'), SITE_URL).href
 const ogImage = new URL(`/og/${og}.png`, SITE_URL).href
-
-const kebab = (k: string) => k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())
-const tokens = [
-  ...Object.entries(color).map(([k, v]) => `--${kebab(k)}:${v}`),
-  `--f-display:"Fraunces Variable",${font.display}`,
-  `--f-sans:"Inter Variable",${font.sans}`,
-  `--f-mono:"JetBrains Mono Variable",${font.mono}`,
-  ...Object.entries(radius).map(([k, v]) => `--r-${k}:${v}px`),
-].join(';')
 
 const organization = {
   '@context': 'https://schema.org',
@@ -52,12 +43,12 @@ const ld = [organization, ...jsonLd]
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
     {noindex && <meta name="robots" content="noindex" />}
-    <meta name="theme-color" content={color.paper} />
+    <meta name="theme-color" content={palette.paper} />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="sitemap" href="/sitemap-index.xml" />
-    <link rel="preload" href={frauncesUrl} as="font" type="font/woff2" crossorigin />
-    <link rel="preload" href={interUrl} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={geistUrl} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={geistMonoUrl} as="font" type="font/woff2" crossorigin />
 
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={brand.name} />
@@ -73,19 +64,18 @@ const ld = [organization, ...jsonLd]
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
 
-    <style set:html={`:root{${tokens}}`}></style>
-    <script is:inline>document.documentElement.classList.add('js')</script>
+    <script is:inline>(function(d){d.classList.add('js');if(!matchMedia('(prefers-reduced-motion: reduce)').matches)d.classList.add('motion')})(document.documentElement)</script>
     {ld.map((x) => <script type="application/ld+json" set:html={JSON.stringify(x)} />)}
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
-    <Header />
+    <Nav />
     <main id="main">
       <slot />
     </main>
     <Footer />
     <script>
-      import '../scripts/motion.ts'
+      import '../scripts/site.ts'
     </script>
   </body>
 </html>
