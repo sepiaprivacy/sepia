@@ -117,7 +117,7 @@ blocked, or needs the customer) by broker and model, so the best model for forms
 | | Local (`MAIL_DRIVER=mailpit`) | Cloud (`MAIL_DRIVER=ses`) |
 |---|---|---|
 | Sending | Caught by Mailpit and viewable at `localhost:8025`; never reaches a broker | SES, from the customer's address |
-| Receiving | Reply in Mailpit, or `pnpm reply <ref> "<text>"` | SES receive rule stores the mail in S3 and notifies the app's `/inbound` endpoint |
+| Receiving | Reply in Mailpit, or `pnpm reply <ref> "<text>"` | SES receive rule stores the mail in S3 and notifies the app's `/inbound` endpoint. Amazon retries a failed notification for about an hour; what is still in the bucket after that (the API was down) is collected by the API itself. Once handled, Amazon's copy is deleted |
 | Safety | — | `MAIL_REDIRECT_TO=you@…` on staging sends every letter to you instead |
 
 Sending and receiving are configured apart: `MAIL_OUTBOUND_DRIVER=postmark` sends through Postmark's HTTP API while
@@ -243,8 +243,9 @@ dependents, the household and the account are deleted. A member or admin is just
   being replaced (`ops tombstones`, then `ops redo-deletions`; [deploy.md](deploy.md) "Restore a backup").
 - **The SES inbound bucket** is no longer one of these. SES writes the original of each inbound message there
   before the API sees it; the API deletes it as soon as it has handled the message (stored under its own key, or
-  dropped because the mailbox belongs to a deleted account or to nobody). Only mail the API never handled stays, for
-  7 days (`inbound_retention_days`). `apps/api/src/inbound-copy.ts`, [retention.md](retention.md).
+  dropped because the mailbox belongs to a deleted account or to nobody). Mail that arrived while the API was down
+  is collected from the bucket when it is back. Only what cannot be handled at all stays, for 7 days
+  (`inbound_retention_days`). `apps/api/src/inbound-copy.ts`, [retention.md](retention.md).
 - **Brokers and regulators** keep their own records of the requests we sent.
 - **Encryption:** PII uses one global key (`ENCRYPTION_KEY`), not per-profile keys, so there is no crypto-shredding.
   Deletion is row and file deletion. Per-profile keys would let deletion make backup copies unreadable at once.

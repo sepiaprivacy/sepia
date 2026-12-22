@@ -7,7 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { AgentTrigger, BrowserClient, Me } from '@sepia/contracts'
 import { closeDb, createDb } from '@sepia/db'
 import { createTestDatabase } from '@sepia/db/testing'
-import { createInboundCopies, sesObjectOf } from '../src/inbound-copy.ts'
+import { transition } from '@sepia/core'
+import { collectUnhandled, createInboundCopies, sesObjectOf } from '../src/inbound-copy.ts'
+import { BROKERS } from '../src/views.ts'
 import { createJobs, HEARTBEAT_SECONDS, QUEUES, SCAN_EXPIRE_SECONDS, TURN_EXPIRE_SECONDS } from '../src/jobs.ts'
 import { createLogger } from '../src/log.ts'
 import { runRetention } from '../src/retention.ts'
@@ -264,10 +266,21 @@ describe('the second copy of inbound mail (Amazon\'s original)', () => {
 describe.skipIf(!DATABASE_URL)('inbound webhook: the original is deleted once the mail is handled', () => {
   let h: Harness
   const removed: unknown[] = []
+  /** Amazon's inbound bucket: what SES wrote and the API has not deleted yet. */
+  const bucket = new Map<string, { at: number; raw: string }>()
   let failHandling = false
   beforeAll(async () => {
     h = await setup('dev')
-    h.deps.inboundCopies = { remove: async (body) => (removed.push(body), true) }
+    h.deps.inboundCopies = {
+      remove: async (body) => (removed.push(body), true),
+      leftBehind: async (before, limit) => [...bucket].filter(([, o]) => o.at < before).map(([key, o]) => ({ key, at: o.at })).sort((a, b) => a.at - b.at).slice(0, limit),
+      read: async (key) => {
+        const o = bucket.get(key)
+        if (o?.raw === 'unreadable') throw new Error('S3 is not answering')
+        return o ? Buffer.from(o.raw) : null
+      },
+      removeKey: async (key) => void bucket.delete(key),
+    }
     const realAdd = h.deps.store.addInbound.bind(h.deps.store)
     h.deps.store.addInbound = async (...args) => {
       if (failHandling) throw new Error('database unavailable')
@@ -300,6 +313,57 @@ describe.skipIf(!DATABASE_URL)('inbound webhook: the original is deleted once th
     failHandling = false
     expect((await post(mail(mailbox, '<c3@x>'))).json).toMatchObject({ stored: 1 })
     expect(removed).toHaveLength(3)
+  })
+
+  it('mail that arrived while the API was down is collected from the bucket afterwards', async () => {
+    const userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
+    const { store } = h.deps
+    const mailbox = (await store.getCustomer(userId))!.mailbox!
+    // A letter went out; the broker answered while the API was down, and Amazon gave up delivering the notification.
+    const request = (await store.listRequests(userId)).find((r) => r.channel === 'email')!
+    const broker = BROKERS.get(request.brokerId)!
+    await store.saveRequest(userId, transition(request, { type: 'sent', at: Date.now() }).request)
+    await store.addMessage(userId, { ref: request.ref, direction: 'out', messageId: '<letter-1@mail.localhost>', mail: { from: mailbox, to: `privacy@${broker.domains[0]}`, subject: `Deletion request [${request.ref}]`, text: 'Please delete.' } })
+    const reply = (id: string, to: string, authResults: string) =>
+      [
+        // SES puts its own verdicts on top of the message it stores.
+        `Authentication-Results: amazonses.com; ${authResults}`,
+        `From: Privacy Team <privacy@${broker.domains[0]}>`,
+        `To: ${to}`,
+        `Subject: Re: Deletion request [${request.ref}]`,
+        `Message-ID: ${id}`,
+        'In-Reply-To: <letter-1@mail.localhost>',
+        'References: <letter-1@mail.localhost>',
+        'Content-Type: text/plain; charset=utf-8',
+        '',
+        'We have deleted your personal information.',
+      ].join('\r\n')
+    const pass = `spf=pass smtp.mailfrom=${broker.domains[0]}; dkim=pass header.d=${broker.domains[0]}`
+    const now = Date.now()
+    const twoHoursAgo = now - 2 * 3_600_000
+    bucket.set('inbound/reply-during-outage', { at: twoHoursAgo, raw: reply('<r1@broker>', mailbox, pass) })
+    bucket.set('inbound/forged', { at: twoHoursAgo + 1, raw: reply('<r2@broker>', mailbox, 'spf=fail smtp.mailfrom=evil.example; dkim=none') })
+    bucket.set('inbound/for-nobody', { at: twoHoursAgo + 2, raw: reply('<r3@broker>', 'nobody@mail.localhost', pass) })
+    bucket.set('inbound/AMAZON_SES_SETUP_NOTIFICATION', { at: twoHoursAgo + 3, raw: 'not mail' })
+    bucket.set('inbound/unreadable', { at: twoHoursAgo + 4, raw: 'unreadable' })
+    // Ten minutes old: Amazon is still trying to deliver this one, so it is left alone.
+    bucket.set('inbound/still-being-delivered', { at: now - 10 * 60_000, raw: reply('<r5@broker>', mailbox, pass) })
+
+    const errors: string[] = []
+    const deps = { ...h.deps, log: { ...h.deps.log, error: (msg: string) => void errors.push(msg) } }
+    expect(await collectUnhandled(deps, now)).toEqual({ found: 5, handled: 4 })
+
+    const stored = await store.listMessages(userId, { ref: request.ref })
+    const got = stored.find((m) => m.messageId === '<r1@broker>')!
+    expect(got).toMatchObject({ direction: 'in', authentic: true, text: expect.stringContaining('deleted your personal information'), at: twoHoursAgo })
+    // The forged one is stored as unverified, exactly as it would have been through the webhook.
+    expect((await store.listMessages(userId)).find((m) => m.messageId === '<r2@broker>')).toMatchObject({ authentic: false, ref: null })
+    await h.waitForTurn((t) => t.userId === userId && t.trigger.type === 'inbound' && t.trigger.messageId === got.id)
+    // Handled originals are gone; the unreadable one and the fresh one stay for a later run.
+    expect([...bucket.keys()].sort()).toEqual(['inbound/still-being-delivered', 'inbound/unreadable'])
+    expect(errors).toEqual(['inbound mail left in the bucket could not be handled'])
+    // Running again changes nothing but the retry of the unreadable one.
+    expect(await collectUnhandled(deps, now)).toEqual({ found: 1, handled: 0 })
   })
 
   it('a notification Amazon sends twice is answered, not retried for an hour', async () => {
