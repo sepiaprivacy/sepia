@@ -45,41 +45,109 @@ export function fileStateStore(path: string): PollStateStore {
   }
 }
 
+/**
+ * Is this host the computer itself? Only then may a connection skip certificate checks and forced TLS: local bridges
+ * (Proton Mail Bridge) use self-signed certificates, and the traffic never leaves the machine.
+ * `host.docker.internal` is the name Docker gives the host computer from inside a container.
+ */
 export function isLoopback(host: string): boolean {
-  return host === 'localhost' || host === '::1' || host.startsWith('127.')
+  const h = host.trim().toLowerCase()
+  return h === 'localhost' || h === '::1' || h === '[::1]' || h.startsWith('127.') || h === 'host.docker.internal'
+}
+
+export interface MailProblem {
+  /** Which half of the mailbox settings failed. */
+  side: 'smtp' | 'imap'
+  kind: 'auth' | 'connect' | 'tls' | 'other'
+  /** One plain sentence naming the settings to look at. Never contains a password. */
+  message: string
+}
+
+/** Turns a nodemailer or imapflow error into the settings the person should check. */
+export function describeMailError(side: 'smtp' | 'imap', host: string, port: number, err: unknown): MailProblem {
+  const e = err as { code?: string; authenticationFailed?: boolean; responseCode?: number; message?: string; cause?: { code?: string } }
+  const code = String(e?.code ?? e?.cause?.code ?? '')
+  const text = String(e?.message ?? '')
+  const P = side.toUpperCase()
+  if (e?.authenticationFailed || code === 'EAUTH' || e?.responseCode === 535 || (/auth|credentials|login/i.test(text) && !/ECONN|ENOTFOUND|certificate/i.test(code + text))) {
+    return { side, kind: 'auth', message: `${host} did not accept ${P}_USER and ${P}_PASS. Use an app password, not your main password${side === 'imap' ? ', and check that IMAP is turned on for the mailbox' : ''}.` }
+  }
+  if (/CERT|SELF_SIGNED|ERR_TLS|SSL|wrong version number|certificate/i.test(code + ' ' + text)) {
+    return { side, kind: 'tls', message: `The connection to ${host}:${port} could not be secured. Check ${P}_PORT and ${P}_SECURE (true for port ${side === 'smtp' ? '465' : '993'}, false for a STARTTLS port).` }
+  }
+  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ESOCKET|ECONNECTION|EDNS|ETIMEOUT|NoConnection|timeout/i.test(code + ' ' + text)) {
+    return { side, kind: 'connect', message: `Could not reach ${P}_HOST ${host} on ${P}_PORT ${port}. Check both, and that this computer is online.` }
+  }
+  return { side, kind: 'other', message: `${P === 'SMTP' ? 'Sending through' : 'Reading from'} ${host}:${port} failed. Check the ${P}_* settings.` }
 }
 
 export function defaultStateFile(filesDir: string | undefined): string {
   return join(filesDir || './data/files', 'mail-imap-state.json')
 }
 
-export function createSmtpDriver(cfg: SmtpConfig, limiter: Limiter, deps: DriverDeps = {}): MailDriver {
-  const self = addressOf(cfg.selfMailbox)
-  const now = deps.now ?? Date.now
-  const state = deps.pollState ?? fileStateStore(cfg.stateFile)
+function smtpTransport(cfg: SmtpConfig, timeouts: { connectionTimeout?: number; greetingTimeout?: number; socketTimeout?: number } = {}) {
   // Local bridges (Proton Mail Bridge on 127.0.0.1) use self-signed certificates; anything else must verify.
   const smtpLocal = isLoopback(cfg.smtp.host)
-  const transport = nodemailer.createTransport({
+  return nodemailer.createTransport({
     host: cfg.smtp.host,
     port: cfg.smtp.port,
     secure: cfg.smtp.secure,
     requireTLS: !cfg.smtp.secure && !smtpLocal,
     ...(smtpLocal ? { tls: { rejectUnauthorized: false } } : {}),
     ...(cfg.smtp.user && cfg.smtp.pass ? { auth: { user: cfg.smtp.user, pass: cfg.smtp.pass } } : {}),
+    ...timeouts,
   })
+}
+
+function imapClient(cfg: SmtpConfig): ImapFlow {
+  return new ImapFlow({
+    host: cfg.imap.host,
+    port: cfg.imap.port,
+    secure: cfg.imap.secure,
+    auth: { user: cfg.imap.user, pass: cfg.imap.pass },
+    logger: false,
+    ...(isLoopback(cfg.imap.host) ? { tls: { rejectUnauthorized: false } } : {}),
+  })
+}
+
+/**
+ * Logs in to the mailbox both ways, once, without sending or reading anything: can letters go out, can replies be
+ * read? A wrong setting otherwise fails quietly in the background. Returns the problems found (none: all good).
+ */
+export async function checkMailbox(cfg: SmtpConfig): Promise<MailProblem[]> {
+  const problems: MailProblem[] = []
+  const transport = smtpTransport(cfg, { connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 20_000 })
+  try {
+    await transport.verify()
+  } catch (err) {
+    problems.push(describeMailError('smtp', cfg.smtp.host, cfg.smtp.port, err))
+  } finally {
+    transport.close()
+  }
+  const client = imapClient(cfg)
+  // imapflow reports a dropped connection as an 'error' event; without a listener that would crash the process.
+  client.on('error', () => {})
+  try {
+    await client.connect()
+    await client.logout().catch(() => client.close())
+  } catch (err) {
+    problems.push(describeMailError('imap', cfg.imap.host, cfg.imap.port, err))
+    client.close()
+  }
+  return problems
+}
+
+export function createSmtpDriver(cfg: SmtpConfig, limiter: Limiter, deps: DriverDeps = {}): MailDriver {
+  const self = addressOf(cfg.selfMailbox)
+  const now = deps.now ?? Date.now
+  const state = deps.pollState ?? fileStateStore(cfg.stateFile)
+  const transport = smtpTransport(cfg)
   let polling: Promise<InboundMail[]> | null = null
 
   async function pollOnce(): Promise<InboundMail[]> {
     const st: ImapPollState = (await state.load()) ?? { folders: {}, lastPollAt: 0 }
     const startedAt = now()
-    const client = new ImapFlow({
-      host: cfg.imap.host,
-      port: cfg.imap.port,
-      secure: cfg.imap.secure,
-      auth: { user: cfg.imap.user, pass: cfg.imap.pass },
-      logger: false,
-      ...(isLoopback(cfg.imap.host) ? { tls: { rejectUnauthorized: false } } : {}),
-    })
+    const client = imapClient(cfg)
     const out: InboundMail[] = []
     await client.connect()
     try {

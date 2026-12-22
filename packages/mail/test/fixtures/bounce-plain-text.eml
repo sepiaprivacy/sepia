@@ -1,0 +1,25 @@
+Return-Path: <>
+From: MAILER-DAEMON@mx.oldhost.example
+To: jordan.privacy@example.org
+Subject: failure notice
+Message-ID: <20270104180011.12345.qmail@mx.oldhost.example>
+Date: 4 Jan 2027 18:00:11 -0000
+Content-Type: text/plain; charset=us-ascii
+
+Hi. This is the qmail-send program at mx.oldhost.example.
+I'm afraid I wasn't able to deliver your message to the following addresses.
+This is a permanent error; I've given up. Sorry it didn't work out.
+
+<privacy@old-broker.example>:
+Sorry, no mailbox here by that name. (#5.1.1)
+
+--- Below this line is a copy of the message.
+
+Return-Path: <jordan.privacy@example.org>
+From: Jordan Lee <jordan.privacy@example.org>
+To: privacy@old-broker.example
+Subject: Request to delete my personal information [req-3a4b5c6d]
+Message-ID: <dddddddddddddddddddddddddd@example.org>
+Date: Mon, 04 Jan 2027 18:00:04 +0000
+
+To whom it may concern,
