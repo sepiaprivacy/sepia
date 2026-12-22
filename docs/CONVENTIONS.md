@@ -2,9 +2,15 @@
 
 ## Environment variables (one `.env` at the repo root; `.env.example` documents them)
 
+`.env.example` is the complete list: every variable the code reads is there with a one-line explanation, and
+`test/env-example.test.ts` fails when one is missing or stale. The table below gives the longer story for the ones
+that need it.
+
 | Variable | Used by | Values / example |
 |---|---|---|
 | `MODE` | all | `dev` \| `self` \| `cloud` |
+| `HOST`, `PORT` | api | Where the API listens. `HOST` unset: `127.0.0.1` in self mode, `0.0.0.0` otherwise. The Docker image sets `0.0.0.0`; compose publishes the port on `API_BIND` (127.0.0.1) only |
+| `SELF_API_TOKEN` | api (self) | Secret. Self mode has no sign-in, so every request carries `Authorization: Bearer <token>` (`apps/api/src/local-guard.ts`, which also checks Host and Origin). `scripts/dev.sh` generates it; unset, one is created under `FILES_DIR`. The web build gets it as `EXPO_PUBLIC_SELF_TOKEN` |
 | `DATABASE_URL` | api, agent | `postgres://sepia:sepia@localhost:5432/sepia` |
 | `PUBLIC_URL` | api | Base URL of the API, e.g. `http://localhost:8787` / `https://api.example.com` |
 | `APP_URL` | api | Base URL of the web app, e.g. `http://localhost:8081` / `https://app.example.com` |
@@ -16,7 +22,9 @@
 | `MAIL_DOMAIN` | mail | Domain customer mailboxes live on: `mail.localhost` (dev), your mail domain (cloud) |
 | `MAILPIT_SMTP_HOST`, `MAILPIT_SMTP_PORT`, `MAILPIT_API_URL` | mail | `localhost`, `1025`, `http://localhost:8025` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_SECURE` | mail (self) | The person's own mailbox |
-| `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASS` | mail (self) | Same mailbox, for replies |
+| `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASS`, `IMAP_SECURE` | mail (self) | Same mailbox, for replies. Read-only. Failure notices found there are handled as bounces (`packages/mail/src/bounce.ts`) |
+| `IMAP_BACKFILL_DAYS`, `IMAP_STATE_FILE` | mail (self) | Read mail from the last N days on first start (default 0); where the read position is kept (default under `FILES_DIR`) |
+| `MAIL_MAX_PER_SECOND` | mail | Sends per second per process (default 5) |
 | `SELF_MAILBOX` | mail (self) | The address letters are sent from in self mode |
 | `AWS_REGION`, `SES_INBOUND_BUCKET`, `SES_SNS_TOPIC_ARN`, `SES_EVENTS_TOPIC_ARN`, `SES_CONFIGURATION_SET` | mail (cloud) | |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | mail, api (cloud) | The app's IAM user keys (from OpenTofu output) |
@@ -30,10 +38,12 @@
 | `COMPANY_POSTAL_ADDRESS` | api | Legal name and postal address in every marketing email (CAN-SPAM). Empty: marketing email refuses to send |
 | `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("Your audit found N listings"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
 | `MARKETING_BETA_FREE_SEGMENT` | api | Testing only. `1`: while `BILLING_MODE=beta`, accounts without a bought plan count as free for the `free_not_upgraded` segment |
-| `OPENROUTER_API_KEY` | agent, browser | |
-| `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
-| `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
-| `BROWSER_BLOCK_PRIVATE` | browser | `true` in production: refuse a site whose address is loopback, private or cloud metadata. Off by default, so local fixtures work |
+| `OPENROUTER_API_KEY` | agent, browser | Not needed with `MODEL_BASE_URL` |
+| `MODEL_BASE_URL`, `MODEL_API_KEY` | agent, browser | Any OpenAI-compatible server instead of OpenRouter, e.g. Ollama at `http://localhost:11434/v1` (`packages/agent/src/endpoint.ts`). The OpenRouter key is never sent there. Costs are reported as 0 |
+| `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | Model ids: cheap default / escalation. OpenRouter defaults when empty. Required with `MODEL_BASE_URL` (the strong one then defaults to `AGENT_MODEL`) |
+| `AGENT_MAX_STEPS`, `AGENT_MAX_COST_USD` | agent | Per turn: model requests (default 30) and model spend in US dollars (default 0.25) |
+| `BROWSER_MODEL` | browser | Vision-capable model id for form filling. No default with `MODEL_BASE_URL` |
+| `BROWSER_BLOCK_PRIVATE` | browser | `true` in production and in self mode (`scripts/dev.sh --self`): refuse a site whose address is loopback, private or cloud metadata. Off in dev, so local fixtures work |
 | `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check) \| `cdp` (any hosted browser that gives out a Chrome DevTools websocket address). Anything else is rejected at startup |
 | `BROWSER_SEARCH_FALLBACKS` | browser | Browsers a people-search moves on to, in order, when a site turns the first one away, e.g. `agentcore,cdp` (default none). Searches only: a form is never sent twice |
 | `AGENTCORE_BROWSER_ID` | browser (agentcore) | Browser identifier to start sessions on (default `aws.browser.v1`) |
@@ -42,7 +52,7 @@
 | `BROWSER_CDP_HEADERS` | browser (cdp) | Optional JSON object of headers the endpoint expects, e.g. `{"Authorization": "Bearer ..."}`. Also secret: never logged, redacted in errors |
 | `BROWSER_OWN_PROFILE_DIR` | browser (own) | Sepia's own profile folder, kept between jobs (default `~/.sepia/browser-profile`). Never the person's normal profile |
 | `BROWSER_PERSON_WAIT_SECONDS` | browser (own) | How long `wait_for_person` waits for the person to pass a human check before `captcha_failed` (default 180, minimum 10) |
-| `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose) |
+| `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose; `COMPOSE_BROWSER_URL` overrides that, e.g. for `scripts/dev.sh --self --own-browser`) |
 | `BROWSER_MODEL_STRONG` | agent, api | Browser model for the second try at a failed form, search or confirmation link (people-search). Unset: the service's `BROWSER_MODEL` |
 | `PEOPLE_SEARCH_MODE` | api, agent | `dry_run` (default: search and screenshot, never submit) \| `approve` (submit only listings the customer confirmed) \| `auto` (the product: everything unattended). Anything else is `dry_run`. Per-profile override: `pnpm --filter @sepia/api people-search mode <email> <mode>` |
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
@@ -85,13 +95,14 @@
 ## Rules
 
 - TypeScript strict, ESM, Node 22, pnpm 10. Exact dependency versions, each published at least two weeks ago.
-- Never modify `packages/core`, `packages/broker-data` or `packages/contracts` in a feature branch. If a contract has to
-  change, say so in your report.
+- `packages/core` (law table, letters, state machine), the data in `packages/broker-data` and `packages/contracts`
+  are what everything else relies on. Change them in a pull request of their own, with a source for every changed
+  fact (CONTRIBUTING.md), and say in the description which contract changed.
 - Letters are only ever produced by `@sepia/core` `letter()`. Models never write legal text.
 - Never upload or request identity documents. Never open links from mail unless `core.linkAllowed()` says so.
 - Every action that changes a request goes through `core.transition()` and writes an `events` row.
-- Commit messages end with:
-  ```
-  Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-  Claude-Session: https://claude.ai/code/session_01Ve35jY4w1FgC4MUrRe4ZN8
-  ```
+- Nothing that solves, evades or works around CAPTCHAs, human checks or bot detection.
+- No real personal data, names, mailboxes, IP addresses or cloud account ids in the repo. Tests use `example.com`,
+  `example.org` and made-up people, and never call a real broker, mail provider or model provider.
+- Every environment variable the code reads is in `.env.example` with a one-line explanation.
+- Commit messages say what changed and why, in plain words.

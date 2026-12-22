@@ -1,0 +1,46 @@
+name: Wrong broker contact
+description: A broker's privacy email address or opt-out link is wrong, dead or has changed.
+title: "Broker contact: <broker name>"
+labels: ["broker-data"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A wrong address sends people's requests to the wrong place, so we check every correction against the broker's own pages.
+        Please do not paste your own personal details, letters or replies here. This issue is public.
+  - type: input
+    id: broker
+    attributes:
+      label: Broker
+      description: The company's name as Sepia shows it, and its website.
+      placeholder: "Example Data Inc, example.com"
+    validations:
+      required: true
+  - type: dropdown
+    id: what
+    attributes:
+      label: What is wrong
+      options:
+        - The email address bounces
+        - The email address or link has changed
+        - The company no longer exists or was bought
+        - This is not a data broker
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: correct
+    attributes:
+      label: The correct value, if you know it
+      placeholder: "privacy@example.com, or https://example.com/privacy-request"
+  - type: input
+    id: source
+    attributes:
+      label: Where it says so
+      description: A link to the broker's own privacy page or the official registry entry.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
