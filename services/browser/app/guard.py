@@ -1,14 +1,17 @@
 """A Browser Use action set with the dangerous actions removed and typing restricted to the allowed values."""
 
-from __future__ import annotations
-
+import asyncio
 import logging
 import re
+import shutil
+import subprocess
+import time
 from collections.abc import Callable
 from typing import Any
 
 from . import config as _config  # noqa: F401  (sets Browser Use env vars before import)
 from browser_use import ActionResult, Tools
+from browser_use.browser import BrowserSession
 from pydantic import BaseModel
 
 from .prompt import FormReport, allowed_texts, normalize
@@ -36,6 +39,88 @@ _KEY_NAMES = {
 	'pagedown', 'pageup', 'home', 'end', 'control', 'ctrl', 'shift', 'alt', 'meta', 'cmd', 'command',
 }
 
+# A human check we must hand to the person: a challenge page by title, or a visible challenge widget. A hidden widget or
+# a reCAPTCHA badge (v3, no challenge shown) is NOT a check, so this is deliberately stricter than the CAPTCHA sniff
+# used for the final outcome.
+_CHALLENGE_PRESENT_JS = r"""
+(() => {
+  const title = (document.title || '').toLowerCase();
+  const titleHit = ['just a moment', 'attention required', 'checking your browser', 'verify you are human',
+    'are you a robot', 'security check', 'one more step'].some((t) => title.includes(t));
+  if (titleHit) return true;
+  const visible = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && parseFloat(s.opacity || '1') > 0.05;
+  };
+  const sels = ['iframe[src*="challenges.cloudflare.com"]', 'iframe[src*="/recaptcha/"]',
+    'iframe[src*="recaptcha.net"]', 'iframe[src*="hcaptcha.com"]', '.cf-turnstile', '.g-recaptcha',
+    '.h-captcha', '#challenge-form', '#cf-challenge-running', '.challenge-form'];
+  return [...document.querySelectorAll(sels.join(','))].some(visible);
+})()
+"""
+
+# How often `wait_for_person` looks again while the person works on the check.
+_PERSON_POLL_SECONDS = 2.0
+
+
+async def challenge_present(browser_session: Any) -> bool:
+	"""True when the current page shows a human check the person must pass."""
+	try:
+		cdp = await browser_session.get_or_create_cdp_session()
+		res = await cdp.cdp_client.send.Runtime.evaluate(
+			params={'expression': _CHALLENGE_PRESENT_JS, 'returnByValue': True}, session_id=cdp.session_id
+		)
+		return bool(res.get('result', {}).get('value'))
+	except Exception:
+		log.warning('could not check for a human check on the page', exc_info=True)
+		return False
+
+
+async def bring_to_front(browser_session: Any) -> None:
+	"""Raise the visible window so the person notices the check. Best effort."""
+	try:
+		cdp = await browser_session.get_or_create_cdp_session()
+		await cdp.cdp_client.send.Page.bringToFront(session_id=cdp.session_id)
+	except Exception:
+		log.warning('could not bring the browser window to the front', exc_info=True)
+
+
+def notify_person(title: str = 'Sepia needs you', message: str = 'A site is showing a human check. Please finish it in the Sepia browser window.') -> None:
+	"""Desktop notification, best effort, no new dependency. Silently skipped when no helper is installed."""
+	try:
+		if shutil.which('osascript'):
+			script = f'display notification {_applescript(message)} with title {_applescript(title)}'
+			subprocess.run(['osascript', '-e', script], check=False, timeout=5, capture_output=True)
+		elif shutil.which('notify-send'):
+			subprocess.run(['notify-send', title, message], check=False, timeout=5, capture_output=True)
+	except Exception:
+		log.warning('could not send a desktop notification', exc_info=True)
+
+
+def _applescript(text: str) -> str:
+	return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+class JobBudget:
+	"""The job's own time budget. Time the person spends passing a check is exempt (`start_wait`/`finish_wait`)."""
+
+	def __init__(self, seconds: float):
+		self._limit = max(0.0, float(seconds))
+		self._started = time.monotonic()
+		self._waited = 0.0
+		self.person_waiting = False
+
+	def start_wait(self) -> None:
+		self.person_waiting = True
+
+	def finish_wait(self, seconds: float) -> None:
+		self.person_waiting = False
+		self._waited += max(0.0, float(seconds))
+
+	def remaining(self) -> float:
+		return self._limit - ((time.monotonic() - self._started) - self._waited)
+
 
 def keys_are_control_keys(keys: str) -> bool:
 	"""`Enter`, `Tab Tab Enter`, `Control+a` are fine; `hello world` is typing and is not."""
@@ -61,15 +146,40 @@ class GuardedTools(Tools):
 	"""Tools for one job. `values` are the only strings the model may type (outside a CAPTCHA answer box).
 
 	`url_guard` (search jobs) returns a reason when a URL may not be visited: a `navigate` there is refused, and a click
-	that lands there is undone by going back to the last allowed page."""
+	that lands there is undone by going back to the last allowed page.
 
-	def __init__(self, values: dict[str, str | list[str]], *, output_model: type[BaseModel] = FormReport, url_guard: UrlGuard | None = None):
+	`own_mode` (BROWSER_PROVIDER=own) adds the `wait_for_person` tool and refuses clicks while a human check is on the
+	page: the person at the computer passes the check, never the agent."""
+
+	def __init__(
+		self,
+		values: dict[str, str | list[str]],
+		*,
+		output_model: type[BaseModel] = FormReport,
+		url_guard: UrlGuard | None = None,
+		own_mode: bool = False,
+		person_wait_seconds: int = 180,
+		budget: JobBudget | None = None,
+	):
 		super().__init__(exclude_actions=list(EXCLUDED_ACTIONS), output_model=output_model)
 		self._allowed = allowed_texts(values)
 		self._url_guard = url_guard
 		self._last_ok_url: str | None = None
+		self._own_mode = own_mode
+		self._person_wait_seconds = person_wait_seconds
+		self._budget = budget
 		self.blocked_inputs = 0
 		self.blocked_urls = 0
+		if own_mode:
+			self.registry.action(
+				'Wait while the person at the computer passes a human check (CAPTCHA) in the visible window. Call this as soon '
+				'as a check appears; never click or type into the check yourself. Returns when the check is gone, or an error '
+				'when the person did not finish in time.'
+			)(self.wait_for_person)
+
+	def set_budget(self, budget: JobBudget) -> None:
+		"""Give the tools the job's budget, once the browser has started and the agent is about to run."""
+		self._budget = budget
 
 	async def act(self, action: Any, browser_session: Any, *args: Any, **kwargs: Any) -> ActionResult:
 		for name, params in action.model_dump(exclude_unset=True).items():
@@ -86,6 +196,9 @@ class GuardedTools(Tools):
 			if name == 'send_keys' and not keys_are_control_keys(str(params.get('keys', ''))):
 				self.blocked_inputs += 1
 				return ActionResult(error='send_keys may only press control keys (Enter, Tab, Escape, arrows, shortcuts). Use input with an allowed value to type text.')
+			if name == 'click' and self._own_mode and await challenge_present(browser_session):
+				self.blocked_inputs += 1
+				return ActionResult(error='A human check is on the page. Do not click or type into it; call wait_for_person and let the person pass it.')
 			if name == 'navigate' and self._url_guard:
 				reason = self._url_guard(str(params.get('url', '')))
 				if reason:
@@ -97,6 +210,25 @@ class GuardedTools(Tools):
 			self._last_ok_url = await _current_url(browser_session)
 		result = await super().act(action, browser_session, *args, **kwargs)
 		return await self._after(result, browser_session)
+
+	async def wait_for_person(self, browser_session: BrowserSession) -> ActionResult:
+		"""Bring the window forward, notify, then poll until the check is gone or the wait runs out."""
+		await bring_to_front(browser_session)
+		await asyncio.to_thread(notify_person)
+		wait_started = time.monotonic()
+		if self._budget is not None:
+			self._budget.start_wait()
+		try:
+			deadline = time.monotonic() + self._person_wait_seconds
+			while True:
+				if not await challenge_present(browser_session):
+					return ActionResult(extracted_content='The human check is gone; continue with the task.', long_term_memory='The person passed the human check.')
+				if time.monotonic() >= deadline:
+					return ActionResult(error='The human check is still on the page. Stop with outcome captcha_failed.')
+				await asyncio.sleep(_PERSON_POLL_SECONDS)
+		finally:
+			if self._budget is not None:
+				self._budget.finish_wait(time.monotonic() - wait_started)
 
 	async def _after(self, result: ActionResult, browser_session: Any) -> ActionResult:
 		"""A click (or a script on the page) took us somewhere a search must not be: go back and say so."""
@@ -122,6 +254,8 @@ class GuardedTools(Tools):
 		if text == '' or normalize(text) in self._allowed:
 			return None
 		if len(text) <= _CAPTCHA_MAX_LEN and await self._in_captcha(params.get('index'), browser_session):
+			if self._own_mode:
+				return 'A human check is on the page. Do not type into it; call wait_for_person and let the person pass it.'
 			return None
 		return (
 			f'Refused to type {text[:40]!r}: only the allowed values from the task may be typed, exactly as given. '

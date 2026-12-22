@@ -71,8 +71,34 @@ OPT_OUT = f"""<!doctype html><html><head><title>Acme People - Opt out</title>{_S
 <h1>Opt out</h1><form action="/optout" method="post"><label>Listing URL <input name="listingUrl"></label>
 <label>Email <input name="email"></label><button type="submit">Remove</button></form></body></html>"""
 
+# A fake human check. `/challenge` clears itself after a moment (title and widget both go away), so a `wait_for_person`
+# call returns; `/challenge-stuck` never clears, so the wait times out.
+CHALLENGE = f"""<!doctype html><html><head><title>Just a moment...</title>{_STYLE}</head><body>
+<div id="challenge"><h1>Checking your browser before accessing this site.</h1>
+  <div class="cf-turnstile">Verifying you are human...</div></div>
+<div id="content" style="display:none"><h1>Verified</h1><p>You may continue.</p></div>
+<script>setTimeout(function () {{
+  var c = document.getElementById('challenge');
+  if (c) c.remove();
+  document.title = 'Verified';
+  var k = document.getElementById('content');
+  if (k) k.style.display = 'block';
+}}, 600);</script></body></html>"""
+
+CHALLENGE_STUCK = f"""<!doctype html><html><head><title>Attention Required! | Cloudflare</title>{_STYLE}</head><body>
+<h1>Checking your browser before accessing this site.</h1>
+<div class="cf-turnstile">Verifying you are human...</div></body></html>"""
+
+# reCAPTCHA v3 badge only: a small fixed badge and a hidden widget. This is NOT a human check.
+RECAPTCHA_BADGE = f"""<!doctype html><html><head><title>Acme Data - Privacy request</title>{_STYLE}</head><body>
+<h1>Acme Data privacy request</h1>
+<div class="g-recaptcha" style="display:none"></div>
+<div class="grecaptcha-badge" style="position:fixed;right:0;bottom:0;width:70px;height:60px">protected by reCAPTCHA</div>
+<p>No challenge is shown here.</p></body></html>"""
+
 PAGES = {
 	'/form': FORM, '/form-dob': FORM_DOB, '/form-hcaptcha': FORM_HCAPTCHA,
+	'/challenge': CHALLENGE, '/challenge-stuck': CHALLENGE_STUCK, '/badge': RECAPTCHA_BADGE,
 	'/people': PEOPLE_SEARCH, '/people/results': PEOPLE_RESULTS, '/optout': OPT_OUT,
 	'/person/jane-q-public-oakland-ca': _listing('Jane Q Public', 38, 'Oakland, CA'),
 	'/person/jane-public-austin-tx': _listing('Jane Public', 71, 'Austin, TX'),

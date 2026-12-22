@@ -34,9 +34,11 @@
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
 | `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
 | `BROWSER_BLOCK_PRIVATE` | browser | `true` in production: refuse a site whose address is loopback, private or cloud metadata. Off by default, so local fixtures work |
-| `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser). Anything else is rejected at startup |
+| `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check). Anything else is rejected at startup |
 | `AGENTCORE_BROWSER_ID` | browser (agentcore) | Browser identifier to start sessions on (default `aws.browser.v1`) |
 | `AGENTCORE_REGION` | browser (agentcore) | AWS region for the AgentCore client and the SigV4 signature (default `us-east-1`) |
+| `BROWSER_OWN_PROFILE_DIR` | browser (own) | Sepia's own profile folder, kept between jobs (default `~/.sepia/browser-profile`). Never the person's normal profile |
+| `BROWSER_PERSON_WAIT_SECONDS` | browser (own) | How long `wait_for_person` waits for the person to pass a human check before `captcha_failed` (default 180, minimum 10) |
 | `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose) |
 | `BROWSER_MODEL_STRONG` | agent, api | Browser model for the second try at a failed form, search or confirmation link (people-search). Unset: the service's `BROWSER_MODEL` |
 | `PEOPLE_SEARCH_MODE` | api, agent | `dry_run` (default: search and screenshot, never submit) \| `approve` (submit only listings the customer confirmed) \| `auto` (the product: everything unattended). Anything else is `dry_run`. Per-profile override: `pnpm --filter @sepia/api people-search mode <email> <mode>` |

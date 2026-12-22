@@ -25,10 +25,16 @@ OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 DEFAULT_MODEL = 'openai/gpt-6.1-terra'
 
 # Where the browser runs. `local` starts Playwright's Chromium in the container; `agentcore` starts an Amazon
-# Bedrock AgentCore Browser session. Anything else is a configuration error and stops the service at startup.
-PROVIDERS = ('local', 'agentcore')
+# Bedrock AgentCore Browser session; `own` starts a browser already installed on this computer, in a visible window
+# and a Sepia-only profile, so the person can pass a human check. Anything else is a configuration error and stops the
+# service at startup.
+PROVIDERS = ('local', 'agentcore', 'own')
 DEFAULT_AGENTCORE_BROWSER_ID = 'aws.browser.v1'
 DEFAULT_AGENTCORE_REGION = 'us-east-1'
+# The `own` profile is Sepia's own: never the person's normal Chrome/Brave/Edge profile, never their logins or tabs.
+DEFAULT_OWN_PROFILE_DIR = '~/.sepia/browser-profile'
+# How long `wait_for_person` waits for the person to pass a human check before the job gives up with captcha_failed.
+DEFAULT_PERSON_WAIT_SECONDS = 180
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -58,6 +64,8 @@ class Settings:
 	provider: str = 'local'
 	agentcore_browser_id: str = DEFAULT_AGENTCORE_BROWSER_ID
 	agentcore_region: str = DEFAULT_AGENTCORE_REGION
+	own_profile_dir: str | None = None
+	person_wait_seconds: int = DEFAULT_PERSON_WAIT_SECONDS
 
 	def __post_init__(self) -> None:
 		if self.provider not in PROVIDERS:
@@ -79,4 +87,6 @@ class Settings:
 			provider=(os.getenv('BROWSER_PROVIDER') or 'local').strip().lower(),
 			agentcore_browser_id=os.getenv('AGENTCORE_BROWSER_ID') or DEFAULT_AGENTCORE_BROWSER_ID,
 			agentcore_region=os.getenv('AGENTCORE_REGION') or DEFAULT_AGENTCORE_REGION,
+			own_profile_dir=os.getenv('BROWSER_OWN_PROFILE_DIR') or None,
+			person_wait_seconds=max(10, _int('BROWSER_PERSON_WAIT_SECONDS', DEFAULT_PERSON_WAIT_SECONDS)),
 		)
