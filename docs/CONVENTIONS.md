@@ -62,6 +62,7 @@
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
 | `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3, 7 and then every 30 days; `pnpm --filter @sepia/api removals` lists what is failing |
 | `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls |
+| `NAME_CHANGES_PER_90_DAYS` | api | How often a profile's legal name may be changed in 90 days (default 2). Stops an account being used to look up one name after another |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
 | `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |
 
@@ -80,6 +81,9 @@
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
 - `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
+- `apps/api`: customer email about their own account (`src/notices.ts`: needs-you, first deletion, weekly summary, new
+  sign-in, export downloaded) goes from `NOTIFY_DOMAIN` through the same `MailDriver`; a daily `account-tick` job sends
+  the summaries, deletes dependents removed 30 days ago and sweeps rows left under deleted profiles
 - `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @sepia/app web` / `ios` / `android`; `expo export -p web` builds the static web app
 
 ## Rules

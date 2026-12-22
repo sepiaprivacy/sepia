@@ -28,6 +28,7 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
 
 const tool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef => t as unknown as ToolDef
 
+export const STOPPED = 'The customer paused the agent, withdrew their authorization or deleted their account. Nothing was sent or submitted. Stop now.'
 export const NO_PLAN = 'Removal is not in this customer\'s plan (the free audit). Nothing was sent or submitted.'
 
 /**
@@ -35,7 +36,15 @@ export const NO_PLAN = 'Removal is not in this customer\'s plan (the free audit)
  * Without a plan that includes removal it refuses before doing anything: billing is enforced here, not only in the UI.
  */
 const removalTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
-  tool({ ...t, run: (args, turn) => (turn.removal ? t.run(args, turn) : Promise.resolve(fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`))) })
+  tool({
+    ...t,
+    run: async (args, turn) => {
+      if (!turn.removal) return fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`)
+      // The person stopped Sepia while this turn was running: nothing more goes out in their name.
+      if (turn.stillAllowed && !(await turn.stillAllowed())) return fail(STOPPED, `Held ${t.name.replace(/_/g, ' ')}: the customer stopped the agent.`)
+      return t.run(args, turn)
+    },
+  })
 
 const fail = (result: string, summary = result, ref: string | null = null): ToolRun => ({ ok: false, result, summary, ref })
 

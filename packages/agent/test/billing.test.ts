@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { readConfig } from '../src/config.ts'
-import { ALL_TOOLS, NO_PLAN, REMOVAL_TOOL_NAMES } from '../src/tools.ts'
+import { ALL_TOOLS, NO_PLAN, REMOVAL_TOOL_NAMES, STOPPED } from '../src/tools.ts'
 import type { Turn } from '../src/turn.ts'
 import { call } from '../src/testing/index.ts'
 import { DAY, setup, USER } from './fixture.ts'
@@ -49,6 +49,42 @@ describe('billing in the agent', () => {
     expect(await s.store.listRequests(USER)).toHaveLength(0)
     // The rest of the toolbox (what is due, questions, wake-ups) is not removal and still works.
     expect((await ALL_TOOLS.find((x) => x.name === 'next_steps')!.run({}, turn)).ok).toBe(true)
+  })
+
+  it('a person who stops Sepia while a turn is running: every later sending tool refuses, at once', async () => {
+    const s = setup()
+    let stopped = false
+    const turn: Turn = {
+      userId: USER,
+      store: s.store,
+      mail: s.mail,
+      browser: s.browser,
+      brokers: s.brokers,
+      config: readConfig(s.env),
+      profile: await s.profile(),
+      now: s.now(),
+      seen: new Map(),
+      handled: new Set(),
+      setAside: {},
+      escalate: null,
+      only: null,
+      wakes: [],
+      asked: 0,
+      removal: true,
+      // What the API passes: the profile exists, is not paused and has an authorization in force.
+      stillAllowed: async () => !stopped,
+    }
+    const send = ALL_TOOLS.find((x) => x.name === 'send_letters')!
+    expect((await send.run(send.schema.parse({ count: 1 }), turn)).ok).toBe(true)
+    expect(s.mail.sent).toHaveLength(1)
+    // Paused, authorization withdrawn or account deleted, mid-turn.
+    stopped = true
+    for (const name of REMOVAL_TOOL_NAMES) {
+      const t = ALL_TOOLS.find((x) => x.name === name)!
+      expect(await t.run(t.schema.parse(ARGS[name]), turn), name).toMatchObject({ ok: false, result: STOPPED })
+    }
+    expect(s.mail.sent).toHaveLength(1)
+    expect(s.browser.calls).toHaveLength(0)
   })
 
   it('a turn without a plan sends nothing, runs no model and holds deadlines until a plan starts', async () => {

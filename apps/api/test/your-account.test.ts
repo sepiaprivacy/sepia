@@ -9,6 +9,7 @@ import { isEncrypted } from '@sepia/db'
 import { AUTHORIZATION_VERSION, authorizationText, sha256 } from '../src/authorization.ts'
 import { EMAIL_CONFIRMATIONS_PER_DAY } from '../src/profile.ts'
 import { runAgentTurn } from '../src/runtime.ts'
+import { agentMayAct } from '../src/wiring.ts'
 import { StubBrowserClient } from '../src/stubs.ts'
 import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
 
@@ -213,6 +214,10 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     await runAgentTurn(h.deps, { userId: jordan, trigger: { type: 'tick' } })
     expect(h.agent.calls.length).toBe(before)
     await h.deps.store.updateCustomer(jordan, { status: 'paused' })
+    // A turn that was already running is told too, before its next sending tool (packages/agent removalTool).
+    const mayAct = agentMayAct(h.deps)
+    expect(await mayAct(jordan)).toBe(false)
+    expect(await mayAct('nobody-with-this-id')).toBe(false) // a deleted profile
     // Reading is still possible: the dashboard, the letters, the export.
     expect((await h.call('GET', '/api/dashboard')).status).toBe(200)
     // Withdrawing twice changes nothing.
@@ -224,7 +229,9 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     const again = (await h.call<Me>('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true, textHash: fresh.textHash })).json
     expect(again.customer).toMatchObject({ authorizedAt: expect.any(Number), authorizationRevokedAt: null, status: 'active', onboardingStep: 'done' })
     await h.waitForTurn((t) => t.userId === jordan && t.trigger.type === 'user' && t.trigger.note === 'resumed')
+    expect(await mayAct(jordan)).toBe(true)
     expect((await h.call('POST', '/api/agent/pause')).status).toBe(200)
+    expect(await mayAct(jordan)).toBe(false)
     expect((await h.call<Me>('POST', '/api/agent/resume')).json.customer?.status).toBe('active')
   })
 
