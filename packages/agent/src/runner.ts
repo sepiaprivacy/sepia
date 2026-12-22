@@ -11,7 +11,7 @@ import { applyEffects, describeOutcomes } from './effects.ts'
 import { createPiHarness, type AgentHarness, type HarnessResult, type HarnessTool } from './harness.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
 import { ALL_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
-import { applyReply, computeDue, dayStart, describeDue, effectContext, hasWork, type AgentStore, type Turn } from './turn.ts'
+import { applyReply, computeDue, dayStart, describeDue, effectContext, hasWork, stopped, type AgentStore, type Turn } from './turn.ts'
 
 export interface AgentRunnerDeps {
   store: Store
@@ -118,18 +118,23 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
     }
   }
 
-  /** Passed deadlines: reminders, final notices and complaints come from `core`, not from the model. */
-  async function runDeadlines(turn: Turn) {
+  /**
+   * Passed deadlines: reminders, final notices and complaints come from `core`, not from the model. Returns false when
+   * the person stopped Sepia meanwhile (asked before every overdue request, so the rest is left for a later turn).
+   */
+  async function runDeadlines(turn: Turn): Promise<boolean> {
     for (const r of await store.listRequests(turn.userId)) {
       if (CLOSED.has(r.state) || r.dueAt === undefined || r.dueAt > turn.now) continue
       const t = transition(r, { type: 'deadline', at: turn.now })
       if (!t.effects.length) continue
       const ctx = effectContext(turn, r, false)
       if (!ctx) continue
+      if (await stopped(turn)) return false
       await store.saveRequest(turn.userId, t.request)
       const out = describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request }))
       await store.addEvent(turn.userId, { actor: 'system', kind: 'deadline', ref: r.ref, summary: `${ctx.broker.name}: the deadline passed. ${out.charAt(0).toUpperCase() + out.slice(1)}.` })
     }
+    return true
   }
 
   async function noteStop(turn: Turn, res: HarnessResult) {
@@ -174,7 +179,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         await store.addEvent(userId, { actor: 'system', kind: 'agent_no_plan', ref: null, summary: 'Your agent did not send anything: removal needs a paid plan.' })
         return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
       }
-      await runDeadlines(turn)
+      // Stopped while the reminders were going out: no model run is paid for, and nothing is scheduled.
+      if (!(await runDeadlines(turn))) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
 
       const models: string[] = []
       let costUsd: number | null = null

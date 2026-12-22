@@ -79,11 +79,14 @@ export interface Turn {
    */
   removal: boolean
   /**
-   * Asked before every tool that sends or submits: may the agent still act for this person? A turn can run for
+   * Asked before every letter and every form try: may the agent still act for this person? A turn can run for
    * minutes, and the person may pause it, withdraw their authorization or delete their account meanwhile. Absent: yes.
    */
   stillAllowed?: () => Promise<boolean>
 }
+
+/** True once the person stopped Sepia during this turn: no further letter or form try may start. */
+export const stopped = async (turn: Pick<Turn, 'stillAllowed'>): Promise<boolean> => !!turn.stillAllowed && !(await turn.stillAllowed())
 
 export const dayStart = (ms: number) => ms - (ms % DAY)
 

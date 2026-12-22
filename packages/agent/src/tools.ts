@@ -8,7 +8,7 @@ import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { applyEffects, bounceRequest, describeOutcomes, isDeadRecipient, sendLetter } from './effects.ts'
 import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
-import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, formRetryAt, iso, quoteFound, type InboxItem, type Turn } from './turn.ts'
+import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, formRetryAt, iso, quoteFound, stopped, type InboxItem, type Turn } from './turn.ts'
 
 export interface ToolRun {
   ok: boolean
@@ -41,12 +41,13 @@ const removalTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
     run: async (args, turn) => {
       if (!turn.removal) return fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`)
       // The person stopped Sepia while this turn was running: nothing more goes out in their name.
-      if (turn.stillAllowed && !(await turn.stillAllowed())) return fail(STOPPED, `Held ${t.name.replace(/_/g, ' ')}: the customer stopped the agent.`)
+      if (await stopped(turn)) return held(t.name)
       return t.run(args, turn)
     },
   })
 
 const fail = (result: string, summary = result, ref: string | null = null): ToolRun => ({ ok: false, result, summary, ref })
+const held = (name: string, ref: string | null = null): ToolRun => fail(STOPPED, `Held ${name.replace(/_/g, ' ')}: the customer stopped the agent.`, ref)
 
 export const FORM_GOAL =
   'Submit a request to delete my personal information and to opt out of its sale or sharing. Type only the values provided; leave other fields empty unless required, and never invent values. Never upload a file or identity document: if the form demands one, stop and report needs_id.'
@@ -94,9 +95,13 @@ const sendLetters = removalTool({
     const sent: string[] = []
     const dead: string[] = []
     let failure: string | null = null
+    let halted = false
     for (const draft of queue) {
       const ctx = effectContext(turn, draft)
       if (!ctx) continue
+      // Asked before every letter, not once per batch: a pause, a withdrawal or a deleted account stops the rest, and
+      // no row is written under an id that is gone.
+      if ((halted = await stopped(turn))) break
       // Saved as a draft first, so a failed send is retried next time and never skipped.
       await turn.store.saveRequest(turn.userId, draft)
       try {
@@ -124,8 +129,8 @@ const sendLetters = removalTool({
       (sent.length ? `Sent ${sent.length} letter${sent.length === 1 ? '' : 's'}: ${sent.join(', ')}.` : 'Sent nothing.') +
       (dead.length ? ` Address does not accept mail, moved to its web form or closed: ${dead.join(', ')}.` : '') +
       (failure ? ` Stopped after a sending error (${failure}); it will be retried later.` : '') +
-      ` ${left} left today.`
-    return { ok: (sent.length > 0 || dead.length > 0) && !failure, result, summary: `Sent ${sent.length} deletion request${sent.length === 1 ? '' : 's'}${failure ? ' (sending then failed)' : ''}.` }
+      (halted ? ` ${STOPPED}` : ` ${left} left today.`)
+    return { ok: (sent.length > 0 || dead.length > 0) && !failure && !halted, result, summary: `Sent ${sent.length} deletion request${sent.length === 1 ? '' : 's'}${failure ? ' (sending then failed)' : ''}${halted ? ', then stopped: the customer stopped the agent' : ''}.` }
   },
 })
 
@@ -253,6 +258,8 @@ const fillForm = removalTool({
         const out = describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request }))
         return { ok: true, result: `Submitted ${broker.name}'s form for ${ref}. ${out}.`, summary: `Submitted ${broker.name}'s web form.`, ref }
       }
+      // A form can take minutes. Stopped meanwhile: no second try, no letter, no card. What was submitted is recorded above.
+      if (await stopped(turn)) return held('fill_form', ref)
       if (result.outcome === 'needs_id') {
         const t = transition(request, { type: 'reply', at: turn.now, kind: 'wants_id' })
         await turn.store.saveRequest(turn.userId, t.request)
@@ -414,6 +421,7 @@ const peopleSearchOptOut = removalTool({
         await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_submitted', ref: null, summary: `Asked ${site.name} to remove your listing.${next === 'awaiting_email' ? ' Waiting for its confirmation email.' : ''}`, data: { listingId, siteId: site.id } })
         return { ok: true, result: `Submitted ${site.name}'s opt-out for ${listingId}.${next === 'awaiting_email' ? ' A confirmation email should arrive in the Sepia mailbox.' : ''}`, summary: `Submitted ${site.name}'s opt-out.` }
       }
+      if (await stopped(turn)) return held('people_search_opt_out')
       if (result.outcome === 'needs_id') {
         // Never a hand-off: refuse in writing and escalate like a letter where a law applies, else record and move on.
         const out = await refuseIdDemand(turn, site, listingId)
@@ -457,6 +465,7 @@ const openPeopleSearchLink = removalTool({
     const hints = site.formRequires ? ((await s.getSearchHints?.(turn.userId)) ?? {}) : {}
     let result: FillResult | null = null
     for (let attempt = 0; attempt < 2 && result?.outcome !== 'submitted'; attempt++) {
+      if (attempt === 1 && (await stopped(turn))) return held('open_people_search_link')
       const model = attempt === 1 ? turn.config.browserModelStrong : undefined
       // Many sites' links open the real removal form: the same minimal values as the opt-out, never more.
       result = await fillOnce(turn, { url, values: optOutValues(turn.profile, listing.listingUrl, site, hints), goal: OPT_OUT_CONFIRM_GOAL, timeoutSeconds: 240, ...(model ? { model } : {}) })
