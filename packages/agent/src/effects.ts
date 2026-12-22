@@ -1,10 +1,19 @@
 // The deterministic executor of `core` transition effects. No model is involved: `core.transition()` decides what has
 // to happen, this does it. Letters come only from `core.letter()`.
+//
+// A step that sends a letter is only recorded once the letter has gone (`applyTransition`). A send that fails leaves
+// the request as it was, so the next run tries again and a later letter never says "I sent a reminder" when none went.
 
 import type { MailDriver, Store, Task } from '@sepia/contracts'
-import { letter, transition, type Broker, type Effect, type LetterKind, type Request } from '@sepia/core'
+import { law, letter, letterRecipient, transition, type Broker, type Effect, type LetterKind, type Request, type Transition } from '@sepia/core'
 
 export type AgentProfile = NonNullable<Awaited<ReturnType<Store['getProfile']>>>
+
+/** Store methods this file uses when the store has them (the Postgres store does; a bare contracts Store may not). */
+type EffectStore = Store & {
+  openTasks?(userId: string): Promise<Task[]>
+  resolveTask?(userId: string, id: string, answer: string | null, status?: 'done' | 'dismissed'): Promise<unknown>
+}
 
 export interface EffectContext {
   userId: string
@@ -12,7 +21,10 @@ export interface EffectContext {
   mail: MailDriver
   profile: AgentProfile
   broker: Broker
-  /** The request as it is after the transition that produced the effects (already saved). */
+  /**
+   * `applyEffects`: the request as it is after the transition that produced the effects (already saved).
+   * `applyTransition`: the request as it is saved now, before the transition.
+   */
   request: Request
   now: number
   /**
@@ -38,13 +50,27 @@ export const LETTER_LABEL: Record<LetterKind, string> = {
   more_info: 'reply with the details we can share',
   refusal_response: 'reply contesting the refusal',
   deletion_followup: 'follow-up asking for deletion',
+  authorization: 'reply with your signed authorization',
+  confirm_by_reply: 'letter confirming the request in place of their link',
+  form_fallback: 'letter saying the emailed request stands',
+  rerequest: 'renewed deletion request',
 }
 
-const TASK_TEXT: Record<'unclear_reply' | 'complaint' | 'form_blocked', (b: Broker) => { title: string; options: string[] }> = {
-  unclear_reply: (b) => ({ title: `${b.name} sent a reply that needs you`, options: ['I dealt with it', 'Skip this broker'] }),
-  complaint: (b) => ({ title: `${b.name} did not comply: a complaint is ready`, options: ['File the complaint', 'Not now'] }),
-  form_blocked: (b) => ({ title: `${b.name}'s web form needs you`, options: ['I submitted it myself', 'Skip this broker'] }),
+/** Every answer on a card has an effect (apps/api/src/answers.ts). Keep the two in step. */
+export const UNCLEAR_OPTIONS = ['They deleted my data', 'Keep asking them', 'Skip this broker']
+export const VOUCH_OPTIONS = ['It is genuine', 'Ignore it']
+
+const TASK_TEXT: Record<'unclear_reply' | 'form_blocked', (b: Broker) => { title: string; body: string; options: string[] }> = {
+  unclear_reply: (b) => ({
+    title: `${b.name} sent a reply your agent could not sort`,
+    body: `You can read it on the request page. If it says your data is deleted, say so and the request closes. Otherwise your agent keeps asking them, or you can skip this broker.`,
+    options: UNCLEAR_OPTIONS,
+  }),
+  form_blocked: (b) => ({ title: `${b.name}'s web form needs you`, body: '', options: ['I submitted it myself', 'Skip this broker'] }),
 }
+
+const HOUR = 3_600_000
+const sameAddress = (a: string | undefined, b: string | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /** The Message-ID of the first letter we sent for this request, so follow-ups thread under it. */
 async function threadOf(ctx: EffectContext): Promise<string | undefined> {
@@ -53,14 +79,33 @@ async function threadOf(ctx: EffectContext): Promise<string | undefined> {
   return undefined
 }
 
-/** Builds a letter with `core.letter()`, sends it from the customer's mailbox and stores it. */
-export async function sendLetter(ctx: EffectContext, kind: LetterKind): Promise<{ messageId: string }> {
-  const l = letter({ kind, profile: ctx.profile, broker: ctx.broker, request: ctx.request, now: ctx.now })
-  const thread = kind === 'request' ? undefined : await threadOf(ctx)
-  const mail = { from: l.from, to: l.to, subject: l.subject, text: l.body, ...(thread ? { inReplyTo: thread, references: [thread] } : {}) }
-  const { messageId } = await ctx.mail.send(mail)
-  await ctx.store.addMessage(ctx.userId, { ref: ctx.request.ref, direction: 'out', mail, messageId })
-  return { messageId }
+/**
+ * Builds a letter with `core.letter()`, sends it from the customer's mailbox and stores it. It goes to the address the
+ * broker answered from when we know one, as a reply to the broker's own message, so it lands in their ticket. If that
+ * address no longer takes mail, the listed address is used and the returned request forgets the reply address: the
+ * caller saves it. Nothing here saves a request.
+ */
+export async function sendLetter(ctx: EffectContext, kind: LetterKind): Promise<{ messageId: string; request: Request }> {
+  const first = kind === 'request' ? undefined : await threadOf(ctx)
+  const post = async (request: Request) => {
+    const l = letter({ kind, profile: ctx.profile, broker: ctx.broker, request, now: ctx.now })
+    const replyingTo = kind === 'request' ? undefined : request.replyMessageId ?? first
+    const references = [first, request.replyMessageId].filter((id): id is string => !!id)
+    const mail = { from: l.from, to: l.to, subject: l.subject, text: l.body, ...(replyingTo ? { inReplyTo: replyingTo, references: [...new Set(references)] } : {}) }
+    const { messageId } = await ctx.mail.send(mail)
+    await ctx.store.addMessage(ctx.userId, { ref: request.ref, direction: 'out', mail, messageId })
+    return { messageId, request }
+  }
+  const { request, broker } = ctx
+  try {
+    return await post(request)
+  } catch (err) {
+    const listed = request.emailDead ? undefined : broker.email
+    if (!isDeadRecipient(err) || !request.replyTo || !listed || sameAddress(request.replyTo, listed)) throw err
+    const { replyTo: _gone, replyMessageId: _thread, ...rest } = request
+    await ctx.store.addEvent(ctx.userId, { actor: 'system', kind: 'reply_address_dead', ref: request.ref, summary: `The address ${broker.name} answered from no longer takes mail. Using their listed address.` })
+    return post(rest)
+  }
 }
 
 /**
@@ -77,12 +122,23 @@ export function brokerHasForm(broker: Broker): boolean {
 }
 
 /**
- * The letter to the broker bounced for good (a hard bounce reported by the provider, or a send refused because the
- * address is dead): `core.transition()` moves the request to its web form, or closes it as bounced. Returns null when
- * nothing changed (already closed, or already waiting for the form).
+ * A letter to the broker bounced for good (a hard bounce reported by the provider, or a send refused because the
+ * address is dead). When it was the address the broker answered from, only that address is forgotten and the listed
+ * one is used again. Otherwise `core.transition()` moves the request to its web form, or closes it as bounced.
+ * Returns null when nothing changed (already closed, or already waiting for the form).
  */
-export async function bounceRequest(ctx: EffectContext, detail: string): Promise<EffectOutcome[] | null> {
+export async function bounceRequest(ctx: EffectContext, detail: string, recipient?: string): Promise<EffectOutcome[] | null> {
   const { store, userId, broker, request } = ctx
+  if (request.replyTo && recipient) {
+    // The listed address bounced, but the broker answers from another one that works: nothing to change.
+    if (!sameAddress(recipient, request.replyTo)) return null
+    if (!sameAddress(recipient, broker.email)) {
+      const { replyTo: _gone, replyMessageId: _thread, ...rest } = request
+      await store.saveRequest(userId, rest)
+      await store.addEvent(userId, { actor: 'system', kind: 'reply_address_dead', ref: request.ref, summary: `The address ${broker.name} answered from no longer takes mail. Using their listed address.`, data: { detail } })
+      return []
+    }
+  }
   if (request.state === 'form_needed') return null
   const t = transition(request, { type: 'bounced', at: ctx.now, hasForm: brokerHasForm(broker) })
   if (t.request === request) return null
@@ -90,6 +146,50 @@ export async function bounceRequest(ctx: EffectContext, detail: string): Promise
   const next = t.request.state === 'form_needed' ? 'Trying their web form instead.' : 'There is no other way to reach them, so the request is closed.'
   await store.addEvent(userId, { actor: 'system', kind: 'letter_bounced', ref: request.ref, summary: `${broker.name}'s email address does not accept mail. ${next}`, data: { detail } })
   return applyEffects(t.effects, { ...ctx, request: t.request })
+}
+
+/**
+ * Carries out a transition: sends its letters first, and only then saves the new request and applies the rest. If a
+ * letter cannot be sent the request stays exactly as it was (`applied: false`) and a wake-up in an hour tries again;
+ * a dead address is handled as a bounce. `ctx.request` is the request as it is saved now.
+ */
+export async function applyTransition(ctx: EffectContext, t: Transition): Promise<{ applied: boolean; request: Request; outcomes: EffectOutcome[] }> {
+  const { store, userId, broker } = ctx
+  const before = ctx.request
+  let after = t.request
+  const outcomes: EffectOutcome[] = []
+  const done = new Set<Effect>()
+  for (const effect of t.effects) {
+    // No address to write to: `applyEffects` sends a reminder through the web form, and reports anything else.
+    if (effect.type !== 'send' || !letterRecipient(broker, after)) continue
+    const label = LETTER_LABEL[effect.letter]
+    try {
+      after = (await sendLetter({ ...ctx, request: after }, effect.letter)).request
+      await store.addEvent(userId, { actor: 'system', kind: 'letter_sent', ref: after.ref, summary: `Sent a ${label} to ${broker.name}.`, data: { letter: effect.letter } })
+      outcomes.push({ effect: 'send', ok: true, note: `sent ${label}` })
+      done.add(effect)
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err)
+      await store.addEvent(userId, { actor: 'system', kind: 'letter_failed', ref: before.ref, summary: `Could not send a ${label} to ${broker.name}. Your agent will try again.`, data: { letter: effect.letter, error: reason } })
+      outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}` })
+      if (isDeadRecipient(err)) outcomes.push(...((await bounceRequest({ ...ctx, request: before }, reason)) ?? []))
+      else {
+        await store.scheduleWake(userId, ctx.now + HOUR, { type: 'deadline', ref: before.ref })
+        ctx.onWake?.(ctx.now + HOUR)
+      }
+      return { applied: false, request: before, outcomes }
+    }
+  }
+  await store.saveRequest(userId, after)
+  outcomes.push(...(await applyEffects(t.effects.filter((e) => !done.has(e)), { ...ctx, request: after })))
+  return { applied: true, request: after, outcomes }
+}
+
+/** The request closed, so nothing about it is waiting on the person any more: its open cards go. */
+async function dismissCards(ctx: EffectContext): Promise<void> {
+  const store = ctx.store as EffectStore
+  if (!store.openTasks || !store.resolveTask) return
+  for (const t of await store.openTasks(ctx.userId)) if (t.ref === ctx.request.ref && t.status === 'open') await store.resolveTask(ctx.userId, t.id, null, 'dismissed')
 }
 
 export async function applyEffects(effects: readonly Effect[], ctx: EffectContext): Promise<EffectOutcome[]> {
@@ -105,15 +205,16 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
     switch (effect.type) {
       case 'send': {
         const label = LETTER_LABEL[effect.letter]
-        // No email address: the reminder or final notice is the same request through the broker's web form again.
-        if (!broker.email && (effect.letter === 'reminder' || effect.letter === 'final_notice')) {
+        // No address that takes mail: the reminder or final notice is the same request through the web form again.
+        if (!letterRecipient(broker, request) && (effect.letter === 'reminder' || effect.letter === 'final_notice')) {
           await store.saveRequest(userId, { ...request, state: 'form_needed' })
           if (!ctx.agentRunning) await wake(ctx.now)
           outcomes.push({ effect: 'send', ok: true, note: `${broker.name} takes no email: sending the ${label} through its web form` })
           break
         }
         try {
-          await sendLetter(ctx, effect.letter)
+          const sent = await sendLetter(ctx, effect.letter)
+          if (sent.request !== request) await store.saveRequest(userId, sent.request)
           await store.addEvent(userId, { actor: 'system', kind: 'letter_sent', ref, summary: `Sent a ${label} to ${broker.name}.`, data: { letter: effect.letter } })
           outcomes.push({ effect: 'send', ok: true, note: `sent ${label}` })
         } catch (err) {
@@ -131,20 +232,36 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
       case 'cancel_schedule':
         // Timers are not deleted: a deadline wake for a closed request, or one before the current due date, is a
         // no-op in `core.transition()`.
+        await dismissCards(ctx)
         outcomes.push({ effect: 'cancel_schedule', ok: true, note: 'pending timers become no-ops' })
         break
       case 'form':
         if (!ctx.agentRunning) await wake(ctx.now)
         outcomes.push({ effect: 'form', ok: true, note: ctx.agentRunning ? `form needed: call fill_form("${ref}")` : 'form needed: agent woken to fill it' })
         break
-      case 'verify':
-        await store.addEvent(userId, { actor: 'system', kind: 'verify_needed', ref, summary: `${broker.name} asked to confirm the request.` })
-        outcomes.push({ effect: 'verify', ok: true, note: `confirmation needed: open the broker's link with open_verification_link("${ref}", url)` })
+      case 'verify': {
+        await store.addEvent(userId, { actor: 'system', kind: 'verify_needed', ref, summary: `${broker.name} asked to confirm the request by a link. Your agent will open it.` })
+        const links = request.verify?.links ?? []
+        outcomes.push({ effect: 'verify', ok: true, note: `confirmation needed: call open_verification_link("${ref}", url) with the one link that confirms the request, out of: ${links.join(' , ')}` })
         break
+      }
+      case 'hold':
+        outcomes.push({ effect: 'hold', ok: true, note: 'held: the reply came from an address not seen for this broker before, so it changes nothing until that address is checked' })
+        break
+      case 'complaint': {
+        // No card per broker: the API gathers these into one packet per regulator and one weekly card (complaints.ts).
+        const regulator = law(request.jurisdiction).regulator.name
+        const why = effect.reason === 'refused' ? 'refused twice' : effect.reason === 'unreachable' ? 'gave no working way to make the request' : 'did not complete the request after a reminder and a final notice'
+        await store.addEvent(userId, { actor: 'system', kind: 'complaint_ready', ref, summary: `${broker.name} ${why}. It goes into your complaint packet for the ${regulator}.`, data: { reason: effect.reason } })
+        outcomes.push({ effect: 'complaint', ok: true, note: `added to the complaint packet for the ${regulator}` })
+        break
+      }
       case 'task': {
         const text = TASK_TEXT[effect.kind](broker)
         const kind: Task['kind'] = effect.kind
-        await store.addTask(userId, { ref, kind, title: text.title, body: effect.note, options: text.options })
+        const open = (await (store as EffectStore).openTasks?.(userId)) ?? []
+        // One card per request and kind: a second unclear reply does not stack a second card.
+        if (!open.some((t) => t.ref === ref && t.kind === kind && t.status === 'open')) await store.addTask(userId, { ref, kind, title: text.title, body: text.body || effect.note, options: text.options })
         outcomes.push({ effect: 'task', ok: true, note: `asked the customer: ${text.title}` })
         break
       }

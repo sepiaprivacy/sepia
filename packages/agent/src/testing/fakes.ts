@@ -57,7 +57,7 @@ export function createFakeBrowser(script: FillScript = () => ({ outcome: 'submit
 }
 
 /** A broker reply as the mail pipeline would hand it over. */
-export function inbound(p: { from: string; to: string; subject: string; text: string; inReplyTo?: string; spf?: InboundMail['spf']; dkim?: InboundMail['dkim']; at?: number }): InboundMail {
+export function inbound(p: { from: string; to: string; subject: string; text: string; inReplyTo?: string; spf?: InboundMail['spf']; dkim?: InboundMail['dkim']; at?: number; replyTo?: string; attachments?: string[] }): InboundMail {
   return {
     to: p.to,
     from: p.from,
@@ -70,5 +70,7 @@ export function inbound(p: { from: string; to: string; subject: string; text: st
     dkim: p.dkim ?? 'pass',
     receivedAt: p.at ?? Date.now(),
     raw: '',
+    ...(p.replyTo ? { replyTo: p.replyTo } : {}),
+    ...(p.attachments ? { attachments: p.attachments } : {}),
   }
 }
