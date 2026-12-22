@@ -9,7 +9,7 @@ import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createPush, type Push } from './push.ts'
 import { createAgentRunner, createBrowserClient, envPeopleSearchMode } from '@sepia/agent'
-import { createMailDriver } from '@sepia/mail'
+import { createMailDriver, createMailEvents, type MailEventSource } from '@sepia/mail'
 
 export interface Deps {
   env: Env
@@ -18,6 +18,8 @@ export interface Deps {
   store: AppStore
   files: FileStore
   mail: MailDriver
+  /** Bounce/complaint/delivery webhooks of the outbound provider (Postmark); null when it has none. */
+  mailEvents: MailEventSource | null
   browser: BrowserClient
   agent: AgentRunner
   jobs: Jobs
@@ -29,6 +31,7 @@ export interface Deps {
 
 export interface DepsOverrides {
   mail?: MailDriver
+  mailEvents?: MailEventSource | null
   browser?: BrowserClient
   agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv }) => AgentRunner
   log?: Logger
@@ -55,6 +58,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   })
 
   const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)
+  const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const browser: BrowserClient = overrides.browser ?? createBrowserClient(env.raw)
   const agent: AgentRunner = overrides.agent
     ? overrides.agent({ store, mail, browser, env: env.raw })
@@ -69,6 +73,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     store,
     files,
     mail,
+    mailEvents,
     browser,
     agent,
     jobs,

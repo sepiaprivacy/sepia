@@ -1,0 +1,70 @@
+// Delivery events from the outbound provider (POST /api/mail/postmark): bounces, spam complaints and deliveries.
+//
+// Tenancy: an event names our sending address and our Message-ID (both from the metadata every message carries).
+// It touches a customer only when that address is their mailbox AND that Message-ID is a letter they sent, so a
+// forged or misrouted event can never reach another profile's requests. Everything else is logged (without
+// addresses) and acknowledged, so the provider does not retry it.
+//
+// - Permanent bounce: the same path as a send refused for a dead address (agent `bounceRequest`): core.transition()
+//   moves the request to the broker's web form, or closes it as bounced; an events row records it.
+// - Temporary bounce, complaint, delivery: an events row on the request's timeline (a delivery is evidence for a
+//   later regulator complaint); no state change. After a complaint the provider deactivates the address, so the next
+//   letter to it is refused with a dead-recipient error and handled as a bounce then.
+
+import { bounceRequest } from '@sepia/agent'
+import { domainOf } from '@sepia/core'
+import type { MailEvent } from '@sepia/mail'
+import { BROKERS } from './views.ts'
+import type { Deps } from './wiring.ts'
+
+export type MailEventOutcome =
+  | { status: 'unmatched'; reason: 'no_metadata' | 'unknown_mailbox' | 'unknown_message' | 'unknown_request' }
+  | { status: 'recorded'; userId: string; ref: string; type: MailEvent['type'] }
+  | { status: 'bounced'; userId: string; ref: string; state: string }
+
+const KIND: Record<MailEvent['type'], string> = { bounce: 'letter_soft_bounce', complaint: 'letter_complaint', delivery: 'letter_delivered' }
+
+export async function handleMailEvent(deps: Deps, event: MailEvent): Promise<MailEventOutcome> {
+  const { store, log } = deps
+  const ctxLog = { provider: event.provider, type: event.type, permanent: event.permanent, recipientDomain: domainOf(event.recipient), stream: event.stream }
+  if (!event.messageId || !event.from) {
+    log.info('mail event without our metadata ignored', ctxLog)
+    return { status: 'unmatched', reason: 'no_metadata' }
+  }
+  if (await store.isMailboxTombstoned(event.from)) return { status: 'unmatched', reason: 'unknown_mailbox' }
+  const customer = await store.findCustomerByMailbox(event.from)
+  if (!customer) {
+    // Customer email from NOTIFY_DOMAIN (sign-in links, invites) lands here too: nothing to update.
+    log.info('mail event for a sender that is not a customer mailbox', { ...ctxLog, fromDomain: domainOf(event.from) })
+    return { status: 'unmatched', reason: 'unknown_mailbox' }
+  }
+  const userId = customer.userId
+  const ref = (await store.sentMessageIds(userId)).get(event.messageId)
+  if (!ref) {
+    log.warn('mail event for a Message-ID this mailbox never sent', { ...ctxLog, userId })
+    return { status: 'unmatched', reason: 'unknown_message' }
+  }
+  const [request, profile] = await Promise.all([store.getRequest(userId, ref), store.getProfile(userId)])
+  const broker = request ? BROKERS.get(request.brokerId) : undefined
+  if (!request || !profile || !broker) {
+    log.info('mail event for a letter without a broker request', { ...ctxLog, userId, ref })
+    return { status: 'unmatched', reason: 'unknown_request' }
+  }
+
+  if (event.type === 'bounce' && event.permanent) {
+    const outcomes = await bounceRequest({ userId, store, mail: deps.mail, profile, broker, request, now: event.at }, `${event.provider}: ${event.detail}`)
+    const state = outcomes ? (await store.getRequest(userId, ref))!.state : request.state
+    log.info('letter bounced', { ...ctxLog, userId, ref, state, changed: !!outcomes })
+    return { status: 'bounced', userId, ref, state }
+  }
+
+  const summary =
+    event.type === 'delivery'
+      ? `Your letter was delivered to ${broker.name}'s mail server.`
+      : event.type === 'complaint'
+        ? `${broker.name} marked your letter as spam. Their legal duty to answer stands; further letters may need their web form.`
+        : `${broker.name}'s mail server did not take a letter this time (${event.detail || 'temporary failure'}).`
+  await store.addEvent(userId, { actor: 'system', kind: KIND[event.type], ref, summary, data: { messageId: event.messageId, provider: event.provider, detail: event.detail, at: event.at } })
+  log.info('mail event recorded', { ...ctxLog, userId, ref })
+  return { status: 'recorded', userId, ref, type: event.type }
+}

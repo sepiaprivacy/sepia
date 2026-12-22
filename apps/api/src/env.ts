@@ -54,6 +54,11 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     encryptionKey = need('ENCRYPTION_KEY')
     need('PUBLIC_URL')
     need('APP_URL')
+    // Outbound via Postmark (inbound stays MAIL_DRIVER): a token to send, a secret for its bounce webhooks.
+    if (raw.MAIL_OUTBOUND_DRIVER?.trim().toLowerCase() === 'postmark') {
+      need('POSTMARK_SERVER_TOKEN')
+      if ((raw.POSTMARK_WEBHOOK_SECRET ?? '').trim().length < 24) throw new Error('POSTMARK_WEBHOOK_SECRET (24+ characters) is required with MAIL_OUTBOUND_DRIVER=postmark')
+    }
   }
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
   if (!encryptionKey) {

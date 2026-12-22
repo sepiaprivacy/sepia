@@ -12,6 +12,8 @@ import { HTTPException } from 'hono/http-exception'
 import { accountRoutes } from './account.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
+import { handleMailEvent } from './mail-events.ts'
+import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
 import { applyListingTaskAnswer, peopleSearchRoutes } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
@@ -147,6 +149,28 @@ export function createApp(deps: Deps) {
     let stored = 0
     for (const mail of mails) if ((await handleInbound(deps, mail)).status === 'stored') stored++
     return c.json({ ok: true, received: mails.length, stored })
+  })
+
+  // Postmark bounce / complaint / delivery webhooks. Authenticated by the event source (Basic auth or token header
+  // against POSTMARK_WEBHOOK_SECRET); events are matched to letters in mail-events.ts. 200 for anything handled or
+  // deliberately ignored, so Postmark retries only real failures.
+  app.post('/api/mail/postmark', async (c) => {
+    if (!deps.mailEvents) return c.json({ error: 'not_found' }, 404)
+    const headers: Record<string, string> = {}
+    c.req.raw.headers.forEach((v, k) => (headers[k] = v))
+    let events
+    try {
+      events = deps.mailEvents.parse(await c.req.text(), headers)
+    } catch (err) {
+      if (err instanceof WebhookError) {
+        if (err.status === 401) log.warn('postmark webhook rejected: not authenticated', { reqId: c.get('reqId') })
+        return c.json({ error: err.status === 401 ? 'unauthorized' : 'invalid_webhook' }, err.status)
+      }
+      throw err
+    }
+    const outcomes = []
+    for (const event of events) outcomes.push((await handleMailEvent(deps, event)).status)
+    return c.json({ ok: true, received: events.length, outcomes })
   })
 
   // ── signed in (self: the implicit local user), then scoped to exactly one profile (tenancy.ts) ──

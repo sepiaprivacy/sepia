@@ -2,7 +2,7 @@
 // to happen, this does it. Letters come only from `core.letter()`.
 
 import type { MailDriver, Store, Task } from '@sepia/contracts'
-import { letter, type Broker, type Effect, type LetterKind, type Request } from '@sepia/core'
+import { letter, transition, type Broker, type Effect, type LetterKind, type Request } from '@sepia/core'
 
 export type AgentProfile = NonNullable<Awaited<ReturnType<Store['getProfile']>>>
 
@@ -63,6 +63,35 @@ export async function sendLetter(ctx: EffectContext, kind: LetterKind): Promise<
   return { messageId }
 }
 
+/**
+ * True for a send error saying the recipient will never take our mail (Postmark 406 inactive recipient, invalid
+ * address: `MailSendError.deadRecipient` in @sepia/mail). Checked structurally: this package does not depend on it.
+ */
+export function isDeadRecipient(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { deadRecipient?: unknown }).deadRecipient === true
+}
+
+/** The broker's address does not accept mail: its web form next, or nothing left to try. */
+export function brokerHasForm(broker: Broker): boolean {
+  return !!(broker.privacyUrl ?? broker.website)
+}
+
+/**
+ * The letter to the broker bounced for good (a hard bounce reported by the provider, or a send refused because the
+ * address is dead): `core.transition()` moves the request to its web form, or closes it as bounced. Returns null when
+ * nothing changed (already closed, or already waiting for the form).
+ */
+export async function bounceRequest(ctx: EffectContext, detail: string): Promise<EffectOutcome[] | null> {
+  const { store, userId, broker, request } = ctx
+  if (request.state === 'form_needed') return null
+  const t = transition(request, { type: 'bounced', at: ctx.now, hasForm: brokerHasForm(broker) })
+  if (t.request === request) return null
+  await store.saveRequest(userId, t.request)
+  const next = t.request.state === 'form_needed' ? 'Trying their web form instead.' : 'There is no other way to reach them, so the request is closed.'
+  await store.addEvent(userId, { actor: 'system', kind: 'letter_bounced', ref: request.ref, summary: `${broker.name}'s email address does not accept mail. ${next}`, data: { detail } })
+  return applyEffects(t.effects, { ...ctx, request: t.request })
+}
+
 export async function applyEffects(effects: readonly Effect[], ctx: EffectContext): Promise<EffectOutcome[]> {
   const { store, userId, broker, request } = ctx
   const ref = request.ref
@@ -84,6 +113,7 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
           const reason = err instanceof Error ? err.message : String(err)
           await store.addEvent(userId, { actor: 'system', kind: 'letter_failed', ref, summary: `Could not send a ${label} to ${broker.name}: ${reason}`, data: { letter: effect.letter } })
           outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}` })
+          if (isDeadRecipient(err)) outcomes.push(...((await bounceRequest(ctx, reason)) ?? []))
         }
         break
       }
