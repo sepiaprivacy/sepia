@@ -47,7 +47,7 @@
 | `PEOPLE_SEARCH_MODE` | api, agent | `dry_run` (default: search and screenshot, never submit) \| `approve` (submit only listings the customer confirmed) \| `auto` (the product: everything unattended). Anything else is `dry_run`. Per-profile override: `pnpm --filter @sepia/api people-search mode <email> <mode>` |
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
-| `PEOPLE_SEARCH_DEEP_CHECKS` | api | Possible matches per scan the agent opens to settle itself (default 10) |
+| `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides |
 | `FAMILY_BETA` | api | `1` gives new households 4 seats (Family) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
 | `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). docs/billing.md |
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. Required in cloud when `BILLING_MODE=live` |

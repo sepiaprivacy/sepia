@@ -137,3 +137,16 @@ async def test_search_fills_the_form_in_code_before_the_agent(site):
 	res = await run_search(req, settings(), llm=ScriptedSearchLLM([], FOUND))
 	assert res.outcome == 'found'
 	assert any(v.startswith('/people/results') for v in site.visits)
+
+
+async def test_reads_listing_pages_without_a_model(site):
+	urls = [f'{site.base_url}/person/jane-q-public-oakland-ca', f'{site.base_url}/optout', 'https://ads.example.net/jane']
+	res = await run_search(request(site).model_copy(update={'readUrls': urls, 'useAi': False}), settings())
+	assert [p.url for p in res.pages] == urls[:1], res.notes  # an opt-out page and another site are never opened
+	assert 'Jane' in res.pages[0].text and res.pages[0].screenshot and res.steps == 0
+	assert site.submissions == []
+
+
+async def test_only_the_first_listings_get_a_screenshot(site):
+	res = await run_search(request(site).model_copy(update={'useAi': False, 'maxCandidates': 40, 'maxScreenshots': 1}), settings())
+	assert [bool(c.screenshot) for c in res.candidates][:2] == [True, False]

@@ -9,7 +9,7 @@
 // its link → the monthly re-scan checks the listing stays gone and re-submits when it returns.
 
 import { getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { AWAITING_MAIL, handoffTask, NEEDS_LABEL, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, searchFor } from '@sepia/agent'
+import { AWAITING_MAIL, handoffTask, NEEDS_LABEL, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchFor, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
   LISTING_ANSWERS,
@@ -26,7 +26,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from '@sepia/contracts'
-import { domainMatches, domainOf, matchListing, missingBirthDetail, type MatchProfile } from '@sepia/core'
+import { domainMatches, domainOf, matchListing, missingBirthDetail, nameStrength, normalizeText, parsePlace, type MatchProfile, type MatchResult } from '@sepia/core'
 import { normalizeListingUrl, type ListingRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { removalAccess } from './billing.ts'
@@ -81,8 +81,14 @@ const num = (v: string | undefined, fallback: number, min: number, max: number) 
 const concurrency = (deps: Deps) => num(deps.env.raw.PEOPLE_SEARCH_CONCURRENCY, 2, 1, 4)
 /** PEOPLE_SEARCH_RETRY_DELAY_MS: wait before re-trying a failed search within a scan (default 30 s). */
 const retryDelay = (deps: Deps) => num(deps.env.raw.PEOPLE_SEARCH_RETRY_DELAY_MS, 30_000, 0, 600_000)
-/** PEOPLE_SEARCH_DEEP_CHECKS: possible matches per scan the agent opens to settle itself (default 10). */
-const deepCheckBudget = (deps: Deps) => num(deps.env.raw.PEOPLE_SEARCH_DEEP_CHECKS, 10, 0, 50)
+/** LISTING_RESEARCH_MAX_COST_USD: model spend per scan for telling namesakes apart (default 1 cent; 0 turns it off). */
+const researchBudget = (deps: Deps) => {
+  const n = Number(deps.env.raw.LISTING_RESEARCH_MAX_COST_USD?.trim() || '0.01')
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.01
+}
+/** Listings read per results page, and "Is this you?" questions asked per scan (the rest wait in the report). */
+const MAX_LISTINGS = 40
+const MAX_QUESTIONS = 5
 const strongModel = (deps: Deps) => deps.env.raw.BROWSER_MODEL_STRONG?.trim() || undefined
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -204,74 +210,105 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   const mode = await store.peopleSearchMode(userId)
   const sites = siteIds ? scanSites().filter((s) => siteIds.includes(s.id)) : scanSites()
   let searched = 0
-  let deepChecks = audit ? 0 : deepCheckBudget(deps) // each one is a model run
   const counts = { found: 0, possible: 0, reappeared: 0, removed: 0, errors: 0, settled: 0 }
+  const now = Date.now()
+  const gathered: Gathered[] = []
 
-  async function one(site: PeopleSearchSite) {
+  /** Read one site's results. Nothing is decided yet: the other sites help tell namesakes apart. */
+  async function gather(site: PeopleSearchSite) {
     const job = searchFor(site, { legalName: who!.legalName, ...(who!.city ? { city: who!.city } : {}), ...(who!.region ? { region: who!.region } : {}), ...(who!.phone ? { phone: who!.phone } : {}) }, { birthYear: who!.birthYear })
-    const res = job ? await searchWithRetry(deps, site, { url: job.url, domains: site.domains, inputs: job.inputs, maxCandidates: 5, timeoutSeconds: audit ? 120 : 240, ...(audit ? { useAi: false } : {}) }) : failedResult('This site cannot be searched with the details in your profile.')
-    const now = Date.now()
-    const scored = res.candidates.map((c) => ({ c, m: matchListing(who!.profile, c, { now }) })).filter((x) => x.m.verdict !== 'no')
-    await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: scored.length, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot })
+    const res = job
+      ? await searchWithRetry(deps, site, { url: job.url, domains: site.domains, inputs: job.inputs, maxCandidates: MAX_LISTINGS, maxScreenshots: 3, timeoutSeconds: audit ? 120 : 240, ...(audit ? { useAi: false } : {}) })
+      : failedResult('This site cannot be searched with the details in your profile.')
+    const commonName = isCommonName(who!.profile, res.candidates)
+    for (const c of res.candidates) gathered.push({ id: `L${gathered.length + 1}`, site, commonName, listing: c, match: matchListing(who!.profile, c, { now, commonName }) })
     if (res.outcome !== 'found' && res.outcome !== 'none') counts.errors++
+    const plausible = gathered.filter((g) => g.site.id === site.id && g.match.verdict !== 'no').length
+    await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: plausible, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot })
+    if (res.outcome === 'found' || res.outcome === 'none') await checkGone(site, new Set(res.candidates.map((c) => normalizeListingUrl(c.listingUrl))), job?.inputs)
+    searched++
+    await store.updateScan(userId, scanId, { sitesSearched: searched })
+  }
 
-    const seen = new Set<string>()
-    for (const { c, m } of scored) {
-      let candidate = c
-      let match = m
+  /**
+   * An opted-out listing missing from the results may only be further down the list, so its own page is opened. It is
+   * gone only when that page loads and no longer names the person; when the page cannot be read, nothing is claimed.
+   */
+  async function checkGone(site: PeopleSearchSite, listed: ReadonlySet<string>, inputs: SearchRequest['inputs'] | undefined) {
+    const missing = (await store.listListings(userId, OPTED)).filter((l) => l.siteId === site.id && !listed.has(normalizeListingUrl(l.listingUrl))).slice(0, 10)
+    if (!missing.length || !inputs || !deps.browser.search) return
+    const res = await deps.browser.search({ url: missing[0]!.listingUrl, domains: site.domains, inputs, maxCandidates: 1, timeoutSeconds: 200, readUrls: missing.map((l) => l.listingUrl), useAi: false }).catch(() => null)
+    const last = normalizeText(inputs.lastName ?? who!.legalName.split(/\s+/).at(-1)!)
+    for (const l of missing) {
+      const page = res?.pages?.find((p) => p.url === l.listingUrl)
+      if (!page || normalizeText(page.text).split(' ').includes(last)) continue
+      await store.setListingStatus(userId, l.id, 'removed')
+      counts.removed++
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone.`, data: { listingId: l.id, siteId: site.id } })
+    }
+  }
+
+  /** Judge every listing again, now also knowing the phones and relatives on listings already known to be theirs. */
+  async function judge() {
+    const mine = (await store.listListings(userId)).filter((l) => l.approved)
+    // Already confirmed as theirs: still theirs, whatever the results page shows of it today.
+    const known = new Map(mine.map((l) => [`${l.siteId}|${normalizeListingUrl(l.listingUrl)}`, l]))
+    for (const g of gathered) {
+      const l = known.get(`${g.site.id}|${normalizeListingUrl(g.listing.listingUrl)}`)
+      if (l) g.match = { verdict: 'match', score: 100, reasons: l.reasons }
+    }
+    for (let round = 0; round < 2; round++) {
+      const sure = gathered.filter((g) => g.match.verdict === 'match').map((g) => g.listing)
+      const linked = { phones: [...mine, ...sure].flatMap((l) => l.phones), relatives: [...mine, ...sure].flatMap((l) => l.relatives) }
+      for (const g of gathered) if (g.match.verdict !== 'match') g.match = matchListing({ ...who!.profile, linked }, g.listing, { now, commonName: g.commonName })
+    }
+  }
+
+  /** The agent opens the unclear listings and reports what they show; code then judges them with those facts. */
+  async function research() {
+    const unclear = gathered.filter((g) => g.match.verdict === 'possible').sort((a, b) => b.match.score - a.match.score)
+    const maxCostUsd = researchBudget(deps)
+    if (!unclear.length || !deps.harness || maxCostUsd <= 0) return
+    const { first, last } = splitName(who!.legalName)
+    const places = [[who!.city, who!.region], ...(who!.profile.pastCities ?? []).map((p) => [p.city, p.region])].map((p) => p.filter(Boolean).join(', ')).filter(Boolean)
+    const out = await researchListings({
+      browser: deps.browser,
+      harness: deps.harness,
+      model: readConfig(deps.env.raw).model,
+      maxCostUsd,
+      who: { legalName: who!.legalName, birthYear: who!.birthYear, places },
+      inputs: { fullName: who!.legalName, firstName: first, lastName: last },
+      items: unclear,
+    })
+    for (const g of unclear) {
+      const r = out.results.get(g.id)
+      if (r) g.listing = r.listing
+    }
+    await judge()
+    counts.settled = unclear.filter((g) => g.match.verdict !== 'possible').length
+    log.info('listing research done', { userId, scanId, unclear: unclear.length, opened: out.opened, settled: counts.settled, costUsd: out.costUsd })
+    await store.addEvent(userId, { actor: 'agent', kind: 'ps_research', ref: null, summary: `Compared ${gathered.length} listings with your name and opened ${out.opened}: ${counts.settled} settled, ${unclear.length - counts.settled} still unclear.`, data: { scanId, costUsd: out.costUsd } })
+  }
+
+  async function keep() {
+    let questions = MAX_QUESTIONS
+    const order = gathered.filter((g) => g.match.verdict !== 'no').sort((a, b) => Number(b.match.verdict === 'match') - Number(a.match.verdict === 'match') || b.match.score - a.match.score)
+    for (const { site, listing: c, match } of order) {
       const up = await store.upsertListing(userId, {
         siteId: site.id,
         listingUrl: c.listingUrl,
-        verdict: m.verdict as 'match' | 'possible',
-        details: { name: c.name, age: c.age, locations: c.locations, relatives: c.relatives, phones: c.phones, reasons: m.reasons },
+        verdict: match.verdict as 'match' | 'possible',
+        details: { name: c.name, age: c.age, locations: c.locations, relatives: c.relatives, phones: c.phones, reasons: match.reasons },
         screenshot: c.screenshot,
         scanId,
         now,
       })
-      seen.add(up.listing.id)
-      let listing = up.listing
-      // A possible match the customer has not been asked about yet: open the listing itself and compare more detail.
-      if (up.created && match.verdict === 'possible' && job && deepChecks > 0) {
-        deepChecks--
-        const deep = await deepCheck(deps, site, job.inputs, candidate)
-        if (deep) {
-          candidate = deep
-          match = matchListing(who!.profile, deep, { now })
-          if (match.verdict !== 'possible') counts.settled++
-          if (match.verdict === 'no') {
-            await store.setListingStatus(userId, listing.id, 'rejected')
-            await store.addEvent(userId, { actor: 'agent', kind: 'ps_listing_ruled_out', ref: null, summary: `Checked a listing on ${site.name} closely: it is someone else.`, data: { listingId: listing.id, siteId: site.id } })
-            continue
-          }
-          listing = (
-            await store.upsertListing(userId, {
-              siteId: site.id,
-              listingUrl: c.listingUrl,
-              verdict: match.verdict,
-              details: { name: deep.name, age: deep.age, locations: deep.locations, relatives: deep.relatives, phones: deep.phones, reasons: match.reasons },
-              screenshot: deep.screenshot,
-              scanId,
-              now,
-            })
-          ).listing
-        }
-      }
       counts[match.verdict === 'match' ? 'found' : 'possible']++
-      await onListingSeen(deps, userId, site, listing, up.created, up.previous, mode)
+      const ask = match.verdict === 'match' || questions > 0
+      if (up.created && match.verdict === 'possible') questions--
+      await onListingSeen(deps, userId, site, up.listing, up.created && ask, up.previous, mode)
       if (up.previous && OPTED.includes(up.previous)) counts.reappeared++
     }
-
-    // Opted-out listings this search did not find again: gone (only when the search itself worked).
-    if (res.outcome === 'found' || res.outcome === 'none') {
-      for (const l of await store.listListings(userId, [...OPTED, 'reappeared'])) {
-        if (l.siteId !== site.id || seen.has(l.id) || l.status === 'reappeared') continue
-        await store.setListingStatus(userId, l.id, 'removed')
-        counts.removed++
-        await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone.`, data: { listingId: l.id, siteId: site.id } })
-      }
-    }
-    searched++
-    await store.updateScan(userId, scanId, { sitesSearched: searched })
   }
 
   try {
@@ -280,7 +317,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
       Array.from({ length: Math.min(concurrency(deps), queue.length) }, async () => {
         for (let site = queue.shift(); site; site = queue.shift()) {
           try {
-            await one(site)
+            await gather(site)
           } catch (err) {
             counts.errors++
             log.error('people-search site failed', { userId, siteId: site.id, err })
@@ -288,6 +325,9 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
         }
       }),
     )
+    await judge()
+    await research().catch((err) => log.error('listing research failed', { userId, scanId, err }))
+    await keep()
     await store.updateScan(userId, scanId, { status: 'done', finishedAt: Date.now(), sitesSearched: searched })
   } catch (err) {
     await store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now() })
@@ -301,25 +341,19 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   await wakeAgentIfDue(deps, userId, mode)
 }
 
-/**
- * A possible match: the browser opens the listing page itself and reads everything it shows (past places, relatives,
- * phones, age), so code can score it again with more to go on. Null when the page could not be read.
- */
-async function deepCheck(deps: Deps, site: PeopleSearchSite, inputs: SearchRequest['inputs'], c: SearchCandidate): Promise<SearchCandidate | null> {
-  const res = await searchWithRetry(deps, site, { url: c.listingUrl, domains: site.domains, inputs, maxCandidates: 1, timeoutSeconds: 180 })
-  const key = normalizeListingUrl(c.listingUrl)
-  const same = res.candidates.find((x) => normalizeListingUrl(x.listingUrl) === key) ?? (res.candidates.length === 1 ? res.candidates[0] : undefined)
-  if (!same) return null
-  const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))]
-  return {
-    listingUrl: c.listingUrl,
-    name: same.name || c.name,
-    age: same.age ?? c.age,
-    locations: uniq([...c.locations, ...same.locations]),
-    relatives: uniq([...c.relatives, ...same.relatives]),
-    phones: uniq([...c.phones, ...same.phones]),
-    screenshot: same.screenshot ?? c.screenshot,
-  }
+interface Gathered {
+  id: string
+  site: PeopleSearchSite
+  commonName: boolean
+  listing: SearchCandidate
+  match: MatchResult
+}
+
+/** Do several people on this site share the name, so that city and age could fit more than one of them? */
+export function isCommonName(profile: MatchProfile, candidates: readonly SearchCandidate[]): boolean {
+  const same = candidates.filter((c) => nameStrength(profile.legalName, c.name) === 2)
+  const city = profile.city ? normalizeText(profile.city) : null
+  return same.length >= 8 || (!!city && same.filter((c) => c.locations.some((l) => parsePlace(l).city === city)).length >= 2)
 }
 
 /**
@@ -558,7 +592,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
               ? 'The site would not show results: it blocked the search or asked for payment.'
               : `The search did not complete (${r!.outcome.replace('_', ' ')}).`
             : status === 'not_found'
-              ? 'Nothing found that looks like you.'
+              ? 'None of the listings we could read is clearly you. That does not prove you are not listed.'
               : ''
       return {
         siteId: site.id,

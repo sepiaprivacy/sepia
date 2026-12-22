@@ -128,7 +128,7 @@ export default function PeopleSearchScreen() {
 
               {clean.length ? (
                 <View>
-                  <SectionTitle title="Not found" note="Searched, nothing that looks like you." />
+                  <SectionTitle title="Not found" note="No listing we could read is clearly you. You may still be listed." />
                   <Card padded={false}>
                     {clean.map((s, i) => (
                       <SiteLine key={s.siteId} site={s} last={i === clean.length - 1} />

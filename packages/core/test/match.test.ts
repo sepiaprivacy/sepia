@@ -84,4 +84,22 @@ describe('people-search matching', () => {
     expect(r.verdict).toBe('match')
     expect(r.reasons.join(' ')).toMatch(/does not fit/)
   })
+
+  it('a different middle initial is someone else; the same middle name is a fact', () => {
+    expect(m({ name: 'Jordan B Testperson', age: 38, locations: ['Oakland, CA'] }).verdict).toBe('no')
+    expect(m({ name: 'Jordan A. Testperson', age: 38, locations: ['Oakland, CA'] }).verdict).toBe('match')
+    expect(m({ name: 'Jordan B Testperson', age: 38, locations: ['Oakland, CA'] }, { ...jordan, legalName: 'Jordan Testperson' }).verdict).toBe('match') // theirs is unknown
+  })
+
+  it('with a common name, city and age are not enough; a past city, relative or phone is', () => {
+    const john: MatchProfile = { ...jordan, legalName: 'John Smith' }
+    const j = (c: object, p = john) => matchListing(p, { name: 'John Smith', age: 38, locations: ['Oakland, CA'], relatives: [], ...c }, { now: NOW, commonName: true })
+    expect(j({}).verdict).toBe('possible')
+    expect(j({}).reasons.at(-1)).toContain('share this name')
+    expect(j({ locations: ['Oakland, CA', 'Portland, OR'] }).verdict).toBe('match')
+    expect(j({ relatives: ['Riley Testperson'] }).verdict).toBe('match')
+    const linked = { phones: ['510-555-0199'], relatives: [] }
+    expect(j({ phones: ['(510) 555-0199'] }, { ...john, linked }).verdict).toBe('match')
+    expect(matchListing({ ...john, linked }, { name: 'John Smith', age: null, locations: [], relatives: [], phones: ['5105550199'] }, { now: NOW, commonName: true }).verdict).toBe('possible') // a link alone is not proof
+  })
 })

@@ -30,7 +30,7 @@ def test_request_defaults_and_inputs():
 	{'domains': ['acme.example/path']},
 	{'inputs': {'fullName': 'J'}},
 	{'inputs': {'fullName': 'Jane Q Public', 'email': 'jane@example.com'}},  # no other inputs, ever
-	{'maxCandidates': 11},
+	{'maxCandidates': 41},
 	{'timeoutSeconds': 900},
 ])
 def test_request_rejects(patch):
