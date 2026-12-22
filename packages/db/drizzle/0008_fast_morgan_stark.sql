@@ -1,0 +1,1 @@
+ALTER TABLE "people_search_listings" ADD COLUMN "record_known" boolean DEFAULT false NOT NULL;
