@@ -25,11 +25,13 @@ export const CARD_EVERY_DAYS = 7
 
 export const COMPLAINT_OPTIONS = ['I filed it', 'Not now']
 
-const REASON: Record<string, string> = {
+const REASON = {
   silence: 'did not complete the request after a reminder and a final notice',
   refused: 'refused the request twice',
-  unreachable: 'gave no working way to make the request: its listed address does not take mail and its web form could not be completed',
 }
+
+/** Why a request is in the packet: `core` puts it there after two refusals, or after a reminder and a final notice went unanswered. */
+const reasonOf = (r: Request): keyof typeof REASON => (r.refusals >= 2 ? 'refused' : 'silence')
 
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 const minute = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
@@ -46,14 +48,11 @@ interface Entry {
 async function entryFor(deps: Deps, userId: string, request: Request): Promise<Entry> {
   const [events, messages] = await Promise.all([deps.store.listEvents(userId, { ref: request.ref, limit: 500 }), deps.store.listMessages(userId, { ref: request.ref })])
   const b = BROKERS.get(request.brokerId)
-  // The reason `core` gave when the request reached this state (agent effects.ts writes it on the event).
-  const why = [...events].sort((a, z) => z.at - a.at).find((e) => e.kind === 'complaint_ready')?.summary ?? ''
-  const reason = /refused twice/.test(why) ? 'refused' : /no working way/.test(why) ? 'unreachable' : request.refusals >= 2 ? 'refused' : 'silence'
   return {
     request,
     broker: b?.name ?? request.brokerId,
     site: brokerSite(b),
-    reason: REASON[reason]!,
+    reason: REASON[reasonOf(request)]!,
     events: [...events].sort((a, z) => a.at - z.at),
     // Only what was really sent, and replies that passed the sender check and are not waiting for it.
     messages: messages.filter((m) => m.direction === 'out' || (m.authentic && m.heldAt === null)),
@@ -232,7 +231,7 @@ export function applyComplaintAnswer(deps: Deps, userId: string, task: Task, ans
 
 export function complaintRoutes(app: Hono<Vars>, deps: Deps): void {
   const { store } = deps
-  const names = async (userId: string) => new Map((await store.listRequests(userId)).map((r) => [r.ref, `${BROKERS.get(r.brokerId)?.name ?? r.brokerId}\u0000${r.state === 'complaint_filed' ? 'complaint filed' : r.state === 'complaint_ready' ? (r.refusals >= 2 ? REASON.refused! : REASON.silence!) : `now ${r.state.replace(/_/g, ' ')}`}`]))
+  const names = async (userId: string) => new Map((await store.listRequests(userId)).map((r) => [r.ref, `${BROKERS.get(r.brokerId)?.name ?? r.brokerId}\u0000${r.state === 'complaint_filed' ? 'complaint filed' : r.state === 'complaint_ready' ? REASON[reasonOf(r)]! : `now ${r.state.replace(/_/g, ' ')}`}`]))
   const send = (c: { body: (data: string, status: 200, headers: Record<string, string>) => Response }, packet: ComplaintRecord) =>
     c.body(packet.document, 200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': `attachment; filename="sepia-complaint-packet-${day(packet.updatedAt)}.txt"`, 'cache-control': 'private, no-store' })
 

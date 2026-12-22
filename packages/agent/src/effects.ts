@@ -153,7 +153,7 @@ export async function bounceRequest(ctx: EffectContext, detail: string, recipien
  * letter cannot be sent the request stays exactly as it was (`applied: false`) and a wake-up in an hour tries again;
  * a dead address is handled as a bounce. `ctx.request` is the request as it is saved now.
  */
-export async function applyTransition(ctx: EffectContext, t: Transition): Promise<{ applied: boolean; request: Request; outcomes: EffectOutcome[] }> {
+export async function applyTransition(ctx: EffectContext, t: Transition): Promise<{ applied: boolean; request: Request; outcomes: EffectOutcome[]; sendingDown?: true }> {
   const { store, userId, broker } = ctx
   const before = ctx.request
   let after = t.request
@@ -172,12 +172,14 @@ export async function applyTransition(ctx: EffectContext, t: Transition): Promis
       const reason = err instanceof Error ? err.message : String(err)
       await store.addEvent(userId, { actor: 'system', kind: 'letter_failed', ref: before.ref, summary: `Could not send a ${label} to ${broker.name}. Your agent will try again.`, data: { letter: effect.letter, error: reason } })
       outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}` })
-      if (isDeadRecipient(err)) outcomes.push(...((await bounceRequest({ ...ctx, request: before }, reason)) ?? []))
-      else {
-        await store.scheduleWake(userId, ctx.now + HOUR, { type: 'deadline', ref: before.ref })
-        ctx.onWake?.(ctx.now + HOUR)
+      if (isDeadRecipient(err)) {
+        outcomes.push(...((await bounceRequest({ ...ctx, request: before }, reason)) ?? []))
+        return { applied: false, request: before, outcomes }
       }
-      return { applied: false, request: before, outcomes }
+      // Not this broker's address: our sending failed. Try again in an hour; the caller stops sending for now.
+      await store.scheduleWake(userId, ctx.now + HOUR, { type: 'deadline', ref: before.ref })
+      ctx.onWake?.(ctx.now + HOUR)
+      return { applied: false, request: before, outcomes, sendingDown: true }
     }
   }
   await store.saveRequest(userId, after)
@@ -251,7 +253,7 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
       case 'complaint': {
         // No card per broker: the API gathers these into one packet per regulator and one weekly card (complaints.ts).
         const regulator = law(request.jurisdiction).regulator.name
-        const why = effect.reason === 'refused' ? 'refused twice' : effect.reason === 'unreachable' ? 'gave no working way to make the request' : 'did not complete the request after a reminder and a final notice'
+        const why = effect.reason === 'refused' ? 'refused twice' : 'did not complete the request after a reminder and a final notice'
         await store.addEvent(userId, { actor: 'system', kind: 'complaint_ready', ref, summary: `${broker.name} ${why}. It goes into your complaint packet for the ${regulator}.`, data: { reason: effect.reason } })
         outcomes.push({ effect: 'complaint', ok: true, note: `added to the complaint packet for the ${regulator}` })
         break

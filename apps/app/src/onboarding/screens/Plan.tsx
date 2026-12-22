@@ -98,7 +98,7 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
               <Text variant="callout" tone="muted">
                 {law.binding
                   ? `Brokers must answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent holds them to it.`
-                  : 'Your letters ask politely and many brokers comply for every US resident. California-registered brokers often honor them.'}
+                  : 'Your letters ask politely. No law makes a broker answer here, so there is one reminder and no threat. Some brokers honor every US resident; some will not answer.'}
               </Text>
             </View>
           </View>
