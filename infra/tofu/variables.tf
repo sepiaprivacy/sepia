@@ -79,7 +79,7 @@ variable "dmarc_policy" {
 # dns_records output until it has a zone here.
 
 variable "postmark_dkim" {
-  description = "Postmark DKIM TXT records by sending domain, copied from Postmark (Sender Signatures, Domains, DNS Settings). Example: { \"mail.sepiaprivacy.com\" = { selector = \"20261221123456pm\", value = \"k=rsa;p=MIGf...\" } }. The selector is the hostname part before ._domainkey."
+  description = "Postmark DKIM TXT records by sending domain, copied from Postmark (Sender Signatures, Domains, DNS Settings). Example: { \"mail.example.com\" = { selector = \"20261221123456pm\", value = \"k=rsa;p=MIGf...\" } }. The selector is the hostname part before ._domainkey."
   type = map(object({
     selector = string
     value    = string
@@ -88,7 +88,7 @@ variable "postmark_dkim" {
 }
 
 variable "postmark_return_path_domains" {
-  description = "Sending domains that get Postmark's custom Return-Path: CNAME pm-bounces.<domain> -> pm.mtasv.net. Example: [\"mail.sepiaprivacy.com\", \"notify.sepiaprivacy.com\"]."
+  description = "Sending domains that get Postmark's custom Return-Path: CNAME pm-bounces.<domain> -> pm.mtasv.net. Example: [\"mail.example.com\", \"notify.example.com\"]."
   type        = list(string)
   default     = []
 }
@@ -120,7 +120,7 @@ variable "create_access_keys" {
 }
 
 variable "state_passphrase" {
-  description = "State and plan encryption passphrase (16+ characters). Set TF_VAR_state_passphrase from 1Password; never commit it."
+  description = "State and plan encryption passphrase (16+ characters). Set TF_VAR_state_passphrase from your password manager; never commit it."
   type        = string
   sensitive   = true
 }
