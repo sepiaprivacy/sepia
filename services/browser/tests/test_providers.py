@@ -201,8 +201,8 @@ async def test_provider_is_stopped_after_an_error(job, monkeypatch):
 	assert len(client.stopped) == 1
 	# The browser never started: for a form that is recorded as ours (`unavailable`), never as the broker's failure.
 	assert result.outcome == ('unavailable' if job == 'fill' else 'failed')
-	if job == 'fill':
-		assert result.reason == 'browser_error'
+	# A search has no such outcome, so it says the same in `reason`: the caller keeps it off the site's record.
+	assert result.reason == 'browser_error'
 
 
 async def test_agentcore_stops_a_session_opened_with_its_own_client(tmp_path, monkeypatch):

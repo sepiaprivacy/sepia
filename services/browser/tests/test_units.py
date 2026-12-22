@@ -183,6 +183,12 @@ def test_a_run_that_ended_after_pressing_submit_may_have_been_sent():
 def test_unfinished_with_captcha_is_captcha_failed():
 	d = decide_outcome(facts(captcha_on_page=True, timed_out=True, steps=3))
 	assert d.outcome == 'captcha_failed' and 'Timed out' in d.notes
+	# Clicks inside a check count as presses, but a check still showing is what stopped the run.
+	assert decide_outcome(facts(captcha_on_page=True, challenge_on_page=True, submit_pressed=True, timed_out=True, steps=9)).outcome == 'captcha_failed'
+	# A hidden widget left on the page after a press says nothing: the form may have been sent.
+	assert decide_outcome(facts(captcha_on_page=True, submit_pressed=True, timed_out=True, steps=9)).outcome == 'unconfirmed'
+	# The model never answered: ours, even with a check on the page it never got to.
+	assert decide_outcome(facts(captcha_on_page=True, challenge_on_page=True, ours='model_error')).outcome == 'unavailable'
 
 
 def test_unfinished_is_failed():
