@@ -11,7 +11,7 @@ import { ProfileGoneError } from '@sepia/db'
 import { deleteProfileEverywhere } from '../src/account.ts'
 import { removalAccess } from '../src/billing.ts'
 import { runScan } from '../src/people-search.ts'
-import { runAgentTurn } from '../src/runtime.ts'
+import { noteGlobalStop, runAgentTurn } from '../src/runtime.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const AUTH = 'Bearer whsec_test_only'
@@ -109,6 +109,42 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     expect(hh.seats).toBe(4)
     const kid = (await h.callAs<Household>(monthly.token, 'POST', '/api/household/dependents', { legalName: 'Kid Person', relationship: 'child', attest: true })).json.members.find((m) => m.kind === 'dependent')!.profileId
     expect(await h.agentDeps.plan(kid)).toEqual({ removal: true, period: 'monthly' })
+  })
+
+  it('a plan ending and a failed payment are emailed, not only written in the feed', async () => {
+    const p = await signUp(h, 'lapsing@example.com')
+    await send(event(p.id, 'INITIAL_PURCHASE'))
+    const grace = Date.now() + 10 * DAY
+    await send(event(p.id, 'BILLING_ISSUE', { grace_period_expiration_at_ms: grace }))
+    const failed = h.mail.lastTo('lapsing@example.com')!
+    expect(failed.subject).toBe('A payment for your Sepia plan failed')
+    expect(failed.text).toContain('Update it in the App Store')
+    expect(failed.text).toContain(new Date(Date.now() + 365 * DAY).toISOString().slice(0, 10))
+    await send(event(p.id, 'EXPIRATION', { expiration_at_ms: Date.now() - 1000 }))
+    const ended = h.mail.lastTo('lapsing@example.com')!
+    expect(ended.subject).toBe('Your Sepia plan has ended')
+    expect(ended.text).toContain('what brokers answer is still filed')
+    expect(ended.from).toContain('no-reply@')
+    const feed = await h.deps.store.listEvents(p.id, {})
+    expect(feed.find((e) => e.kind === 'plan_ended')!.summary).toContain('Requests already sent keep their place')
+    // Neither names a broker or a result.
+    expect(`${failed.text}${ended.text}`).not.toMatch(/deleted your|Acme|listing/i)
+  })
+
+  it('the service-wide daily stop is logged for the operator once a day', async () => {
+    const errors: unknown[] = []
+    const log = { ...h.deps.log, error: (msg: string, data?: unknown) => void errors.push([msg, data]) }
+    const deps = { ...h.deps, log, env: { ...h.deps.env, raw: { ...h.deps.env.raw, SPEND_CAP_GLOBAL_DAY_USD: '1' } } }
+    const noon = Date.UTC(2030, 5, 1, 12)
+    await noteGlobalStop(deps, noon)
+    expect(errors).toHaveLength(0)
+    const anyone = await signUp(h, 'spender@example.com')
+    await h.deps.db.$client`insert into spend (id, user_id, kind, model, micro_usd, at) values ('spd_test', ${anyone.id}, 'form', 'vision', 1500000, ${noon - 1000})`
+    await noteGlobalStop(deps, noon)
+    await noteGlobalStop(deps, noon + 60_000)
+    expect(errors).toHaveLength(1)
+    expect(errors[0]).toMatchObject([expect.stringContaining('daily spend stop reached'), { spentUsd: 1.5, capUsd: 1 }])
+    await h.deps.db.$client`delete from spend where id = 'spd_test'`
   })
 
   it('paused: only new mail runs a turn (to be filed); ticks, deadlines and opt-out turns do not', async () => {
