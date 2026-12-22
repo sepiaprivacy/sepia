@@ -51,7 +51,7 @@ export function localGuard(env: Env, originAllowed: (origin: string) => boolean)
     // The Host header as sent; the request URL is built from it (and is all there is in tests).
     if (!localHostAllowed(env, c.req.header('host') ?? new URL(c.req.url).host)) return c.json({ error: 'host_not_allowed', message: 'This Sepia only answers requests addressed to this computer.' }, 403)
     const origin = c.req.header('origin')
-    if (origin !== undefined && !originAllowed(origin)) return c.json({ error: 'origin_not_allowed', message: 'This Sepia only answers its own app.' }, 403)
+    if (origin !== undefined && !originAllowed(origin)) return c.json({ error: 'origin_not_allowed', message: 'This Sepia only answers its own app. If you moved the web app to another port, set APP_URL in .env to its address and start Sepia again.' }, 403)
     if (NO_TOKEN.has(c.req.path)) return next()
     const given = c.req.header('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1] ?? ''
     if (!env.selfApiToken || !sameToken(given, env.selfApiToken)) {

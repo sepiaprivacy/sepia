@@ -88,6 +88,8 @@ Be clear about what you give up:
   with a message saying so, and brokers that only take a web form are not reached. Set `PEOPLE_SEARCH_AI=off` to keep
   people-search to the sites plain code can read.
 - With one local model, the "second look" at unclear replies uses the same model, so it adds little.
+- Give the model a context window of at least 16,000 tokens. The agent's instructions and tool list alone take
+  several thousand, and Ollama's default window is smaller than that: the model would silently lose part of them.
 - On Linux, Ollama listens on 127.0.0.1 by default, which a container cannot reach. Start it with
   `OLLAMA_HOST=0.0.0.0` only if your firewall keeps other devices out, or run it in a container on the same Docker
   network.
