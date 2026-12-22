@@ -13,6 +13,8 @@ import { accountRoutes } from './account.ts'
 import { billingRoutes, billingWebhookRoute } from './billing.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
+import { bodyLimits, tooMany } from './limits.ts'
+import { HEARTBEAT } from './ops.ts'
 import { handleMailEvent } from './mail-events.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
@@ -82,12 +84,24 @@ export function createApp(deps: Deps) {
     const path = c.req.path.startsWith('/api/emails/confirm') ? '/api/emails/confirm' : c.req.path.replace(/^(\/api\/household\/(?:members|invites)\/)(?!accept$)[^/]+/, '$1:profileId')
     log.info('http', { reqId, method: c.req.method, path, status: c.res.status, ms: Math.round(performance.now() - t0) })
   })
+  app.use('*', bodyLimits)
+  if (env.mode === 'self') {
+    // No sign-in here: whoever reaches the API is the local user. So it answers only when it is addressed as this
+    // computer. A web page elsewhere can make the browser send requests to localhost; it cannot make them carry one
+    // of these Host names after a DNS trick, and its Origin is checked below with every other signed-in route.
+    const hosts = new Set(['localhost', '127.0.0.1', '[::1]', new URL(env.publicUrl).hostname, new URL(env.appUrl).hostname])
+    app.use('*', async (c, next) => {
+      const host = (c.req.header('host') ?? '').toLowerCase().replace(/:\d+$/, '')
+      if (host && !hosts.has(host)) return c.json({ error: 'forbidden_host' }, 403)
+      return next()
+    })
+  }
   const appCors = cors({
     origin: (origin) => (allowedOrigin(deps, origin) ? origin : null),
     credentials: true,
     allowHeaders: ['Content-Type', 'Authorization', 'expo-origin', 'x-request-id', PROFILE_HEADER],
     allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-    exposeHeaders: ['set-auth-token', 'x-request-id', 'content-disposition'],
+    exposeHeaders: ['x-request-id', 'content-disposition'],
     maxAge: 600,
   })
   // The waitlist is called from the marketing site (SITE_ORIGIN) as well as the app, without credentials.
@@ -118,6 +132,15 @@ export function createApp(deps: Deps) {
 
   if (deps.auth) {
     const auth = deps.auth
+    // A sign-in link is an email to an address the caller chose: limited per address and per network address.
+    app.post('/api/auth/sign-in/magic-link', async (c, next) => {
+      const body = (await c.req.raw.clone().json().catch(() => null)) as { email?: unknown } | null
+      if (typeof body?.email !== 'string') return next()
+      const rate = deps.limits.signIn(body.email, clientIp(c))
+      if (rate.ok) return next()
+      log.warn('sign-in link rate limited', { reqId: c.get('reqId') })
+      return tooMany(c, rate, 'Too many sign-in links were asked for. Try again in a few minutes.')
+    })
     app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
   }
 
@@ -138,20 +161,25 @@ export function createApp(deps: Deps) {
     } catch {
       // drivers may accept raw bodies
     }
-    const sns = body as { Type?: string; SubscribeURL?: string; TopicArn?: string } | null
-    if (sns?.Type === 'SubscriptionConfirmation') {
-      const url = sns.SubscribeURL ? new URL(sns.SubscribeURL) : null
-      const topicOk = env.sesTopicArn ? sns.TopicArn === env.sesTopicArn : env.mode !== 'cloud'
-      if (!url || url.protocol !== 'https:' || !/^sns\.[a-z0-9-]+\.amazonaws\.com$/.test(url.hostname) || !topicOk) return c.json({ error: 'rejected' }, 400)
-      await fetch(url)
-      log.info('sns subscription confirmed', { topic: sns.TopicArn })
-      return c.json({ ok: true })
-    }
     const headers: Record<string, string> = {}
     c.req.raw.headers.forEach((v, k) => (headers[k] = v))
-    const mails = await deps.mail.parseWebhook(body, headers)
+    // The driver verifies Amazon's signature on everything, the subscription request included, before acting on it.
+    let mails
+    try {
+      mails = await deps.mail.parseWebhook(body, headers)
+    } catch (err) {
+      if (!(err instanceof WebhookError)) throw err
+      log.warn('inbound webhook rejected', { reqId: c.get('reqId'), status: err.status })
+      return c.json({ error: 'rejected' }, err.status as 400)
+    }
+    await store.touchHeartbeat(HEARTBEAT.inbound)
     let stored = 0
     for (const mail of mails) if ((await handleInbound(deps, mail)).status === 'stored') stored++
+    // Handled (kept under our own key, or deliberately dropped): Amazon's original of it goes now, not in 90 days.
+    // A failure above answers 500 instead, Amazon delivers again, and the original is still there to read.
+    if (deps.inboundCopies) {
+      await deps.inboundCopies.remove(body).catch((err) => log.warn('inbound original not deleted; the bucket expiry will remove it', { reqId: c.get('reqId'), err }))
+    }
     return c.json({ ok: true, received: mails.length, stored })
   })
 
@@ -172,6 +200,7 @@ export function createApp(deps: Deps) {
       }
       throw err
     }
+    await store.touchHeartbeat(HEARTBEAT.delivery)
     const outcomes = []
     // The broadcast stream (marketing) is handled apart: it never touches letters or requests, and SubscriptionChange
     // from any other stream changes nothing.
@@ -189,6 +218,10 @@ export function createApp(deps: Deps) {
 
   // ── signed in (self: the implicit local user), then scoped to exactly one profile (tenancy.ts) ──
   app.use('/api/*', async (c, next) => {
+    // A browser names the page a request comes from. One from a page that is not the app is refused, in every mode:
+    // nothing but the app (and native clients, which send no Origin) has any business on these routes.
+    const origin = c.req.header('origin')
+    if (origin && !allowedOrigin(deps, origin)) return c.json({ error: 'forbidden_origin' }, 403)
     if (env.mode === 'self') {
       localReady ??= ensureLocalUser(deps)
       await localReady
@@ -198,9 +231,16 @@ export function createApp(deps: Deps) {
     const session = await deps.auth!.api.getSession({ headers: c.req.raw.headers })
     if (!session) return c.json({ error: 'unauthorized' }, 401)
     c.set('userId', session.user.id)
+    c.set('sessionId', session.session.id)
     return next()
   })
   app.use('/api/*', profileScope(store))
+  // Scans per login per day, over every profile it manages (cloud only, like the per-profile limit in people-search.ts).
+  app.post('/api/people-search/scan', async (c, next) => {
+    if (env.mode !== 'cloud') return next()
+    const rate = deps.limits.scan(c.get('userId'))
+    return rate.ok ? next() : tooMany(c, rate, 'You have started several scans today. Try again tomorrow.')
+  })
 
   householdRoutes(app, deps, input)
   accountRoutes(app, deps, input, { onLocalUserDeleted: () => (localReady = null) })
@@ -246,6 +286,11 @@ export function createApp(deps: Deps) {
     const customer = await store.ensureCustomer(profileId)
     const exists = customer.knownEmails.some((e) => e.address.toLowerCase() === address.toLowerCase())
     if (!exists && customer.knownEmails.length >= MAX_KNOWN_EMAILS) return c.json({ error: `At most ${MAX_KNOWN_EMAILS} addresses` }, 400)
+    // Each call can send a confirmation email to an address the caller chose (an already confirmed one sends nothing).
+    if (!customer.knownEmails.some((e) => e.address.toLowerCase() === address.toLowerCase() && e.verifiedAt != null)) {
+      const rate = deps.limits.addEmail(c.get('userId'), address)
+      if (!rate.ok) return tooMany(c, rate, 'Too many confirmation emails were asked for. Try again later.')
+    }
     await sendEmailConfirmation(deps, profileId, address)
     await advance(deps, profileId)
     return c.json(await me(c))
@@ -354,7 +399,7 @@ export function createApp(deps: Deps) {
 
   app.post('/api/push-token', async (c) => {
     const { token, platform } = await input(c, PushTokenInput)
-    await store.addPushToken(c.get('profileId'), token, platform)
+    await store.addPushToken(c.get('profileId'), token, platform, c.get('sessionId') ?? null)
     return c.json({ ok: true })
   })
 

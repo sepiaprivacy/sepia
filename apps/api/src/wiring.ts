@@ -7,9 +7,12 @@ import { createRevenueCatClient, removalAccess, type RevenueCatClient } from './
 import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
+import { createInboundCopies, type InboundCopies } from './inbound-copy.ts'
+import { createLimits, type Limits } from './limits.ts'
 import { createLogger, type Logger } from './log.ts'
+import { createOutboundHold, holdLetters, type OutboundHold } from './ops.ts'
 import { createPush, type Push } from './push.ts'
-import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, type AgentHarness } from '@sepia/agent'
+import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, providerPreferences, type AgentHarness } from '@sepia/agent'
 import { createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MarketingSender } from '@sepia/mail'
 
 export interface Deps {
@@ -23,12 +26,18 @@ export interface Deps {
   marketingMail: MarketingSender | null
   /** Bounce/complaint/delivery webhooks of the outbound provider (Postmark); null when it has none. */
   mailEvents: MailEventSource | null
+  /** Amazon's originals of inbound mail, deleted once handled (inbound-copy.ts); null unless mail arrives through SES. */
+  inboundCopies: InboundCopies | null
   browser: BrowserClient
   agent: AgentRunner
   /** The model loop for listing research; null without a model key. */
   harness: AgentHarness | null
   jobs: Jobs
   push: Push
+  /** Rate limits on the routes that send email or start paid work (limits.ts). */
+  limits: Limits
+  /** The operator's "hold outgoing letters" switch (ops.ts). `mail` already refuses letters while it is on. */
+  outbound: OutboundHold
   /** null in self mode. */
   auth: Auth | null
   /** RevenueCat REST client; null without REVENUECAT_SECRET_KEY (then the webhook alone keeps entitlements). */
@@ -39,6 +48,7 @@ export interface Deps {
 export interface DepsOverrides {
   mail?: MailDriver
   mailEvents?: MailEventSource | null
+  inboundCopies?: InboundCopies | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
   agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean> }) => AgentRunner
@@ -66,7 +76,10 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     peopleSearchMode: envPeopleSearchMode(env.raw),
   })
 
-  const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)
+  const limits = createLimits(env)
+  const outbound = createOutboundHold({ env, store: () => store! })
+  // Every letter passes the hold switch, whoever sends it (the agent, code effects, a turn already running).
+  const mail: MailDriver = holdLetters(overrides.mail ?? createMailDriver(env.raw), outbound, env.notifyDomain)
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   const browser: BrowserClient = overrides.browser ?? createBrowserClient(env.raw)
@@ -77,7 +90,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     : createAgentRunner({ store, mail, browser, env: env.raw, removal })
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
-  const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })
+  const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, limits, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })
 
   return {
     env,
@@ -87,12 +100,15 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     files,
     mail,
     mailEvents,
+    inboundCopies: overrides.inboundCopies !== undefined ? overrides.inboundCopies : createInboundCopies(env.raw),
     marketingMail,
     browser,
     agent,
-    harness: overrides.harness ?? (env.raw.OPENROUTER_API_KEY?.trim() ? createPiHarness({ apiKey: env.raw.OPENROUTER_API_KEY.trim() }) : null),
+    harness: overrides.harness ?? (env.raw.OPENROUTER_API_KEY?.trim() ? createPiHarness({ apiKey: env.raw.OPENROUTER_API_KEY.trim(), routing: providerPreferences(env.raw) }) : null),
     jobs,
     push,
+    limits,
+    outbound,
     auth,
     revenuecat,
     async close() {

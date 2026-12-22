@@ -2,6 +2,7 @@
 // The mailbox step needs no input: once everything before it is done, `advance` provisions the mailbox, writes a
 // draft request for every broker and puts the "approve your first letters" card in the person's queue.
 
+import { randomBytes } from 'node:crypto'
 import { brokers, lettersFor, type BrokerRecord } from '@sepia/broker-data'
 import { newRef, newRequest, type Request } from '@sepia/core'
 import type { Customer } from '@sepia/db'
@@ -21,19 +22,13 @@ export class OnboardingError extends Error {
   }
 }
 
-export function mailboxHint(legalName: string): string {
-  return (
-    legalName
-      .normalize('NFKD')
-      .replace(/[̀-ͯ]/g, '')
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((p) => p.replace(/[^a-z0-9]/g, ''))
-      .filter(Boolean)
-      .slice(0, 2)
-      .join('.') || 'me'
-  )
+/**
+ * The first part of a new mailbox address: random, with nothing of the person in it. The address is stored readable
+ * (inbound mail is looked up by it) and shows in mail logs and at every broker, so it must not carry a name. Mailboxes
+ * made before this keep their address: brokers already answer to it.
+ */
+export function mailboxHint(): string {
+  return `m${randomBytes(5).toString('hex')}`
 }
 
 /**
@@ -50,11 +45,12 @@ export async function advance(deps: Deps, userId: string): Promise<Customer> {
   let c = await deps.store.ensureCustomer(userId)
   if (onboardingStep(c, deps.env.mode) !== 'mailbox') return c
 
-  let mailbox = deps.env.mode === 'self' && deps.env.selfMailbox ? deps.env.selfMailbox : await deps.mail.provisionMailbox(mailboxHint(c.legalName!))
-  // Never hand out the address of a deleted profile (account.ts tombstones it): its old brokers may still write to it.
-  for (let i = 0; deps.env.mode !== 'self' && (await deps.store.isMailboxTombstoned(mailbox)); i++) {
+  let mailbox = deps.env.mode === 'self' && deps.env.selfMailbox ? deps.env.selfMailbox : await deps.mail.provisionMailbox(mailboxHint())
+  // Never hand out the address of a deleted profile (account.ts tombstones it): its old brokers may still write to
+  // it. Nor one somebody has (the address is random, so this is a matter of luck, not of two people's names).
+  for (let i = 0; deps.env.mode !== 'self' && ((await deps.store.isMailboxTombstoned(mailbox)) || (await deps.store.findCustomerByMailbox(mailbox))); i++) {
     if (i >= 10) throw new OnboardingError('Could not create a fresh mailbox; try again')
-    mailbox = await deps.mail.provisionMailbox(mailboxHint(c.legalName!))
+    mailbox = await deps.mail.provisionMailbox(mailboxHint())
   }
   c = await deps.store.updateCustomer(userId, { mailbox })
   const seeded = await deps.store.seedRequests(userId, draftsFor(c))

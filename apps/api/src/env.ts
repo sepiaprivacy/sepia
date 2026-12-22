@@ -8,7 +8,11 @@ import { Mode, PORTS } from '@sepia/contracts'
 export interface Env {
   mode: Mode
   port: number
-  /** 127.0.0.1 in self mode (no auth, so never reachable from the network); 0.0.0.0 otherwise. */
+  /**
+   * The address the API listens on. self mode has no sign-in, so it listens on 127.0.0.1 unless HOST says otherwise
+   * (in Docker the container must listen on 0.0.0.0 and compose publishes the port on the host's 127.0.0.1 only);
+   * app.ts then refuses any request whose Host header is not this computer. Other modes: HOST, or 0.0.0.0.
+   */
   hostname: string
   databaseUrl: string
   publicUrl: string
@@ -46,6 +50,17 @@ export interface Env {
   waitlistAllow: string[]
   /** Marketing site origins allowed to call /api/waitlist (SITE_ORIGIN, comma-separated; plus localhost outside cloud). */
   siteOrigins: string[]
+  /** OPERATOR_EMAIL: where the health check sends alerts (ops.ts). Unset: alerts only reach the log. */
+  operatorEmail: string | null
+  /** OUTBOUND_PAUSED=1: hold every outgoing letter and form while inbound mail keeps arriving (ops.ts). */
+  outboundPaused: boolean
+  /** Retention periods in days (retention.ts, docs/retention.md). */
+  retention: {
+    /** RETENTION_REJECTED_LISTING_DAYS: a listing the person said is not them keeps its details this long. */
+    rejectedListingDays: number
+    /** RETENTION_RESULTS_SCREENSHOT_DAYS: screenshots of search results pages (they show other people too). */
+    resultsScreenshotDays: number
+  }
   /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
   raw: NodeJS.ProcessEnv
 }
@@ -58,6 +73,8 @@ export function loadDotEnv(path = resolve(import.meta.dirname, '../../../.env'))
 const DEV_SECRET ='sepia-dev-only-secret-change-me-0000000000'
 
 export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
+  // A production image with no MODE would otherwise start in dev mode, with the built-in secret and key below.
+  if (!raw.MODE && raw.NODE_ENV === 'production') throw new Error('MODE must be set (dev, self or cloud): refusing to guess in a production image')
   const parsed = Mode.safeParse(raw.MODE ?? 'dev')
   if (!parsed.success) throw new Error(`MODE must be dev, self or cloud (got ${raw.MODE})`)
   const mode = parsed.data
@@ -104,7 +121,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   return {
     mode,
     port: Number(raw.PORT) || PORTS.api,
-    hostname: mode === 'self' ? '127.0.0.1' : raw.HOST || '0.0.0.0',
+    hostname: raw.HOST?.trim() || (mode === 'self' ? '127.0.0.1' : '0.0.0.0'),
     databaseUrl: raw.DATABASE_URL || 'postgres://sepia:sepia@localhost:5432/sepia',
     publicUrl: (raw.PUBLIC_URL || `http://localhost:${PORTS.api}`).replace(/\/$/, ''),
     appUrl: (raw.APP_URL || `http://localhost:${PORTS.app}`).replace(/\/$/, ''),
@@ -130,8 +147,17 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     waitlistMode: waitlistMode as Env['waitlistMode'],
     waitlistAllow: (raw.WAITLIST_ALLOW ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean),
     siteOrigins,
+    operatorEmail: raw.OPERATOR_EMAIL?.trim() || null,
+    outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),
+    retention: { rejectedListingDays: days(raw.RETENTION_REJECTED_LISTING_DAYS, 7), resultsScreenshotDays: days(raw.RETENTION_RESULTS_SCREENSHOT_DAYS, 30) },
     raw,
   }
+}
+
+/** A whole number of days, at least 1; anything else keeps the default (a typo must not keep data longer or forever). */
+function days(value: string | undefined, fallback: number): number {
+  const n = Number(value?.trim())
+  return Number.isInteger(n) && n >= 1 && n <= 3650 ? n : fallback
 }
 
 function selfKey(filesDir: string): string {

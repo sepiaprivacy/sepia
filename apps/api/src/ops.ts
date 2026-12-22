@@ -1,0 +1,247 @@
+// Operations: what the operator must learn without a customer telling them, and the one switch for an incident.
+//
+// The health check (pg-boss `ops-check`, every 10 minutes) looks at the job queue, the model, the mail webhooks, the
+// nightly backup, the browser service and the disk, and emails OPERATOR_EMAIL when something is wrong: one email when
+// a problem starts, a reminder every OPS_ALERT_REPEAT_HOURS while it lasts, and one when everything is fine again.
+// Alerts name queues, counts and times. Never a customer.
+//
+// The switch ("hold outgoing letters"): OUTBOUND_PAUSED=1 in the environment, or `pnpm --filter @sepia/api ops
+// hold-letters on` (no restart). While it is on, no agent turn starts and no letter leaves, whatever a turn already
+// running tries; inbound mail is still received, checked and stored, and sign-in and alert email still goes out.
+// Nothing is lost: what was due stays due and goes out when the switch is cleared.
+//
+// What this cannot see is the server being down altogether. That needs a monitor outside it (docs/deploy.md).
+
+import { statfs } from 'node:fs/promises'
+import type { MailDriver } from '@sepia/contracts'
+import { heartbeatKey } from '@sepia/db'
+import { QUEUES } from './jobs.ts'
+import type { Deps } from './wiring.ts'
+
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+
+export const OUTBOUND_PAUSED_KEY = 'outbound_paused'
+const ALERTS_KEY = 'alerts'
+const WATCH_START_KEY = 'ops_watch_started'
+
+/** Heartbeat names (packages/db ops.ts `touchHeartbeat`). The backup container writes `backup` itself (backup.sh). */
+export const HEARTBEAT = { inbound: 'inbound-webhook', delivery: 'delivery-webhook', backup: 'backup' } as const
+
+/**
+ * Event kinds the check counts. `spend`: a profile's AI work was stopped by a spend limit (per turn today; the
+ * monthly and yearly caps must write one of these kinds when they stop a profile, so the operator sees it here).
+ */
+export const WATCHED_EVENTS = { ai: ['agent_error'], spend: ['agent_budget', 'spend_cap'], letters: ['letter_failed'] } as const
+
+export class OutboundPausedError extends Error {
+  constructor() {
+    super('Outgoing letters are on hold (operator switch). Nothing was sent; it stays due.')
+    this.name = 'OutboundPausedError'
+  }
+}
+
+export interface OutboundHold {
+  /** True while outgoing letters and forms are held. The database flag is re-read at most every 5 seconds. */
+  paused(): Promise<boolean>
+  /** Read the flag afresh on the next call (after this process changed it). */
+  forget(): void
+}
+
+export function createOutboundHold(deps: { env: Pick<Deps['env'], 'outboundPaused'>; store: () => Pick<Deps['store'], 'getOpsState'>; now?: () => number }): OutboundHold {
+  const now = deps.now ?? Date.now
+  let cached: { on: boolean; at: number } | null = null
+  return {
+    async paused() {
+      if (deps.env.outboundPaused) return true
+      const t = now()
+      if (!cached || t - cached.at > 5_000) cached = { on: (await deps.store().getOpsState(OUTBOUND_PAUSED_KEY))?.value.on === true, at: t }
+      return cached.on
+    },
+    forget() {
+      cached = null
+    },
+  }
+}
+
+const addressOf = (from: string) => (from.match(/<([^<>]+)>\s*$/)?.[1] ?? from).trim().toLowerCase()
+
+/**
+ * The mail driver with the hold switch in front of every letter. Mail to our own customers (sign-in links, address
+ * confirmations, invites) and alerts to the operator come from no-reply@NOTIFY_DOMAIN and are never held.
+ */
+export function holdLetters(mail: MailDriver, hold: OutboundHold, notifyDomain: string): MailDriver {
+  const notice = `no-reply@${notifyDomain.toLowerCase()}`
+  return {
+    kind: mail.kind,
+    async send(m) {
+      if (addressOf(m.from) !== notice && (await hold.paused())) throw new OutboundPausedError()
+      return mail.send(m)
+    },
+    provisionMailbox: (hint) => mail.provisionMailbox(hint),
+    poll: () => mail.poll(),
+    ...(mail.parseWebhook ? { parseWebhook: (body: unknown, headers: Record<string, string>) => mail.parseWebhook!(body, headers) } : {}),
+  }
+}
+
+/** Turn the database switch on or off (the ops CLI). Clearing it wakes every active customer, so held work goes out. */
+export async function setOutboundPaused(deps: Pick<Deps, 'store' | 'jobs' | 'log' | 'outbound'>, on: boolean, reason = ''): Promise<{ woken: number }> {
+  await deps.store.setOpsState(OUTBOUND_PAUSED_KEY, { on, reason: reason.slice(0, 200), at: Date.now() })
+  deps.outbound.forget()
+  deps.log.warn(on ? 'outgoing letters are now held' : 'outgoing letters are no longer held', { reason: reason.slice(0, 200) })
+  if (on) return { woken: 0 }
+  const ids = await deps.store.listActiveUserIds()
+  // Spread over a few minutes (the daily tick does the same job at once, but this follows an incident).
+  for (const [i, userId] of ids.entries()) await deps.jobs.enqueueTurn(userId, { type: 'tick' }, new Date(Date.now() + 10_000 + i * 2_000))
+  return { woken: ids.length }
+}
+
+export interface OpsAlert {
+  /** Stable id: the same problem keeps the same id from one check to the next. */
+  id: string
+  title: string
+  detail: string
+}
+
+export interface OpsProbes {
+  fetch?: typeof fetch
+  /** Percent of the data disk in use, or null when it cannot be read. */
+  diskPercent?: () => Promise<number | null>
+}
+
+const num = (raw: string | undefined, fallback: number, min: number, max: number) => {
+  const n = Number(raw?.trim())
+  return raw?.trim() && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
+}
+
+const ago = (at: number, now: number) => {
+  const h = (now - at) / HOUR
+  const some = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'} ago`
+  return h < 1 ? some(Math.max(1, Math.round((now - at) / MINUTE)), 'minute') : h < 48 ? some(Math.round(h), 'hour') : some(Math.round(h / 24), 'day')
+}
+
+async function diskPercentOf(path: string): Promise<number | null> {
+  try {
+    const s = await statfs(path)
+    return s.blocks > 0 ? Math.round((1 - s.bavail / s.blocks) * 100) : null
+  } catch {
+    return null
+  }
+}
+
+/** Everything that is wrong right now. An empty list means the service is doing its work. */
+export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'>, now = Date.now(), probes: OpsProbes = {}): Promise<OpsAlert[]> {
+  const { env, store } = deps
+  const alerts: OpsAlert[] = []
+  const add = (id: string, title: string, detail: string) => alerts.push({ id, title, detail })
+  const counts = await store.opsCounts({ since: now - 24 * HOUR, eventKinds: [...WATCHED_EVENTS.ai, ...WATCHED_EVENTS.spend, ...WATCHED_EVENTS.letters] })
+  const lastHour = await store.opsCounts({ since: now - HOUR, eventKinds: WATCHED_EVENTS.ai })
+  const sum = (c: typeof counts, kinds: readonly string[], field: 'n' | 'profiles') => kinds.reduce((t, k) => t + (c.events[k]?.[field] ?? 0), 0)
+  // How long this check has been watching: a fresh install has no "last daily run" yet, which is not a failure.
+  const watching = (await store.getOpsState(WATCH_START_KEY))?.value.at
+  const watchedSince = typeof watching === 'number' ? watching : now
+  if (typeof watching !== 'number') await store.setOpsState(WATCH_START_KEY, { at: now })
+
+  // ── the job queue ──
+  const failed = counts.queues.filter((q) => q.failed > 0)
+  if (failed.length) add('jobs_failed', 'Background jobs failed', `Failed after every retry in the last 24 hours: ${failed.map((q) => `${q.queue} ${q.failed}`).join(', ')}. See the API log for "failed" lines.`)
+  const queue = (name: string) => counts.queues.find((q) => q.queue === name)
+  for (const [name, limitHours] of [[QUEUES.turn, 3], [QUEUES.scan, 4]] as const) {
+    const q = queue(name)
+    if (q?.oldestActiveAt && now - q.oldestActiveAt > limitHours * HOUR) add(`stuck_${name}`, 'A job has been running for hours', `The oldest running ${name} job started ${ago(q.oldestActiveAt, now)}. It is probably hung. Restarting the API lets the queue retry it.`)
+    if (q?.oldestReadyAt && now - q.oldestReadyAt > (name === QUEUES.turn ? 1 : 6) * HOUR) add(`waiting_${name}`, 'Jobs are waiting and nothing picks them up', `The oldest ${name} job has been ready since ${ago(q.oldestReadyAt, now)}.`)
+  }
+  const tick = queue(QUEUES.tick)?.lastCompletedAt ?? null
+  if (now - (tick ?? watchedSince) > 26 * HOUR) add('tick_missed', 'The daily run did not happen', `The daily agent run last finished ${tick ? ago(tick, now) : 'never'}. No customer is being woken for letters or deadlines.`)
+
+  // ── the model, letters, spend ──
+  if (sum(lastHour, WATCHED_EVENTS.ai, 'n') >= 3) add('ai_failing', 'AI calls are failing', `${sum(lastHour, WATCHED_EVENTS.ai, 'n')} agent turns stopped on a model error in the last hour (${sum(lastHour, WATCHED_EVENTS.ai, 'profiles')} profiles). Check the OpenRouter key, credit and provider settings.`)
+  if (sum(counts, WATCHED_EVENTS.letters, 'n') > 0) add('letters_failing', 'Letters failed to send', `${sum(counts, WATCHED_EVENTS.letters, 'n')} letters could not be sent in the last 24 hours (${sum(counts, WATCHED_EVENTS.letters, 'profiles')} profiles). Check the mail provider.`)
+  if (sum(counts, WATCHED_EVENTS.spend, 'n') > 0) add('spend_stop', 'An AI spend limit was reached', `AI work was stopped by a spend limit ${sum(counts, WATCHED_EVENTS.spend, 'n')} times in the last 24 hours (${sum(counts, WATCHED_EVENTS.spend, 'profiles')} profiles). Work that needs no model continues.`)
+
+  // ── mail webhooks: silence is the failure ──
+  const beat = async (name: string) => {
+    const at = (await store.getOpsState(heartbeatKey(name)))?.value.at
+    return typeof at === 'number' ? at : null
+  }
+  const fortnight = await store.opsCounts({ since: now - 14 * 24 * HOUR, eventKinds: [] })
+  if (deps.mail.kind === 'ses') {
+    const silentHours = num(env.raw.OPS_INBOUND_SILENT_HOURS, 72, 1, 24 * 30)
+    const last = await beat(HEARTBEAT.inbound)
+    // Only once enough letters are out that replies are certain, and they have had time to arrive.
+    if (fortnight.letters.n >= 20 && fortnight.letters.oldestAt !== null && now - fortnight.letters.oldestAt > silentHours * HOUR && now - (last ?? watchedSince) > silentHours * HOUR)
+      add('inbound_silent', 'No inbound mail is arriving', `${fortnight.letters.n} letters went out in the last 14 days, and the inbound mail webhook last delivered ${last ? ago(last, now) : 'never'}. Check the SNS subscription and the MX record.`)
+  }
+  if ((env.raw.MAIL_OUTBOUND_DRIVER ?? '').trim().toLowerCase() === 'postmark') {
+    const last = await beat(HEARTBEAT.delivery)
+    // Postmark reports every delivery and bounce. Letters sent hours ago with no report at all: the webhook is broken.
+    const waiting = counts.letters.n > 0 && counts.letters.oldestAt !== null && now - counts.letters.oldestAt > 6 * HOUR
+    if (waiting && (last ?? 0) < counts.letters.oldestAt!) add('delivery_silent', 'No delivery reports are arriving', `${counts.letters.n} letters went out in the last 24 hours, and Postmark's webhook last reported ${last ? ago(last, now) : 'never'}. Bounces are not being seen. Check the webhook URL and its password.`)
+  }
+
+  // ── the nightly backup (the hosted service; set OPS_EXPECT_BACKUP=1 to check it elsewhere) ──
+  const expectBackup = env.raw.OPS_EXPECT_BACKUP?.trim() ? /^(on|1|true|yes)$/i.test(env.raw.OPS_EXPECT_BACKUP.trim()) : env.mode === 'cloud'
+  if (expectBackup) {
+    const maxAge = num(env.raw.OPS_BACKUP_MAX_AGE_HOURS, 26, 1, 24 * 14) * HOUR
+    const state = (await store.getOpsState(heartbeatKey(HEARTBEAT.backup)))?.value
+    const okAt = typeof state?.okAt === 'number' ? state.okAt : null
+    if (state?.ok === false) add('backup_failed', 'The last database backup failed', `The backup that started ${typeof state.at === 'number' ? ago(state.at, now) : 'recently'} did not finish. The last good one was ${okAt ? ago(okAt, now) : 'never'}. See the backup container's log.`)
+    else if (now - (okAt ?? watchedSince) > maxAge) add('backup_stale', 'No recent database backup', `The last good backup was ${okAt ? ago(okAt, now) : 'never'}. One is expected every night.`)
+  }
+
+  // ── the browser service and the disk ──
+  const browserUrl = env.raw.BROWSER_URL?.trim().replace(/\/+$/, '')
+  if (browserUrl) {
+    const ok = await (probes.fetch ?? fetch)(`${browserUrl}/health`, { signal: AbortSignal.timeout(10_000) }).then((r) => r.ok, () => false)
+    if (!ok) add('browser_down', 'The browser service does not answer', 'Web forms and people-search opt-outs cannot run. Restart the browser container.')
+  }
+  const disk = await (probes.diskPercent ?? (() => diskPercentOf(env.filesDir)))()
+  const diskMax = num(env.raw.OPS_DISK_MAX_PERCENT, 85, 50, 99)
+  if (disk !== null && disk >= diskMax) add('disk_full', 'The disk is filling up', `${disk}% of the data disk is used. The database stops when it is full. Remove old images (docker image prune -af) or grow the disk.`)
+
+  // ── the switch itself: easy to forget once the incident is over ──
+  if (await deps.outbound.paused()) {
+    const state = (await store.getOpsState(OUTBOUND_PAUSED_KEY))?.value
+    add('outbound_paused', 'Outgoing letters are on hold', `The hold switch is on${typeof state?.at === 'number' && state.on === true ? ` since ${ago(state.at, now)}` : ' (OUTBOUND_PAUSED in the environment)'}. No letter or form goes out until it is cleared.`)
+  }
+  return alerts
+}
+
+/**
+ * Run the check and tell the operator what changed: a new problem at once, a lasting one again every
+ * OPS_ALERT_REPEAT_HOURS (default 12), and "all clear" once when the last problem is gone.
+ */
+export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'>, now = Date.now(), probes: OpsProbes = {}): Promise<{ alerts: OpsAlert[]; emailed: boolean }> {
+  const { env, store, log } = deps
+  const alerts = await checkOps(deps, now, probes)
+  const repeatMs = num(env.raw.OPS_ALERT_REPEAT_HOURS, 12, 1, 24 * 7) * HOUR
+  const sent = ((await store.getOpsState(ALERTS_KEY))?.value ?? {}) as Record<string, number>
+  const due = alerts.filter((a) => now - (sent[a.id] ?? 0) >= repeatMs)
+  const cleared = Object.keys(sent).length > 0 && alerts.length === 0
+  for (const a of alerts) log.error('ops alert', { alert: a.id, title: a.title, detail: a.detail })
+  if (!due.length && !cleared) return { alerts, emailed: false }
+
+  const next = Object.fromEntries(alerts.map((a) => [a.id, due.includes(a) ? now : sent[a.id]!]))
+  if (!env.operatorEmail) {
+    log.error('ops alerts cannot be emailed: OPERATOR_EMAIL is not set', { alerts: alerts.length })
+    await store.setOpsState(ALERTS_KEY, next)
+    return { alerts, emailed: false }
+  }
+  const lines = alerts.length
+    ? alerts.map((a) => `${due.includes(a) ? '' : '(still) '}${a.title}\n${a.detail}`).join('\n\n')
+    : 'Every check passes again. Nothing needs you.'
+  try {
+    await deps.mail.send({
+      from: `Sepia alerts <no-reply@${env.notifyDomain}>`,
+      to: env.operatorEmail,
+      subject: alerts.length ? `Sepia needs attention: ${due[0]!.title}${alerts.length > 1 ? ` (and ${alerts.length - 1} more)` : ''}` : 'Sepia: all clear',
+      text: `${lines}\n\nChecked ${new Date(now).toISOString()} on ${env.publicUrl}. Details: pnpm --filter @sepia/api ops status`,
+    })
+    await store.setOpsState(ALERTS_KEY, next)
+    return { alerts, emailed: true }
+  } catch (err) {
+    // The mail provider being down may be the incident itself. The alert stays due, so the next check tries again.
+    log.error('ops alert email failed', { err })
+    return { alerts, emailed: false }
+  }
+}

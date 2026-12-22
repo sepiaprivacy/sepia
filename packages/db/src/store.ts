@@ -404,7 +404,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...marketing,
     ...peopleSearch,
     ...waitlistStore,
-    ...createOpsStore(db, now),
+    ...createOpsStore(db, cipher, now),
     ...createRetentionStore(db, cipher, now),
 
     // ───────────── contracts Store ─────────────

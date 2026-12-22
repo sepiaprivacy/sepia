@@ -126,8 +126,10 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     id.sam = sam.profileId
     const attest = (await h.deps.store.listEvents(id.sam, {})).find((e) => e.kind === 'dependent_added')!
     expect(attest.actor).toBe('user')
-    const [row] = await h.deps.db.$client`select data, at from events where id = ${attest.id}`
-    expect(row!.data).toMatchObject({ attestedBy: id.alice, relationship: 'child', attestedAt: expect.any(Number) })
+    expect(await h.deps.store.eventData(id.sam, attest.id)).toMatchObject({ attestedBy: id.alice, relationship: 'child', attestedAt: expect.any(Number) })
+    // In the database the attestation is one encrypted value: nobody reading the table learns who acts for whom.
+    const [row] = await h.deps.db.$client`select data from events where id = ${attest.id}`
+    expect(isEncrypted(row!.data)).toBe(true)
 
     const S = as(id.sam)
     let me = (await h.callAs<Me>(t.alice!, 'GET', '/api/me', undefined, S)).json
@@ -145,7 +147,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     // The guardian signs with their own legal name, on Sam's behalf.
     expect((await h.callAs(t.alice!, 'POST', '/api/onboarding/authorize', { signedName: 'Sam Lee', agree: true }, S)).status).toBe(400)
     me = (await h.callAs<Me>(t.alice!, 'POST', '/api/onboarding/authorize', { signedName: 'Alice Lee', agree: true }, S)).json
-    expect(me.customer).toMatchObject({ onboardingStep: 'approve', authorizedAt: expect.any(Number), mailbox: expect.stringMatching(/^sam\.lee\.[0-9a-f]{4}@mail\.localhost$/) })
+    expect(me.customer).toMatchObject({ onboardingStep: 'approve', authorizedAt: expect.any(Number), mailbox: expect.stringMatching(/^m[0-9a-f]{10}\.[0-9a-f]{4}@mail\.localhost$/) })
     expect((await h.deps.store.getCustomer(id.sam))!.authorization).toMatchObject({ signedName: 'Alice Lee', onBehalfOf: 'Sam Lee', signedByUserId: id.alice, relationship: 'child' })
     const [raw] = await h.deps.db.$client`select "authorization" from customers where user_id = ${id.sam}`
     expect(isEncrypted(raw!.authorization.signedName) && isEncrypted(raw!.authorization.onBehalfOf)).toBe(true)
