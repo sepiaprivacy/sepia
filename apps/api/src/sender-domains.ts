@@ -10,7 +10,7 @@
 // domain's held replies are dropped, and the requests go on as if they had never arrived.
 
 import { applyTransition, linksIn } from '@sepia/agent'
-import { CLOSED, domainOf, linkAllowed, senderAccepted, transition, type Event } from '@sepia/core'
+import { CLOSED, domainMatches, domainOf, linkAllowed, senderAccepted, transition, type Event } from '@sepia/core'
 import { withApproved } from './inbound.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -39,6 +39,9 @@ export async function decideSenderDomain(deps: Deps, brokerId: string, rawDomain
     await store.noteSenderDomain(brokerId, domain, 'mail')
     await store.decideSenderDomain(brokerId, domain, status)
   }
+  // The decision covers the domain's subdomains (held replies are matched that way): a row seen under one is settled
+  // with it, so it does not stay on the waiting list.
+  for (const d of await store.listSenderDomains('pending')) if (d.brokerId === brokerId && d.domain !== domain && domainMatches(d.domain, domain)) await store.decideSenderDomain(brokerId, d.domain, status)
   const broker = withApproved(record, await store.approvedDomains())
   const held = await store.heldMessages(brokerId, domain)
   const customers = new Set<string>()
@@ -82,16 +85,25 @@ export async function decideSenderDomain(deps: Deps, brokerId: string, rawDomain
   return { brokerId, domain, status, replies, customers: customers.size }
 }
 
-/** What is waiting for the operator, most seen first. Names no customer. */
+/**
+ * What is waiting for the operator, most seen first. Names no customer. Also lists a domain that is already approved
+ * while replies from it are still held (the answer letter could not be sent during `approve`): they wait until
+ * `approve` is run again, so the report has to say so.
+ */
 export async function senderReport(deps: Deps): Promise<string> {
-  const pending = await deps.store.listSenderDomains('pending')
-  if (!pending.length) return 'No sender or link domain is waiting for a decision.'
-  const rows = await Promise.all(
-    pending.map(async (d) => {
-      const held = await deps.store.heldMessages(d.brokerId, d.domain)
-      const name = BROKERS.get(d.brokerId)?.name ?? d.brokerId
-      return `  ${name.slice(0, 32).padEnd(33)} ${d.domain.padEnd(36)} replies ${d.mails}, links ${d.links}, held ${held.length} (${new Set(held.map((h) => h.userId)).size} customers)   id: ${d.brokerId}`
-    }),
-  )
-  return [`${pending.length} domains waiting. Approve one with: removals approve <broker id> <domain>`, ...rows].join('\n')
+  const row = async (d: { brokerId: string; domain: string; mails: number; links: number }) => {
+    const held = await deps.store.heldMessages(d.brokerId, d.domain)
+    const name = BROKERS.get(d.brokerId)?.name ?? d.brokerId
+    return { held: held.length, text: `  ${name.slice(0, 32).padEnd(33)} ${d.domain.padEnd(36)} replies ${d.mails}, links ${d.links}, held ${held.length} (${new Set(held.map((h) => h.userId)).size} customers)   id: ${d.brokerId}` }
+  }
+  const [pending, approved] = await Promise.all([deps.store.listSenderDomains('pending'), deps.store.listSenderDomains('approved')])
+  const waiting = await Promise.all(pending.map(row))
+  // A subdomain approved along with its parent is the parent's row: one line, one command.
+  const parents = approved.filter((d) => !approved.some((p) => p.brokerId === d.brokerId && p.domain !== d.domain && domainMatches(d.domain, p.domain)))
+  const unfinished = (await Promise.all(parents.map(row))).filter((r) => r.held > 0)
+  return [
+    waiting.length ? `${waiting.length} domains waiting. Approve one with: removals approve <broker id> <domain>` : 'No sender or link domain is waiting for a decision.',
+    ...waiting.map((r) => r.text),
+    ...(unfinished.length ? [`${unfinished.length} approved domains still have held replies (an answer could not be sent). Run the same approve command again:`, ...unfinished.map((r) => r.text)] : []),
+  ].join('\n')
 }

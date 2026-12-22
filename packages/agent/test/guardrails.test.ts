@@ -55,11 +55,15 @@ describe('record_reply quotes', () => {
     )
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
     expect(res.toolCalls.map((c) => c.ok)).toEqual([false, true, false, false])
-    // Nothing was recorded, so nothing changed. The reply is not left to rot either: after a second reading that
-    // also records nothing, it goes to the customer as one card.
+    // Nothing was recorded, so nothing changed, and nobody is handed a reply no model judged: it stays in the inbox
+    // and is read again. When the second reading calls it unclear, the customer gets one card.
     expect(res.model).toBe('cheap + strong')
     const big = await s.requestFor('bigbroker')
     expect(big.state).toBe('sent')
+    expect((await s.store.unhandledInbound(USER)).map((x) => x.id)).toEqual([m])
+    expect(s.store.tasks).toEqual([])
+    s.model.queue(call('read_inbox'), say('Nothing I can record.'), call('read_inbox'), call('record_reply', { messageId: m, kind: 'unclear' }))
+    await s.runner.runTurn(USER, { type: 'tick' })
     expect(await s.store.unhandledInbound(USER)).toEqual([])
     expect(s.store.tasks.filter((t) => t.ref === big.ref)).toMatchObject([{ kind: 'unclear_reply', options: ['They deleted my data', 'Keep asking them', 'Skip this broker'] }])
   })

@@ -9,7 +9,7 @@
 //   approves that sender domain, once, for every customer (machine.ts `heldWhenProvisional`).
 // - not verified: everything else. It never reaches the model and never changes a request.
 
-import type { Broker } from './types.ts'
+import { CLOSED, type Broker, type Request } from './types.ts'
 
 export interface InboundMeta {
   from: string
@@ -71,6 +71,40 @@ export function authenticate(meta: InboundMeta, knownMessageIds: Map<string, str
   const via = threadRef ? 'thread' : 'subject'
   if (!senderAccepted(meta.from, broker)) return { ok: true, ref, via, provisional: true, senderDomain: sender }
   return { ok: true, ref, via }
+}
+
+const signed = (meta: InboundMeta) => meta.spf !== 'fail' && meta.dkim !== 'fail' && (meta.spf === 'pass' || meta.dkim === 'pass')
+
+/**
+ * Words a privacy desk puts in a subject line ("Your request", "Ticket 4411", "Case #88"). A newsletter or an offer
+ * rarely has one, and when it does the agent's playbook files it as an automatic reply.
+ */
+const ABOUT_A_REQUEST = /\b(?:request|ticket|inquiry|enquiry|delet\w*|erasure|removal|opt(?:ed)?[\s-]?out|do not sell|data subject|dsar|ccpa|gdpr|personal (?:data|information))\b|\bcase\b[\s#:.-]*(?:no\.?|number|id)?[\s#:.-]*\w*\d/i
+
+/**
+ * Signed mail from a broker's own domain (never a shared vendor's) that carries no reference: which of the person's
+ * requests it answers, if any. Two cases are taken:
+ *
+ * - The request is with the broker's web form, or waits for its form or its confirmation link. A form cannot carry
+ *   our reference, so whatever the broker sends then is its answer.
+ * - Any other open request, when the subject reads like a privacy desk's ("request", "ticket", a case number): a
+ *   ticket system that started a thread of its own.
+ *
+ * Everything else from the broker is left out. Brokers are marketers and they hold this address now: their
+ * newsletters and offers must not be read as replies, start a model, or reach the person. Only taken when exactly
+ * one request fits.
+ */
+export function requestForSender(meta: InboundMeta, requests: readonly Request[], brokerFor: (ref: string) => Broker | undefined): string | undefined {
+  if (!signed(meta)) return undefined
+  const sender = domainOf(meta.from)
+  if (!sender) return undefined
+  const aboutARequest = ABOUT_A_REQUEST.test(meta.subject)
+  const fits = requests.filter((r) => {
+    if (r.state === 'draft' || r.state === 'opted_out' || CLOSED.has(r.state)) return false
+    if (!(r.channel === 'form' || r.state === 'form_needed' || r.state === 'verify_needed' || aboutARequest)) return false
+    return !!brokerFor(r.ref)?.domains.some((d) => domainMatches(sender, d))
+  })
+  return fits.length === 1 ? fits[0]!.ref : undefined
 }
 
 /** A link in a verified broker mail may be opened by our browser only if it points at the broker or a known vendor. */

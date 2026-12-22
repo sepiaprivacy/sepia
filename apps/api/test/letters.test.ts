@@ -70,7 +70,7 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
     expect(await get(draft.ref)).toEqual(draft)
   })
 
-  it('drops provider-marked spam, and sets junk aside with no card, no agent run and one feed line', async () => {
+  it('drops junk the provider marked as spam, and sets junk aside with no card, no agent run and one feed line', async () => {
     await h.waitForTurn((t) => t.trigger.type === 'tick') // the turn that approving the first letters started
     const before = h.agent.calls.length
     expect(await handleInbound(h.deps, mail({ spam: true }))).toEqual({ status: 'discarded' })
@@ -89,12 +89,40 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
     expect(report).not.toContain('deals0')
   })
 
-  it('takes signed mail from a broker’s own domain with no reference as a reply to its one open request', async () => {
+  it('keeps a real reply the provider marked as spam, always drops a virus, and shows the operator spam from a broker’s domain', async () => {
+    const { request, letterId, domain } = await sent(20)
+    const escaped = domain.replace(/[.]/g, '\\.')
+    // On our thread, signed, from the broker's own domain: it is their reply, whatever a spam filter makes of it.
+    const reply = await handleInbound(h.deps, mail({ from: `privacy@${domain}`, subject: 'Re: your request', inReplyTo: letterId, references: [letterId], text: 'We deleted it.', spam: true }))
+    expect(reply).toMatchObject({ status: 'stored', authentic: true, ref: request.ref })
+    expect((reply as { reason?: string }).reason).toBeUndefined()
+    // It names their request but is not signed: kept under the request for them to read, spam verdict or not.
+    expect(await handleInbound(h.deps, mail({ from: 'x@elsewhere.example', subject: `Re: [${request.ref}]`, spf: 'none', dkim: 'none', spam: true }))).toMatchObject({ status: 'stored', authentic: false, ref: request.ref, reason: 'auth_failed' })
+    // A virus is never kept, not even on our thread.
+    expect(await handleInbound(h.deps, mail({ from: `privacy@${domain}`, inReplyTo: letterId, references: [letterId], virus: true }))).toEqual({ status: 'discarded' })
+    // Junk marked spam from a broker's own domain is kept set aside, so the operator's report shows the domain.
+    expect(await handleInbound(h.deps, mail({ from: `news@${domain}`, subject: 'Spring offers', spam: true }))).toMatchObject({ status: 'stored', authentic: false, ref: null, reason: 'spam' })
+    expect(removalReport(await h.deps.store.removalHealth(), new Map())).toMatch(new RegExp(`${escaped}\\s+spam 1`))
+    for (const m of await h.deps.store.unhandledInbound(userId)) await h.deps.store.markHandled(userId, m.id)
+  })
+
+  it('takes signed mail from a broker’s own domain with no reference as a reply to its one open request, but not its marketing', async () => {
     const { request, domain } = await sent()
     const out = await handleInbound(h.deps, mail({ from: `tickets@${domain}`, subject: 'Your ticket 4411 was received' }))
     expect(out).toMatchObject({ status: 'stored', authentic: true, ref: request.ref })
     // Unsigned, it is junk like any other.
     expect(await handleInbound(h.deps, mail({ from: `tickets@${domain}`, subject: 'Your ticket', spf: 'none', dkim: 'none' }))).toMatchObject({ authentic: false, ref: null })
+    // The broker holds this address now and is a marketer. Its newsletter is not a reply: set aside, and no agent turn.
+    await h.deps.jobs.drain('agent-turn')
+    const turns = h.agent.calls.length
+    expect(await handleInbound(h.deps, mail({ from: `news@${domain}`, subject: 'Our March newsletter: new audience segments' }))).toMatchObject({ status: 'stored', authentic: false, ref: null })
+    await h.deps.jobs.drain('agent-turn')
+    expect(h.agent.calls.length).toBe(turns)
+    // Once the request is with their web form, anything they send is the form's answer: it cannot carry our reference.
+    await h.deps.store.saveRequest(userId, { ...(await get(request.ref)), state: 'form_needed' })
+    expect(await handleInbound(h.deps, mail({ from: `no-reply@${domain}`, subject: 'Thank you' }))).toMatchObject({ status: 'stored', authentic: true, ref: request.ref })
+    await h.deps.store.saveRequest(userId, request)
+    for (const m of await h.deps.store.unhandledInbound(userId)) await h.deps.store.markHandled(userId, m.id)
   })
 
   it('makes "It is genuine" real, and gives every other answer an effect', async () => {
@@ -287,6 +315,33 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       const accepted = await handleInbound(h.deps, mail({ from: 'support@help.vendor-desk.example', inReplyTo: own!.messageId, references: [own!.messageId] }))
       expect(accepted).toMatchObject({ authentic: true })
       expect((accepted as { reason?: string }).reason).toBeUndefined()
+    })
+
+    it('stays on the operator’s list when the domain is approved but an answer could not be sent', async () => {
+      // A held "click to confirm" with no link we may open: applying it sends the letter that confirms by email.
+      const { request, letterId } = await sent(30)
+      const out = await handleInbound(h.deps, mail({ from: 'support@desk.slow-vendor.example', subject: 'Re: your request', inReplyTo: letterId, references: [letterId], text: 'Please click the link in our portal to confirm your request.' }))
+      const id = (out as { id: string }).id
+      await h.deps.store.saveRequest(userId, transition(request, { type: 'reply', at: Date.now(), kind: 'verify_link', provisional: true }).request)
+      await h.deps.store.holdMessage(userId, id, 'verify_link', 'Please click the link in our portal to confirm your request.')
+      const send = h.mail.send
+      h.mail.send = async () => {
+        throw new Error('503 from the provider')
+      }
+      try {
+        expect(await decideSenderDomain(h.deps, request.brokerId, 'slow-vendor.example', 'approved')).toMatchObject({ status: 'approved', replies: 0 })
+      } finally {
+        h.mail.send = send
+      }
+      // The domain is approved and no longer "waiting", yet a reply from it is still held: the report must say so.
+      const report = await senderReport(h.deps)
+      expect(report).toContain('1 approved domains still have held replies')
+      expect(report).toMatch(/slow-vendor\.example\s+replies \d+, links \d+, held 1 \(1 customers\)/)
+      expect(report).toContain('Run the same approve command again')
+      // Run again with mail working: the reply is applied and the list is clear of it.
+      expect(await decideSenderDomain(h.deps, request.brokerId, 'slow-vendor.example', 'approved')).toMatchObject({ replies: 1 })
+      expect((await get(request.ref)).state).toBe('answered')
+      expect(await senderReport(h.deps)).not.toContain('slow-vendor.example')
     })
 
     it('is dropped when the operator rejects the domain, and the request goes on', async () => {

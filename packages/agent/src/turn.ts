@@ -83,9 +83,8 @@ export interface Turn {
   /** Unverified mail set aside for the customer this turn, by reason. */
   setAside: Record<string, number>
   /**
-   * Cheap pass: messages for the stronger model: called unclear, classified as closing (deleted, no record, not a
-   * broker: never believed on one cheap reading), or shown and left unrecorded. Null in the strong pass, and from
-   * the start when only one model is configured.
+   * First reading: messages kept for the second reading: called unclear, classified as closing (deleted, no record,
+   * not a broker: never believed on one reading), or shown and left unrecorded. Null during the second reading.
    */
   escalate: Set<string> | null
   /** Strong pass: the only messages it is shown. */
@@ -381,7 +380,9 @@ export async function applyReply(turn: Turn, item: InboxItem, kind: ReplyKind, q
   const ctx = effectContext(turn, request)
   if (!ctx) throw new Error(`Unknown broker ${request.brokerId}.`)
   const { broker } = ctx
-  const provisional = !!item.provisional
+  // Stored as provisional when it arrived. The sender's domain may have been approved since (the turn's broker
+  // carries the approved domains): then it is a reply like any other, and is not held again.
+  const provisional = !!item.provisional && !senderAccepted(item.mail.from, broker)
 
   // Confirmation links: only https links on the broker's accepted domains are kept. Others are counted for the operator.
   let links: string[] | undefined

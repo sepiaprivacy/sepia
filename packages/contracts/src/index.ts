@@ -233,8 +233,13 @@ export interface InboundMail {
   replyTo?: string
   /** File names of attachments. The files themselves are never opened by the agent. */
   attachments?: string[]
-  /** The receiving provider judged it spam or a virus. It is dropped, never stored. */
+  /**
+   * The receiving provider judged it spam. A hint only: a reply that passes the sender check, or names one of the
+   * person's requests, is kept all the same. Other mail so marked is dropped unstored.
+   */
   spam?: boolean
+  /** The receiving provider found a virus in it. Always dropped, never stored. */
+  virus?: boolean
 }
 
 export interface MailDriver {

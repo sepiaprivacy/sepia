@@ -1,9 +1,11 @@
 // One agent turn: load the customer, do the deterministic work (set unverified mail aside, finish answers that could
 // not be sent, passed deadlines, yearly renewed requests), let the model work through what is due with our tools, give
-// unclear and closing replies a second reading by a stronger model, then schedule the next wake-up.
+// unclear and closing replies a second reading (by the stronger model when one is configured), then schedule the next
+// wake-up.
 //
-// No reply is ever stuck: what the model was shown and did not record gets the second reading, and what is still
-// unrecorded after that goes to the person as one card, with the message readable on the request page.
+// No reply is ever stuck, and none is handed to the person because a run was cut short. A reply becomes a card only
+// when the second reading called it unclear, or when no model has managed to record it for three days. Until then it
+// stays in the inbox and is read again, less and less often.
 
 import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, MailDriver, Store } from '@sepia/contracts'
 import { CLOSED, DAY, letterRecipient, transition } from '@sepia/core'
@@ -40,7 +42,7 @@ const HOUR = 3_600_000
 const DAILY_TICK_UTC_HOUR = 14
 /** Junk mail gets one line in the activity feed at most this often, and never a card or a notification. */
 const DIGEST_EVERY_MS = 7 * DAY
-/** A reply no model could record is retried while a model is failing, but not for longer than this. */
+/** A reply no model got to record (a run cut short, a model failing) is read again, but not for longer than this. */
 const STALE_REPLY_MS = 3 * DAY
 
 function describeTrigger(trigger: AgentTrigger, answered?: { title: string; answer: string } | null): string {
@@ -238,7 +240,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         handled: new Set(),
         deferred: new Set(),
         setAside: {},
-        escalate: config.modelStrong !== config.model ? new Set() : null,
+        escalate: new Set(),
         only: null,
         wakes: [],
         asked: 0,
@@ -259,7 +261,6 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const models: string[] = []
       let costUsd: number | null = null
       let stoppedEarly = false
-      let modelFailed = false
       const due = await computeDue(turn)
       const userNote = trigger.type === 'user' && !!trigger.note
       // An answer to a question the agent asked reaches the model, in the customer's own words.
@@ -279,19 +280,18 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         models.push(res.model)
         costUsd = res.costUsd
         stoppedEarly = res.stop !== 'done'
-        modelFailed = res.stop === 'error'
         await noteStop(turn, res)
       }
 
-      // Second reading by the stronger model: replies called unclear, replies that would close a request, and any
-      // reply the first model was shown and did not record.
+      // Second reading: replies called unclear, replies that would close a request, and any reply the first reading
+      // was shown and did not record. By the stronger model when one is configured; with one model it reads twice,
+      // so a request never closes on a single reading.
       const waiting = () => [...turn.seen.values()].filter((m) => !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && !turn.deferred.has(m.id))
       if (turn.escalate) for (const m of waiting()) turn.escalate.add(m.id)
       const unclear = [...(turn.escalate ?? [])].filter((id) => !turn.handled.has(id))
       if (unclear.length) {
         const budget = config.maxCostUsd - (costUsd ?? 0)
-        if (budget <= 0) modelFailed = true
-        else {
+        if (budget > 0) {
           turn.escalate = null
           turn.only = new Set(unclear)
           const res = await harness.run({
@@ -306,22 +306,26 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
           })
           models.push(res.model)
           costUsd = (costUsd ?? 0) + res.costUsd
-          if (res.stop === 'error') modelFailed = true
           await noteStop(turn, res)
         }
       }
-      // Never stuck: a reply that was read and is still unrecorded goes to the customer, who can read it on the
-      // request page. While a model is failing it is retried instead, for a few days at most.
-      for (const item of waiting()) {
-        if (modelFailed && turn.now - item.mail.receivedAt < STALE_REPLY_MS) {
-          stoppedEarly = true
+      // What is still unrecorded was judged by no model: the reading ran out of steps or budget, a model failed, or
+      // it did not get to it. That is not the person's work. The reply stays in the inbox and is read again: after
+      // an hour, then at growing gaps (its age, a day at most). Never stuck: after three days it goes to the person
+      // as one card, with the message readable on the request page.
+      let readAgainAt: number | null = null
+      for (const m of await store.unhandledInbound(userId)) {
+        if (!m.authentic || !m.ref || m.classifiedAs || isPeopleSearchRef(m.ref) || turn.handled.has(m.id) || turn.deferred.has(m.id)) continue
+        const age = turn.now - m.mail.receivedAt
+        if (age < STALE_REPLY_MS) {
+          readAgainAt = Math.min(readAgainAt ?? Infinity, turn.now + Math.min(DAY, Math.max(HOUR, age)))
           continue
         }
         try {
-          const r = await applyReply(turn, item, 'unclear', '')
+          const r = await applyReply(turn, { id: m.id, ref: m.ref, mail: m.mail, ...(m.provisional ? { provisional: true } : {}) }, 'unclear', '')
           await store.addEvent(userId, { actor: 'system', kind: 'reply_unclear', ref: r.ref, summary: `${r.broker} sent a reply your agent could not sort; it is waiting for you to read.` })
         } catch {
-          await store.markHandled(userId, item.id)
+          await store.markHandled(userId, m.id)
         }
       }
 
@@ -329,6 +333,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const after = await computeDue(turn)
       let followUp: number | null = null
       if (stoppedEarly) followUp = now + HOUR
+      else if (readAgainAt !== null) followUp = readAgainAt
       else if (after.approved && after.notContacted + after.drafts.length + after.forms.length + after.formsWaiting > 0) followUp = dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR
       if (followUp !== null && !turn.wakes.some((w) => w > now && w <= followUp!)) {
         await store.scheduleWake(userId, followUp, { type: 'tick' })

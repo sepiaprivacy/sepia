@@ -3,7 +3,10 @@
 
 /** Cheap default: strong tool calling at a low price. */
 export const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5'
-/** Used only to take a second look at replies the cheap model could not classify. */
+/**
+ * Gives the second reading to replies the first reading called unclear or read as closing the request. Set it to the
+ * same id as the default to have one model read those twice.
+ */
 export const DEFAULT_MODEL_STRONG = 'anthropic/claude-sonnet-5.5'
 
 export interface AgentConfig {

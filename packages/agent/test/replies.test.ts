@@ -15,6 +15,13 @@ async function firstLetters(s: ReturnType<typeof setup>, count = 1) {
   await s.runner.runTurn(USER, { type: 'tick' })
 }
 
+/** A second runner on the same customer, with other settings. */
+const setupFrom = (s: ReturnType<typeof setup>, env: Record<string, string>) =>
+  createAgentRunner({ store: s.store, mail: s.mail, browser: s.browser, env: { ...s.env, ...env }, harness: s.model.harness, brokers: s.brokers, now: s.now })
+
+/** A closing reply as the model records it: once, then again on the second reading. Nothing closes on one. */
+const twice = (messageId: string, kind: string, quote: string) => [call('read_inbox'), call('record_reply', { messageId, kind, quote }), say('Done.'), call('read_inbox'), call('record_reply', { messageId, kind, quote }), say('Done.')]
+
 describe('a failed send is not counted as sent', () => {
   it('keeps the reminder due until it has really gone, so the final notice never claims one that was not sent', async () => {
     const s = setup()
@@ -97,15 +104,28 @@ describe('what a reply may close', () => {
     expect(s.store.messages.find((x) => x.id === m)).toMatchObject({ classifiedAs: 'acknowledged', handled: true })
   })
 
-  it('closes on a single reading only when no stronger model is configured', async () => {
+  it('reads a closing reply twice even when only one model is configured', async () => {
     const s = setup({ env: { AGENT_MODEL_STRONG: 'cheap' } })
     await firstLetters(s)
     s.advance(DAY)
-    const m = await s.replyFrom('bigbroker', 'We have deleted the personal information associated with your request.')
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'deleted', quote: 'We have deleted the personal information associated with your request.' }))
-    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    const quote = 'We have deleted the personal information associated with your request.'
+    const m = await s.replyFrom('bigbroker', quote)
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'deleted', quote }), (view) => {
+      expect(view.lastResults.join()).toContain('is read a second time before anything changes')
+      return say('Done.')
+    })
+    // The first reading alone closes nothing: with no second reading scripted, the request stays open and the
+    // reply stays in the inbox to be read again.
+    const first = await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    expect(first.model).toBe('cheap + cheap')
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent' })
+    expect((await s.store.unhandledInbound(USER)).map((x) => x.id)).toEqual([m])
+    expect(s.store.tasks).toEqual([])
+    s.advance(HOUR)
+    s.model.queue(...twice(m, 'deleted', quote))
+    await s.runner.runTurn(USER, { type: 'tick' })
     expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'deleted' })
-    expect(s.store.messages.find((x) => x.id === m)).toMatchObject({ quote: 'We have deleted the personal information associated with your request.' })
+    expect(s.store.messages.find((x) => x.id === m)).toMatchObject({ quote })
   })
 
   it('never leaves a reply it cannot quote: unclear needs no quote, and the customer gets one card', async () => {
@@ -137,7 +157,7 @@ describe('what a reply may close', () => {
     expect(s.model.requests.slice(asked).some((r) => r.prompt.includes('to classify'))).toBe(false)
     // A second unclear reply does not stack a second card.
     const again = await s.replyFrom('bigbroker', '> quoted only')
-    s.model.queue(call('read_inbox'), say('I cannot tell.'))
+    s.model.queue(call('read_inbox'), say('I cannot tell.'), call('read_inbox'), call('record_reply', { messageId: again, kind: 'unclear' }))
     await s.runner.runTurn(USER, { type: 'inbound', messageId: again })
     expect(s.store.tasks.filter((t) => t.ref === big.ref && t.status === 'open')).toHaveLength(1)
     expect(await s.store.unhandledInbound(USER)).toEqual([])
@@ -156,6 +176,57 @@ describe('what a reply may close', () => {
     expect((await s.store.unhandledInbound(USER)).map((x) => x.id)).toEqual([m])
     expect(res.nextWakeAt).toBe(s.now() + HOUR)
   })
+
+  it('does not hand the customer a reply because a reading ran out of steps or budget', async () => {
+    // One model request per reading: each reading gets as far as opening the inbox and is cut off.
+    for (const env of [{ AGENT_MAX_STEPS: '1' }, { AGENT_MAX_COST_USD: '0.01' }] as Record<string, string>[]) {
+      const s = setup({ env })
+      await firstLetters(s)
+      s.advance(DAY)
+      const quote = 'We have deleted the personal information associated with your request.'
+      const m = await s.replyFrom('bigbroker', quote)
+      s.model.always(() => ({ ...call('read_inbox'), costUsd: 0.02 }))
+      const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+      // No model judged it, so it is nobody's card: it stays in the inbox and is read again in an hour.
+      expect(s.store.tasks, JSON.stringify(env)).toEqual([])
+      expect((await s.store.unhandledInbound(USER)).map((x) => x.id)).toEqual([m])
+      expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent' })
+      expect(res.nextWakeAt).toBe(s.now() + HOUR)
+      // The next run has room to finish: the reply is read twice and the request closes. The customer never saw it.
+      s.advance(HOUR)
+      const roomy = setupFrom(s, { AGENT_MAX_STEPS: '30', AGENT_MAX_COST_USD: '0.25' })
+      s.model.queue(...twice(m, 'deleted', quote))
+      await roomy.runTurn(USER, { type: 'tick' })
+      expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'deleted' })
+      expect(s.store.tasks).toEqual([])
+    }
+  })
+
+  it('reads an unrecorded reply again at growing gaps, and after three days the customer gets one card', async () => {
+    const s = setup()
+    await firstLetters(s)
+    s.advance(DAY)
+    const m = await s.replyFrom('bigbroker', 'Regarding your enquiry, please see our earlier note.')
+    // Every reading opens the inbox and then says nothing useful.
+    const idle = () => s.model.queue(call('read_inbox'), say('Not sure.'), call('read_inbox'), say('Not sure.'))
+    idle()
+    const first = await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    expect(first.nextWakeAt).toBe(s.now() + HOUR)
+    s.advance(10 * HOUR)
+    idle()
+    // Ten hours old: read again in ten hours, not every hour.
+    expect((await s.runner.runTurn(USER, { type: 'tick' })).nextWakeAt).toBe(s.now() + 10 * HOUR)
+    s.advance(2 * DAY)
+    idle()
+    expect((await s.runner.runTurn(USER, { type: 'tick' })).nextWakeAt).toBe(s.now() + DAY)
+    expect(s.store.tasks).toEqual([])
+    s.advance(DAY)
+    idle()
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const big = await s.requestFor('bigbroker')
+    expect(s.store.tasks).toMatchObject([{ kind: 'unclear_reply', ref: big.ref, status: 'open' }])
+    expect(await s.store.unhandledInbound(USER)).toEqual([])
+  })
 })
 
 describe('replies from an address nobody has seen for that broker', () => {
@@ -163,15 +234,15 @@ describe('replies from an address nobody has seen for that broker', () => {
     s.replyFrom('bigbroker', text, { from: 'support@bigbroker.helpdesk.example' })
 
   it('reads them, holds what would close the request, and pauses the chase for a while', async () => {
-    const s = setup({ env: { AGENT_MODEL_STRONG: 'cheap' } })
+    const s = setup()
     await firstLetters(s)
     const before = await s.requestFor('bigbroker')
     s.advance(40 * DAY)
     const m = await helpdesk(s, 'We have deleted all personal information associated with your request.')
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'deleted', quote: 'We have deleted all personal information associated with your request.' }))
+    s.model.queue(...twice(m, 'deleted', 'We have deleted all personal information associated with your request.'))
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
-    expect(res.toolCalls.map((c) => c.ok)).toEqual([true, true])
-    expect(res.toolCalls[1]!.summary).toContain('the request stays open until Sepia has checked that address')
+    expect(res.toolCalls.map((c) => c.ok)).toEqual([true, true, true, true])
+    expect(res.toolCalls[3]!.summary).toContain('the request stays open until Sepia has checked that address')
     const held = await s.requestFor('bigbroker')
     expect(held).toMatchObject({ state: 'sent', heldAt: s.now(), dueAt: s.now() + 14 * DAY })
     expect(held.dueAt).toBeGreaterThan(before.dueAt!)
@@ -198,18 +269,54 @@ describe('replies from an address nobody has seen for that broker', () => {
   })
 
   it('treats the domain as the broker’s own once the operator approved it', async () => {
-    const s = setup({ env: { AGENT_MODEL_STRONG: 'cheap' } })
+    const s = setup()
     s.store.approved.set('bigbroker', ['bigbroker.helpdesk.example'])
     await firstLetters(s)
     s.advance(DAY)
     const m = await helpdesk(s, 'We have deleted all personal information associated with your request.')
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'deleted', quote: 'We have deleted all personal information associated with your request.' }))
+    s.model.queue(...twice(m, 'deleted', 'We have deleted all personal information associated with your request.'))
     await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
     expect((await s.requestFor('bigbroker')).state).toBe('deleted')
   })
 })
 
+describe('a reply stored before its sender was approved', () => {
+  it('is applied like any other reply once the domain has been approved since, and not held again', async () => {
+    const s = setup()
+    await firstLetters(s)
+    s.advance(DAY)
+    const quote = 'We have deleted all personal information associated with your request.'
+    const m = await s.replyFrom('bigbroker', quote, { from: 'support@bigbroker.helpdesk.example' })
+    expect(await s.store.unhandledInbound(USER)).toMatchObject([{ id: m, provisional: true }])
+    // The operator approves the helpdesk's domain before any agent turn has read the reply.
+    s.store.approved.set('bigbroker', ['bigbroker.helpdesk.example'])
+    s.model.queue(...twice(m, 'deleted', quote))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'deleted' })
+    expect(s.store.messages.find((x) => x.id === m)).toMatchObject({ handled: true, classifiedAs: 'deleted' })
+    expect(s.store.messages.find((x) => x.id === m)!.held).toBeFalsy()
+    expect(s.store.events.some((e) => e.kind === 'reply_held')).toBe(false)
+  })
+})
+
 describe('mail that fails the sender check', () => {
+  it('does not take a broker’s newsletter for a reply: no model reads it and nobody is asked', async () => {
+    const s = setup()
+    await firstLetters(s)
+    s.advance(DAY)
+    const asked = s.model.requests.length
+    const to = (await s.profile()).replyTo
+    // Signed, from the broker's own domain, to the address it now holds. Not about the request.
+    const m = await s.store.deliver(USER, inbound({ from: 'news@bigbroker.com', to, subject: 'Our March newsletter: new audience segments', text: 'Save 20% this week.', at: s.now() }))
+    expect(await s.store.unhandledInbound(USER)).toMatchObject([{ id: m, authentic: false, ref: null }])
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    // Whatever else the turn did (letters are still due), no model was shown the mail or asked to classify anything.
+    expect(s.model.requests.slice(asked).flatMap((r) => [r.prompt, ...r.lastResults]).join('\n')).not.toMatch(/newsletter|Save 20%|to classify/)
+    expect(s.store.tasks).toEqual([])
+    expect(await s.store.unhandledInbound(USER)).toEqual([])
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent' })
+  })
+
   it('makes no card and no notification for junk, and one line a week in the feed', async () => {
     const s = setup()
     await firstLetters(s)
@@ -245,7 +352,7 @@ describe('mail that fails the sender check', () => {
   })
 
   it('accepts signed mail from the broker’s own domain with no reference, for its one open request', async () => {
-    const s = setup({ env: { AGENT_MODEL_STRONG: 'cheap' } })
+    const s = setup()
     await firstLetters(s)
     s.advance(DAY)
     const to = (await s.profile()).replyTo
@@ -441,7 +548,7 @@ describe('endings', () => {
   })
 
   it('puts a broker that ignored everything into the complaint packet, with no card of its own, and clears stale cards when a request closes', async () => {
-    const s = setup({ env: { AGENT_MODEL_STRONG: 'cheap' } })
+    const s = setup()
     await firstLetters(s)
     const big = await s.requestFor('bigbroker')
     for (const days of [45, 15, 10]) {
@@ -455,7 +562,7 @@ describe('endings', () => {
     // A card about this request is open when the broker finally deletes: the card goes with it.
     await s.store.addTask(USER, { ref: big.ref, kind: 'unclear_reply', title: 'x', body: 'y', options: [] })
     const m = await s.replyFrom('bigbroker', 'We have now deleted all of your personal information.')
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'deleted', quote: 'We have now deleted all of your personal information.' }))
+    s.model.queue(...twice(m, 'deleted', 'We have now deleted all of your personal information.'))
     await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
     expect((await s.requestFor('bigbroker')).state).toBe('deleted')
     expect(s.store.tasks).toMatchObject([{ status: 'dismissed' }])

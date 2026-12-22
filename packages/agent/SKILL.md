@@ -44,7 +44,7 @@ quoted back. `unclear` needs no quote.
 
 `deleted`, `no_record` and `not_a_broker` close the request for good, so they need proof: a whole phrase of the
 broker's own (not a word or two, and not our letter quoted back) that says exactly that. "We received your deletion
-request" is `acknowledged`, not `deleted`. A stronger model reads these replies again before anything is closed.
+request" is `acknowledged`, not `deleted`. These replies are read a second time before anything is closed.
 
 | kind | The broker says | Example |
 |---|---|---|
@@ -60,7 +60,7 @@ request" is `acknowledged`, not `deleted`. A stronger model reads these replies 
 | `not_a_broker` | It says it is not a data broker, or has no consumer data. | "We do not sell consumer data; we are a B2B software provider." |
 | `refused` | It declines the request. | "We are unable to honor your request as the data is exempt under the law." |
 | `verify_link` | It asks the person to click a link to confirm the request. | "Please click the link below to confirm your request." |
-| `auto_reply` | An automatic reply with no decision: out-of-office, ticket opened, "do not reply". | "This is an automated message. Your ticket number is 48213." |
+| `auto_reply` | An automatic reply with no decision: out-of-office, ticket opened, "do not reply". Also mail that is not about the request at all: a newsletter, an offer, a survey, an account or policy notice. | "This is an automated message. Your ticket number is 48213." |
 | `unclear` | None of the above fits, or it mixes things you cannot separate. | A reply that asks a question about something else entirely. |
 
 When two kinds fit, prefer the one that asks for action: `wants_id` over `acknowledged`, `verify_link` over
@@ -68,12 +68,17 @@ When two kinds fit, prefer the one that asks for action: `wants_id` over `acknow
 deletion is stated. If it asks for both an ID and proof of authority, use `wants_id`. "Your request is complete" means `deleted`
 only when the request was for deletion; if the email says only opt-out, it is `opted_out`.
 
-`unclear` is fine. A stronger model reads it again, and if it is still unclear the customer gets it. Never force a
+`unclear` is fine. It is read a second time, and if it is still unclear the customer gets it. Never force a
 kind to avoid `unclear`. If the message has no text of the broker's own (the answer is in an attachment, which you
 cannot open), record `unclear`: do not guess.
 
 Some replies come from an address not seen for that broker before, such as a helpdesk. Classify them the same way.
 Code holds anything that would close the request until Sepia has checked that address; you do nothing extra.
+
+Some mail comes from the broker's own address without our reference (a new ticket thread, the answer to a web
+form). Code matched it to the customer's one open request for that broker. Brokers are marketers and they now hold
+this address, so some of it is not about the request: a newsletter, a sales offer, a survey, a notice about terms or
+a privacy policy. Record that as `auto_reply`, never as `unclear`: it changes nothing and the customer is not asked.
 
 ## Hard rules
 
