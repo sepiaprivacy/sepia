@@ -16,28 +16,49 @@ Status labels: **live**, **building**, **next**, **later**, **research**.
 
 ## Phase 1. Get off the market (now)
 
-The current product. Finish it, launch it, make it trustworthy.
+The current product. Make removal work end to end, prove it on real people, then launch.
+
+"Built" means the code exists and passes tests with mocks and test pages. "Proven" means it has worked against real
+brokers for a real person. Nothing is proven yet; that is the job of this phase.
+
+**1a. Removal works end to end**
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Legal deletion letters to every registered broker (CA registry, 600+) | live | 19 US state laws, GDPR, UK, Canada; request letters elsewhere |
-| Broker replies read and answered; deadlines, reminders, final notices, complaint packets | live | |
-| People-search opt-out forms, including CAPTCHAs, by the browser agent | live | |
-| Free audit with screenshots | live | |
-| Households (Sepia Family): invites, dependents, strict isolation | live | |
-| Data export and account deletion | live | |
+| Legal deletion letters by email, from a private per-customer mailbox | built | 19 US state laws, GDPR, UK, Canada; polite requests in other states |
+| Broker replies read and answered; deadlines, reminders, final notices, complaint packets | built | Classification tested live on a cheap model |
+| Browser agent fills a broker's web form, CAPTCHAs included | built | Tested on test forms and a test CAPTCHA, not on real broker sites |
+| Broker list: 603 from the California registry | built | National companies; letters go to them wherever the customer lives |
+| Broker list: about 1,300 companies, merging the MIT-licensed gary23w/f-ck_data_brokers data (Oregon and Texas registries, reported brokers, EU and UK brokers) | building | Platforms and phone companies are kept apart for a later "delete old accounts" feature |
+| People-search catalog: the top ~30 sites, with each one's opt-out steps | building | Written from each site's own pages |
+| Find-your-listing search, screenshots and matching | building | Most people-search opt-outs need the URL of your listing |
+| Free audit: scan of people-search sites with screenshots | building | Advertised on the site; not built until this lands |
+| People-search opt-out, confirmation-email click, evidence | building | Each listing approved by the customer at first |
+| Monthly re-scan and re-removal | building | |
+| Dry run on the owner: search and screenshot only, then opt-outs one at a time | next | Shows where sites block automation before customers rely on it |
+
+**1b. Ready for customers**
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Households (Sepia Family): invites, dependents, strict isolation | built | |
+| Data export and account deletion | built | |
+| Web and app on the live server, deploy on every push | live | sepiaprivacy.com, app., api. |
 | SES production access | building | Case open with AWS; sign-ups wait on it |
 | Waitlist while sign-ups are closed | next | Replace the sign-in link that never arrives |
 | Payments: Stripe on web, RevenueCat on iOS/Android | next | The seam exists in `apps/app/src/billing`; beta is free today |
 | Plan entitlements enforced by the API | next | Today the plan is recorded, not enforced |
 | Separate letters domain (`sepialetters.com`) | next | Waiting on registration; protects the main domain's reputation |
-| **California DROP** | next | See [California DROP](#california-drop) below. Use the free state tool, then do what it doesn't. |
-| Oregon, Texas and Vermont registries merged into the broker list | next | More brokers, fewer gaps outside California |
+| California DROP | parked | Its identity check (likely a license photo or SSN through the state's vendors) is too much friction to build around now. Notes kept below |
 | Real-device QA on iPhone and Android | next | Web is verified; native isn't |
 | Company: LLC, business bank account, terms, privacy policy, authorized-agent authorization reviewed by a lawyer | next | Needed before taking money |
 | Move the AWS account to its own billing | next | Separate from the other business; ~7 days after creation |
 
-### California DROP
+### California DROP (parked)
+
+Parked 2026-12-21: the customer must verify their identity with the state themselves (California Identity Gateway,
+using Socure or Login.gov), which likely means a license photo, a selfie or an SSN. Sepia's own CCPA letters already
+cover California customers without any ID. Revisit once someone has walked through DROP and we know the real friction.
 
 Since August 1, 2026, California's Delete Request and Opt-out Platform (privacy.ca.gov/drop) sends one deletion
 request to every registered broker. Brokers must check it at least every 45 days, delete within 45 days, keep
@@ -136,8 +157,8 @@ Sepia asks people to trust it with exactly the data it promises to protect. It s
 - **Collect less:** never collect ID documents (already true), keep only what a letter needs, encrypt what we keep
   (already true), and delete inbound broker mail when an account is deleted rather than at the 90-day expiry.
 - **Open source** stays the proof: anyone can read what the agent is allowed to do.
-- **Claims:** the site says "600+ registered brokers". Say "800+" only once the Oregon, Texas and Vermont registries
-  and people-search sites are merged and counted.
+- **Claims:** the site only advertises what is built and working. Coverage numbers come from the merged broker data,
+  rounded down; anything not shipped is marked "coming soon".
 
 ## How this maps to plans (a starting point)
 
