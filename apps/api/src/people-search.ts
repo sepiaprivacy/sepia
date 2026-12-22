@@ -9,7 +9,7 @@
 // its link → the monthly re-scan checks the listing stays gone and re-submits when it returns.
 
 import { getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { AWAITING_MAIL, checkBudget, handoffTask, NEEDS_LABEL, noteBudgetStop, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchFor, splitName } from '@sepia/agent'
+import { AWAITING_MAIL, checkScanBudget, handoffTask, NEEDS_LABEL, noteBudgetStop, noteScanShare, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchFor, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
   LISTING_ANSWERS,
@@ -53,10 +53,25 @@ const STALE_QUEUE_MS = DAY
 /** Stored for a site whose search needs something the profile lacks (a city, say). Not a failure: never retried, never counted against the site. */
 export const NOT_SEARCHABLE = 'not_searchable'
 /**
- * Stored for a site only a model can read, when the spend cap was reached before its turn came. Not a failure of the
- * site: it is searched by a retry scan once there is room, or at the next full scan.
+ * Stored for a site only a model can read, when the spend cap (or the scans' share of it) was reached before its turn
+ * came. Not a failure of the site: a retry scan searches it once there is room, however long after the full scan, and
+ * it goes near the front of the next scan (`scanOrder`), so the same sites are not the ones left out every time.
  */
 export const POSTPONED = 'postponed'
+/** Listings a scan has nothing more to check: the person said it is not them, or the listing is confirmed gone. */
+const SETTLED: readonly ListingStatus[] = ['rejected', 'removed']
+
+/**
+ * The order one profile's sites are searched in. A cap can end a scan early, so what matters most goes first: sites
+ * with a listing that is open or was opted out of (the scan is how Sepia sees that it is gone), then the sites whose
+ * last real search is oldest, never searched first. `searchedAt` leaves out the times a site was postponed, so the
+ * sites take turns: in catalog order the same tail would be left out every month. Ties keep the catalog order.
+ */
+export function scanOrder(sites: readonly PeopleSearchSite[], listings: readonly { siteId: string; status: ListingStatus }[], searchedAt: ReadonlyMap<string, number>): PeopleSearchSite[] {
+  const listed = new Set(listings.filter((l) => !SETTLED.includes(l.status)).map((l) => l.siteId))
+  const rank = (s: PeopleSearchSite) => (listed.has(s.id) ? -1 : (searchedAt.get(s.id) ?? 0))
+  return sites.map((site, i) => ({ site, i })).sort((a, b) => rank(a.site) - rank(b.site) || a.i - b.i).map((x) => x.site)
+}
 
 /** Waiting for its turn or being worked on. A scan that is only waiting in line is not a failed scan. */
 export const scanInProgress = (scan: { status: string; startedAt: number } | null | undefined, now: number): boolean =>
@@ -80,25 +95,36 @@ export const scanSites = (): PeopleSearchSite[] => peopleSearchSites.filter(sear
 /** Sites the free audit searches: plain code reads them, so a free account costs no model calls. */
 export const auditSites = (): PeopleSearchSite[] => scanSites().filter((s) => s.plainSearch)
 
-/** Is this profile, or the whole service today, over its spend cap? Then nothing that calls a model is started. */
-async function overSpendCap(deps: Deps, userId: string, now = Date.now()): Promise<boolean> {
-  const budget = await checkBudget(deps.store, readConfig(deps.env.raw).caps, userId, now)
-  if (budget.stop) await noteBudgetStop(deps.store, userId, budget, now)
-  return budget.stop !== null
+/**
+ * May a scan spend no more for this profile? True when the profile or the whole service today is over a spend cap, or
+ * when scanning has used its share of one (SPEND_CAP_SCAN_SHARE): then no search that calls a model is started.
+ * Removal keeps the rest. `quiet`: only asking, so the person is not told (the daily tick asks every day).
+ */
+async function overSpendCap(deps: Deps, userId: string, opts: { quiet?: boolean } = {}): Promise<boolean> {
+  const now = Date.now()
+  const budget = await checkScanBudget(deps.store, readConfig(deps.env.raw).caps, userId, now)
+  if (!opts.quiet) {
+    if (budget.stop) await noteBudgetStop(deps.store, userId, budget, now, { sending: (await removalAccess(deps, userId)).removal })
+    else await noteScanShare(deps.store, userId, budget, now)
+  }
+  return budget.stop !== null || budget.share !== null
 }
 
 /**
  * May a scan for this profile use a model? PEOPLE_SEARCH_AI: `paid` (default: only for a plan that was bought, also
  * during the beta; self-hosted with a key counts), `on` (everyone) or `off` (nobody). Never over the spend cap: the
  * scan then reads what plain code can, like the free audit, and the full scan follows when there is room.
+ *
+ * Asked when a scan starts and again before every search in it: a plan that ended, or a family member who was
+ * removed, while the scan ran pays for no further search.
  */
-async function scanMayUseAi(deps: Deps, userId: string): Promise<boolean> {
+async function scanMayUseAi(deps: Deps, userId: string, opts: { quiet?: boolean } = {}): Promise<boolean> {
   const setting = deps.env.raw.PEOPLE_SEARCH_AI?.trim().toLowerCase() || 'paid'
   if (setting !== 'on') {
     if (setting !== 'paid' || !deps.env.raw.OPENROUTER_API_KEY?.trim()) return false
     if (!(await removalAccess({ env: { ...deps.env, billingMode: 'live' }, store: deps.store }, userId)).removal) return false
   }
-  return !(await overSpendCap(deps, userId))
+  return !(await overSpendCap(deps, userId, opts))
 }
 
 const num = (v: string | undefined, fallback: number, min: number, max: number) => {
@@ -132,8 +158,8 @@ async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRe
   let res: SearchResult = failedResult('not searched')
   for (let attempt = 0; attempt < (req.useAi === false ? 1 : 2); attempt++) {
     if (attempt === 1) await sleep(retryDelay(deps))
-    // The cap was reached while this scan ran: the rest is read by plain code only.
-    const useAi = req.useAi !== false && !(await overSpendCap(deps, meter.userId))
+    // The cap was reached (or the plan ended) while this scan ran: the rest is read by plain code only.
+    const useAi = req.useAi !== false && (await scanMayUseAi(deps, meter.userId))
     const model = attempt === 1 && useAi ? strongModel(deps) : undefined
     try {
       res = await search({ ...req, ...(useAi ? {} : { useAi: false }), ...(model ? { model } : {}) })
@@ -187,7 +213,7 @@ export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger
   const by = trigger
   if (audit) trigger = 'audit'
   const scanId = await deps.store.createScan(userId, { trigger, mode, sitesTotal: total })
-  const summary = { manual: 'You started a people-search scan.', scheduled: 'Scheduled people-search scan started.', audit: 'Scheduled people-search scan started.', retry: `Retrying ${total} people-search site${total === 1 ? '' : 's'} whose search failed.` }[by] + (skipped ? ` ${skipped} site${skipped === 1 ? '' : 's'} could not be searched lately and will be tried again within a week.` : '')
+  const summary = { manual: 'You started a people-search scan.', scheduled: 'Scheduled people-search scan started.', audit: 'Scheduled people-search scan started.', retry: `Trying ${total} people-search site${total === 1 ? '' : 's'} again that could not be searched last time.` }[by] + (skipped ? ` ${skipped} site${skipped === 1 ? '' : 's'} could not be searched lately and will be tried again within a week.` : '')
   await deps.store.addEvent(userId, { actor: by === 'manual' ? 'user' : 'system', kind: 'ps_scan_queued', ref: null, summary, data: { scanId, mode, trigger } })
   await deps.jobs.enqueueScan({ userId, scanId, siteIds: chosen.map((s) => s.id), ...(audit ? { audit } : {}) })
   return scanId
@@ -219,20 +245,24 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
     }
     // A free audit is not retried. Someone who has since bought a plan gets the full scan now, not next month.
     if (last.trigger === 'audit') {
-      if (!(await scanMayUseAi(deps, userId))) continue
+      if (!(await scanMayUseAi(deps, userId, { quiet: true }))) continue
       await startScan(deps, userId, 'scheduled')
       queued++
       continue
     }
-    if (now - fullAt > RETRY_WINDOW_MS || (await deps.store.retryScansSince(userId, fullAt)) >= MAX_RETRY_SCANS) continue
-    // Without a model (over the cap, or no key) only the sites plain code reads are worth another try.
-    const withModel = await scanMayUseAi(deps, userId)
-    const failed = (await deps.store.latestSiteResults(userId)).filter((r) => {
+    // A failed search is retried only in the days after the full scan. A postponed site did not fail: it waits for
+    // room under the cap, whenever that comes. Both count against the same few retry scans per full scan.
+    const failedOk = now - fullAt <= RETRY_WINDOW_MS
+    const waiting = (await deps.store.latestSiteResults(userId)).filter((r) => {
       const site = getSite(r.siteId)
-      return (SEARCH_FAILED.has(r.outcome) || r.outcome === POSTPONED) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && !!site && searchable(site) && (withModel || !!site.plainSearch)
+      return ((failedOk && SEARCH_FAILED.has(r.outcome)) || r.outcome === POSTPONED) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && !!site && searchable(site)
     })
-    if (failed.length) {
-      await startScan(deps, userId, 'retry', failed.map((r) => r.siteId))
+    if (!waiting.length || (await deps.store.retryScansSince(userId, fullAt)) >= MAX_RETRY_SCANS) continue
+    // Without a model (over the cap, or no key) only failed sites that plain code reads are worth another try.
+    const withModel = await scanMayUseAi(deps, userId, { quiet: true })
+    const again = waiting.filter((r) => withModel || (r.outcome !== POSTPONED && !!getSite(r.siteId)!.plainSearch))
+    if (again.length) {
+      await startScan(deps, userId, 'retry', again.map((r) => r.siteId))
       queued++
     }
   }
@@ -286,7 +316,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
       await store.updateScan(userId, scanId, { sitesSearched: searched })
       return
     }
-    if (!audit && !site.plainSearch && (await overSpendCap(deps, userId))) {
+    if (!audit && !site.plainSearch && !(await scanMayUseAi(deps, userId))) {
       // The cap was reached while this scan ran and only a model can read this site: it waits, it has not failed.
       await store.addSiteResult(userId, scanId, site.id, { outcome: POSTPONED, candidates: 0, notes: 'Not searched this time.', finalUrl: null, screenshot: null })
       searched++
@@ -343,7 +373,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     const unclear = gathered.filter((g) => g.match.verdict === 'possible').sort((a, b) => b.match.score - a.match.score)
     const maxCostUsd = researchBudget(deps)
     // The free audit never calls a model, and neither does a profile over its spend cap.
-    if (audit || !unclear.length || !deps.harness || maxCostUsd <= 0 || (await overSpendCap(deps, userId))) return
+    if (audit || !unclear.length || !deps.harness || maxCostUsd <= 0 || !(await scanMayUseAi(deps, userId))) return
     const { first, last } = splitName(who!.legalName)
     const out = await researchListings({
       browser: deps.browser,
@@ -387,7 +417,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   }
 
   try {
-    const queue = [...sites]
+    const queue = scanOrder(sites, await store.listListings(userId), await store.lastSearchedAt(userId, [POSTPONED, NOT_SEARCHABLE]))
     await Promise.all(
       Array.from({ length: Math.min(concurrency(deps), queue.length) }, async () => {
         for (let site = queue.shift(); site; site = queue.shift()) {
@@ -677,7 +707,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
             : status === 'not_found'
               ? 'None of the listings we could read is clearly you. That does not prove you are not listed.'
               : r?.outcome === POSTPONED
-                ? 'Not scanned this time. It is searched in a later scan.'
+                ? 'Not scanned this time. It goes near the front of the next scan.'
                 : ''
       return {
         siteId: site.id,
