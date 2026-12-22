@@ -1,30 +1,105 @@
 ---
 import Legal from '../layouts/Legal.astro'
+import { legal, operator } from '../lib/legal'
+const mail = `mailto:${legal.email}`
 ---
 
-<Legal title="Privacy policy" description="Sepia Privacy's privacy policy. DRAFT placeholder pending legal review.">
-  <p>[DRAFT — to be written by counsel. The outline below lists what the final policy must cover; it is not a statement of policy.]</p>
-  <h2>1. Who we are</h2>
-  <p>[Legal entity name, address, contact for privacy questions.]</p>
+<Legal title="Privacy policy" lede="We ask for what brokers need to find you, use it to get you removed, and never sell it." description="What Sepia Privacy collects, why, who receives it, how long it is kept, and how to export or delete it. We never sell your personal information.">
+  <p>This policy explains how {operator} (“Sepia”, “we”, “us”) handles personal information on sepiaprivacy.com, in the Sepia web and mobile apps, and in the service that sends deletion and opt-out requests for you. It does not cover copies of the open-source software that other people run themselves: we receive nothing from those.</p>
+
+  <h2>1. The short version</h2>
+  <ul>
+    <li>We do not sell your personal information, and we do not share it for advertising.</li>
+    <li>We send data brokers and people-search sites the details they need to find and delete your records. That is the service you ask us for.</li>
+    <li>We never ask for an identity document or a Social Security number.</li>
+    <li>You can export or delete your data from the app at any time.</li>
+  </ul>
+
   <h2>2. What we collect</h2>
   <ul>
-    <li>[Profile: legal name, city, state, confirmed email addresses, optional phone.]</li>
-    <li>[Optional people-search details: birth year or date of birth, past cities, relatives, other names, phone numbers. Birth details are sent only to a people-search site whose opt-out requires them, at the precision it requires.]</li>
-    <li>[Correspondence with data brokers sent and received through the customer's Sepia mailbox.]</li>
-    <li>[Screenshots of broker forms; the signed authorized-agent authorization.]</li>
-    <li>[Account and billing data held by the payment provider.]</li>
-    <li>[What we never collect: ID documents, Social Security numbers.]</li>
+    <li><strong>Account details:</strong> your email address. If you sign in with Google, the name, email address and profile picture link Google gives us.</li>
+    <li><strong>Your profile:</strong> your legal name, where you live (country, state and city), and the email addresses you ask us to include in requests.</li>
+    <li><strong>Optional matching details:</strong> phone numbers, other names, past cities, relatives’ names, and your birth year or date of birth. You choose whether to add these. If you give us a relative’s name, we use it only to recognise your listings.</li>
+    <li><strong>Your authorization:</strong> the name you signed with, the time, the version you signed, and the IP address and browser used.</li>
+    <li><strong>Requests and correspondence:</strong> the letters we send for you, messages received at your Sepia mailbox, forms we fill, and the status of every request.</li>
+    <li><strong>Search results:</strong> people-search listings that may be about you, with screenshots. These can show your age, addresses, phone numbers and relatives, and may include other people with a similar name.</li>
+    <li><strong>Household details:</strong> the household’s name, its members and their roles, and the email addresses of people you invite.</li>
+    <li><strong>Plan details:</strong> your plan, billing period, status and where you bought it. Card details go to the payment provider; we do not receive your full card number.</li>
+    <li><strong>Technical details:</strong> IP address and browser or device type for sign-in sessions, a notification token if you turn notifications on, and service logs used to keep Sepia working and secure.</li>
+    <li><strong>Messages to us:</strong> what you send when you contact support.</li>
   </ul>
+  <p>Most of this comes from you. The rest comes from data brokers, people-search sites, your payment or app store provider, Google if you use it to sign in, and the person who manages your household or profile.</p>
+
   <h2>3. How we use it</h2>
-  <p>[Solely to make, track and evidence deletion and opt-out requests on the customer's behalf. No sale, no sharing for advertising.]</p>
-  <h2>4. Service providers</h2>
-  <p>[Hosting, email delivery, AI model providers, payment processor, with what each receives.]</p>
-  <h2>5. Security</h2>
-  <p>[Encryption at rest and in transit; access controls. See the Security page.]</p>
-  <h2>6. Retention, export and deletion</h2>
-  <p>[Retention periods; how to export; how to delete the account; backup roll-off.]</p>
-  <h2>7. Your rights</h2>
-  <p>[CCPA and other state rights, GDPR/UK GDPR where applicable, how to exercise them, authorized agents.]</p>
-  <h2>8. Changes and contact</h2>
-  <p>[How changes are announced; contact address.]</p>
+  <ul>
+    <li>To find listings about you, and to send, track, follow up and prove deletion and opt-out requests.</li>
+    <li>To read replies from brokers and respond to them.</li>
+    <li>To run your account, household and plan, and to send you sign-in links and service messages.</li>
+    <li>To answer your questions, prevent abuse, fix problems and keep the service secure.</li>
+    <li>To learn which broker processes work, using totals that do not identify you.</li>
+    <li>To meet legal obligations and to establish or defend legal claims.</li>
+  </ul>
+  <p>We do not use your personal information for advertising, and we do not use it to train AI models.</p>
+
+  <h2>4. How the AI agent works</h2>
+  <p>Sepia uses AI models to read broker replies, choose the next permitted step, search people-search sites and fill in web forms. To do that, the relevant details, messages and page images are sent to AI providers. Legal letters come from fixed templates; AI does not write their legal text. The agent decides how to pursue your requests. It does not make decisions about you that have legal or similarly significant effects. You can see what it did in the app, and pause it.</p>
+
+  <h2>5. Who receives your information</h2>
+  <p><strong>Data brokers, people-search sites and their request-form vendors.</strong> Letters can include your name, city, state or country, the email addresses you confirmed, and your Sepia mailbox. Searches and opt-out forms use your name and location. A birth year, age or date of birth goes only to a site whose search or opt-out calls for it. Phone numbers, other names, past cities and relatives’ names are used on our side to recognise your listings. The app shows what each detail is used for and who receives it. These companies act under their own policies, and we cannot control what they do with a request once they have it.</p>
+  <p><strong>Providers that run the service for us:</strong></p>
+  <ul>
+    <li>Amazon Web Services: hosting, storage, backups and email.</li>
+    <li>Postmark: sending email.</li>
+    <li>OpenRouter, and the AI model providers it routes to: AI processing.</li>
+    <li>RevenueCat and Stripe: subscriptions and web payments. Apple and Google handle purchases made in their stores.</li>
+    <li>Expo, with Apple and Google: mobile notifications, which can include the title and a short part of a message in the app.</li>
+    <li>Google: sign-in, if you choose it, and our own company email.</li>
+  </ul>
+  <p><strong>Your household.</strong> Household owners and admins can see each member’s name and overall progress. They can open the full profile only of a dependent they manage. Other adults’ letters, replies and details stay private to them.</p>
+  <p><strong>Regulators,</strong> when you approve a complaint about a broker.</p>
+  <p><strong>Legal and business reasons.</strong> We may disclose information when the law requires it, to protect people’s rights or safety, or to a successor if the business is reorganised or sold. A successor must honour this policy for information collected under it, or ask you first.</p>
+
+  <h2>6. Cookies and tracking</h2>
+  <p>Our public website sets no advertising or analytics cookies and runs no third-party trackers. The app uses cookies or device storage to keep you signed in and remember your progress. Because we do not track you across other companies’ sites, our service works the same way whether or not your browser sends a “Do Not Track” or Global Privacy Control signal. Broker, people-search and CAPTCHA sites our agent visits may record that visit.</p>
+
+  <h2>7. How long we keep it</h2>
+  <ul>
+    <li><strong>While you have an account,</strong> we keep your profile, requests and evidence so we can follow up and spot listings that return.</li>
+    <li><strong>When you delete your account,</strong> we delete your profile, requests, letters, replies, screenshots and sign-in sessions from the live service.</li>
+    <li><strong>Database backups</strong> expire within about 30 days. Original copies of email that arrived at your Sepia mailbox expire from our mail-receiving storage within about 90 days of arrival.</li>
+    <li><strong>What remains after that:</strong> a scrambled, one-way record of your Sepia mailbox address for up to a year, so it is never given to someone else; a count of what was deleted; and billing, support or legal records we need to keep.</li>
+    <li><strong>If a dependent is removed</strong> from a household without being deleted, their agent stops but their data is kept until deletion is requested. The app offers permanent deletion, or you can email us.</li>
+  </ul>
+  <p>Deleting your account cannot recall requests already sent to brokers. It also does not cancel a subscription: cancel that first where you bought it.</p>
+
+  <h2>8. Security</h2>
+  <p>We encrypt connections, encrypt sensitive profile details and message contents before storing them in our database, and limit access to what is needed to run the service. No system is perfectly secure. If a breach affects you, we will notify you and the authorities as the law requires. More detail is on our <a href="/security">security page</a>.</p>
+
+  <h2>9. Your rights and choices</h2>
+  <p>In the app you can correct your details, download your data, pause the agent, withdraw your authorization or delete your account. Depending on where you live, you may also have the right to:</p>
+  <ul>
+    <li>know what personal information we hold, and get a copy of it;</li>
+    <li>have it corrected or deleted;</li>
+    <li>object to or restrict certain uses, or withdraw consent;</li>
+    <li>opt out of sale, targeted advertising and certain profiling, none of which we do; and</li>
+    <li>not be treated worse for using your rights.</li>
+  </ul>
+  <p>Email <a href={mail}>{legal.email}</a> to make a request, or have an authorized agent do it. We will confirm it is you through your account email and will not ask for an identity document. We answer within the time the law sets, usually 45 days in the US and one month in the EU and UK. If we refuse, you can appeal by replying, and you can complain to your state attorney general or data protection authority.</p>
+
+  <h2>10. California and other US states</h2>
+  <p>In the terms used by California law, we collect identifiers; customer record information; characteristics such as age; commercial information about your plan; internet activity limited to operating the service; approximate location such as city; images in listing screenshots; and the contents of messages sent to your Sepia mailbox. Some of this, such as message contents or details shown in a listing, may count as sensitive personal information. We use sensitive information only to provide and secure the service. The sources, purposes, recipients and retention periods are described above.</p>
+  <p>We have not sold personal information or shared it for cross-context behavioural advertising, including information about people under 16.</p>
+
+  <h2>11. Europe, the UK and Canada</h2>
+  <p>Sepia is the controller of the information described here. We use it to provide the service you ask for (contract); with your consent, for optional details and for sensitive information; for our legitimate interests in security, support and improving the service; and to meet legal obligations. You can withdraw consent at any time, which does not affect earlier use.</p>
+  <p>We process information in the United States, where privacy law may differ from yours. Where the law requires a safeguard for that transfer, we rely on an approved mechanism, such as standard contractual clauses. Email us for details.</p>
+
+  <h2>12. Children</h2>
+  <p>Accounts are for adults aged 18 and over. A parent or legal guardian may add a child as a dependent and give us the child’s details so we can request removal of the child’s information. We do not knowingly collect information directly from children. A parent or guardian can review or delete a child’s information in the app or by emailing us.</p>
+
+  <h2>13. Changes</h2>
+  <p>If we change this policy we will post the new version here. We will tell you by email or in the app before a significant change takes effect, and ask for consent where the law requires it.</p>
+
+  <h2>14. Contact</h2>
+  <p>Privacy questions and requests: <a href={mail}>{legal.email}</a>.{legal.address && ` Post: ${legal.entity || 'Sepia Privacy'}, ${legal.address}.`}</p>
 </Legal>

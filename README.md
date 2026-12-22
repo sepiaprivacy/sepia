@@ -41,6 +41,16 @@ pnpm --filter @sepia/site preview   # serve the build on :4321 (stop with: pnpm 
 (`deploy/Dockerfile.web`) and Caddy serves it at the apex domain, redirecting `www` (`SITE_HOST`, default
 `sepiaprivacy.com`).
 
+Blog posts are Markdown files in `apps/site/src/content/blog`; the file name is the URL.
+
+```sh
+pnpm --filter @sepia/site post "My title"   # creates the file as a draft
+```
+
+Drafts show on the dev server and are left out of builds. To publish, remove `draft: true` and push to `main`. Images can
+sit next to the post (`![Alt text](./photo.png)`). For a YouTube video, paste an iframe pointing at
+`https://www.youtube-nocookie.com/embed/<id>`.
+
 ## Legal review before launch
 
 `packages/core/src/laws.ts` and `packages/core/src/letters.ts` contain statements about the law and the letters sent

@@ -15,13 +15,16 @@ interface Props {
   og?: string
   jsonLd?: Record<string, unknown>[]
   noindex?: boolean
+  /** Open Graph type. */
+  type?: 'website' | 'article'
   /** The home page's line after the brand, when it should differ from the brand tagline. */
   tagline?: string
 }
 
-const { title, description, og = 'home', jsonLd = [], noindex = false, tagline = brand.tagline } = Astro.props
+const { title, description, og = 'home', jsonLd = [], noindex = false, type = 'website', tagline = brand.tagline } = Astro.props
 const fullTitle = title ? `${title} · ${brand.name}` : `${brand.name}: ${tagline}`
-const canonical = new URL(Astro.url.pathname.replace(/\/index$/, '/').replace(/(.)\/$/, '$1'), SITE_URL).href
+// Builds see the output file (/pricing.html, /index.html); the public URL has no extension.
+const canonical = new URL(Astro.url.pathname.replace(/\.html$/, '').replace(/\/index$/, '/').replace(/(.)\/$/, '$1'), SITE_URL).href
 const ogImage = new URL(`/og/${og}.png`, SITE_URL).href
 
 const organization = {
@@ -49,11 +52,12 @@ const ld = [organization, ...jsonLd]
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="alternate" type="application/rss+xml" title={brand.name} href="/rss.xml" />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <link rel="preload" href={geistUrl} as="font" type="font/woff2" crossorigin />
     <link rel="preload" href={geistMonoUrl} as="font" type="font/woff2" crossorigin />
 
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={type} />
     <meta property="og:site_name" content={brand.name} />
     <meta property="og:title" content={fullTitle} />
     <meta property="og:description" content={description} />

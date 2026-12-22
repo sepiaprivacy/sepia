@@ -21,6 +21,7 @@ export const nav = [
   { href: '/pricing', label: 'Pricing' },
   { href: '/security', label: 'Security' },
   { href: '/self-host', label: 'Self-host' },
+  { href: '/blog', label: 'Blog' },
 ]
 
 /** "$69/year" -> 69, "$0" / "Free" -> 0. For JSON-LD offers. */
