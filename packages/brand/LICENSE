@@ -1,0 +1,19 @@
+This package holds two kinds of things, under two different terms.
+
+1. Code (everything under src/ and scripts/)
+
+   MIT License, the same as the rest of the repository. See the LICENSE file at the repository root.
+
+2. Artwork and logos (everything under assets/)
+
+   Copyright (c) 2026 The Sepia Privacy authors. All rights reserved.
+
+   The Sepia logo files and the cuttlefish mascot artwork are NOT licensed under the MIT License. They identify the
+   Sepia Privacy service.
+
+   You may keep and use these files unchanged when you run this software for your own personal use.
+
+   You may not use them, or artwork made to look like them, for a service or product that you offer to other
+   people. Use your own name, logo and artwork there.
+
+See TRADEMARKS.md at the repository root for the plain-language version.

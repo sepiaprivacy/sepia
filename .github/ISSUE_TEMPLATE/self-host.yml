@@ -1,0 +1,41 @@
+name: Self-hosting problem
+description: Something in docs/self-host.md did not work.
+title: "Self-host: "
+labels: ["self-host"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please remove passwords, tokens, your name and your addresses from anything you paste. This issue is public.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The first line `scripts/dev.sh --self` prints, e.g. "Starting Sepia 0.1.0 (abc1234)".
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: "macOS 15 with Docker Desktop, or Ubuntu 24.04 with Docker Engine"
+    validations:
+      required: true
+  - type: input
+    id: mail
+    attributes:
+      label: Mail provider
+      placeholder: "Fastmail, Gmail, iCloud, ..."
+  - type: textarea
+    id: what
+    attributes:
+      label: What you did and what happened
+      description: The step in the guide, the command, and the message you got.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: "From `docker compose logs api` (they carry ids and counts, not your details, but check before pasting)."
+      render: text
