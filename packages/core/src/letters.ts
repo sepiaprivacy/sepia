@@ -13,7 +13,13 @@
 
 import { citation, law, regulatorIn, type Law } from './laws.ts'
 import { DAY, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS } from './machine.ts'
-import type { Broker, LetterKind, Profile, Request } from './types.ts'
+import type { Broker, LetterKind, Profile, Request, Voice } from './types.ts'
+
+/**
+ * Every letter speaks as the person, in the first person. A web form for the same reference must speak the same way
+ * (forms.ts `formVoice`): a broker never hears two stories about who is asking.
+ */
+export const LETTER_VOICE: Voice = 'consumer'
 
 /** The agent the authorization appoints. Must match the authorization text the person signs. */
 export const AGENT_NAME = 'Sepia Privacy'
@@ -43,7 +49,7 @@ export function subjectBase(l: Law, profile: Profile, ref: string) {
 }
 
 /** Whose data the letter is about, in the words of whoever signs it. */
-interface Voice {
+interface Speaker {
   /** "me", or the dependent's name. */
   me: string
   /** "my", or "Jordan Lee's". */
@@ -53,7 +59,7 @@ interface Voice {
   guardian: string | null
 }
 
-function voice(p: Profile): Voice {
+function voice(p: Profile): Speaker {
   const g = p.agent?.guardian
   if (!g) return { me: 'me', my: 'my', am: 'I am', guardian: null }
   return { me: p.legalName, my: `${p.legalName}'s`, am: `${p.legalName} is`, guardian: g.name }
@@ -395,23 +401,4 @@ export function letter({ kind, profile, broker, request, now, law: lawOverride }
     rerequest: 'Renewed: ',
   }
   return { kind, to, from: profile.replyTo, subject: prefix[kind] + base, body: bodies[kind]() }
-}
-
-/** The values a broker's web form may receive. The browser agent chooses fields; it never invents values. */
-export function formValues(profile: Profile, request: Request) {
-  const l = law(request.jurisdiction)
-  const guardian = profile.agent?.guardian
-  return {
-    fullName: profile.legalName,
-    firstName: profile.legalName.split(/\s+/)[0] ?? profile.legalName,
-    lastName: profile.legalName.split(/\s+/).slice(1).join(' '),
-    email: profile.replyTo,
-    otherEmails: profile.knownEmails,
-    city: profile.city ?? '',
-    region: profile.region ?? '',
-    country: profile.country ?? '',
-    // Who is submitting, in the same words as the letters: the person through their agent, a guardian, or the person.
-    submitterRole: !profile.agent ? 'the consumer' : guardian ? `authorized agent for ${profile.legalName}, appointed by their ${guardian.relationship === 'child' ? 'parent or legal guardian' : 'legal representative'}` : 'authorized agent acting for the consumer',
-    requestText: `Please delete all personal information you hold about ${profile.legalName} and stop selling or sharing it${l.binding ? `, under ${citation(l, 'delete')}` : ''}. Reference ${request.ref}.`,
-  }
 }

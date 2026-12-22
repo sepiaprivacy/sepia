@@ -188,7 +188,8 @@ async def test_provider_is_stopped_after_a_timeout(job, monkeypatch):
 
 	client, result = await _run_job(job, monkeypatch, run=run)
 	assert len(client.stopped) == 1
-	assert result.outcome == 'failed' and 'Timed out' in result.notes
+	# A form job that ran out of time before the model took a step is our outage, not the site's failure.
+	assert result.outcome == ('unavailable' if job == 'fill' else 'failed') and 'Timed out' in result.notes
 
 
 @pytest.mark.parametrize('job', ['fill', 'search'])
@@ -198,7 +199,10 @@ async def test_provider_is_stopped_after_an_error(job, monkeypatch):
 
 	client, result = await _run_job(job, monkeypatch, run=run, signing_error=True)
 	assert len(client.stopped) == 1
-	assert result.outcome == 'failed'
+	# The browser never started: for a form that is recorded as ours (`unavailable`), never as the broker's failure.
+	assert result.outcome == ('unavailable' if job == 'fill' else 'failed')
+	# A search has no such outcome, so it says the same in `reason`: the caller keeps it off the site's record.
+	assert result.reason == 'browser_error'
 
 
 async def test_agentcore_stops_a_session_opened_with_its_own_client(tmp_path, monkeypatch):

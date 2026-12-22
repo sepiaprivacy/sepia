@@ -2,6 +2,8 @@
 
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, SearchHintsInput, Task } from '@sepia/contracts'
 import { authenticate, refsIn, requestForSender, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
+import { trailingOutages } from '../form-ladder.ts'
+import { formRequestFor } from '../form-mail.ts'
 import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
 import type { AgentStore } from '../turn.ts'
 
@@ -34,7 +36,7 @@ export interface MemoryStore extends AgentStore {
   profiles: Map<string, StoredProfile>
   requests: Map<string, Map<string, Request>>
   messages: StoredMessage[]
-  formRuns: { id: string; userId: string; ref: string; at: number; result: FillResult }[]
+  formRuns: { id: string; userId: string; ref: string; at: number; result: FillResult; url?: string; jobKey?: string }[]
   tasks: (Task & { userId: string; answer?: string | null; quiet?: boolean })[]
   /** Sender domains seen that are not on a broker's list, and the ones the operator approved. */
   senderDomains: { brokerId: string; domain: string; seen: 'mail' | 'link' }[]
@@ -43,7 +45,7 @@ export interface MemoryStore extends AgentStore {
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
   /** People-search: listings per user, opt-out runs, and the mode per user (default dry_run). */
   listings: (AgentListing & { userId: string; taskId?: string | null; needs?: ListingNeeds | null })[]
-  optOutRuns: { id: string; userId: string; listingId: string; kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }[]
+  optOutRuns: { id: string; userId: string; listingId: string; at: number; kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }[]
   siteStats: { siteId: string; outcome: string; model: string }[]
   modes: Map<string, PeopleSearchMode>
   /** People-search details per user (birth year or date, past cities, ...). */
@@ -126,7 +128,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     },
     async addOptOutRun(userId, listingId, run) {
       const rid = id('o')
-      store.optOutRuns.push({ id: rid, userId, listingId, ...clone(run) })
+      store.optOutRuns.push({ id: rid, userId, listingId, at: clock(), ...clone(run) })
       return rid
     },
     setProfile(p) {
@@ -160,9 +162,14 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
         return b ? { ...b, domains: [...b.domains, ...(store.approved.get(b.id) ?? [])] } : undefined
       }
       let auth = authenticate(mail, sent, brokerOf)
-      // Signed mail from a broker's own domain with no reference may belong to the one open request for that broker.
-      const bySender = !auth.ok && auth.reason === 'no_reference' ? requestForSender(mail, [...reqs(userId).values()], brokerOf) : undefined
-      if (bySender) auth = { ok: true, ref: bySender, via: 'thread' }
+      if (!auth.ok && auth.reason === 'no_reference') {
+        // As the API's inbound path does: mail that names no letter may still answer a web form we submitted.
+        const form = formRequestFor(mail, [...reqs(userId).values()], options.brokerFor, await store.formAttempts!(userId))
+        // Or it is signed mail from a broker's own domain that belongs to the one open request for that broker.
+        const bySender = form ? undefined : requestForSender(mail, [...reqs(userId).values()], brokerOf)
+        if (form) auth = { ok: true, ref: form.ref, via: 'thread' }
+        else if (bySender) auth = { ok: true, ref: bySender, via: 'thread' }
+      }
       const mid = id('m')
       // Mail that fails the check but names one of the customer's own requests keeps that reference, so they can read it there.
       const named = auth.ok ? [] : refsIn(mail.subject).filter((r) => reqs(userId).has(r))
@@ -219,13 +226,26 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     async sentMessageIds(userId) {
       return new Map(store.messages.filter((m) => m.userId === userId && m.direction === 'out' && m.ref).map((m) => [m.messageId, m.ref as string]))
     },
-    async addFormRun(userId, ref, result) {
+    async addFormRun(userId, ref, result, run = {}) {
+      // The same attempt recorded twice (two copies of one turn) is one run.
+      const seen = run.jobKey ? store.formRuns.find((f) => f.userId === userId && f.jobKey === run.jobKey) : undefined
+      if (seen) return seen.id
       const fid = id('f')
-      store.formRuns.push({ id: fid, userId, ref, at: clock(), result: clone(result) })
+      store.formRuns.push({ id: fid, userId, ref, at: clock(), result: clone(result), ...run })
       return fid
     },
     async formAttempts(userId) {
-      return store.formRuns.filter((f) => f.userId === userId).map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at }))
+      return store.formRuns
+        .filter((f) => f.userId === userId)
+        .map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at, kind: f.result.kind ?? 'form', startUrl: f.url ?? null, finalUrl: f.result.finalUrl, submitPressed: f.result.submitPressed ?? false, missing: f.result.missing ?? [], reason: f.result.reason ?? null }))
+    },
+    async browserOutages(userId) {
+      const runs = [...store.formRuns.filter((f) => f.userId === userId).map((f) => ({ outcome: f.result.outcome, reason: f.result.reason ?? null, at: f.at })), ...store.optOutRuns.filter((o) => o.userId === userId && !o.dryRun).map((o) => ({ outcome: o.result.outcome, reason: null, at: o.at }))]
+      return trailingOutages(runs.sort((a, b) => a.at - b.at))
+    },
+    async modelSpend(userId, since) {
+      const costs = [...store.formRuns.filter((f) => f.userId === userId && f.at >= since), ...store.optOutRuns.filter((o) => o.userId === userId && o.at >= since)].map((r) => r.result.costUsd ?? 0)
+      return costs.reduce((a, b) => a + b, 0)
     },
     async addTask(userId, t, opts) {
       const tid = id('t')

@@ -13,6 +13,7 @@ import { z } from 'zod/v4'
 import { createBrokerDirectory, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, applyTransition, describeOutcomes, isHeld, sendLetter, VOUCH_OPTIONS } from './effects.ts'
+import { settleForms } from './forms.ts'
 import { isPeopleSearchRef } from './people-search.ts'
 import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessTool } from './harness.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
@@ -288,6 +289,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         config,
         profile,
         now,
+        startedAt: Date.now(),
         seen: new Map(),
         handled: new Set(),
         deferred: new Set(),
@@ -308,6 +310,9 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       }
       await finishClassified(turn)
       await runDeadlines(turn, guard)
+      // Stored confirmation links are opened, and used-up form and link ladders are ended, by code (forms.ts).
+      await guard.check()
+      await settleForms(turn)
       await runRerequests(turn, guard)
 
       const models: string[] = []

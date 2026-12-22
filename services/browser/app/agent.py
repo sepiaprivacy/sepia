@@ -14,11 +14,12 @@ from typing import Any
 
 from .config import OPENROUTER_BASE_URL, Settings, provider_preferences, redact
 from browser_use import Agent, BrowserSession
-from browser_use.llm.openrouter.chat import ChatOpenRouter
 
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
-from .guard import challenge_cleared, GuardedTools, JobBudget
-from .models import ListingPage, FillRequest, FillResult, FormOutcome, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
+from .evidence import clean, confirmation_sentence, link_expired, page_text, quote_in_values, quote_on_page, reads_as_confirmation, reads_as_failure
+from .guard import challenge_cleared, challenge_present, GuardedTools, JobBudget
+from .meter import Meter, MeteredOpenRouter, meter_of
+from .models import ID_DEMANDS, JobKind, ListingPage, FillRequest, FillResult, FormOutcome, Missing, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
 from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
@@ -70,44 +71,164 @@ class RunFacts:
 	captcha_on_page: bool
 	final_url_allowed: bool
 	refused_inputs: int
+	kind: JobKind = 'form'
+	# What a person could read on the final page, and the same reading taken just before the last button press. Both
+	# are the visible text only (evidence.page_text), so "new since the press" compares like with like.
+	page_text: str = ''
+	text_before_submit: str = ''
+	# Every value the run was given to type. A "confirmation" that is one of them is our own input coming back.
+	values: tuple[str, ...] = ()
+	has_screenshot: bool = True
+	# A button was pressed after the last typed value: the form may have been sent.
+	submit_pressed: bool = False
+	# A visible human check is still on the final page.
+	challenge_on_page: bool = False
+	steps: int = 0
+	# Our side failed (the browser did not start, the model never answered): a short fixed reason, else ''.
+	ours: str = ''
+	over_cost: bool = False
 
 
-def decide_outcome(f: RunFacts) -> tuple[FormOutcome, str]:
+@dataclass
+class Decision:
+	outcome: FormOutcome
+	notes: str
+	confirmation: str = ''
+	reason: str = ''
+	missing: tuple[Missing, ...] = ()
+
+
+def _confirmed(f: RunFacts, quote: str) -> str:
+	"""Why a reported `submitted` is not proven, or '' when it is. Checked by code, never taken from the model."""
+	if not f.final_url_allowed:
+		return 'off_domain'
+	if not f.has_screenshot:
+		return 'no_screenshot'
+	if f.challenge_on_page:
+		return 'human_check_on_page'
+	if not quote:
+		return 'no_confirmation'
+	if not quote_on_page(quote, f.page_text):
+		return 'confirmation_not_on_page'
+	if quote_in_values(quote, f.values):
+		return 'confirmation_is_our_input'
+	if reads_as_failure(quote):
+		return 'confirmation_is_an_error'
+	if f.submit_pressed:
+		# The confirmation must be something the press produced, not text that was on the form all along.
+		return 'confirmation_not_new' if quote_on_page(quote, f.text_before_submit) else ''
+	if f.kind == 'confirm':
+		# A link that simply confirms: nothing was pressed, so nothing on the page is "new". The sentence the model
+		# picked must itself say that something was done.
+		return '' if reads_as_confirmation(quote) else 'page_does_not_confirm'
+	return 'submit_not_pressed'
+
+
+_UNPROVEN: dict[str, str] = {
+	'off_domain': 'The final page is outside the allowed domains.',
+	'no_screenshot': 'No screenshot of the final page could be taken.',
+	'human_check_on_page': 'A human check is still on the page.',
+	'no_confirmation': 'The agent reported no confirmation text.',
+	'confirmation_not_on_page': 'The confirmation the agent reported is not in the visible text of the final page.',
+	'confirmation_is_our_input': 'The text the agent reported is a value this run typed, not something the site said.',
+	'confirmation_is_an_error': 'The text the agent reported reads as an error message.',
+	'confirmation_not_new': 'The text the agent reported was on the page before anything was pressed.',
+	'page_does_not_confirm': 'The text the agent reported does not say the request is confirmed.',
+	'submit_not_pressed': 'No button was pressed after the last value was typed.',
+}
+
+
+def decide_outcome(f: RunFacts) -> Decision:
+	"""The outcome, decided by code from what was observed. `submitted` needs evidence: a confirmation quoted word for
+	word from the visible text of the final page, new since the button press, with a screenshot and no human check
+	left. A run that claims more than it can show, and may have sent something, is `unconfirmed`: retried later, listed
+	for the operator, never reported as done. A form the agent claims to have sent without pressing a button was not
+	sent: that is `failed`. A confirmation page that says its link is dead is `failed` whatever else it says."""
 	notes: list[str] = []
+	confirmation = ''
+	reason = ''
+	missing: tuple[Missing, ...] = ()
 	if f.report is not None:
 		outcome: FormOutcome = f.report.outcome
-		notes.append(f.report.notes.strip())
-		if f.report.confirmation.strip():
-			notes.append(f'Confirmation: {f.report.confirmation.strip()}')
-		if outcome == 'submitted' and not f.final_url_allowed:
+		missing = tuple(dict.fromkeys(f.report.missing))
+		quote = f.report.confirmation.strip()
+		if outcome == 'submitted' and f.kind == 'confirm' and link_expired(f.page_text):
 			outcome = 'failed'
-			notes.append('Final page is outside the allowed domains; not counted as submitted.')
-	elif f.captcha_on_page:
+			reason = 'link_expired'
+			notes.append('Not counted as confirmed: the page says the link no longer works.')
+		elif outcome == 'submitted' and f.kind == 'form' and not f.submit_pressed:
+			# Code saw every click: with no button pressed after the last value, nothing left the browser.
+			outcome = 'failed'
+			reason = 'submit_not_pressed'
+			notes.append(f'Not submitted: {_UNPROVEN[reason]}')
+		elif outcome == 'submitted':
+			reason = _confirmed(f, quote)
+			if reason:
+				outcome = 'unconfirmed'
+				notes.append(f'Not counted as submitted: {_UNPROVEN[reason]}')
+			else:
+				confirmation = clean(quote)
+				notes.append('The page confirmed the request.')
+		elif outcome == 'needs_id' and not ID_DEMANDS.intersection(missing):
+			# A date of birth, a phone number or an unnamed demand is not an identity document.
+			outcome = 'blocked'
+			reason = 'missing_data'
+		elif outcome == 'failed' and f.kind == 'confirm' and link_expired(f.page_text):
+			reason = 'link_expired'
+		if outcome in ('blocked', 'needs_id') and not reason:
+			reason = 'id_demanded' if outcome == 'needs_id' else 'missing_data' if missing else 'blocked'
+		if missing:
+			notes.append(f'The form asked for: {", ".join(m.replace("_", " ") for m in missing)}.')
+		if confirmation:
+			notes.append(f'Page showed: "{confirmation}".')
+		if f.report.notes.strip():
+			notes.append(f'Agent note: {clean(f.report.notes)}')
+	elif f.ours:
+		outcome = 'unavailable'
+		reason = f.ours
+		notes.append('The browser service could not run this job; the site was not at fault.')
+	elif f.challenge_on_page or (f.captcha_on_page and not f.submit_pressed):
+		# A human check still showing is what stopped the run, whatever was clicked on the way.
 		outcome = 'captcha_failed'
+		reason = 'human_check'
 		notes.append('Agent did not finish; a CAPTCHA is still on the page.')
+	elif f.submit_pressed:
+		outcome = 'unconfirmed'
+		reason = 'ended_after_submit'
+		notes.append('The run ended after a button was pressed; the request may have been sent.')
+	elif f.timed_out and f.steps == 0:
+		outcome = 'unavailable'
+		reason = 'timeout_before_start'
+		notes.append('The job ran out of time before the agent took a step.')
 	else:
 		outcome = 'failed'
+		reason = 'cost_limit' if f.over_cost else 'timeout' if f.timed_out else 'no_report'
 		notes.append('Agent did not finish.')
+	if f.over_cost:
+		notes.append('Stopped at the ceiling for one job (model cost or tokens).')
 	if f.timed_out:
 		notes.append('Timed out.')
 	if f.error:
 		notes.append(f'Error: {f.error}')
 	if f.refused_inputs:
-		notes.append(f'Refused {f.refused_inputs} attempt(s) to type text that was not an allowed value.')
+		notes.append(f'Refused {f.refused_inputs} attempt(s) to type or select something that was not an allowed value.')
 	text = ' '.join(n for n in notes if n)
-	return outcome, text[:_NOTES_MAX]
+	return Decision(outcome=outcome, notes=text[:_NOTES_MAX], confirmation=confirmation, reason=reason, missing=missing)
 
 
-def make_llm(model: str, settings: Settings) -> ChatOpenRouter:
+def make_llm(model: str, settings: Settings) -> MeteredOpenRouter:
 	# The only place a model client is made. Every request carries the provider rules (no data collection, zero
-	# retention, the allow-list), and no header that says which app is calling.
-	return ChatOpenRouter(
+	# retention, the allow-list: prompts and screenshots show the customer's data), and no header that says which
+	# app is calling. When no provider meets the rules the call fails and the job ends as `unavailable`.
+	# `usage.include` makes OpenRouter report the cost of each call.
+	extra_body: dict[str, Any] = {'usage': {'include': True}, 'provider': provider_preferences(settings)}
+	return MeteredOpenRouter(
 		model=model,
 		api_key=settings.openrouter_api_key,
 		base_url=OPENROUTER_BASE_URL,
-		extra_body={'provider': provider_preferences(settings)},
 		max_retries=3,
 		timeout=90,
+		extra_body=extra_body,
 	)
 
 
@@ -137,13 +258,53 @@ async def _run_with_budget(coro: Any, budget: JobBudget) -> None:
 				pass
 
 
+# A page opened from a confirmation link still wants a click when it shows one of these.
+_CONFIRM_BUTTON_JS = r"""
+(() => {
+  const visible = (el) => {
+    const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+    return r.width > 4 && r.height > 4 && c.visibility !== 'hidden' && c.display !== 'none';
+  };
+  const label = (el) => String(el.innerText || el.value || el.getAttribute('aria-label') || '').trim().toLowerCase();
+  const wants = /\b(confirm|verify|submit|remove|opt[ -]?out|delete|continue|yes)\b/;
+  return [...document.querySelectorAll('button, input[type=submit], input[type=button], [role=button], a')]
+    .some((el) => visible(el) && wants.test(label(el)) && label(el).length < 60);
+})()
+"""
+
+
+async def _read_confirmation(session: BrowserSession, req: FillRequest) -> tuple[bool, FormReport | None]:
+	"""Open a confirmation link once, in code, and read what the page says. Returns (page is open, report). A page that
+	plainly confirms, or plainly says the link is dead, needs no model at all; anything else is left to the agent,
+	which continues on the page already open so a one-time link is never visited twice."""
+	try:
+		await asyncio.wait_for(session.navigate_to(req.url), timeout=45)
+	except Exception:
+		log.warning('could not open the confirmation link in code; the agent will try', exc_info=True)
+		return False, None
+	try:
+		if not await challenge_cleared(session):
+			return True, None
+		text = await page_text(session)
+		if link_expired(text):
+			return True, FormReport(outcome='failed', notes='The page says this link no longer works.')
+		sentence = confirmation_sentence(text)
+		if sentence and not await evaluate(session, _CONFIRM_BUTTON_JS):
+			return True, FormReport(outcome='submitted', notes='Read by code: the page confirms the request.', confirmation=sentence)
+	except Exception:
+		log.warning('could not read the confirmation page in code; the agent will try', exc_info=True)
+	return True, None
+
+
 async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None) -> FillResult:
 	"""Run one job end to end. Never raises: every failure becomes a FillResult."""
 	started = time.monotonic()
 	model = req.model or settings.model
 	own_mode = settings.provider == 'own'
+	meter = Meter()
+	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds)
 
-	def result(outcome: FormOutcome, notes: str, *, final_url: str | None = None, shot: str | None = None, steps: int = 0) -> FillResult:
+	def result(outcome: FormOutcome, notes: str, *, final_url: str | None = None, shot: str | None = None, steps: int = 0, confirmation: str = '', reason: str = '', missing: tuple[Missing, ...] = ()) -> FillResult:
 		return FillResult(
 			outcome=outcome,
 			finalUrl=final_url,
@@ -152,61 +313,86 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			steps=steps,
 			model=model,
 			seconds=round(time.monotonic() - started, 1),
+			kind=req.kind,
+			confirmation=confirmation,
+			filled=list(tools.filled),
+			submitPressed=tools.submit_pressed,
+			missing=list(missing),
+			reason=reason,
+			costUsd=meter.cost_usd,
+			promptTokens=meter.prompt_tokens,
+			completionTokens=meter.completion_tokens,
 		)
 
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
-		return result('failed', 'The address is not on the public internet.')
+		return result('failed', 'The address is not on the public internet.', reason='private_address')
 	if llm is None:
 		if not settings.openrouter_api_key:
-			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
+			return result('unavailable', 'OPENROUTER_API_KEY is not set on the browser service.', reason='no_model_key')
 		llm = make_llm(model, settings)
+	meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
 
 	try:
 		domains = allowed_domains(req.url)
 	except ValueError as e:
-		return result('failed', f'Bad url: {e}')
+		return result('failed', f'Bad url: {e}', reason='bad_url')
 
 	workdir = Path(tempfile.mkdtemp(prefix='sepia-job-'))
 	provider = make_provider(settings, req.cloudCredentials)
 	session: BrowserSession | None = None
 	agent: Agent | None = None
-	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds)
 	timed_out = False
 	error: str | None = None
+	opened = False
+	read: FormReport | None = None  # a confirmation page code could read by itself
 	final_url: str | None = None
 	shot: str | None = None
 	captcha_on_page = False
+	text = ''
+	challenge = False
+
+	async def over_ceiling() -> bool:
+		return meter.over_ceiling
+
 	try:
 		session = await provider.open(workdir, domains, req.timeoutSeconds)
 		await asyncio.wait_for(session.start(), timeout=60)
 		await _block_file_chooser(session)
+		opened = True
 
-		agent = Agent(
-			task=build_task(req, settings.captcha_attempts, own_mode),
-			llm=llm,
-			browser_session=session,
-			tools=tools,
-			use_vision=True,
-			use_judge=False,
-			extend_system_message=system_extension(own_mode),
-			initial_actions=[{'navigate': {'url': req.url, 'new_tab': False}}],
-			directly_open_url=False,
-			max_failures=3,
-			max_actions_per_step=4,
-			llm_timeout=90,
-			step_timeout=120,
-			enable_signal_handler=False,
-			generate_gif=False,
-			file_system_path=str(workdir / 'agent-fs'),
-		)
-		agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
+		initial_actions = [{'navigate': {'url': req.url, 'new_tab': False}}]
+		if req.kind == 'confirm':
+			page_open, read = await _read_confirmation(session, req)
+			if page_open:
+				initial_actions = []
+		if read is None:
+			agent = Agent(
+				task=build_task(req, settings.captcha_attempts, own_mode),
+				llm=llm,
+				browser_session=session,
+				tools=tools,
+				use_vision=True,
+				use_judge=False,
+				extend_system_message=system_extension(own_mode),
+				initial_actions=initial_actions,
+				directly_open_url=False,
+				max_failures=3,
+				max_actions_per_step=4,
+				llm_timeout=90,
+				step_timeout=120,
+				enable_signal_handler=False,
+				generate_gif=False,
+				file_system_path=str(workdir / 'agent-fs'),
+				register_should_stop_callback=over_ceiling,
+			)
+			agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
 
-		budget = JobBudget(max(10, req.timeoutSeconds - _EVIDENCE_RESERVE))
-		tools.set_budget(budget)
-		try:
-			await _run_with_budget(agent.run(max_steps=settings.max_steps), budget)
-		except TimeoutError:
-			timed_out = True
+			budget = JobBudget(max(10, req.timeoutSeconds - _EVIDENCE_RESERVE))
+			tools.set_budget(budget)
+			try:
+				await _run_with_budget(agent.run(max_steps=settings.max_steps), budget)
+			except TimeoutError:
+				timed_out = True
 	except Exception as e:  # browser failed to start, model provider down, ...
 		error = redact(f'{type(e).__name__}: {e}', settings)[:200]
 		if settings.provider == 'cdp':
@@ -216,25 +402,47 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	finally:
 		# Evidence first, then teardown: the provider must be closed after a success, an error and a timeout alike.
 		try:
+			if opened and session is not None:
+				text = await page_text(session)
+				challenge = await challenge_present(session)
 			final_url, shot, captcha_on_page = await _evidence(session)
 		finally:
 			await _close_provider(provider)
 			shutil.rmtree(workdir, ignore_errors=True)
 
-	report = _report(agent)
+	report = read or _report(agent)
 	steps = agent.history.number_of_steps() if agent is not None else 0
+	answered = _model_steps(agent)
+	# Ours, not the site's: the browser never started, or the model never answered (no key, no credit, provider down).
+	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down else 'browser_error' if error and answered == 0 else ''
 
-	outcome, notes = decide_outcome(
+	d = decide_outcome(
 		RunFacts(
 			report=report,
 			timed_out=timed_out,
 			error=error,
 			captcha_on_page=captcha_on_page,
-			final_url_allowed=final_url is not None and host_allowed(final_url, req.url),
+			final_url_allowed=final_url is not None and final_url.startswith('http') and host_allowed(final_url, req.url),
 			refused_inputs=tools.blocked_inputs,
+			kind=req.kind,
+			page_text=text,
+			text_before_submit=tools.text_before_submit,
+			values=_supplied(req.values),
+			has_screenshot=shot is not None,
+			submit_pressed=tools.submit_pressed,
+			challenge_on_page=challenge,
+			steps=answered,
+			ours=ours,
+			over_cost=meter.over_ceiling,
 		)
 	)
-	return result(outcome, notes, final_url=final_url, shot=shot, steps=steps)
+	notes = d.notes if not meter.last_error or d.outcome == 'submitted' else f'{d.notes} Model: {meter.last_error}.'
+	return result(d.outcome, notes, final_url=final_url, shot=shot, steps=steps, confirmation=d.confirmation, reason=d.reason, missing=d.missing)
+
+
+def _supplied(values: dict[str, str | list[str]]) -> tuple[str, ...]:
+	"""Every string the run was given, flat."""
+	return tuple(v for value in values.values() for v in (value if isinstance(value, list) else [value]) if v.strip())
 
 
 async def _close_provider(provider: BrowserProvider) -> None:
@@ -285,8 +493,13 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	model = req.model or settings.model
 	own_mode = settings.provider == 'own'
 
-	def result(outcome: SearchOutcome, notes: str, *, candidates: list[SearchCandidate] | None = None, final_url: str | None = None, shot: str | None = None, steps: int = 0) -> SearchResult:
-		return SearchResult(outcome=outcome, candidates=candidates or [], finalUrl=final_url, screenshot=shot, notes=notes[:_NOTES_MAX], steps=steps, model=model, seconds=round(time.monotonic() - started, 1))
+	meter = Meter()
+
+	def result(outcome: SearchOutcome, notes: str, *, candidates: list[SearchCandidate] | None = None, final_url: str | None = None, shot: str | None = None, steps: int = 0, reason: str = '') -> SearchResult:
+		return SearchResult(
+			outcome=outcome, candidates=candidates or [], finalUrl=final_url, screenshot=shot, notes=notes[:_NOTES_MAX], steps=steps, model=model,
+			seconds=round(time.monotonic() - started, 1), reason=reason, costUsd=meter.cost_usd, promptTokens=meter.prompt_tokens, completionTokens=meter.completion_tokens,
+		)
 
 	if not on_domains(req.url, req.domains):
 		return result('failed', 'The search URL is not on the site\'s domains.')
@@ -296,8 +509,13 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		return result('failed', 'The address is not on the public internet.')
 	if llm is None and req.useAi:
 		if not settings.openrouter_api_key:
-			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
+			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.', reason='no_model_key')
 		llm = make_llm(model, settings)
+	if llm is not None:
+		meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
+
+	async def over_ceiling() -> bool:
+		return meter.over_ceiling
 
 	workdir = Path(tempfile.mkdtemp(prefix='sepia-search-'))
 	provider = make_provider(settings, req.cloudCredentials)
@@ -310,6 +528,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	shot: str | None = None
 	captcha_on_page = False
 	read: list[CandidateReport] = []  # listings code read off the results page; the agent is then not needed
+	opened = False
 	deadline = started + req.timeoutSeconds - _EVIDENCE_RESERVE
 	# One teardown for the whole job: whatever happens, the provider is closed (and the workdir removed) after
 	# the evidence and the listing screenshots, even on an error, a timeout or a cancellation.
@@ -318,6 +537,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			session = await provider.open(workdir, search_allowed_domains(req.domains), req.timeoutSeconds)
 			await asyncio.wait_for(session.start(), timeout=60)
 			await _block_file_chooser(session)
+			opened = True
 			# Fill the site's own search form in code when we clearly can; the agent then starts on the results page.
 			initial_actions = [{'navigate': {'url': req.url, 'new_tab': False}}]
 			if await _prepare_search_page(session, req):
@@ -341,6 +561,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 					enable_signal_handler=False,
 					generate_gif=False,
 					file_system_path=str(workdir / 'agent-fs'),
+					register_should_stop_callback=over_ceiling,
 				)
 				agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
 				# Half the budget for searching; the rest is for the listing screenshots.
@@ -383,7 +604,9 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	if not read and not req.useAi and error is None and not captcha_on_page:
 		return result('failed', 'Plain code found nothing it could read on this page.', final_url=final_url, shot=shot)
 	outcome, notes = decide_search_outcome(report, len(candidates), captcha_on_page=captcha_on_page, timed_out=timed_out, error=error, refused=tools.blocked_inputs + tools.blocked_urls)
-	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps)
+	# Ours, not the site's: the browser never started, or the model never answered. The caller keeps it off the site's record.
+	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down and report is None else ''
+	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps, reason=ours)
 
 
 async def _prepare_search_page(session: BrowserSession, req: SearchRequest) -> bool:
@@ -451,6 +674,16 @@ async def _listing_screenshot(session: BrowserSession, url: str, domains: list[s
 	except Exception:
 		log.warning('could not screenshot a listing', exc_info=True)
 		return None
+
+
+def _model_steps(agent: Agent | None) -> int:
+	"""Steps the model itself answered. Step 0 is our own opening of the page, not the model's."""
+	if agent is None:
+		return 0
+	try:
+		return sum(1 for h in agent.history.history if h.model_output is not None and getattr(h.metadata, 'step_number', 1) > 0)
+	except Exception:
+		return 0
 
 
 def _report(agent: Agent | None) -> FormReport | None:

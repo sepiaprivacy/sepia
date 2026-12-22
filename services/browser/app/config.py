@@ -51,6 +51,11 @@ def _int(name: str, default: int) -> int:
 	return int(raw) if raw and raw.strip() else default
 
 
+def _float(name: str, default: float) -> float:
+	raw = os.getenv(name)
+	return float(raw) if raw and raw.strip() else default
+
+
 @dataclass(frozen=True)
 class Settings:
 	openrouter_api_key: str | None
@@ -74,6 +79,12 @@ class Settings:
 	# Which model providers may serve a request (see provider_preferences below).
 	openrouter_zdr: bool = True
 	openrouter_providers: tuple[str, ...] = ()
+	# Model spend one job may reach before it is stopped (US dollars; 0 = no ceiling).
+	max_cost_usd: float = 0.5
+	# Prompt plus completion tokens one job may use (0 = no ceiling). The stop that works when no cost is reported.
+	max_tokens: int = 1_000_000
+	# Longest a job may wait for a free browser before it is turned away, unstarted, with 503.
+	queue_wait_seconds: int = 120
 
 	def __post_init__(self) -> None:
 		if self.provider not in PROVIDERS:
@@ -127,6 +138,9 @@ class Settings:
 			cdp_headers=_cdp_headers(os.getenv('BROWSER_CDP_HEADERS')),
 			openrouter_zdr=(os.getenv('OPENROUTER_ZDR') or '').strip().lower() not in ('off', '0', 'false', 'no'),
 			openrouter_providers=tuple(p.strip().lower() for p in os.getenv('OPENROUTER_PROVIDERS', '').split(',') if p.strip()),
+			max_cost_usd=max(0.0, _float('BROWSER_MAX_COST_USD', 0.5)),
+			max_tokens=max(0, _int('BROWSER_MAX_TOKENS', 1_000_000)),
+			queue_wait_seconds=max(0, _int('BROWSER_QUEUE_WAIT_SECONDS', 120)),
 		)
 
 

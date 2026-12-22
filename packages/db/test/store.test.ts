@@ -159,27 +159,133 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(await store.readFile(run!.screenshotKey!)).toEqual(png)
   })
 
+  it('keeps a run\'s evidence and cost; what was written from the broker\'s page is encrypted; one job key is one run', async () => {
+    const result = {
+      outcome: 'unconfirmed' as const, finalUrl: 'https://x.example/confirm?token=SECRET', screenshot: null, notes: 'Agent note: Jordan Lee saw nothing.', steps: 9, model: 'm', seconds: 40,
+      kind: 'confirm' as const, confirmation: 'Thank you, Jordan Lee', filled: ['fullName', 'email'], submitPressed: true, missing: ['birth_date' as const], reason: 'confirmation_not_on_page', costUsd: 0.0421, promptTokens: 9000, completionTokens: 300,
+    }
+    const meta = { url: 'https://x.example/start?token=SECRET', jobKey: 'req-0000aaaa:confirm:3' }
+    const id = await store.addFormRun(userId, 'req-0000aaaa', result, meta)
+    // Two copies of one turn storing the same attempt: one row.
+    expect(await store.addFormRun(userId, 'req-0000aaaa', result, meta)).toBe(id)
+    expect(await store.getFormRun(userId, id)).toMatchObject({
+      outcome: 'unconfirmed', kind: 'confirm', finalUrl: result.finalUrl, startUrl: meta.url, notes: result.notes, confirmation: result.confirmation,
+      filled: ['fullName', 'email'], submitPressed: true, missing: ['birth_date'], reason: 'confirmation_not_on_page', costUsd: 0.0421,
+    })
+    const [row] = await db.$client`select notes, final_url, start_url, confirmation, cost_usd, prompt_tokens, completion_tokens from form_runs where id = ${id}`
+    for (const col of ['notes', 'final_url', 'start_url', 'confirmation']) expect(isEncrypted(row![col]), col).toBe(true)
+    expect(JSON.stringify(row)).not.toMatch(/SECRET|Jordan/)
+    expect(row).toMatchObject({ cost_usd: 0.0421, prompt_tokens: 9000, completion_tokens: 300 })
+    const mine = (await store.formAttempts(userId)).filter((a) => a.kind === 'confirm')
+    expect(mine).toEqual([{ ref: 'req-0000aaaa', outcome: 'unconfirmed', at: expect.any(Number), kind: 'confirm', startUrl: meta.url, finalUrl: result.finalUrl, submitPressed: true, missing: ['birth_date'], reason: 'confirmation_not_on_page' }])
+    // A run stored before notes were encrypted still reads back.
+    await db.$client`update form_runs set notes = 'plain old note', final_url = 'https://x.example/old' where id = ${id}`
+    expect(await store.getFormRun(userId, id)).toMatchObject({ notes: 'plain old note', finalUrl: 'https://x.example/old' })
+  })
+
+  it('stores what a people-search search and opt-out cost', async () => {
+    const who = 'user_cost_test'
+    await store.addSiteResult(who, 'scan1', 'spokeo', { outcome: 'found', candidates: 1, notes: '', finalUrl: null, screenshot: null, steps: 12, costUsd: 0.061 })
+    await store.addOptOutRun(who, 'lst1', { kind: 'opt_out', dryRun: false, result: { outcome: 'submitted', finalUrl: null, screenshot: null, notes: '', steps: 18, model: 'm', seconds: 60, costUsd: 0.12 } })
+    expect((await db.$client`select steps, cost_usd from people_search_results where user_id = ${who}`)[0]).toEqual({ steps: 12, cost_usd: 0.061 })
+    expect((await db.$client`select steps, cost_usd from people_search_opt_outs where user_id = ${who}`)[0]).toEqual({ steps: 18, cost_usd: 0.12 })
+  })
+
+  it('counts a profile\'s browser outages in a row, across forms and opt-outs, and passes over a job that merely hung', async () => {
+    const who = 'user_outage_test'
+    const run = (outcome: 'failed' | 'unavailable', reason?: string) => ({ outcome, finalUrl: null, screenshot: null, notes: '', steps: 0, model: '', seconds: 1, ...(reason ? { reason } : {}) })
+    const tick = () => new Promise((ok) => setTimeout(ok, 3))
+    expect(await store.browserOutages(who)).toEqual({ outages: 0, lastAt: 0 })
+    await store.addFormRun(who, 'req-out1', run('unavailable', 'model_error'))
+    await tick()
+    await store.addFormRun(who, 'req-out1', run('failed'))
+    await tick()
+    // Since the last run that reached a site: a form, an opt-out, and a job that hung (not our service being down).
+    await store.addFormRun(who, 'req-out2', run('unavailable', 'unreachable'))
+    await tick()
+    await store.addOptOutRun(who, 'lst-out', { kind: 'opt_out', dryRun: false, result: run('unavailable') })
+    await tick()
+    await store.addFormRun(who, 'req-out3', run('unavailable', 'abandoned'))
+    const o = await store.browserOutages(who)
+    expect(o.outages).toBe(2)
+    expect(Date.now() - o.lastAt).toBeLessThan(5000)
+    expect((await store.formAttempts(who)).map((a) => a.reason)).toEqual(['model_error', null, 'unreachable', 'abandoned'])
+    // Another profile's outages are not this one's.
+    expect(await store.browserOutages('user_outage_other')).toEqual({ outages: 0, lastAt: 0 })
+    await store.addFormRun(who, 'req-out1', run('failed'))
+    expect((await store.browserOutages(who)).outages).toBe(0)
+    // "Every browser was taken" as the latest outage is marked: a busy hour is waited out for less long.
+    await tick()
+    await store.addFormRun(who, 'req-out1', run('unavailable', 'queue_full'))
+    expect(await store.browserOutages(who)).toMatchObject({ outages: 1, busy: true })
+  })
+
+  it('adds up what a profile\'s browser runs cost, and counts profiles over the cap for the operator', async () => {
+    const who = 'user_spend_test'
+    const base = { finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1 }
+    await store.addFormRun(who, 'req-sp1', { ...base, outcome: 'failed', costUsd: 1.25 })
+    await store.addFormRun(who, 'req-sp1', { ...base, outcome: 'failed', costUsd: null })
+    await store.addOptOutRun(who, 'lst-sp', { kind: 'opt_out', dryRun: false, result: { ...base, outcome: 'submitted', costUsd: 0.75 } })
+    await store.addSiteResult(who, 'scan-sp', 'spokeo', { outcome: 'found', candidates: 1, notes: '', finalUrl: null, screenshot: null, steps: 3, costUsd: 1.5 })
+    expect(await store.modelSpend(who, 0)).toBeCloseTo(3.5, 6)
+    expect(await store.modelSpend(who, Date.now() + 1000)).toBe(0)
+    expect(await store.modelSpend('user_spend_nobody', 0)).toBe(0)
+    const before = (await store.removalHealth({ monthUsd: 1000, yearUsd: 1000 })).overCap
+    expect((await store.removalHealth({ monthUsd: 3, yearUsd: 1000 })).overCap).toBe((before ?? 0) + 1)
+    // Asked for without caps, nobody is counted; a cap of 0 is switched off.
+    expect((await store.removalHealth()).overCap).toBeUndefined()
+    expect((await store.removalHealth({ monthUsd: 0, yearUsd: 0 })).overCap).toBe(0)
+    // A long outage is on the report too.
+    await store.addEvent(who, { actor: 'system', kind: 'browser_outage', ref: null, summary: 'x' })
+    expect((await store.removalHealth()).outageAlerts).toBeGreaterThanOrEqual(1)
+  })
+
+  it('a stuck request keeps its reason and the broker\'s links (encrypted), and is on the operator\'s list with its last run', async () => {
+    const who = 'user_stuck_test'
+    const asked = transition(transition(newRequest('req-0000ssss', 'stuck-broker', 'us-ca'), { type: 'sent', at: 1000 }).request, { type: 'reply', at: 2000, kind: 'verify_link', links: ['https://stuck-broker.example/confirm?t=SECRET'] }).request
+    await store.saveRequest(who, asked)
+    expect(await store.getRequest(who, asked.ref)).toMatchObject({ state: 'verify_needed', links: ['https://stuck-broker.example/confirm?t=SECRET'], retryFrom: 2000 })
+    const [raw] = await db.$client`select links from requests where ref = ${asked.ref}`
+    expect(JSON.stringify(raw)).not.toContain('SECRET')
+    await store.addFormRun(who, asked.ref, { outcome: 'failed', finalUrl: 'https://stuck-broker.example/expired', screenshot: Buffer.from('89504e47', 'hex').toString('base64'), notes: 'The page says this link no longer works.', steps: 0, model: 'm', seconds: 3, kind: 'confirm', reason: 'link_expired', costUsd: 0 })
+    await store.saveRequest(who, transition(asked, { type: 'stuck', at: 3000, reason: 'verify_failed' }).request)
+    expect(await store.getRequest(who, asked.ref)).toMatchObject({ state: 'stuck', stuckReason: 'verify_failed' })
+    const stuck = (await store.stuckRequests()).filter((s) => s.brokerId === 'stuck-broker')
+    expect(stuck).toMatchObject([{ userId: who, ref: asked.ref, reason: 'verify_failed', lastRun: { outcome: 'failed', reason: 'link_expired', notes: 'The page says this link no longer works.', screenshotKey: expect.any(String) } }])
+    const health = (await store.removalHealth()).brokers.find((b) => b.brokerId === 'stuck-broker')!
+    expect(health).toMatchObject({ states: { stuck: 1 }, stuckWhy: { verify_failed: 1 } })
+    // Re-queued by the operator: back to waiting for the link, and off the list.
+    await store.saveRequest(who, transition((await store.getRequest(who, asked.ref))!, { type: 'retry', at: 4000 }).request)
+    expect(await store.getRequest(who, asked.ref)).toMatchObject({ state: 'verify_needed', retryFrom: 4000 })
+    expect((await store.getRequest(who, asked.ref))!.stuckReason).toBeUndefined()
+    expect((await store.stuckRequests()).filter((s) => s.brokerId === 'stuck-broker')).toEqual([])
+  })
+
   it('sums up how removal goes per broker, with nobody named', async () => {
     const other = 'user_health_test'
     const r = { ...newRequest('req-0000hhhh', 'health-broker', 'us-ca', 'form'), state: 'form_needed' as const }
     await store.saveRequest(other, r)
-    for (const outcome of ['failed', 'captcha_failed', 'failed'] as const) await store.addFormRun(other, r.ref, { outcome, finalUrl: null, screenshot: null, notes: 'Jordan Lee', steps: 1, model: 'm', seconds: 1 })
+    for (const outcome of ['failed', 'captcha_failed', 'failed'] as const) await store.addFormRun(other, r.ref, { outcome, finalUrl: null, screenshot: null, notes: 'Jordan Lee', steps: 1, model: 'm', seconds: 1, costUsd: 0.05 })
     await store.addEvent(other, { actor: 'agent', kind: 'letter_failed', ref: r.ref, summary: 'x' })
     expect((await store.formAttempts(other)).map((a) => a.outcome)).toEqual(['failed', 'captcha_failed', 'failed'])
     const health = await store.removalHealth()
-    expect(health.brokers.find((b) => b.brokerId === 'health-broker')).toEqual({ brokerId: 'health-broker', states: { form_needed: 1 }, forms: { failed: 2, captcha_failed: 1 }, mail: { letter_failed: 1 }, lastFormAt: expect.any(Number) })
+    // What the form runs cost is summed per broker, so the operator sees where the money goes.
+    expect(health.brokers.find((b) => b.brokerId === 'health-broker')).toEqual({ brokerId: 'health-broker', states: { form_needed: 1 }, forms: { failed: 2, captcha_failed: 1 }, mail: { letter_failed: 1 }, lastFormAt: expect.any(Number), formCostUsd: 0.15 })
     expect(JSON.stringify(health)).not.toMatch(/Jordan|user_/)
   })
 
   it('leaves alone what fails for everyone, until a week passes or it works', async () => {
-    const run = async (n: number, broker: string, outcome: 'failed' | 'submitted', model = 'm') => {
+    const run = async (n: number, broker: string, outcome: 'failed' | 'submitted' | 'unavailable', model = 'm', kind: 'form' | 'confirm' = 'form') => {
       const r = newRequest(`req-dead-${broker}-${n}`, broker, 'us-ca', 'form')
       await store.saveRequest(`dead_user_${n}`, r)
-      await store.addFormRun(`dead_user_${n}`, r.ref, { outcome, finalUrl: null, screenshot: null, notes: '', steps: 1, model, seconds: 1 })
+      await store.addFormRun(`dead_user_${n}`, r.ref, { outcome, finalUrl: null, screenshot: null, notes: '', steps: 1, model, seconds: 1, kind })
       await new Promise((ok) => setTimeout(ok, 2))
     }
     for (let n = 0; n < 4; n++) await run(n, 'dead-form', 'failed')
     for (let n = 0; n < 4; n++) await run(n, 'outage', 'failed', '')
+    // Our own outages, and confirmation links that failed, say nothing about a broker's form.
+    for (let n = 0; n < 4; n++) await run(n, 'our-outage', 'unavailable')
+    for (let n = 0; n < 4; n++) await run(n, 'bad-links', 'failed', 'm', 'confirm')
     for (let n = 0; n < 3; n++) await run(n, 'unlucky', 'failed')
     expect((await store.deadEnds()).brokers.size).toBe(0) // nothing has worked since: it may be us
     await run(9, 'works', 'submitted')
@@ -188,6 +294,8 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     await run(5, 'dead-form', 'submitted')
     expect((await store.deadEnds()).brokers.size).toBe(0)
     for (const [i, outcome] of (['failed', 'captcha_failed', 'blocked', 'failed'] as const).entries()) await store.addSiteResult('dead_user', `scan${i}`, 'dead-site', { outcome, candidates: 0, notes: '', finalUrl: null, screenshot: null })
+    // Searches our own side could not run say nothing about the site.
+    for (let i = 0; i < 4; i++) await store.addSiteResult('dead_user', `out${i}`, 'healthy-site', { outcome: 'failed', candidates: 0, notes: '', finalUrl: null, screenshot: null, reason: 'unreachable' })
     await store.addSiteResult('dead_user', 'scan9', 'good-site', { outcome: 'none', candidates: 0, notes: '', finalUrl: null, screenshot: null })
     expect([...(await store.deadEnds()).sites]).toEqual(['dead-site'])
   })

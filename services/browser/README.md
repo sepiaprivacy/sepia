@@ -1,7 +1,8 @@
 # Sepia browser service
 
 `POST /fill` takes one data-broker privacy form job and has an AI browser agent open the page, type only the values it
-was given, get through the CAPTCHA, submit once and return evidence. Built on the open-source
+was given, submit once and return evidence that code has checked. A run that cannot show a confirmation is reported
+as `unconfirmed`, never as done. Built on the open-source
 [Browser Use](https://github.com/browser-use/browser-use) agent (pinned `browser-use==0.13.14`) driving the Chromium
 build that Playwright installs, with a vision model from OpenRouter.
 
@@ -78,8 +79,37 @@ curl -s localhost:8790/fill -H 'content-type: application/json' -d '{
 }' | jq 'del(.screenshot)'
 ```
 
-Callers should allow `timeoutSeconds` + about 60 s, plus queue wait, as their HTTP timeout. When more than
-`BROWSER_CONCURRENCY` jobs run and `BROWSER_QUEUE_MAX` wait, `/fill` answers `503` with `Retry-After: 60`.
+Callers should allow `BROWSER_QUEUE_WAIT_SECONDS` + `timeoutSeconds` + about 60 s as their HTTP timeout. `/fill`
+answers `503` with `Retry-After: 60` when `BROWSER_CONCURRENCY` jobs run and `BROWSER_QUEUE_MAX` wait, or when a job
+got no browser within `BROWSER_QUEUE_WAIT_SECONDS`. A `503` job was never started, so it is safe to send again.
+
+### One form, one run: `jobKey`
+
+Send a `jobKey` (one per attempt at one request, for example `req-1a2b3c4d:form:2`) and the service runs that form
+once, whatever happens to the connection:
+
+- The job runs in its own task. A caller that hangs up does not stop it.
+- A second `POST /fill` with the same key joins the running job, or gets the stored result. It never starts the form
+  again.
+- `GET /fill/{jobKey}` returns the result (`200`), `202` while the job is queued or running, `404` for an unknown key.
+  Results are kept in memory for 30 minutes (the newest 16).
+
+### What comes back
+
+Besides `outcome`, `finalUrl`, `screenshot`, `notes`, `steps`, `model` and `seconds`:
+
+| Field | |
+|---|---|
+| `confirmation` | What the confirmation page said, found word for word by code in the visible text of the final page. Empty unless `submitted`. |
+| `filled` | Keys of the values that were typed or selected. Never the values. |
+| `submitPressed` | A button was pressed after the last typed value: the form may have been sent, whatever the outcome. |
+| `missing` | What a required field asked for that the run was not given (`birth_date`, `phone`, `id_document`, ...). |
+| `reason` | A short fixed word for why the run ended as it did (`confirmation_not_on_page`, `link_expired`, `model_error`, ...). |
+| `costUsd`, `promptTokens`, `completionTokens` | Model spend for the run as OpenRouter reported it. `costUsd` is `null` when no cost was reported. |
+
+Outcomes: `submitted`, `unconfirmed`, `blocked`, `needs_id`, `captcha_failed`, `not_found`, `failed`, `unavailable`.
+`unavailable` means our side failed (the browser did not start, the model never answered, no key): the site was not
+at fault and the caller must not count it against the broker.
 
 ## Try a real broker form
 
@@ -111,6 +141,10 @@ always headless, healthcheck on `/health`. In compose give the service `shm_size
 | `BROWSER_MODEL` | `openai/gpt-6.1-terra` | Vision-capable OpenRouter model id. A request's `model` overrides it. |
 | `BROWSER_CONCURRENCY` | `2` | Jobs that run at once (each is one Chromium, ~300–500 MB). |
 | `BROWSER_QUEUE_MAX` | `20` | Jobs that may wait; beyond that `503`. |
+| `BROWSER_QUEUE_WAIT_SECONDS` | `120` | Longest a job waits for a free browser before it is turned away unstarted (`503`). |
+| `BROWSER_MAX_COST_USD` | `0.5` | Model spend one job may reach before it is stopped (`0` = no ceiling). |
+| `BROWSER_MAX_TOKENS` | `1000000` | Prompt plus completion tokens one job may use before it is stopped (`0` = no ceiling). The stop that still works when the provider reports no cost. |
+| `OPENROUTER_ZDR`, `OPENROUTER_PROVIDERS` | on, any | Which model providers may see prompts and screenshots. Every request carries `data_collection: deny` and cannot be switched to allow; `OPENROUTER_ZDR=off` drops the zero-retention rule for a model with no such endpoint; `OPENROUTER_PROVIDERS` is an allow-list. A model with no provider that meets the rules ends every job as `unavailable`. |
 | `BROWSER_HEADLESS` | `true` | `false` shows the window (local only). |
 | `BROWSER_MAX_STEPS` | `40` | Agent steps per job. The job's `timeoutSeconds` also applies. |
 | `BROWSER_CAPTCHA_ATTEMPTS` | `3` | How many tries the agent gets at a CAPTCHA before `captcha_failed`. |
@@ -136,15 +170,38 @@ Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded 
 3. The model only gets page actions: click, input, select, scroll, keys, navigate, tabs, done. Removed: file upload,
    search engines, JavaScript evaluation, file writing, PDF saving. Clicking a file input never opens a chooser.
 4. `input` is checked against the request's values: anything else is refused, except a short answer typed into a
-   CAPTCHA box. `send_keys` may press control keys only.
+   CAPTCHA box (a field whose own attributes say so, or one inside a CAPTCHA widget; never a field that holds personal
+   data). `send_keys` may press one key or one shortcut per call, nothing that types text. `select_dropdown` may pick
+   one of the values (a state's name for its code, a country's name for its code) or an option about the request
+   itself (its type, who is asking); a made-up state, birth month or title is refused.
 5. CAPTCHAs: the agent sees the screenshot (vision) and the DOM, including cross-origin iframes. It clicks the
    checkbox of hCaptcha / reCAPTCHA / Turnstile, and for image challenges clicks the tiles by coordinates and presses
    Verify, like a person, for up to `BROWSER_CAPTCHA_ATTEMPTS` tries. No solver service, no stealth or fingerprint
    tricks.
-6. The model ends with a structured report (`outcome`, `notes`, `confirmation`, `captcha`). The service then checks
-   what it can itself: a `submitted` whose final page is off the allowed domains becomes `failed`; an unfinished run
-   with a CAPTCHA still on the page becomes `captcha_failed`; a timeout becomes `failed`. The final page is always
-   screenshotted.
+6. The model ends with a structured report (`outcome`, `notes`, `confirmation`, `captcha`, `missing`). Code then
+   decides the outcome (`app/agent.py` `decide_outcome`). `submitted` needs all of: the final page on an allowed
+   domain, a screenshot, no visible human check left, a button pressed after the last typed value, and a
+   confirmation that is in the visible text of the final page word for word and was not in the visible text before
+   the press. Both readings are taken the same way (`app/evidence.py` `page_text`: what a person can read, in the
+   page and in embedded frames, never an attribute, a placeholder or a field's value). A quote that is one of the
+   values the run typed, or that reads as an error message, is not a confirmation. Anything less is `unconfirmed`. A
+   run cut off after a button press is `unconfirmed` too, because the form may have been sent. A form the model
+   claims to have sent with no button pressed was not sent: `failed`, reason `submit_not_pressed`.
+   `needs_id` needs an identity document or ID number in `missing`; a date of birth, phone number or address the run
+   was not given is `blocked` with that item in `missing`.
+7. `kind: "confirm"` is for the page behind a "confirm your request" link. Code opens the link once and reads the
+   page. Bad news wins: a page that says the link has expired, is invalid or was already used, or that something
+   went wrong, is `failed` with reason `link_expired`, whatever else it says. Code alone reports `submitted` only
+   for a sentence about the request itself ("your request has been confirmed", "we received your request", "you have
+   been opted out") with no negation in it; "thank you", "verified by", "check your email" and "reference number"
+   decide nothing. Every other page goes to the model: its quote must be on the page, and with no button pressed the
+   quoted sentence must itself say something was done ("Success! You're all set."), with no negation. If the page
+   wants a button pressed, the agent continues on the page already open, so a one-time link is never visited twice.
+8. Text the model wrote after reading the page (`notes`, `confirmation`) has links, email addresses and phone
+   numbers removed before it is returned (`app/evidence.py` `clean`): it is shown to the customer. A reference
+   number survives: one with letters or dashes always, one made of ten or eleven digits only when the page calls it
+   a reference or it is all that was quoted.
+9. Logs carry the host of a form address only. Confirmation links hold one-time tokens.
 
 ## People-search: `POST /search`
 
@@ -163,6 +220,8 @@ construction:
 - The model's report is a pydantic `SearchReport`; listing links off the site's domains are dropped. Code, not the
   model, then opens each listing (pausing between them) and takes its screenshot.
 - Logs carry the site's host only, never the search URL or inputs (they hold the person's name).
+- The result carries `costUsd` and tokens like `/fill`. `reason` is set when our side failed and not the site
+  (`no_model_key`, `model_error`, `browser_error`): the caller keeps such a search off the site's failure record.
 
 ```bash
 curl -s localhost:8790/search -H 'content-type: application/json' -d '{
@@ -183,7 +242,11 @@ uv run pytest -m llm -s          # also real-model runs (needs OPENROUTER_API_KE
 
 The end-to-end tests run real Chromium and the real Browser Use loop against a local fixture site, with a scripted
 model (`tests/scripted_llm.py`) standing in for the LLM. They check: fill and submit exactly once with a confirmation
-and screenshot; a refused attempt to type an unprovided date of birth ends in `needs_id` with nothing submitted;
-`not_found`; job timeout; off-site navigation is blocked. `tests/test_live_llm.py` runs a real model on the same
+code found on the page, a screenshot and the list of filled fields; a model that claims `submitted` on a page that
+never confirmed ends as `unconfirmed`, also when it quotes a value it typed, a placeholder or an aria-label of a form
+that came back unchanged; another site's embedded frame is read by its visible text only; a refused attempt to type an unprovided date of birth ends as `blocked` with
+`birth_date` missing and nothing submitted; a refused dropdown choice; `not_found`; job timeout; off-site navigation
+is blocked; a confirmation link read by code with no model call and opened once; an expired link, also one with a
+thank-you footer; a confirmation button pressed once; a run stopped at its cost ceiling. `tests/test_live_llm.py` runs a real model on the same
 form and on a page with hCaptcha's official test sitekey `10000000-ffff-ffff-ffff-000000000001` (always passes).
 `python tests/fixture_site.py` serves the fixture pages on port 8799 for manual runs.

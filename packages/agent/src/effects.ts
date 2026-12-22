@@ -267,8 +267,7 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
         break
       case 'verify': {
         await store.addEvent(userId, { actor: 'system', kind: 'verify_needed', ref, summary: `${broker.name} asked to confirm the request by a link. Your agent will open it.` })
-        const links = request.verify?.links ?? []
-        outcomes.push({ effect: 'verify', ok: true, note: `confirmation needed: call open_verification_link("${ref}", url) with the one link that confirms the request, out of: ${links.join(' , ')}` })
+        outcomes.push({ effect: 'verify', ok: true, note: `confirmation needed: call open_verification_link("${ref}"); code stored the link from the broker's email and opens it by itself if you do not` })
         break
       }
       case 'hold':
@@ -277,7 +276,10 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
       case 'complaint': {
         // No card per broker: the API gathers these into one packet per regulator and one weekly card (complaints.ts).
         const regulator = regulatorIn(law(request.jurisdiction), 'your')
-        const why = effect.reason === 'refused' ? 'refused twice' : 'did not complete the request after a reminder and a final notice'
+        // A broker with no email address gets its reminders through its web form, and those visits can fail: say only
+        // what is certain. The dated record of each try is in the request's history.
+        const silence = request.channel === 'form' ? 'did not complete the request submitted through its web form (Sepia tried to remind it through the same form)' : 'did not complete the request after a reminder and a final notice'
+        const why = effect.reason === 'refused' ? 'refused twice' : silence
         await store.addEvent(userId, { actor: 'system', kind: 'complaint_ready', ref, summary: `${broker.name} ${why}. It goes into your complaint packet for ${regulator}.`, data: { reason: effect.reason } })
         outcomes.push({ effect: 'complaint', ok: true, note: `added to the complaint packet for ${regulator}` })
         break

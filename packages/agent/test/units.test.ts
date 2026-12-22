@@ -1,7 +1,7 @@
 import { brokers as registry } from '@sepia/broker-data'
 import type { FillRequest } from '@sepia/contracts'
 import { letter, newRequest, REPLY_KINDS, transition } from '@sepia/core'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { applyEffects, applyTransition, createBrokerDirectory, createBrowserClient, readConfig, skill } from '../src/index.ts'
 import { ALL_TOOLS } from '../src/tools.ts'
 import { toolParameters } from '../src/harness.ts'
@@ -13,7 +13,7 @@ const fillReq: FillRequest = { url: 'https://acme-data.com/privacy', values: { f
 const okResult = { outcome: 'submitted', finalUrl: 'https://acme-data.com/done', screenshot: null, notes: 'ok', steps: 4, model: 'm', seconds: 12 }
 
 describe('createBrowserClient', () => {
-  it('posts the FillRequest to BROWSER_URL/fill with a timeout 30s past the service timeout, and validates the result', async () => {
+  it('posts the FillRequest to BROWSER_URL/fill and validates the result', async () => {
     let seen: { url: string; init: RequestInit } | undefined
     const fetch = (async (url: string, init: RequestInit) => {
       seen = { url, init }
@@ -26,15 +26,64 @@ describe('createBrowserClient', () => {
     expect(seen!.init.signal).toBeInstanceOf(AbortSignal)
   })
 
-  it('rejects an invalid result and a failing service', async () => {
-    const bad = (async () => new Response(JSON.stringify({ outcome: 'great' }), { status: 200 })) as unknown as typeof fetch
-    await expect(createBrowserClient({}, { fetch: bad }).fill(fillReq)).rejects.toThrow(/invalid result/)
+  it('an answer it cannot read is unconfirmed, not an outage: the job ran and the form may have been sent', async () => {
+    for (const body of [JSON.stringify({ outcome: 'great' }), 'not json at all']) {
+      const bad = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch
+      // Never thrown (that became "unavailable", and the form was sent again within the hour).
+      expect(await createBrowserClient({}, { fetch: bad }).fill(fillReq)).toMatchObject({ outcome: 'unconfirmed', reason: 'invalid_result', submitPressed: true })
+    }
+  })
+
+  it('reports our own outages as unavailable: nothing ran, nothing counts against the broker', async () => {
     const down = (async () => new Response('boom', { status: 502 })) as unknown as typeof fetch
-    await expect(createBrowserClient({}, { fetch: down }).fill(fillReq)).rejects.toThrow(/502/)
-    const timeout = (async () => {
-      throw Object.assign(new Error('t'), { name: 'TimeoutError' })
+    expect(await createBrowserClient({}, { fetch: down }).fill(fillReq)).toMatchObject({ outcome: 'unavailable', reason: 'service_error', model: '' })
+    // Turned away by the queue before it started.
+    const busy = (async () => new Response('{"detail":"queue full"}', { status: 503, headers: { 'retry-after': '60' } })) as unknown as typeof fetch
+    expect(await createBrowserClient({}, { fetch: busy }).fill(fillReq)).toMatchObject({ outcome: 'unavailable', reason: 'queue_full' })
+    const refused = (async () => {
+      throw new TypeError('fetch failed')
     }) as unknown as typeof fetch
-    await expect(createBrowserClient({}, { fetch: timeout }).fill(fillReq)).rejects.toThrow(/timed out after 180s/)
+    const none = await createBrowserClient({}, { fetch: refused }).fill(fillReq)
+    expect(none).toMatchObject({ outcome: 'unavailable', reason: 'unreachable' })
+    expect(none.submitPressed).toBeUndefined()
+  })
+
+  it('waits for the queue, the job and its teardown before giving up', async () => {
+    let signal: AbortSignal | undefined
+    const spy = vi.spyOn(AbortSignal, 'timeout')
+    const fetch = (async (_url: string, init: RequestInit) => {
+      signal = init.signal as AbortSignal
+      return new Response(JSON.stringify(okResult), { status: 200 })
+    }) as unknown as typeof globalThis.fetch
+    await createBrowserClient({ BROWSER_QUEUE_WAIT_SECONDS: '100' }, { fetch }).fill(fillReq)
+    expect(signal).toBeInstanceOf(AbortSignal)
+    // 100 s in the queue + the job's 60 s + 90 s for teardown and the network.
+    expect(spy).toHaveBeenCalledWith(250_000)
+    spy.mockRestore()
+  })
+
+  it('picks a running job up by its key when the connection drops, and never sends the form again', async () => {
+    const keyed = { ...fillReq, jobKey: 'req-1a2b3c4d:form:0' }
+    const seen: string[] = []
+    let polls = 0
+    const fetch = (async (url: string, init?: RequestInit) => {
+      seen.push(`${init?.method ?? 'GET'} ${url}`)
+      if (init?.method === 'POST') throw Object.assign(new Error('t'), { name: 'TimeoutError' })
+      return ++polls < 3 ? new Response('{"status":"running"}', { status: 202 }) : new Response(JSON.stringify(okResult), { status: 200 })
+    }) as unknown as typeof globalThis.fetch
+    const res = await createBrowserClient({ BROWSER_URL: 'http://browser:8790' }, { fetch, sleep: async () => {} }).fill(keyed)
+    expect(res).toEqual(okResult)
+    expect(seen).toEqual(['POST http://browser:8790/fill', ...Array(3).fill('GET http://browser:8790/fill/req-1a2b3c4d%3Aform%3A0')])
+  })
+
+  it('a job whose result is lost is unconfirmed, because the form may have been sent', async () => {
+    const lostFetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') throw Object.assign(new Error('t'), { name: 'TimeoutError' })
+      return new Response('{"detail":"unknown job"}', { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+    const res = await createBrowserClient({}, { fetch: lostFetch, sleep: async () => {} }).fill({ ...fillReq, jobKey: 'req-1a2b3c4d:form:0' })
+    // Not "failed" (it would be sent again at once) and not "unavailable" (it would be sent again within the hour).
+    expect(res).toMatchObject({ outcome: 'unconfirmed', reason: 'lost', submitPressed: true })
   })
 })
 

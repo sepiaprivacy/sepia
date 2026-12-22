@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse
 from pydantic import BaseModel, Field
 
 from .domains import on_domains
+from .evidence import clean
 from .models import SearchInputs, SearchOutcome, SearchRequest
 
 
@@ -167,7 +168,8 @@ def decide_search_outcome(report: SearchReport | None, kept: int, *, captcha_on_
 	else:
 		outcome = report.outcome
 		if report.notes.strip():
-			notes.append(report.notes.strip())
+			# Written by the model from the site's page, and shown to the customer: no links, addresses or phone numbers.
+			notes.append(clean(report.notes))
 		if outcome == 'found' and kept == 0:
 			outcome = 'none'
 			notes.append('No listing link on the site itself was reported.')

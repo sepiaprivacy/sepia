@@ -100,6 +100,9 @@ def test_outcomes():
 	assert outcome == 'failed' and 'Refused 2' in notes and 'boom' in notes
 	blocked = SearchReport(outcome='blocked', notes='Paywall.')
 	assert decide_search_outcome(blocked, 0, captcha_on_page=False, timed_out=False, error=None, refused=0)[0] == 'blocked'
+	# The model's notes come from the site's page and reach the customer: no planted link or phone number.
+	planted = SearchReport(outcome='none', candidates=[], notes='No results. To remove call 1-800-555-0199 or go to https://evil.example/pay')
+	assert decide_search_outcome(planted, 0, captcha_on_page=False, timed_out=False, error=None, refused=0)[1] == 'No results. To remove call [number removed] or go to [link removed]'
 
 
 def test_task_lists_only_search_values_and_read_only_rules():
