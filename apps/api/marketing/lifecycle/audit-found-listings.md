@@ -6,7 +6,7 @@ Your free audit is done. It found **{{listings}} {{listings_word}}** on people-s
 
 You can open each one in the app, with the screenshot Sepia took when it found it.
 
-With a Sepia plan, your agent writes to the brokers on its list in your name and follows each request to an answer. For listings like these, it tries each site's own opt-out form after you confirm the listing is you. That part is in testing and does not work on every site yet. It also checks the sites again every month.
+With a Sepia plan, your agent writes to the brokers on its list in your name and follows up on each request. It also checks these sites again every month. It does not send the sites' own opt-out forms for you yet, so a plan does not remove listings like these today.
 
 [See the plans]({{pricing_url}}){.button}
 
