@@ -92,7 +92,8 @@ Over a profile's cap:
 - Work that needs no model goes on: first letters (code picks the brokers and writes them from templates),
   reminders and final notices at their deadlines, and setting unverified mail aside.
 - Replies wait unread. A broker whose reply is waiting is not sent a reminder.
-- A scan reads only what plain code can read.
+- A scan reads only what plain code can read. Sites only a model can read are marked as waiting, not as failed,
+  and are searched once there is room.
 - The person sees one line a day in their activity feed saying the AI part is waiting and what continues.
 - The profile is listed in the weekly report under "Stopped by a spend cap now".
 

@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Me, PeopleSearchReport, SearchCandidate } from '@sepia/contracts'
 import { call, createFakeBrowser, scriptedModel, type FakeBrowser } from '@sepia/agent/testing'
-import { MAX_RETRY_SCANS, NOT_SEARCHABLE, RESCAN_INTERVAL_MS, rescanOnVisit, scanSites, scheduleScans, startScan } from '../src/people-search.ts'
+import { MAX_RETRY_SCANS, NOT_SEARCHABLE, POSTPONED, RESCAN_INTERVAL_MS, rescanOnVisit, scanSites, scheduleScans, startScan } from '../src/people-search.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
@@ -67,11 +67,32 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
     await drain()
     const withModel = browser.searches.filter((s) => s.useAi !== false)
     expect(withModel).toHaveLength(2) // 6 cents, 12 cents: over 10
-    expect(browser.searches).toHaveLength(scanSites().length)
+    // After that: the sites plain code can read are read by code; the rest wait. Nothing is marked as failed.
+    const results = await h.deps.store.latestSiteResults(me)
+    const postponed = results.filter((r) => r.outcome === POSTPONED)
+    expect(postponed.length).toBeGreaterThan(20)
+    expect(results.every((r) => r.outcome === 'none' || r.outcome === POSTPONED)).toBe(true)
+    expect(browser.searches).toHaveLength(scanSites().length - postponed.length)
     expect(browser.searches.slice(2).every((s) => s.useAi === false)).toBe(true)
-    // The person is told once, and the next scan starts as a code-only one.
+    expect((await report()).sites.find((x) => x.siteId === postponed[0]!.siteId)).toMatchObject({ status: 'pending', note: 'Not scanned this time. It is searched in a later scan.' })
+    // Waiting is not failing: four in a row say nothing against the site for everyone else.
+    for (let i = 0; i < 4; i++) await h.deps.store.addSiteResult(me, `scan${i}`, postponed[0]!.siteId, { outcome: POSTPONED, candidates: 0, notes: '', finalUrl: null, screenshot: null })
+    expect([...(await h.deps.store.deadEnds()).sites]).toEqual([])
+    // The person is told once.
     const events = await h.deps.store.listEvents(me, { limit: 200 })
     expect(events.filter((e) => e.kind === 'spend_cap')).toHaveLength(1)
+    // Still over the cap the next day: nothing a model would have to read is retried.
+    expect(await scheduleScans(h.deps, Date.now() + DAY)).toBe(0)
+    // Room under the cap again: the sites that waited get their search.
+    await h.deps.db.$client`delete from spend where user_id = ${me}`
+    browser.searches.length = 0
+    browser.searchScript = () => ({ outcome: 'none', model: '', steps: 0 })
+    expect(await scheduleScans(h.deps, Date.now() + DAY)).toBe(1)
+    expect((await drain()).trigger).toBe('retry')
+    expect(browser.searches).toHaveLength(postponed.length)
+    expect((await h.deps.store.latestSiteResults(me)).every((r) => r.outcome === 'none')).toBe(true)
+    // Over the cap before a scan even starts: it runs as the code-only audit.
+    await h.deps.store.addSpend(me, { kind: 'form', model: 'vision', usd: 0.2 })
     await startScan(h.deps, me, 'manual')
     expect((await drain()).trigger).toBe('audit')
   })

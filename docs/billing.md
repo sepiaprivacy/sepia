@@ -117,8 +117,10 @@ downgraded, an account that was never paid once billing is live, and a person wh
   - an answer that closes the request ("deleted", "no record", "not a broker") or changes nothing (an
     acknowledgement, an auto-reply) is recorded at once;
   - an answer that calls for a letter, a form, a link or the customer is kept with its classification and waits.
-- **On resume**, the waiting answers are acted on first, by code and before any deadline runs. A broker whose reply
-  is waiting, read or not, is never sent a reminder saying it did not respond. Then deadlines run as usual.
+- **On resume**, the waiting answers are acted on first, by code and before any deadline runs. (Two kinds are read
+  again by the agent in the same turn instead: an unclear answer, which now gets its second reading, and a
+  confirmation link, which is opened.) A broker whose reply is waiting, read or not, is never sent a reminder
+  saying it did not respond. Then deadlines run as usual.
 - Filing costs model money for someone who is not paying. It is small and the spend cap bounds it.
 - When a plan ends or a payment fails, the person gets an email as well as the line in their feed.
 
