@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createFakeBrowser } from '@sepia/agent/testing'
 import type { Dashboard, Me, PeopleSearchReport, SearchCandidate, SearchRequest } from '@sepia/contracts'
-import { runScan, scanSites } from '../src/people-search.ts'
+import { runScan, scanSites, scheduleScans } from '../src/people-search.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const SITE = 'searchpeoplefree'
@@ -142,6 +142,22 @@ describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', () => {
     const searched = fake.searches.slice(searchesBefore).filter((s) => !s.readUrls)
     expect(searched).toHaveLength(scanSites().length)
     expect(searched.every((s) => s.inputs.fullName === 'Jordan Testpersen')).toBe(true)
+  })
+
+  it('a name changed while the agent is paused is searched at the next daily tick after resuming, not a month later', async () => {
+    await h.call('POST', '/api/agent/pause')
+    const before = (await h.deps.store.latestScan(me))!
+    expect((await rename('Jordan Testperson')).status).toBe(200)
+    // Paused: nothing is searched now.
+    expect((await h.deps.store.latestScan(me))!.id).toBe(before.id)
+    expect(await scheduleScans(h.deps)).toBe(0)
+    await h.call('POST', '/api/agent/resume')
+    expect(await scheduleScans(h.deps)).toBe(1)
+    const next = (await h.deps.store.latestScan(me))!
+    expect(next.id).not.toBe(before.id)
+    await drainScans()
+    // Searched once: the tick after that has nothing to do.
+    expect(await scheduleScans(h.deps)).toBe(0)
   })
 
   it('a scan whose name changes while it is searching stops at the next site and keeps nothing', async () => {
