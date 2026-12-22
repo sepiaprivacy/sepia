@@ -2,8 +2,9 @@
 #
 # Profiles (set COMPOSE_PROFILES in .env, or pass --profile):
 #   dev   Mailpit catches all mail (http://localhost:8025). MODE=dev. The default in .env.example.
-#   self  No Mailpit: the person's own mailbox over SMTP/IMAP and their own OPENROUTER_API_KEY. Serves the web app
-#         on http://localhost:8081. Everything is bound to 127.0.0.1.
+#   self  No Mailpit: the person's own mailbox over SMTP/IMAP and their own model (an OpenRouter key, or a local
+#         model server through MODEL_BASE_URL). Serves the web app on http://localhost:8081. Everything is bound to
+#         127.0.0.1, and the API asks for the local token (SELF_API_TOKEN) on every request.
 #   web   Serve the static web export on :8081 in dev too (otherwise run `pnpm --filter @sepia/app web`).
 #
 # postgres, api and browser run in every profile. Ports bind to 127.0.0.1 only; set API_BIND=0.0.0.0 in .env to
@@ -88,7 +89,8 @@ services:
     ports:
       - "${API_BIND:-127.0.0.1}:${API_PORT:-8787}:8787"
     extra_hosts:
-      - "host.docker.internal:host-gateway" # reach Ollama or other host services
+      # Services on this computer: a local model server (MODEL_BASE_URL), Proton Mail Bridge, your own browser.
+      - "host.docker.internal:host-gateway"
     logging: *logging
 
   browser:
@@ -98,23 +100,47 @@ services:
     image: sepia-browser:local
     restart: unless-stopped
     init: true
-    env_file:
-      - path: .env
-        required: false
+    # Only what the browser needs, by name, never the whole .env: it opens untrusted sites, so it must not hold the
+    # mailbox password, the encryption key or the database password (the same rule as docker-compose.prod.yml).
+    # test/compose.test.ts fails if an env_file comes back here.
     environment:
       MODE: ${MODE:-dev}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      MODEL_BASE_URL: ${MODEL_BASE_URL:-}
+      MODEL_API_KEY: ${MODEL_API_KEY:-}
+      BROWSER_MODEL: ${BROWSER_MODEL:-}
+      BROWSER_PROVIDER: ${BROWSER_PROVIDER:-local}
+      BROWSER_SEARCH_FALLBACKS: ${BROWSER_SEARCH_FALLBACKS:-}
+      BROWSER_CDP_URL: ${BROWSER_CDP_URL:-}
+      BROWSER_CDP_HEADERS: ${BROWSER_CDP_HEADERS:-}
+      AGENTCORE_BROWSER_ID: ${AGENTCORE_BROWSER_ID:-}
+      AGENTCORE_REGION: ${AGENTCORE_REGION:-}
+      BROWSER_PERSON_WAIT_SECONDS: ${BROWSER_PERSON_WAIT_SECONDS:-}
+      BROWSER_CONCURRENCY: ${BROWSER_CONCURRENCY:-}
+      BROWSER_QUEUE_MAX: ${BROWSER_QUEUE_MAX:-}
+      BROWSER_MAX_STEPS: ${BROWSER_MAX_STEPS:-}
+      BROWSER_COORDINATE_CLICKS: ${BROWSER_COORDINATE_CLICKS:-}
+      BROWSER_CAPTCHA_ATTEMPTS: ${BROWSER_CAPTCHA_ATTEMPTS:-}
+      # true: refuse sites on loopback, private or cloud-metadata addresses. scripts/dev.sh turns it on in self mode;
+      # off in dev, where the test fixtures are local.
+      BROWSER_BLOCK_PRIVATE: ${BROWSER_BLOCK_PRIVATE:-false}
     shm_size: "1gb" # Chromium needs more than Docker's 64 MB default
     ports:
       - "127.0.0.1:${BROWSER_PORT:-8790}:8790"
+    extra_hosts:
+      - "host.docker.internal:host-gateway" # a local model server (MODEL_BASE_URL)
     logging: *logging
 
   web:
     build:
       context: .
       dockerfile: deploy/Dockerfile.web
+      target: local # the web app only; the marketing site is not built
       args:
         EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-http://localhost:8787}
         EXPO_PUBLIC_MODE: ${EXPO_PUBLIC_MODE:-dev}
+        # self: the local token the API asks for. It is built into the page, so this image stays on this computer.
+        EXPO_PUBLIC_SELF_TOKEN: ${SELF_API_TOKEN:-}
     image: sepia-web:local
     profiles: ["self", "web"]
     restart: unless-stopped
