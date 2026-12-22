@@ -199,7 +199,7 @@ export type FormOutcome = z.infer<typeof FormOutcome>
 export const FillRequest = z.object({
   url: z.string().url(),
   /** The only values the browser agent may type. Keys are descriptive; the agent maps them to fields. */
-  values: z.record(z.union([z.string(), z.array(z.string())])),
+  values: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
   /** Plain-language goal, e.g. "Submit a deletion and do-not-sell request". */
   goal: z.string(),
   model: z.string().optional(),

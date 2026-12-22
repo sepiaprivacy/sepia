@@ -10,7 +10,7 @@
     "sync:brokers": "pnpm --filter @sepia/broker-data sync"
   },
   "devDependencies": {
-    "@types/node": "22.15.30",
+    "@types/node": "22.20.8",
     "typescript": "5.8.3",
     "vitest": "4.1.12"
   },
