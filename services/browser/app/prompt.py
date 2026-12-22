@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .models import FillRequest
+from .models import FillRequest, PickedRecord
 
 
 class FormReport(BaseModel):
@@ -28,6 +28,8 @@ class FormReport(BaseModel):
 	notes: str = Field(description='One or two short sentences for a human: what you did and what you saw. Max 300 characters.')
 	confirmation: str = Field(default='', description='Confirmation message or reference number shown after submitting, verbatim, if any.')
 	captcha: Literal['none', 'solved', 'failed'] = Field(default='none', description='Whether a CAPTCHA or human check appeared and how it went.')
+	picked: PickedRecord | None = Field(default=None, description='Only when you chose one record from a list of people: that record exactly as the page shows it (its link, name, age, places, relatives). Null when you chose nothing.')
+	fitting: int = Field(default=0, description='Only when the page listed several people: how many of them fit the facts for recognising the record. 0 when there was no list.')
 
 
 SYSTEM_EXTENSION = """
@@ -110,6 +112,20 @@ def _id_rule(values: dict[str, str | list[str]]) -> str:
 	return f'   - {ids}, or a date of birth or birth year: stop with outcome needs_id;'
 
 
+def _identify_section(identify: dict[str, str | list[str]]) -> str:
+	"""The record to recognise. These facts are for reading the page only; the guard refuses to type them."""
+	if not identify:
+		return ''
+	return f"""Facts for recognising the right record (READ-ONLY: never type any of these into the page):
+{_render_values(identify)}
+If the page shows a list of people to choose from, choose only the record that fits these facts, and report it in
+picked exactly as the page shows it, with fitting = how many records in the list fit. If more than one record fits,
+or none does, do NOT choose and do NOT submit: stop with outcome blocked and say so in notes. A relative with the same
+name is a different person.
+
+"""
+
+
 def build_task(req: FillRequest, captcha_attempts: int, own_mode: bool = False) -> str:
 	captcha_step = _captcha_step_own() if own_mode else _captcha_step(captcha_attempts)
 	return f"""
@@ -120,7 +136,7 @@ Form page: {req.url}
 Allowed values (the ONLY text you may type into the page; keys describe what each value is):
 {_render_values(req.values)}
 
-How to do it:
+{_identify_section(req.identify)}How to do it:
 1. Find the privacy request form on this page. If the page only links to it (e.g. "Do Not Sell", "Delete my data",
    "Privacy request", "Your privacy choices") on the same site or a privacy vendor (OneTrust, TrustArc, Transcend, Ketch,
    Osano), follow that link. If there is no such form, stop with outcome not_found.
@@ -144,7 +160,7 @@ How to do it:
    visible, finish with outcome submitted and copy the message or reference into confirmation. If the page shows an
    error after submitting, report it with outcome failed or blocked; do not resubmit.
 
-Finish with the done action: outcome, notes (short), confirmation, captcha.
+Finish with the done action: outcome, notes (short), confirmation, captcha{', picked, fitting' if req.identify else ''}.
 """.strip()
 
 
