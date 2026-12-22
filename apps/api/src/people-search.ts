@@ -176,7 +176,10 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
     if (!customer?.legalName || customer.status === 'paused') continue
     const last = await deps.store.latestScan(userId)
     if (last?.status === 'running' && now - last.startedAt < STALE_SCAN_MS) continue
-    if (!last || now - (await lastFullScanAt(deps, userId, last)) >= RESCAN_INTERVAL_MS) {
+    // The legal name changed after the last search began, and no search for the new name followed (the profile was
+    // paused then, or the scan could not be queued): it is due now, not at the monthly re-scan.
+    const renamed = !!last && (await deps.store.countEvents(userId, 'name_changed', last.startedAt + 1)) > 0
+    if (!last || renamed || now - (await lastFullScanAt(deps, userId, last)) >= RESCAN_INTERVAL_MS) {
       await startScan(deps, userId, 'scheduled')
       queued++
       continue
@@ -515,7 +518,7 @@ export async function forgetOldName(deps: Deps, userId: string): Promise<number>
     await store.reopenListing(userId, l.id, [OLD_NAME_REASON])
   }
   for (const l of all) if (l.approved && !NOT_SUBMITTED.includes(l.status)) await store.approveListing(userId, l.id, false)
-  if (stale.length) await store.addEvent(userId, { actor: 'system', kind: 'ps_listings_reset', ref: null, summary: `The name changed, so ${stale.length} listing${stale.length === 1 ? '' : 's'} found under the old name ${stale.length === 1 ? 'is' : 'are'} no longer treated as yours. Sepia searches again and asks you about what it finds.`, data: { listings: stale.length } })
+  if (stale.length) await store.addEvent(userId, { actor: 'system', kind: 'ps_listings_reset', ref: null, summary: `The name changed, so ${stale.length} listing${stale.length === 1 ? '' : 's'} found under the old name ${stale.length === 1 ? 'is' : 'are'} no longer treated as yours. Sepia searches again under the new name and asks you about what it finds.`, data: { listings: stale.length } })
   return stale.length
 }
 
