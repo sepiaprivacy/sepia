@@ -168,6 +168,9 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const t = transition(r, { type: 'deadline', at: turn.now, canEmail: !!letterRecipient(ctx.broker, r) })
       if (!t.effects.length && t.request.state === r.state) continue
       const done = await applyTransition(ctx, t)
+      // Sending itself is failing (the provider, not this broker): the rest would fail the same way. The requests
+      // stay due, and the wake-up in an hour tries them all again.
+      if (done.sendingDown) break
       const out = describeOutcomes(done.outcomes)
       const what = linkExpired ? 'the confirmation link was not opened in time' : 'the deadline passed'
       await store.addEvent(turn.userId, { actor: 'system', kind: 'deadline', ref: r.ref, summary: `${ctx.broker.name}: ${what}. ${out.charAt(0).toUpperCase() + out.slice(1)}.` })

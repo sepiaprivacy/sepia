@@ -125,8 +125,8 @@ blocked, or needs the customer) by broker and model, so the best model for forms
 | `no_record` | The broker says it found nothing with the details given. Not proof that it holds nothing | Closed: "No record found" (never counted as removed) |
 | `not_a_broker` | The company says it is not a data broker | Off list |
 | `no_answer`, `refused` | No law binds the broker where the person lives. One polite reminder, then the request closes. No final notice, no regulator, no complaint | Closed |
-| `complaint_filed` | A law binds the broker and it ignored the reminder and final notice, refused twice, or gave no working way to ask. The person filed the packet | Closed: "Complaint filed" |
-| `bounced` | No address that takes mail and no web form | Could not reach the broker |
+| `complaint_filed` | A law binds the broker and it ignored the reminder and final notice, or refused twice. The person filed the packet | Closed: "Complaint filed" |
+| `bounced` | No address that takes mail, and no web form or one that never went through. Never a complaint: the failure may be our browser's. The operator's `removals` report lists it | Could not reach the broker |
 | `skipped` | The person chose to stop | Off list |
 
 On the way there:
@@ -140,7 +140,7 @@ On the way there:
   letter instead. Nobody is asked to click a link.
 - **A web form that never goes through** falls back at the deadline: where the broker also takes email, a fixed letter
   says the emailed request stands and the chase goes on by email; where the form was the only channel, the request
-  ends (complaint packet where a law applies, otherwise "could not reach").
+  closes as "could not reach the broker".
 - **Complaint packets.** Sepia prepares one packet per regulator: each broker that did not comply, with the dated
   letters, delivery records and verified replies, and the regulator's own filing page. The person downloads it, files
   it themselves and taps "I filed it", which closes those requests. Sepia never files in anyone's name. One card per

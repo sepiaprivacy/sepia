@@ -774,7 +774,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           .innerJoin(requests, and(eq(requests.ref, formRuns.ref), eq(requests.userId, formRuns.userId))).groupBy(requests.brokerId, formRuns.outcome),
         db.select({ brokerId: requests.brokerId, key: events.kind, n }).from(events)
           .innerJoin(requests, and(eq(requests.ref, events.ref), eq(requests.userId, events.userId)))
-          .where(inArray(events.kind, ['letter_failed', 'letter_bounced'])).groupBy(requests.brokerId, events.kind),
+          .where(inArray(events.kind, ['letter_failed', 'letter_bounced', 'letter_complaint'])).groupBy(requests.brokerId, events.kind),
         db.select().from(brokerStats),
         // Sender domains only: the part of the address before the @ is never read here.
         db.execute<{ domain: string; reason: string; n: number }>(sql`
