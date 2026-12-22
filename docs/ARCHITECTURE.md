@@ -83,15 +83,21 @@ customers fit on one server.
 | `write_and_send_letter(broker, kind)` | Writes the letter from fixed templates and sends it from the customer's mailbox | The agent never writes legal text itself |
 | `read_inbox` | Unread broker mail for this customer | Only mail that passed the anti-spoofing check |
 | `record_reply(ref, kind, quote)` | Says what a reply means | `kind` must be one of the fixed list, `quote` must appear in the mail, and `core` decides what follows |
-| `fill_form(ref)` | Sends the browser service to the broker's form with the allowed values | Values come only from `core.formValues`; no ID uploads; screenshot required |
-| `open_verification_link(ref, url)` | Confirms a broker's "verify your request" email | Only `https` links on the broker's own domain |
+| `fill_form(ref)` | Sends the browser service to the broker's form (the address the broker gave first) with the allowed values | Values come only from `core.formValues`; no ID uploads; "submitted" only with a confirmation code found on the final page and a screenshot, otherwise `unconfirmed`; a few rounds, then the operator's list |
+| `open_verification_link(ref)` | Confirms a broker's "verify your request" email | Only `https` links on the broker's own domains, stored when the reply was recorded; each opened once; code opens it if the model does not |
 | `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then backoff; phone/account steps become resumable blockers; ID demands are refused through the letters |
 | `open_people_search_link(message, url)` | Opens the confirmation link in a people-search site's email and finishes the removal | Only `https` links on that site's own domains, only in mail tagged to a pending opt-out on that site |
-| `ask_customer(question)` | Puts a card in the customer's "Needs you" queue | Used for decisions, or a form that keeps failing |
+| `ask_customer(question)` | Puts a card in the customer's "Needs you" queue | Used for decisions only. A form or link that does not work is never the customer's job |
 | `schedule(when, why)` | Wakes the agent later | — |
 
-The browser agent handles CAPTCHAs itself as part of filling the form. Each run records the outcome (submitted,
-blocked, or needs the customer) by broker and model, so the best model for forms is chosen from data.
+Each browser run records its outcome, the reason, the model, the steps and what it cost. The browser service
+decides the outcome in code from what it observed, not from the model's word (`services/browser/README.md`). A form
+is tried again after 1, 3 and 7 days; then the request becomes `stuck` with a plain reason and waits on the
+operator's list (`removals stuck`), with no deadline running against the broker and no card for the customer. An
+outage on our side (`unavailable`) is tried again within the hour and never counted against the broker. A form has no
+letter to thread a reply on, so mail that answers one is matched by the reference typed into the form, or by the
+sender's own domain plus a form this customer sent that broker (`packages/agent/src/form-mail.ts`). The model that
+works best per broker is not chosen from this data yet.
 
 ---
 

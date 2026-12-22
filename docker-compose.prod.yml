@@ -76,6 +76,12 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
       BROWSER_MODEL: ${BROWSER_MODEL:-}
       BROWSER_BLOCK_PRIVATE: "true"
+      # Said out loud, not left to a default: each running job is one Chromium inside this container's memory limit.
+      BROWSER_CONCURRENCY: ${BROWSER_CONCURRENCY:-2}
+      # The api reads the same value (from .env) to know how long a job may wait here before it is turned away.
+      BROWSER_QUEUE_WAIT_SECONDS: ${BROWSER_QUEUE_WAIT_SECONDS:-120}
+      BROWSER_MAX_COST_USD: ${BROWSER_MAX_COST_USD:-0.5}
+      BROWSER_DATA_COLLECTION: ${BROWSER_DATA_COLLECTION:-deny}
       BROWSER_PROVIDER: ${BROWSER_PROVIDER:-local}
       BROWSER_SEARCH_FALLBACKS: ${BROWSER_SEARCH_FALLBACKS:-}
       BROWSER_CDP_URL: ${BROWSER_CDP_URL:-}

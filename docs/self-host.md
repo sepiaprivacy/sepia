@@ -118,4 +118,4 @@ forms as well, export `OPENROUTER_API_KEY` in that terminal first.
 | `port is already allocated` | Something else uses 5432, 8787, 8790 or 8081. Set `POSTGRES_PORT`, `API_PORT`, `BROWSER_PORT` or `WEB_PORT` in `.env` (if you move `API_PORT`, also change `PUBLIC_URL` and `EXPO_PUBLIC_API_URL`, then run with `--self` again so the web app is rebuilt). |
 | Gmail: `Username and Password not accepted` | Use an app password, and make sure 2-Step Verification is on. |
 | Letters sent but no replies picked up | Check `IMAP_*`; some providers need IMAP enabled in their settings. |
-| Forms keep failing | Check `docker compose logs browser`. Try a stronger `BROWSER_MODEL`. The agent puts a "Needs you" card up when a form needs a human. |
+| Forms keep failing | Check `docker compose logs browser`. Try a stronger `BROWSER_MODEL`. A form that keeps failing stops after a few rounds; `pnpm --filter @sepia/api removals stuck` lists it with the reason. |
