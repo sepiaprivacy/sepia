@@ -476,13 +476,14 @@ export const ACCOUNT_ROUTES = {
 // request's profile (X-Sepia-Profile, as everywhere).
 //
 // PEOPLE_SEARCH_MODE (env; the operator can override it per profile with a script, customers cannot):
-//   auto     the product: search, match, submit, click the confirmation link, keep evidence, re-scan monthly and
-//            re-submit, all unattended. Sure matches are removed without asking; a possible match is checked again on
-//            its own listing page first, and only a still-ambiguous one asks "Is this you?". A person is asked only for
-//            a step Sepia cannot do yet (a phone call/SMS, an account: `needs`), or after retries are used up. An ID
-//            demand is never a hand-off: it is refused in writing and escalated like a letter's.
-//   approve  testing: submit only listings the customer confirmed
-//   dry_run  testing: search and screenshot; never submit anything (the configured default for now)
+//   approve  the hosted default: the customer confirms "that's me" for each listing, then Sepia submits the opt-out,
+//            opens the confirmation link, keeps evidence, and re-scans. A person is asked beyond that only for a step
+//            Sepia cannot do yet (a phone call/SMS, an account: `needs`), when several records on a site could be
+//            them (`needs: pick`), or after retries are used up. An ID demand is never a hand-off: it is refused in
+//            writing and escalated like a letter's.
+//   dry_run  the default outside the hosted service: search and screenshot; never submit anything
+//   auto     operator only, one profile at a time, never an environment default: sure matches are approved without
+//            asking; everything else as in approve.
 
 export const PeopleSearchMode = z.enum(['dry_run', 'approve', 'auto'])
 export type PeopleSearchMode = z.infer<typeof PeopleSearchMode>

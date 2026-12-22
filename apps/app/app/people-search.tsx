@@ -30,13 +30,14 @@ const SITE_STATUS: Record<PeopleSearchSiteRow['status'], { label: string; tone: 
 
 const LISTING_STATUS: Record<ListingStatus, string> = {
   found: 'Waiting for your answer',
-  confirmed: 'Removal requested',
+  confirmed: 'Confirmed by you',
   rejected: 'Not you',
-  submitted: 'Opt-out submitted',
+  // "Removed" is only said once the listing's own page was read and no longer shows the person (status removed).
+  submitted: 'Opt-out sent: checking that it is gone',
   awaiting_email: 'Waiting for the site’s confirmation email',
-  opted_out: 'Removed',
-  removed: 'Gone (checked by a re-scan)',
-  reappeared: 'Back after an opt-out: removing again',
+  opted_out: 'The site confirmed the request: checking that it is gone',
+  removed: 'Gone: its page no longer shows you',
+  reappeared: 'Back after it was removed: removing again',
   manual: 'Waiting',
   failed: 'Needs you: the opt-out kept failing',
   id_refused: 'Wanted an ID document: refused',
@@ -48,6 +49,7 @@ const NEEDS_NOTE: Record<ListingNeeds, string> = {
   account: 'needs an account, which Sepia can’t create yet',
   birthYear: 'the site won’t remove it without your birth year',
   birthDate: 'the site won’t remove it without your date of birth',
+  pick: 'the site shows more than one record that could be you, and Sepia will not guess',
 }
 
 type AddDetail = 'birthYear' | 'birthDate'
@@ -96,7 +98,8 @@ export default function PeopleSearchScreen() {
                   <Stat label="Found" value={d.totals.found} />
                   <Stat label="Possibly you" value={d.totals.possible} />
                   <Stat label="Not found" value={d.totals.notFound} />
-                  <Stat label="Removed" value={d.totals.optedOut} />
+                  <Stat label="Sent, checking" value={d.totals.checking ?? 0} />
+                  <Stat label="Removed" value={d.totals.removed ?? d.totals.optedOut} />
                 </View>
                 <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
                   <Text variant="caption" tone="muted" style={{ flexShrink: 1 }}>

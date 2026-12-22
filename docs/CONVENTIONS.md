@@ -44,10 +44,12 @@
 | `BROWSER_PERSON_WAIT_SECONDS` | browser (own) | How long `wait_for_person` waits for the person to pass a human check before `captcha_failed` (default 180, minimum 10) |
 | `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose) |
 | `BROWSER_MODEL_STRONG` | agent, api | Browser model for the second try at a failed form, search or confirmation link (people-search). Unset: the service's `BROWSER_MODEL` |
-| `PEOPLE_SEARCH_MODE` | api, agent | `dry_run` (default: search and screenshot, never submit) \| `approve` (submit only listings the customer confirmed) \| `auto` (the product: everything unattended). Anything else is `dry_run`. Per-profile override: `pnpm --filter @sepia/api people-search mode <email> <mode>` |
+| `PEOPLE_SEARCH_MODE` | api, agent | `approve` (the customer confirms "that's me", then Sepia submits the opt-out) \| `dry_run` (search and screenshot, never submit). Unset: `approve` when `MODE=cloud`, `dry_run` in `dev` and `self`. A value that is not recognised is `dry_run`. `auto` (sure matches removed without asking) is never a default: here it reads as `approve`, and the operator sets it for one profile with `pnpm --filter @sepia/api people-search mode <email> auto` |
+| `PEOPLE_SEARCH_EXTRA_SEARCHES` | api | Searches per site beyond the first, for the other names and past cities the person listed (default 3, 0 = off). Sites only the model can read get at most 1 |
+| `PEOPLE_SEARCH_NAMES_PER_YEAR` | api | Different names one account may have searched in a year, its own and its dependents' (default 6). Not applied in `self` |
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
-| `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides |
+| `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides. Never in the free audit. What a scan spent is stored on the scan (`people_search_scans.cost_micros`) |
 | `FAMILY_BETA` | api | `1` gives new households 4 seats (Family) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
 | `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). docs/billing.md |
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. Required in cloud when `BILLING_MODE=live` |
@@ -75,6 +77,8 @@
 - `@sepia/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
 - `apps/api`: `pnpm --filter @sepia/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @sepia/api migrate` applies migrations
 - `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `POST /search`, `GET /health`
+- `apps/api`: `pnpm --filter @sepia/api removals [all]` (operator only): what is stuck per broker, then people-search
+  per site (searches by outcome, opt-outs and why they failed, listings stuck)
 - `apps/api`: `pnpm --filter @sepia/api people-search mode|scan <email or profile id> ...` (operator only)
 - `apps/api`: `pnpm --filter @sepia/api marketing preview|test|send|segments|status ...` (operator only, docs/marketing.md)
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
