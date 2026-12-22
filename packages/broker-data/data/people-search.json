@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-21",
+  "updatedAt": "2026-12-22",
   "sites": [
     {
       "id": "spokeo",
@@ -35,7 +35,7 @@
         "whitepages.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
+      "searchUrl": "https://www.whitepages.com/",
       "searchInputs": [
         "name",
         "city",
@@ -46,15 +46,16 @@
       "confirmation": "phone",
       "needsAccount": false,
       "parent": "Whitepages, Inc.",
-      "notes": "Opt-out is a 5-step flow; step 1 asks you to paste the URL of your Whitepages profile (the help article says to find the listing URL first). Later steps (how it is verified) not viewed since nothing was submitted, so confirmation is unverified. No login needed to start. Privacy policy names Whitepages, Inc., Seattle; contact support@whitepages.com. Search form takes a name plus 'City, state or ZIP', but no result URL pattern was confirmed. Removal is confirmed by an automated phone call with a code (Big-Ass list); premium listings may need a separate request.",
-      "checkedAt": "2026-12-21",
+      "notes": "Opt-out is a 5-step flow; step 1 asks you to paste the URL of your Whitepages profile (the help article says to find the listing URL first). Later steps (how it is verified) not viewed since nothing was submitted, so confirmation is unverified. No login needed to start. Privacy policy names Whitepages, Inc., Seattle; contact support@whitepages.com. Search form takes a name plus 'City, state or ZIP', but no result URL pattern was confirmed. Removal is confirmed by an automated phone call with a code (Big-Ass list); premium listings may need a separate request. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.whitepages.com/suppression-requests",
         "https://www.whitepages.com/privacy",
         "https://www.whitepages.com/privacy/consumer-rights",
         "https://support.whitepages.com/hc/en-us/articles/115010106908-How-do-I-edit-or-remove-a-personal-listing",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.whitepages.com/"
       ]
     },
     {
@@ -64,19 +65,22 @@
         "beenverified.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.beenverified.com/",
+      "searchInputs": [
+        "name"
+      ],
       "optOutUrl": "https://www.beenverified.com/svc/optout/search/optouts",
       "needsListingUrl": false,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "The Lifetime Value Co. (BeenVerified)",
-      "notes": "/app/optout/search redirects to /svc/optout/search/optouts (Cloudflare check cleared on its own). You search the opt-out database by first name, last name and optional state (Turnstile widget on the form), pick your record, give an email, then click the verification link; a second email confirms the opt-out, usually live within 24h. Free, no membership needed. Separate opt-outs exist for property search and contact search. Covered persons can email privacy@beenverified.com. One opt-out per email address (Big-Ass list). The family also includes PeopleLooker and PeopleSmart.",
-      "checkedAt": "2026-12-21",
+      "notes": "/app/optout/search redirects to /svc/optout/search/optouts (Cloudflare check cleared on its own). You search the opt-out database by first name, last name and optional state (Turnstile widget on the form), pick your record, give an email, then click the verification link; a second email confirms the opt-out, usually live within 24h. Free, no membership needed. Separate opt-outs exist for property search and contact search. Covered persons can email privacy@beenverified.com. One opt-out per email address (Big-Ass list). The family also includes PeopleLooker and PeopleSmart. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.beenverified.com/svc/optout/search/optouts",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.beenverified.com/"
       ]
     },
     {
@@ -87,20 +91,24 @@
         "peopleconnect.us"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.truthfinder.com/",
+      "searchInputs": [
+        "name",
+        "state"
+      ],
       "optOutUrl": "https://suppression.peopleconnect.us/login",
       "needsListingUrl": "unknown",
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "PeopleConnect",
-      "notes": "https://www.truthfinder.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead.",
-      "checkedAt": "2026-12-21",
+      "notes": "https://www.truthfinder.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.truthfinder.com/opt-out/",
         "https://suppression.peopleconnect.us/login",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.truthfinder.com/"
       ]
     },
     {
@@ -111,21 +119,26 @@
         "peopleconnect.us"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.intelius.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://suppression.peopleconnect.us/login",
       "needsListingUrl": "unknown",
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "PeopleConnect",
-      "notes": "https://www.intelius.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. The Intelius privacy center (app.intelius.com/privacy-center) also points to this tool for its 'family of people search websites'.",
-      "checkedAt": "2026-12-21",
+      "notes": "https://www.intelius.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. The Intelius privacy center (app.intelius.com/privacy-center) also points to this tool for its 'family of people search websites'. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.intelius.com/opt-out/",
         "https://suppression.peopleconnect.us/login",
         "https://www.intelius.com/privacy-center/",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.intelius.com/"
       ]
     },
     {
@@ -135,20 +148,26 @@
         "peoplefinders.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.peoplefinders.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state",
+        "age"
+      ],
       "optOutUrl": "https://www.peoplefinders.com/opt-out",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": "PeopleFinders, LLC",
-      "notes": "Opt-out page offers a free 'Right to Opt-out' flow started with a Next button (not clicked, so fields and confirmation are unverified); it also promotes a free identity-monitoring signup as an alternative. The Do Not Sell notice says you can opt out online via that form or by phone at (877) 551-9688, and that new public records may reappear, so requests should be refreshed periodically. Privacy notice names PeopleFinders, LLC.",
-      "checkedAt": "2026-12-21",
+      "notes": "Opt-out page offers a free 'Right to Opt-out' flow started with a Next button (not clicked, so fields and confirmation are unverified); it also promotes a free identity-monitoring signup as an alternative. The Do Not Sell notice says you can opt out online via that form or by phone at (877) 551-9688, and that new public records may reappear, so requests should be refreshed periodically. Privacy notice names PeopleFinders, LLC. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site",
       "sources": [
         "https://www.peoplefinders.com/opt-out",
         "https://www.peoplefinders.com/do-not-sell",
-        "https://www.peoplefinders.com/about/privacy"
+        "https://www.peoplefinders.com/about/privacy",
+        "https://www.peoplefinders.com/"
       ]
     },
     {
@@ -158,15 +177,17 @@
         "mylife.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.mylife.com/",
+      "searchInputs": [
+        "name"
+      ],
       "optOutUrl": "https://www.mylife.com/privacyrequest",
       "needsListingUrl": false,
       "confirmation": "none",
       "needsAccount": false,
       "parent": "InsightBridge LLC",
-      "notes": "Footer 'Do Not Sell' link goes to /privacyrequest, which embeds a Jotform (mylife.jotform.com/260284407610047) for deletion and opt-out of sale. Required: first/last name, city, ZIP, birth year; state, email, middle initial, alias and profile URL are optional (the URL helps match the right profile). reCAPTCHA. Email only receives a notice when deletion is done; no email-link step is stated. Privacy policy is issued by InsightBridge LLC ('MyLife'); support membersupport@mylife.com. Old /ccpa/index.pubview is 404. The Big-Ass list reports MyLife pushing people toward an account, an ID or a phone call; the form read on 2026-12-21 needed none of these.",
-      "checkedAt": "2026-12-21",
+      "notes": "Footer 'Do Not Sell' link goes to /privacyrequest, which embeds a Jotform (mylife.jotform.com/260284407610047) for deletion and opt-out of sale. Required: first/last name, city, ZIP, birth year; state, email, middle initial, alias and profile URL are optional (the URL helps match the right profile). reCAPTCHA. Email only receives a notice when deletion is done; no email-link step is stated. Privacy policy is issued by InsightBridge LLC ('MyLife'); support membersupport@mylife.com. Old /ccpa/index.pubview is 404. The Big-Ass list reports MyLife pushing people toward an account, an ID or a phone call; the form read on 2026-12-21 needed none of these. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.mylife.com/",
@@ -189,20 +210,25 @@
         "peopleconnect.us"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.instantcheckmate.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://suppression.peopleconnect.us/login",
       "needsListingUrl": "unknown",
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "PeopleConnect",
-      "notes": "https://www.instantcheckmate.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead.",
-      "checkedAt": "2026-12-21",
+      "notes": "https://www.instantcheckmate.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.instantcheckmate.com/opt-out/",
         "https://suppression.peopleconnect.us/login",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.instantcheckmate.com/"
       ]
     },
     {
@@ -212,20 +238,25 @@
         "fastpeoplesearch.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.fastpeoplesearch.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.fastpeoplesearch.com/optout",
       "needsListingUrl": false,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "/removal redirects to /optout. Step 1 asks whether you are the subject or an agent, first/middle/last name and email, a consent checkbox and a Cloudflare captcha; the site emails a link (valid 24h) to the actual opt-out form, whose details must match the record. A confirmation page and email follow; removal takes up to 3 days. Privacy notice says opt-out requests need no identity verification. Operator not named in what was read. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws.",
-      "checkedAt": "2026-12-21",
+      "notes": "/removal redirects to /optout. Step 1 asks whether you are the subject or an agent, first/middle/last name and email, a consent checkbox and a Cloudflare captcha; the site emails a link (valid 24h) to the actual opt-out form, whose details must match the record. A confirmation page and email follow; removal takes up to 3 days. Privacy notice says opt-out requests need no identity verification. Operator not named in what was read. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.fastpeoplesearch.com/optout",
         "https://www.fastpeoplesearch.com/privacy",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.fastpeoplesearch.com/"
       ]
     },
     {
@@ -235,19 +266,24 @@
         "truepeoplesearch.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.truepeoplesearch.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.truepeoplesearch.com/removal",
       "needsListingUrl": false,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Removal page (after a Cloudflare check that cleared by itself) asks whether you are the subject or an agent, first/middle/last name, email, a consent checkbox and an hCaptcha; it then emails a link (valid 24h) to the opt-out form, whose details must match the record. A confirmation page and email follow; removal takes up to 3 days. Footer lists a San Francisco PO box and support@truepeoplesearch.com; no operating company named. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws.",
-      "checkedAt": "2026-12-21",
+      "notes": "Removal page (after a Cloudflare check that cleared by itself) asks whether you are the subject or an agent, first/middle/last name, email, a consent checkbox and an hCaptcha; it then emails a link (valid 24h) to the opt-out form, whose details must match the record. A confirmation page and email follow; removal takes up to 3 days. Footer lists a San Francisco PO box and support@truepeoplesearch.com; no operating company named. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.truepeoplesearch.com/removal",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.truepeoplesearch.com/"
       ]
     },
     {
@@ -257,16 +293,20 @@
         "familytreenow.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.familytreenow.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "unknown",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": "unknown",
       "parent": null,
-      "notes": "Could not fetch https://www.familytreenow.com/optout (403, captcha 'Bot Test' page). The captcha page footer links /privacy, /do-not-sell and /notice-at-collection, plus a footer link to TruePeopleSearch.com (relationship not stated). robots.txt shows people results live under /search/people/results but the query format could not be verified. Needs a real browser to verify. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Could not fetch https://www.familytreenow.com/optout (403, captcha 'Bot Test' page). The captcha page footer links /privacy, /do-not-sell and /notice-at-collection, plus a footer link to TruePeopleSearch.com (relationship not stated). robots.txt shows people results live under /search/people/results but the query format could not be verified. Needs a real browser to verify. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
         "https://www.familytreenow.com/",
         "https://www.familytreenow.com/robots.txt",
@@ -280,19 +320,24 @@
         "thatsthem.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://thatsthem.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://thatsthem.com/optout",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": "unknown",
       "parent": "Spokeo, Inc.",
-      "notes": "Could not fetch https://thatsthem.com/optout or the homepage (403, 'Checking Your Browser' challenge). robots.txt disallows /search for all agents and explicitly lists Claude/AI crawlers, so no further automated fetching was attempted. Needs a real browser to verify. Its registry filing is Spokeo's (the registry record lists thatsthem.com under Spokeo).",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Could not fetch https://thatsthem.com/optout or the homepage (403, 'Checking Your Browser' challenge). robots.txt disallows /search for all agents and explicitly lists Claude/AI crawlers, so no further automated fetching was attempted. Needs a real browser to verify. Its registry filing is Spokeo's (the registry record lists thatsthem.com under Spokeo). Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
         "https://thatsthem.com/robots.txt",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://thatsthem.com/"
       ]
     },
     {
@@ -312,7 +357,8 @@
       "notes": "Could not fetch https://nuwber.com/, https://nuwber.com/removal/link or robots.txt (403, Cloudflare 'Attention Required'). Nothing verified.",
       "checkedAt": null,
       "source": "unverified",
-      "sources": []
+      "sources": [],
+      "noSearch": "It blocks automated visits."
     },
     {
       "id": "411",
@@ -438,18 +484,23 @@
         "cyberbackgroundchecks.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.cyberbackgroundchecks.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.cyberbackgroundchecks.com/removal",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": "unknown",
       "parent": null,
-      "notes": "Could not fetch https://www.cyberbackgroundchecks.com/, /removal or robots.txt (403, Cloudflare 'Managed Challenge'). Nothing verified. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Could not fetch https://www.cyberbackgroundchecks.com/, /removal or robots.txt (403, Cloudflare 'Managed Challenge'). Nothing verified. Reported (Big-Ass list, Dec 2026) to remove addresses only for residents of states with privacy laws. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.cyberbackgroundchecks.com/"
       ]
     },
     {
@@ -459,18 +510,23 @@
         "radaris.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://radaris.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://radaris.com/control-privacy",
       "needsListingUrl": true,
       "confirmation": "unknown",
       "needsAccount": "unknown",
       "parent": null,
-      "notes": "Could not fetch https://radaris.com/, /control/privacy or robots.txt (403, Cloudflare 'Just a moment'). The site still answers behind Cloudflare. The PeekYou domain notice links to a Sept 2026 news headline saying Radaris lost domains in a privacy fight, so re-check which Radaris domains are still live. Opt-out is a multi-page form that takes the profile URL; listings without a profile page need an email to customer service (Big-Ass list).",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Could not fetch https://radaris.com/, /control/privacy or robots.txt (403, Cloudflare 'Just a moment'). The site still answers behind Cloudflare. The PeekYou domain notice links to a Sept 2026 news headline saying Radaris lost domains in a privacy fight, so re-check which Radaris domains are still live. Opt-out is a multi-page form that takes the profile URL; listings without a profile page need an email to customer service (Big-Ass list). Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://radaris.com/"
       ]
     },
     {
@@ -503,20 +559,25 @@
         "peopleconnect.us"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.ussearch.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://suppression.peopleconnect.us/login",
       "needsListingUrl": "unknown",
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "PeopleConnect",
-      "notes": "https://www.ussearch.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead.",
-      "checkedAt": "2026-12-21",
+      "notes": "https://www.ussearch.com/opt-out/ redirects to the PeopleConnect Suppression Center (https://suppression.peopleconnect.us/login). Step 1 asks only for an email address; a verification email with a link is sent to continue. The page says one suppression covers name searches on all PeopleConnect people-search sites (TruthFinder, Instant Checkmate, Intelius, USSearch) and is free; it does not cover phone/address/email reverse lookups. Later steps not viewed (nothing submitted), so whether a listing URL is asked is unverified. Covered persons (judges, law enforcement) can email privacy@peopleconnect.us instead. The home page starts a guided search (Get started); no plain form seen 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.ussearch.com/opt-out/",
         "https://suppression.peopleconnect.us/login",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.ussearch.com/"
       ]
     },
     {
@@ -526,20 +587,24 @@
         "peoplelooker.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.peoplelooker.com/",
+      "searchInputs": [
+        "name",
+        "state"
+      ],
       "optOutUrl": "https://www.peoplelooker.com/svc/optout/search/optouts",
       "needsListingUrl": false,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "The Lifetime Value Co. (BeenVerified)",
-      "notes": "Privacy policy says the site is provided by The Lifetime Value Co. LLC acting through PeopleLooker LLC. Opt-out page /svc/optout/search/optouts (Cloudflare check cleared by itself): search for your record by first and last name (Turnstile widget), select it, give an email, click the verification link; a second email confirms the opt-out. Separate property-search opt-out. Contact privacy@peoplelooker.com. Same layout as BeenVerified's opt-out.",
-      "checkedAt": "2026-12-21",
+      "notes": "Privacy policy says the site is provided by The Lifetime Value Co. LLC acting through PeopleLooker LLC. Opt-out page /svc/optout/search/optouts (Cloudflare check cleared by itself): search for your record by first and last name (Turnstile widget), select it, give an email, click the verification link; a second email confirms the opt-out. Separate property-search opt-out. Contact privacy@peoplelooker.com. Same layout as BeenVerified's opt-out. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.peoplelooker.com/privacy-policy/",
         "https://www.peoplelooker.com/svc/optout/search/optouts",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.peoplelooker.com/"
       ]
     },
     {
@@ -550,15 +615,19 @@
         "peopleconnect.us"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.zabasearch.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://suppression.peopleconnect.us/login",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": "PeopleConnect",
-      "notes": "Header links to Intelius; footer Privacy Policy, 'Exercise My Data Privacy Rights' and 'Do Not Sell' links all go to intelius.com. /block_records/ now shows a 404 page. The Intelius privacy center says name-search suppression across its family of sites goes through the PeopleConnect Suppression Tool (email-link flow, see intelius entry). ZabaSearch's coverage is implied by the shared footer, not stated by name.",
-      "checkedAt": "2026-12-21",
+      "notes": "Header links to Intelius; footer Privacy Policy, 'Exercise My Data Privacy Rights' and 'Do Not Sell' links all go to intelius.com. /block_records/ now shows a 404 page. The Intelius privacy center says name-search suppression across its family of sites goes through the PeopleConnect Suppression Tool (email-link flow, see intelius entry). ZabaSearch's coverage is implied by the shared footer, not stated by name. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.zabasearch.com/",
@@ -584,7 +653,8 @@
       "notes": "Could not fetch https://clustrmaps.com/ or https://clustrmaps.com/bl/opt-out: the domain resolves to 127.0.0.1 on this machine (local DNS/hosts block), so no connection was made. Nothing verified; recheck from another network. Rechecked in a real browser 2026-12-21: still ERR_CONNECTION_REFUSED (local block).",
       "checkedAt": null,
       "source": "unverified",
-      "sources": []
+      "sources": [],
+      "noSearch": "The site is offline."
     },
     {
       "id": "addresses-com",
@@ -594,20 +664,24 @@
         "peopleconnect.us"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.addresses.com/",
+      "searchInputs": [
+        "name",
+        "state"
+      ],
       "optOutUrl": "https://suppression.peopleconnect.us/login",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": "PeopleConnect",
-      "notes": "/optout.php is a 404 page. Footer names Intelius.com and links Privacy Policy and 'Exercise My Data Privacy Rights' to intelius.com. The Intelius privacy center routes name-search suppression to the PeopleConnect Suppression Tool (email-link flow, see intelius entry); coverage of Addresses.com is implied by the shared footer, not stated by name.",
-      "checkedAt": "2026-12-21",
+      "notes": "/optout.php is a 404 page. Footer names Intelius.com and links Privacy Policy and 'Exercise My Data Privacy Rights' to intelius.com. The Intelius privacy center routes name-search suppression to the PeopleConnect Suppression Tool (email-link flow, see intelius entry); coverage of Addresses.com is implied by the shared footer, not stated by name. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://www.addresses.com/optout.php",
         "https://www.intelius.com/privacy-center/",
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.addresses.com/"
       ]
     },
     {
@@ -617,7 +691,7 @@
         "spydialer.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
+      "searchUrl": "https://www.spydialer.com/",
       "searchInputs": [
         "phone",
         "name",
@@ -629,8 +703,8 @@
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "Spy Labs Adco, LLC",
-      "notes": "Two-step opt-out: first page takes first/middle/last name and email (plus agent fields if filing as an authorized agent) and a CAPTCHA; the site then emails a link (valid 24h) to the actual removal form, whose details must match the record. A confirmation email follows; removal takes at least ~3 days after approval. Whether the second form asks for a listing URL can't be seen without the email link. Search is an ASP.NET POST form (phone, name+city+state, address), so there is no GET URL template. Footer copyright is Spy Labs Adco, LLC; /optout.aspx redirects to /optout. Privacy notice also gives a phone line for opt-out requests.",
-      "checkedAt": "2026-12-21",
+      "notes": "Two-step opt-out: first page takes first/middle/last name and email (plus agent fields if filing as an authorized agent) and a CAPTCHA; the site then emails a link (valid 24h) to the actual removal form, whose details must match the record. A confirmation email follows; removal takes at least ~3 days after approval. Whether the second form asks for a listing URL can't be seen without the email link. Search is an ASP.NET POST form (phone, name+city+state, address), so there is no GET URL template. Footer copyright is Spy Labs Adco, LLC; /optout.aspx redirects to /optout. Privacy notice also gives a phone line for opt-out requests. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site",
       "sources": [
         "https://www.spydialer.com/optout",
@@ -733,15 +807,19 @@
         "veripages.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://veripages.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://veripages.com/inner/removal-service",
       "needsListingUrl": true,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Old /page/optout is a 404. Footer 'Do Not Sell or Share' goes to /inner/removal-service, a 6-step flow the page says involves verifying your email address and confirming your identity (later steps not viewed). /inner/control-privacy explains the same. Privacy policy says privacy controls need no registered account; support@veripages.com handles other removal requests. Operator not found in the text read. The form asks for the profile URL and has a CAPTCHA (Big-Ass list).",
-      "checkedAt": "2026-12-21",
+      "notes": "Old /page/optout is a 404. Footer 'Do Not Sell or Share' goes to /inner/removal-service, a 6-step flow the page says involves verifying your email address and confirming your identity (later steps not viewed). /inner/control-privacy explains the same. Privacy policy says privacy controls need no registered account; support@veripages.com handles other removal requests. Operator not found in the text read. The form asks for the profile URL and has a CAPTCHA (Big-Ass list). Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
       "source": "site+big-ass-list",
       "sources": [
         "https://veripages.com/",
@@ -755,21 +833,27 @@
       "id": "clustal",
       "name": "Clustal",
       "domains": [
-        "clustal.org"
+        "clustal.org",
+        "nictusa.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://nictusa.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.clustal.org/privacy-control",
       "needsListingUrl": true,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Take the URL from the full-record view (not the results page), give an email, then click the emailed link. One email address per listing.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Take the URL from the full-record view (not the results page), give an email, then click the emailed link. One email address per listing. Update 2026-12-22: the site now redirects to nictusa.com. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://nictusa.com/"
       ]
     },
     {
@@ -779,18 +863,21 @@
         "menstoppingviolence.org"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.menstoppingviolence.org/",
+      "searchInputs": [
+        "name"
+      ],
       "optOutUrl": "https://www.menstoppingviolence.org/opt-out/",
       "needsListingUrl": true,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "A people directory on a repurposed domain. Opt-out takes the listing URL and an email, then an emailed confirmation link.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "A people directory on a repurposed domain. Opt-out takes the listing URL and an email, then an emailed confirmation link. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.menstoppingviolence.org/"
       ]
     },
     {
@@ -812,27 +899,34 @@
       "source": "big-ass-list",
       "sources": [
         "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
-      ]
+      ],
+      "noSearch": "It blocks automated visits."
     },
     {
       "id": "everyjoe",
       "name": "EveryJoe",
       "domains": [
-        "everyjoe.com"
+        "everyjoe.com",
+        "thisnation.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.thisnation.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.everyjoe.com/do-not-sell/",
       "needsListingUrl": true,
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": null,
-      "notes": "The opt-out takes the listing link.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "The opt-out takes the listing link. Update 2026-12-22: the site now redirects to thisnation.com. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.thisnation.com/"
       ]
     },
     {
@@ -842,18 +936,23 @@
         "nationalpublicdata.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://nationalpublicdata.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://nationalpublicdata.com/optout.html",
       "needsListingUrl": true,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Copy the record URL from its search, paste it into the opt-out form with an email, confirm by link.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Copy the record URL from its search, paste it into the opt-out form with an email, confirm by link. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://nationalpublicdata.com/"
       ]
     },
     {
@@ -863,18 +962,23 @@
         "privateeye.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.privateeye.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.privateeye.com/removal",
       "needsListingUrl": "unknown",
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Starting the removal emails a link to a record-removal form.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Starting the removal emails a link to a record-removal form. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.privateeye.com/"
       ]
     },
     {
@@ -884,18 +988,22 @@
         "privaterecords.net"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.privaterecords.net/name/landing",
+      "searchInputs": [
+        "name",
+        "state"
+      ],
       "optOutUrl": "https://www.privaterecords.net/api/helper/optOutLight/search",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": null,
-      "notes": "Opt-out starts with a name and state search.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Opt-out starts with a name and state search. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.privaterecords.net/name/landing"
       ]
     },
     {
@@ -905,18 +1013,23 @@
         "searchquarry.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.searchquarry.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://members.searchquarry.com/removeMyData/",
       "needsListingUrl": "unknown",
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Opt-out is finished by an emailed verification link.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Opt-out is finished by an emailed verification link. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.searchquarry.com/"
       ]
     },
     {
@@ -926,18 +1039,21 @@
         "socialcatfish.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://socialcatfish.com/",
+      "searchInputs": [
+        "name"
+      ],
       "optOutUrl": "https://socialcatfish.com/opt-out/",
       "needsListingUrl": true,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Removal takes the URL of each page that shows the person (also email, phone, address), then an emailed confirmation link.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Removal takes the URL of each page that shows the person (also email, phone, address), then an emailed confirmation link. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://socialcatfish.com/"
       ]
     },
     {
@@ -947,18 +1063,23 @@
         "unmask.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://unmask.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://unmask.com/opt-out/",
       "needsListingUrl": false,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "Opt-out takes name, city and state, a couple of CAPTCHAs, then an emailed link.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Opt-out takes name, city and state, a couple of CAPTCHAs, then an emailed link. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://unmask.com/"
       ]
     },
     {
@@ -968,18 +1089,23 @@
         "usa-people-search.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.usa-people-search.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.usa-people-search.com/removal",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": null,
-      "notes": "Has its own removal page.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Has its own removal page. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.usa-people-search.com/"
       ]
     },
     {
@@ -989,18 +1115,23 @@
         "infotracer.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://infotracer.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://infotracer.com/optout/",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": null,
-      "notes": "Online opt-out form; a mail or fax form also exists.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Online opt-out form; a mail or fax form also exists. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://infotracer.com/"
       ]
     },
     {
@@ -1010,18 +1141,21 @@
         "voterrecords.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://voterrecords.com/",
+      "searchInputs": [
+        "name"
+      ],
       "optOutUrl": "unknown",
       "needsListingUrl": true,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": null,
-      "notes": "The opt-out link is at the bottom of each record page; a verification link may follow.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "The opt-out link is at the bottom of each record page; a verification link may follow. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://voterrecords.com/"
       ]
     },
     {
@@ -1032,18 +1166,23 @@
         "spokeo.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://freepeopledirectory.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.spokeo.com/optout",
       "needsListingUrl": true,
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "Spokeo, Inc.",
-      "notes": "Listings are removed through Spokeo's opt-out.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Listings are removed through Spokeo's opt-out. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://freepeopledirectory.com/"
       ]
     },
     {
@@ -1053,18 +1192,23 @@
         "unitedstatesphonebook.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.unitedstatesphonebook.com/",
+      "searchInputs": [
+        "name",
+        "city",
+        "state"
+      ],
       "optOutUrl": "https://www.unitedstatesphonebook.com/contact.php",
       "needsListingUrl": false,
       "confirmation": "none",
       "needsAccount": false,
       "parent": null,
-      "notes": "Removal takes the listed phone number and ZIP code on its contact page; we never type a phone number the customer did not give.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Removal takes the listed phone number and ZIP code on its contact page; we never type a phone number the customer did not give. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.unitedstatesphonebook.com/"
       ]
     },
     {
@@ -1074,18 +1218,21 @@
         "spyfly.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.spyfly.com/",
+      "searchInputs": [
+        "name"
+      ],
       "optOutUrl": "https://www.spyfly.com/help-center/privacy-requests",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": false,
       "parent": null,
-      "notes": "Privacy request asks for name, age, address and email; paid site.",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Privacy request asks for name, age, address and email; paid site. Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.spyfly.com/"
       ]
     },
     {
@@ -1095,18 +1242,22 @@
         "peoplesmart.com"
       ],
       "active": true,
-      "searchUrl": "unknown",
-      "searchInputs": [],
+      "searchUrl": "https://www.peoplesmart.com/",
+      "searchInputs": [
+        "name",
+        "state"
+      ],
       "optOutUrl": "unknown",
       "needsListingUrl": "unknown",
       "confirmation": "unknown",
       "needsAccount": "unknown",
       "parent": "The Lifetime Value Co. (BeenVerified)",
-      "notes": "Part of the BeenVerified family (Big-Ass list).",
-      "checkedAt": null,
-      "source": "big-ass-list",
+      "notes": "Part of the BeenVerified family (Big-Ass list). Search form read on this page 2026-12-22.",
+      "checkedAt": "2026-12-22",
+      "source": "site+big-ass-list",
       "sources": [
-        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
+        "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List",
+        "https://www.peoplesmart.com/"
       ]
     }
   ]

@@ -19,8 +19,13 @@ export interface PeopleSearchSite {
   domains: string[]
   /** False for a site that no longer runs a people search (never searched or opted out of). */
   active: boolean
-  /** A results-page URL template (see `fillSearchUrl`), null when searching needs an account, or "unknown". */
+  /**
+   * Where a search starts: a results-page URL template (see `fillSearchUrl`), or, without placeholders, the page with
+   * the site's own search form, which the browser fills with `searchInputs`. Null when searching needs an account.
+   */
   searchUrl: string | null
+  /** For an active site that cannot be searched: why, as a sentence the person reads in their report. */
+  noSearch?: string
   searchInputs: SearchInputKind[]
   optOutUrl: string | 'unknown'
   needsListingUrl: Tri
@@ -67,6 +72,9 @@ export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
     if (!onDomains(u.hostname, s.domains)) throw bad(`${field} is not on the site's domains`)
   }
   for (const m of (s.searchUrl ?? '').matchAll(/\{([a-z_]+)\}/g)) if (!PLACEHOLDERS.has(m[1]!)) throw bad(`unknown placeholder {${m[1]}}`)
+  const hasSearch = typeof s.searchUrl === 'string' && s.searchUrl !== 'unknown'
+  if (s.active && !hasSearch && !s.noSearch) throw bad('an active site needs a searchUrl, or noSearch saying why it has none')
+  if (hasSearch && !s.searchInputs.includes('name')) throw bad('searchInputs must include name')
   if (s.searchInputs.some((i) => !SEARCH_INPUTS.includes(i))) throw bad('bad searchInputs')
   if (!CONFIRMATIONS.includes(s.confirmation)) throw bad('bad confirmation')
   if (s.checkedAt !== null && !/^\d{4}-\d{2}-\d{2}$/.test(s.checkedAt)) throw bad('checkedAt must be YYYY-MM-DD or null')
@@ -123,7 +131,7 @@ export function registryBrokerFor<B extends { domains: readonly string[] }>(site
   return registry.find((b) => b.domains.some((d) => onDomains(d, site.domains) || site.domains.some((sd) => sd.endsWith('.' + d))))
 }
 
-/** Searchable without an account, with a known results-URL template. */
+/** Searchable without an account, by results URL or through the site's own search form. */
 export function searchable(site: PeopleSearchSite): boolean {
   return site.active && typeof site.searchUrl === 'string' && site.searchUrl !== 'unknown' && site.needsAccount !== true
 }

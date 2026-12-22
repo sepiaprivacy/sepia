@@ -8,7 +8,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const src = join(here, '../../../packages/broker-data/data/brokers.json')
+// California's registry: the only list with request statistics.
+const src = join(here, '../../../packages/broker-data/data/registry.json')
 const out = join(here, '../src/data/brokerFacts.ts')
 const data = JSON.parse(readFileSync(src, 'utf8'))
 const brokers = data.brokers
@@ -55,6 +56,9 @@ const slim = (b) => ({
   denied: b.stats?.deleteDenied ?? 0,
   medianDays: b.stats?.deleteMedianDays ?? 0,
 })
+
+// Every company a US resident's letters can go to, rounded down to a hundred, as the site says it.
+const coverage = JSON.parse(readFileSync(join(here, '../../../packages/broker-data/data/brokers.json'), 'utf8')).coverage
 
 let requests = 0
 let denied = 0
@@ -110,6 +114,9 @@ export interface BrokerFact {
 }
 
 export const REGISTRY = ${JSON.stringify({ syncedAt: data.syncedAt, brokers: brokers.length, deleteRequests: requests, deleteDenied: denied })} as const
+
+/** Companies letters can go to for a US resident, rounded down (packages/broker-data coverage). */
+export const COVERAGE_LABEL = ${JSON.stringify(`${Math.floor(coverage.us / 100) * 100}+`)}
 
 /** Well-known brokers, in the order the agent writes to them first. */
 export const FAMOUS_BROKERS: BrokerFact[] = ${JSON.stringify(famous, null, 1)}

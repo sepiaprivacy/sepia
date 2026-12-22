@@ -19,6 +19,9 @@ export interface BrokerFact {
 
 export const REGISTRY = {"syncedAt":"2026-12-21T13:15:14.214Z","brokers":603,"deleteRequests":57976245,"deleteDenied":890390} as const
 
+/** Companies letters can go to for a US resident, rounded down (packages/broker-data coverage). */
+export const COVERAGE_LABEL = "700+"
+
 /** Well-known brokers, in the order the agent writes to them first. */
 export const FAMOUS_BROKERS: BrokerFact[] = [
  {

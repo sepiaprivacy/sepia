@@ -26,7 +26,9 @@ describe('people-search helpers', () => {
     const site = { ...getSite('searchpeoplefree')! }
     const s = searchFor(site, { legalName: 'Jordan A Lee', city: 'Oakland', region: 'California', phone: '510-555-0100' }, { birthYear: 1988 })
     expect(s).toEqual({ url: 'https://www.searchpeoplefree.com/find/jordan-lee/ca/oakland', inputs: { fullName: 'Jordan A Lee', firstName: 'Jordan', lastName: 'Lee', city: 'Oakland', state: 'CA' } })
-    expect(searchFor(getSite('whitepages')!, { legalName: 'Jordan Lee' })).toBeNull() // no search template known
+    expect(searchFor(getSite('nuwber')!, { legalName: 'Jordan Lee' })).toBeNull() // cannot be searched
+    // A site searched through its own form: the plain page, and only what its form takes.
+    expect(searchFor(getSite('truthfinder')!, { legalName: 'Jordan Lee', city: 'Oakland', region: 'CA' })).toEqual({ url: 'https://www.truthfinder.com/', inputs: { fullName: 'Jordan Lee', firstName: 'Jordan', lastName: 'Lee', state: 'CA' } })
     expect(searchFor(site, { legalName: 'Jordan' })).toBeNull()
   })
 
