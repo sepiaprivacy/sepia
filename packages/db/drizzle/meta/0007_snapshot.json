@@ -1,5 +1,5 @@
 {
-  "id": "50402a50-9df6-4c6a-86d0-9cd46b8cd570",
+  "id": "47dad5f1-0cd7-4275-ab83-f0b592b6af77",
   "prevId": "5c251c31-92e0-4524-9eec-9ee6f40a6a7c",
   "version": "7",
   "dialect": "postgresql",
@@ -1763,6 +1763,12 @@
         },
         "screenshot_key": {
           "name": "screenshot_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reason": {
+          "name": "reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
