@@ -149,7 +149,7 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
         {who.dep ? <Headline text={`Sign for ${who.first}.`} highlight={`for ${who.first}`} /> : <Headline text="Let your agent act for you." highlight="act for you" />}
         <Lead>
           {who.dep
-            ? `This page is your permission, as ${who.first}'s parent or guardian, for Sepia to write to brokers in ${who.first}'s name and handle their replies. You sign it with your own legal name.`
+            ? `This page is your permission, on ${who.first}'s behalf, for Sepia to write to brokers in ${who.first}'s name and handle their replies. You sign it with your own legal name.`
             : 'This one page is your permission for Sepia to write to brokers in your name and handle their replies.'}
         </Lead>
       </View>
