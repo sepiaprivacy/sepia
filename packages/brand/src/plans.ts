@@ -1,5 +1,11 @@
 // Sepia Privacy's plans and what each includes: the one source for the pricing page, the paywall and docs/PRICING.md.
-// To add a feature, add a row to FEATURES (mark it `soon` until it ships); every surface picks it up.
+//
+// The honesty rule: a row says only what the code does today. A row for something not built is marked `soon`. A row
+// for something built but not yet proven on real sites says "in testing" in its cells. To add a feature, add a row
+// marked `soon` and take the flag off in the commit that ships it; every surface picks it up.
+//
+// Numbers that come from data (how many brokers, how many people-search sites the audit reads) are never typed here:
+// the site and the app compute them from packages/broker-data and say them next to these rows.
 
 export type PlanId = 'free' | 'sepia' | 'family' | 'self'
 
@@ -12,13 +18,17 @@ export interface PlanInfo {
   tagline: string
   people: string
   cta: string
+  /** Drawn with more weight: the plan that includes removal for one person. */
   highlight?: boolean
 }
 
+/** The badge on the highlighted plan. A fact about the plan, never a popularity claim. */
+export const HIGHLIGHT_LABEL = 'Removal included'
+
 export const PLANS: PlanInfo[] = [
-  { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'See exactly where your data is sold.', people: 'You', cta: 'Run my free audit' },
-  { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'or $8/month', tagline: 'Sepia removes it, then keeps it removed.', people: 'You', cta: 'Remove my data', highlight: true },
-  { id: 'family', name: 'Sepia Family', price: '$149/year', priceNote: 'or $15/month', tagline: 'Everything in Sepia Privacy, for your household.', people: 'Up to 4 people', cta: 'Protect my family' },
+  { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'Check the people-search sites Sepia can read for listings about you.', people: 'You', cta: 'Run my free audit' },
+  { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'or $8/month', tagline: 'Sepia writes to the brokers on its list and follows each request to an answer.', people: 'You', cta: 'Start removal', highlight: true },
+  { id: 'family', name: 'Sepia Family', price: '$149/year', priceNote: 'or $15/month', tagline: 'Everything in Sepia Privacy, for your household.', people: 'Up to 4 people', cta: 'Cover my family' },
   { id: 'self', name: 'Self-hosted', price: 'Free', priceNote: 'open source', tagline: 'Run the whole thing yourself. Your machine, your keys.', people: 'You', cta: 'Get the code' },
 ]
 
@@ -26,38 +36,65 @@ export const PLANS: PlanInfo[] = [
 export type Cell = boolean | string
 
 export interface Feature {
-  group: 'See it' | 'Remove it' | 'Keep it removed' | 'Proof and control'
+  group: 'See it' | 'Remove it' | 'Follow through' | 'Proof and control'
   label: string
   plans: Record<PlanId, Cell>
   /** Not shipped yet: shown as "Coming soon". */
   soon?: boolean
 }
 
+/** Built and running, but not proven on enough real sites to promise a result. */
+export const TESTING = 'in testing'
+
 const all = (v: Cell): Record<PlanId, Cell> => ({ free: v, sepia: v, family: v, self: v })
 const paid = (v: Cell = true): Record<PlanId, Cell> => ({ free: false, sepia: v, family: v, self: v })
 
 export const FEATURES: Feature[] = [
-  { group: 'See it', label: 'Scan of the top people-search sites', plans: all(true) },
-  { group: 'See it', label: 'Screenshots of every listing found', plans: all(true) },
-  { group: 'See it', label: 'Report on the 600+ registered data brokers', plans: all(true) },
+  { group: 'See it', label: 'Audit of the people-search sites Sepia can read with plain code', plans: all(true) },
+  { group: 'See it', label: 'A screenshot of each results page, and of up to 3 listings per site', plans: all(true) },
+  { group: 'See it', label: 'Every site named in your report, including the ones not scanned', plans: all(true) },
+  { group: 'See it', label: 'Search of the other people-search sites in the catalog', plans: paid(TESTING) },
   { group: 'See it', label: 'Data breach check for your emails', plans: all(true), soon: true },
 
-  { group: 'Remove it', label: 'Legal deletion letters to every registered broker', plans: paid() },
-  { group: 'Remove it', label: 'People-search opt-outs, web forms and CAPTCHAs included', plans: paid() },
-  { group: 'Remove it', label: 'Reads replies and answers every excuse', plans: paid() },
-  { group: 'Remove it', label: 'Never sends your ID, ever', plans: all(true) },
-  { group: 'Remove it', label: 'Private mailbox brokers write to, not your inbox', plans: { free: false, sepia: true, family: true, self: 'your own mailbox' } },
+  { group: 'Remove it', label: 'A deletion letter to every broker on Sepia’s list that takes email', plans: paid() },
+  { group: 'Remove it', label: 'Reads replies and answers ID demands, “can’t find you” and refusals', plans: paid() },
+  { group: 'Remove it', label: 'Never asks for an ID document, and never sends one', plans: all(true) },
+  { group: 'Remove it', label: 'A private Sepia mailbox for broker replies', plans: { free: false, sepia: true, family: true, self: 'your own mailbox' } },
+  { group: 'Remove it', label: 'Web forms for brokers that take no email', plans: paid(TESTING) },
+  { group: 'Remove it', label: 'People-search opt-outs, after you confirm a listing is you', plans: paid(TESTING) },
 
-  { group: 'Keep it removed', label: 'Legal deadlines tracked, reminders and final notices', plans: paid() },
-  { group: 'Keep it removed', label: 'Complaint packets for regulators when brokers refuse', plans: paid() },
-  { group: 'Keep it removed', label: 'Monthly re-scan of people-search sites', plans: paid() },
-  { group: 'Keep it removed', label: 'Re-removal when your data comes back', plans: paid() },
+  { group: 'Follow through', label: 'Deadlines tracked, with a reminder and a final notice, where a privacy law sets one', plans: paid() },
+  { group: 'Follow through', label: 'Monthly re-check of people-search sites', plans: paid() },
+  { group: 'Follow through', label: 'A listing that comes back after an opt-out is opened again', plans: paid(TESTING) },
+  // Today a refused request is only marked "ready for a complaint". The packet (dated letters, delivery records,
+  // replies, the regulator's filing link) is not built. Sepia never files: the customer does.
+  { group: 'Follow through', label: 'Complaint packet for the regulator, ready for you to file', plans: paid(), soon: true },
 
-  { group: 'Proof and control', label: 'Every letter, reply and screenshot, in your dashboard', plans: paid() },
-  { group: 'Proof and control', label: 'Live feed of what your agent did', plans: paid() },
-  { group: 'Proof and control', label: 'iPhone, Android and web apps', plans: { free: true, sepia: true, family: true, self: 'web' } },
-  { group: 'Proof and control', label: 'People covered', plans: { free: '1', sepia: '1', family: 'Up to 4', self: 'You decide' } },
+  { group: 'Proof and control', label: 'Every letter and reply in your dashboard', plans: paid() },
+  { group: 'Proof and control', label: 'A log of what your agent did', plans: paid() },
+  { group: 'Proof and control', label: 'Pause, data export and account deletion', plans: all(true) },
+  { group: 'Proof and control', label: 'Web app', plans: all(true) },
+  { group: 'Proof and control', label: 'iPhone and Android apps', plans: { free: true, sepia: true, family: true, self: false }, soon: true },
+  { group: 'Proof and control', label: 'People covered', plans: { free: '1', sepia: '1', family: 'Up to 4', self: '1 per install' } },
 ]
+
+/** Is the row matching this label still marked `soon`? Copy elsewhere asks the table instead of repeating its state. */
+export const isSoon = (label: RegExp): boolean => FEATURES.some((f) => f.soon === true && label.test(f.label))
+/** The complaint packet is not built yet (see the row above). */
+export const packetSoon = (): boolean => isSoon(/complaint packet/i)
+/** The store apps are not out yet. */
+export const phoneAppsSoon = (): boolean => isSoon(/iPhone and Android/i)
+
+/** What Sepia cannot do yet, said plainly wherever the plans are sold. Each line is checked against the code. */
+export const LIMITS: string[] = [
+  'It cannot promise that a broker deletes you. Brokers can refuse, ignore a letter or collect your data again.',
+  'It cannot promise to get through a site’s human check (CAPTCHA). When a check stops a form, the attempt is recorded and tried again later.',
+  'It does not file regulator complaints. You file them yourself.',
+  'It does not ask a broker again once that broker has answered. Only people-search sites are re-checked each month.',
+  'It cannot finish an opt-out that needs a phone call, a text message or an account on the site.',
+]
+// A limit that goes away with its row: listed only while the row is still `soon`.
+if (phoneAppsSoon()) LIMITS.push('There are no iPhone or Android apps yet. The web app works in a phone browser.')
 
 export interface Competitor {
   name: string
@@ -67,14 +104,18 @@ export interface Competitor {
   family: string
   openSource: boolean
   rescans: string
+  /** The vendor's own page the figures were read from. */
+  source?: string
+  /** The day someone read `source` and checked every figure in the row (YYYY-MM-DD). */
+  checkedAt?: string
 }
 
 /**
- * Reported by independent reviews in December 2026 (Gizmodo, Cyberpresso, offlist.me, Paperweight, TechRadar,
- * CrabClear). Prices and coverage change: check each vendor's own page before publishing.
+ * Other removal services. These figures were collected from third-party reviews in December 2026 and nobody has
+ * checked them against the vendors' own pages. A row is published only once it has `source` (the vendor's own page)
+ * and `checkedAt`: see `comparison()`. Until then no surface shows the table.
  */
 export const COMPETITORS: Competitor[] = [
-  { name: 'Sepia Privacy', price: '$69', coverage: '700+ data brokers + people-search sites', family: '$149 for 4', openSource: true, rescans: 'Monthly' },
   { name: 'EasyOptOuts', price: '$20', coverage: '~200 people-search sites', family: 'No family plan', openSource: false, rescans: '3 times a year' },
   { name: 'Optery', price: '$39 (Core) / $149 (Extended)', coverage: 'Varies by tier', family: 'Add-on', openSource: false, rescans: 'Varies by tier' },
   { name: 'Incogni', price: '$96', coverage: 'Hundreds of brokers', family: 'From $192', openSource: false, rescans: 'Ongoing' },
@@ -82,3 +123,26 @@ export const COMPETITORS: Competitor[] = [
   { name: 'DeleteMe', price: '$129', coverage: '850+ sites', family: '$229 for 2, $329 for 4', openSource: false, rescans: 'Quarterly reports' },
   { name: 'Aura', price: '$144', coverage: 'Part of an identity-protection bundle', family: 'Family bundles', openSource: false, rescans: 'Ongoing' },
 ]
+
+const firstHand = (c: Competitor) => /^https:\/\/\S+$/.test(c.source ?? '') && /^\d{4}-\d{2}-\d{2}$/.test(c.checkedAt ?? '')
+
+/**
+ * The comparison table: Sepia's own row (described by what it does, with the broker count from the data), then every
+ * competitor whose figures were checked first-hand. Empty when none were, so no surface prints unchecked figures
+ * about a named company.
+ */
+export function comparison(brokers: string, rows: readonly Competitor[] = COMPETITORS): Competitor[] {
+  const checked = rows.filter(firstHand)
+  if (!checked.length) return []
+  const single = PLANS.find((p) => p.id === 'sepia')!
+  const family = PLANS.find((p) => p.id === 'family')!
+  const sepia: Competitor = {
+    name: 'Sepia Privacy',
+    price: single.price.replace('/year', ''),
+    coverage: `Letters to ${brokers} companies; people-search opt-outs ${TESTING}`,
+    family: `${family.price.replace('/year', '')} for 4`,
+    openSource: true,
+    rescans: 'Monthly, people-search sites only',
+  }
+  return [sepia, ...checked]
+}
