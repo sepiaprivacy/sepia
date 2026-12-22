@@ -137,7 +137,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
         </View>
       </View>
       <Lead>
-        Your agent starts with people-search sites, then the brokers with the most deletion requests on record.{perDay ? ` It sends ${perDay} a day until all ${COVERAGE_LABEL} have heard from you.` : ''}
+        Your agent starts with people-search sites, then the brokers with the most deletion requests on record.{perDay ? ` It sends ${perDay} letters a day until all ${COVERAGE_LABEL} brokers have heard from you.` : ''}
       </Lead>
       {n ? (
         <>

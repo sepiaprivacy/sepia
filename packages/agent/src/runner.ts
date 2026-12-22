@@ -329,12 +329,14 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         }
       }
 
-      // Next wake-up: soon if the model was cut short, tomorrow morning if first letters remain.
+      // Next wake-up, whichever comes first: soon if the model was cut short, when an unrecorded reply is due to be
+      // read again, tomorrow morning if first letters remain.
       const after = await computeDue(turn)
-      let followUp: number | null = null
-      if (stoppedEarly) followUp = now + HOUR
-      else if (readAgainAt !== null) followUp = readAgainAt
-      else if (after.approved && after.notContacted + after.drafts.length + after.forms.length + after.formsWaiting > 0) followUp = dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR
+      const soon: number[] = []
+      if (stoppedEarly) soon.push(now + HOUR)
+      if (readAgainAt !== null) soon.push(readAgainAt)
+      if (after.approved && after.notContacted + after.drafts.length + after.forms.length + after.formsWaiting > 0) soon.push(dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR)
+      const followUp = soon.length ? Math.min(...soon) : null
       if (followUp !== null && !turn.wakes.some((w) => w > now && w <= followUp!)) {
         await store.scheduleWake(userId, followUp, { type: 'tick' })
         turn.wakes.push(followUp)
