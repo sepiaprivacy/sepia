@@ -3,7 +3,7 @@
 // agent's tools. Every query filters by the profile id. PII is encrypted; listing URLs are found by an HMAC.
 
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput } from '@sepia/contracts'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
@@ -107,6 +107,8 @@ export interface PeopleSearchStore {
   addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null }): Promise<string>
   /** The newest result per site. */
   latestSiteResults(userId: string): Promise<SiteResultRecord[]>
+  /** When each site was last really searched for this profile. Results with one of `notSearched` outcomes do not count. */
+  lastSearchedAt(userId: string, notSearched: readonly string[]): Promise<Map<string, number>>
   /** Insert or refresh a listing (by profile, site and URL). Returns the record and what it was before. */
   upsertListing(
     userId: string,
@@ -346,6 +348,14 @@ export function createPeopleSearchStore(
         .where(eq(peopleSearchResults.userId, userId))
         .orderBy(peopleSearchResults.siteId, desc(peopleSearchResults.at))
       return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), screenshotKey: r.screenshotKey, at: r.at }))
+    },
+    async lastSearchedAt(userId, notSearched) {
+      const rows = await db
+        .select({ siteId: peopleSearchResults.siteId, at: sql<string>`max(${peopleSearchResults.at})` })
+        .from(peopleSearchResults)
+        .where(and(eq(peopleSearchResults.userId, userId), notInArray(peopleSearchResults.outcome, [...notSearched])))
+        .groupBy(peopleSearchResults.siteId)
+      return new Map(rows.map((r) => [r.siteId, Number(r.at)]))
     },
 
     async addOptOutRun(userId, listingId, run) {
