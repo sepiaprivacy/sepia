@@ -467,9 +467,10 @@ describe.skipIf(!DATABASE_URL)('inbound webhook: the original is deleted once th
 
     const got = (await byId('<r1@broker>'))!
     expect(got).toMatchObject({ direction: 'in', authentic: true, ref: request.ref, at: twoHoursAgo })
-    // A failed check, and a header that is not Amazon's, stay unverified even then.
-    expect(await byId('<r2@broker>')).toMatchObject({ authentic: false, ref: null })
-    expect(await byId('<r6@broker>')).toMatchObject({ authentic: false, ref: null })
+    // A failed check, and a header that is not Amazon's, stay unverified even then. They name the request, so they
+    // are kept under it for the person to read (inbound.ts); the agent never acts on them.
+    expect(await byId('<r2@broker>')).toMatchObject({ authentic: false, ref: request.ref })
+    expect(await byId('<r6@broker>')).toMatchObject({ authentic: false, ref: request.ref })
     await h.waitForTurn((t) => t.userId === userId && t.trigger.type === 'inbound' && t.trigger.messageId === got.id)
     // Handled originals are gone; the unreadable one and the fresh one stay for a later run.
     expect([...bucket.keys()].sort()).toEqual(['inbound/still-being-delivered', 'inbound/unreadable'])
