@@ -67,3 +67,6 @@ All optional except where noted. Each is explained in `.env.example`.
 
 Run `scripts/dev.sh --self`. It adds `SELF_API_TOKEN` to your `.env` and rebuilds the web app with it. If you
 relied on the browser container reading other values from `.env`, name them in `docker-compose.yml`.
+
+An existing `.env` keeps its `PEOPLE_SEARCH_MODE`. If it says `dry_run`, nothing is submitted to people-search
+sites; set `approve` to have Sepia opt you out of the listings you confirm.
