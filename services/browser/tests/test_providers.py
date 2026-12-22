@@ -199,3 +199,14 @@ async def test_provider_is_stopped_after_an_error(job, monkeypatch):
 	client, result = await _run_job(job, monkeypatch, run=run, signing_error=True)
 	assert len(client.stopped) == 1
 	assert result.outcome == 'failed'
+
+
+async def test_agentcore_stops_a_session_opened_with_its_own_client(tmp_path, monkeypatch):
+	"""Production passes no client: the one open() makes must still be there for close()."""
+	client = FakeAgentCoreClient()
+	monkeypatch.setattr(providers, 'BrowserSession', FakeBrowserSession)
+	provider = AgentCoreBrowserProvider(base_settings(provider='agentcore'))
+	monkeypatch.setattr(provider, '_connect', lambda: (client, fake_credentials()))
+	await provider.open(tmp_path, ['*.broker.example'], 120)
+	await provider.close()
+	assert len(client.stopped) == 1
