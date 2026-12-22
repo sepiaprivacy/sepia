@@ -38,7 +38,7 @@ const LISTING_STATUS: Record<ListingStatus, string> = {
   removed: 'Gone (checked by a re-scan)',
   reappeared: 'Back after an opt-out: removing again',
   manual: 'Waiting',
-  failed: 'Needs you: the opt-out kept failing',
+  failed: 'Opt-out not completed',
   id_refused: 'Wanted an ID document: refused',
 }
 
