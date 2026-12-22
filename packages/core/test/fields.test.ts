@@ -91,6 +91,21 @@ describe('personal field registry', () => {
     expect(g.usedFor).toEqual(['letters', 'search', 'matching', 'opt_out_forms'])
     expect(g.required).toBe(true)
   })
+
+  it('never calls a whole group encrypted when one of its fields is not', () => {
+    const f = personalFields(SITES)
+    // The group Settings shows as one line.
+    const g = groupDisclosure([f.legalName, f.place, f.jurisdiction]).storage
+    expect(g).toBe(
+      'Full legal name and city and state: encrypted before it is stored. Where you live: stored as a country and a law, not encrypted. In your data export; deleted from Sepia with your account. Requests already sent cannot be recalled.',
+    )
+    expect(g).toMatch(/not encrypted/)
+    expect(g).toMatch(/cannot be recalled/)
+    // Fields that are stored the same way keep the one plain text.
+    expect(groupDisclosure([f.legalName, f.place]).storage).toBe(f.legalName.storage)
+    // A sentence only one field has is not said of the others.
+    expect(groupDisclosure([f.legalName, f.phones]).storage).toMatch(/^Full legal name: requests already sent cannot be recalled\. Phone numbers: never sent to a data broker or a people-search site\. Your agent compares it .* Encrypted before it is stored\./)
+  })
 })
 
 describe('birth details on opt-out forms', () => {
