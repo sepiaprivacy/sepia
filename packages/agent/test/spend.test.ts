@@ -4,7 +4,8 @@
 
 import { newRequest } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
-import { checkBudget, SPEND_CAP_EVENT } from '../src/budget.ts'
+import { FillResult, SearchResult } from '@sepia/contracts'
+import { checkBudget, checkScanBudget, SPEND_CAP_EVENT } from '../src/budget.ts'
 import { readConfig } from '../src/config.ts'
 import { BROWSER_TOOL_NAMES, OVER_BUDGET } from '../src/tools.ts'
 import { call, say } from '../src/testing/index.ts'
@@ -45,6 +46,50 @@ describe('the spend ledger', () => {
     expect(forms[0]!.usd).toBeCloseTo(0.12, 6)
   })
 
+  it('a browser run whose cost the provider did not give (null) is accepted and stored as an estimate', async () => {
+    // The browser service sends null, not nothing, when the provider reported no cost. A schema that refused it
+    // would throw the whole result away, and a form that was really submitted would be recorded as failed and sent again.
+    const run = { outcome: 'submitted', finalUrl: null, screenshot: null, notes: '', steps: 8, model: 'vision', seconds: 3, costUsd: null }
+    expect(FillResult.safeParse(run).success).toBe(true)
+    expect(SearchResult.safeParse({ ...run, outcome: 'none', candidates: [] }).success).toBe(true)
+
+    const s = setup({ fill: () => ({ outcome: 'submitted', steps: 8, model: 'vision', costUsd: null }) })
+    s.model.queue(call('send_letters', { count: 4 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const id = await s.replyFrom('acme', 'Please use our online privacy form.')
+    const acme = await s.requestFor('acme')
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }), say('Done.'))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    const forms = s.store.spend.filter((x) => x.kind === 'form')
+    expect(forms).toHaveLength(1)
+    expect(forms[0]).toMatchObject({ estimated: true, outcome: 'submitted', steps: 8 })
+    expect(forms[0]!.usd).toBeCloseTo(0.08, 6)
+    expect(await s.requestFor('acme')).toMatchObject({ state: 'sent', channel: 'form' })
+  })
+
+  it('a ledger write that fails does not lose the browser run: the form is still recorded as submitted, once', async () => {
+    const s = setup({ fill: () => ({ outcome: 'submitted', steps: 8, model: 'vision', costUsd: 0.05 }) })
+    s.model.queue(call('send_letters', { count: 4 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const id = await s.replyFrom('acme', 'Please use our online privacy form.')
+    const acme = await s.requestFor('acme')
+    // The ledger is down: neither the browser run's row nor the model run's row can be written.
+    s.store.addBrowserSpend = async () => {
+      throw new Error('ledger down')
+    }
+    s.store.addSpend = async () => {
+      throw new Error('ledger down')
+    }
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }), say('Done.'))
+    const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'fill_form', ok: true })
+    expect(s.browser.calls).toHaveLength(1)
+    expect(s.store.formRuns.filter((f) => f.ref === acme.ref).map((f) => f.result.outcome)).toEqual(['submitted'])
+    expect(await s.requestFor('acme')).toMatchObject({ state: 'sent', channel: 'form' })
+    // And the failure is reported, not swallowed.
+    expect(s.logged.map((l) => l.msg)).toEqual(['spend not recorded', 'spend not recorded'])
+  })
+
   it('writes no row for a browser run that never reached a model', async () => {
     const s = setup()
     s.browser.fill = async () => {
@@ -62,13 +107,67 @@ describe('the spend ledger', () => {
 
 describe('spend caps', () => {
   it('defaults: $3 in 30 days and $25 in 12 months per profile, and a stop for the whole service per day', () => {
-    expect(readConfig({}).caps).toEqual({ monthUsd: 3, yearUsd: 25, globalDayUsd: 20 })
-    expect(readConfig({ SPEND_CAP_MONTH_USD: '5', SPEND_CAP_YEAR_USD: '40', SPEND_CAP_GLOBAL_DAY_USD: '100' }).caps).toEqual({ monthUsd: 5, yearUsd: 40, globalDayUsd: 100 })
+    expect(readConfig({}).caps).toEqual({ monthUsd: 3, yearUsd: 25, globalDayUsd: 20, scanShare: 0.5 })
+    expect(readConfig({ SPEND_CAP_MONTH_USD: '5', SPEND_CAP_YEAR_USD: '40', SPEND_CAP_GLOBAL_DAY_USD: '100', SPEND_CAP_SCAN_SHARE: '0.25' }).caps).toEqual({ monthUsd: 5, yearUsd: 40, globalDayUsd: 100, scanShare: 0.25 })
+    expect(readConfig({ SPEND_CAP_SCAN_SHARE: '7' }).caps.scanShare).toBe(1)
+  })
+
+  it('scans have their own share of each cap: at the share scanning stops and everything else has room', async () => {
+    const s = setup()
+    const caps = readConfig({}).caps
+    // Forms and turns do not count against the scans' share.
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 1.4 })
+    await s.store.addSpend!(USER, { kind: 'scan', model: 'vision', usd: 1.44 })
+    expect(await checkScanBudget(s.store, caps, USER, s.now())).toMatchObject({ stop: null, share: null })
+    // Half of $3: one more search, or the research that follows a scan, reaches it.
+    await s.store.addSpend!(USER, { kind: 'research', model: 'cheap', usd: 0.06 })
+    expect(await checkScanBudget(s.store, caps, USER, s.now())).toMatchObject({ stop: null, share: 'month' })
+    expect((await checkBudget(s.store, caps, USER, s.now())).stop).toBeNull()
+    expect((await checkScanBudget(s.store, { ...caps, scanShare: 1 }, USER, s.now())).share).toBeNull()
+    // The year: twelve months of scanning at the monthly share would be $18, more than half of $25.
+    s.advance(31 * DAY)
+    expect((await checkScanBudget(s.store, caps, USER, s.now())).share).toBeNull()
+    await s.store.addSpend!(USER, { kind: 'scan', model: 'vision', usd: 11 })
+    s.advance(31 * DAY)
+    expect(await checkScanBudget(s.store, caps, USER, s.now())).toMatchObject({ stop: null, share: 'year' })
+    // Over the whole cap it is the profile's stop that is named, as for all AI work.
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 3 })
+    expect(await checkScanBudget(s.store, caps, USER, s.now())).toMatchObject({ stop: 'month', share: null })
+  })
+
+  it('after a scan used the scans\' whole share, a broker\'s reply is still read and a due form is still filled', async () => {
+    const s = setup({ fill: () => ({ outcome: 'submitted', steps: 9, model: 'vision', costUsd: 0.07 }) })
+    s.model.queue(call('send_letters', { count: 4 }), say('Sent.'))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    // A full scan at the measured price would be 43 searches of 6 cents. It stops at its share: 25 of them.
+    const caps = readConfig(s.env).caps
+    let searches = 0
+    while (!(await checkScanBudget(s.store, caps, USER, s.now())).share) {
+      await s.store.addSpend!(USER, { kind: 'scan', model: 'vision', usd: 0.06 })
+      searches++
+    }
+    expect(searches).toBe(25)
+
+    const deleted = await s.replyFrom('bigbroker', 'We have deleted your data.')
+    const form = await s.replyFrom('acme', 'Please use our online privacy form.')
+    const acme = await s.requestFor('acme')
+    s.model.queue(
+      call('read_inbox'),
+      call('record_reply', { messageId: deleted, kind: 'deleted', quote: 'We have deleted your data.' }),
+      call('record_reply', { messageId: form, kind: 'wants_form', quote: 'Please use our online privacy form.' }),
+      call('fill_form', { ref: acme.ref }),
+      say('Done.'),
+    )
+    const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: deleted })
+    expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['read_inbox', true], ['record_reply', true], ['record_reply', true], ['fill_form', true]])
+    expect((await s.requestFor('bigbroker')).state).toBe('deleted')
+    expect(await s.requestFor('acme')).toMatchObject({ state: 'sent', channel: 'form' })
+    expect(s.store.events.filter((e) => e.kind === SPEND_CAP_EVENT)).toHaveLength(0)
   })
 
   it('counts each window and names the cap that stopped the work', async () => {
     const s = setup()
-    const caps = { monthUsd: 3, yearUsd: 25, globalDayUsd: 20 }
+    const caps = { monthUsd: 3, yearUsd: 25, globalDayUsd: 20, scanShare: 0.5 }
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 2.5 })
     expect((await checkBudget(s.store, caps, USER, s.now())).stop).toBeNull()
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 0.5 })

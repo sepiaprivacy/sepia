@@ -2,7 +2,7 @@
 // writes what was spent and adds it up. Dollars go in and come out as numbers; they are stored as millionths.
 
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gte, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import type { Db } from './client.ts'
 import { spend } from './schema.ts'
 
@@ -27,18 +27,22 @@ export interface BrowserRun {
   outcome: string
   model: string
   steps: number
-  costUsd?: number | undefined
+  /** Dollars, from the model provider's own bill. Null or absent: the provider gave no figure, which is not zero. */
+  costUsd?: number | null | undefined
 }
 
 /**
  * The cost of one browser run. The browser service's own figure when it reports one; otherwise an estimate from the
  * model steps it took, marked as such. A run that never reached a model (no model name, or no steps and no cost) cost
- * nothing and gets no row.
+ * nothing and gets no row. A reported zero for a run that did take model steps is treated as unknown: stored as "$0,
+ * not estimated" it would hide the run from the caps.
  */
 export function browserRunCost(run: BrowserRun, stepUsd: number): { usd: number; estimated: boolean } | null {
-  if (typeof run.costUsd === 'number' && Number.isFinite(run.costUsd) && run.costUsd >= 0) return run.costUsd > 0 || run.model ? { usd: run.costUsd, estimated: false } : null
-  if (!run.model || run.steps <= 0) return null
-  return { usd: run.steps * stepUsd, estimated: true }
+  const reported = typeof run.costUsd === 'number' && Number.isFinite(run.costUsd) && run.costUsd >= 0 ? run.costUsd : null
+  if (reported !== null && reported > 0) return { usd: reported, estimated: false }
+  if (!run.model) return null
+  if (run.steps > 0) return { usd: run.steps * stepUsd, estimated: true }
+  return reported === null ? null : { usd: 0, estimated: false }
 }
 
 export interface SpendReport {
@@ -55,8 +59,8 @@ export interface SpendStore {
   addSpend(userId: string, e: SpendEntry): Promise<void>
   /** Record a browser run's cost (see `browserRunCost`). Returns the dollars recorded, 0 when the run cost nothing. */
   addBrowserSpend(userId: string, kind: SpendKind, run: BrowserRun, extra?: { ref?: string | null; target?: string | null }): Promise<number>
-  /** Dollars spent for one profile since a time. */
-  spentSince(userId: string, since: number): Promise<number>
+  /** Dollars spent for one profile since a time; only rows of `kinds` when given. */
+  spentSince(userId: string, since: number, kinds?: readonly string[]): Promise<number>
   /** Dollars spent for every profile together since a time. */
   spentByAllSince(since: number): Promise<number>
   /** Dollars per profile since a time, most expensive first. */
@@ -99,8 +103,8 @@ export function createSpendStore(db: Db, now: () => number, opts: { stepUsd: num
       return cost.usd
     },
 
-    async spentSince(userId, since) {
-      const [row] = await db.select({ n: total }).from(spend).where(and(eq(spend.userId, userId), gte(spend.at, since)))
+    async spentSince(userId, since, kinds) {
+      const [row] = await db.select({ n: total }).from(spend).where(and(eq(spend.userId, userId), gte(spend.at, since), kinds ? inArray(spend.kind, kinds as SpendKind[]) : undefined))
       return toUsd(row?.n)
     },
 

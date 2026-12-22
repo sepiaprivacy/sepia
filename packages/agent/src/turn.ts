@@ -51,8 +51,8 @@ export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
   unhandledInbound(userId: string): Promise<{ id: string; ref: string | null; mail: InboundMail; authentic: boolean; reason?: string; classifiedAs?: ReplyKind; quote?: string }[]>
   /** The spend ledger: what a model run cost, what a browser run cost, and the sums the caps are checked against. */
   addSpend?(userId: string, e: SpendEntry): Promise<void>
-  addBrowserSpend?(userId: string, kind: SpendEntry['kind'], run: { outcome: string; model: string; steps: number; costUsd?: number | undefined }, extra?: { ref?: string | null; target?: string | null }): Promise<number>
-  spentSince?(userId: string, since: number): Promise<number>
+  addBrowserSpend?(userId: string, kind: SpendEntry['kind'], run: { outcome: string; model: string; steps: number; costUsd?: number | null | undefined }, extra?: { ref?: string | null; target?: string | null }): Promise<number>
+  spentSince?(userId: string, since: number, kinds?: readonly string[]): Promise<number>
   spentByAllSince?(since: number): Promise<number>
   /** Events of one kind for a profile since a time (how often a turn was cut short today). */
   countEvents?(userId: string, kind: string, since: number): Promise<number>
@@ -95,12 +95,13 @@ export interface Turn {
   wakes: number[]
   asked: number
   /**
-   * New work may be sent: letters, web forms, people-search opt-outs. False while the agent is on hold (`hold`): every
-   * tool that sends refuses (tools.ts `removalTool`), and `record_reply` only files what brokers answer.
+   * New work may be sent: letters, web forms, people-search opt-outs. False while the agent is on hold (no plan covers
+   * removal): every tool that sends refuses (tools.ts `removalTool`), and `record_reply` only files what brokers
+   * answer. A paused profile never gets this far: the runner starts no turn for it.
    */
   removal: boolean
-  /** Why the agent is on hold, for the wording: the person paused it, or no plan covers removal. */
-  hold?: 'paused' | 'no_plan'
+  /** Reports an error that must not stop the turn (see `ledger`). */
+  logError?: (msg: string, err: unknown) => void
   /** True when this profile, or the whole service today, is over its spend cap: no browser run is started. */
   overBudget?: () => Promise<boolean>
   /** Set when the profile was deleted while the turn ran: every further tool call stops at once. */
@@ -108,6 +109,18 @@ export interface Turn {
 }
 
 export const dayStart = (ms: number) => ms - (ms % DAY)
+
+/**
+ * A write to the spend ledger. Bookkeeping must never undo a removal step: when it fails, the browser run or model run
+ * it describes has already happened, so the failure is reported and the turn records the run and moves on.
+ */
+export async function ledger(turn: Pick<Turn, 'logError'>, write: () => Promise<unknown> | undefined): Promise<void> {
+  try {
+    await write()
+  } catch (err) {
+    turn.logError?.('spend not recorded', err)
+  }
+}
 
 /** First contacts made today (letters and form submissions), against LETTERS_PER_DAY. */
 export function sentToday(requests: readonly Request[], now: number): number {
@@ -329,7 +342,7 @@ export async function applyReply(turn: Turn, item: InboxItem, kind: ReplyKind, q
 }
 
 /**
- * On hold (paused, or no plan): the reply is filed and nothing is sent. An answer that closes the request, or changes
+ * On hold (no plan): the reply is filed and nothing is sent. An answer that closes the request, or changes
  * nothing, is recorded now. One that calls for a letter, a form, a link or the customer is kept with its
  * classification and acted on by code the moment work resumes, before any deadline runs, so a broker that answered is
  * never told it did not.

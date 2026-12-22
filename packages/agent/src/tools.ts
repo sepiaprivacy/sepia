@@ -8,7 +8,7 @@ import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { applyEffects, bounceRequest, describeOutcomes, isDeadRecipient, sendLetter } from './effects.ts'
 import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
-import { applyReply, computeDue, describeDue, effectContext, filedOnHold, fileReply, formatInbox, formatPeopleSearchMail, formRetryAt, iso, quoteFound, type InboxItem, type SpendEntry, type Turn } from './turn.ts'
+import { applyReply, computeDue, describeDue, effectContext, filedOnHold, fileReply, formatInbox, formatPeopleSearchMail, formRetryAt, iso, ledger, quoteFound, type InboxItem, type SpendEntry, type Turn } from './turn.ts'
 
 export interface ToolRun {
   ok: boolean
@@ -29,18 +29,17 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
 const tool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef => t as unknown as ToolDef
 
 export const NO_PLAN = 'Removal is not in this customer\'s plan (the free audit). Nothing was sent or submitted.'
-export const ON_HOLD = 'The customer paused their agent. Nothing was sent or submitted.'
 export const OVER_BUDGET = 'The spend cap for AI work is reached. No browser run was started; code tries again when there is room. Move on.'
 
 /**
  * A tool that sends something (a letter, a form, an opt-out). On hold it refuses before doing anything: without a plan
- * that includes removal (billing is enforced here, not only in the UI), or while the person has paused the agent.
+ * that includes removal, nothing is sent (billing is enforced here, not only in the UI). A paused profile has no turn.
  */
 const removalTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
   tool({
     ...t,
     run: (args, turn) =>
-      turn.removal ? t.run(args, turn) : Promise.resolve(turn.hold === 'paused' ? fail(ON_HOLD, `Held ${t.name.replace(/_/g, ' ')}: the agent is paused.`) : fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`)),
+      turn.removal ? t.run(args, turn) : Promise.resolve(fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`)),
   })
 
 /**
@@ -238,7 +237,8 @@ async function fillOnce(turn: Turn, req: Parameters<Turn['browser']['fill']>[0],
   } catch (err) {
     return { outcome: 'failed', finalUrl: null, screenshot: null, notes: err instanceof Error ? err.message : String(err), steps: 0, model: '', seconds: 0 }
   }
-  await turn.store.addBrowserSpend?.(turn.userId, meter.kind, result, { ref: meter.ref, target: meter.target })
+  // The run happened whatever the ledger says: its result must reach the caller, or a submitted form is sent again.
+  await ledger(turn, () => turn.store.addBrowserSpend?.(turn.userId, meter.kind, result, { ref: meter.ref, target: meter.target }))
   return result
 }
 
@@ -536,10 +536,10 @@ const scheduleWake = tool({
 export const ALL_TOOLS: readonly ToolDef[] = [nextSteps, sendLetters, readInbox, recordReply, fillForm, openVerificationLink, peopleSearchOptOut, openPeopleSearchLink, askCustomer, scheduleWake]
 /** The second-opinion pass reads and classifies; it does not send first letters or plan the schedule. */
 export const STRONG_TOOLS: readonly ToolDef[] = [readInbox, recordReply, fillForm, openVerificationLink, askCustomer]
-/** On hold (paused, or no plan) the agent only files what brokers answer. */
+/** On hold (no plan) the agent only files what brokers answer. */
 export const HOLD_TOOLS: readonly ToolDef[] = [readInbox, recordReply]
 export const TOOL_NAMES = ALL_TOOLS.map((t) => t.name)
-/** The tools that send something, refused on hold: without a plan that includes removal, or while paused. */
+/** The tools that send something, refused on hold: without a plan that includes removal. */
 export const REMOVAL_TOOL_NAMES = ['send_letters', 'fill_form', 'open_verification_link', 'people_search_opt_out', 'open_people_search_link'] as const
 /** The tools that run the browser's model, refused over the spend cap. */
 export const BROWSER_TOOL_NAMES = ['fill_form', 'open_verification_link', 'people_search_opt_out', 'open_people_search_link'] as const

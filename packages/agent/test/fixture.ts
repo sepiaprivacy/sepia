@@ -54,7 +54,10 @@ export function setup(opts: { env?: Record<string, string>; approved?: boolean; 
     paused: false,
   })
   const env = { AGENT_MODEL: 'cheap', AGENT_MODEL_STRONG: 'strong', LETTERS_PER_DAY: '4', ...opts.env }
-  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock, ...(opts.removal ? { removal: async () => opts.removal!() } : {}) })
+  /** Errors the runner reported without stopping (a ledger write that failed). */
+  const logged: { msg: string; fields?: Record<string, unknown> }[] = []
+  const log = { error: (msg: string, fields?: Record<string, unknown>) => void logged.push({ msg, ...(fields ? { fields } : {}) }) }
+  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock, log, ...(opts.removal ? { removal: async () => opts.removal!() } : {}) })
 
   const requestFor = async (brokerId: string): Promise<Request> => {
     const r = (await store.listRequests(USER)).find((x) => x.brokerId === brokerId)
@@ -77,6 +80,7 @@ export function setup(opts: { env?: Record<string, string>; approved?: boolean; 
     runner,
     brokers,
     env,
+    logged,
     requestFor,
     replyFrom,
     profile: async () => (await store.getProfile(USER))!,

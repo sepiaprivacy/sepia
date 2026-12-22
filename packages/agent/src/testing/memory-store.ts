@@ -200,14 +200,16 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
       store.spend.push({ ...clone(e), userId, at: clock() })
     },
     async addBrowserSpend(userId, kind, run, extra = {}) {
-      // As packages/db/src/spend.ts: the run's own figure, else an estimate of 1 cent a model step.
-      if (!run.model || (run.costUsd === undefined && run.steps <= 0)) return 0
-      const usd = run.costUsd ?? run.steps * 0.01
-      store.spend.push({ kind, model: run.model, usd, estimated: run.costUsd === undefined, outcome: run.outcome, steps: run.steps, ...extra, userId, at: clock() })
+      // As packages/db/src/spend.ts `browserRunCost`: the run's own figure, else an estimate of 1 cent a model step.
+      // No figure (absent or null) and a reported zero for a run that took model steps are both "unknown".
+      const reported = typeof run.costUsd === 'number' && run.costUsd > 0 ? run.costUsd : null
+      if (!run.model || (reported === null && run.steps <= 0 && typeof run.costUsd !== 'number')) return 0
+      const usd = reported ?? run.steps * 0.01
+      store.spend.push({ kind, model: run.model, usd, estimated: reported === null && run.steps > 0, outcome: run.outcome, steps: run.steps, ...extra, userId, at: clock() })
       return usd
     },
-    async spentSince(userId, since) {
-      return store.spend.filter((x) => x.userId === userId && x.at >= since).reduce((n, x) => n + x.usd, 0)
+    async spentSince(userId, since, kinds) {
+      return store.spend.filter((x) => x.userId === userId && x.at >= since && (!kinds || kinds.includes(x.kind))).reduce((n, x) => n + x.usd, 0)
     },
     async spentByAllSince(since) {
       return store.spend.filter((x) => x.at >= since).reduce((n, x) => n + x.usd, 0)

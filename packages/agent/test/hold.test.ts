@@ -1,9 +1,9 @@
-// On hold: the person paused their agent, or their plan ended. Requests keep their state, what brokers answer is still
-// filed (cheap model only, no browser), nothing is sent. When work resumes, a broker that answered gets its answer,
-// never a reminder saying it did not respond.
+// On hold: the plan ended. Requests keep their state, what brokers answer is still filed (cheap model only, no
+// browser), nothing is sent. Paused by the person is a full stop: no model reads their mail at all. When work resumes,
+// a broker that answered gets its answer, never a reminder saying it did not respond.
 
 import { describe, expect, it } from 'vitest'
-import { call, say } from '../src/testing/index.ts'
+import { call, inbound, say } from '../src/testing/index.ts'
 import { DAY, setup, USER } from './fixture.ts'
 
 async function started(opts: Parameters<typeof setup>[0] = {}) {
@@ -76,23 +76,31 @@ describe('on hold', () => {
     expect(since.some((m) => m.to === 'privacy@datacorp.io')).toBe(true)
   })
 
-  it('paused by the person: replies are still filed, and resuming reads what is unread before reminding anyone', async () => {
+  it('paused by the person: nothing runs and no model reads new mail; resuming reads what is unread before reminding anyone', async () => {
     const s = await started()
     const big = await s.requestFor('bigbroker')
     s.store.setProfile({ ...(await s.profile()), paused: true })
     // Paused, a deadline wake does nothing at all.
     s.advance(big.dueAt! - s.now() + DAY)
-    s.model.queue(call('send_letters', { count: 4 }))
+    const before = s.model.requests.length
     const idle = await s.runner.runTurn(USER, { type: 'deadline', ref: big.ref })
     expect(idle.toolCalls).toEqual([])
+    expect(s.model.requests.length).toBe(before)
     expect(s.mail.sent).toHaveLength(4)
     expect((await s.requestFor('bigbroker')).escalation).toBe(0)
 
-    // A reply arrives after the deadline, still paused, and the model errors before filing it.
+    // A reply arrives after the deadline, still paused. Pause is a full stop: the model is not asked, the reply is
+    // not read, filed or shown to anyone, and nothing is written to the ledger, the feed or the task list.
     const id = await s.replyFrom('bigbroker', 'We have deleted your data.')
-    s.model.queue(call('read_inbox'))
-    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    const unverified = await s.store.deliver(USER, inbound({ from: 'someone@elsewhere.example', to: (await s.profile()).replyTo, subject: 'hello', text: 'hello', at: s.now() }))
+    const [asked, events, tasks, spent] = [s.model.requests.length, s.store.events.length, s.store.tasks.length, s.store.spend.length]
+    const paused = await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    expect(paused).toMatchObject({ toolCalls: [], model: '', costUsd: null, nextWakeAt: null })
+    expect(s.model.requests.length).toBe(asked)
+    expect([s.store.events.length, s.store.tasks.length, s.store.spend.length]).toEqual([events, tasks, spent])
     expect(s.store.messages.find((m) => m.id === id)!.handled).toBe(false)
+    expect(s.store.messages.find((m) => m.id === unverified)!.handled).toBe(false)
+    expect((await s.requestFor('bigbroker')).state).toBe('sent')
 
     // Resumed: the unread reply is read in the same turn, and Big Broker is never told it did not respond.
     s.store.setProfile({ ...(await s.profile()), paused: false })
@@ -151,6 +159,11 @@ describe('on hold', () => {
     await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
     expect(s.model.requests.length).toBe(asked)
     expect(s.store.messages.find((m) => m.id === id)!.handled).toBe(false)
+    // The feed line promises no letters: nothing is sent for a profile without a plan.
+    const told = s.store.events.filter((e) => e.kind === 'spend_cap')
+    expect(told).toHaveLength(1)
+    expect(told[0]!.summary).not.toContain('Letters and deadlines continue')
+    expect(told[0]!.summary).toContain('Nothing is sent without a plan')
   })
 })
 
