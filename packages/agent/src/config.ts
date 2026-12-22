@@ -12,6 +12,8 @@ export interface AgentConfig {
   maxSteps: number
   maxCostUsd: number
   lettersPerDay: number
+  /** FORMS_PER_DAY: broker web forms tried per customer per day, first contacts and retries together. */
+  formsPerDay: number
   browserUrl: string
   /** BROWSER_MODEL_STRONG: the browser model for the second try at a form that failed. Unset: the service's default. */
   browserModelStrong: string | undefined
@@ -37,6 +39,7 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
     /** Spend per turn, in US dollars, after which the agent stops asking the model. */
     maxCostUsd: num(env.AGENT_MAX_COST_USD, 0.25, 0, 50),
     lettersPerDay: int(env.LETTERS_PER_DAY, 20, 0, 500),
+    formsPerDay: int(env.FORMS_PER_DAY, 5, 0, 100),
     browserUrl: (env.BROWSER_URL?.trim() || 'http://localhost:8790').replace(/\/+$/, ''),
     browserModelStrong: env.BROWSER_MODEL_STRONG?.trim() || undefined,
     openrouterApiKey: env.OPENROUTER_API_KEY?.trim() || undefined,

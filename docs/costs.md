@@ -43,6 +43,20 @@ emails a month.
 Model calls dominate. The cost per form run and per turn is recorded per model (see ARCHITECTURE.md §3), so the
 cheapest model that still succeeds can be chosen from data.
 
+### What keeps it inside the price
+
+Measured 2026-12-22: a people-search search that needs the model costs about $0.06; one read by code costs $0 in model
+calls. Forty-three model searches with one retry each would be about $5 per customer per scan, which $69 a year cannot
+carry every month. So:
+
+- Code fills the search form and reads the results; the model runs only when that finds nothing.
+- `store.deadEnds()`: a form or site that failed four times in a row, over all customers, while others worked is left
+  alone for a week and then tried again. Customers do not each pay to rediscover it.
+- A failed form waits 1, 3, 7 and then 30 days per customer, and `FORMS_PER_DAY` caps the forms tried in a day.
+- `pnpm --filter @sepia/api removals` lists what fails, worst first. Each fix removes a cost and adds a removal.
+
+Not measured yet: the cost of one broker web form with a real customer, and browser time on a paid cloud browser.
+
 ## How far one server goes
 
 The 2 GB instance runs one Chromium at a time comfortably. The browser is the bottleneck, not mail or the database:

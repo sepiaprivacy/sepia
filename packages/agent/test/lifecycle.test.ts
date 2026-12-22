@@ -1,4 +1,4 @@
-import { formValues, letter, REMINDER_GRACE_DAYS } from '@sepia/core'
+import { formValues, letter, newRequest, REMINDER_GRACE_DAYS } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
 import { FORM_GOAL } from '../src/tools.ts'
 import { inbound, call, calls, say } from '../src/testing/index.ts'
@@ -148,7 +148,7 @@ describe('a customer from approval to replies and deadlines', () => {
     expect(day46.nextWakeAt).toBe(T0 + 46 * DAY)
   })
 
-  it('answers needs_id from the form with the refusal letter, and hands a failing form to the customer after two tries', async () => {
+  it('answers needs_id from the form with the refusal letter, and tries a failing form again later without asking the customer', async () => {
     const s = setup({ fill: (req) => (req.url.includes('acme') ? { outcome: 'captcha_failed', notes: 'captcha loop' } : { outcome: 'needs_id' }) })
     s.model.queue(call('send_letters', { count: 4 }))
     await s.runner.runTurn(USER, { type: 'tick' })
@@ -164,21 +164,59 @@ describe('a customer from approval to replies and deadlines', () => {
     )
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: a })
     expect(res.toolCalls.filter((c) => c.tool === 'fill_form').map((c) => c.ok)).toEqual([false, true])
-    // Acme: two tries, then a task; the request stays form_needed but is not retried while the task is open.
+    // Acme: two tries, then again another day. Nobody is asked.
     expect(s.browser.calls.filter((c) => c.url.includes('acme'))).toHaveLength(2)
-    expect(s.store.tasks.find((t) => t.ref === acme.ref)).toMatchObject({ kind: 'form_blocked', status: 'open' })
+    expect(s.store.tasks.filter((t) => t.ref === acme.ref)).toEqual([])
     expect((await s.requestFor('acme')).state).toBe('form_needed')
     // PeopleFind's form wanted ID: the refusal letter went out instead.
     expect((await s.requestFor('peoplefind')).state).toBe('answered')
     expect(s.mail.sent.some((m) => m.to === 'privacy@peoplefind.com' && m.text.includes('I will not send one'))).toBe(true)
     expect(s.store.formRuns).toHaveLength(3)
 
-    // Next wake: the blocked form is not work for the model any more.
+    // Not due an hour later; due again the next day, then after three more.
+    const due = async () => {
+      const before = s.model.requests.length
+      s.model.queue(call('fill_form', { ref: acme.ref }))
+      const r = await s.runner.runTurn(USER, { type: 'user', note: 'check' })
+      expect(s.model.requests.length).toBeGreaterThan(before)
+      return r.toolCalls.find((c) => c.tool === 'fill_form')!.summary
+    }
+    s.advance(3_600_000)
+    expect(await due()).toContain('has none due')
     s.advance(DAY)
-    const before = s.model.requests.length
-    s.model.queue(call('send_letters', { count: 1 }))
+    expect(await due()).toContain('trying again')
+    s.advance(DAY)
+    expect(await due()).toContain('has none due')
+    s.advance(2 * DAY)
+    expect(await due()).toContain('trying again')
+    expect(s.browser.calls.filter((c) => c.url.includes('acme'))).toHaveLength(6)
+  })
+
+  it('contacts a broker with no email address through its web form, and chases it there', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '0' } })
+    await s.store.saveRequest(USER, newRequest('req-formonly1', 'formonly', 'us-ca', 'form'))
+    s.model.queue(call('fill_form', { ref: 'req-formonly1' }))
     await s.runner.runTurn(USER, { type: 'tick' })
-    expect(s.model.requests[before]!.prompt).not.toContain(acme.ref)
+    expect(s.model.requests[0]!.prompt).toContain('Web forms to fill (call fill_form for each): req-formonly1')
+    expect(await s.requestFor('formonly')).toMatchObject({ state: 'sent', channel: 'form', dueAt: T0 + 45 * DAY })
+    s.advance(45 * DAY)
+    s.model.queue(call('fill_form', { ref: 'req-formonly1' }))
+    await s.runner.runTurn(USER, { type: 'deadline', ref: 'req-formonly1' })
+    expect(s.browser.calls).toHaveLength(2)
+    expect(await s.requestFor('formonly')).toMatchObject({ state: 'sent', escalation: 1 })
+    expect(s.mail.sent).toEqual([])
+    expect(s.store.events.filter((e) => e.kind === 'letter_failed')).toEqual([])
+  })
+
+  it('submits no first form before the customer approves, and keeps to FORMS_PER_DAY', async () => {
+    const held = setup({ approved: false })
+    await held.store.saveRequest(USER, newRequest('req-formonly1', 'formonly', 'us-ca', 'form'))
+    await held.runner.runTurn(USER, { type: 'tick' })
+    expect(held.browser.calls).toEqual([])
+    const none = setup({ env: { FORMS_PER_DAY: '0', LETTERS_PER_DAY: '0' } })
+    await none.store.saveRequest(USER, newRequest('req-formonly1', 'formonly', 'us-ca', 'form'))
+    await none.runner.runTurn(USER, { type: 'tick' })
+    expect(none.browser.calls).toEqual([])
   })
 
   it('confirms a verification link only on the broker domain and only if it is in the broker mail', async () => {

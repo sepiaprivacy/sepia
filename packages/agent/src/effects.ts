@@ -105,6 +105,13 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
     switch (effect.type) {
       case 'send': {
         const label = LETTER_LABEL[effect.letter]
+        // No email address: the reminder or final notice is the same request through the broker's web form again.
+        if (!broker.email && (effect.letter === 'reminder' || effect.letter === 'final_notice')) {
+          await store.saveRequest(userId, { ...request, state: 'form_needed' })
+          if (!ctx.agentRunning) await wake(ctx.now)
+          outcomes.push({ effect: 'send', ok: true, note: `${broker.name} takes no email: sending the ${label} through its web form` })
+          break
+        }
         try {
           await sendLetter(ctx, effect.letter)
           await store.addEvent(userId, { actor: 'system', kind: 'letter_sent', ref, summary: `Sent a ${label} to ${broker.name}.`, data: { letter: effect.letter } })

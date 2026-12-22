@@ -158,6 +158,39 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(await store.readFile(run!.screenshotKey!)).toEqual(png)
   })
 
+  it('sums up how removal goes per broker, with nobody named', async () => {
+    const other = 'user_health_test'
+    const r = { ...newRequest('req-0000hhhh', 'health-broker', 'us-ca', 'form'), state: 'form_needed' as const }
+    await store.saveRequest(other, r)
+    for (const outcome of ['failed', 'captcha_failed', 'failed'] as const) await store.addFormRun(other, r.ref, { outcome, finalUrl: null, screenshot: null, notes: 'Jordan Lee', steps: 1, model: 'm', seconds: 1 })
+    await store.addEvent(other, { actor: 'agent', kind: 'letter_failed', ref: r.ref, summary: 'x' })
+    expect((await store.formAttempts(other)).map((a) => a.outcome)).toEqual(['failed', 'captcha_failed', 'failed'])
+    const health = await store.removalHealth()
+    expect(health.brokers.find((b) => b.brokerId === 'health-broker')).toEqual({ brokerId: 'health-broker', states: { form_needed: 1 }, forms: { failed: 2, captcha_failed: 1 }, mail: { letter_failed: 1 }, lastFormAt: expect.any(Number) })
+    expect(JSON.stringify(health)).not.toMatch(/Jordan|user_/)
+  })
+
+  it('leaves alone what fails for everyone, until a week passes or it works', async () => {
+    const run = async (n: number, broker: string, outcome: 'failed' | 'submitted', model = 'm') => {
+      const r = newRequest(`req-dead-${broker}-${n}`, broker, 'us-ca', 'form')
+      await store.saveRequest(`dead_user_${n}`, r)
+      await store.addFormRun(`dead_user_${n}`, r.ref, { outcome, finalUrl: null, screenshot: null, notes: '', steps: 1, model, seconds: 1 })
+      await new Promise((ok) => setTimeout(ok, 2))
+    }
+    for (let n = 0; n < 4; n++) await run(n, 'dead-form', 'failed')
+    for (let n = 0; n < 4; n++) await run(n, 'outage', 'failed', '')
+    for (let n = 0; n < 3; n++) await run(n, 'unlucky', 'failed')
+    expect((await store.deadEnds()).brokers.size).toBe(0) // nothing has worked since: it may be us
+    await run(9, 'works', 'submitted')
+    expect([...(await store.deadEnds()).brokers]).toEqual(['dead-form'])
+    expect((await store.deadEnds(Date.now() + 8 * 86_400_000)).brokers.size).toBe(0)
+    await run(5, 'dead-form', 'submitted')
+    expect((await store.deadEnds()).brokers.size).toBe(0)
+    for (const [i, outcome] of (['failed', 'captcha_failed', 'blocked', 'failed'] as const).entries()) await store.addSiteResult('dead_user', `scan${i}`, 'dead-site', { outcome, candidates: 0, notes: '', finalUrl: null, screenshot: null })
+    await store.addSiteResult('dead_user', 'scan9', 'good-site', { outcome: 'none', candidates: 0, notes: '', finalUrl: null, screenshot: null })
+    expect([...(await store.deadEnds()).sites]).toEqual(['dead-site'])
+  })
+
   it('tasks, events, wakes and push tokens', async () => {
     const taskId = await store.addTask(userId, { ref: 'req-0000aaaa', kind: 'question', title: 'Q', body: 'B', options: ['Yes', 'No'] })
     expect(tasksCreated).toContain(taskId)

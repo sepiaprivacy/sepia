@@ -30,7 +30,7 @@ export interface MemoryStore extends AgentStore {
   profiles: Map<string, StoredProfile>
   requests: Map<string, Map<string, Request>>
   messages: StoredMessage[]
-  formRuns: { id: string; userId: string; ref: string; result: FillResult }[]
+  formRuns: { id: string; userId: string; ref: string; at: number; result: FillResult }[]
   tasks: (Task & { userId: string })[]
   events: StoredEvent[]
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
@@ -170,8 +170,11 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     },
     async addFormRun(userId, ref, result) {
       const fid = id('f')
-      store.formRuns.push({ id: fid, userId, ref, result: clone(result) })
+      store.formRuns.push({ id: fid, userId, ref, at: clock(), result: clone(result) })
       return fid
+    },
+    async formAttempts(userId) {
+      return store.formRuns.filter((f) => f.userId === userId).map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at }))
     },
     async addTask(userId, t) {
       const tid = id('t')

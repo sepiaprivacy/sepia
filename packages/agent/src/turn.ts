@@ -7,7 +7,31 @@ import type { BrokerDirectory } from './brokers.ts'
 import type { AgentConfig } from './config.ts'
 import { applyEffects, describeOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
 import { AWAITING_MAIL, isPeopleSearchRef, listingIdOfRef, OPT_OUT_DUE, type AgentListing, type PeopleSearchAgentStore } from './people-search.ts'
-import type { PeopleSearchMode } from '@sepia/contracts'
+import type { FormOutcome, PeopleSearchMode } from '@sepia/contracts'
+
+export interface FormAttempt {
+  ref: string
+  outcome: FormOutcome
+  at: number
+}
+
+/** Days until a failed form is tried again, by failed rounds so far. The last one repeats: we never give up on it. */
+export const FORM_RETRY_DAYS = [1, 3, 7, 30] as const
+/** Tries within one round (the second with the stronger browser model), so runs this close together count once. */
+const ROUND_GAP_MS = 6 * 3_600_000
+
+/** When a request's form may be tried again: null when it has not failed since it was last submitted. */
+export function formRetryAt(attempts: readonly FormAttempt[], ref: string): number | null {
+  let rounds = 0
+  let last = 0
+  for (const a of attempts) {
+    if (a.ref !== ref) continue
+    if (a.outcome === 'submitted' || a.outcome === 'needs_id') rounds = 0
+    else if (rounds === 0 || a.at - last > ROUND_GAP_MS) rounds++
+    last = a.at
+  }
+  return rounds === 0 ? null : last + FORM_RETRY_DAYS[Math.min(rounds, FORM_RETRY_DAYS.length) - 1]! * DAY
+}
 
 /** Optional store methods the agent uses when present. See the report: these belong in the Store contract. */
 export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
@@ -15,6 +39,10 @@ export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
   classifyMessage?(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
   /** Open "Needs you" tasks, so the agent does not retry what it already handed to the customer. */
   openTasks?(userId: string): Promise<Task[]>
+  /** Every web form run for this customer, oldest first: decides when a failed form is tried again. */
+  formAttempts?(userId: string): Promise<FormAttempt[]>
+  /** Forms that fail for every customer right now: not tried, so nobody pays to find out again. */
+  deadEnds?(at?: number): Promise<{ brokers: ReadonlySet<string> }>
 }
 
 export interface InboxItem {
@@ -76,7 +104,7 @@ export function effectContext(turn: Turn, request: Request, agentRunning = true)
   }
 }
 
-const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+export const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 function brokerLabel(turn: Turn, r: Request) {
   const b = turn.brokers.get(r.brokerId)
@@ -91,6 +119,8 @@ export interface Due {
   drafts: Request[]
   inbox: number
   forms: Request[]
+  /** Web forms not submitted yet, due now or later. */
+  formsWaiting: number
   verify: Request[]
   overdue: Request[]
   counts: Partial<Record<RequestState, number>>
@@ -112,11 +142,18 @@ async function peopleSearchDue(turn: Turn, inbound: { id: string; ref: string | 
   return { psMode, optOuts, psMail }
 }
 
+function hasFormUrl(turn: Turn, r: Request): boolean {
+  const b = turn.brokers.get(r.brokerId)
+  return !!(b?.privacyUrl ?? b?.website)
+}
+
 export async function computeDue(turn: Turn): Promise<Due> {
-  const [requests, inbound, tasks] = await Promise.all([
+  const [requests, inbound, tasks, attempts, dead] = await Promise.all([
     turn.store.listRequests(turn.userId),
     turn.store.unhandledInbound(turn.userId),
     turn.store.openTasks ? turn.store.openTasks(turn.userId) : Promise.resolve([] as Task[]),
+    turn.store.formAttempts ? turn.store.formAttempts(turn.userId) : Promise.resolve([] as FormAttempt[]),
+    turn.store.deadEnds ? turn.store.deadEnds(turn.now) : Promise.resolve({ brokers: new Set<string>() }),
   ])
   const ps = await peopleSearchDue(turn, inbound)
   const waitingOnCustomer = new Set(tasks.filter((t) => t.status === 'open' && t.ref).map((t) => t.ref))
@@ -124,14 +161,22 @@ export async function computeDue(turn: Turn): Promise<Due> {
   const counts: Partial<Record<RequestState, number>> = {}
   for (const r of requests) counts[r.state] = (counts[r.state] ?? 0) + 1
   const sent = sentToday(requests, turn.now)
+  const approved = turn.profile.firstLettersApprovedAt !== null
+  // A broker with no email address starts as a `form` draft: its web form is its first letter.
+  const firstForms = requests.filter((r) => r.state === 'draft' && r.channel === 'form' && hasFormUrl(turn, r))
+  const triedToday = new Set(attempts.filter((a) => a.at >= dayStart(turn.now)).map((a) => a.ref)).size
+  const forms = [...requests.filter((r) => r.state === 'form_needed'), ...(approved ? firstForms : [])]
+    .filter((r) => !waitingOnCustomer.has(r.ref) && !dead.brokers.has(r.brokerId) && (formRetryAt(attempts, r.ref) ?? 0) <= turn.now)
+    .slice(0, Math.max(0, turn.config.formsPerDay - triedToday))
   return {
-    approved: turn.profile.firstLettersApprovedAt !== null,
+    approved,
     sentToday: sent,
     lettersLeftToday: Math.max(0, turn.config.lettersPerDay - sent),
     notContacted: turn.brokers.emailable(turn.profile.jurisdiction).filter((b) => !contacted.has(b.id)).length,
     drafts: requests.filter((r) => r.state === 'draft' && r.channel === 'email'),
     inbox: inbound.filter((m) => m.authentic && m.ref && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id)).length,
-    forms: requests.filter((r) => r.state === 'form_needed' && !waitingOnCustomer.has(r.ref)),
+    forms,
+    formsWaiting: approved ? firstForms.length + requests.filter((r) => r.state === 'form_needed').length : 0,
     verify: requests.filter((r) => r.state === 'verify_needed' && !waitingOnCustomer.has(r.ref)),
     overdue: requests.filter((r) => !CLOSED.has(r.state) && r.dueAt !== undefined && r.dueAt <= turn.now),
     counts,
@@ -172,7 +217,7 @@ export function describeDue(turn: Turn, due: Due): string {
   if (due.psMail) lines.push(`People-search confirmation mail: ${due.psMail}. Call read_inbox, then open_people_search_link for the confirmation link in each.`)
   if (due.psMode === 'dry_run' && turn.store.listListings) lines.push('People-search is in dry-run mode: nothing is submitted to people-search sites.')
   const states = Object.entries(due.counts).map(([s, n]) => `${s} ${n}`).join(', ')
-  lines.push(`Requests: ${due.total}${states ? ` (${states})` : ''}. ${turn.brokers.formOnlyCount()} registry brokers have no email address and are not written to.`)
+  lines.push(`Requests: ${due.total}${states ? ` (${states})` : ''}. ${due.formsWaiting} web forms still to submit; code decides which are due.`)
   if (!hasWork(due)) lines.push('Nothing is due now. Stop.')
   return lines.join('\n')
 }
