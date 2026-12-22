@@ -1,13 +1,23 @@
 // Is this people-search listing the customer? Deterministic scoring with reasons a person can read. The model only
 // extracts what the listing shows (name, age, places, relatives, phones); this code decides.
 //
-// match:    the name fits and at least two independent facts agree (or one strong one: a known phone or email).
-// possible: the name fits and nothing contradicts it, but the evidence is thin: the customer is asked "Is this you?".
-// no:       the name does not fit, or a hard fact contradicts it (age far off, a different state only).
+// match:    the exact name (the legal name, or one the customer listed), no contradiction, something that tells them
+//           apart from a relative with the same name (the age fits, an email of theirs, the same Jr/Sr), and something
+//           that tells them apart from a stranger with the same name (a city, a relative, a phone).
+// possible: the name fits and the listing could be theirs, but it could as well be a relative or a namesake. The
+//           customer is asked "Is this you?".
+// no:       the name does not fit, or a hard fact rules it out (a different Jr/Sr, an age far off, a different middle
+//           name) with nothing personal pointing the other way.
+//
+// The people most easily confused with the customer live in the same home: a parent or child with the same name, a
+// spouse, a twin. They share the city, the phone and the relatives, so those never make a sure match on their own.
+
+import { COMMON_NAME_AT, estimatedNamesakes } from './name-frequency.ts'
+import { nicknameOf } from './nicknames.ts'
 
 export interface MatchProfile {
   legalName: string
-  /** Maiden names, nicknames, earlier names. */
+  /** Maiden names, nicknames, earlier names: full names the customer has gone by. */
   otherNames?: string[]
   birthYear?: number | null
   city?: string | null
@@ -19,6 +29,8 @@ export interface MatchProfile {
   relatives?: string[]
   /** Phones and relatives shown on listings already known to be this person: they tie other sites' listings to it. */
   linked?: { phones: string[]; relatives: string[] }
+  /** Phones and relatives shown on listings the customer said are NOT them (a parent, a namesake). */
+  notMine?: { phones: string[]; relatives: string[] }
 }
 
 export interface MatchCandidate {
@@ -49,11 +61,11 @@ const US_STATES: Record<string, string> = {
 }
 const CODES = new Set(Object.values(US_STATES))
 
+const unaccent = (s: string) => s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+
 /** Lowercase, no accents, no punctuation, single spaces. */
 export function normalizeText(s: string): string {
-  return s
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
+  return unaccent(s)
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -68,42 +80,191 @@ export function toStateCode(s: string | null | undefined): string | null {
   return US_STATES[n] ?? null
 }
 
-const SUFFIXES = new Set(['jr', 'sr', 'ii', 'iii', 'iv', 'v', 'mr', 'mrs', 'ms', 'dr'])
+// ───────────── names ─────────────
 
-interface NameParts {
+const TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'mx', 'dr', 'prof', 'rev', 'sir', 'hon'])
+const CREDENTIALS = new Set(['md', 'phd', 'esq', 'dds', 'dvm', 'cpa', 'rn', 'jd'])
+/** Jr, Sr and the numerals say which of two people with one name this is, so they are kept and compared. */
+const GENERATIONS: Record<string, string> = { jr: 'Jr', junior: 'Jr', sr: 'Sr', senior: 'Sr', ii: 'II', '2nd': 'II', iii: 'III', '3rd': 'III', iv: 'IV', '4th': 'IV', v: 'V', '5th': 'V' }
+/** Words that belong to the surname after them: "de la Cruz", "van der Berg", "St John". */
+const PARTICLES = new Set(['de', 'del', 'della', 'la', 'las', 'los', 'le', 'van', 'von', 'der', 'den', 'di', 'da', 'dos', 'du', 'st', 'mc', 'mac', 'bin', 'al', 'el'])
+/**
+ * "Van" and "Le" are also given names. "Minh Van Nguyen" is Minh Nguyen with the middle name Van; "Erik Van Dyke" has
+ * the surname Van Dyke. Both readings are kept and compared. Which one is typed into a search or a form is decided by
+ * the word after it: before one of the most frequent Vietnamese family names it is read as a middle name.
+ */
+const GIVEN_TOO = new Set(['van', 'le'])
+const AFTER_A_MIDDLE_NAME = new Set(['nguyen', 'tran', 'le', 'pham', 'huynh', 'hoang', 'phan', 'vu', 'vo', 'dang', 'bui', 'do', 'ho', 'ngo', 'duong', 'ly', 'truong', 'dinh', 'lam', 'trinh', 'doan', 'luong'])
+
+export interface NameParts {
   first: string
-  last: string
   middle: string[]
+  /**
+   * One part for "Smith"; two for a hyphenated or "Last Last, First" surname; particles are parts of their own
+   * (["de", "la", "cruz"]). Lower-case, no punctuation.
+   */
+  last: string[]
+  /** "Jr", "Sr", "II", "III", "IV", "V", or null. */
+  suffix: string | null
+  /** The name as typed, without title or suffix, for search and opt-out forms: { first: "John", last: "Smith-Jones", full: "John A Smith-Jones" }. */
+  typed: { first: string; last: string; full: string }
+  /** The other way to read the same words, when a lone "Van" or "Le" may be a middle name or the start of the surname. */
+  alt?: Omit<NameParts, 'alt'>
 }
 
+const bare = (token: string) => unaccent(token).toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '')
+
+interface Token {
+  /** As typed, without surrounding punctuation. */
+  raw: string
+  key: string
+}
+const tokensOf = (s: string): Token[] =>
+  s
+    .split(/\s+/)
+    .map((w) => ({ raw: w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''), key: bare(w) }))
+    .filter((t) => t.key)
+const trailer = (t: Token) => !!GENERATIONS[t.key] || CREDENTIALS.has(t.key)
+
+/** Takes "Jr", "III", "MD" off the end, leaving at least `keep` words. Returns the generation found, if any. */
+function peel(list: Token[], keep: number, skip: ReadonlySet<string> = new Set()): string | null {
+  let suffix: string | null = null
+  while (list.length > keep && trailer(list.at(-1)!) && !skip.has(list.at(-1)!.key)) suffix = GENERATIONS[list.pop()!.key] ?? suffix
+  return suffix
+}
+
+function partsOf(given: Token[], lastTokens: Token[], suffix: string | null): Omit<NameParts, 'alt'> | null {
+  const first = given[0]
+  const last = lastTokens.flatMap((t) => t.key.split('-')).filter(Boolean)
+  if (!first || !last.length) return null
+  return {
+    first: first.key.replace(/-/g, ''),
+    middle: given.slice(1).map((t) => t.key.replace(/-/g, '')),
+    last,
+    suffix,
+    typed: { first: first.raw, last: lastTokens.map((t) => t.raw).join(' '), full: [...given, ...lastTokens].map((t) => t.raw).join(' ') },
+  }
+}
+
+/**
+ * "Dr. John A. Smith Jr." / "SMITH, JOHN A" / "Mary Smith-Jones" / "Maria de la Cruz" -> parts. Null when there is no
+ * first and last name. A second surname written with a space ("Maria Garcia Lopez") cannot be told from a middle
+ * name, so it is read as one; the comparison allows for both readings.
+ */
 export function nameParts(full: string): NameParts | null {
-  const tokens = normalizeText(full)
-    .split(' ')
-    .filter((t) => t && !SUFFIXES.has(t))
-  if (tokens.length < 2) return null
-  return { first: tokens[0]!, last: tokens[tokens.length - 1]!, middle: tokens.slice(1, -1) }
+  const comma = full.indexOf(',')
+  const left = comma >= 0 ? tokensOf(full.slice(0, comma)) : []
+  const right = comma >= 0 ? tokensOf(full.slice(comma + 1).replace(/,/g, ' ')) : []
+  if (left.length && right.length && !right.every(trailer)) {
+    // "Smith, John A": last name first. A lone V after the first name is a middle initial, not "the fifth".
+    let given = right
+    while (given.length > 1 && TITLES.has(given[0]!.key)) given = given.slice(1)
+    const suffix = peel(left, 1) ?? peel(given, 1, new Set(['v']))
+    return partsOf(given, left, suffix)
+  }
+  // "John Smith" and "John Smith, Jr."
+  let all = tokensOf(full.replace(/,/g, ' '))
+  while (all.length > 2 && TITLES.has(all[0]!.key)) all = all.slice(1)
+  const suffix = peel(all, 2)
+  if (all.length < 2) return null
+  // Particles directly before the last word are part of the surname: "de la Cruz".
+  let n = 1
+  while (n < all.length - 1 && PARTICLES.has(all[all.length - n - 1]!.key)) n++
+  const read = (words: number) => partsOf(all.slice(0, all.length - words), all.slice(all.length - words), suffix)
+  const particle = all[all.length - 2]!
+  // One particle that is also a given name: two readings. Written small in a name that has capitals ("Erik van Dyke"),
+  // it is a particle.
+  const isLower = (t: Token) => t.raw[0] !== t.raw[0]!.toUpperCase()
+  const writtenSmall = isLower(particle) && !all.every(isLower)
+  if (n !== 2 || !GIVEN_TOO.has(particle.key) || writtenSmall) return read(n)
+  const asSurname = read(2)
+  const asMiddle = read(1)
+  if (!asSurname || !asMiddle) return asSurname ?? asMiddle
+  return AFTER_A_MIDDLE_NAME.has(all.at(-1)!.key) ? { ...asMiddle, alt: asSurname } : { ...asSurname, alt: asMiddle }
 }
 
-/** First names agree: equal, one an initial of the other, or a shared 3+ letter start covering the shorter name but its last letter. */
-function firstAgrees(a: string, b: string): boolean {
-  if (a === b) return true
-  if (a.length === 1 || b.length === 1) return a[0] === b[0]
-  let shared = 0
-  while (shared < a.length && shared < b.length && a[shared] === b[shared]) shared++
-  // Kate/Katherine, Alex/Alexander; not Jordan/Jorge.
-  return shared >= 3 && shared >= Math.min(a.length, b.length) - 1
+/** Every way the words of a name may be read: one, or two for "Minh Van Nguyen" and "Erik Van Dyke". */
+export function nameReadings(full: string): Omit<NameParts, 'alt'>[] {
+  const p = nameParts(full)
+  return p ? (p.alt ? [p, p.alt] : [p]) : []
 }
 
-/** Strength of a name match: 2 exact first+last, 1 close (initial/prefix, or hyphenated last), 0 none. */
+/** The surname without its particles ("de la Cruz" -> ["cruz"]); a surname that is only a particle ("Le") stays. */
+export function surnameCore(last: readonly string[]): string[] {
+  const core = last.filter((x) => !PARTICLES.has(x))
+  return core.length ? core : [...last]
+}
+
+type Fit = 'exact' | 'close' | 'none'
+type Reading = Omit<NameParts, 'alt'>
+
+/** "Mary Ann" and "Maryann" are one name. Only a whole middle name joins: "Paul A" is not "Paula". */
+const joined = (x: Reading) => ((x.middle[0]?.length ?? 0) > 1 ? x.first + x.middle[0] : null)
+
+function firstFit(p: Reading, l: Reading): Fit {
+  if (p.first === l.first) return 'exact'
+  if (joined(p) === l.first || joined(l) === p.first) return 'exact'
+  if (p.first.length === 1 || l.first.length === 1) return p.first[0] === l.first[0] ? 'close' : 'none'
+  return nicknameOf(p.first, l.first) ? 'close' : 'none'
+}
+
+/**
+ * Surnames agree exactly when they have the same parts, or one side shows a double surname the other writes with the
+ * extra part as a middle name. Half of a double surname (a married or maiden half) is only close, and so is a surname
+ * shown without its particles ("Cruz" for "de la Cruz").
+ */
+function lastFit(p: Reading, l: Reading): Fit {
+  const sameSet = (x: readonly string[], y: readonly string[]) => new Set(x).size === new Set(y).size && x.every((part) => y.includes(part))
+  if (sameSet(p.last, l.last) || p.last.join('') === l.last.join('')) return 'exact'
+  const a = surnameCore(p.last)
+  const b = surnameCore(l.last)
+  if (sameSet(a, b)) return 'close'
+  if (a.some((x) => b.includes(x))) {
+    const restOfA = a.filter((x) => !b.includes(x))
+    const restOfB = b.filter((x) => !a.includes(x))
+    if (restOfA.every((x) => l.middle.includes(x)) && restOfB.every((x) => p.middle.includes(x))) return 'exact'
+    return 'close'
+  }
+  // "Maria Garcia" for "Maria Garcia Lopez": the listing may show the first of two surnames.
+  const full = (m: string[]) => m.filter((x) => x.length > 1)
+  if (b.some((x) => full(p.middle).includes(x)) || a.some((x) => full(l.middle).includes(x))) return 'close'
+  return 'none'
+}
+
+interface NameFit {
+  strength: 0 | 1 | 2
+  profile: Reading
+  listed: Reading
+}
+
+/** The best fit over the ways each name may be read; the first reading of each wins a tie. */
+function compareNames(profileName: string, listed: string): NameFit | null {
+  let best: NameFit | null = null
+  for (const p of nameReadings(profileName)) {
+    for (const l of nameReadings(listed)) {
+      const first = firstFit(p, l)
+      const last = lastFit(p, l)
+      const strength = first === 'none' || last === 'none' ? 0 : first === 'exact' && last === 'exact' ? 2 : 1
+      if (!best || strength > best.strength) best = { strength, profile: p, listed: l }
+    }
+  }
+  return best
+}
+
+/** Strength of a name match: 2 the same first and last name, 1 close (an initial, a nickname, half a double surname), 0 none. */
 export function nameStrength(profileName: string, listed: string): 0 | 1 | 2 {
-  const p = nameParts(profileName)
-  const l = nameParts(listed)
-  if (!p || !l) return 0
-  const lastOk = p.last === l.last || p.last.split(' ').includes(l.last) || l.last === p.last.replace(/-/g, '') || normalizeText(listed).split(' ').includes(p.last)
-  if (!lastOk) return 0
-  if (p.first === l.first) return 2
-  return firstAgrees(p.first, l.first) ? 1 : 0
+  return compareNames(profileName, listed)?.strength ?? 0
 }
+
+/** Is this name shared by so many people that a city and an age could fit a stranger? From the bundled frequency list. */
+export function isCommonName(fullName: string): boolean {
+  const p = nameParts(fullName)
+  // The frequency list writes a surname with particles as one word ("delacruz").
+  const surname = (last: string[]) => (surnameCore(last).length < last.length ? [last.join('')] : last)
+  return !!p && estimatedNamesakes(p.first, surname(p.last)) >= COMMON_NAME_AT
+}
+
+// ───────────── places ─────────────
 
 interface Place {
   city: string | null
@@ -134,36 +295,58 @@ const digits = (s: string) => s.replace(/\D/g, '').slice(-10)
 export interface MatchOptions {
   /** For turning a birth year into an expected age. */
   now?: number
-  /** Several people on the site share this name: city and age are then not proof enough. */
+  /**
+   * Several people share this name, so city and age are not proof enough. Left out: decided from the bundled
+   * name-frequency list. The caller may add what the sites' result pages showed (many people with the name).
+   */
   commonName?: boolean
+  /**
+   * This listing shares a phone or a relative with a listing the customer said is not them. For a caller that keeps
+   * those only as digests and so compares them itself, in place of `MatchProfile.notMine`.
+   */
+  sharesNotMine?: boolean
 }
 
 export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: MatchOptions = {}): MatchResult {
   const reasons: string[] = []
   const names = [profile.legalName, ...(profile.otherNames ?? [])]
-  const strength = Math.max(...names.map((n) => nameStrength(n, c.name))) as 0 | 1 | 2
+  const fits = names.map((n) => compareNames(n, c.name)).filter((f): f is NameFit => !!f)
+  const strength = Math.max(0, ...fits.map((f) => f.strength)) as 0 | 1 | 2
   if (strength === 0) return { verdict: 'no', score: 0, reasons: [`The name "${c.name}" does not match.`] }
+  const best = fits.filter((f) => f.strength === strength)
+  const listed = best[0]!.listed
   reasons.push(strength === 2 ? 'Name matches.' : `Name is close ("${c.name}").`)
+  const no = (why: string): MatchResult => ({ verdict: 'no', score: 0, reasons: [...reasons, why] })
 
-  let score = 0
-  let strong = false
+  // Jr, Sr, II, III: a different one is a different person, whatever else agrees.
+  const mySuffix = names.map((n) => nameParts(n)?.suffix).find((s) => s) ?? null
+  if (mySuffix && listed.suffix && mySuffix !== listed.suffix) return no(`The listing is for a ${listed.suffix}; you are a ${mySuffix}.`)
+  const sameSuffix = !!mySuffix && mySuffix === listed.suffix
+  const suffixUnclear = (mySuffix || listed.suffix) && !sameSuffix
+  let score = strength === 2 ? 1 : 0
+  /** Facts that agree, of any kind. */
   let facts = 0
-  /** Facts few namesakes share: a past city, a relative, a phone, an email, a full middle name. */
+  if (sameSuffix) {
+    facts++
+    reasons.push(`Shows the same suffix (${mySuffix}).`)
+  }
+  /** Facts few namesakes share: a past city, a relative, a phone, an email. */
   let telling = 0
   let contradiction: string | null = null
+  const common = opts.commonName ?? names.some(isCommonName)
 
-  // Middle names: "John A. Smith" is not "John B. Smith".
-  const listedMiddle = nameParts(c.name)?.middle[0]
-  const middles = names.filter((n) => nameStrength(n, c.name) === strength).map((n) => nameParts(n)?.middle[0])
-  if (listedMiddle && middles.length && middles.every((m) => m && m[0] !== listedMiddle[0])) contradiction = `The middle name in "${c.name}" is not yours.`
-  else if (listedMiddle && middles.includes(listedMiddle) && listedMiddle.length > 1) {
+  // Middle names: "John A. Smith" is not "John B. Smith". A part of a double surname is not a middle name.
+  const middleOf = (f: NameFit) => ({ mine: f.profile.middle.filter((m) => !f.listed.last.includes(m))[0], theirs: f.listed.middle.filter((m) => !f.profile.last.includes(m))[0] })
+  const middles = best.map(middleOf)
+  if (middles.every((m) => m.mine && m.theirs && m.mine[0] !== m.theirs[0])) contradiction = `The middle name in "${c.name}" is not yours.`
+  else if (middles.some((m) => m.mine && m.mine === m.theirs && m.mine.length > 1)) {
     score += 2
     facts++
-    telling++
     reasons.push('Middle name matches.')
   }
 
-  // Age
+  // Age: the one fact that tells a parent from a child with the same name.
+  let ageFits = false
   if (profile.birthYear && c.age !== null && c.age > 0) {
     const year = new Date(opts.now ?? Date.now()).getUTCFullYear()
     const expected = year - profile.birthYear
@@ -171,6 +354,7 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
     if (off <= 1) {
       score += 2
       facts++
+      ageFits = true
       reasons.push(`Age ${c.age} fits your birth year.`)
     } else if (off >= 3) {
       contradiction ??= `Age ${c.age} does not fit your birth year.`
@@ -182,44 +366,54 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
   // Places
   const current: Place = { city: profile.city ? normalizeText(profile.city) : null, state: toStateCode(profile.region) }
   const past: Place[] = (profile.pastCities ?? []).map((p) => ({ city: normalizeText(p.city), state: toStateCode(p.region ?? null) }))
-  const listed = c.locations.map(parsePlace).filter((p) => p.city || p.state)
+  const places = c.locations.map(parsePlace).filter((p) => p.city || p.state)
   const sameCity = (a: Place, b: Place) => !!a.city && !!b.city && a.city === b.city && (!a.state || !b.state || a.state === b.state)
-  if (listed.length) {
-    const hitCurrent = listed.find((p) => sameCity(p, current))
-    const hitPast = listed.find((p) => past.some((q) => sameCity(p, q)))
+  let located = false
+  let elsewhere: string | null = null
+  if (places.length) {
+    const hitCurrent = places.find((p) => sameCity(p, current))
+    const hitPast = places.find((p) => past.some((q) => sameCity(p, q)))
     const knownStates = new Set([current.state, ...past.map((p) => p.state)].filter(Boolean))
-    const hitState = listed.find((p) => p.state && knownStates.has(p.state))
+    const hitState = places.find((p) => p.state && knownStates.has(p.state))
     if (hitCurrent) {
       score += 3
       facts++
-      reasons.push(`Lists your city (${c.locations[listed.indexOf(hitCurrent)]}).`)
+      located = true
+      reasons.push(`Lists your city (${c.locations[places.indexOf(hitCurrent)]}).`)
     }
     if (hitPast) {
       score += 2
       facts++
       telling++
-      reasons.push(`Lists a city you lived in (${c.locations[listed.indexOf(hitPast)]}).`)
+      located = true
+      reasons.push(`Lists a city you lived in (${c.locations[places.indexOf(hitPast)]}).`)
     }
     if (!hitCurrent && !hitPast && hitState) {
       score += 1
       reasons.push(`Lists your state (${hitState.state}) but not your city.`)
     }
-    if (!hitCurrent && !hitPast && !hitState && knownStates.size) contradiction ??= 'None of the places listed are places you have lived.'
+    // Brokers hold old addresses. Somewhere the customer never told us about may be an old home, so it is asked, not ruled out.
+    if (!hitCurrent && !hitPast && !hitState && knownStates.size) elsewhere = `Lists only places you have not told us about (${c.locations.slice(0, 2).join('; ')}).`
   }
 
-  // Phones and emails: strong
+  // A phone ties the listing to the household, not to one person in it: it tells strangers apart, never relatives.
   const myPhones = new Set((profile.phones ?? []).map(digits).filter((d) => d.length === 10))
-  if ((c.phones ?? []).some((p) => myPhones.has(digits(p)))) {
+  const phone = (c.phones ?? []).some((p) => myPhones.has(digits(p)))
+  if (phone) {
     score += 4
-    strong = true
     facts++
+    telling++
+    located = true
     reasons.push('Lists one of your phone numbers.')
   }
+  // An email address is one person's.
   const myEmails = new Set((profile.emails ?? []).map((e) => e.trim().toLowerCase()))
-  if ((c.emails ?? []).some((e) => myEmails.has(e.trim().toLowerCase()))) {
+  const email = (c.emails ?? []).some((e) => myEmails.has(e.trim().toLowerCase()))
+  if (email) {
     score += 4
-    strong = true
     facts++
+    telling++
+    located = true
     reasons.push('Lists one of your email addresses.')
   }
 
@@ -230,25 +424,49 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
     score += 2
     facts++
     telling++
+    located = true
     reasons.push(`Lists ${relHits.length === 1 ? 'a relative' : 'relatives'} you named (${relHits.slice(0, 2).join(', ')}).`)
   }
 
-  // The same phone or relative as a listing already known to be theirs.
-  const linkedPhones = new Set((profile.linked?.phones ?? []).map(digits).filter((d) => d.length === 10))
-  const sharesPhone = (c.phones ?? []).some((p) => linkedPhones.has(digits(p)))
-  const shared = c.relatives.filter((r) => (profile.linked?.relatives ?? []).some((k) => nameStrength(k, r) === 2))
-  if (!strong && !relHits.length && (sharesPhone || shared.length)) {
+  // The same phone as a listing already known to be theirs counts like a phone. The same relative only hints: a
+  // namesake's family can hold that name too, so it orders the questions and never decides.
+  const has = (list: string[] | undefined, values: string[] | undefined, same: (a: string, b: string) => boolean) => (values ?? []).find((v) => (list ?? []).some((k) => same(k, v)))
+  const samePhone = (a: string, b: string) => digits(a).length === 10 && digits(a) === digits(b)
+  const samePerson = (a: string, b: string) => nameStrength(a, b) === 2
+  if (!phone && has(profile.linked?.phones, c.phones, samePhone)) {
     score += 2
     facts++
     telling++
-    reasons.push(sharesPhone ? 'Shows the same phone number as another listing of yours.' : `Shows the same relative as another listing of yours (${shared[0]}).`)
+    located = true
+    reasons.push('Shows the same phone number as another listing of yours.')
+  }
+  const sharedRelative = relHits.length ? undefined : has(profile.linked?.relatives, c.relatives, samePerson)
+  if (sharedRelative) {
+    score += 1
+    reasons.push(`Shows the same relative as another listing of yours (${sharedRelative}).`)
   }
 
-  if (strength === 2) score += 1
+  // Shares a phone or a relative with a listing the customer said is not them: likely that same other person again.
+  const notMine = !ageFits && !email && (opts.sharesNotMine || has(profile.notMine?.phones, c.phones, samePhone) || has(profile.notMine?.relatives, c.relatives, samePerson))
 
-  if (contradiction && !strong) return { verdict: 'no', score, reasons: [...reasons, contradiction] }
-  if (contradiction) reasons.push(contradiction)
-  if (strong || (facts >= 2 && strength === 2 && (telling > 0 || !opts.commonName))) return { verdict: 'match', score, reasons }
-  if (facts >= 2 && opts.commonName) return { verdict: 'possible', score, reasons: [...reasons, 'Several people share this name, so city and age are not enough.'] }
-  return { verdict: 'possible', score, reasons: [...reasons, 'Not enough to be sure it is you.'] }
+  const personal = ageFits || email || sameSuffix
+  if (contradiction) {
+    // A shared phone or address does not outweigh a wrong age or middle name. With one, it may still be them: ask.
+    if (!phone && !email) return { verdict: 'no', score, reasons: [...reasons, contradiction] }
+    return { verdict: 'possible', score, reasons: [...reasons, contradiction, 'A phone number or address can be shared by a household, so we ask.'] }
+  }
+  const ask = (why: string): MatchResult => ({ verdict: 'possible', score, reasons: [...reasons, why] })
+  if (elsewhere && !email && !phone) {
+    // For a common name, a listing somewhere else with nothing more is one of thousands of strangers.
+    if (common && !ageFits && !telling) return { verdict: 'no', score, reasons: [...reasons, elsewhere] }
+    return ask(elsewhere)
+  }
+  if (strength < 2) return ask('The name is not exactly yours. If you go by it, add it to your other names.')
+  if (notMine) return ask('Shares details with a listing you said is not you.')
+  if (suffixUnclear && !ageFits && !email) return ask(mySuffix ? `The listing does not say whether it is the ${mySuffix}.` : `The listing is for a ${listed.suffix}.`)
+  if (email) return { verdict: 'match', score, reasons }
+  if (located && !personal) return ask('Nothing here tells you apart from a relative with the same name. Your birth year would settle it.')
+  if (!located || facts < 2) return ask('Not enough to be sure it is you.')
+  if (common && !telling) return ask('Several people share this name, so city and age are not enough.')
+  return { verdict: 'match', score, reasons }
 }

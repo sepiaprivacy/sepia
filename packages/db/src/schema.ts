@@ -315,7 +315,36 @@ export const peopleSearchProfiles = pgTable('people_search_profiles', {
   /** Encrypted JSON: { birthYear, otherNames, pastCities, relatives, phones }. */
   hints: text('hints'), // PII
   mode: text('mode').$type<'dry_run' | 'approve' | 'auto'>(),
+  /** When the legal name was last changed after it was locked (a new signature each time; at most one change in 90 days). */
+  nameChangedAt: ms('name_changed_at'),
   updatedAt: ms('updated_at').notNull(),
+})
+
+/**
+ * Which names an account has had searched, so one login cannot look up a different person every day. Keyed by the
+ * account (the login; for a dependent, the adult who vouched for them). Only an HMAC of the normalized name is kept,
+ * and no profile id: deleting a dependent leaves nothing here that points to them, yet the name still counts.
+ */
+export const peopleSearchNames = pgTable('people_search_names', {
+  accountId: text('account_id').notNull(),
+  nameKey: text('name_key').notNull(),
+  firstAt: ms('first_at').notNull(),
+  lastAt: ms('last_at').notNull(),
+}, (t) => [primaryKey({ columns: [t.accountId, t.nameKey] })])
+
+/**
+ * The statement an adult made when adding someone they act for (a child, an adult in their care): the exact words
+ * shown to them, who agreed, when and from where. No scan or removal runs for a dependent without one.
+ */
+export const dependentAttestations = pgTable('dependent_attestations', {
+  profileId: text('profile_id').primaryKey(),
+  byUserId: text('by_user_id').notNull(),
+  relationship: text('relationship').$type<'child' | 'managed_adult'>().notNull(),
+  version: text('version').notNull(),
+  /** Exactly as shown when it was agreed to. */
+  text: text('text').notNull(),
+  ip: text('ip'),
+  at: ms('at').notNull(),
 })
 
 export const peopleSearchScans = pgTable('people_search_scans', {
@@ -326,6 +355,8 @@ export const peopleSearchScans = pgTable('people_search_scans', {
   status: text('status').$type<'running' | 'done' | 'failed'>().notNull(),
   sitesTotal: integer('sites_total').notNull(),
   sitesSearched: integer('sites_searched').notNull().default(0),
+  /** Model spend of this scan in millionths of a dollar (the agent that reads unclear listings). 0 for a free audit. */
+  costMicros: integer('cost_micros').notNull().default(0),
   startedAt: ms('started_at').notNull(),
   finishedAt: ms('finished_at'),
 }, (t) => [index('people_search_scans_user').on(t.userId, t.startedAt)])
@@ -340,6 +371,8 @@ export const peopleSearchResults = pgTable('people_search_results', {
   candidates: integer('candidates').notNull().default(0),
   notes: text('notes').notNull(), // PII (the model's notes may name the person)
   finalUrl: text('final_url'), // PII (search URLs carry the name)
+  /** Encrypted JSON: the searches run on this site, [{ label: "Mary Jones in Columbus, OH", outcome }]. */
+  queries: text('queries'), // PII
   screenshotKey: text('screenshot_key'),
   /** Set when our side failed, not the site: the result is kept off the site's failure tally. */
   reason: text('reason'),
@@ -367,8 +400,20 @@ export const peopleSearchListings = pgTable('people_search_listings', {
   attempts: integer('attempts').notNull().default(0),
   /** Backoff: no opt-out try before this time. */
   retryAt: ms('retry_at'),
-  /** Why it is the customer's to do: phone | account | id | failed. */
+  /** Why it is the customer's to do: phone | account | birthYear | birthDate | pick. */
   needs: text('needs'),
+  /** When the opt-out form was last submitted: the confirmation email is due within two days of it. */
+  submittedAt: ms('submitted_at'),
+  /** When a confirmation email was tied to this listing (each waiting listing gets its own). */
+  confirmMailAt: ms('confirm_mail_at'),
+  /**
+   * The opt-out form that was sent told the site which record this is: the listing's link was typed into it, or the
+   * record chosen there was checked against the page. False for a form that only took an email address: then the page
+   * behind the confirmation link is where the record gets chosen, and that choice is checked.
+   */
+  recordKnown: boolean('record_known').notNull().default(false),
+  /** When the listing's own page was read and no longer showed the person. Only then is it "removed". */
+  removedAt: ms('removed_at'),
   screenshotKey: text('screenshot_key'),
   lastScanId: text('last_scan_id'),
   /**

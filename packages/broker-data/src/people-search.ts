@@ -49,6 +49,11 @@ export interface PeopleSearchSite {
   formRequires?: FormRequirement[]
   /** Where `formRequires` comes from: read on the site's own form (`checkedAt`), or reported by the Big-Ass list. */
   formRequiresSource?: 'site' | 'big-ass-list'
+  /**
+   * The site's own words on the page of a listing that is no longer there ("This record is not available"), read on
+   * the site. A removal is only called proven when the listing's page says so; common wordings are recognised without this.
+   */
+  goneText?: string[]
 }
 
 const SEARCH_INPUTS: readonly SearchInputKind[] = ['name', 'city', 'state', 'age', 'phone', 'email']
@@ -91,6 +96,7 @@ export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
     if (s.formRequiresSource === 'site' && !s.checkedAt) throw bad('formRequires from the site needs checkedAt')
     if (s.formRequiresSource === 'big-ass-list' && !s.source.includes('big-ass-list')) throw bad('formRequires from the Big-Ass list needs that source')
   } else if (s.formRequiresSource !== undefined) throw bad('formRequiresSource without formRequires')
+  if (s.goneText !== undefined && (!Array.isArray(s.goneText) || s.goneText.some((t) => typeof t !== 'string' || t.trim().length < 6))) throw bad('goneText must be phrases of six characters or more')
   return s
 }
 
@@ -176,6 +182,32 @@ export function optOutTarget(site: PeopleSearchSite): string {
 /** Sites that share a parent: one opt-out may cover the whole family. */
 export function familyOf(site: PeopleSearchSite): PeopleSearchSite[] {
   return site.parent ? peopleSearchSites.filter((s) => s.parent === site.parent) : [site]
+}
+
+/**
+ * What the free audit covers, counted from the catalog, so the app and the website can say it without drifting from
+ * the data: how many sites are in the catalog, how many can be searched at all, and which ones the free audit reads
+ * (plain code can read them; no model is used). `auditSources` counts brands that share an owner or a domain once.
+ */
+export function auditFacts(sites: readonly PeopleSearchSite[] = peopleSearchSites): { catalog: number; active: number; searchable: number; auditSites: string[]; auditSources: number; checkedAt: string } {
+  const audit = sites.filter((s) => searchable(s) && s.plainSearch)
+  // Two brands are one source when they share a parent company or a domain (FreePeopleDirectory runs on Spokeo's).
+  const groups: Set<string>[] = []
+  for (const s of audit) {
+    const keys = [...s.domains, ...(s.parent ? [`parent:${s.parent}`] : [])]
+    const hit = groups.filter((g) => keys.some((k) => g.has(k)))
+    const merged = new Set([...keys, ...hit.flatMap((g) => [...g])])
+    for (const g of hit) groups.splice(groups.indexOf(g), 1)
+    groups.push(merged)
+  }
+  return {
+    catalog: sites.length,
+    active: sites.filter((s) => s.active).length,
+    searchable: sites.filter(searchable).length,
+    auditSites: audit.map((s) => s.name),
+    auditSources: groups.length,
+    checkedAt: peopleSearchCheckedAt,
+  }
 }
 
 export interface SearchValues {

@@ -13,7 +13,8 @@ import { space } from '../src/theme/tokens'
 /** The groups the screen shows, in order. Every field in the registry appears exactly once. */
 const GROUPS: { title: string; note: string; ids: PersonalFieldId[] }[] = [
   { title: 'What letters use', note: 'Sent to the data brokers Sepia writes to in your name.', ids: ['legalName', 'emails', 'place', 'jurisdiction'] },
-  { title: 'What helps recognise your listings', note: 'Compared with people-search listings on our side. Never sent.', ids: ['phones', 'otherNames', 'pastCities', 'relatives'] },
+  { title: 'What helps find your listings', note: 'Typed into people-search sites’ own search, like your name and city, to find listings under an old name or address.', ids: ['otherNames', 'pastCities'] },
+  { title: 'What helps recognise your listings', note: 'Compared with people-search listings on our side. Never sent.', ids: ['phones', 'relatives'] },
   { title: 'Birth details', note: 'Optional. Sent only to a site that won’t remove you without them.', ids: ['birthYear', 'birthDate'] },
   { title: 'Family', note: 'Only when you invite someone to your household.', ids: ['inviteEmail'] },
   { title: 'Email from Sepia', note: 'Optional, and off unless you turn it on.', ids: ['productUpdates'] },

@@ -335,7 +335,8 @@ function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownPro
   const [relationship, setRelationship] = useState<'child' | 'managed_adult'>('child')
   const [attest, setAttest] = useState(false)
   const add = useMutation({
-    mutationFn: () => api.addDependent({ legalName: legalName.trim().replace(/\s+/g, ' '), relationship, attest: true }),
+    // The statement goes along exactly as shown below, so what is stored is what was agreed to.
+    mutationFn: () => api.addDependent({ legalName: legalName.trim().replace(/\s+/g, ' '), relationship, attest: true, statement }),
     onSuccess: (h) => {
       haptics.success()
       setLegalName('')
@@ -346,6 +347,11 @@ function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownPro
   const words = legalName.trim().split(/\s+/).filter(Boolean)
   const valid = attest && words.length >= 2 && DependentInput.safeParse({ legalName: legalName.trim(), relationship, attest: true }).success
   const first = words[0] ?? 'this person'
+  const statement =
+    (relationship === 'child'
+      ? `I am ${first}'s parent or legal guardian, and I have the legal right to ask companies to delete ${first}'s personal information on their behalf.`
+      : `I am legally authorized to act for ${first} (for example under a power of attorney or guardianship), or ${first} has asked me in writing to manage this for them.`) +
+    ` I understand Sepia will act in ${first}'s name based on this statement, and that making it falsely may be unlawful.`
   return (
     <Card style={{ flexGrow: 1, gap: space.md }}>
       <Text variant="headline">Add a dependent</Text>
@@ -370,12 +376,7 @@ function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownPro
         />
       </View>
       <Checkbox checked={attest} onChange={setAttest} label="Legal confirmation">
-        <Text variant="callout">
-          {relationship === 'child'
-            ? `I am ${first}'s parent or legal guardian, and I have the legal right to ask companies to delete ${first}'s personal information on their behalf.`
-            : `I am legally authorized to act for ${first} (for example under a power of attorney or guardianship), or ${first} has asked me in writing to manage this for them.`}{' '}
-          I understand Sepia will act in {first}'s name based on this statement, and that making it falsely may be unlawful.
-        </Text>
+        <Text variant="callout">{statement}</Text>
       </Checkbox>
       <Button label={full ? 'All seats are taken' : 'Add dependent'} icon="person-add-outline" disabled={!valid || full || !ownProfileReady} loading={add.isPending} onPress={() => add.mutate()} />
     </Card>

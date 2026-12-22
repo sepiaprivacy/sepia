@@ -19,6 +19,7 @@ import { handleMailEvent } from './mail-events.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
+import { identityRoutes, refuseNameEdit } from './identity.ts'
 import { applyListingTaskAnswer, peopleSearchRoutes } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
 import { waitlistRoutes } from './waitlist.ts'
@@ -265,6 +266,7 @@ export function createApp(deps: Deps) {
   householdRoutes(app, deps, input)
   accountRoutes(app, deps, input, { onLocalUserDeleted: () => (localReady = null) })
   peopleSearchRoutes(app, deps, input)
+  identityRoutes(app, deps, input)
   billingRoutes(app, deps)
   marketingRoutes(app, deps, input)
   complaintRoutes(app, deps)
@@ -282,6 +284,9 @@ export function createApp(deps: Deps) {
     const profileId = c.get('profileId')
     const p = await input(c, ProfileInput)
     if (!(p.jurisdiction in LAWS)) return c.json({ error: 'invalid_input', issues: [{ path: ['jurisdiction'], message: 'Unknown jurisdiction' }] }, 400)
+    // A signed or searched profile keeps its legal name: changing it takes a new signature (POST /api/profile/legal-name).
+    const locked = await refuseNameEdit(deps, profileId, p.legalName)
+    if (locked) return c.json({ error: locked.error, message: locked.message }, locked.status)
     await store.ensureCustomer(profileId)
     await store.updateCustomer(profileId, {
       legalName: p.legalName.trim(),

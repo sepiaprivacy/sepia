@@ -16,6 +16,7 @@ import { HouseholdError, newProfileId, type MemberRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { deleteProfileEverywhere } from './account.ts'
 import { householdPlanFor } from './billing.ts'
+import { clientIp, recordAttestation } from './identity.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, visibility, type Vars } from './tenancy.ts'
 import { onboardingStep, toRow, totalsFor } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -165,7 +166,7 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
   })
 
   app.post('/api/household/dependents', async (c) => {
-    const { legalName, relationship } = await input(c, DependentInput)
+    const { legalName, relationship, statement } = await input(c, DependentInput)
     const userId = c.get('userId')
     const actor = await actorOf(c)
     if (!canAddPeople(actor)) refuse('forbidden')
@@ -173,14 +174,15 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     await store.addDependent({ householdId: actor.householdId, profileId, relationship, createdBy: userId })
     await store.ensureCustomer(profileId)
     await store.updateCustomer(profileId, { legalName: legalName.trim() })
-    const attestedAt = Date.now()
-    // The attestation: who confirmed the right to act for this person, when, and as what.
+    // The attestation: who confirmed the right to act for this person, when, as what, and in which words. Kept
+    // exactly as shown; no scan or removal runs for a dependent without it (identity.ts).
+    const { at: attestedAt, version } = await recordAttestation(deps, { profileId, byUserId: userId, relationship, shown: statement, ip: clientIp(c) })
     await store.addEvent(profileId, {
       actor: 'user',
       kind: 'dependent_added',
       ref: null,
       summary: relationship === 'child' ? 'A parent or guardian added this profile and confirmed they may act for this child.' : 'A household manager added this profile and confirmed they may act for this person with their consent.',
-      data: { attestedBy: userId, attestedAt, relationship, householdId: actor.householdId },
+      data: { attestedBy: userId, attestedAt, relationship, householdId: actor.householdId, attestationVersion: version },
     })
     await store.addEvent(userId, { actor: 'user', kind: 'dependent_created', ref: null, summary: 'You added someone you manage to your household.', data: { profileId } })
     return view(c)

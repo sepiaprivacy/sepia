@@ -493,7 +493,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     if (options.files) await options.files.delete(key)
   }
 
-  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile, delete: deleteFile }, now, options.peopleSearchMode ?? 'dry_run')
+  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile, delete: deleteFile, deletePrefix: async (prefix) => (options.files ? options.files.deletePrefix(prefix) : 0) }, now, options.peopleSearchMode ?? 'dry_run')
   const marketing = createMarketingStore(db, cipher, now)
   const waitlistStore = createWaitlistStore(db, cipher, now)
   const letters = createLettersStore(db, cipher, now)
