@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { COUNSEL_REVIEWED } from '@sepia/brand'
 import { LAWS, type JurisdictionId, type Law } from '@sepia/core'
 import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
@@ -13,10 +14,10 @@ import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
 const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
-  { icon: 'mail-outline', title: 'Letters', body: 'Sends a legal deletion letter to every broker, 20–50 a day, from a private address we host for you.' },
-  { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads every answer, pushes back on excuses, and never sends a broker your ID.' },
-  { icon: 'browsers-outline', title: 'Forms', body: "Fills in brokers' web forms itself, CAPTCHAs included, and keeps a screenshot as proof." },
-  { icon: 'alarm-outline', title: 'Deadlines', body: 'Chases every legal deadline with reminders and final notices, then prepares a regulator complaint.' },
+  { icon: 'mail-outline', title: 'Letters', body: 'Sends a deletion letter to every broker on its list that takes email, a batch every day, from a mailbox used only for this.' },
+  { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads each reply, answers ID demands and refusals with fixed letters, and never sends a broker your ID.' },
+  { icon: 'browsers-outline', title: 'Forms', body: "Tries brokers' web forms in its own browser and keeps a screenshot. This part is in testing, and some sites block it." },
+  { icon: 'alarm-outline', title: 'Deadlines', body: 'Tracks every deadline and sends a reminder and a final notice. A broker that still refuses is marked ready for a complaint, which you file yourself.' },
 ]
 
 export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
@@ -48,7 +49,7 @@ export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
         ))}
       </View>
       <Reveal delay={1100}>
-        <Lead>It works around the clock and only asks you when it truly needs a person.</Lead>
+        <Lead>It works through the list every day and asks you when a decision is yours.</Lead>
       </Reveal>
     </Step>
   )
@@ -84,7 +85,7 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
     <Step footer={<Cta label="Continue" disabled={!selected} loading={saving} onPress={onContinue} />}>
       <View style={{ gap: space.md }}>
         {who.dep ? <Headline text={`Where does ${who.first} live?`} highlight="live" /> : <Headline text="Where do you live?" highlight="live" />}
-        <Lead>Your law decides what brokers must do, and how fast.</Lead>
+        <Lead>Where you live decides which privacy law your letters name, if Sepia has one on file.</Lead>
         <Disclosure field="jurisdiction" />
       </View>
       {law ? (
@@ -93,12 +94,12 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
             <Ionicons name="shield-checkmark" size={26} color={c.brand} />
             <View style={{ flex: 1 }}>
               <Text variant="bodyStrong">
-                {law.binding ? `${law.name} (${law.short})` : 'No state privacy law yet'}
+                {law.binding ? `${law.name} (${law.short})` : 'No state privacy law on file'}
               </Text>
               <Text variant="callout" tone="muted">
                 {law.binding
-                  ? `Brokers must answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent holds them to it.`
-                  : 'Your letters ask politely and many brokers comply for every US resident. California-registered brokers often honor them.'}
+                  ? `Your letters name this law and ask for an answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent tracks that date.${COUNSEL_REVIEWED ? '' : " A lawyer has not reviewed Sepia's law table yet."}`
+                  : 'Sepia has no privacy law on file for your state. Your letters are polite requests, and a broker may decline them.'}
               </Text>
             </View>
           </View>

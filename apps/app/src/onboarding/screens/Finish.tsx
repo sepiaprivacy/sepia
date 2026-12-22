@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { Image, Platform, Pressable, View } from 'react-native'
 import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { FEATURES } from '@sepia/brand'
+import { FEATURES, HIGHLIGHT_LABEL, phoneAppsSoon } from '@sepia/brand'
 import { Text } from '../../components/Text'
 import { Button, Notice } from '../../components/ui'
 import { Sepia } from '../../guide/Sepia'
 import { billing, type BillablePlanId } from '../../billing'
 import { useBilling } from '../../billing/useBilling'
+import { AUDIT_SITES } from '../../data/fieldSites'
 import { firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { enablePush } from '../../lib/push'
@@ -16,7 +17,6 @@ import { radius, space } from '../../theme/tokens'
 import { Cta, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
-import { FIRST_BATCH } from './FirstLetters'
 
 const APP_ICON = require('../../../assets/icon.png')
 
@@ -83,24 +83,27 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
     >
       <Sepia pose="envelope" size={96} />
       <View style={{ gap: space.md }}>
-        <Headline text="I'll tap you on the shoulder — rarely." highlight="rarely" />
+        <Headline text="I'll tap you on the shoulder, rarely." highlight="rarely" />
         <Lead>
           {web
-            ? "In the browser we'll email you when something needs you. Install the phone app for instant alerts."
-            : 'Only when a broker confirms a deletion, or when your agent needs a decision only you can make.'}
+            ? `In the browser there are no alerts yet. Open Sepia to see whether your agent has a question for you.${phoneAppsSoon() ? ' Phone apps with notifications are not out yet.' : ''}`
+            : 'Only when your agent has a question that needs you.'}
         </Lead>
       </View>
       <View style={{ gap: space.sm }}>
-        <MockNotification delay={200} title="Acxiom deleted your data" body="Confirmed in writing. 1 of 20 done." />
-        <MockNotification delay={600} title="Quick question from your agent" body="Spokeo's form wants a phone number. Use yours or skip?" />
+        <MockNotification delay={200} title="Is this you on Fabrikam People Search?" body="Fabrikam People Search lists Jordan Kim, 41 (Oakland, CA). Name matches. Lists your city." />
+        <MockNotification delay={600} title="Northwind Data sent a reply that needs you" body="A reply needs a person to read it." />
       </View>
+      <Text variant="caption" tone="faint">
+        Examples of the questions your agent asks. The names are made up.
+      </Text>
     </Step>
   )
 }
 
 /** What each plan adds, from the shared feature table. */
 function highlights(id: BillablePlanId): string[] {
-  if (id === 'free') return ['Estimate of where your data is sold', 'Report on the 600+ registered brokers', 'Screenshots of listings found']
+  if (id === 'free') return FEATURES.filter((f) => f.group === 'See it' && f.plans.free === true && !f.soon).slice(0, 3).map((f) => f.label)
   if (id === 'family') return ['Everything in Sepia Privacy', 'Up to 4 people, each with their own agent', 'Children and adults you care for']
   return FEATURES.filter((f) => f.group === 'Remove it' && f.plans.sepia === true && f.plans.free === false)
     .slice(0, 3)
@@ -125,7 +128,7 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
     <Step
       footer={
         <Cta
-          label={!plan ? 'Continue' : chosen === 'family' ? `Continue with ${plan.name}` : beta ? `Continue with ${plan.name} — free` : `Choose ${plan.name}`}
+          label={!plan ? 'Continue' : chosen === 'family' ? `Continue with ${plan.name}` : beta ? `Continue with ${plan.name}, free` : `Choose ${plan.name}`}
           loading={busy}
           disabled={!plan}
           onPress={async () => {
@@ -150,7 +153,7 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
     >
       <View style={{ gap: space.md }}>
         <Headline text="Choose your plan." highlight="your plan" />
-        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : 'Start with the free audit, or have Sepia remove everything it finds. Change or cancel any time.'}</Lead>
+        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : 'Start with the free audit, or have Sepia write to the brokers on its list. Change or cancel any time.'}</Lead>
       </View>
       <View style={{ gap: space.md }} role="radiogroup" accessibilityLabel="Plans">
         {plans.map((p) => {
@@ -182,7 +185,7 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
                     {p.highlight ? (
                       <View style={{ backgroundColor: c.brandSoft, borderRadius: radius.sm, paddingHorizontal: 7, paddingVertical: 2 }}>
                         <Text variant="micro" tone="brand" style={{ textTransform: 'uppercase' }}>
-                          Most chosen
+                          {HIGHLIGHT_LABEL}
                         </Text>
                       </View>
                     ) : null}
@@ -222,7 +225,7 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
       {chosen === 'family' ? <Notice icon="people-outline">Next, you'll name your household and invite the people you live with.</Notice> : null}
       {chosen === 'free' ? (
         <Notice icon="information-circle-outline">
-          {beta ? 'During the beta the free audit includes removal too. You can change plans any time in Settings.' : 'The free audit scans and reports. Removal starts when you choose a paid plan, any time from Pricing.'}
+          {beta ? 'During the beta, letters to brokers are included with the free audit. You can change plans on the pricing page (the button below).' : 'The free audit scans and reports. Letters to brokers start when you choose a paid plan on the pricing page (the button below).'}
         </Notice>
       ) : null}
       {error ? <Notice tone="danger" icon="alert-circle-outline">{error}</Notice> : null}
@@ -248,26 +251,23 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
           <Sepia pose="celebrating" size={200} />
           <Reveal delay={200}>
             <Text variant="display" center>
-              {who.dep ? `${who.first} is protected.` : `You're all set, ${first}.`}
+              {who.dep ? `${who.first} is set up.` : `You're all set, ${first}.`}
             </Text>
           </Reveal>
           <Reveal delay={450}>
             <Lead>
               {auditOnly
-                ? 'Your free audit is running: every people-search site listing you, with screenshots. Choose a paid plan any time to have them removed.'
+                ? `Your free audit is reading ${AUDIT_SITES.length} people-search sites. What it finds shows up in your dashboard, with screenshots. Choose a paid plan any time to have Sepia write to the brokers on its list.`
                 : who.dep
-                  ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.`
-                  : "Your agent is sending its first letters now. I'll let you know when brokers answer."}
+                  ? `${who.first}'s agent starts sending letters now. You'll see every reply in ${who.first}'s dashboard.`
+                  : 'Your agent starts sending letters now. Every reply shows up in your dashboard.'}
             </Lead>
           </Reveal>
           {auditOnly ? null : (
             <Reveal delay={700}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderRadius: radius.sm, backgroundColor: c.brandSoft }}>
                 <Ionicons name="paper-plane-outline" size={18} color={c.brand} />
-                <Text variant="headline" tone="brand">
-                  {FIRST_BATCH}
-                </Text>
-                <Text tone="muted">letters on their way</Text>
+                <Text tone="muted">Your agent has started</Text>
               </View>
             </Reveal>
           )}

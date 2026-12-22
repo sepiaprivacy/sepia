@@ -63,7 +63,7 @@ export default function Invite() {
       <AuthShell
         eyebrow="You're invited"
         title="This invite has to wait."
-        lead="Sepia isn't open to new accounts yet, so this invite can't be accepted today. We open in early 2027. Join the waitlist and we'll email you when you can; then ask for a fresh invite."
+        lead="Sepia isn't open to new accounts yet, so this invite can't be accepted today. We plan to open in early 2027. Join the waitlist and we plan to email you once when sign-ups open; then ask for a fresh invite."
         aside={<Privacy />}
       >
         <Button label="Join the waitlist" size="lg" onPress={() => router.push('/register')} />

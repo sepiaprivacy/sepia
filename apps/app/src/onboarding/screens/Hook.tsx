@@ -25,20 +25,19 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
           <>
             <Headline size="display" text={`Let's take ${who.first}'s name off the market.`} highlight="off the market" />
             <Lead>
-              The same steps as yours. You answer for {who.first}, and as {who.first}'s guardian you sign the authorization on their behalf. Brokers file children too, often from school,
-              sports and family records.
+              The same steps as yours. You answer for {who.first}, and as {who.first}'s guardian you sign the authorization on their behalf.
             </Lead>
           </>
         ) : (
           <>
             <Headline size="display" text="You're in. Now let's take your name back." highlight="take your name back" />
             <Lead>
-              {COVERAGE_LABEL} data brokers buy and sell people's names, addresses, phone numbers and habits. A few questions, and your agent starts making them delete yours.
+              Sepia has {COVERAGE_LABEL} companies on its list that buy and sell people's names, addresses, phone numbers and habits. A few questions, and your agent starts asking them to delete yours.
             </Lead>
           </>
         )}
         <Text variant="caption" tone="faint">
-          About 3 minutes. Nothing is sent until you approve it.
+          A few minutes. Nothing is sent until you approve it.
         </Text>
       </View>
     </Step>
@@ -51,7 +50,7 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
   const name = ctl.data.legalName
   const words = name.trim().split(/\s+/).filter(Boolean)
   const valid = name.trim().length >= 2 && name.trim().length <= 120 && words.length >= 2
-  const error = touched && !valid ? (words.length < 2 ? 'Add the last name too — brokers file people by full name.' : 'Enter the full legal name.') : null
+  const error = touched && !valid ? (words.length < 2 ? 'Add the last name too. Brokers file people by full name.' : 'Enter the full legal name.') : null
   return (
     <Step footer={<Cta label="Continue" disabled={!valid} onPress={ctl.next} />}>
       <Sepia pose="neutral" size={96} />

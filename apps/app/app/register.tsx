@@ -5,6 +5,7 @@ import { AuthShell } from '../src/auth/AuthShell'
 import { useRedirectIfSignedIn } from '../src/auth/guard'
 import { memory, parseIntent, type Intent } from '../src/auth/memory'
 import { COVERAGE_LABEL } from '../src/data/brokerFacts'
+import { AUDIT_SITES } from '../src/data/fieldSites'
 import { Loading } from '../src/components/ui'
 import { useWaitlistClosed, WaitlistLetter } from '../src/waitlist'
 
@@ -12,17 +13,17 @@ const COPY: Record<Intent | 'default', { eyebrow: string; title: string; lead: s
   default: {
     eyebrow: 'Create your account',
     title: 'Make data brokers forget you.',
-    lead: `${COVERAGE_LABEL} data brokers sell people's names, addresses and habits. Create your account, and your agent starts making them delete yours.`,
+    lead: `Sepia has ${COVERAGE_LABEL} companies on its list that sell people's names, addresses and habits. Create your account, and your agent starts asking them to delete yours.`,
   },
   audit: {
     eyebrow: 'Free audit',
-    title: 'See who is selling your data.',
-    lead: `Create your account to run your free audit: an estimate of how many of ${COVERAGE_LABEL} data brokers hold a file on you, and what the law makes them do about it. No card.`,
+    title: 'Check where you are listed.',
+    lead: `Create your account to run your free audit: Sepia reads ${AUDIT_SITES.length} people-search sites and shows you what it finds, with screenshots. No card.`,
   },
   protect: {
     eyebrow: 'Sepia Privacy',
     title: 'Take your name off the market.',
-    lead: 'Create your account. Your agent writes to every registered broker in your name, answers their excuses, and keeps you removed.',
+    lead: 'Create your account. Your agent writes to every broker on its list that takes email, in your name, reads the replies and follows each request to an answer.',
   },
   family: {
     eyebrow: 'Sepia Family',

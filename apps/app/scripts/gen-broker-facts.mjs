@@ -1,7 +1,8 @@
 // Derives the small set of broker facts the app needs (onboarding stats, mock fixtures, the first-letter preview)
-// from packages/broker-data so the app does not bundle all 603 registry records. Also writes src/data/fieldSites.ts:
+// from packages/broker-data so the app does not bundle every registry record. Also writes src/data/fieldSites.ts:
 // the people-search catalog facts the personal-field registry (@sepia/core personalFields) needs, so every "Sent to"
-// line in the app names the sites the catalog says, not a hand-written list.
+// line in the app names the sites the catalog says, not a hand-written list, and the sites the free audit reads, so
+// the app says that number from the data.
 // Run: pnpm --filter @sepia/app gen:brokers
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -136,6 +137,10 @@ const ps = JSON.parse(readFileSync(join(here, '../../../packages/broker-data/dat
 const fieldSites = ps.sites
   .filter((s) => s.active && (s.formRequires?.length || s.searchInputs.includes('age')))
   .map((s) => ({ name: s.name, searchInputs: s.searchInputs, ...(s.formRequires ? { formRequires: s.formRequires } : {}) }))
+// The sites the free audit reads: the same rule as the API's auditSites() (searchable without an account, and read by
+// plain code). The app says this number and these names; apps/site/test/honesty.test.ts holds them to the API's list.
+const active = ps.sites.filter((s) => s.active)
+const auditSites = active.filter((s) => typeof s.searchUrl === 'string' && s.searchUrl !== 'unknown' && s.needsAccount !== true && s.plainSearch).map((s) => s.name)
 const fieldOut = join(here, '../src/data/fieldSites.ts')
 writeFileSync(
   fieldOut,
@@ -145,6 +150,12 @@ writeFileSync(
 import type { FieldSite } from '@sepia/core'
 
 export const FIELD_SITES: FieldSite[] = ${JSON.stringify(fieldSites, null, 1)}
+
+/** The people-search sites the free audit reads today (plain code, no account). Never type this number into copy. */
+export const AUDIT_SITES: string[] = ${JSON.stringify(auditSites)}
+
+/** Active people-search sites in the catalog: the report names every one, scanned or not. */
+export const CATALOG_SITE_COUNT = ${active.length}
 `,
 )
-console.log(`wrote ${fieldOut}: ${fieldSites.length} sites`)
+console.log(`wrote ${fieldOut}: ${fieldSites.length} sites, ${auditSites.length} audit sites of ${active.length}`)
