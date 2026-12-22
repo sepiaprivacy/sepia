@@ -7,14 +7,21 @@
 // Alerts name queues, counts and times. Never a customer.
 //
 // The switch ("hold outgoing letters"): OUTBOUND_PAUSED=1 in the environment, or `pnpm --filter @sepia/api ops
-// hold-letters on` (no restart). While it is on, no agent turn starts and no letter leaves, whatever a turn already
-// running tries; inbound mail is still received, checked and stored, and sign-in and alert email still goes out.
-// Nothing is lost: what was due stays due and goes out when the switch is cleared.
+// hold-letters on` (no restart). While it is on:
+//   - no agent turn starts, and each one that would have is remembered (who, and what woke it);
+//   - a turn already running stops before its next step. The mail driver refuses every letter and the browser
+//     client refuses every form, whoever asks. A refused letter is not recorded as failed: the request goes back to
+//     where it was, so the reminder, final notice or answer is due again (packages/agent effects.ts);
+//   - inbound mail is still received, checked and stored, and sign-in and alert email still goes out.
+// What it cannot stop: a letter already handed to the mail provider, and a form the browser is already filling
+// (one form, a few minutes at most). People-search scans still run: they search, they submit nothing.
+// When it is cleared, the remembered turns are queued again, by `hold-letters off` at once and otherwise by the
+// next health check (which also covers OUTBOUND_PAUSED removed from the environment and the API restarted).
 //
 // What this cannot see is the server being down altogether. That needs a monitor outside it (docs/deploy.md).
 
 import { statfs } from 'node:fs/promises'
-import type { MailDriver } from '@sepia/contracts'
+import type { BrowserClient, MailDriver, SearchRequest } from '@sepia/contracts'
 import { heartbeatKey } from '@sepia/db'
 import { QUEUES } from './jobs.ts'
 import { errorsSince } from './log.ts'
@@ -44,6 +51,8 @@ const TURN_BUDGET_STOPS = 5
 const OWN_ERRORS = new Set(['ops alert', 'ops alerts cannot be emailed: OPERATOR_EMAIL is not set', 'ops alert email failed'])
 
 export class OutboundPausedError extends Error {
+  /** How the agent recognises it (packages/agent `isHeld`): the work stays due and is never recorded as failed. */
+  readonly held = true
   constructor() {
     super('Outgoing letters are on hold (operator switch). Nothing was sent; it stays due.')
     this.name = 'OutboundPausedError'
@@ -93,16 +102,44 @@ export function holdLetters(mail: MailDriver, hold: OutboundHold, notifyDomain: 
   }
 }
 
-/** Turn the database switch on or off (the ops CLI). Clearing it wakes every active customer, so held work goes out. */
-export async function setOutboundPaused(deps: Pick<Deps, 'store' | 'jobs' | 'log' | 'outbound'>, on: boolean, reason = ''): Promise<{ woken: number }> {
+/** The browser client with the hold switch in front of every form. Searching (a scan) submits nothing and is not held. */
+export function holdForms(browser: BrowserClient, hold: OutboundHold): BrowserClient {
+  return {
+    async fill(req) {
+      if (await hold.paused()) throw new OutboundPausedError()
+      return browser.fill(req)
+    },
+    ...(browser.search ? { search: (req: SearchRequest) => browser.search!(req) } : {}),
+  }
+}
+
+/**
+ * Queue again every turn that was skipped or stopped while the hold was on, with what woke it (new mail, a timer,
+ * an answer). Does nothing while the hold is on. Spread out: this follows an incident. `delayMs`: how long the
+ * first one waits (the CLI clears the switch from another process, and the API takes up to 5 seconds to see it).
+ */
+export async function releaseHeldTurns(deps: Pick<Deps, 'store' | 'jobs' | 'log' | 'outbound'>, delayMs = 0): Promise<number> {
+  if (await deps.outbound.paused()) return 0
+  const held = await deps.store.takeHeldTurns()
+  for (const [i, t] of held.entries()) await deps.jobs.enqueueTurn(t.userId, t.trigger, new Date(Date.now() + delayMs + i * 2_000))
+  if (held.length) deps.log.warn('turns held back by the hold switch are queued again', { turns: held.length })
+  return held.length
+}
+
+/**
+ * Turn the database switch on or off (the ops CLI). Clearing it queues every turn that was held back and wakes every
+ * active customer, so held work goes out.
+ */
+export async function setOutboundPaused(deps: Pick<Deps, 'store' | 'jobs' | 'log' | 'outbound'>, on: boolean, reason = ''): Promise<{ woken: number; released: number }> {
   await deps.store.setOpsState(OUTBOUND_PAUSED_KEY, { on, reason: reason.slice(0, 200), at: Date.now() })
   deps.outbound.forget()
   deps.log.warn(on ? 'outgoing letters are now held' : 'outgoing letters are no longer held', { reason: reason.slice(0, 200) })
-  if (on) return { woken: 0 }
+  if (on) return { woken: 0, released: 0 }
+  const released = await releaseHeldTurns(deps, 6_000)
   const ids = await deps.store.listActiveUserIds()
   // Spread over a few minutes (the daily tick does the same job at once, but this follows an incident).
   for (const [i, userId] of ids.entries()) await deps.jobs.enqueueTurn(userId, { type: 'tick' }, new Date(Date.now() + 10_000 + i * 2_000))
-  return { woken: ids.length }
+  return { woken: ids.length, released }
 }
 
 export interface OpsAlert {
@@ -236,9 +273,14 @@ export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'o
   const due = alerts.filter((a) => now - (sent[a.id] ?? 0) >= repeatMs)
   const cleared = Object.keys(sent).length > 0 && alerts.length === 0
   for (const a of alerts) log.error('ops alert', { alert: a.id, title: a.title, detail: a.detail })
-  if (!due.length && !cleared) return { alerts, emailed: false }
-
   const next = Object.fromEntries(alerts.map((a) => [a.id, due.includes(a) ? now : sent[a.id]!]))
+  if (!due.length && !cleared) {
+    // Nothing to email, but a problem that went away while another lasts must be forgotten now. Otherwise, when it
+    // comes back, it would count as already reported and stay unannounced for up to OPS_ALERT_REPEAT_HOURS.
+    if (Object.keys(sent).some((id) => !(id in next))) await store.setOpsState(ALERTS_KEY, next)
+    return { alerts, emailed: false }
+  }
+
   if (!env.operatorEmail) {
     log.error('ops alerts cannot be emailed: OPERATOR_EMAIL is not set', { alerts: alerts.length })
     await store.setOpsState(ALERTS_KEY, next)
