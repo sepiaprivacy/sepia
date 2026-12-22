@@ -124,7 +124,7 @@ export interface RequestRow {
 export interface Totals {
   brokersKnown: number
   contacted: number
-  /** Closed in the person's favour: confirmedDeleted + noRecord + optedOut. "No data held" is not a deletion. */
+  /** The broker says it deleted the data, or opted the person out: confirmedDeleted + optedOut. "No record found" is not counted. */
   removed: number
   waiting: number
   queued: number
@@ -142,6 +142,8 @@ export interface Totals {
   unreachable?: number
   /** Refused or ignored through every reminder: a complaint to the regulator is the next step. */
   escalated?: number
+  /** Ended without a removal: no answer or a refusal where no law requires more, or a complaint the person filed. `noRecord` is counted apart. */
+  ended?: number
 }
 
 export interface Task {

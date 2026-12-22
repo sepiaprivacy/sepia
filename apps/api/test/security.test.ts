@@ -72,16 +72,19 @@ describe.skipIf(!DATABASE_URL)('sessions: a copy of the database is not a way in
     expect(ok.headers.get('set-auth-token')).toBeTruthy()
   })
 
-  it('does not keep where or on what device someone signed in', async () => {
+  it('keeps only a device label and a network hint for a sign-in, never the browser string or the full address', async () => {
     const email = 'lin@example.com'
     await h.callAs(null, 'POST', '/api/auth/sign-in/magic-link', { email, callbackURL: `${ORIGIN}/` })
     const link = h.mail.lastTo(email)!.text.match(/https?:\/\/\S+/)![0]
     await h.app.request(link, { headers: { origin: ORIGIN, 'x-forwarded-for': '203.0.113.9', 'user-agent': 'TestPhone/1.0' } })
     const rows = await h.deps.db.$client`select ip_address, user_agent from session`
     expect(rows.length).toBeGreaterThan(0)
+    // Only what the person needs to recognise their own device in Settings and in a new sign-in notice: a device
+    // label and the network part of the address. Never the browser's own string, never the full address.
     for (const r of rows) {
-      expect(r.ip_address ?? '').toBe('')
-      expect(r.user_agent ?? '').toBe('')
+      expect(r.ip_address ?? '').not.toMatch(/^\d+\.\d+\.\d+\.\d+$/)
+      expect(r.ip_address ?? '').not.toContain('203.0.113.9')
+      expect(r.user_agent ?? '').not.toMatch(/\/|TestPhone/)
     }
   })
 

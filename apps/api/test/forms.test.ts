@@ -7,7 +7,7 @@ import { newRequest, transition } from '@sepia/core'
 import { handleInbound } from '../src/inbound.ts'
 import { removalReport, requeueStuck, stuckReport } from '../src/removals.ts'
 import { BROKERS, STUCK_LABEL } from '../src/views.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, setup, signed, type Harness } from './helpers.ts'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex')
 
@@ -25,7 +25,8 @@ describe.skipIf(!DATABASE_URL)('web forms', () => {
     await h.signIn('jordan@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
-    await h.deps.store.updateCustomer(me, { mailbox })
+    // An authorization in force: without one no agent turn runs for a hosted profile.
+    await h.deps.store.updateCustomer(me, { mailbox, ...signed('Form Person') })
   })
   afterAll(async () => {
     await h?.close()
@@ -66,7 +67,7 @@ describe.skipIf(!DATABASE_URL)('web forms', () => {
     const dash = (await h.call<Dashboard>('GET', '/api/dashboard')).json
     const row = dash.requests.find((r) => r.ref === stuck.ref)!
     expect(row).toMatchObject({ state: 'stuck', group: 'stuck', label: STUCK_LABEL.form_needs_detail, overdue: false })
-    expect(dash.requests.find((r) => r.ref === 'req-f0f0b002')).toMatchObject({ group: 'waiting', label: 'Filling their web form' })
+    expect(dash.requests.find((r) => r.ref === 'req-f0f0b002')).toMatchObject({ group: 'working', standing: 'with_sepia', label: 'Filling their web form' })
     expect(dash.totals.needsYou).toBe(0)
     expect(dash.tasks).toEqual([])
     const detail = (await h.call<RequestDetail>('GET', `/api/requests/${stuck.ref}`)).json

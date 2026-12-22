@@ -49,7 +49,7 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect(me.customer?.knownEmails).toEqual([])
     const mailsBefore = h.mail.outbox.length
     me = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'Jordan@example.com' })).json
-    expect(me.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: expect.any(Number) }])
+    expect(me.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: expect.any(Number), letters: true }])
     expect(h.mail.outbox.length).toBe(mailsBefore)
     await h.call('POST', '/api/onboarding/emails', { address: 'jordan.lee@example.org' })
     await h.call('POST', '/api/onboarding/emails', { address: 'old@yahoo.com' })
@@ -78,10 +78,11 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     const auth = (await h.deps.store.getCustomer(userId))!.authorization
     expect(auth).toMatchObject({ signedName: 'jordan  lee', ip: '203.0.113.9', userAgent: 'vitest', version: expect.any(String) })
 
-    // Only confirmed addresses chosen for letters reach the agent. The sign-in address is not one of them.
-    expect((await h.deps.store.getProfile(userId))?.knownEmails).toEqual(['jordan.lee@example.org'])
+    // Only confirmed addresses chosen for letters reach the agent. The sign-in address is one of them here because
+    // the person added it above; it is never added for them.
+    expect((await h.deps.store.getProfile(userId))?.knownEmails).toEqual(['jordan@example.com', 'jordan.lee@example.org'])
     expect(me.customer?.knownEmails).toEqual([
-      { address: 'jordan@example.com', verifiedAt: expect.any(Number), letters: false },
+      { address: 'jordan@example.com', verifiedAt: expect.any(Number), letters: true },
       { address: 'jordan.lee@example.org', verifiedAt: expect.any(Number), letters: true },
       { address: 'old@yahoo.com', verifiedAt: null, letters: true },
     ])

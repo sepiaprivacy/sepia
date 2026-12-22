@@ -333,7 +333,9 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(await store.resolveTask(userId, taskId, 'Yes')).toMatchObject({ status: 'done' })
     // A second answer to the same card changes nothing and says so.
     expect(await store.resolveTask(userId, taskId, 'No')).toBeNull()
-    expect((await db.$client`select answer from tasks where id = ${taskId}`)[0]!.answer).toBe('Yes')
+    // Read as the app reads it: the answer is encrypted at rest.
+    expect((await store.taskAnswer(userId, taskId))!.answer).toBe('Yes')
+    expect((await db.$client`select answer from tasks where id = ${taskId}`)[0]!.answer).not.toBe('No')
 
     await store.addEvent(userId, { actor: 'agent', kind: 'sent', ref: 'req-0000aaaa', summary: 'Sent', data: { a: 1 } })
     expect((await store.listEvents(userId, { ref: 'req-0000aaaa' }))[0]).toMatchObject({ actor: 'agent', kind: 'sent', summary: 'Sent' })

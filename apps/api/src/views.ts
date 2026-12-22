@@ -76,7 +76,7 @@ export function toRow(r: Request, now: number, asked?: ReadonlySet<string>): Req
     broker: b?.name ?? r.brokerId,
     site: brokerSite(b),
     state: r.state,
-    label: waitsOnPerson ? `Needs you: ${known.label.charAt(0).toLowerCase()}${known.label.slice(1)}` : known.label,
+    label: waitsOnPerson ? `Needs you: ${label.charAt(0).toLowerCase()}${label.slice(1)}` : label,
     group,
     channel: r.channel,
     sentAt: r.sentAt ?? null,
@@ -145,6 +145,7 @@ export function totalsFor(rows: RequestRow[]): Totals {
     withSepia: standing('with_sepia'),
     unreachable: standing('unreachable'),
     escalated: standing('escalated'),
+    ended: standing('closed'),
   }
 }
 

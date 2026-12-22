@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PROFILE_HEADER, type Dashboard, type Household, type Me, type MessageDetail, type MessageRow, type RequestDetail, type SessionRow, type Task } from '@sepia/contracts'
 import { newRequest, transition, type Request } from '@sepia/core'
 import { MAILBOX_PAGE } from '../src/cards.ts'
+import { refreshComplaints } from '../src/complaints.ts'
 import { noticeTaskCreated, sendProgressNotices } from '../src/notices.ts'
 import { describeDevice, ipHint } from '../src/device.ts'
 import { PUSH_TEXT } from '../src/push.ts'
@@ -55,7 +56,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
 
     const card = (await dash()).tasks.find((t) => t.id === taskId)!
     expect(card.messageId).toBe(messageId)
-    expect(card.options).toEqual(['They deleted my data', 'They hold nothing on me', 'They refused', 'They want more information', 'They want an ID document', 'They want their web form used', 'Skip this broker'])
+    expect(card.options).toEqual(['They deleted my data', 'They hold nothing on me', 'They refused', 'They want more information', 'They want an ID document', 'They want their web form used', 'Keep asking them', 'Skip this broker'])
     expect(card.options).not.toContain('I dealt with it')
     // Every choice says what Sepia then does.
     for (const o of card.options) expect(card.outcomes?.[o], o).toMatch(/\w+/)
@@ -78,34 +79,41 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     const after = (await h.call<RequestDetail>('GET', `/api/requests/${request.ref}`)).json
     expect(after.request).toMatchObject({ group: 'removed', standing: 'deleted' })
     expect(after.messages.find((m) => m.id === messageId)?.classifiedAs).toBe('deleted')
-    expect(after.timeline.some((e) => e.kind === 'request_updated' && /you read their reply: they deleted your data/.test(e.summary))).toBe(true)
+    expect(after.timeline.some((e) => e.kind === 'request_updated' && /you read their reply as saying your data is deleted/.test(e.summary))).toBe(true)
   })
 
-  it('"they hold nothing on me" closes the request as no data held, counted apart from deletions', async () => {
+  it('"they hold nothing on me" closes the request as no record found, counted apart from deletions', async () => {
     const { request } = await sentWithReply('We have no record of you.')
     const taskId = await h.deps.store.addTask(jordan, { ref: request.ref, kind: 'unclear_reply', title: 'x', body: 'y', options: ['I dealt with it', 'Skip this broker'] })
     await h.call('POST', `/api/tasks/${taskId}/resolve`, { answer: 'They hold nothing on me' })
     const d = await dash()
-    expect(d.requests.find((r) => r.ref === request.ref)).toMatchObject({ state: 'no_record', standing: 'no_record', label: 'No data held' })
+    expect(d.requests.find((r) => r.ref === request.ref)).toMatchObject({ state: 'no_record', group: 'closed', standing: 'no_record', label: 'No record found' })
     expect(d.totals).toMatchObject({ confirmedDeleted: 1, noRecord: 1 })
   })
 
-  it('a refused request: the card says nothing was filed, links the regulator, and "I filed it" is recorded', async () => {
+  it('a refused request: its complaint packet has one card that says who files, links the regulator, and "I filed it" closes the request', async () => {
     const { request } = await sentWithReply('We decline.')
     await h.deps.store.saveRequest(jordan, { ...(await h.deps.store.getRequest(jordan, request.ref))!, state: 'complaint_ready' })
-    // What the agent's effects write today.
-    const taskId = await h.deps.store.addTask(jordan, { ref: request.ref, kind: 'complaint', title: 'Broker did not comply: a complaint is ready', body: 'California Privacy Protection Agency: the broker refused twice.', options: ['File the complaint', 'Not now'] })
-    const card = (await dash()).tasks.find((t) => t.id === taskId)!
-    expect(card.title).not.toMatch(/complaint is ready/)
-    expect(card.body).toMatch(/Nothing has been filed/)
+    // What happens after an agent turn: one packet per regulator, and one card for it (complaints.ts).
+    await refreshComplaints(h.deps, jordan)
+    const card = (await dash()).tasks.find((t) => t.kind === 'complaint')!
+    expect(card.ref).toBeNull()
+    expect(card.title).toMatch(/1 company did not comply: your complaint packet is ready/)
+    expect(card.body).toMatch(/You file it yourself/)
     expect(card.body).toMatch(/Sepia never files in your name/)
-    expect(card.options).toEqual(['I filed the complaint', 'Not now'])
+    expect(card.options).toEqual(['I filed it', 'Not now'])
+    for (const o of card.options) expect(card.outcomes?.[o], o).toMatch(/\w+/)
     expect(card.link?.url).toMatch(/^https:\/\//)
-    expect((await h.call<Task>('POST', `/api/tasks/${taskId}/resolve`, { answer: 'I filed the complaint' })).json.status).toBe('done')
-    expect((await h.deps.store.listEvents(jordan, { ref: request.ref })).map((e) => e.kind)).toContain('complaint_filed')
+    // The packet itself is one tap away.
+    const packet = await h.call('GET', `/api/tasks/${card.id}/packet`)
+    expect(packet.status).toBe(200)
+    expect((await h.call<Task>('POST', `/api/tasks/${card.id}/resolve`, { answer: 'I filed it' })).json.status).toBe('done')
+    expect(await h.deps.store.getRequest(jordan, request.ref)).toMatchObject({ state: 'complaint_filed' })
+    expect((await h.deps.store.listEvents(jordan, {})).map((e) => e.kind)).toContain('complaint_filed')
+    expect((await dash()).requests.find((r) => r.ref === request.ref)).toMatchObject({ group: 'closed', label: 'Complaint filed' })
   })
 
-  it('the request page records an answer that came some other way, and a complaint filed after "Not now"; neither sends anything', async () => {
+  it('the request page records an answer that came some other way; a complaint is filed on its packet, not on the request; neither sends anything', async () => {
     const letters = () => h.mail.outbox.filter((m) => m.to !== 'jordan@example.com').length
     const before = letters()
     const detail = async (ref: string) => (await h.call<RequestDetail>('GET', `/api/requests/${ref}`)).json
@@ -122,7 +130,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect(closed.status).toBe(200)
     expect(closed.json.request).toMatchObject({ state: 'no_record', standing: 'no_record' })
     expect(closed.json.answers).toEqual({})
-    expect(closed.json.timeline.some((e) => e.kind === 'request_updated' && /they hold nothing on you/.test(e.summary))).toBe(true)
+    expect(closed.json.timeline.some((e) => e.kind === 'request_updated' && /as saying they hold nothing on you/.test(e.summary))).toBe(true)
     // The card that still asked about it is gone with it.
     expect((await h.deps.store.getTask(jordan, card))?.status).toBe('dismissed')
     // A queued request has nothing to record yet.
@@ -130,18 +138,19 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect((await detail(queued.ref)).answers).toEqual({})
     expect((await record(queued.ref, 'They deleted my data')).status).toBe(400)
 
-    // Refused twice. The person puts the card aside, files later, and says so on the request page.
+    // Refused twice. A complaint is filed per regulator, on its packet, never on the request page; a late deletion
+    // by the broker can still be recorded there. A packet for this regulator was filed minutes ago, so no second
+    // card comes this week: the packet waits on the complaints list, and is marked as filed from it.
     const refused = (await sentWithReply('We decline.')).request
     await h.deps.store.saveRequest(jordan, { ...(await h.deps.store.getRequest(jordan, refused.ref))!, state: 'complaint_ready' })
-    const complaint = await h.deps.store.addTask(jordan, { ref: refused.ref, kind: 'complaint', title: 'Broker did not comply: a complaint is ready', body: 'California Privacy Protection Agency: the broker refused twice.', options: ['File the complaint', 'Not now'] })
-    expect((await h.call<Task>('POST', `/api/tasks/${complaint}/resolve`, { answer: 'Not now' })).json.status).toBe('done')
-    expect((await detail(refused.ref)).answers).toHaveProperty('I filed the complaint')
-    const filed = await record(refused.ref, 'I filed the complaint')
-    expect(filed.status).toBe(200)
-    expect(filed.json.timeline.map((e) => e.kind)).toContain('complaint_filed')
-    // Recorded once; a late deletion by the broker can still be recorded.
-    expect(Object.keys(filed.json.answers ?? {})).toEqual(['They deleted my data', 'They hold nothing on me'])
+    await refreshComplaints(h.deps, jordan)
+    expect((await dash()).tasks.some((t) => t.kind === 'complaint')).toBe(false)
+    expect(Object.keys((await detail(refused.ref)).answers ?? {})).toEqual(['They deleted my data', 'They hold nothing on me'])
     expect((await record(refused.ref, 'I filed the complaint')).status).toBe(400)
+    const packets = (await h.call<{ packets: { id: string; status: string; brokers: { ref: string }[] }[] }>('GET', '/api/complaints')).json.packets
+    const open = packets.find((x) => x.status === 'ready' && x.brokers.some((b) => b.ref === refused.ref))!
+    expect((await h.call('POST', `/api/complaints/${open.id}/filed`)).status).toBe(200)
+    expect((await detail(refused.ref)).request).toMatchObject({ state: 'complaint_filed' })
     expect(letters()).toBe(before)
   })
 
@@ -288,9 +297,10 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect(text).toContain('For you:')
     expect(text).toContain('For a family member:')
     expect(text).not.toMatch(/Maya/)
-    expect(text).toMatch(/Confirmed deleted: 1/)
-    expect(text).toMatch(/Said they hold no data: 2/)
-    expect(text).toMatch(/Could not be reached or refused: 2/)
+    expect(text).toMatch(/Say they deleted your data: 1/)
+    expect(text).toMatch(/Said they found no record \(not counted as a removal\): 2/)
+    // The two refused requests ended in a complaint the person filed: they are listed as ended, not as removed.
+    expect(text).toMatch(/Ended without a removal: 2/)
     expect(text).toMatch(/Needs you: \d+ thing/)
     // The summary names no broker and quotes no reply.
     expect(text).not.toMatch(/broker\.example|Ticket 4471|We decline/)
@@ -311,7 +321,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     const draft = (await h.deps.store.listRequests(jordan)).find((r) => r.state === 'draft')!
     await h.deps.store.saveRequest(jordan, { ...draft, state: 'deleted', sentAt: now, closedAt: now })
     expect(await sendProgressNotices(h.deps, now + 24 * DAY)).toEqual({ milestones: 0, digests: 1 })
-    expect(digest().at(-1)!.text).toMatch(/Confirmed deleted: 2/)
+    expect(digest().at(-1)!.text).toMatch(/Say they deleted your data: 2/)
     // Turned off: none.
     await h.call('POST', '/api/notifications', { email: false })
     await h.deps.store.saveRequest(jordan, { ...draft, state: 'no_record', sentAt: now, closedAt: now })

@@ -76,7 +76,8 @@ describe.skipIf(!DATABASE_URL || !dockerAvailable())('self mode with a real mail
 
   it('onboards through a confirmation email that really goes out from the own mailbox and really comes back', async () => {
     let me = (await h.call<Me>('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })).json
-    expect(me.customer?.onboardingStep).toBe('emails')
+    // No address is required to go on (which ones letters list is the person's choice), so setup is past emails.
+    expect(me.customer?.onboardingStep).not.toBe('profile')
 
     const added = await h.call<Me>('POST', '/api/onboarding/emails', { address: OTHER })
     expect(added.status).toBe(200)
@@ -95,7 +96,7 @@ describe.skipIf(!DATABASE_URL || !dockerAvailable())('self mode with a real mail
 
     const res = await h.app.request(link)
     expect(res.status).toBe(302)
-    expect(res.headers.get('location')).toBe('http://localhost:8081/onboarding?email=confirmed')
+    expect(res.headers.get('location')).toBe('http://localhost:8081/email-confirmed?status=ok')
 
     me = (await h.call<Me>('GET', '/api/me')).json
     expect(me.customer?.knownEmails[0]?.verifiedAt).toEqual(expect.any(Number))

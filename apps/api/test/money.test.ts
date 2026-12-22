@@ -12,7 +12,7 @@ import { deleteProfileEverywhere } from '../src/account.ts'
 import { removalAccess } from '../src/billing.ts'
 import { runScan } from '../src/people-search.ts'
 import { noteGlobalStop, runAgentTurn } from '../src/runtime.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, setup, signed, type Harness } from './helpers.ts'
 
 const AUTH = 'Bearer whsec_test_only'
 const DAY = 86_400_000
@@ -42,7 +42,7 @@ async function signUp(h: Harness, email: string, name = 'Test Person') {
   h.setToken(null)
   const id = (await h.callAs<Me>(token, 'GET', '/api/me')).json.user!.id
   await h.callAs(token, 'POST', '/api/onboarding/profile', { legalName: name, jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
-  await h.deps.store.updateCustomer(id, { firstLettersApprovedAt: Date.now(), status: 'active' })
+  await h.deps.store.updateCustomer(id, { firstLettersApprovedAt: Date.now(), status: 'active', ...signed('Test Person') })
   return { token, id }
 }
 
@@ -194,7 +194,12 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
   it('deleting an account with a renewing subscription says, in the answer and by email, that the store still charges', async () => {
     const p = await signUp(h, 'leaving@example.com')
     await send(event(p.id, 'INITIAL_PURCHASE'))
-    const res = await h.callAs<AccountDeleted>(p.token, 'DELETE', '/api/account', { confirm: 'DELETE' })
+    // First the person confirms they know the plan keeps renewing, with the link to cancel in hand.
+    const asked = await h.callAs(p.token, 'DELETE', '/api/account', { confirm: 'DELETE' })
+    expect(asked.status).toBe(409)
+    expect(asked.json).toMatchObject({ error: 'subscription_active', source: 'app_store' })
+    expect(await h.deps.store.getCustomer(p.id)).not.toBeNull()
+    const res = await h.callAs<AccountDeleted>(p.token, 'DELETE', '/api/account', { confirm: 'DELETE', subscriptionAcknowledged: true })
     expect(res.status).toBe(200)
     expect(res.json.subscription).toMatchObject({ store: 'app_store' })
     expect(res.json.subscription!.message).toContain('does not cancel your subscription')

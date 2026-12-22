@@ -76,7 +76,10 @@ describe.skipIf(!DATABASE_URL)('family seats', () => {
   })
 
   it('starting a new household does not reset the count', async () => {
-    for (const m of (await h.callAs<Household>(owner, 'GET', '/api/household')).json.members.filter((x) => x.kind === 'dependent')) await remove(m.profileId)
+    // A removed dependent's data is kept 30 days so they can be restored, and a household is not closed over it:
+    // the owner deletes it for good first.
+    const home = (await h.deps.store.membershipOf(ownerId))!.householdId
+    for (const d of await h.deps.store.listDependents(home)) expect((await h.callAs(owner, 'DELETE', `/api/household/members/${d.profileId}?purge=1`, { confirm: 'DELETE' })).status).toBe(200)
     expect((await h.callAs(owner, 'POST', '/api/household/leave')).status).toBe(200)
     expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'New home' })).json).toMatchObject({ seats: 4 })
     // More than a month on, so only the year's count is in play (five people were added in the first month).

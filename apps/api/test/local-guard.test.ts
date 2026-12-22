@@ -85,7 +85,7 @@ describe.skipIf(!DATABASE_URL)('local guard: self mode', () => {
     expect((await raw('/api/health')).status).toBe(200)
     const confirm = await raw('/api/emails/confirm?token=nope')
     expect(confirm.status).toBe(302)
-    expect(confirm.headers.get('location')).toBe('http://localhost:8081/onboarding?email=invalid')
+    expect(confirm.headers.get('location')).toBe('http://localhost:8081/email-confirmed?status=invalid')
   })
 
   it('the mailbox Sepia sends from needs no confirmation link; any other address gets one from that mailbox', async () => {

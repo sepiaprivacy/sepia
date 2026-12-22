@@ -369,7 +369,8 @@ export async function rescanOnVisit(deps: Deps, userId: string, now = Date.now()
 export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: ScanJob): Promise<void> {
   const { store, log } = deps
   // Ended before it began (the name changed while it was queued): the scan queued behind it does the work.
-  if ((await store.getScan(userId, scanId))?.status !== 'running') return
+  const status = (await store.getScan(userId, scanId))?.status
+  if (status !== 'queued' && status !== 'running') return
   const who = await matchProfileFor(deps, userId)
   const customer = await store.getCustomer(userId)
   if (!who || !customer || customer.status === 'paused' || customer.status === 'deleting') {

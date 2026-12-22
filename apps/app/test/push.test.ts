@@ -38,6 +38,8 @@ vi.mock('../src/api/client', () => ({
   },
 }))
 vi.mock('../src/lib/config', () => ({ config: { mock: false } }))
+// The token is remembered on the device so sign-out can remove it; the device's storage is replaced too.
+vi.mock('../src/lib/storage', () => ({ kv: { get: async () => null, set: async () => {}, remove: async () => {} } }))
 
 import { registerPushIfGranted } from '../src/lib/push'
 

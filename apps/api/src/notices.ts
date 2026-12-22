@@ -96,14 +96,16 @@ export function progressLines(p: Progress): string[] {
   const t = p.totals
   const lines = [
     `For ${p.who}:`,
-    `  Confirmed deleted: ${t.confirmedDeleted}`,
-    `  Said they hold no data: ${t.noRecord}`,
+    `  Say they deleted your data: ${t.confirmedDeleted}`,
+    `  Said they found no record (not counted as a removal): ${t.noRecord}`,
     `  Opted out: ${t.optedOut}`,
     `  Waiting for an answer: ${t.waiting}`,
     `  With Sepia (forms and confirmations in progress): ${t.withSepia ?? 0}`,
-    `  Could not be reached or refused: ${(t.unreachable ?? 0) + (t.escalated ?? 0)}`,
+    `  Could not be reached, or refused or ignored every letter: ${(t.unreachable ?? 0) + (t.escalated ?? 0)}`,
     `  Not sent yet: ${t.queued}`,
   ]
+  // Ended without a removal: no answer or a refusal where no law requires more, or a complaint the person filed.
+  if (t.ended) lines.push(`  Ended without a removal: ${t.ended}`)
   if (p.listings.found) lines.push(`  People-search listings: ${p.listings.found} found, ${p.listings.sent} opt-out${p.listings.sent === 1 ? '' : 's'} sent, ${p.listings.gone} checked gone`)
   if (p.needsYou) lines.push(`  Needs you: ${plural(p.needsYou, 'thing')}`)
   return lines

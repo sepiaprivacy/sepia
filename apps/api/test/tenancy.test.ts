@@ -143,7 +143,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     expect(me.customer?.onboardingStep).toBe('authorize')
     // The guardian's own sign-in email is not "already proven" for the child: it gets a link like any other.
     me = (await h.callAs<Me>(t.alice!, 'POST', '/api/onboarding/emails', { address: 'alice@example.com' }, S)).json
-    expect(me.customer?.knownEmails).toEqual([{ address: 'alice@example.com', verifiedAt: null }])
+    expect(me.customer?.knownEmails).toEqual([{ address: 'alice@example.com', verifiedAt: null, letters: true }])
     me = (await h.callAs<Me>(t.alice!, 'POST', '/api/emails/remove', { address: 'alice@example.com' }, S)).json
     expect(me.customer?.knownEmails).toEqual([])
 

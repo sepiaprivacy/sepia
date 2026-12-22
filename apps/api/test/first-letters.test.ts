@@ -34,9 +34,9 @@ describe.skipIf(!DATABASE_URL)('first letters', () => {
   })
 
   it('tells the app when no email address is listed in letters', async () => {
-    // Only the sign-in address so far, and that one stays out of letters.
+    // No address so far: the sign-in address is not put on the profile, or into letters, unless the person adds it.
     let me = (await h.call<Me>('GET', '/api/me')).json
-    expect(me.customer).toMatchObject({ lettersEmails: 0, knownEmails: [{ address: 'jordan@example.com', letters: false }] })
+    expect(me.customer).toMatchObject({ lettersEmails: 0, knownEmails: [] })
     // An address brokers may hold counts once it is confirmed.
     me = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'old.jordan@example.org' })).json
     expect(me.customer?.lettersEmails).toBe(0)
@@ -49,7 +49,7 @@ describe.skipIf(!DATABASE_URL)('first letters', () => {
   })
 
   it('shows the letter that will be sent and the brokers that are written to first, then sends exactly those', async () => {
-    const me = (await h.call<Me>('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })).json
+    const me = (await h.authorize<Me>('Jordan Lee')).json
     expect(me.customer?.onboardingStep).toBe('approve')
 
     const shown = await preview()

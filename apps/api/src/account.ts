@@ -138,7 +138,8 @@ emails.json         The email addresses brokers may know you by, when each was c
                     list it.
 authorization.json  The authorization signed so Sepia may act for you: the exact text that was on screen, the name
                     typed, time, IP address, browser and version. For a dependent, the guardian's signature on
-                    their behalf. The history lists every signature, replacement and withdrawal.
+                    their behalf, and the statement that guardian agreed to when adding you. The history lists
+                    every signature, replacement and withdrawal.
 requests.json       One line per data broker: where the request stands (${p.counts.requests ?? 0} requests).
 requests/           One file per request that has history: its timeline (every state change and action, oldest
                     first), the letters and replies in it, and any web forms the agent filled.
@@ -191,6 +192,8 @@ export const EXPORT_COVERAGE: Record<string, string> = {
   events: 'activity.json',
   push_tokens: 'account.json (notificationDevices)',
   household_members: 'household.json',
+  complaints: 'complaints/',
+  dependent_attestations: 'authorization.json (guardianStatement)',
   people_search_profiles: 'people-search.json (hints)',
   people_search_scans: 'people-search.json (scans)',
   people_search_results: 'people-search.json (siteResults), people-search/results/',
@@ -204,6 +207,8 @@ export const EXPORT_COVERAGE: Record<string, string> = {
   account: 'account.json (signInMethods): which sign-in methods are linked, never their tokens',
   // Held, but not about what the person gave or what was done for them:
   billing_events: 'not exported: ids of payment notices already processed, kept only to ignore repeats',
+  spend: 'not exported: what the AI work for this profile cost Sepia (amounts, times, which request or site), kept for the spend caps',
+  held_turns: 'not exported: which agent runs the operator\'s hold put aside, to queue them again; nothing the person gave',
   profile_view_links: 'not exported: only a hash of the private link sent to a managed adult, which cannot be read back',
 }
 
@@ -267,6 +272,8 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   yield entry('emails.json', json((customer?.knownEmails ?? []).map((e) => ({ address: e.address, confirmedAt: iso(e.verifiedAt), listedInLetters: e.letters !== false }))))
   const a = customer?.authorization
   const history = await store.listAuthorizationRecords(profileId)
+  // For a dependent: the statement of the adult who acts for them, exactly as it was shown.
+  const statement = deps.env.mode === 'self' ? null : await store.getAttestation(profileId)
   yield entry(
     'authorization.json',
     json({
@@ -283,6 +290,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
           }
         : null,
       withdrawnAt: a ? null : iso(customer?.authorizationRevokedAt),
+      ...(statement ? { guardianStatement: { relationship: statement.relationship, version: statement.version, text: statement.text, agreedAt: iso(statement.at), ip: statement.ip } } : {}),
       history: history.map((h) => ({ what: h.kind, at: iso(h.at), version: h.version, ...(h.kind === 'signed' ? { signedName: h.signedName, signedOnBehalfOf: h.onBehalfOf, relationship: h.relationship, ip: h.ip, userAgent: h.userAgent, text: h.text } : {}) })),
       // Kept at the top level too, as before the history was added.
       ...(a ? { signedName: a.signedName, signedAt: iso(a.signedAt), version: a.version, ...(a.onBehalfOf ? { signedOnBehalfOf: a.onBehalfOf, relationship: a.relationship ?? null, signedBy: 'guardian' } : {}) } : {}),
