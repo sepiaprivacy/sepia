@@ -12,6 +12,7 @@
     "removals": "tsx src/removals-cli.ts",
     "marketing": "tsx src/marketing-cli.ts",
     "waitlist": "tsx src/waitlist-cli.ts",
+    "ops": "tsx src/ops-cli.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

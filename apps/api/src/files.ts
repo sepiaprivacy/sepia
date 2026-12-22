@@ -27,6 +27,9 @@ export function createLocalFiles(dir: string): FileStore {
         throw e
       }
     },
+    async delete(key) {
+      await rm(pathFor(key), { force: true })
+    },
     async deletePrefix(prefix) {
       // Only whole folders (`raw/<profile>/`): a key prefix that is not a folder would need a scan, and nothing uses one.
       if (!prefix.endsWith('/')) throw new Error('deletePrefix: prefix must end with /')
@@ -48,6 +51,31 @@ export function createLocalFiles(dir: string): FileStore {
 export function createS3Files(bucket: string, region: string): FileStore {
   const client = new S3Client({ region })
   const Key = (key: string) => `files/${key.replace(/^\/+/, '')}`
+  /**
+   * The files bucket is versioned, so a plain delete would only add a delete marker and keep the data for 30 days
+   * as a noncurrent version. This removes every version and delete marker of the matching keys, which is permanent.
+   * Needs s3:ListBucketVersions on the bucket and s3:DeleteObjectVersion on files/* (infra/tofu/iam.tf).
+   * Returns how many object versions it removed.
+   */
+  async function deleteVersions(Prefix: string, match: (key: string) => boolean): Promise<number> {
+    let n = 0
+    let KeyMarker: string | undefined
+    let VersionIdMarker: string | undefined
+    do {
+      const page = await client.send(new ListObjectVersionsCommand({ Bucket: bucket, Prefix, KeyMarker, VersionIdMarker }))
+      const ids: ObjectIdentifier[] = [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]
+        .filter((v) => v.Key && match(v.Key))
+        .map((v) => ({ Key: v.Key!, ...(v.VersionId ? { VersionId: v.VersionId } : {}) }))
+      n += (page.Versions ?? []).filter((v) => v.Key && match(v.Key)).length
+      for (let i = 0; i < ids.length; i += 1000) {
+        const res = await client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: ids.slice(i, i + 1000), Quiet: true } }))
+        if (res.Errors?.length) throw new Error(`S3 delete failed for ${res.Errors.length} objects (${res.Errors[0]?.Code})`)
+      }
+      KeyMarker = page.IsTruncated ? page.NextKeyMarker : undefined
+      VersionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined
+    } while (KeyMarker)
+    return n
+  }
   return {
     async put(key, data) {
       await client.send(new PutObjectCommand({ Bucket: bucket, Key: Key(key), Body: data, ServerSideEncryption: 'AES256' }))
@@ -61,31 +89,15 @@ export function createS3Files(bucket: string, region: string): FileStore {
         throw e
       }
     },
-    /**
-     * The files bucket is versioned, so a plain delete would only add a delete marker and keep the data for 30 days
-     * as a noncurrent version. This removes every version and delete marker under the prefix, which is permanent.
-     * Needs s3:ListBucketVersions on the bucket and s3:DeleteObjectVersion on files/* (infra/tofu/iam.tf).
-     */
+    /** One file, every version of it (see deletePrefix for why versions matter). */
+    async delete(key) {
+      const exact = Key(key)
+      await deleteVersions(exact, (k) => k === exact)
+    },
     async deletePrefix(prefix) {
       if (!prefix.endsWith('/') || prefix.replace(/^\/+/, '').length < 3) throw new Error('deletePrefix: prefix must be a folder')
       const Prefix = Key(prefix)
-      let n = 0
-      let KeyMarker: string | undefined
-      let VersionIdMarker: string | undefined
-      do {
-        const page = await client.send(new ListObjectVersionsCommand({ Bucket: bucket, Prefix, KeyMarker, VersionIdMarker }))
-        const ids: ObjectIdentifier[] = [...(page.Versions ?? []), ...(page.DeleteMarkers ?? [])]
-          .filter((v) => v.Key?.startsWith(Prefix))
-          .map((v) => ({ Key: v.Key!, ...(v.VersionId ? { VersionId: v.VersionId } : {}) }))
-        n += (page.Versions ?? []).filter((v) => v.Key?.startsWith(Prefix)).length
-        for (let i = 0; i < ids.length; i += 1000) {
-          const res = await client.send(new DeleteObjectsCommand({ Bucket: bucket, Delete: { Objects: ids.slice(i, i + 1000), Quiet: true } }))
-          if (res.Errors?.length) throw new Error(`S3 delete failed for ${res.Errors.length} objects (${res.Errors[0]?.Code})`)
-        }
-        KeyMarker = page.IsTruncated ? page.NextKeyMarker : undefined
-        VersionIdMarker = page.IsTruncated ? page.NextVersionIdMarker : undefined
-      } while (KeyMarker)
-      return n
+      return deleteVersions(Prefix, (k) => k.startsWith(Prefix))
     },
   }
 }

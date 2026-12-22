@@ -1,0 +1,304 @@
+// Long jobs: a turn is never started a second time while it is still running, a job whose worker died is handed out
+// again, and the retention run deletes what it says it deletes. Needs DATABASE_URL.
+
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { AgentTrigger, BrowserClient, Me } from '@sepia/contracts'
+import { closeDb, createDb } from '@sepia/db'
+import { createTestDatabase } from '@sepia/db/testing'
+import { createInboundCopies, sesObjectOf } from '../src/inbound-copy.ts'
+import { createJobs, HEARTBEAT_SECONDS, QUEUES, SCAN_EXPIRE_SECONDS, TURN_EXPIRE_SECONDS } from '../src/jobs.ts'
+import { createLogger } from '../src/log.ts'
+import { runRetention } from '../src/retention.ts'
+import { runAgentTurn } from '../src/runtime.ts'
+import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+
+const DAY = 86_400_000
+const noBrowser: BrowserClient = {
+  fill: async () => ({ outcome: 'failed', finalUrl: null, screenshot: null, notes: 'no browser in this test', steps: 0, model: '', seconds: 0 }),
+  search: async () => ({ outcome: 'failed', candidates: [], finalUrl: null, screenshot: null, notes: 'no browser in this test', steps: 0, model: '', seconds: 0 }),
+}
+
+describe.skipIf(!DATABASE_URL)('one turn per customer, however long it runs', () => {
+  let h: Harness
+  let userId: string
+  beforeAll(async () => {
+    h = await setup('dev', { browser: noBrowser })
+    await h.signIn('tess@example.com')
+    userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Tess Lee', jurisdiction: 'us-ca' })
+    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Tess Lee', agree: true })
+    await h.call('POST', '/api/onboarding/approve')
+    await h.waitForTurn((t) => t.userId === userId)
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  it('a second start for the same customer does nothing while the first turn is still working', async () => {
+    const started: AgentTrigger[] = []
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const real = h.deps.agent
+    h.deps.agent = {
+      runTurn: async (id, trigger) => {
+        started.push(trigger)
+        await gate
+        return { userId: id, trigger, toolCalls: [], model: '', costUsd: null, nextWakeAt: null }
+      },
+    }
+    try {
+      // The long turn (a web form can take 14 minutes; five may be due).
+      const first = runAgentTurn(h.deps, { userId, trigger: { type: 'tick' } })
+      while (!started.length) await new Promise((r) => setTimeout(r, 10))
+
+      // What the queue used to do after 15 minutes: hand the same customer to another worker.
+      await runAgentTurn(h.deps, { userId, trigger: { type: 'tick' } })
+      await runAgentTurn(h.deps, { userId, trigger: { type: 'inbound', messageId: 'msg_new' } })
+      expect(started).toHaveLength(1)
+
+      // New mail that arrived meanwhile is not dropped: its turn is queued again for a few minutes later.
+      const queued = (await h.deps.jobs.boss.findJobs<{ trigger: AgentTrigger }>(QUEUES.turn, { key: userId, limit: 50 })).filter((j) => (j as { state?: string }).state === 'created')
+      expect(queued.map((j) => j.data.trigger)).toEqual([{ type: 'inbound', messageId: 'msg_new' }])
+      expect(queued[0]!.startAfter.getTime()).toBeGreaterThan(Date.now() + 4 * 60_000)
+
+      // Another customer is not held up by this one.
+      await runAgentTurn(h.deps, { userId: 'someone-else', trigger: { type: 'tick' } })
+
+      release()
+      await first
+      // Once the turn is over the customer can be worked on again.
+      const again = runAgentTurn(h.deps, { userId, trigger: { type: 'tick' } })
+      await again
+      expect(started).toHaveLength(2)
+    } finally {
+      release()
+      h.deps.agent = real
+    }
+  })
+
+  it('a turn that throws frees the customer for the retry', async () => {
+    const real = h.deps.agent
+    let calls = 0
+    h.deps.agent = {
+      runTurn: async (id, trigger) => {
+        if (++calls === 1) throw new Error('model provider down')
+        return { userId: id, trigger, toolCalls: [], model: '', costUsd: null, nextWakeAt: null }
+      },
+    }
+    try {
+      await expect(runAgentTurn(h.deps, { userId, trigger: { type: 'tick' } })).rejects.toThrow('model provider down')
+      await runAgentTurn(h.deps, { userId, trigger: { type: 'tick' } })
+      expect(calls).toBe(2)
+    } finally {
+      h.deps.agent = real
+    }
+  })
+
+  it('turns and scans prove they are alive with a heartbeat instead of a 15 minute limit', async () => {
+    const boss = h.deps.jobs.boss
+    expect(await boss.getQueue(QUEUES.turn)).toMatchObject({ policy: 'singleton', expireInSeconds: TURN_EXPIRE_SECONDS, heartbeatSeconds: HEARTBEAT_SECONDS, retryLimit: 2 })
+    expect(await boss.getQueue(QUEUES.scan)).toMatchObject({ policy: 'singleton', expireInSeconds: SCAN_EXPIRE_SECONDS, heartbeatSeconds: HEARTBEAT_SECONDS, retryLimit: 2 })
+    expect(TURN_EXPIRE_SECONDS).toBeGreaterThanOrEqual(6 * 3600)
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('queues across releases and crashes', () => {
+  let db: Awaited<ReturnType<typeof createTestDatabase>>
+  const log = createLogger({}, 'error')
+  beforeAll(async () => {
+    db = await createTestDatabase(DATABASE_URL!)
+  })
+  afterAll(async () => {
+    await db?.drop()
+  })
+
+  it('a queue created by an older release gets today\'s limits on the next start', async () => {
+    const old = createJobs(db.url, log)
+    await old.start()
+    // What production has today: the turn queue as the first release created it.
+    await old.boss.updateQueue(QUEUES.turn, { expireInSeconds: 15 * 60, heartbeatSeconds: null })
+    await old.boss.updateQueue(QUEUES.scan, { retryLimit: 0, expireInSeconds: 60 * 60, heartbeatSeconds: null })
+    expect(await old.boss.getQueue(QUEUES.turn)).toMatchObject({ expireInSeconds: 900 })
+    await old.stop()
+
+    const jobs = createJobs(db.url, log)
+    await jobs.start()
+    expect(await jobs.boss.getQueue(QUEUES.turn)).toMatchObject({ expireInSeconds: TURN_EXPIRE_SECONDS, heartbeatSeconds: HEARTBEAT_SECONDS })
+    expect(await jobs.boss.getQueue(QUEUES.scan)).toMatchObject({ retryLimit: 2, heartbeatSeconds: HEARTBEAT_SECONDS })
+    await jobs.stop()
+  })
+
+  it('a scan whose worker died (no heartbeat) is handed out again, not left as failed', async () => {
+    const jobs = createJobs(db.url, log)
+    await jobs.start()
+    const boss = jobs.boss
+    const id = await jobs.enqueueScan({ userId: 'u1', scanId: 'scan_1', siteIds: ['spokeo'], audit: true })
+    const [taken] = await boss.fetch(QUEUES.scan)
+    expect(taken!.id).toBe(id)
+    // The API restarts here: the job stays "active" in the table and nothing refreshes its heartbeat any more.
+    const conn = createDb(db.url, { max: 1 })
+    const sql = conn.$client
+    try {
+      await sql`update pgboss.job set heartbeat_on = now() - interval '5 minutes' where id = ${id}`
+      await boss.supervise(QUEUES.scan)
+      const [row] = await sql`select state, retry_count from pgboss.job where id = ${id}`
+      expect(row).toMatchObject({ state: 'retry' })
+      await sql`update pgboss.job set start_after = now() where id = ${id}`
+      const [again] = await boss.fetch<{ scanId: string }>(QUEUES.scan)
+      expect(again).toMatchObject({ id, data: { scanId: 'scan_1' } })
+    } finally {
+      await closeDb(conn)
+      await jobs.stop()
+    }
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('the retention run', () => {
+  let h: Harness
+  let userId: string
+  beforeAll(async () => {
+    h = await setup('dev', { browser: noBrowser, env: { RETENTION_REJECTED_LISTING_DAYS: '7', RETENTION_RESULTS_SCREENSHOT_DAYS: '30' } })
+    await h.signIn('uma@example.com')
+    userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Uma Reyes', jurisdiction: 'us-ca' })
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+  const onDisk = (key: string) => existsSync(join(h.deps.env.filesDir, key))
+  const PNG = Buffer.from('not really a png').toString('base64')
+  const details = { name: 'Uma Reyes', age: 63, locations: ['Reno, NV'], relatives: ['Ines Reyes'], phones: ['555-0199'], reasons: ['Same name'] }
+
+  it('empties a "not me" listing after 7 days and deletes results screenshots after 30, files included', async () => {
+    const { store } = h.deps
+    const scanId = await store.createScan(userId, { trigger: 'manual', mode: 'dry_run', sitesTotal: 1 })
+    await store.updateScan(userId, scanId, { status: 'done', finishedAt: Date.now() })
+    const resultId = await store.addSiteResult(userId, scanId, 'spokeo', { outcome: 'found', candidates: 2, notes: 'n', finalUrl: 'https://www.spokeo.com/Uma-Reyes', screenshot: PNG })
+    const stranger = (await store.upsertListing(userId, { siteId: 'spokeo', listingUrl: 'https://www.spokeo.com/Uma-Reyes/Nevada/Reno/p9', verdict: 'possible', details, screenshot: PNG, scanId, now: Date.now() })).listing
+    const mine = (await store.upsertListing(userId, { siteId: 'spokeo', listingUrl: 'https://www.spokeo.com/Uma-Reyes/California/Napa/p1', verdict: 'match', details, screenshot: PNG, scanId, now: Date.now() })).listing
+    await store.approveListing(userId, mine.id, true)
+    // The customer taps "No, that's not me".
+    expect((await h.call('POST', `/api/people-search/listings/${stranger.id}/confirm`, { isMe: false })).status).toBe(200)
+    const resultShot = (await store.latestSiteResults(userId))[0]!.screenshotKey!
+    expect(onDisk(stranger.screenshotKey!) && onDisk(mine.screenshotKey!) && onDisk(resultShot)).toBe(true)
+
+    // The same day: nothing goes (a wrong tap can be undone).
+    expect(await runRetention(h.deps, Date.now())).toMatchObject({ rejectedListings: 0, resultScreenshots: 0, files: 0 })
+    expect(onDisk(stranger.screenshotKey!)).toBe(true)
+
+    // Eight days on: the stranger's details and picture are gone; the customer's own listing is untouched.
+    expect(await runRetention(h.deps, Date.now() + 8 * DAY)).toMatchObject({ rejectedListings: 1, resultScreenshots: 0, files: 1 })
+    expect(onDisk(stranger.screenshotKey!)).toBe(false)
+    expect(await store.getListing(userId, stranger.id)).toMatchObject({ status: 'rejected', name: '', relatives: [], phones: [], locations: [], listingUrl: '', screenshotKey: null })
+    expect(await store.getListing(userId, mine.id)).toMatchObject({ name: 'Uma Reyes', relatives: ['Ines Reyes'], screenshotKey: mine.screenshotKey })
+    expect(onDisk(mine.screenshotKey!)).toBe(true)
+    // Nothing about it comes out of the API or the export any more, and it cannot be "confirmed" back to life.
+    const report = (await h.call<{ sites: { listings: { id: string }[] }[] }>('GET', '/api/people-search')).json
+    expect(report.sites.flatMap((s) => s.listings).map((l) => l.id)).toEqual([mine.id])
+    expect((await h.call('POST', `/api/people-search/listings/${stranger.id}/confirm`, { isMe: true })).status).toBe(404)
+    expect((await store.getListing(userId, stranger.id))!.status).toBe('rejected')
+
+    // Thirty-one days on: the results-page screenshot goes; that the site was searched stays.
+    expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ rejectedListings: 0, resultScreenshots: 1, files: 1 })
+    expect(onDisk(resultShot)).toBe(false)
+    expect((await store.latestSiteResults(userId)).find((r) => r.id === resultId)).toMatchObject({ outcome: 'found', screenshotKey: null })
+    // A second run finds nothing left to do.
+    expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ rejectedListings: 0, resultScreenshots: 0, files: 0 })
+  })
+
+  it('removes ended sessions, used-up sign-in links and the devices of ended sessions', async () => {
+    const sql = h.deps.db.$client
+    await h.call('POST', '/api/push-token', { token: 'ExponentPushToken[uma-phone]', platform: 'ios' })
+    await h.callAs(null, 'POST', '/api/auth/sign-in/magic-link', { email: 'never-clicked@example.com', callbackURL: 'http://localhost:8081/' })
+    expect((await sql`select count(*)::int as n from verification where value like '%never-clicked@example.com%'`)[0]!.n).toBe(1)
+    // Time passes: the link's 15 minutes are over and the session ran out.
+    await sql`update verification set expires_at = now() - interval '1 minute'`
+    await sql`update session set expires_at = now() - interval '1 minute' where user_id = ${userId}`
+
+    const counts = await runRetention(h.deps, Date.now())
+    expect(counts.sessions).toBeGreaterThanOrEqual(1)
+    expect(counts.signInLinks).toBeGreaterThanOrEqual(1)
+    expect(counts.pushTokens).toBe(1)
+    expect((await sql`select count(*)::int as n from verification where value like '%never-clicked@example.com%'`)[0]!.n).toBe(0)
+    expect((await sql`select count(*)::int as n from session where user_id = ${userId}`)[0]!.n).toBe(0)
+    expect((await sql`select count(*)::int as n from push_tokens`)[0]!.n).toBe(0)
+  })
+
+  it('a scan left "running" with no job behind it is marked failed; one still queued is left alone', async () => {
+    const { store, jobs } = h.deps
+    const dead = await store.createScan(userId, { trigger: 'audit', mode: 'dry_run', sitesTotal: 3 })
+    const queued = await store.createScan(userId, { trigger: 'audit', mode: 'dry_run', sitesTotal: 3 })
+    await jobs.boss.send(QUEUES.scan, { userId: 'other-user', scanId: queued }, { singletonKey: 'other-user', startAfter: new Date(Date.now() + DAY) })
+    const counts = await runRetention(h.deps, Date.now() + 7 * 3_600_000)
+    expect(counts.staleScans).toBe(1)
+    const rows = await h.deps.db.$client`select id, status from people_search_scans where id in (${dead}, ${queued})`
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.status]))).toEqual({ [dead]: 'failed', [queued]: 'running' })
+  })
+})
+
+describe('the second copy of inbound mail (Amazon\'s original)', () => {
+  const notification = (action: Record<string, unknown>) => ({ Type: 'Notification', Message: JSON.stringify({ notificationType: 'Received', receipt: { action } }) })
+
+  it('finds the original a notification points at, only in our own inbound bucket', () => {
+    expect(sesObjectOf(notification({ type: 'S3', bucketName: 'sepia-inbound', objectKey: 'inbound/abc123' }), 'sepia-inbound')).toBe('inbound/abc123')
+    expect(sesObjectOf(notification({ type: 'S3', bucketName: 'someone-elses-bucket', objectKey: 'inbound/abc123' }), 'sepia-inbound')).toBeNull()
+    expect(sesObjectOf(notification({ type: 'SNS' }), 'sepia-inbound')).toBeNull()
+    expect(sesObjectOf({ Type: 'SubscriptionConfirmation', Message: 'x' }, 'sepia-inbound')).toBeNull()
+    expect(sesObjectOf({ Type: 'Notification', Message: 'not json' }, 'sepia-inbound')).toBeNull()
+    expect(sesObjectOf('raw text', 'sepia-inbound')).toBeNull()
+  })
+
+  it('exists only where mail arrives through SES', async () => {
+    expect(createInboundCopies({ MAIL_DRIVER: 'mailpit', SES_INBOUND_BUCKET: 'b' })).toBeNull()
+    expect(createInboundCopies({ MAIL_DRIVER: 'ses' })).toBeNull()
+    const deleted: string[] = []
+    const copies = createInboundCopies({ MAIL_DRIVER: 'ses', SES_INBOUND_BUCKET: 'sepia-inbound' }, async (bucket, key) => void deleted.push(`${bucket}/${key}`))!
+    expect(await copies.remove(notification({ type: 'S3', bucketName: 'sepia-inbound', objectKey: 'inbound/abc123' }))).toBe(true)
+    expect(await copies.remove(notification({ type: 'S3', bucketName: 'other', objectKey: 'inbound/zzz' }))).toBe(false)
+    expect(deleted).toEqual(['sepia-inbound/inbound/abc123'])
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('inbound webhook: the original is deleted once the mail is handled', () => {
+  let h: Harness
+  const removed: unknown[] = []
+  let failHandling = false
+  beforeAll(async () => {
+    h = await setup('dev')
+    h.deps.inboundCopies = { remove: async (body) => (removed.push(body), true) }
+    const realAdd = h.deps.store.addInbound.bind(h.deps.store)
+    h.deps.store.addInbound = async (...args) => {
+      if (failHandling) throw new Error('database unavailable')
+      return realAdd(...args)
+    }
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  it('after storing it, after dropping mail for nobody, and never when handling failed', async () => {
+    await h.signIn('vic@example.com')
+    const userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Vic Lee', jurisdiction: 'us-ca' })
+    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Vic Lee', agree: true })
+    const mailbox = (await h.deps.store.getCustomer(userId))!.mailbox!
+    const mail = (to: string, id: string) => ({ to, from: 'x@unknown.example', subject: 'hi', text: 'hi', messageId: id, references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: 'raw' })
+    const post = (m: unknown) => h.callAs(null, 'POST', '/api/inbound/ses', { mails: [m] })
+
+    expect((await post(mail(mailbox, '<c1@x>'))).json).toMatchObject({ stored: 1 })
+    expect(removed).toHaveLength(1)
+    // Mail for an address nobody has is not kept by us, so it is not kept at Amazon either.
+    expect((await post(mail('nobody@mail.localhost', '<c2@x>'))).json).toMatchObject({ received: 1, stored: 0 })
+    expect(removed).toHaveLength(2)
+
+    // Storing failed: answer 500 so Amazon delivers again, and leave the original where it is.
+    failHandling = true
+    expect((await post(mail(mailbox, '<c3@x>'))).status).toBe(500)
+    expect(removed).toHaveLength(2)
+    failHandling = false
+    expect((await post(mail(mailbox, '<c3@x>'))).json).toMatchObject({ stored: 1 })
+    expect(removed).toHaveLength(3)
+  })
+})

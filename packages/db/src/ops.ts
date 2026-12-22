@@ -2,9 +2,10 @@
 // (last backup, last mail webhook), and the counts the health check turns into alerts (apps/api/src/ops.ts).
 // Counts and times only: nothing here reads a name, an address or a message.
 
-import { eq, sql } from 'drizzle-orm'
+import { eq, gte, isNotNull, sql } from 'drizzle-orm'
 import type { Db } from './client.ts'
-import { opsState } from './schema.ts'
+import type { Cipher } from './crypto.ts'
+import { customers, mailboxTombstones, opsState } from './schema.ts'
 
 export interface OpsState {
   value: Record<string, unknown>
@@ -37,11 +38,18 @@ export interface OpsStore {
   /** Record that something happened now (a webhook arrived). Written at most once a minute per name. */
   touchHeartbeat(name: string): Promise<void>
   opsCounts(opts: { since: number; eventKinds: readonly string[] }): Promise<OpsCounts>
+  /** Every live tombstone: the keyed hash of a deleted profile's mailbox and when it lapses. No address. */
+  listMailboxTombstones(): Promise<{ addressHash: string; expiresAt: number }[]>
+  /**
+   * Profiles whose mailbox matches one of these tombstone hashes. After a backup is restored these are the people
+   * who deleted their data after the backup was taken and are back in the database (apps/api/src/restore.ts).
+   */
+  profilesWithTombstonedMailbox(hashes: readonly string[]): Promise<string[]>
 }
 
 export const heartbeatKey = (name: string) => `heartbeat:${name}`
 
-export function createOpsStore(db: Db, now: () => number): OpsStore {
+export function createOpsStore(db: Db, cipher: Cipher, now: () => number): OpsStore {
   const lastTouch = new Map<string, number>()
   const ms = (v: unknown): number | null => (v == null ? null : Number(v))
 
@@ -61,6 +69,16 @@ export function createOpsStore(db: Db, now: () => number): OpsStore {
       if (t - (lastTouch.get(name) ?? 0) < 60_000) return
       lastTouch.set(name, t)
       await setOpsState(heartbeatKey(name), { at: t })
+    },
+
+    async listMailboxTombstones() {
+      return db.select({ addressHash: mailboxTombstones.addressHash, expiresAt: mailboxTombstones.expiresAt }).from(mailboxTombstones).where(gte(mailboxTombstones.expiresAt, now()))
+    },
+    async profilesWithTombstonedMailbox(hashes) {
+      const wanted = new Set(hashes)
+      if (!wanted.size) return []
+      const rows = await db.select({ userId: customers.userId, mailbox: customers.mailbox }).from(customers).where(isNotNull(customers.mailbox))
+      return rows.filter((r) => wanted.has(cipher.digest(r.mailbox!.toLowerCase()))).map((r) => r.userId)
     },
 
     async opsCounts({ since, eventKinds }) {

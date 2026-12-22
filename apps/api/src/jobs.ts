@@ -1,6 +1,15 @@
 // pg-boss on the same Postgres. Every agent turn, whatever woke it, runs on one queue (`agent-turn`) whose
 // `singleton` policy plus singletonKey = userId means at most one turn per customer is active at a time, across all
-// API instances. The other queues only decide *when* to enqueue a turn:
+// API instances.
+//
+// Long jobs (turns, scans) prove they are alive with a heartbeat instead of a short time limit. A turn can run for
+// well over an hour (each web form may take 14 minutes), and a job that expires while its handler is still working
+// is handed to another worker, which is how one customer once got two turns at the same moment. So: the time limit
+// is far above any real turn, the worker refreshes `heartbeat_on` every 30 seconds while the handler runs, and a job
+// whose heartbeat stops (the API restarted or crashed) is failed and retried about a minute later. runtime.ts adds a
+// database lock per customer, so even a wrongly retried turn cannot run beside the first.
+//
+// The other queues only decide *when* to enqueue a turn:
 //   agent-tick  daily cron; fans out one turn per active customer
 //   agent-wake  delayed jobs from Store.scheduleWake; forwards to agent-turn when due
 //   mail-poll   every minute, for pull drivers (mailpit, smtp/imap); SES arrives at POST /api/inbound/ses instead
@@ -9,17 +18,27 @@
 //   billing-reconcile   re-read one account from RevenueCat (after a webhook; singleton per account)
 //   billing-tick        daily cron: reconcile paid accounts about to expire or not read for a week
 //   marketing-tick      hourly cron, only with MARKETING_AUTOMATIONS=on: the lifecycle email (marketing-campaigns.ts)
+//   ops-check           every 10 minutes: the operator's health check and alert email (ops.ts)
+//   retention           daily cron: delete what is no longer needed (retention.ts, docs/retention.md)
 
 import { PgBoss } from 'pg-boss'
 import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
-export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick' } as const
+export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', retention: 'retention' } as const
 export const TICK_CRON = '0 15 * * *' // daily, 15:00 UTC (morning in the US)
 export const PS_TICK_CRON = '0 9 * * *' // daily, 09:00 UTC (night in the US: quiet hours for the sites)
 export const POLL_CRON = '* * * * *'
 export const BILLING_TICK_CRON = '30 8 * * *' // daily, 08:30 UTC
 export const MARKETING_TICK_CRON = '40 * * * *' // hourly: the lifecycle email (MARKETING_AUTOMATIONS=on only)
+export const OPS_CHECK_CRON = '*/10 * * * *'
+export const RETENTION_CRON = '20 7 * * *' // daily, 07:20 UTC
+
+/** Seconds without a heartbeat before a long job counts as dead and is retried. The worker refreshes at half this. */
+export const HEARTBEAT_SECONDS = 60
+/** Far above the longest real turn (5 forms of up to 14 minutes, plus opt-outs): only a hung handler reaches it. */
+export const TURN_EXPIRE_SECONDS = 6 * 3600
+export const SCAN_EXPIRE_SECONDS = 3 * 3600
 
 export interface TurnJob {
   userId: string
@@ -44,6 +63,10 @@ export interface JobHandlers {
   billingTick?(): Promise<void>
   /** The hourly marketing tick (lifecycle email). Given only with MARKETING_AUTOMATIONS=on. */
   marketingTick?(): Promise<void>
+  /** The operator's health check (ops.ts). */
+  opsCheck?(): Promise<void>
+  /** The daily retention run (retention.ts). */
+  retention?(): Promise<void>
   /** User ids the daily tick wakes. */
   activeUserIds(): Promise<string[]>
   pollMail?(): Promise<void>
@@ -72,7 +95,16 @@ export interface Jobs {
 export function createJobs(databaseUrl: string, log: Logger): Jobs {
   const boss = new PgBoss({ connectionString: databaseUrl, application_name: 'sepia-api', max: 5 })
   boss.on('error', (err) => log.error('pg-boss error', { err }))
+  // Slow queries, a queue that is backing up, a handler that outlived its job: none of these throw, so log them.
+  boss.on('warning', (w) => log.warn('pg-boss warning', { message: w.message, data: w.data }))
   let started = false
+  // createQueue leaves an existing queue as it is, so a queue made by an older release would keep its old limits
+  // (the 15 minute turn limit above all). updateQueue brings it to today's settings on every start.
+  const ensureQueue = async (name: string, options: { policy: 'singleton'; retryLimit: number; retryDelay: number; retryBackoff?: boolean; expireInSeconds: number; heartbeatSeconds: number }) => {
+    await boss.createQueue(name, options)
+    const { policy: _fixed, ...settings } = options
+    await boss.updateQueue(name, settings)
+  }
 
   const jobs: Jobs = {
     boss,
@@ -81,17 +113,21 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       if (started) return
       await boss.start()
       started = true
-      await boss.createQueue(QUEUES.turn, { policy: 'singleton', retryLimit: 2, retryDelay: 60, retryBackoff: true, expireInSeconds: 15 * 60 })
+      await ensureQueue(QUEUES.turn, { policy: 'singleton', retryLimit: 2, retryDelay: 60, retryBackoff: true, expireInSeconds: TURN_EXPIRE_SECONDS, heartbeatSeconds: HEARTBEAT_SECONDS })
       await boss.createQueue(QUEUES.wake, { policy: 'standard', retryLimit: 5, retryDelay: 30, retentionSeconds: 400 * 86_400 })
       await boss.createQueue(QUEUES.tick, { policy: 'singleton', retryLimit: 1 })
       await boss.createQueue(QUEUES.poll, { policy: 'singleton', retryLimit: 0, expireInSeconds: 120 })
-      // A scan is about 10-30 browser jobs, a few at a time: allow an hour. Not retried (the tick retries failed sites).
-      await boss.createQueue(QUEUES.scan, { policy: 'singleton', retryLimit: 0, expireInSeconds: 60 * 60 })
+      // A scan is about 10-30 browser jobs, a few at a time. One cut off by a restart or crash is started again from
+      // the top (its heartbeat stops, the queue retries it): a new person's first audit must not just end as "failed".
+      await ensureQueue(QUEUES.scan, { policy: 'singleton', retryLimit: 2, retryDelay: 30, expireInSeconds: SCAN_EXPIRE_SECONDS, heartbeatSeconds: HEARTBEAT_SECONDS })
       await boss.createQueue(QUEUES.psTick, { policy: 'singleton', retryLimit: 1 })
       await boss.createQueue(QUEUES.billing, { policy: 'singleton', retryLimit: 5, retryDelay: 60, retryBackoff: true })
       await boss.createQueue(QUEUES.billingTick, { policy: 'singleton', retryLimit: 1 })
       // Not retried: a failed send is retried by the next hourly run (the send row is left `failed`).
       await boss.createQueue(QUEUES.marketing, { policy: 'singleton', retryLimit: 0, expireInSeconds: 30 * 60 })
+      // Not retried: the next run is minutes (ops) or a day (retention) away and does the same work.
+      await boss.createQueue(QUEUES.ops, { policy: 'singleton', retryLimit: 0, expireInSeconds: 5 * 60 })
+      await boss.createQueue(QUEUES.retention, { policy: 'singleton', retryLimit: 0, expireInSeconds: 60 * 60 })
     },
 
     async startWorkers(handlers, opts = {}) {
@@ -131,6 +167,14 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         const tick = handlers.marketingTick
         await boss.work(QUEUES.marketing, async () => tick())
       }
+      if (handlers.opsCheck) {
+        const check = handlers.opsCheck
+        await boss.work(QUEUES.ops, async () => check())
+      }
+      if (handlers.retention) {
+        const retain = handlers.retention
+        await boss.work(QUEUES.retention, async () => retain())
+      }
       if (opts.pollMail && handlers.pollMail) {
         const poll = handlers.pollMail
         await boss.work(QUEUES.poll, { pollingIntervalSeconds: 5 }, async () => poll())
@@ -142,6 +186,8 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         // Switching MARKETING_AUTOMATIONS off removes the schedule on the next start.
         if (handlers.marketingTick) await boss.schedule(QUEUES.marketing, MARKETING_TICK_CRON, null, { tz: 'UTC' })
         else await boss.unschedule(QUEUES.marketing).catch(() => {})
+        if (handlers.opsCheck) await boss.schedule(QUEUES.ops, OPS_CHECK_CRON, null, { tz: 'UTC' })
+        if (handlers.retention) await boss.schedule(QUEUES.retention, RETENTION_CRON, null, { tz: 'UTC' })
         if (opts.pollMail) await boss.schedule(QUEUES.poll, POLL_CRON)
         else await boss.unschedule(QUEUES.poll).catch(() => {})
       }
