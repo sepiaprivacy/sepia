@@ -80,11 +80,15 @@ function num(value: string | undefined, fallback: number, min: number, max: numb
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
+  // The defaults are OpenRouter ids. A custom endpoint (MODEL_BASE_URL) knows only its own names, and often has
+  // one model: the second reading of unclear replies then uses AGENT_MODEL too.
+  const custom = !!env.MODEL_BASE_URL?.trim()
+  const model = env.AGENT_MODEL?.trim() || DEFAULT_MODEL
   const lettersPerDay = int(env.LETTERS_PER_DAY, 20, 0, 500)
   const formsPerDay = int(env.FORMS_PER_DAY, 5, 0, 100)
   return {
-    model: env.AGENT_MODEL?.trim() || DEFAULT_MODEL,
-    modelStrong: env.AGENT_MODEL_STRONG?.trim() || DEFAULT_MODEL_STRONG,
+    model,
+    modelStrong: env.AGENT_MODEL_STRONG?.trim() || (custom ? model : DEFAULT_MODEL_STRONG),
     /** Model requests per turn; tool calls per turn are capped at the same number. */
     maxSteps: int(env.AGENT_MAX_STEPS, 30, 1, 200),
     /** Spend per turn, in US dollars, after which the agent stops asking the model. */
@@ -101,7 +105,8 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
       globalDayUsd: num(env.SPEND_CAP_GLOBAL_DAY_USD, 20, 0, 1_000_000),
       scanShare: num(env.SPEND_CAP_SCAN_SHARE, 0.5, 0, 1),
     },
-    browserStepUsd: num(env.BROWSER_STEP_COST_USD, 0.01, 0, 5),
+    // A custom endpoint (the person's own model server) sends no bill: nothing is assumed for it unless they say so.
+    browserStepUsd: num(env.BROWSER_STEP_COST_USD, custom ? 0 : 0.01, 0, 5),
     earlyStopsPerDay: int(env.AGENT_EARLY_STOPS_PER_DAY, 4, 1, 24),
     browserUrl: (env.BROWSER_URL?.trim() || 'http://localhost:8790').replace(/\/+$/, ''),
     browserModelStrong: env.BROWSER_MODEL_STRONG?.trim() || undefined,

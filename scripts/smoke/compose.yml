@@ -1,0 +1,27 @@
+# Extra pieces for scripts/smoke-self.sh only. Layered over docker-compose.yml through COMPOSE_FILE.
+#
+# - A throwaway mail server (GreenMail, the image the mail tests use) stands in for the person's mailbox. It shares
+#   the API container's network, so the API reaches it on 127.0.0.1 exactly as it would a local mail bridge, on
+#   every platform. Its IMAP port is published so the script can read the confirmation email like a person would.
+# - Image names of their own, so a smoke run never replaces the images of a real local install.
+
+services:
+  api:
+    image: sepia-smoke-api:local
+    ports:
+      - "127.0.0.1:${SMOKE_IMAP_PORT:-23143}:3143"
+
+  browser:
+    image: sepia-smoke-browser:local
+
+  web:
+    image: sepia-smoke-web:local
+
+  greenmail:
+    image: greenmail/standalone:2.1.16
+    profiles: ["self"]
+    network_mode: "service:api"
+    environment:
+      GREENMAIL_OPTS: -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled
+    depends_on:
+      - api

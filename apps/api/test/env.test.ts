@@ -42,3 +42,10 @@ describe('env: money safety', () => {
     expect(() => loadEnv({ ...cloud, BILLING_SANDBOX: 'maybe' })).toThrow(/BILLING_SANDBOX/)
   })
 })
+
+describe('env: a custom model endpoint', () => {
+  it('needs AGENT_MODEL, because the default model ids are OpenRouter ids', () => {
+    expect(() => loadEnv({ MODE: 'dev', MODEL_BASE_URL: 'http://localhost:11434/v1' })).toThrow(/AGENT_MODEL is required with MODEL_BASE_URL/)
+    expect(loadEnv({ MODE: 'dev', MODEL_BASE_URL: 'http://localhost:11434/v1', AGENT_MODEL: 'qwen3:14b' }).mode).toBe('dev')
+  })
+})

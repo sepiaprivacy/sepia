@@ -1,0 +1,41 @@
+Return-Path: <>
+From: Mail Delivery Subsystem <mailer-daemon@mailhost.example>
+To: jordan.privacy@example.org
+Auto-Submitted: auto-replied
+Subject: Delivery Status Notification (Delay)
+References: <cccccccccccccccccccccccccc@example.org>
+In-Reply-To: <cccccccccccccccccccccccccc@example.org>
+Message-ID: <6593b2d8.170a0220.9f8e7.6d5c.GMR@mx.mailhost.example>
+Date: Mon, 04 Jan 2027 22:00:07 -0800 (PST)
+Content-Type: multipart/report; boundary="000000000000f1e2d3060e2a3b4c"; report-type=delivery-status
+
+--000000000000f1e2d3060e2a3b4c
+Content-Type: text/plain; charset="UTF-8"
+
+** Delivery incomplete **
+
+There was a temporary problem delivering your message to privacy@slow-broker.example. The mail system will retry for 45 more hours. You'll be notified if the delivery fails permanently.
+
+--000000000000f1e2d3060e2a3b4c
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mailhost.example
+Arrival-Date: Mon, 04 Jan 2027 10:00:05 -0800 (PST)
+X-Original-Message-ID: <cccccccccccccccccccccccccc@example.org>
+
+Final-Recipient: rfc822; privacy@slow-broker.example
+Action: delayed
+Status: 4.4.1
+Diagnostic-Code: smtp; The recipient server did not accept our requests to connect.
+Will-Retry-Until: Wed, 06 Jan 2027 10:00:05 -0800 (PST)
+
+--000000000000f1e2d3060e2a3b4c
+Content-Type: text/rfc822-headers
+
+From: Jordan Lee <jordan.privacy@example.org>
+To: privacy@slow-broker.example
+Subject: Request to delete my personal information [req-9c0d1e2f]
+Message-ID: <cccccccccccccccccccccccccc@example.org>
+Date: Mon, 04 Jan 2027 18:00:04 +0000
+
+--000000000000f1e2d3060e2a3b4c--

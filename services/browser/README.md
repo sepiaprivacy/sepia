@@ -20,6 +20,22 @@ uv run uvicorn app.main:app --port 8790
 
 Watch the browser work (macOS): `BROWSER_HEADLESS=false BROWSER_USE_LOGGING_LEVEL=info uv run uvicorn app.main:app --port 8790`.
 
+### A model server of your own
+
+`MODEL_BASE_URL` points the service at any OpenAI-compatible server instead of OpenRouter (Ollama, LM Studio,
+llama.cpp), so page images and typed values stay on your computer. `BROWSER_MODEL` then has no default: name a model
+that server has and that can read images. `MODEL_API_KEY` only if the server wants a key. The OpenRouter key is
+never sent there.
+
+```bash
+export MODEL_BASE_URL=http://localhost:11434/v1
+export BROWSER_MODEL=<a vision model from "ollama list">
+uv run uvicorn app.main:app --port 8790
+```
+
+This path is tested against a stand-in server (`tests/test_model_endpoint.py`), not against a particular local
+model. Expect small models to fail forms more often.
+
 ## Run it in your own browser
 
 `BROWSER_PROVIDER=own` starts a browser already installed on this computer, in a **visible** window, so the person is
@@ -155,6 +171,8 @@ always headless, healthcheck on `/health`. In compose give the service `shm_size
 | `BROWSER_SEARCH_FALLBACKS` | none | Browsers a search tries next, in order, when a site turns the first one away, e.g. `agentcore,cdp`. All attempts share the one time budget. |
 | `BROWSER_CDP_URL` | — | `cdp` only: the `wss://` Chrome DevTools address of the hosted browser (`ws://` only for localhost). Secret: never logged, redacted in errors. |
 | `BROWSER_CDP_HEADERS` | — | `cdp` only: optional JSON object of headers the endpoint wants. Secret: never logged, redacted in errors. |
+| `BROWSER_BLOCK_PRIVATE` | `true` when `MODE` is `self` or `cloud`, else `false` | Refuse a site whose address is loopback, private or cloud metadata. Off in dev, where the fixtures are local. |
+| `BROWSER_ALLOWED_HOSTS` | none | Extra names the service answers to, comma-separated. It always answers to `localhost`, `127.0.0.1`, `browser` and `host.docker.internal`; a request addressed to any other name gets `400` (a web page that points its own domain at this computer). |
 | `BROWSER_USE_LOGGING_LEVEL` | `warning` | `info` logs every step, **including the typed personal data**. Local debugging only. |
 
 Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded extensions are disabled.

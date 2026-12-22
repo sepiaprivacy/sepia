@@ -6,6 +6,7 @@ import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.t
 import { refreshComplaints } from './complaints.ts'
 import { handleInbound } from './inbound.ts'
 import { collectUnhandled } from './inbound-copy.ts'
+import { mailPolled } from './mail-health.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { releaseHeldTurns, runOpsCheck } from './ops.ts'
 import { runRetention } from './retention.ts'
@@ -175,7 +176,15 @@ export async function runScanOnce(deps: Deps, job: ScanJobData): Promise<void> {
 }
 
 export async function pollMail(deps: Deps): Promise<void> {
-  const mails = await deps.mail.poll()
+  let mails
+  try {
+    mails = await deps.mail.poll()
+  } catch (err) {
+    // Not only a log line: repeated failures put a card on the person's dashboard (mail-health.ts).
+    await mailPolled(deps, err)
+    throw err
+  }
+  await mailPolled(deps)
   for (const mail of mails) {
     try {
       await handleInbound(deps, mail)

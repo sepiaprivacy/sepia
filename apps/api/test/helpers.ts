@@ -1,8 +1,8 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BrowserClient, Mode } from '@sepia/contracts'
-import type { MarketingSender } from '@sepia/mail'
+import type { BrowserClient, MailDriver, Mode } from '@sepia/contracts'
+import type { MailProblem, MarketingSender } from '@sepia/mail'
 import { createTestDatabase } from '@sepia/db/testing'
 import { createApp } from '../src/app.ts'
 import { createLogger } from '../src/log.ts'
@@ -11,8 +11,12 @@ import { StubAgentRunner, StubMailDriver } from '../src/stubs.ts'
 import { createDeps } from '../src/wiring.ts'
 
 export const DATABASE_URL = process.env.DATABASE_URL
+// Without a database every suite here is skipped and the run still says green. Fine on a laptop, never in CI.
+if (process.env.CI && !DATABASE_URL) throw new Error('DATABASE_URL is not set in CI: the API tests would all be skipped')
+/** self mode: the secret every request carries (local-guard.ts). `call` sends it; pass your own headers to test without. */
+export const SELF_TOKEN = 'test-local-token-0123456789abcdef'
 
-export async function setup(mode: Mode, opts: { env?: Record<string, string>; fetch?: typeof fetch; browser?: BrowserClient; marketingMail?: MarketingSender | null } = {}) {
+export async function setup(mode: Mode, opts: { env?: Record<string, string>; fetch?: typeof fetch; browser?: BrowserClient; marketingMail?: MarketingSender | null; realMail?: MailDriver; mailCheck?: () => Promise<MailProblem[]> } = {}) {
   const db = await createTestDatabase(DATABASE_URL!)
   const filesDir = await mkdtemp(join(tmpdir(), 'bh-api-'))
   const selfMailbox = 'me@example.com'
@@ -21,14 +25,17 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
   /** What wiring hands the agent runner (the billing checks among it), for tests of that hand-over. */
   let agentDeps!: Parameters<NonNullable<Parameters<typeof createDeps>[1]>['agent'] & {}>[0]
   const deps = createDeps(
+    // BROWSER_URL points at nothing: approving the first letters starts a people-search scan, and a test must never
+    // reach a browser service that happens to run on this computer (it would search real sites). Tests that need a
+    // browser pass a fake one.
     // BROWSER_STEP_COST_USD=0: the fake browser's steps are not model steps, so they cost nothing unless a test says so.
-    { MODE: mode, DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, BROWSER_STEP_COST_USD: '0', ...opts.env },
-    { mail, agent: (d) => ((agentDeps = d), (agent = new StubAgentRunner({ store: d.store }))), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}) },
+    { MODE: mode, BROWSER_URL: 'http://127.0.0.1:9', DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, SELF_API_TOKEN: SELF_TOKEN, BROWSER_STEP_COST_USD: '0', ...opts.env },
+    { mail: opts.realMail ?? mail, agent: (d) => ((agentDeps = d), (agent = new StubAgentRunner({ store: d.store }))), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}), ...(opts.mailCheck ? { mailCheck: opts.mailCheck } : {}) },
   )
   await startRuntime(deps, { schedules: false })
   const app = createApp(deps)
 
-  let token: string | null = null
+  let token: string | null = mode === 'self' ? SELF_TOKEN : null
   async function call<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: T; res: Response }> {
     return callAs<T>(token, method, path, body, headers)
   }

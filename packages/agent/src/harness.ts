@@ -6,6 +6,7 @@ import { Agent, type AgentTool, type StreamFn } from '@earendil-works/pi-agent-c
 import { createModels, type Api, type AssistantMessage, type Model, type MutableModels } from '@earendil-works/pi-ai'
 import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
 import { z } from 'zod/v4'
+import { endpointModel, endpointModels, NO_KEY } from './endpoint.ts'
 
 export interface ToolOutput {
   ok: boolean
@@ -88,10 +89,12 @@ export function providerPreferences(env: NodeJS.ProcessEnv): ProviderPreferences
 }
 
 export interface PiHarnessOptions {
-  /** OpenRouter key. Required unless `streamFn` is given. */
+  /** OpenRouter key, or the key of the endpoint at `baseUrl`. Required for OpenRouter unless `streamFn` is given. */
   apiKey?: string
   /** Which providers may serve the requests. Defaults to `providerPreferences(process.env)`; there is no "none". */
   routing?: ProviderPreferences
+  /** An OpenAI-compatible server to use instead of OpenRouter (MODEL_BASE_URL, endpoint.ts). */
+  baseUrl?: string
   /** Replaces the OpenRouter call (tests use a scripted model here). */
   streamFn?: StreamFn
   /** Maps a model id to a Pi model. Defaults to OpenRouter's catalog. */
@@ -123,23 +126,27 @@ export function openrouterModel(id: string): Model<Api> {
  */
 export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
   const routing = options.routing ?? providerPreferences(process.env)
-  const resolveModel = options.resolveModel ?? openrouterModel
-  // The rules go into the body of every request, just before it is sent. Pi talks to OpenRouter through two
-  // endpoints (chat completions, and the Anthropic-style /v1/messages for Claude models); both take `provider`,
-  // and this hook runs for both, so no model choice can leave it out.
+  const { baseUrl } = options
+  const resolveModel = options.resolveModel ?? (baseUrl ? (id: string) => endpointModel(baseUrl, id) : openrouterModel)
+  // The rules go into the body of every request to OpenRouter, just before it is sent. Pi talks to OpenRouter through
+  // two endpoints (chat completions, and the Anthropic-style /v1/messages for Claude models); both take `provider`,
+  // and this hook runs for both, so no model choice can leave it out. A custom endpoint (MODEL_BASE_URL) is the
+  // person's own server: it is not OpenRouter and gets no OpenRouter field.
   const streamFn: StreamFn =
     options.streamFn ??
-    ((model, context, streamOptions) =>
-      openrouterModels().streamSimple(model, context, {
-        ...streamOptions,
-        apiKey: options.apiKey,
-        onPayload: async (payload, m) => ({ ...(((await streamOptions?.onPayload?.(payload, m)) ?? payload) as object), provider: routing }),
-      }))
+    (baseUrl
+      ? (model, context, streamOptions) => endpointModels(baseUrl).streamSimple(model, context, { ...streamOptions, apiKey: options.apiKey || NO_KEY })
+      : (model, context, streamOptions) =>
+          openrouterModels().streamSimple(model, context, {
+            ...streamOptions,
+            apiKey: options.apiKey,
+            onPayload: async (payload, m) => ({ ...(((await streamOptions?.onPayload?.(payload, m)) ?? payload) as object), provider: routing }),
+          }))
 
   return {
     name: 'pi',
     async run(run) {
-      if (!options.streamFn && !options.apiKey) {
+      if (!options.streamFn && !options.apiKey && !baseUrl) {
         return { model: run.model, steps: 0, toolCalls: 0, costUsd: 0, stop: 'error', error: 'OPENROUTER_API_KEY is not set', finalText: '' }
       }
       let steps = 0

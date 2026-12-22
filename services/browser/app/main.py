@@ -9,8 +9,9 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .config import Settings
+from .config import DEFAULT_ALLOWED_HOSTS, Settings
 from .jobs import JobQueue, QueueFull, Runner, SearchRunner
 from .models import FillRequest, FillResult, SearchRequest, SearchResult
 
@@ -44,11 +45,15 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 			settings.headless,
 			settings.concurrency,
 			settings.queue_max,
-			'set' if settings.openrouter_api_key else 'MISSING',
+			'custom endpoint' if settings.model_base_url else 'set' if settings.openrouter_api_key else 'MISSING',
 		)
 		yield
 
 	app = FastAPI(title='Sepia browser service', version='0.1.0', lifespan=lifespan)
+	# Only callers that address the service by a name we know. The port is published on 127.0.0.1, where the
+	# person's everyday browser can reach it, and a page that rebinds its own domain to 127.0.0.1 could otherwise
+	# post jobs here. Such a request carries the page's domain as Host and gets 400.
+	app.add_middleware(TrustedHostMiddleware, allowed_hosts=[*DEFAULT_ALLOWED_HOSTS, *settings.allowed_hosts], www_redirect=False)
 	app.state.queue = queue
 	app.state.settings = settings
 
@@ -62,7 +67,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 		return {
 			'ok': True,
 			'model': settings.model,
-			'modelKey': bool(settings.openrouter_api_key),
+			'modelKey': settings.model_problem(settings.model) is None,
 			'running': queue.running,
 			'waiting': queue.waiting,
 			'concurrency': queue.concurrency,

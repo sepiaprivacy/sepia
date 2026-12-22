@@ -6,7 +6,7 @@ import { useAuthGate } from '../src/auth/guard'
 import { memory } from '../src/auth/memory'
 import { useSession } from '../src/auth/session'
 import { ErrorState, Loading } from '../src/components/ui'
-import { config } from '../src/lib/config'
+import { config, needsSignIn } from '../src/lib/config'
 import { useProfile } from '../src/profile/ProfileProvider'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
@@ -42,8 +42,10 @@ export default function Gate() {
   if (returnTo) return <Redirect href={returnTo as never} />
   if (local === undefined || returnTo === undefined || me.isPending) return <Loading label="Loading Sepia" />
   if (me.error) {
-    if (me.error instanceof ApiError && me.error.unauthorized) return <Redirect href="/sign-in" />
-    if (me.error instanceof ApiError && me.error.forbidden) return <Loading />
+    // Self mode has no sign-in. A refusal there comes from the API's local guard (the local token, or a web address
+    // it does not accept), and its message says what to do: show it instead of a sign-in screen that cannot help.
+    if (needsSignIn && me.error instanceof ApiError && me.error.unauthorized) return <Redirect href="/sign-in" />
+    if (needsSignIn && me.error instanceof ApiError && me.error.forbidden) return <Loading />
     return (
       <View style={{ flex: 1, backgroundColor: c.bg, justifyContent: 'center', padding: space.xl }}>
         <ErrorState error={me.error instanceof ApiError && me.error.status === 0 ? new Error(`Can't reach the Sepia API at ${config.apiUrl}. Is it running?`) : me.error} onRetry={() => void me.refetch()} />

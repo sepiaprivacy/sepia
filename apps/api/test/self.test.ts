@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Dashboard, Me } from '@sepia/contracts'
+import { loadEnv } from '../src/env.ts'
 import { BROKERS } from '../src/views.ts'
-import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { confirmLink, DATABASE_URL, SELF_TOKEN, setup, type Harness } from './helpers.ts'
 
 describe.skipIf(!DATABASE_URL)('self mode', () => {
   let h: Harness
@@ -12,8 +13,12 @@ describe.skipIf(!DATABASE_URL)('self mode', () => {
     await h?.close()
   })
 
-  it('binds to localhost and has no auth routes', async () => {
+  it('binds to localhost unless HOST says otherwise, and has no auth routes', async () => {
     expect(h.deps.env.hostname).toBe('127.0.0.1')
+    // In Docker the image sets HOST=0.0.0.0: a container's own loopback cannot be reached through a published port.
+    expect(loadEnv({ MODE: 'self', HOST: '0.0.0.0', FILES_DIR: h.deps.env.filesDir }).hostname).toBe('0.0.0.0')
+    expect(loadEnv({ MODE: 'self', HOST: '', FILES_DIR: h.deps.env.filesDir }).hostname).toBe('127.0.0.1')
+    expect(loadEnv({ MODE: 'dev' }).hostname).toBe('0.0.0.0')
     expect(h.deps.auth).toBeNull()
     expect((await h.call('GET', '/api/health')).json).toMatchObject({ ok: true, mode: 'self', db: true })
   })
@@ -49,6 +54,8 @@ describe.skipIf(!DATABASE_URL)('self mode', () => {
     me = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'jordan@example.com' })).json
     expect(me.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: null, letters: true }])
     expect(me.customer?.onboardingStep).toBe('emails') // unverified addresses do not count
+    // The own-mailbox driver sends as SELF_MAILBOX only, so the confirmation must come from it.
+    expect(h.mail.lastTo('jordan@example.com')?.from).toBe('Sepia Privacy <me@example.com>')
 
     const res = await h.app.request(confirmLink(h.mail, 'jordan@example.com'))
     expect(res.status).toBe(302)

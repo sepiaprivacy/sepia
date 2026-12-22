@@ -3,6 +3,7 @@ import { runMigrations } from '@sepia/db'
 import { createApp } from './app.ts'
 import { startRuntime } from './runtime.ts'
 import { loadDotEnv } from './env.ts'
+import { checkMailbox } from './mail-health.ts'
 import { createDeps, ensureLocalUser } from './wiring.ts'
 
 loadDotEnv()
@@ -22,6 +23,9 @@ if (env.mode === 'self' && !['127.0.0.1', 'localhost', '::1'].includes(env.hostn
 }
 await ensureLocalUser(deps)
 await startRuntime(deps)
+// An own mailbox (SMTP/IMAP): try its settings now, in the background, so a wrong one shows up at once and not as
+// silence. Does nothing for Mailpit and SES, which have no login to try.
+void checkMailbox(deps)
 
 const app = createApp(deps)
 const server = serve({ fetch: app.fetch, port: env.port, hostname: env.hostname }, (info) => {

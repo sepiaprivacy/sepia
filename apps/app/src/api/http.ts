@@ -25,7 +25,7 @@ function route(name: RouteName, params: Record<string, string> = {}): { method: 
  */
 async function call<T>(name: RouteName, opts: { params?: Record<string, string>; body?: unknown } = {}): Promise<T> {
   const { method, path } = route(name, opts.params)
-  const headers: Record<string, string> = { accept: 'application/json' }
+  const headers: Record<string, string> = { accept: 'application/json', ...selfAuth() }
   if (opts.body !== undefined) headers['content-type'] = 'application/json'
   const cookie = await authCookieHeader()
   if (cookie) headers.cookie = cookie
@@ -57,6 +57,11 @@ function errorFrom(res: Response, data: unknown): ApiError {
   return new ApiError(res.status, message, code, fromBody as Record<string, unknown> | null)
 }
 
+/** Self mode: the local token stands in for a session (apps/api/src/local-guard.ts). Empty in every other mode. */
+function selfAuth(): Record<string, string> {
+  return config.selfToken ? { authorization: `Bearer ${config.selfToken}` } : {}
+}
+
 const exportFallbackName = () => `sepia-export-${new Date().toISOString().slice(0, 10)}.zip`
 
 /**
@@ -74,7 +79,7 @@ async function complaintPacket(taskId: string): Promise<ExportResult> {
 
 async function download(path: string, mime: string, fallbackName: string): Promise<ExportResult> {
   const url = config.apiUrl + path
-  const headers: Record<string, string> = { accept: mime }
+  const headers: Record<string, string> = { accept: mime, ...selfAuth() }
   const profile = getActiveProfile()
   if (profile) headers[PROFILE_HEADER] = profile
 
@@ -116,7 +121,7 @@ async function download(path: string, mime: string, fallbackName: string): Promi
  * profile header. Native: pass to <Image source={{ uri, headers }}>. Web: fetch with them (credentials: include).
  */
 export async function resourceHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {}
+  const headers: Record<string, string> = { ...selfAuth() }
   const cookie = await authCookieHeader()
   if (cookie) headers.cookie = cookie
   const profile = getActiveProfile()
