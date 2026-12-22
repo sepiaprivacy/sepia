@@ -3,29 +3,31 @@ import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import Cta from '../components/Cta.astro'
 import { links } from '../lib/site'
+import { encrypted, notEncrypted, recipients } from '../lib/security'
 
 const stored = [
-  { what: 'Your legal name, city and state', why: 'Brokers need them to find your records.', how: 'Encrypted, AES-256-GCM' },
-  { what: 'Email addresses you confirmed', why: 'So brokers can match the profiles they hold.', how: 'Encrypted' },
-  { what: 'Phone number, if you add one', why: 'Only sent when a broker says it can’t find you without it.', how: 'Encrypted' },
-  { what: 'Birth year or date of birth, only if you add it', why: 'Helps tell you apart from people with the same name. Sent only to a people-search site that won’t remove you without it, and only as much as that site requires: the year alone when the year will do.', how: 'Encrypted' },
-  { what: 'Letters, broker replies, raw email', why: 'Your evidence, and how the agent knows what happened.', how: 'Encrypted before storage' },
-  { what: 'Form screenshots', why: 'Proof of each submission.', how: 'Encrypted before storage' },
-  { what: 'Your signed authorization', why: 'Brokers may ask to see it.', how: 'Encrypted before storage' },
+  { what: 'Your legal name, city and state', why: 'Brokers need them to find your records. They go in every letter.' },
+  { what: 'Email addresses confirmed for letters', why: 'Brokers match records by email. They go in every letter, so brokers see them.' },
+  { what: 'Phone numbers, other names, past cities, relatives’ names, if you add them', why: 'To recognise which listings are you. They are compared on our side and are not sent to a broker or a people-search site.' },
+  { what: 'Birth year or date of birth, only if you add it', why: 'Helps tell you apart from people with the same name. Sent only to a people-search site whose form requires it, at the precision that site needs, and to the AI model that fills that form.' },
+  { what: 'Letters, broker replies, raw email', why: 'Your record, and how the agent knows what happened.' },
+  { what: 'Screenshots of search results, listings and form attempts', why: 'Your record of what was found and what was sent. They can show other people with a similar name.' },
+  { what: 'Your signed authorization: the name you typed, the time, the version, your IP address and browser', why: 'Proof that you allowed Sepia to act for you.' },
+  { what: 'Your sign-in email, and sign-in sessions with IP address and browser', why: 'To sign you in and keep your account secure.' },
 ]
-const notStored = ['Driver’s license, passport or any ID document', 'Social Security number', 'Selfies or photos', 'Your bank or card details (payments go through the payment provider)', 'Your everyday email inbox: we never connect to it']
+const notStored = ['Driver’s license, passport or any ID document', 'Social Security number', 'Selfies or photos of you', 'Your bank or card details (payments go to the payment company)', 'Your everyday email inbox: we never connect to it']
 ---
 
-<Base title="How we protect your data" og="security" description="What Sepia Privacy stores, how it is encrypted, why we never ask for your ID, how to export or delete everything, and how to run it all yourself.">
-  <PageHead label="Security" shape="lock" title="You’re trusting us with the thing you want hidden." lede="So here is exactly how we handle it. Sepia only keeps what brokers need to find you, encrypts it before it’s stored, never asks for an ID, and lets you take everything with you or erase it." />
+<Base title="How we protect your data" og="security" description="What Sepia Privacy stores, exactly what is encrypted and what is not, every outside company that receives your data and why, how to export or delete it, and how to run it all yourself.">
+  <PageHead label="Security" shape="lock" title="You’re trusting us with the thing you want hidden." lede="So here is how we handle it, including the parts that are not as strong as we want them to be. What we keep, what is encrypted and what is not, and every outside company that receives your data." />
 
   <div class="wrap sec">
     <section class="blk" aria-labelledby="stored">
       <div class="blk__h"><h2 id="stored" class="h2">What we keep, and why</h2></div>
       <div class="scroller" tabindex="0" role="region" aria-labelledby="stored">
         <table class="tbl">
-          <thead><tr><th scope="col" class="label">What</th><th scope="col" class="label">Why</th><th scope="col" class="label">How it’s kept</th></tr></thead>
-          <tbody>{stored.map((s) => <tr><th scope="row">{s.what}</th><td>{s.why}</td><td class="label">{s.how}</td></tr>)}</tbody>
+          <thead><tr><th scope="col" class="label">What</th><th scope="col" class="label">Why</th></tr></thead>
+          <tbody>{stored.map((s) => <tr><th scope="row">{s.what}</th><td>{s.why}</td></tr>)}</tbody>
         </table>
       </div>
     </section>
@@ -35,42 +37,63 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
         <h2 id="never" class="h2">What we never ask for</h2>
         <div class="prose">
           <p>Brokers often answer a deletion request with “send us a photo of your driver’s license.” Handing your ID to a company whose business is selling personal data is the opposite of the point.</p>
-          <p>So Sepia doesn’t collect one, and when a broker asks, it refuses in writing and explains how they can verify you with what they already hold.</p>
-          <p>A birth date is different: it’s optional, and Sepia only sends it to a people-search site that won’t remove you without it, and only as much as that site needs (the year alone when the year will do).</p>
+          <p>So Sepia doesn’t collect one, and when a broker asks, it refuses in writing and asks the broker to verify you with what it already holds.</p>
         </div>
       </div>
       <ul class="nolist">{notStored.map((n) => <li>{n}</li>)}</ul>
     </section>
 
     <section class="blk" aria-labelledby="enc">
-      <div class="blk__h"><h2 id="enc" class="h2">Encrypted before it’s written</h2></div>
-      <div class="prose">
-        <p>Every personal field (name, location, phone, email addresses, birth year or date) and every message is encrypted in the application with <strong>AES-256-GCM</strong> before it reaches the database. Raw emails, screenshots and your authorization are encrypted the same way before they’re stored, and the storage bucket adds its own encryption on top.</p>
-        <p>Connections use HTTPS everywhere. The browser that fills broker forms runs separately and never sees the database, mail or storage credentials.</p>
-        <p>Nobody at Sepia reads your mail as a matter of course. When support needs to look at a request, we ask you first.</p>
+      <div class="blk__h">
+        <h2 id="enc" class="h2">What is encrypted, and what is not</h2>
+        <div class="prose">
+          <p>Some data is encrypted by the application with <strong>AES-256-GCM</strong> before it is written. A stolen copy of the database or of a backup does not reveal it without the key. The rest is stored readable, protected only by access controls and by the hosting provider’s disk encryption.</p>
+          <p>The service holds the key, because the agent has to read your data to work. So this protects you from a leaked database, not from us. We do not read your mail or profile as routine. If support needs to look at a request, we ask you first.</p>
+        </div>
+      </div>
+      <div class="lists">
+        <div>
+          <h3 class="label label--lg">Encrypted by the application</h3>
+          <ul class="plain">{encrypted.map((e) => <li>{e.what}</li>)}</ul>
+        </div>
+        <div>
+          <h3 class="label label--lg">Not encrypted by the application</h3>
+          <ul class="plain">{notEncrypted.map((e) => <li>{e.what}</li>)}</ul>
+          <p class="fine">Database backups hold all of the above in the same form. Connections use HTTPS. The browser that opens broker sites runs separately and is given no database, mail or storage credentials.</p>
+        </div>
       </div>
     </section>
 
+    <section class="blk" aria-labelledby="who">
+      <div class="blk__h">
+        <h2 id="who" class="h2">Who else receives your data</h2>
+        <div class="prose"><p>Sepia does not sell your data or share it for advertising. These are the outside companies that receive some of it so the service can work. This is the full list today. If it changes, this page changes with it.</p></div>
+      </div>
+      <dl class="who">
+        {recipients.map((r) => <div><dt>{r.who}</dt><dd><strong>Gets:</strong> {r.gets}</dd><dd><strong>Why:</strong> {r.why}</dd></div>)}
+      </dl>
+    </section>
+
     <section class="blk" aria-labelledby="leave">
-      <div class="blk__h"><h2 id="leave" class="h2">Take it all, or erase it all</h2></div>
+      <div class="blk__h"><h2 id="leave" class="h2">Take it with you, or erase it</h2></div>
       <dl class="trio">
-        <div><dt class="label label--lg">Export</dt><dd>Download every letter, reply, screenshot and status as a single archive, whenever you like.</dd></div>
+        <div><dt class="label label--lg">Export</dt><dd>Download your profile, requests, letters, replies, form screenshots and people-search listings as one archive. It does not yet include people-search screenshots, your sign-in sessions or your plan details.</dd></div>
         <div><dt class="label label--lg">Pause</dt><dd>One tap stops the agent. Nothing is sent until you resume.</dd></div>
-        <div><dt class="label label--lg">Delete</dt><dd>Closing your account deletes your profile, mailbox, letters, replies and screenshots. Encrypted backups roll off within their retention window.</dd></div>
+        <div><dt class="label label--lg">Delete</dt><dd>Deleting your account deletes your profile, mailbox, letters, replies and screenshots from Sepia. Backups expire within about 30 days. It cannot recall letters already sent, and the companies above keep their own records for their own retention periods.</dd></div>
       </dl>
     </section>
 
     <section class="blk" aria-labelledby="self">
       <div class="blk__h"><h2 id="self" class="h2">Or don’t trust us at all</h2></div>
       <div class="prose">
-        <p>The whole product is open source, under the MIT license. Run it on your own computer with your own mailbox and your own AI key, and your data never touches our servers.</p>
+        <p>The whole product is open source, under the MIT license. Run it on your own computer with your own mailbox and your own AI key, and nothing is sent to Sepia. The AI provider you choose still sees what the agent reads, and your mail provider carries the letters.</p>
         <p class="links"><a class="arrow-link" href="/self-host">Self-hosting guide</a><a class="arrow-link" href={links.repo} target="_blank" rel="noopener noreferrer">GitHub</a></p>
       </div>
     </section>
 
     <section class="blk" aria-labelledby="report">
       <div class="blk__h"><h2 id="report" class="h2">Found a vulnerability?</h2></div>
-      <div class="prose"><p>Please email <a href="mailto:security@sepiaprivacy.com">security@sepiaprivacy.com</a>. We’ll reply within two working days and credit you if you’d like.</p></div>
+      <div class="prose"><p>Please email <a href="mailto:security@sepiaprivacy.com">security@sepiaprivacy.com</a>. We aim to reply within two working days, and we will credit you if you’d like.</p></div>
     </section>
   </div>
 
@@ -104,4 +127,13 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
   .trio dd { margin: 8px 0 0; color: var(--muted); }
   @media (min-width: 700px) { .trio { grid-template-columns: repeat(3, 1fr); } }
   .links { display: flex; flex-wrap: wrap; gap: 24px; }
+  .lists { display: grid; gap: 40px; align-content: start; }
+  .plain { list-style: none; margin-top: 14px; }
+  .plain li { padding: 10px 0; border-top: 1px dashed var(--line); color: var(--muted); font-size: 0.9375rem; }
+  .lists .fine { margin-top: 14px; }
+  .who { margin: 0; display: grid; }
+  .who div { padding: 16px 0; border-top: 1px solid var(--line); display: grid; gap: 6px; }
+  .who dt { font-weight: 500; }
+  .who dd { margin: 0; color: var(--muted); font-size: 0.9375rem; }
+  .who dd strong { color: var(--ink); font-weight: 500; }
 </style>

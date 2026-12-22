@@ -80,13 +80,13 @@ A campaign is one markdown file in `apps/api/marketing/` with front matter:
 ```markdown
 ---
 id: 2027-01-new-sites          # optional; default: the file name. Never reuse an id: it is what stops double sends
-subject: Five more sites your agent now covers
+subject: Five more sites your audit now reads
 preheader: The line inboxes show after the subject.
 segment: free_not_upgraded     # optional, informational
 ---
 Short paragraphs. **Bold**, *italic*, [links](https://…), `-` and `1.` lists, `##` headings.
 
-[Remove my listings]({{pricing_url}}){.button}
+[See the plans]({{pricing_url}}){.button}
 ```
 
 - Variables: `{{app_url}}`, `{{pricing_url}}`, `{{audit_url}}`, `{{settings_url}}`. An unknown variable stops the send.
@@ -94,8 +94,10 @@ Short paragraphs. **Bold**, *italic*, [links](https://…), `-` and `1.` lists, 
   `TrackOpens: false`, `TrackLinks: None`, nothing in the email loads from a server (the logo is an inline image).
 - The footer is added for you: why they get it, Postmark's unsubscribe link, our one-click link, Settings, and
   `COMPANY_POSTAL_ADDRESS`.
-- Voice: calm and plain, like the site. Say what is true, no countdowns or fake scarcity. Calls to action name the
-  outcome ("Remove my listings", "See your audit"), never "pay to …".
+- Voice: calm and plain, like the site. Say what is true, no countdowns or fake scarcity. A product email is held to
+  the same rule as the site: it describes only what the code does today, says "in testing" for what
+  `packages/brand/src/plans.ts` marks that way, and never promises that a listing or a broker record will be removed.
+  Calls to action name the next step ("See the plans", "See your audit"), never a result and never "pay to …".
 
 ## Sending a campaign
 

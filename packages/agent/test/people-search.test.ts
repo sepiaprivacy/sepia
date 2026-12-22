@@ -158,7 +158,7 @@ describe('people_search_opt_out', () => {
     expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'birthYear', approved: true })
     const task = s.store.tasks.find((t) => t.kind === 'add_detail')!
     expect(task.title).toBe('MyLife won’t remove you without your birth year. Add it?')
-    expect(task.body).toContain('only that site gets it, and only the year')
+    expect(task.body).toContain('only that one gets it, and only the year. The AI model that fills that form sees it too')
     expect(s.store.listings[0]!.taskId).toBe(task.id)
   })
 

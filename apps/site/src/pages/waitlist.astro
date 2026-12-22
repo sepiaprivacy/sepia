@@ -6,13 +6,13 @@ import WaitlistForm from '../components/WaitlistForm.astro'
 import { WAITLIST, links } from '../lib/site'
 ---
 
-<Base title="Waitlist" description="Sepia Privacy opens to new people in early 2027. Leave your email and we'll tell you once, when it's your turn." noindex>
+<Base title="Waitlist" description="Sepia Privacy is not open yet. Leave your email and we plan to tell you once, when sign-ups open." noindex>
   <section class="wlp">
     <div class="wlp__copy">
       {WAITLIST ? (
         <>
           <div class="wlp__form">
-            <p id="joined" class="wlp__flag" tabindex="-1"><strong>You’re on the list.</strong> We’ll email you once, when it’s your turn.</p>
+            <p id="joined" class="wlp__flag" tabindex="-1"><strong>You’re on the list.</strong> We plan to email you once, when sign-ups open.</p>
             <p id="invalid" class="wlp__flag" tabindex="-1">That email address didn’t look right. Try again.</p>
             <p id="busy" class="wlp__flag" tabindex="-1">Too many sign-ups from this network. Try again in a little while.</p>
             <WaitlistForm id="wlp" source="site-waitlist" />

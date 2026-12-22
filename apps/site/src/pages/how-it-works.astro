@@ -3,15 +3,19 @@ import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import Sheet from '../components/Sheet.astro'
 import Cta from '../components/Cta.astro'
-import { PACE } from '@sepia/brand'
+import { LIMITS, optOutsSoon, PACE } from '@sepia/brand'
 import { LAWS, REMINDER_GRACE_DAYS, NOTICE_GRACE_DAYS } from '@sepia/core'
-import { registry } from '../lib/registry'
+import { coverage } from '../lib/registry'
+import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from '../lib/audit'
+import { COUNSEL_REVIEWED } from '../lib/legal'
 import { profile, reminderLetter, sentLabel, REF, timeline } from '../lib/sample'
 
 const ca = LAWS['us-ca']
 const laws = Object.values(LAWS).filter((l) => l.id !== 'us-other')
 const usStates = laws.filter((l) => l.region === 'US')
 const abroad = laws.filter((l) => l.region !== 'US')
+const noSection = laws.filter((l) => !l.verified).length
+const optOuts = !optOutsSoon()
 
 // The clock, to scale: response window, then reminder grace, then final-notice grace.
 const reminderDay = ca.responseDays + 1
@@ -20,41 +24,41 @@ const clock = [
   { label: 'Letter sent', day: 0 },
   { label: `Deadline`, day: ca.responseDays },
   { label: 'Final notice', day: reminderDay + REMINDER_GRACE_DAYS },
-  { label: 'Complaint packet', day: total },
+  { label: 'Ready for a complaint', day: total },
 ]
 
 const replies = [
-  { said: '“We’ve deleted your data.”', does: 'A second, stronger model reads the reply again. Only then is the request closed, with the broker’s own words kept as the proof.' },
-  { said: '“Send us a copy of your ID.”', does: 'Refuses in writing. Says they can verify the request against what they already hold, and asks them to stop selling your data in the meantime.' },
-  { said: '“We need more details to find you.”', does: 'Sends the details you agreed to share, never more.' },
-  { said: '“We couldn’t find you.”', does: 'Recorded as “no record found”. That is the broker’s word, so it is never counted as removed.' },
+  { said: '“We’ve deleted your data.”', does: 'The reply is read a second time. Only then is the request closed, with the broker’s own words kept with it.' },
+  { said: '“We have no record of you.”', does: 'Closes the request as “no record found” and files the reply. That is the broker’s word, so it is never counted as removed.' },
+  { said: '“Send us a copy of your ID.”', does: 'Refuses in writing with a fixed letter and asks them to verify you against what they already hold.' },
+  { said: '“We need more details to find you.”', does: 'Sends the same details again (name, the email addresses confirmed for letters, city and state) and asks them to finish. Nothing new is added.' },
   { said: '“Prove you act for this person.”', does: 'Answers with when and how you signed the authorization that lets Sepia act for you.' },
-  { said: '“Please use our web form.”', does: 'Goes to the form and fills it in its own browser. See below.' },
+  { said: '“Please use our web form.”', does: 'Queues the form for its browser. Forms are in testing: see below.' },
   { said: '“Click this link to confirm.”', does: 'Opens it only if it is https and on the broker’s own domain. If the link fails or expires, a letter confirms the request instead.' },
-  { said: '“We’ve opted you out.”', does: 'Thanks them, then asks again for what you actually requested: deletion.' },
-  { said: '“We’re declining your request.”', does: 'Asks for the specific legal reason, asks them to delete everything an exception doesn’t cover, and says a complaint may follow.' },
-  { said: 'Silence.', does: `Counts the days. A reminder the day after the deadline, a final notice ${REMINDER_GRACE_DAYS} days later, then a complaint packet ${NOTICE_GRACE_DAYS} days after that.` },
-  { said: 'Something unclear.', does: 'A second, stronger model reads it again. If it is still unclear you get one card, with the broker’s message to read. It never guesses on your behalf.' },
+  { said: '“We’ve opted you out.”', does: 'Thanks them and asks once more for deletion. If they opt you out again, that is recorded as the outcome.' },
+  { said: '“We’re declining your request.”', does: 'Asks for the specific reason and asks them to delete everything an exception does not cover. Where a privacy law applies, a second refusal goes into your complaint packet.' },
+  { said: 'Silence.', does: `Counts the days. A reminder the day after the deadline, a final notice ${REMINDER_GRACE_DAYS} days later, and ${NOTICE_GRACE_DAYS} days after that the request goes into a complaint packet for you to file.` },
+  { said: 'Something unclear.', does: 'The reply is read a second time. If it is still unclear you get one card, with the broker’s message to read. It does not guess on your behalf.' },
 ]
 
 const never = [
   'Send or upload your ID, passport, Social Security number or a selfie.',
   'Write its own legal text. Letters come from fixed templates, published with the open-source code.',
-  'Use your real inbox, or give a broker any email address you didn’t confirm.',
-  'Put information in a form that isn’t in your profile.',
-  'Pay a broker, create accounts in your name, or agree to new terms for you.',
-  'Follow a link that isn’t on the broker’s own website.',
-  'File a complaint with a regulator. It prepares the packet; filing it is yours to do.',
+  'Connect to your everyday inbox, or give a broker an email address that is not confirmed for letters.',
+  'Type anything into a form except the values Sepia’s code supplies from your profile.',
+  'Pay a broker or create an account in your name.',
+  'Follow a link from an email unless it is https and on the broker’s own domain.',
+  'File a complaint with a regulator. It prepares the packet; you file it yourself.',
 ]
 
 const toc = [
-  ['audit', 'The audit'], ['authorize', 'Authorization'], ['mailbox', 'Your mailbox'], ['letters', 'The letters'], ['clock', 'The legal clock'],
-  ['replies', 'Replies'], ['forms', 'Forms and CAPTCHAs'], ['escalation', 'Escalation'], ['stay', 'Staying removed'], ['never', 'Never'],
+  ['authorize', 'Authorization'], ['mailbox', 'Your mailbox'], ['audit', 'The audit'], ['letters', 'The letters'], ['clock', 'The clock'],
+  ['replies', 'Replies'], ['forms', 'Web forms'], ['escalation', 'Complaints'], ['stay', 'Checking again'], ['limits', 'What it can’t do yet'], ['never', 'Never'],
 ]
 ---
 
-<Base title="How data broker removal works" og="how-it-works" description="How Sepia Privacy gets data brokers to delete you: legal letters from a private mailbox, opt-out forms, a deadline on every request, and monthly re-scans.">
-  <PageHead label="How it works" shape="envelope" title="Letters, forms, deadlines. Then it keeps you gone." lede="Sepia is an agent with one job, taking you off the market, and a short list of allowed moves. Here is every step, what it does at each, and what it will never do." />
+<Base title="How data broker removal works" og="how-it-works" description={`How Sepia Privacy asks data brokers to delete you: a free audit of ${audit.count} people-search sites, letters from a private mailbox, a deadline on every request, and a plain list of what it cannot do yet.`}>
+  <PageHead label="How it works" shape="envelope" title="Letters, replies, deadlines. Every step on record." lede="Sepia is an agent with one job, asking the companies that sell your data to delete it, and a short list of allowed moves. Here is every step, what it does at each, what is still in testing, and what it will never do." />
 
   <div class="wrap doc">
     <nav class="toc" aria-label="On this page">
@@ -63,49 +67,52 @@ const toc = [
     </nav>
 
     <article class="doc__body">
-      <section id="audit" class="s">
-        <h2 class="s__h">The audit</h2>
-        <div class="prose">
-          <p>Give your name, your city and the email addresses you use. Sepia searches the biggest people-search sites, the ones that show your address, phone, age and relatives to anyone who types your name, and saves a screenshot of every listing it finds.</p>
-          <p>You also get a report on all {registry.brokers} data brokers registered with California: who they are, how many deletion requests each one reported receiving in its latest filing, and how many it denied. The audit is free and doesn’t ask for a card.</p>
-        </div>
-      </section>
-
       <section id="authorize" class="s">
         <h2 class="s__h">Authorization</h2>
         <div class="prose">
-          <p>Privacy laws let you name an <strong>authorized agent</strong> to make requests for you. When you start a plan, you sign a one-page authorization that names Sepia Privacy as yours. That is the whole paperwork.</p>
-          <p>You confirm each email address with a link, so Sepia only ever claims addresses that are really yours. You can pause the agent or revoke the authorization from settings at any time.</p>
+          <p>Setup starts with your name, your state, and your city if you like. Before the audit runs or any letter goes out, you sign a one-page authorization that lets Sepia send deletion and opt-out requests in your name and handle the replies. The letters themselves are written in your name.</p>
+          <p>Every email address is confirmed before it can appear in a letter{SIGN_IN_EMAIL_IN_LETTERS ? ': your sign-in address when you sign in, any other with a link. Your sign-in address is always on the list today' : ', with a link sent to that address. The address you sign in with needs no link, and it is listed only if you add it'}. You can pause the agent in Settings at any time, which stops all sending. To withdraw the authorization, write to us and we stop for good.</p>
         </div>
       </section>
 
       <section id="mailbox" class="s">
         <h2 class="s__h">Your private mailbox</h2>
         <div class="prose">
-          <p>Sepia creates an address just for this, like <span class="ref">{profile.replyTo}</span>. Every letter goes out from it, and every broker reply, verification link and “we’re sorry to see you go” email lands there instead of your inbox.</p>
+          <p>Sepia creates an address just for this, like <span class="ref">{profile.replyTo}</span>. Every letter goes out from it and asks the broker to reply to it, so replies, verification links and “we’re sorry to see you go” emails land there and not in your inbox.</p>
+          <p>The letter also lists the email addresses on your profile that are confirmed for letters, because brokers match records by email. A broker can see those addresses. Sepia never connects to your own inbox.</p>
           <p>Each incoming message is checked against the broker’s real domains before the agent reads it, so a spoofed “please confirm your identity” email can’t steer it.</p>
+        </div>
+      </section>
+
+      <section id="audit" class="s">
+        <h2 class="s__h">The audit</h2>
+        <div class="prose">
+          <p>The audit starts as soon as you give your name and where you live, before you sign anything. Sepia searches with your name and state, and your city if you gave one. It reads {audit.count} people-search sites with plain code: {audit.list}. It saves a screenshot of each results page, and shows you a screenshot of up to {LISTING_SHOTS} listings per site that may be you.{AUDIT_MAY_USE_AI && ' If a listing is unclear, an AI model may open it to tell people with your name apart.'}</p>
+          <p>Sepia’s catalog has {audit.catalog} people-search sites. The audit does not read the other {audit.notScanned}: plain code cannot read them, and most turn automated browsers away. Your report names every one and says “not scanned”, so a clean audit is not mistaken for proof that you are not listed. With a plan, Sepia also tries those sites with an AI-driven browser. That search is in testing and many sites turn it away.</p>
+          <p>The audit is free and doesn’t ask for a card.</p>
         </div>
       </section>
 
       <section id="letters" class="s">
         <h2 class="s__h">The letters</h2>
         <div class="prose">
-          <p>Each letter is your own request, sent for you by Sepia as your authorized agent, and it says so. It names the law where you live, asks for an answer within that law’s deadline and carries a reference like <span class="ref">{REF}</span> in the subject, so every reply files itself against the right request. Where your state has no privacy law yet, the letter is a polite request, not a demand: one reminder follows, and no threat.</p>
-          <p>Letters go out {PACE.yearly.lettersPerDay} a day on a yearly plan, people-search sites and the most-requested brokers first. Reaching every broker takes about five weeks. A monthly plan sends {PACE.monthly.lettersPerDay} a day.</p>
+          <p>Sepia’s list has {coverage.label} companies for a US resident. The {coverage.emailLabel} with an email address get a letter. The other {coverage.formOnly} take requests only through a web form, which is in testing (see below). Most of these companies may hold nothing about you; the letter asks each one to say so. Each letter is your own request, sent for you by Sepia as your authorized agent, and it says so. It carries a reference like <span class="ref">{REF}</span> in the subject, so every reply files itself against the right request.</p>
+          <p>Where Sepia has a privacy law on file for the place you live, the letter names it and states the deadline. Where it has none, the letter is a polite request, not a demand: one reminder follows, no threat, and a broker may decline it.</p>
+          <p>Up to {LETTERS_PER_DAY} first letters go out per person per day on a yearly plan, people-search sites and the most-requested brokers first, so the first letters take about {weeksToWriteAll} weeks. A plan paid by the month sends {PACE.monthly.lettersPerDay} a day. The hosted service starts slower than that while its sending domain is new.</p>
         </div>
         <div class="laws">
-          <p class="label laws__h">The laws Sepia writes under · {usStates.length} US states + {abroad.length} more</p>
+          <p class="label laws__h">The laws the letters name · {usStates.length} US states + {abroad.length} more</p>
           <ul>
             {laws.map((l) => <li><span>{l.place}</span><span class="label">{l.short}</span><span class="label laws__d">{l.responseDays} days</span></li>)}
           </ul>
-          <p class="fine">Response windows as counted by the product. Most US laws allow one extension of up to 45 days if the business explains why in time.</p>
+          <p class="fine">These are the response windows the product counts, not legal advice.{!COUNSEL_REVIEWED && ` A lawyer has not reviewed this table yet. For ${noSection} of these laws the letter names the law without a section number.`} What each law requires of a data broker differs from place to place, and some of these laws may not reach data a broker collected from someone else.</p>
         </div>
       </section>
 
       <section id="clock" class="s">
-        <h2 class="s__h">The legal clock</h2>
+        <h2 class="s__h">The clock</h2>
         <div class="prose"><p>Every request has a due date from the day it was sent. Sepia counts it, and acts the day it passes.</p></div>
-        <figure class="bar" aria-label={`Timeline: letter sent on day 0, deadline on day ${ca.responseDays}, final notice on day ${reminderDay + REMINDER_GRACE_DAYS}, complaint packet on day ${total}.`}>
+        <figure class="bar" aria-label={`Timeline: letter sent on day 0, deadline on day ${ca.responseDays}, final notice on day ${reminderDay + REMINDER_GRACE_DAYS}, ready for a complaint on day ${total}.`}>
           <div class="bar__track" aria-hidden="true">
             {clock.map((c, i) => (
               <div class="bar__seg" style={`flex:${i === 0 ? 0 : c.day - clock[i - 1]!.day}`}>
@@ -115,7 +122,7 @@ const toc = [
               </div>
             ))}
           </div>
-          <figcaption class="fine">For a California request. The reminder goes out the day after the deadline; each later step only happens if the broker still hasn’t complied.</figcaption>
+          <figcaption class="fine">For a California request. The reminder goes out the day after the deadline; each later step only happens if the broker still hasn’t answered.</figcaption>
         </figure>
         <div class="doc__letter">
           <p class="label">The reminder, as sent · first letter {sentLabel}</p>
@@ -125,29 +132,37 @@ const toc = [
 
       <section id="replies" class="s">
         <h2 class="s__h">Replies and excuses</h2>
-        <div class="prose"><p>A model reads each reply and says which of a fixed set of things it means, quoting the line that shows it. The code, not the model, decides what happens next.</p></div>
+        <div class="prose"><p>An AI model reads each reply and says which of a fixed set of things it means, quoting the line that shows it. The code, not the model, decides what happens next. The reply text is sent to the AI provider to do this: see the <a href="/security">security page</a>.</p></div>
         <dl class="replies">{replies.map((r) => <div><dt>{r.said}</dt><dd>{r.does}</dd></div>)}</dl>
       </section>
 
       <section id="forms" class="s">
-        <h2 class="s__h">Forms and CAPTCHAs</h2>
+        <h2 class="s__h">Web forms <span class="label">in testing</span></h2>
         <div class="prose">
-          <p>Many people-search sites only accept removals through their own web form. Sepia opens it in its own browser, finds your listing, fills the form, gets past the CAPTCHA and submits, then saves a screenshot of the confirmation to the request.</p>
-          <p>It only types values from your profile, and it can’t upload files. If a form keeps failing, it stops after a few tries and goes on our own list to fix. Your request page shows the reason, and you are not asked to fill it in yourself. With the self-hosted version, forms are filled from your own home connection, which tends to see fewer CAPTCHAs.</p>
+          <p>Some brokers take requests only through a web form, and most people-search sites take opt-outs only through theirs. Sepia has a browser agent that opens the form, fills it with values from your profile and saves a screenshot. It cannot upload files. It may tick a box such as “I am authorized to act for this person” or “I agree to the privacy policy”, and nothing that would be untrue.</p>
+          <p>This part is built and in testing. It has not yet been proven on enough real sites to promise a result, and many sites block automated browsers or put a human check (CAPTCHA) in the way. Sepia cannot promise to get through one. When a form fails, the attempt is recorded with what happened, tried again later, and tracked so we can fix it. Your request page shows the reason, and where the broker has an address the request goes on by letter.</p>
+          {optOuts
+            ? <p>For a people-search site, the hosted service sends an opt-out only for a listing you confirmed is you. Some opt-outs end in a phone call, a text message or an account on the site{audit.handOff.length > 0 && ` (${audit.handOff.join(', ')} today)`}. Sepia cannot do those yet and tells you so.</p>
+            : <p>The hosted service does not send people-search opt-outs yet. It finds the listings, asks you which are yours and writes down what it would send. Sending is coming soon, and only for a listing you confirmed is you. Some opt-outs end in a phone call, a text message or an account on the site{audit.handOff.length > 0 && ` (${audit.handOff.join(', ')} today)`}. Sepia will not be able to do those.</p>}
         </div>
       </section>
 
       <section id="escalation" class="s">
-        <h2 class="s__h">Escalation</h2>
+        <h2 class="s__h">Complaints</h2>
         <div class="prose">
-          <p>When a broker ignores the reminder and the final notice, or refuses without a lawful reason, Sepia prepares a complaint packet for the right regulator, such as the {ca.regulator.name} or your state’s attorney general: what you asked, when, every letter and reply, in order.</p>
-          <p>You get one packet per regulator, with the regulator’s own filing page. You file it yourself, then tell Sepia. Sepia never files a complaint in your name. Where no privacy law covers you, there is no regulator to go to: Sepia sends one polite reminder and then closes the request as unanswered.</p>
+          <p>When a broker that a privacy law binds ignores the reminder and the final notice, or refuses twice, Sepia prepares a complaint packet for the regulator that takes it, such as the {ca.regulator.name} or a state attorney general: which broker, what you asked and when, the dated letters, the delivery records and the replies.</p>
+          <p>You get one packet per regulator, with the regulator’s own filing page. You file it yourself, then tell Sepia. Sepia never files a complaint in your name. Where Sepia has no privacy law on file for you, there is no regulator to go to: Sepia sends one polite reminder and then closes the request as unanswered.</p>
         </div>
       </section>
 
       <section id="stay" class="s">
-        <h2 class="s__h">Staying removed</h2>
-        <div class="prose"><p>Removal isn’t permanent by default: brokers buy fresh data and put you back up for sale. Sepia re-scans the people-search sites every month and files again when you show up.</p></div>
+        <h2 class="s__h">Checking again</h2>
+        <div class="prose"><p>Removal isn’t permanent: brokers buy fresh data. Sepia checks the people-search sites again every month{optOuts ? ', and a listing that returns after an opt-out is opened again' : ' and shows you what it finds'}. It does not yet write again to a broker that has already answered.</p></div>
+      </section>
+
+      <section id="limits" class="s">
+        <h2 class="s__h">What Sepia can’t do yet</h2>
+        <ul class="limits">{LIMITS.map((l) => <li>{l}</li>)}</ul>
       </section>
 
       <section id="never" class="s s--never ink">
@@ -205,6 +220,10 @@ const toc = [
   .replies dt { font-weight: 500; font-size: 1.0625rem; }
   .replies dd { margin: 0; color: var(--muted); }
   @media (min-width: 720px) { .replies div { grid-template-columns: 2fr 3fr; gap: 32px; } }
+
+  .s__h .label { color: var(--sepia); margin-left: 8px; vertical-align: middle; }
+  .limits { list-style: none; display: grid; gap: 0; }
+  .limits li { padding: 12px 0; border-top: 1px dashed var(--line); color: var(--muted); }
 
   .s--never { padding: 32px 24px; border-radius: 8px; max-width: none; }
   .never { list-style: none; display: grid; gap: 0; }

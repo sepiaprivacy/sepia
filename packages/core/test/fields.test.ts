@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { birthValues, disclosureLine, groupDisclosure, missingBirthDetail, PERSONAL_FIELD_IDS, personalFields, validBirthDate, type FieldSite } from '../src/index.ts'
+import { AI_RECIPIENT, birthValues, disclosureLine, formValues, groupDisclosure, missingBirthDetail, newRequest, PERSONAL_FIELD_IDS, personalFields, validBirthDate, type FieldSite, type PersonalFieldId, type Profile } from '../src/index.ts'
 
 const SITES: FieldSite[] = [
   { name: 'MyLife', formRequires: ['birthYear'], searchInputs: [] },
@@ -16,19 +16,21 @@ describe('personal field registry', () => {
       expect(f[id].label.length).toBeGreaterThan(2)
       expect(f[id].why).toMatch(/\.$/)
       expect(f[id].withoutIt.length).toBeGreaterThan(5)
-      expect(f[id].storage).toMatch(/Encrypted/)
+      // Where someone lives is stored as a country and a law id, readable: the disclosure must not call it encrypted.
+      if (id === 'jurisdiction') expect(f[id].storage).toMatch(/not encrypted/)
+      else expect(f[id].storage).toMatch(/Encrypted/)
       expect(f[id].storage).toMatch(/with your account/)
     }
   })
 
-  it('says who receives name and email, and that matching-only details go nowhere', () => {
+  it('says who receives name and email, and that matching-only details go to no broker or site', () => {
     const f = personalFields(SITES)
-    expect(disclosureLine(f.legalName).sentTo).toBe('Sent to every data broker we write to; people-search sites, to find your listing and remove it')
-    expect(f.emails.sentTo).toEqual(['Every data broker we write to (confirmed addresses only)'])
+    expect(disclosureLine(f.legalName).sentTo).toBe(`Sent to every data broker we write to; people-search sites, to find your listing and remove it; ${AI_RECIPIENT}`)
+    expect(f.emails.sentTo).toEqual(['Every data broker we write to (only the addresses confirmed for letters)', AI_RECIPIENT])
     for (const id of ['relatives', 'phones'] as const) {
       expect(f[id].sentTo).toEqual([])
       expect(f[id].usedFor).toEqual(['matching'])
-      expect(disclosureLine(f[id]).sentTo).toBe('Never sent anywhere')
+      expect(disclosureLine(f[id]).sentTo).toBe('Never sent to a broker or a site')
     }
     // Other names and past cities are searched for (apps/api people-search), so the sites' search boxes receive them.
     for (const id of ['otherNames', 'pastCities'] as const) {
@@ -38,13 +40,44 @@ describe('personal field registry', () => {
     }
   })
 
+  it('never says a detail is sent nowhere at all, or that brokers do not see the emails in letters', () => {
+    // A match can put a past city or a relative's name on an "Is this you?" card, and so in a phone notification.
+    const f = personalFields(SITES)
+    const all = PERSONAL_FIELD_IDS.map((id) => [f[id].why, f[id].withoutIt, f[id].storage, disclosureLine(f[id]).sentTo].join(' ')).join(' ')
+    expect(all).not.toMatch(/never sent anywhere/i)
+    expect(all).not.toMatch(/only (that|those) sites? gets? it[;.]/i)
+    expect(f.emails.why).toMatch(/brokers see these addresses/)
+    for (const id of ['pastCities', 'relatives'] as const) expect(f[id].storage).toMatch(/card says what matched.*notification/)
+  })
+
+  it('names the AI providers on every field whose value is put in a model prompt', () => {
+    // The values a broker's web form may be filled with go to the model word for word (services/browser prompt).
+    // Each key belongs to a disclosed field; a new key here without an owner fails this test.
+    const owner: Record<string, PersonalFieldId | null> = {
+      fullName: 'legalName', firstName: 'legalName', lastName: 'legalName', otherEmails: 'emails', city: 'place', region: 'place', country: 'jurisdiction',
+      email: null, // the Sepia mailbox, not something the person gave
+      requestText: 'jurisdiction', // names the law for where they live
+    }
+    const profile: Profile = { legalName: 'Jordan Kim', replyTo: 'jordan.k7x2@mail.example', knownEmails: ['jordan@example.com'], city: 'Oakland', region: 'CA', country: 'US', jurisdiction: 'us-ca' }
+    const f = personalFields(SITES)
+    for (const key of Object.keys(formValues(profile, newRequest('req-1a2b3c4d', 'northwind', 'us-ca')))) {
+      expect(owner, `formValues.${key} has no disclosed field`).toHaveProperty(key)
+      const id = owner[key]
+      if (id) expect(f[id].sentTo, `${id} goes into a form prompt`).toContain(AI_RECIPIENT)
+    }
+    // Birth details reach a model only through the form of a site that requires them (birthValues), or an age search.
+    expect(f.birthYear.sentTo.join(' ')).toMatch(/AI model provider/)
+    expect(f.birthDate.sentTo.join(' ')).toMatch(/AI model provider/)
+    expect(personalFields([{ name: 'Spokeo' }]).birthYear.sentTo).toEqual([])
+  })
+
   it('computes who gets a birth year or date from the catalog, not from the copy', () => {
     const f = personalFields(SITES)
     expect(f.birthYear.sites).toEqual(['MyLife'])
-    expect(f.birthYear.sentTo).toEqual(['MyLife, whose opt-out requires it'])
+    expect(f.birthYear.sentTo).toEqual(['MyLife, whose opt-out requires it', 'The AI model provider (through OpenRouter) that fills that form or runs that search'])
     expect(f.birthYear.usedFor).toEqual(['matching', 'opt_out_forms'])
     expect(f.birthDate.sites).toEqual(['CheckPeople'])
-    expect(disclosureLine(f.birthDate)).toEqual({ usedFor: 'Used for opt-out forms', sentTo: 'Sent to CheckPeople, whose opt-out requires it' })
+    expect(disclosureLine(f.birthDate)).toEqual({ usedFor: 'Used for opt-out forms', sentTo: 'Sent to CheckPeople, whose opt-out requires it; the AI model provider (through OpenRouter) that fills that form or runs that search' })
 
     const none = personalFields([{ name: 'Spokeo' }])
     expect(none.birthYear.sentTo).toEqual([])
@@ -54,7 +87,7 @@ describe('personal field registry', () => {
 
     const age = personalFields([{ name: 'AgeSite', searchInputs: ['name', 'age'] }])
     expect(age.birthYear.usedFor).toContain('search')
-    expect(age.birthYear.sentTo).toEqual(['AgeSite, as an age in the search'])
+    expect(age.birthYear.sentTo).toEqual(['AgeSite, as an age in the search', 'The AI model provider (through OpenRouter) that fills that form or runs that search'])
   })
 
   it('groups fields under one line', () => {
@@ -63,6 +96,21 @@ describe('personal field registry', () => {
     expect(g.label).toBe('City and state and where you live')
     expect(g.usedFor).toEqual(['letters', 'search', 'matching', 'opt_out_forms'])
     expect(g.required).toBe(true)
+  })
+
+  it('never calls a whole group encrypted when one of its fields is not', () => {
+    const f = personalFields(SITES)
+    // The group Settings shows as one line.
+    const g = groupDisclosure([f.legalName, f.place, f.jurisdiction]).storage
+    expect(g).toBe(
+      'Full legal name and city and state: encrypted before it is stored. Where you live: stored as a country and a law, not encrypted. In your data export; deleted from Sepia with your account. Requests already sent cannot be recalled.',
+    )
+    expect(g).toMatch(/not encrypted/)
+    expect(g).toMatch(/cannot be recalled/)
+    // Fields that are stored the same way keep the one plain text.
+    expect(groupDisclosure([f.legalName, f.place]).storage).toBe(f.legalName.storage)
+    // A sentence only one field has is not said of the others.
+    expect(groupDisclosure([f.legalName, f.phones]).storage).toMatch(/^Full legal name: requests already sent cannot be recalled\. Phone numbers: never sent to a data broker or a people-search site\. Your agent compares it .* Encrypted before it is stored\./)
   })
 })
 

@@ -1,20 +1,19 @@
 ---
 id: 2026-12-what-your-agent-does
 subject: What happens after your free audit
-preheader: The audit shows who has your details. Here is how they come down.
+preheader: The audit checks the sites Sepia can read. Here is what a plan adds.
 segment: free_not_upgraded
 ---
-Thanks for trying Sepia. Your free audit shows which people-search sites list you. Here is what happens if you let your agent take it from there.
+Thanks for trying Sepia. Your free audit checked the people-search sites Sepia can read. Here is what happens if you let your agent take it from there.
 
 ## What your agent does
 
-- **Writes to every registered data broker** in your name, citing the privacy law where you live, from a private mailbox so your own inbox stays out of it.
-- **Removes your people-search listings** through each site's own opt-out, and confirms the emails they send back.
-- **Answers the replies.** When a broker asks for more, refuses, or goes quiet, your agent follows up and keeps the deadline.
-- **Checks again every month**, because listings come back.
+- **Writes to the brokers on its list** in your name, from a private mailbox. The letter names the privacy law for where you live if Sepia has one on file, and is a polite request if it does not.
+- **Answers the replies.** When a broker asks for an ID, says it cannot find you, refuses or goes quiet, your agent follows up and tracks the deadline.
+- **Checks the people-search sites again every month** and shows you what it finds. It does not send the sites' opt-out forms for you yet.
 
-You see every letter, reply and screenshot in the app, and you can pause it at any time.
+Sepia cannot promise that a broker or a site deletes you. You see every letter, reply and screenshot in the app, and you can pause it at any time.
 
-[Remove my listings]({{pricing_url}}){.button}
+[See the plans]({{pricing_url}}){.button}
 
-Not ready? The audit stays free, and your agent re-checks the sites every month.
+Not ready? The audit stays free.

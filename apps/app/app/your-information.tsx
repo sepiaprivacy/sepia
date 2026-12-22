@@ -17,8 +17,8 @@ import { space } from '../src/theme/tokens'
 const GROUPS: { title: string; note: string; ids: PersonalFieldId[] }[] = [
   { title: 'What letters use', note: 'Sent to the data brokers Sepia writes to in your name.', ids: ['legalName', 'emails', 'place', 'jurisdiction'] },
   { title: 'What helps find your listings', note: 'Typed into people-search sites’ own search, like your name and city, to find listings under an old name or address.', ids: ['otherNames', 'pastCities'] },
-  { title: 'What helps recognise your listings', note: 'Compared with people-search listings on our side. Never sent.', ids: ['phones', 'relatives'] },
-  { title: 'Birth details', note: 'Optional. Sent only to a site that won’t remove you without them.', ids: ['birthYear', 'birthDate'] },
+  { title: 'What helps recognise your listings', note: 'Compared with people-search listings on our side. Never sent to a broker or a site.', ids: ['phones', 'relatives'] },
+  { title: 'Birth details', note: 'Optional. Sent only to a site that won’t remove you without them, and to the AI model that fills its form.', ids: ['birthYear', 'birthDate'] },
   { title: 'Family', note: 'Only when you invite someone to your household.', ids: ['inviteEmail'] },
   { title: 'Email from Sepia', note: 'Optional, and off unless you turn it on.', ids: ['productUpdates'] },
   { title: 'Waitlist', note: 'Only if you joined the waitlist before Sepia opened.', ids: ['waitlistEmail'] },
@@ -34,13 +34,13 @@ const RECORDED: { what: string; detail: string }[] = [
 
 const NEVER = ['ID numbers or Social Security numbers', 'Driver’s licenses or passports', 'Photos or selfies', 'Any identity document']
 
-/** "What we do with your information": every personal field, generated from the field registry. */
+/** "What we do with your information": each field in the registry, generated from it. */
 export default function YourInformation() {
   const { c } = useTheme()
   return (
     <>
       <Stack.Screen options={{ title: 'Your information' }} />
-      <Screen width="column" topInset={false} title="What we do with your information" subtitle="Everything Sepia may ask you for, what it is used for, and who receives it.">
+      <Screen width="column" topInset={false} title="What we do with your information" subtitle="Everything Sepia may ask you for, what it is used for, and who receives it. The companies that run the service for us (hosting, email delivery, AI) are listed in the privacy policy.">
         {GROUPS.map((g) => (
           <View key={g.title} style={{ gap: space.sm }}>
             <View>
@@ -121,8 +121,8 @@ export default function YourInformation() {
         </View>
 
         <Text variant="caption" tone="faint">
-          What you type into the fields above is encrypted before it is stored. All of it is included when you download your data and deleted with your account. Sites named here come
-          from the catalog your agent uses, so this page changes when a site’s form does.
+          Each detail above says how it is stored. All of it is included when you download your data and deleted from Sepia with your account. Requests already sent cannot be
+          recalled. Sites named here come from the catalog your agent uses, so this page changes when a site’s form does.
         </Text>
       </Screen>
     </>

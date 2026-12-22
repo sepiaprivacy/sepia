@@ -15,13 +15,24 @@ describe('waitlist env', () => {
   it('is on in cloud and off in dev and self by default; SITE_ORIGIN adds origins', () => {
     const cloud = { MODE: 'cloud', BETTER_AUTH_SECRET: 'x'.repeat(32), ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'), PUBLIC_URL: 'https://api.example.com', APP_URL: 'https://app.example.com' }
     expect(loadEnv(cloud).waitlistMode).toBe('on')
-    // Opening sign-ups in cloud needs billing live or the explicit override (test/env.test.ts).
-    expect(loadEnv({ ...cloud, WAITLIST_MODE: 'off', ALLOW_OPEN_BETA: '1' }).waitlistMode).toBe('off')
+    // Opening sign-ups in cloud needs billing live or the explicit override (test/env.test.ts), and a named company.
+    expect(loadEnv({ ...cloud, WAITLIST_MODE: 'off', ALLOW_OPEN_BETA: '1', COMPANY_POSTAL_ADDRESS: 'Example Labs LLC, 1 Example Street, Springfield, OH 45501' }).waitlistMode).toBe('off')
     expect(loadEnv(cloud).siteOrigins).toEqual([SITE])
     expect(loadEnv({ ...cloud, SITE_ORIGIN: 'https://a.example/, https://b.example' }).siteOrigins).toEqual(['https://a.example', 'https://b.example'])
     expect(loadEnv({ MODE: 'dev' }).waitlistMode).toBe('off')
     expect(loadEnv({ MODE: 'dev' }).siteOrigins).toContain('http://localhost:4321')
     expect(() => loadEnv({ MODE: 'dev', WAITLIST_MODE: 'maybe' })).toThrow(/WAITLIST_MODE/)
+  })
+
+  it('the hosted service cannot open sign-ups before the company is named', () => {
+    const cloud = { MODE: 'cloud', BETTER_AUTH_SECRET: 'x'.repeat(32), ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'), PUBLIC_URL: 'https://api.example.com', APP_URL: 'https://app.example.com' }
+    // The site's own switch (PUBLIC_WAITLIST) is not what creates accounts: this one is, so it carries the same rule.
+    expect(() => loadEnv({ ...cloud, WAITLIST_MODE: 'off' })).toThrow(/WAITLIST_MODE=off opens sign-ups.*COMPANY_POSTAL_ADDRESS/)
+    expect(() => loadEnv({ ...cloud, WAITLIST_MODE: 'off', COMPANY_POSTAL_ADDRESS: '  ' })).toThrow(/COMPANY_POSTAL_ADDRESS/)
+    // Closed sign-ups need no company yet. Outside cloud mode the rule does not apply (self mode shares that branch;
+    // it is not loaded here because loading it writes a key file).
+    expect(loadEnv(cloud).waitlistMode).toBe('on')
+    expect(loadEnv({ MODE: 'dev', WAITLIST_MODE: 'off' }).waitlistMode).toBe('off')
   })
 
   it('rate limiter: a fixed window per key', () => {

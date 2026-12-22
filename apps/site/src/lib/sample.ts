@@ -45,7 +45,7 @@ export const sentLabel = new Date(SENT).toLocaleDateString('en-US', { month: 'lo
 export const timeline = [
   { day: 0, date: day(0), kind: 'sent', title: 'Letter sent', body: `From Jordan's private Sepia mailbox to ${broker.email}. The ${ca.short} clock starts.`, tag: 'request' },
   { day: 3, date: day(3), kind: 'excuse', title: '“Please attach a copy of your driver’s license.”', body: 'Sepia reads the reply, recognizes the ID demand, and answers with the refusal letter. No document leaves your account.', tag: 'refuse_id' },
-  { day: ca.responseDays, date: day(ca.responseDays), kind: 'clock', title: `Day ${ca.responseDays}. No answer.`, body: 'The legal deadline passes. Sepia logs it and keeps counting.', tag: 'deadline' },
-  { day: ca.responseDays + 1, date: day(ca.responseDays + 1), kind: 'reminder', title: 'Reminder sent', body: `Same thread, same reference, ${REMINDER_GRACE_DAYS} days to comply. Still nothing? A final notice gives them ${NOTICE_GRACE_DAYS} more before a complaint to the ${ca.regulator.name}.`, tag: 'reminder' },
-  { day: ca.responseDays + 6, date: day(ca.responseDays + 6), kind: 'done', title: 'Deleted. Confirmed in writing.', body: 'The broker’s confirmation is filed with the request, next to every letter and reply. Re-checked on the next monthly scan.', tag: 'deleted' },
+  { day: ca.responseDays, date: day(ca.responseDays), kind: 'clock', title: `Day ${ca.responseDays}. No answer.`, body: 'The deadline in the letter passes. Sepia logs it and keeps counting.', tag: 'deadline' },
+  { day: ca.responseDays + 1, date: day(ca.responseDays + 1), kind: 'reminder', title: 'Reminder sent', body: `Same thread, same reference, ${REMINDER_GRACE_DAYS} days to comply. Still nothing? A final notice gives them ${NOTICE_GRACE_DAYS} more. After that the request is marked ready for a complaint to the ${ca.regulator.name}, which you file yourself.`, tag: 'reminder' },
+  { day: ca.responseDays + 6, date: day(ca.responseDays + 6), kind: 'done', title: 'Deleted. Confirmed in writing.', body: 'The broker’s confirmation is filed with the request, next to every letter and reply.', tag: 'deleted' },
 ]

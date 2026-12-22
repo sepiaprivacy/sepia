@@ -210,7 +210,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
     <Step center footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
       <View style={{ alignItems: 'center', gap: space.md }}>
         <Sepia pose="envelope" size={150} />
-        <SepiaSays>Brokers write back here, not to your inbox.</SepiaSays>
+        <SepiaSays>Brokers are asked to reply here, not to your inbox.</SepiaSays>
       </View>
       <View style={{ gap: space.md }}>
         <Text variant="headline" tone="muted" center>
@@ -226,8 +226,8 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
         <Reveal delay={500}>
           <Lead>
             {selfMode
-              ? 'Replies come back to this mailbox and your agent reads them.'
-              : `Letters go out from it and replies come back to it, so brokers have no reason to write to ${who.dep ? `${who.first}'s` : 'your'} own inbox. The letters themselves list only the email addresses you chose, so brokers can find the records.`}
+              ? 'Letters ask brokers to reply to this mailbox, and your agent reads the replies there.'
+              : `Letters go out from it and ask brokers to reply to it, so brokers have no reason to write to ${who.dep ? `${who.first}'s` : 'your'} own inbox. The letters themselves list only the email addresses you chose, so brokers can find the records.`}
           </Lead>
         </Reveal>
       </View>

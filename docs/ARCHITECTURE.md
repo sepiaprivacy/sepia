@@ -1,9 +1,10 @@
 # Sepia — Architecture
 
-A hosted service that gets people's personal data deleted from data brokers. Each customer has an AI agent that
-works for them continuously. It sends the legal requests from a mailbox we host for them, reads and answers the
-replies, fills in broker web forms (CAPTCHAs included) in its own browser, chases deadlines and escalates to
-regulators. The customer watches it on a dashboard.
+A service, hosted or run yourself, that asks data brokers to delete people's personal data. Each customer has an AI
+agent that works for them continuously. It sends the requests from a mailbox we host for them, reads and answers the
+replies, tries broker web forms in its own browser (in testing; a site's human check can stop a form), tracks
+deadlines and marks a request that is still refused as ready for a complaint, which the customer files. The customer
+watches it on a dashboard. What is proven and what is not: ROADMAP.md.
 
 Design goals: **agent-first**, **cheap** (about $12/month for the server), **runs the same locally and in the cloud**, and
 **built on AWS**.

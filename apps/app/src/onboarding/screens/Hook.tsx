@@ -33,7 +33,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
           <>
             <Headline size="display" text="You're in. Now let's take your name back." highlight="take your name back" />
             <Lead>
-              {COVERAGE_LABEL} data brokers and people-search sites buy and sell names, addresses, phone numbers and habits. Two questions, and you see where you are listed. Then, if you want, Sepia asks them to delete it.
+              Sepia has {COVERAGE_LABEL} data brokers and people-search sites on its list: companies that buy and sell names, addresses, phone numbers and habits. Two questions, and you see where you are listed. Then, if you want, Sepia asks them to delete it.
             </Lead>
           </>
         )}
@@ -51,7 +51,7 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
   const name = ctl.data.legalName
   const words = name.trim().split(/\s+/).filter(Boolean)
   const valid = name.trim().length >= 2 && name.trim().length <= 120 && words.length >= 2
-  const error = touched && !valid ? (words.length < 2 ? 'Add the last name too — brokers file people by full name.' : 'Enter the full legal name.') : null
+  const error = touched && !valid ? (words.length < 2 ? 'Add the last name too. Brokers file people by full name.' : 'Enter the full legal name.') : null
   return (
     <Step footer={<Cta label="Continue" disabled={!valid} onPress={ctl.next} />}>
       <Sepia pose="neutral" size={96} />

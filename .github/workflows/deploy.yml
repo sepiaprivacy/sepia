@@ -5,7 +5,10 @@
 #   Repository variables:  API_HOST (api.example.com), APP_HOST (app.example.com; the marketing site links to it,
 #                          default app.sepiaprivacy.com), DEPLOY_ENABLED ("true" once the server is ready),
 #                          DEPLOY_USER (optional, default "ubuntu"), PUBLIC_WAITLIST (optional, default "true":
-#                          the site's sign-up CTAs open the waitlist; "false" once sign-ups open, docs/deploy.md)
+#                          the site's sign-up CTAs open the waitlist; "false" once sign-ups open, docs/deploy.md),
+#                          PUBLIC_LEGAL_ENTITY, PUBLIC_LEGAL_ADDRESS, PUBLIC_LEGAL_EFFECTIVE (the company, postal
+#                          address and YYYY-MM-DD date the terms and privacy policy carry; required once
+#                          PUBLIC_WAITLIST is "false", or the site build fails)
 #   Repository secrets:    LIGHTSAIL_HOST (static IP), LIGHTSAIL_SSH_KEY (private key for DEPLOY_USER),
 #                          LIGHTSAIL_KNOWN_HOSTS (required; `ssh-keyscan -t ed25519 <ip>` output, checked against the
 #                          key shown in the Lightsail console once. The deploy refuses a server it cannot identify)
@@ -86,6 +89,9 @@ jobs:
             PUBLIC_APP_URL=https://${{ vars.APP_HOST || 'app.sepiaprivacy.com' }}
             PUBLIC_API_URL=https://${{ vars.API_HOST || 'api.sepiaprivacy.com' }}
             PUBLIC_WAITLIST=${{ vars.PUBLIC_WAITLIST || 'true' }}
+            PUBLIC_LEGAL_ENTITY=${{ vars.PUBLIC_LEGAL_ENTITY }}
+            PUBLIC_LEGAL_ADDRESS=${{ vars.PUBLIC_LEGAL_ADDRESS }}
+            PUBLIC_LEGAL_EFFECTIVE=${{ vars.PUBLIC_LEGAL_EFFECTIVE }}
             EXPO_PUBLIC_WAITLIST=${{ vars.EXPO_PUBLIC_WAITLIST }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
