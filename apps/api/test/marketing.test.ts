@@ -319,7 +319,7 @@ describe.skipIf(!DATABASE_URL)('the lifecycle email', () => {
     expect(pm.sent.map((m) => m.to)).toEqual(['due@example.com'])
     const mail = pm.sent[0]!
     expect(mail.subject).toBe('Your audit found 3 listings')
-    expect(mail.text).toContain('Remove my listings')
+    expect(mail.text).toContain('See the plans')
     expect(mail.text).not.toMatch(/\bpay\b/i)
     expect(mail.html).toContain(POSTAL)
     expect((await h.deps.store.listSends(LIFECYCLE_AUDIT_ID)).map((s) => s.userId)).toEqual([due])

@@ -34,7 +34,8 @@ Status labels: **live** (in production), **built** (code and tests exist, not ye
 - **Live:** sepiaprivacy.com, app.sepiaprivacy.com and api.sepiaprivacy.com on one Lightsail server (about $12/month
   fixed), deployed on every push to `main`. The iPhone, Android and web apps are one Expo codebase.
 - **Built:** legal letters from a private per-customer mailbox, reply handling, deadlines and escalation, the
-  form-filling browser agent with in-browser CAPTCHA solving, households, data export and account deletion.
+  form-filling browser agent (in testing; a site's human check can stop it), households, data export and account
+  deletion.
 - **Broker data:** 1,009 companies (California, Oregon and Texas registries, reported brokers, EU and UK brokers); 721
   can be written to for a US resident, 844 overall. Platforms (59) and phone companies (13) are kept for account
   deletion and opt-outs.
@@ -64,11 +65,12 @@ Make removal work end to end, prove it, launch.
 | --- | --- | --- |
 | Deletion and opt-out letters by email from a private per-customer mailbox | built | 19 US state laws, GDPR, UK, Canada; polite requests in other states |
 | Replies read and answered: deleted, needs more info, wants ID (refused), use our form, refused (challenged) | built | |
-| Deadlines, reminders, final notices, complaint packets for regulators | built | |
+| Deadlines, reminders, final notices | built | A request that is still refused is marked "ready for a complaint" |
+| Complaint packet for the customer to file: which broker, dated letters, delivery records, replies, the regulator's filing link | next | Sepia never files in the customer's name. Marked `soon` in `plans.ts` until it ships |
 | Broker list merged from the MIT-licensed gary23w/f-ck_data_brokers data | built | 1,009 companies; letters only go to brokers that cover the customer |
 | Vermont registry and other states' registries as they appear | next | |
 | Parent companies: one request covers every brand a company runs | next | Fewer letters, fewer duplicate replies |
-| Filing the complaints, not just drafting them (state attorneys general, CalPrivacy, ICO, Canadian commissioners), with the customer's consent | later | Turns "complaint ready" into actual pressure |
+| Filing complaints for the customer (state attorneys general, CalPrivacy, ICO, Canadian commissioners) | parked | Decided: the customer files, from the packet Sepia prepares |
 | Broker intelligence: per-broker record of what works (email, form, which model), response times, refusal patterns | building | `broker_stats` exists; feeds routing and the transparency report |
 
 **People-search sites**

@@ -14,7 +14,7 @@ Prices are AWS list prices in us-east-1, checked December 2026 (lightsail and SE
 | S3 requests (a few thousand PUT/GET) | $0.005 / 1,000 PUT, $0.0004 / 1,000 GET | ~$0.02 |
 | SNS HTTPS notifications | first 100,000/month free, then $0.60/million | $0.00 |
 | Route 53 hosted zones (only if your DNS is in Route 53) | $0.50 per zone | $0.00–1.00 |
-| GitHub Actions + GHCR (private repo, within the free minutes/storage) | free tier | $0.00 |
+| GitHub Actions + GHCR (public repo) | free | $0.00 |
 | **Total** | | **≈ $12.25 (≈ $13.25 with two Route 53 zones)** |
 
 Why not $10: since AWS started charging for public IPv4, the 2 GB plan with an IPv4 address costs $12; the $10 plan
@@ -29,6 +29,10 @@ emails a month.
 
 ## Variable cost per customer
 
+These rows are estimates made before any real customer. Only the figures under "What keeps it inside the price" were
+measured. Outbound mail now goes through Postmark (aws-setup.md), so the SES outbound row is the old estimate:
+Postmark's price has to be put in its place. Do not quote the "All in" row as a margin (see PRICING.md).
+
 | Item | Unit price | Per customer, first month | Per customer, later months |
 |---|---|---|---|
 | SES outbound (letters, reminders, notices) | $0.10 / 1,000 emails | ~800 emails → $0.08 | ~150 → $0.02 |
@@ -41,7 +45,9 @@ emails a month.
 | **All in** | | **≈ $1–3.50** | **≈ $0.20–0.60** |
 
 Model calls dominate. The cost per form run and per turn is recorded per model (see ARCHITECTURE.md §3), so the
-cheapest model that still succeeds can be chosen from data.
+cheapest model that still succeeds can be chosen from data. The decided bound is a cap on model spend per profile:
+$3 a month and $25 a year by default, set by env. Over the cap, AI work stops for that profile and code-only work
+continues.
 
 ### What keeps it inside the price
 
