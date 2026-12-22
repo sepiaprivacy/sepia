@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { View } from 'react-native'
 import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { DependentInput, InviteInput, type Household, type HouseholdMember } from '@sepia/contracts'
+import { DependentInput, InviteInput, REMOVED_DEPENDENT_DAYS, type Household, type HouseholdMember } from '@sepia/contracts'
 import { api, queryKeys, useHousehold, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { useConfirm } from '../src/components/Confirm'
@@ -13,6 +13,8 @@ import { Button, Card, Checkbox, Divider, ErrorState, Field, Loading, Notice, Se
 import { MemberIdentity, TotalsLine } from '../src/family/components'
 import { Sepia } from '../src/guide/Sepia'
 import { familiesEnabled } from '../src/lib/config'
+import { useBilling } from '../src/billing/useBilling'
+import { longDate, shortDate } from '../src/lib/format'
 import { haptics } from '../src/lib/haptics'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
 import { useLayout } from '../src/theme/ThemeProvider'
@@ -62,6 +64,7 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
     },
   })
   const valid = name.trim().length >= 1 && name.trim().length <= 80
+  const beta = useBilling().status?.mode !== 'live'
   return (
     <>
       <Card style={{ gap: space.lg }}>
@@ -77,14 +80,14 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
         <Field label="Household name" value={name} onChangeText={setName} placeholder="The Rivera family" autoFocus={autoFocus} maxLength={80} onSubmitEditing={() => valid && create.mutate()} error={errorText(create.error)} />
         <Button label="Create household" size="lg" disabled={!valid} loading={create.isPending} onPress={() => create.mutate()} />
         <Text variant="caption" tone="faint">
-          Sepia Family is $149/year for up to 4 people, and free while we're in beta.
+          {beta ? "Sepia Family covers up to 4 people. It is free while we're in beta." : 'Sepia Family is $149/year for up to 4 people. You choose it under Plan in Settings.'}
         </Text>
       </Card>
       <Card style={{ gap: space.sm }}>
         <Text variant="bodyStrong">What family members can see</Text>
         <Text tone="muted" variant="callout">
-          Adults see each other's progress totals only: how many brokers were contacted and removed. Never letters, replies, emails or tasks. You open a dependent's full profile only if you
-          manage them.
+          The owner and admins see each adult's name and progress totals: how many companies were written to and how many requests are closed. Never letters, replies, emails or tasks.
+          Other members see only who is in the household, not names. You open a dependent's full profile only if you manage them.
         </Text>
       </Card>
     </>
@@ -115,6 +118,14 @@ function HouseholdView({ h, wide }: { h: Household; wide: boolean }) {
     },
     onError: (e) => setError(errorText(e)),
   })
+  const restore = useMutation({
+    mutationFn: (profileId: string) => api.restoreDependent(profileId),
+    onSuccess: (next) => {
+      haptics.success()
+      apply(next)
+    },
+    onError: (e) => setError(errorText(e)),
+  })
   const leave = useMutation({
     mutationFn: () => api.leaveHousehold(),
     onSuccess: async () => {
@@ -133,7 +144,7 @@ function HouseholdView({ h, wide }: { h: Household; wide: boolean }) {
         : m.kind === 'dependent'
           ? await confirm({
               title: `Remove ${who}?`,
-              message: `${who} leaves the household and their agent stops, so no new letters go out. Their data is kept (not deleted): to erase it for good, open their profile and use "Delete ${memberFirstName(m)}'s data permanently" in Settings first.`,
+              message: `${who} leaves the household and their agent stops: no new letters, and mail to their Sepia mailbox is no longer stored. Their data is kept for ${REMOVED_DEPENDENT_DAYS} days, during which you can restore them or delete the data for good from this screen. After that it is deleted automatically.`,
               confirmLabel: `Remove ${memberFirstName(m)}`,
               destructive: true,
             })
@@ -150,6 +161,15 @@ function HouseholdView({ h, wide }: { h: Household; wide: boolean }) {
     setError(null)
     const owner = meMember?.role === 'owner'
     const others = h.members.some((m) => !m.isMe)
+    if (owner && !others && h.removed?.length) {
+      await confirm({
+        title: 'Someone you removed is still here',
+        message: 'Their data is still held. Delete it for good or restore them first, so nobody is left with data that no one can delete.',
+        confirmLabel: 'OK',
+        alertOnly: true,
+      })
+      return
+    }
     if (owner && others) {
       await confirm({
         title: "You're the owner",
@@ -188,7 +208,7 @@ function HouseholdView({ h, wide }: { h: Household; wide: boolean }) {
           ))}
         </Card>
         <Text variant="caption" tone="faint">
-          Other adults' letters, replies and emails are private to them. You see their totals only.
+          Other adults' letters, replies and emails are private to them. The owner and admins see their totals only.
         </Text>
       </View>
 
@@ -211,6 +231,38 @@ function HouseholdView({ h, wide }: { h: Household; wide: boolean }) {
           <Text variant="caption" tone="faint">
             They join when they open the email, create their account and accept.
           </Text>
+        </View>
+      ) : null}
+
+      {h.removed?.length ? (
+        <View style={{ gap: space.sm }}>
+          <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
+            Removed, data still held
+          </Text>
+          <Card padded={false}>
+            {h.removed.map((r, i) => (
+              <View key={r.profileId}>
+                {i > 0 ? <Divider /> : null}
+                <View style={{ padding: space.lg, gap: space.md }}>
+                  <View style={{ gap: 2 }}>
+                    <Text variant="bodyStrong">{r.name ?? 'A dependent'}</Text>
+                    <Text variant="caption" tone="muted">
+                      Removed {shortDate(r.removedAt)}. Their agent is stopped. Their data is deleted automatically on {longDate(r.deleteAt)} unless you restore them or delete it sooner.
+                    </Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+                    <Button label="Restore" size="sm" variant="secondary" icon="arrow-undo-outline" disabled={full} loading={restore.isPending && restore.variables === r.profileId} onPress={() => restore.mutate(r.profileId)} />
+                    <Button label="Delete permanently" size="sm" variant="danger" icon="trash-outline" onPress={() => router.push({ pathname: '/delete-account', params: { profile: r.profileId } })} />
+                  </View>
+                  {full ? (
+                    <Text variant="caption" tone="faint">
+                      Every seat is taken, so they cannot be restored right now.
+                    </Text>
+                  ) : null}
+                </View>
+              </View>
+            ))}
+          </Card>
         </View>
       ) : null}
 
@@ -272,11 +324,56 @@ function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy }: { m: H
         </View>
       </View>
       {m.totals ? <TotalsLine totals={m.totals} who={m.isMe ? 'you' : 'them'} /> : !m.isMe && m.kind === 'adult' ? <Text variant="caption" tone="faint">Progress is private.</Text> : null}
+      {canOpen && m.relationship === 'managed_adult' && m.onboardingStep === 'done' ? <ShareLink m={m} /> : null}
       {canOpen && !ownProfileReady && m.onboardingStep !== 'done' ? (
         <Text variant="caption" tone="warn">
           Finish your own setup first: you sign {memberFirstName(m)}'s authorization with your own saved legal name.
         </Text>
       ) : null}
+    </View>
+  )
+}
+
+/**
+ * An adult who is managed has no login. This mails them a private link to a page that shows what is done in their
+ * name and lets them stop it. The address is used once for that email and is not kept.
+ */
+function ShareLink({ m }: { m: HouseholdMember }) {
+  const [open, setOpen] = useState(false)
+  const [email, setEmail] = useState('')
+  const [sentTo, setSentTo] = useState<string | null>(null)
+  const first = memberFirstName(m)
+  const send = useMutation({
+    mutationFn: () => api.shareView(m.profileId, email.trim()),
+    onSuccess: () => {
+      haptics.success()
+      setSentTo(email.trim())
+      setEmail('')
+      setOpen(false)
+    },
+  })
+  const valid = InviteInput.safeParse({ email: email.trim(), role: 'member' }).success
+  return (
+    <View style={{ gap: space.sm }}>
+      <Text variant="caption" tone="muted">
+        {first} has no login. Send {first} a private link to see what Sepia does in their name, and to stop it if they want.
+      </Text>
+      {sentTo ? (
+        <Text variant="caption" tone="brand" aria-live="polite">
+          Link sent to {sentTo}. It works for 90 days.
+        </Text>
+      ) : null}
+      {open ? (
+        <>
+          <Field label={`${first}'s email`} value={email} onChangeText={setEmail} placeholder="name@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="off" autoCorrect={false} error={errorText(send.error)} help="Used once to send the link. Sepia does not keep it." />
+          <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+            <Button label="Send the link" size="sm" icon="paper-plane-outline" disabled={!valid} loading={send.isPending} onPress={() => send.mutate()} />
+            <Button label="Cancel" size="sm" variant="ghost" onPress={() => setOpen(false)} />
+          </View>
+        </>
+      ) : (
+        <Button label={sentTo ? 'Send a new link' : `Send ${first} their link`} size="sm" variant="secondary" icon="link-outline" onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start' }} />
+      )}
     </View>
   )
 }

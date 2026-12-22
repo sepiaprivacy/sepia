@@ -8,7 +8,7 @@ import { space } from '../theme/tokens'
 
 export const ROLE_LABEL: Record<HouseholdRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 
-/** "131 removed · 74 waiting · 2 need them" (totals are all anyone sees of another adult). */
+/** "131 closed · 74 waiting · 2 need them" (totals are all anyone sees of another adult). "Closed" is deletions, opt-outs and "no data held" together. */
 export function TotalsLine({ totals, who }: { totals: NonNullable<HouseholdMember['totals']>; who: 'you' | 'them' }) {
   const { c } = useTheme()
   if (!totals.contacted) {
@@ -19,13 +19,13 @@ export function TotalsLine({ totals, who }: { totals: NonNullable<HouseholdMembe
     )
   }
   const items: [number, string, string?][] = [
-    [totals.removed, 'removed', c.group.removed],
+    [totals.removed, 'closed', c.group.removed],
     [totals.waiting, 'waiting'],
     [totals.contacted, 'contacted'],
   ]
   return (
     <View style={{ gap: 6 }}>
-      <View style={{ height: 6, borderRadius: 6, backgroundColor: c.sunken, overflow: 'hidden', flexDirection: 'row' }} accessibilityLabel={`${totals.removed} of ${totals.contacted} brokers removed`}>
+      <View style={{ height: 6, borderRadius: 6, backgroundColor: c.sunken, overflow: 'hidden', flexDirection: 'row' }} accessibilityLabel={`${totals.removed} of ${totals.contacted} requests closed`}>
         <View style={{ flex: totals.removed, backgroundColor: c.group.removed }} />
         <View style={{ flex: totals.waiting, backgroundColor: c.group.waiting, opacity: 0.55 }} />
         <View style={{ flex: Math.max(0, totals.contacted - totals.removed - totals.waiting) }} />
@@ -52,7 +52,8 @@ export function TotalsLine({ totals, who }: { totals: NonNullable<HouseholdMembe
 /** Avatar, name and the role/kind/status badges for one member. */
 export function MemberIdentity({ m }: { m: HouseholdMember }) {
   const invited = m.status === 'invited'
-  const name = m.isMe ? `${m.name ?? 'You'} (you)` : invited ? (m.inviteEmail ?? 'Pending invite') : (m.name ?? 'Setting up')
+  // A plain member is not shown other people's legal names: they see who is in the household by role.
+  const name = m.isMe ? `${m.name ?? 'You'} (you)` : invited ? (m.inviteEmail ?? 'Pending invite') : (m.name ?? (m.kind === 'dependent' ? 'A dependent' : m.role === 'owner' ? 'The household owner' : 'A household member'))
   return (
     <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center', flex: 1 }}>
       <Avatar name={invited ? (m.inviteEmail ?? '?') : (m.name ?? '?')} dependent={m.kind === 'dependent'} />

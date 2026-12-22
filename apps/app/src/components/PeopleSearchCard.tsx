@@ -16,12 +16,13 @@ export function PeopleSearchCard() {
   const d = q.data
   if (!d) return null
   const running = d.scan?.status === 'running'
+  const hits = d.totals.found + d.totals.possible
   const line = running
     ? `Searching ${d.scan!.sitesSearched} of ${d.scan!.sitesTotal} sites…`
     : !d.scan
-      ? 'Your agent will search the top people-search sites for you.'
-      : d.totals.found + d.totals.possible === 0
-        ? `Not found on ${d.totals.notFound} sites. Re-checked every month.`
+      ? 'Not searched yet. Open to start a search.'
+      : hits === 0
+        ? `No clear listing on the ${d.totals.notFound} site${d.totals.notFound === 1 ? '' : 's'} we could read. That does not prove you are not listed.`
         : `Found on ${d.totals.found} site${d.totals.found === 1 ? '' : 's'}${d.totals.possible ? `, maybe on ${d.totals.possible} more` : ''}. Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt)}.`
   return (
     <Pressable

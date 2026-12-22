@@ -93,6 +93,7 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
         canManage: v.canManage,
         onboardingStep: v.progress && customer ? onboardingStep(customer, deps.env.mode) : null,
         totals,
+        ...(v.canManage && m.kind === 'dependent' ? { relationship: m.relationship } : {}),
       }
     }),
   )
