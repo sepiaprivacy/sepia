@@ -4,7 +4,7 @@ export { applyEffects, bounceRequest, brokerHasForm, isDeadRecipient, sendLetter
 export { createPiHarness, openrouterModel, type AgentHarness, type HarnessRun, type HarnessResult, type HarnessTool, type PiHarnessOptions } from './harness.ts'
 export { createBrokerDirectory, letterOrder, type BrokerDirectory } from './brokers.ts'
 export { readConfig, DEFAULT_MODEL, DEFAULT_MODEL_STRONG, type AgentConfig } from './config.ts'
-export { ALL_TOOLS, TOOL_NAMES, FORM_GOAL, VERIFY_GOAL } from './tools.ts'
+export { ALL_TOOLS, TOOL_NAMES, REMOVAL_TOOL_NAMES, NO_PLAN, FORM_GOAL, VERIFY_GOAL } from './tools.ts'
 export { systemPrompt, skill } from './skill.ts'
 export type { AgentStore } from './turn.ts'
 export {

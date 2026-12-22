@@ -25,6 +25,10 @@ export interface Env {
   sesTopicArn: string | null
   /** Households get the Family plan (4 seats) without billing. FAMILY_BETA=1; on by default in dev, off elsewhere. */
   familyBeta: boolean
+  /** Billing (docs/billing.md). beta (default): every account is treated as paid. live: the API enforces plans. */
+  billingMode: 'beta' | 'live'
+  revenuecatSecretKey: string | null
+  revenuecatWebhookAuth: string | null
   /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
   raw: NodeJS.ProcessEnv
 }
@@ -60,6 +64,12 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
       if ((raw.POSTMARK_WEBHOOK_SECRET ?? '').trim().length < 24) throw new Error('POSTMARK_WEBHOOK_SECRET (24+ characters) is required with MAIL_OUTBOUND_DRIVER=postmark')
     }
   }
+  const billingMode = raw.BILLING_MODE?.trim() || 'beta'
+  if (billingMode !== 'beta' && billingMode !== 'live') throw new Error(`BILLING_MODE must be beta or live (got ${raw.BILLING_MODE})`)
+  if (mode === 'cloud' && billingMode === 'live') {
+    need('REVENUECAT_SECRET_KEY')
+    need('REVENUECAT_WEBHOOK_AUTH')
+  }
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
   if (!encryptionKey) {
     // dev: a fixed throwaway key. self: generate one on first boot and keep it next to the data it protects.
@@ -83,6 +93,9 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     googleClientSecret: raw.GOOGLE_CLIENT_SECRET || null,
     sesTopicArn: raw.SES_SNS_TOPIC_ARN || null,
     familyBeta: raw.FAMILY_BETA ? raw.FAMILY_BETA === '1' || raw.FAMILY_BETA === 'true' : mode === 'dev',
+    billingMode: billingMode as Env['billingMode'],
+    revenuecatSecretKey: raw.REVENUECAT_SECRET_KEY?.trim() || null,
+    revenuecatWebhookAuth: raw.REVENUECAT_WEBHOOK_AUTH?.trim() || null,
     raw,
   }
 }

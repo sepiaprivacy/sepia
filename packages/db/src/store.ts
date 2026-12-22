@@ -11,7 +11,8 @@ import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, type HouseholdStore } from './households.ts'
-import { customers, deletionLog, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks } from './schema.ts'
+import { createBillingStore, type BillingStore } from './billing.ts'
+import { billingEvents, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks } from './schema.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
 export interface FileStore {
@@ -111,7 +112,7 @@ export interface StoredFormRun {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -344,6 +345,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   const store: AppStore = {
     db,
     ...createHouseholdStore(db, cipher, now),
+    ...createBillingStore(db, now),
     ...peopleSearch,
 
     // ───────────── contracts Store ─────────────
@@ -724,6 +726,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         counts.pushTokens = (await tx.delete(pushTokens).where(eq(pushTokens.userId, userId)).returning({ k: pushTokens.token })).length
         Object.assign(counts, await peopleSearch.deletePeopleSearch(tx, userId))
         counts.householdMembers = (await tx.delete(householdMembers).where(eq(householdMembers.profileId, userId)).returning({ k: householdMembers.profileId })).length
+        // The cached entitlement goes; the subscription itself lives on with the store (Apple, Google, Stripe), where the
+        // person cancels it (docs/billing.md, "Account deletion").
+        counts.entitlements = (await tx.delete(entitlements).where(eq(entitlements.userId, userId)).returning({ k: entitlements.userId })).length
+        await tx.delete(billingEvents).where(eq(billingEvents.userId, userId))
         counts.customers = (await tx.delete(customers).where(eq(customers.userId, userId)).returning({ k: customers.userId })).length
         if (opts.login) {
           counts.sessions = (await tx.delete(session).where(eq(session.userId, userId)).returning({ k: session.id })).length

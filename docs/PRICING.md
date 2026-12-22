@@ -1,7 +1,11 @@
 # Pricing
 
-The source of truth in code is `apps/app/src/billing/plans.ts`. It feeds the app's `/pricing` page and the paywall.
-To add a feature row, add it there and mark it `soon` until it ships.
+The source of truth in code is `packages/brand/src/plans.ts`. It feeds the site, the app's `/pricing` page and the
+plan step of onboarding. To add a feature row, add it there and mark it `soon` until it ships.
+
+How the plans are sold and enforced (App Store, Google Play and the web, all through RevenueCat, one entitlement per
+account): [billing.md](billing.md). Store product ids: `sepia_yearly`, `sepia_monthly`, `family_yearly`,
+`family_monthly`. While `BILLING_MODE=beta` every plan is free and includes removal.
 
 | Plan | Price | Who it's for |
 |---|---|---|

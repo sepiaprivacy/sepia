@@ -33,7 +33,7 @@ export const BROKERS: BrokerRecord[] = [
 
 export const USER = 'u1'
 
-export function setup(opts: { env?: Record<string, string>; approved?: boolean; fill?: FillScript } = {}) {
+export function setup(opts: { env?: Record<string, string>; approved?: boolean; fill?: FillScript; removal?: () => boolean } = {}) {
   let now = T0
   const clock = () => now
   const brokers = createBrokerDirectory(BROKERS)
@@ -54,7 +54,7 @@ export function setup(opts: { env?: Record<string, string>; approved?: boolean; 
     paused: false,
   })
   const env = { AGENT_MODEL: 'cheap', AGENT_MODEL_STRONG: 'strong', LETTERS_PER_DAY: '4', ...opts.env }
-  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock })
+  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock, ...(opts.removal ? { removal: async () => opts.removal!() } : {}) })
 
   const requestFor = async (brokerId: string): Promise<Request> => {
     const r = (await store.listRequests(USER)).find((x) => x.brokerId === brokerId)

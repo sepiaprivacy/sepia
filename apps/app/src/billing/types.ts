@@ -1,0 +1,75 @@
+// Billing types and helpers shared by every provider (beta, RevenueCat native, RevenueCat web, mock).
+
+import { PLANS, type PlanInfo } from '@sepia/brand'
+import { productPlan, type BillingPeriod, type PaidPlan } from '@sepia/contracts'
+
+export type { BillingPeriod, PaidPlan }
+export type BillablePlanId = 'free' | PaidPlan
+
+/** One store price, localized by the store (App Store, Google Play, or RevenueCat Web Billing). */
+export interface StorePrice {
+  period: BillingPeriod
+  /** RevenueCat package identifier, e.g. `sepia_yearly`. */
+  packageId: string
+  /** Store product id, e.g. `sepia_yearly` or `sepia:yearly` on Google Play. */
+  productId: string
+  /** "$69.00", "69,00 €", as the store formats it. */
+  price: string
+  /** For a yearly price: what it comes to per month, as the store formats it. */
+  perMonth: string | null
+}
+
+export interface Plan extends PlanInfo {
+  id: BillablePlanId
+  /** What it costs today: "Free during beta" while billing is in beta, else the store's yearly price. */
+  priceNow: string | null
+  /** Real prices from the store, by period. Empty in beta and when the store has no product for the plan. */
+  prices: Partial<Record<BillingPeriod, StorePrice>>
+}
+
+export type PurchaseResult = { ok: true } | { ok: false; cancelled: boolean; message?: string }
+export type RestoreResult = { ok: true; active: boolean } | { ok: false; message: string }
+
+export interface BillingProvider {
+  /** beta: no store, nothing is charged. revenuecat: App Store / Google Play / Web Billing. mock: fake store (mock mode). */
+  kind: 'beta' | 'revenuecat' | 'mock'
+  /** Ties purchases to the signed-in account: the RevenueCat App User ID is the Better Auth user id. */
+  configure(userId: string): Promise<void>
+  offerings(): Promise<Plan[]>
+  purchase(planId: BillablePlanId, period?: BillingPeriod): Promise<PurchaseResult>
+  /** Re-reads purchases made with this Apple / Google account (or this web account) and attaches them to the user. */
+  restore(): Promise<RestoreResult>
+  /** Where to manage or cancel: App Store or Google Play subscriptions, or the web customer portal. */
+  manageUrl(): Promise<string | null>
+}
+
+export const billablePlans = PLANS.filter((p): p is PlanInfo & { id: BillablePlanId } => p.id !== 'self')
+
+export const PLAN_RANK: Record<BillablePlanId, number> = { free: 0, sepia: 1, family: 2 }
+
+/** A package as any SDK reports it, reduced to what the plan cards show. */
+export interface StorePackage {
+  identifier: string
+  productId: string
+  price: string
+  perMonth: string | null
+}
+
+/**
+ * Store packages → plans. A package belongs to a plan and period by its identifier or its product id
+ * (`sepia_yearly`, `family:monthly`, see docs/billing.md); anything else in the offering is ignored.
+ */
+export function plansFromPackages(packages: readonly StorePackage[]): Plan[] {
+  const prices: Partial<Record<PaidPlan, Partial<Record<BillingPeriod, StorePrice>>>> = {}
+  for (const pkg of packages) {
+    const pp = productPlan(pkg.identifier)?.period ? productPlan(pkg.identifier) : productPlan(pkg.productId)
+    if (!pp?.period) continue
+    ;(prices[pp.plan] ??= {})[pp.period] = { period: pp.period, packageId: pkg.identifier, productId: pkg.productId, price: pkg.price, perMonth: pp.period === 'yearly' ? pkg.perMonth : null }
+  }
+  return billablePlans.map((p) => {
+    const own = p.id === 'free' ? {} : (prices[p.id] ?? {})
+    return { ...p, prices: own, priceNow: p.id === 'free' ? p.price : own.yearly ? `${own.yearly.price}/year` : null }
+  })
+}
+
+export class BillingUnavailable extends Error {}

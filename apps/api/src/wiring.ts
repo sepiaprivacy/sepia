@@ -3,6 +3,7 @@
 import type { AgentRunner, BrowserClient, MailDriver } from '@sepia/contracts'
 import { closeDb, createCipher, createDb, createStore, type AppStore, type Db, type FileStore } from '@sepia/db'
 import { createAuth, type Auth } from './auth.ts'
+import { createRevenueCatClient, removalAccess, type RevenueCatClient } from './billing.ts'
 import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
@@ -26,6 +27,8 @@ export interface Deps {
   push: Push
   /** null in self mode. */
   auth: Auth | null
+  /** RevenueCat REST client; null without REVENUECAT_SECRET_KEY (then the webhook alone keeps entitlements). */
+  revenuecat: RevenueCatClient | null
   close(): Promise<void>
 }
 
@@ -33,7 +36,7 @@ export interface DepsOverrides {
   mail?: MailDriver
   mailEvents?: MailEventSource | null
   browser?: BrowserClient
-  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv }) => AgentRunner
+  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean> }) => AgentRunner
   log?: Logger
   fetch?: typeof fetch
 }
@@ -60,9 +63,12 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const browser: BrowserClient = overrides.browser ?? createBrowserClient(env.raw)
+  // Billing is enforced inside the agent too: without a plan its removal tools refuse (apps/api/src/billing.ts).
+  const removal = async (profileId: string) => (await removalAccess({ env, store: store! }, profileId)).removal
   const agent: AgentRunner = overrides.agent
-    ? overrides.agent({ store, mail, browser, env: env.raw })
-    : createAgentRunner({ store, mail, browser, env: env.raw })
+    ? overrides.agent({ store, mail, browser, env: env.raw, removal })
+    : createAgentRunner({ store, mail, browser, env: env.raw, removal })
+  const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
   const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })
 
@@ -79,6 +85,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     jobs,
     push,
     auth,
+    revenuecat,
     async close() {
       await jobs.stop().catch((err) => log.warn('jobs stop failed', { err }))
       await closeDb(db).catch((err) => log.warn('db close failed', { err }))

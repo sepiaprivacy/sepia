@@ -7,8 +7,9 @@
 //   manage as owner/admin;
 // - other adults in the household are visible only as progress totals.
 
+import { Platform } from 'react-native'
 import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, type ActivityItem, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
@@ -63,6 +64,8 @@ interface MockState {
   household: MockHousehold | null
   /** Export times per profile, for the same 3-per-hour limit the API enforces. */
   exports?: Record<string, number[]>
+  /** The account's plan, for the fake store (EXPO_PUBLIC_MOCK_BILLING=live). */
+  billing?: { plan: 'free' | 'sepia' | 'family'; period: BillingPeriod | null; since: number }
 }
 
 const demoCustomer = (approvedAt: number, who: { legalName: string; emails: string[]; mailbox: string; city?: string }): Customer => ({
@@ -526,6 +529,43 @@ function nameFromEmail(email: string): string {
   return out.includes(' ') ? out : `${out || 'New'} Member`
 }
 
+// ───────────────────────────── billing ─────────────────────────────
+
+function mockBillingState(): NonNullable<MockState['billing']> {
+  return state.billing ?? (config.mockStart === 'dashboard' ? { plan: 'family', period: 'yearly', since: Date.now() - 38 * DAY } : { plan: 'free', period: null, since: 0 })
+}
+
+/** The fake store's purchase: the plan starts now (an upgrade or downgrade replaces the old one at once). */
+export async function mockBillingPurchase(plan: 'sepia' | 'family', period: BillingPeriod) {
+  await load()
+  state.billing = { plan, period, since: Date.now() }
+  if (state.household && myMember()?.role === 'owner') Object.assign(state.household, plan === 'family' ? { plan: 'family', seats: 4 } : { plan, seats: 1 })
+  await save()
+}
+
+function mockBillingStatus(): BillingStatus {
+  const b = mockBillingState()
+  const paid = b.plan !== 'free'
+  const live = config.mockBilling === 'live'
+  const source = Platform.OS === 'web' ? 'web' : Platform.OS === 'ios' ? 'app_store' : 'play_store'
+  return {
+    mode: config.mockBilling,
+    plan: paid ? b.plan : 'free',
+    period: paid ? b.period : null,
+    status: paid ? 'active' : 'none',
+    source: paid ? source : null,
+    productId: paid ? `${b.plan}_${b.period}` : null,
+    pending: null,
+    expiresAt: paid ? b.since + (b.period === 'monthly' ? 30 : 365) * DAY : null,
+    graceExpiresAt: null,
+    willRenew: paid,
+    managementUrl: paid && source === 'web' ? 'https://billing.revenuecat.com/manage/demo' : null,
+    sandbox: true,
+    removal: !live || paid,
+    coveredBy: !live ? 'beta' : paid ? 'own' : null,
+  }
+}
+
 // ───────────────────────────── the API ─────────────────────────────
 
 export const mockApi: Api = {
@@ -916,6 +956,16 @@ export const mockApi: Api = {
     await load()
     await wait()
     mockSaveHints(input)
+  },
+  async billing() {
+    await load()
+    await wait(120)
+    return mockBillingStatus()
+  },
+  async syncBilling() {
+    await load()
+    await wait(300)
+    return mockBillingStatus()
   },
 }
 

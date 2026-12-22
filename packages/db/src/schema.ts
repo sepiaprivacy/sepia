@@ -270,3 +270,43 @@ export const peopleSearchOptOuts = pgTable('people_search_opt_outs', {
   screenshotKey: text('screenshot_key'),
   at: ms('at').notNull(),
 }, (t) => [index('people_search_opt_outs_listing').on(t.userId, t.listingId, t.at)])
+
+// ───────────── Billing: one entitlement per account (docs/billing.md) ─────────────
+// RevenueCat is the single source of truth (App Store, Google Play and Web Billing). These rows are our cache of it,
+// written by the webhook (POST /api/billing/revenuecat) and refreshed from its REST API by the reconcile job.
+
+/**
+ * The account's subscription, keyed by the Better Auth user id (the RevenueCat App User ID). `plan` is the plan of
+ * the product last bought; whether it is in effect right now is computed from `status`, `expires_at` and
+ * `grace_expires_at` (apps/api/src/billing.ts `isEntitled`), never stored, so an expiry needs no job to take effect.
+ */
+export const entitlements = pgTable('entitlements', {
+  userId: text('user_id').primaryKey(),
+  plan: text('plan').$type<'free' | 'sepia' | 'family'>().notNull(),
+  period: text('period').$type<'monthly' | 'yearly'>(),
+  status: text('status').$type<'none' | 'active' | 'cancelled' | 'billing_issue' | 'paused' | 'expired' | 'refunded'>().notNull(),
+  source: text('source').$type<'app_store' | 'play_store' | 'web' | 'promotional' | 'other'>(),
+  productId: text('product_id'),
+  /** A downgrade or period change that takes effect at the next renewal (PRODUCT_CHANGE). */
+  pendingProductId: text('pending_product_id'),
+  /** null with a paid plan: does not expire (a lifetime or promotional grant). */
+  expiresAt: ms('expires_at'),
+  graceExpiresAt: ms('grace_expires_at'),
+  willRenew: boolean('will_renew').notNull().default(false),
+  managementUrl: text('management_url'),
+  sandbox: boolean('sandbox').notNull().default(false),
+  /** event_timestamp_ms of the newest webhook applied: older events arriving late are not applied. */
+  lastEventAt: ms('last_event_at'),
+  /** When the state was last read from the RevenueCat REST API. */
+  refreshedAt: ms('refreshed_at'),
+  updatedAt: ms('updated_at').notNull(),
+}, (t) => [index('entitlements_expires').on(t.expiresAt)])
+
+/** Webhook events already processed, by RevenueCat's event id: a retried delivery is acknowledged and skipped. */
+export const billingEvents = pgTable('billing_events', {
+  id: text('id').primaryKey(),
+  userId: text('user_id'),
+  type: text('type').notNull(),
+  at: ms('at').notNull(),
+  receivedAt: ms('received_at').notNull(),
+}, (t) => [index('billing_events_user').on(t.userId)])

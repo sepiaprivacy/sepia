@@ -13,7 +13,7 @@ export const queryKeys = {
 }
 
 /** Query keys that belong to the active profile (cleared when you switch profiles). */
-export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request', 'people-search', 'people-search-hints'])
+export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request', 'people-search', 'people-search-hints', 'billing'])
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })

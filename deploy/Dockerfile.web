@@ -23,8 +23,11 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 # EXPO_PUBLIC_* values are inlined into the bundle at export time, so they are build args.
 ARG EXPO_PUBLIC_API_URL=http://localhost:8787
 ARG EXPO_PUBLIC_MODE=cloud
+# RevenueCat Web Billing public key (docs/billing.md). Empty: the web app stays on the beta billing provider.
+ARG EXPO_PUBLIC_REVENUECAT_WEB_KEY=
 ENV EXPO_PUBLIC_API_URL=${EXPO_PUBLIC_API_URL} \
-    EXPO_PUBLIC_MODE=${EXPO_PUBLIC_MODE}
+    EXPO_PUBLIC_MODE=${EXPO_PUBLIC_MODE} \
+    EXPO_PUBLIC_REVENUECAT_WEB_KEY=${EXPO_PUBLIC_REVENUECAT_WEB_KEY}
 RUN pnpm --filter @sepia/app export:web && test -f apps/app/dist/index.html
 # The marketing site links to the app (sign in, free audit); PUBLIC_* values are inlined at build time.
 ARG PUBLIC_APP_URL=https://app.sepiaprivacy.com

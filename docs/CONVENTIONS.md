@@ -34,7 +34,11 @@
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
 | `PEOPLE_SEARCH_DEEP_CHECKS` | api | Possible matches per scan the agent opens to settle itself (default 10) |
-| `FAMILY_BETA` | api | `1` gives new households 4 seats (Family) before billing exists. On by default in dev, off in cloud and self |
+| `FAMILY_BETA` | api | `1` gives new households 4 seats (Family) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
+| `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). docs/billing.md |
+| `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. Required in cloud when `BILLING_MODE=live` |
+| `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404. Required in cloud when live |
+| `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
 | `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |
@@ -42,7 +46,8 @@
 ## Package entry points (names the integration relies on)
 
 - `@sepia/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
-- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv }): AgentRunner`
+- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean> }): AgentRunner`
+  (`removal`: the API's billing check; without a plan every removal tool refuses, docs/billing.md)
   and `export function createBrowserClient(env: NodeJS.ProcessEnv): BrowserClient`
   and `export function applyEffects(...)` (deterministic executor of `core` transition effects)
 - `@sepia/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`

@@ -1,8 +1,8 @@
-import type { AccountDeleted, AuthorizeInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, Me, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizeInput, BillingStatus, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, Me, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, Task } from '@sepia/contracts'
 import type { z } from 'zod'
 
 export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
-export type { AccountDeleted, ActivityItem, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
+export type { AccountDeleted, ActivityItem, BillingStatus, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
 
@@ -54,6 +54,11 @@ export interface Api {
   searchHints(): Promise<SearchHintsInput>
   /** Merged on the server: omitted fields keep their value, null clears. */
   saveSearchHints(input: SearchHintsInput): Promise<void>
+
+  // Billing: the signed-in account's plan (removal is reported for the active profile).
+  billing(): Promise<BillingStatus>
+  /** Re-reads the plan from RevenueCat now: after a purchase or a restore. */
+  syncBilling(): Promise<BillingStatus>
 }
 
 /** Error codes the API returns as `{ error: code, message }`. */
@@ -78,6 +83,7 @@ export type ApiErrorCode =
   | 'scan_running'
   | 'scan_rate_limited'
   | 'profile_incomplete'
+  | 'billing_unavailable'
 
 /** What we tell people for each code; the server's own message is the fallback (and wins when the copy is empty). */
 const FRIENDLY: Record<ApiErrorCode, string> = {
@@ -102,6 +108,7 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   scan_running: 'A scan is already running. It takes a few minutes.',
   scan_rate_limited: 'You can start a scan once a day. Your agent also re-scans every month on its own.',
   profile_incomplete: 'Add your legal name, city and state first, so we know who to look for.',
+  billing_unavailable: "We couldn't reach the billing service. Your purchase is safe; try again in a minute.",
 }
 
 export class ApiError extends Error {

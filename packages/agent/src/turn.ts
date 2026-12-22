@@ -45,6 +45,11 @@ export interface Turn {
   /** Wake-ups scheduled this turn. */
   wakes: number[]
   asked: number
+  /**
+   * The customer's plan includes removal (letters, web forms, people-search opt-outs). False without a paid plan when
+   * the API enforces billing: every removal tool then refuses (tools.ts `removalTool`).
+   */
+  removal: boolean
 }
 
 export const dayStart = (ms: number) => ms - (ms % DAY)
