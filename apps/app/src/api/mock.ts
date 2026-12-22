@@ -196,6 +196,7 @@ const LABEL: Record<RequestState, [string, Group]> = {
   form_needed: ['Filling their form', 'waiting'],
   verify_needed: ['Confirming the request', 'waiting'],
   complaint_ready: ['Ready for the regulator', 'stuck'],
+  stuck: ['On our list to fix', 'stuck'],
   deleted: ['Deleted', 'removed'],
   no_record: ['Holds nothing on you', 'removed'],
   opted_out: ['Opted out', 'removed'],

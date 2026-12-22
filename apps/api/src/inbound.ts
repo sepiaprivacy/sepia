@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { InboundMail } from '@sepia/contracts'
 import { authenticate, domainMatches, domainOf, refsIn, type Broker } from '@sepia/core'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
+import { formRequestFor } from '@sepia/agent'
 import { peopleSearchRefFor } from './people-search.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -40,7 +41,11 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   // Not about a letter: maybe a people-search site confirming an opt-out we submitted (sender, SPF/DKIM and a
   // pending opt-out on that site are all checked). Tagged `ps-<listingId>`; the agent may open its link.
   const psRef = !letterVerdict.ok && letterVerdict.reason === 'no_reference' ? await peopleSearchRefFor(deps, userId, mail) : null
-  const verdict = psRef ? ({ ok: true, ref: psRef, via: 'people_search' } as const) : letterVerdict
+  // Or a broker answering a web form we submitted. A form has no letter to thread on, so the mail is matched by the
+  // reference typed into the form, or by the sender's own domain plus a form this customer sent that broker (SPF or
+  // DKIM must pass, and an ambiguous match is no match). It then goes through the same classification as a reply.
+  const formMatch = !letterVerdict.ok && letterVerdict.reason === 'no_reference' && !psRef ? formRequestFor(mail, requests, (id) => BROKERS.get(id), await deps.store.formAttempts(userId)) : null
+  const verdict = psRef ? ({ ok: true, ref: psRef, via: 'people_search' } as const) : formMatch ? ({ ok: true, ...formMatch } as const) : letterVerdict
   const ref = verdict.ok ? verdict.ref : null
   const reason = verdict.ok ? undefined : verdict.reason
 

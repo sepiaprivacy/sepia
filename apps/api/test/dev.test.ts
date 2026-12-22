@@ -88,8 +88,9 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     const expected: Record<RequestState, string> = {
       deleted: 'removed', no_record: 'removed', opted_out: 'removed',
       sent: 'waiting', acknowledged: 'waiting', answered: 'waiting',
-      form_needed: 'needs_you', verify_needed: 'needs_you',
-      complaint_ready: 'stuck', bounced: 'stuck',
+      // Filling a form and opening a confirmation link are Sepia's work: never under "needs you".
+      form_needed: 'waiting', verify_needed: 'waiting',
+      complaint_ready: 'stuck', bounced: 'stuck', stuck: 'stuck',
       draft: 'queued',
       skipped: 'off', not_a_broker: 'off',
     }
@@ -102,8 +103,8 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect(row.site).toMatch(/\./)
     expect(row.overdue).toBe(true)
     expect(byState.get('acknowledged')!.overdue).toBe(false)
-    expect(dash.totals).toMatchObject({ removed: 3, waiting: 3, needsYou: 2, stuck: 2, overdue: 1, confirmedDeleted: 1, noRecord: 1, optedOut: 1, contacted: states.length - 1, brokersKnown: BROKERS.size })
-    expect(dash.totals.queued).toBe(dash.requests.length - 12)
+    expect(dash.totals).toMatchObject({ removed: 3, waiting: 5, needsYou: 0, stuck: 3, overdue: 1, confirmedDeleted: 1, noRecord: 1, optedOut: 1, contacted: states.length - 1, brokersKnown: BROKERS.size })
+    expect(dash.totals.queued).toBe(dash.requests.length - 13)
     expect(dash.agent.status).toMatch(/idle|working/)
   })
 
