@@ -15,11 +15,15 @@ import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
 import { billingEvents, brokerStats, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
+import { createOpsStore, type OpsStore } from './ops.ts'
+import { createRetentionStore, type RetentionStore } from './retention.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
 export interface FileStore {
   put(key: string, data: Uint8Array): Promise<void>
   get(key: string): Promise<Buffer | null>
+  /** Permanently delete one file (S3: every version of it). A missing file is not an error. */
+  delete(key: string): Promise<void>
   /** Permanently delete every file whose key starts with `prefix` (S3: every version too). Returns how many. */
   deletePrefix(prefix: string): Promise<number>
 }
@@ -100,6 +104,12 @@ export interface StoredMessage {
   at: number
 }
 
+/**
+ * Event kinds whose data names another profile (a guardian on a dependent's event, a dependent on a guardian's).
+ * Account deletion opens these to remove the deleted id. An event that puts someone else's id in its data belongs here.
+ */
+export const PROFILE_LINK_EVENTS = ['dependent_added', 'dependent_created', 'dependent_removed', 'authorized'] as const
+
 /** Failures in a row, over all customers, before a form or site is left alone, and for how long. */
 const DEAD_END_FAILURES = 4
 const DEAD_END_MS = 7 * 86_400_000
@@ -124,7 +134,7 @@ export interface StoredFormRun {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -166,12 +176,20 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   getTask(userId: string, id: string): Promise<Task | null>
   resolveTask(userId: string, id: string, answer: string | null, status?: 'done' | 'dismissed'): Promise<Task | null>
   listEvents(userId: string, opts?: { ref?: string; limit?: number }): Promise<ActivityItem[]>
+  /** The data recorded with one event (decrypted), or null. It is not part of the activity feed. */
+  eventData(userId: string, eventId: string): Promise<unknown>
   // push
-  addPushToken(userId: string, token: string, platform: string): Promise<void>
+  /** `sessionId`: the sign-in session registering the device (null where there is no sign-in: self mode). */
+  addPushToken(userId: string, token: string, platform: string, sessionId?: string | null): Promise<void>
+  /** A profile's devices whose sign-in session is still alive. */
   listPushTokens(userId: string): Promise<{ token: string; platform: string }[]>
+  /** Delete devices whose session is gone; with `requireSession` (cloud) also those registered without one. */
+  prunePushTokens(opts: { requireSession: boolean }): Promise<number>
   removePushTokens(tokens: string[]): Promise<void>
   // files
   readFile(key: string): Promise<Buffer | null>
+  /** Permanently delete one stored file (a screenshot the retention job no longer keeps). */
+  deleteFile(key: string): Promise<void>
   /** Every form run of a profile, oldest first (export). */
   listAllFormRuns(userId: string): Promise<StoredFormRun[]>
   // deletion
@@ -206,6 +224,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   const now = options.now ?? Date.now
   const enc = (v: string | null | undefined) => (v == null ? null : cipher.encrypt(v))
   const dec = (v: string | null | undefined) => (v == null ? null : cipher.decrypt(v))
+  // An event's data is stored as one encrypted JSON string inside the jsonb column, so no part of it (a quote from a
+  // broker's reply, the customer's answer) is readable in the database. Rows written before this are plain objects.
+  const sealData = (data: unknown) => (data == null ? null : cipher.encrypt(JSON.stringify(data)))
+  const openData = (stored: unknown): unknown => (typeof stored === 'string' ? JSON.parse(cipher.decrypt(stored)) : stored)
 
   const toCustomer = (row: typeof customers.$inferSelect): Customer => ({
     userId: row.userId,
@@ -219,7 +241,13 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     mailbox: row.mailbox,
     status: row.status,
     authorization: row.authorization
-      ? { ...row.authorization, signedName: cipher.decrypt(row.authorization.signedName), ...(row.authorization.onBehalfOf ? { onBehalfOf: cipher.decrypt(row.authorization.onBehalfOf) } : {}) }
+      ? {
+          ...row.authorization,
+          signedName: cipher.decrypt(row.authorization.signedName),
+          ip: dec(row.authorization.ip),
+          userAgent: dec(row.authorization.userAgent),
+          ...(row.authorization.onBehalfOf ? { onBehalfOf: cipher.decrypt(row.authorization.onBehalfOf) } : {}),
+        }
       : null,
     firstLettersApprovedAt: row.firstLettersApprovedAt,
     lastAgentRunAt: row.lastAgentRunAt,
@@ -268,8 +296,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     direction: row.direction,
     messageId: row.messageId,
     inReplyTo: row.inReplyTo,
-    from: row.fromAddr,
-    to: row.toAddr,
+    from: cipher.decrypt(row.fromAddr),
+    to: cipher.decrypt(row.toAddr),
     subject: cipher.decrypt(row.subject),
     text: cipher.decrypt(row.text),
     spf: row.spf,
@@ -287,8 +315,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     id: row.id,
     ref: row.ref,
     kind: row.kind as Task['kind'],
-    title: row.title,
-    body: row.body,
+    title: cipher.decrypt(row.title),
+    body: cipher.decrypt(row.body),
     options: row.options,
     status: row.status,
     createdAt: row.createdAt,
@@ -301,9 +329,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     model: row.model,
     steps: row.steps,
     seconds: row.seconds,
-    finalUrl: row.finalUrl,
+    finalUrl: dec(row.finalUrl),
     screenshotKey: row.screenshotKey,
-    notes: row.notes,
+    notes: cipher.decrypt(row.notes),
     at: row.at,
   })
 
@@ -340,8 +368,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         direction: m.direction,
         messageId: m.messageId,
         inReplyTo: m.mail.inReplyTo ?? null,
-        fromAddr: m.mail.from,
-        toAddr: m.mail.to,
+        fromAddr: cipher.encrypt(m.mail.from),
+        toAddr: cipher.encrypt(m.mail.to),
         subject: cipher.encrypt(m.mail.subject),
         text: cipher.encrypt(m.mail.text),
         spf: inbound?.spf ?? null,
@@ -361,7 +389,11 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     return { id: existing.id, duplicate: true }
   }
 
-  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile }, now, options.peopleSearchMode ?? 'dry_run')
+  const deleteFile = async (key: string): Promise<void> => {
+    if (options.files) await options.files.delete(key)
+  }
+
+  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile, delete: deleteFile }, now, options.peopleSearchMode ?? 'dry_run')
   const marketing = createMarketingStore(db, cipher, now)
   const waitlistStore = createWaitlistStore(db, cipher, now)
 
@@ -372,6 +404,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...marketing,
     ...peopleSearch,
     ...waitlistStore,
+    ...createOpsStore(db, now),
+    ...createRetentionStore(db, cipher, now),
 
     // ───────────── contracts Store ─────────────
 
@@ -496,16 +530,16 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         model: result.model,
         steps: result.steps,
         seconds: Math.round(result.seconds),
-        finalUrl: result.finalUrl,
+        finalUrl: enc(result.finalUrl),
         screenshotKey,
-        notes: result.notes,
+        notes: cipher.encrypt(result.notes),
         at: now(),
       })
       return runId
     },
 
     async addTask(userId, t) {
-      const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: t.title, body: t.body, options: t.options, status: 'open' as const, createdAt: now() }
+      const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: cipher.encrypt(t.title), body: cipher.encrypt(t.body), options: t.options, status: 'open' as const, createdAt: now() }
       await db.insert(tasks).values(row)
       if (options.onTaskCreated) {
         try {
@@ -518,7 +552,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async addEvent(userId, e) {
-      await db.insert(events).values({ id: id('evt'), userId, ref: e.ref, actor: e.actor, kind: e.kind, summary: e.summary, data: e.data ?? null, at: now() })
+      await db.insert(events).values({ id: id('evt'), userId, ref: e.ref, actor: e.actor, kind: e.kind, summary: cipher.encrypt(e.summary), data: sealData(e.data), at: now() })
     },
 
     async scheduleWake(userId, at, trigger) {
@@ -567,9 +601,16 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if ('mailbox' in patch) set.mailbox = patch.mailbox ? patch.mailbox.toLowerCase() : null
       if (patch.status) set.status = patch.status
       if ('authorization' in patch)
-      set.authorization = patch.authorization
-        ? { ...patch.authorization, signedName: cipher.encrypt(patch.authorization.signedName), ...(patch.authorization.onBehalfOf ? { onBehalfOf: cipher.encrypt(patch.authorization.onBehalfOf) } : {}) }
-        : null
+        set.authorization = patch.authorization
+          ? {
+              ...patch.authorization,
+              signedName: cipher.encrypt(patch.authorization.signedName),
+              // Where and with what the authorization was signed: proof for a regulator, and personal.
+              ip: enc(patch.authorization.ip),
+              userAgent: enc(patch.authorization.userAgent),
+              ...(patch.authorization.onBehalfOf ? { onBehalfOf: cipher.encrypt(patch.authorization.onBehalfOf) } : {}),
+            }
+          : null
       if ('firstLettersApprovedAt' in patch) set.firstLettersApprovedAt = patch.firstLettersApprovedAt ?? null
       if ('lastAgentRunAt' in patch) set.lastAgentRunAt = patch.lastAgentRunAt ?? null
       if ('nextAgentRunAt' in patch) set.nextAgentRunAt = patch.nextAgentRunAt ?? null
@@ -745,7 +786,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     async resolveTask(userId, taskId, answer, status = 'done') {
       const [row] = await db
         .update(tasks)
-        .set({ status, answer, resolvedAt: now() })
+        .set({ status, answer: enc(answer), resolvedAt: now() })
         .where(and(eq(tasks.userId, userId), eq(tasks.id, taskId)))
         .returning()
       return row ? toTask(row) : null
@@ -754,18 +795,47 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     async listEvents(userId, opts = {}) {
       const where = opts.ref ? and(eq(events.userId, userId), eq(events.ref, opts.ref)) : eq(events.userId, userId)
       const rows = await db.select().from(events).where(where).orderBy(desc(events.at)).limit(opts.limit ?? 100)
-      return rows.map((r) => ({ id: r.id, at: r.at, actor: r.actor, kind: r.kind, ref: r.ref, summary: r.summary }))
+      return rows.map((r) => ({ id: r.id, at: r.at, actor: r.actor, kind: r.kind, ref: r.ref, summary: cipher.decrypt(r.summary) }))
     },
 
-    async addPushToken(userId, token, platform) {
-      await db
-        .insert(pushTokens)
-        .values({ userId, token, platform, createdAt: now() })
-        .onConflictDoUpdate({ target: [pushTokens.userId, pushTokens.token], set: { platform } })
+    async eventData(userId, eventId) {
+      const [row] = await db.select({ data: events.data }).from(events).where(and(eq(events.userId, userId), eq(events.id, eventId)))
+      return row ? openData(row.data) : null
+    },
+
+    async addPushToken(userId, token, platform, sessionId = null) {
+      await db.transaction(async (tx) => {
+        // One device, one sign-in: when someone else signs in on this phone and registers it, the earlier
+        // registrations of the same device go, so the new person never sees the last person's alerts. The same
+        // sign-in may register it for several profiles (their own and a dependent they manage).
+        await tx.delete(pushTokens).where(and(eq(pushTokens.token, token), sql`${pushTokens.sessionId} is distinct from ${sessionId}`))
+        await tx
+          .insert(pushTokens)
+          .values({ userId, token, platform, sessionId, createdAt: now() })
+          .onConflictDoUpdate({ target: [pushTokens.userId, pushTokens.token], set: { platform, sessionId } })
+      })
     },
 
     async listPushTokens(userId) {
-      return db.select({ token: pushTokens.token, platform: pushTokens.platform }).from(pushTokens).where(eq(pushTokens.userId, userId))
+      // Only devices whose sign-in session is still alive: signing out deletes the session, which ends notifications.
+      return db
+        .select({ token: pushTokens.token, platform: pushTokens.platform })
+        .from(pushTokens)
+        .where(
+          and(
+            eq(pushTokens.userId, userId),
+            or(isNull(pushTokens.sessionId), sql`exists (select 1 from ${session} s where s.id = ${pushTokens.sessionId} and s.expires_at > now())`),
+          ),
+        )
+    },
+
+    async prunePushTokens(opts) {
+      const dead = sql`${pushTokens.sessionId} is not null and not exists (select 1 from ${session} s where s.id = ${pushTokens.sessionId} and s.expires_at > now())`
+      const rows = await db
+        .delete(pushTokens)
+        .where(opts.requireSession ? or(isNull(pushTokens.sessionId), dead) : dead)
+        .returning({ k: pushTokens.token })
+      return rows.length
     },
 
     async removePushTokens(list) {
@@ -773,6 +843,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     readFile,
+    deleteFile,
 
     async listAllFormRuns(userId) {
       const rows = await db.select().from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
@@ -794,6 +865,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         const counts: DeletionCounts = {}
         const [cust] = await tx.select({ mailbox: customers.mailbox }).from(customers).where(eq(customers.userId, userId))
         const [login] = opts.login ? await tx.select({ email: user.email }).from(user).where(eq(user.id, userId)) : []
+        // The other people in this profile's household, read before the membership row goes (the scrub below).
+        const household = (
+          await tx
+            .select({ id: householdMembers.profileId })
+            .from(householdMembers)
+            .where(sql`${householdMembers.householdId} in (select m.household_id from household_members m where m.profile_id = ${userId})`)
+        )
+          .map((r) => r.id)
+          .filter((other) => other !== userId)
 
         counts.requests = (await tx.delete(requests).where(eq(requests.userId, userId)).returning({ k: requests.ref })).length
         counts.messages = (await tx.delete(messages).where(eq(messages.userId, userId)).returning({ k: messages.id })).length
@@ -826,9 +906,26 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         // invited whom, who created a household) are replaced, so the id itself is gone from the database.
         const gone = 'deleted'
         const mentions = (col: unknown) => sql`position(${userId} in ${col}::text) > 0`
+        // Event data is encrypted, so SQL cannot search it. The id can only be in events that record who acted for
+        // whom (PROFILE_LINK_EVENTS) or in the events of people in the same household: those are opened, scrubbed
+        // and sealed again. Rows written before encryption are plain JSON and are replaced in place.
         counts.scrubbedEvents = (
-          await tx.update(events).set({ data: sql`replace(${events.data}::text, ${userId}, ${gone})::jsonb` }).where(mentions(events.data)).returning({ k: events.id })
+          await tx
+            .update(events)
+            .set({ data: sql`replace(${events.data}::text, ${userId}, ${gone})::jsonb` })
+            .where(and(sql`jsonb_typeof(${events.data}) <> 'string'`, mentions(events.data)))
+            .returning({ k: events.id })
         ).length
+        const sealed = await tx
+          .select({ id: events.id, data: events.data })
+          .from(events)
+          .where(and(sql`jsonb_typeof(${events.data}) = 'string'`, or(inArray(events.kind, [...PROFILE_LINK_EVENTS]), household.length ? inArray(events.userId, household) : undefined)))
+        for (const e of sealed) {
+          const text = JSON.stringify(openData(e.data))
+          if (!text.includes(userId)) continue
+          await tx.update(events).set({ data: cipher.encrypt(text.replaceAll(userId, gone)) }).where(eq(events.id, e.id))
+          counts.scrubbedEvents++
+        }
         counts.scrubbedAuthorizations = (
           await tx
             .update(customers)
