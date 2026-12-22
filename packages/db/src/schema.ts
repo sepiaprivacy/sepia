@@ -3,7 +3,7 @@
 // they are written.
 
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from 'drizzle-orm/pg-core'
 
 const ms = (name: string) => bigint(name, { mode: 'number' })
 
@@ -54,6 +54,12 @@ export const requests = pgTable('requests', {
   sentAt: ms('sent_at'),
   dueAt: ms('due_at'),
   closedAt: ms('closed_at'),
+  /** Why the request is on the operator's list (state `stuck`). */
+  stuckReason: text('stuck_reason'),
+  /** When its form or confirmation step last started over; earlier runs do not count towards giving up. */
+  retryFrom: ms('retry_from'),
+  /** Addresses the broker gave in a verified reply (its form, its confirmation link). They can hold tokens: encrypted. */
+  links: jsonb('links').$type<string[]>(),
   updatedAt: ms('updated_at').notNull(),
 }, (t) => [index('requests_user').on(t.userId), uniqueIndex('requests_user_broker').on(t.userId, t.brokerId), index('requests_due').on(t.dueAt)])
 
@@ -87,11 +93,30 @@ export const formRuns = pgTable('form_runs', {
   model: text('model').notNull(),
   steps: integer('steps').notNull(),
   seconds: integer('seconds').notNull(),
-  finalUrl: text('final_url'),
+  finalUrl: text('final_url'), // encrypted: a confirmation link's address holds a token
   screenshotKey: text('screenshot_key'),
-  notes: text('notes').notNull(),
+  notes: text('notes').notNull(), // encrypted: written from the broker's page
+  /** `form` or `confirm` (a confirmation link). */
+  kind: text('kind').notNull().default('form'),
+  /** The address the run started from (encrypted), so the next try can start somewhere else. */
+  startUrl: text('start_url'),
+  /** A short fixed word for why the run ended as it did. */
+  reason: text('reason'),
+  /** What the confirmation page said, checked by code (encrypted). */
+  confirmation: text('confirmation'),
+  /** Keys of the values that were typed, never the values. */
+  filled: jsonb('filled').$type<string[]>(),
+  /** A button was pressed after the last typed value: the form may have been sent. */
+  submitPressed: boolean('submit_pressed').notNull().default(false),
+  missing: jsonb('missing').$type<string[]>(),
+  /** Model spend in US dollars as OpenRouter reported it; null when unknown. */
+  costUsd: doublePrecision('cost_usd'),
+  promptTokens: integer('prompt_tokens'),
+  completionTokens: integer('completion_tokens'),
+  /** The idempotency key the run was sent with: a second copy of the same attempt is stored once. */
+  jobKey: text('job_key'),
   at: ms('at').notNull(),
-}, (t) => [index('form_runs_ref').on(t.ref)])
+}, (t) => [index('form_runs_ref').on(t.ref), uniqueIndex('form_runs_job_key').on(t.userId, t.jobKey)])
 
 export const tasks = pgTable('tasks', {
   id: text('id').primaryKey(),
@@ -226,6 +251,9 @@ export const peopleSearchResults = pgTable('people_search_results', {
   notes: text('notes').notNull(), // PII (the model's notes may name the person)
   finalUrl: text('final_url'), // PII (search URLs carry the name)
   screenshotKey: text('screenshot_key'),
+  /** Model steps and spend (US dollars, as OpenRouter reported it) for this search, over every try. Null when unknown. */
+  steps: integer('steps'),
+  costUsd: doublePrecision('cost_usd'),
   at: ms('at').notNull(),
 }, (t) => [index('people_search_results_user_site').on(t.userId, t.siteId, t.at)])
 
@@ -268,6 +296,9 @@ export const peopleSearchOptOuts = pgTable('people_search_opt_outs', {
   notes: text('notes').notNull(), // PII
   finalUrl: text('final_url'), // PII
   screenshotKey: text('screenshot_key'),
+  /** Model steps and spend (US dollars, as OpenRouter reported it) for this run. Null when unknown. */
+  steps: integer('steps'),
+  costUsd: doublePrecision('cost_usd'),
   at: ms('at').notNull(),
 }, (t) => [index('people_search_opt_outs_listing').on(t.userId, t.listingId, t.at)])
 
