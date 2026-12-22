@@ -30,6 +30,7 @@ export interface ScanJobData {
   userId: string
   scanId: string
   siteIds?: string[]
+  audit?: boolean
 }
 
 export interface JobHandlers {

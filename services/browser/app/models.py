@@ -74,6 +74,8 @@ class SearchRequest(BaseModel):
 	maxCandidates: int = Field(default=5, ge=1, le=10)
 	model: str | None = None
 	timeoutSeconds: int = Field(default=240, ge=30, le=600)
+	useAi: bool = True
+	"""False: plain code only. No model is called, whatever happens; a page code cannot read ends as `failed`."""
 
 	@field_validator('url')
 	@classmethod

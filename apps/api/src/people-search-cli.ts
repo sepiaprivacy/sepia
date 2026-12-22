@@ -52,6 +52,7 @@ try {
     const override = await store.getModeOverride(profileId)
     console.log(`${profileId}: ${await store.peopleSearchMode(profileId)}${override ? ' (override)' : ' (PEOPLE_SEARCH_MODE default)'}`)
   } else if (command === 'scan') {
+    // The operator's scan covers every site and may use the model, whatever the plan.
     const jobs = createJobs(env.databaseUrl, log)
     await jobs.start()
     const scanId = await store.createScan(profileId, { trigger: 'manual', mode: await store.peopleSearchMode(profileId), sitesTotal: scanSites().length })

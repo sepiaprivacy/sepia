@@ -245,6 +245,8 @@ export const SearchRequest = z.object({
   maxCandidates: z.number().int().min(1).max(10).default(5),
   model: z.string().optional(),
   timeoutSeconds: z.number().int().min(30).max(600).default(240),
+  /** False: plain code only, no model whatever happens. Default true. */
+  useAi: z.boolean().optional(),
 })
 export type SearchRequest = z.infer<typeof SearchRequest>
 
@@ -468,7 +470,8 @@ export type ListingStatus = (typeof LISTING_STATUSES)[number]
  */
 export type ListingNeeds = 'phone' | 'account' | 'birthYear' | 'birthDate'
 
-export type ScanTrigger = 'manual' | 'scheduled' | 'retry'
+/** `audit`: the free scan. Plain code only, on the sites it can read; it never calls a model. */
+export type ScanTrigger = 'manual' | 'scheduled' | 'retry' | 'audit'
 
 export interface PeopleSearchListing {
   id: string

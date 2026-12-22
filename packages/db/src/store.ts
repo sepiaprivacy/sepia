@@ -688,9 +688,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         select key from recent where not worked and n = ${DEAD_END_FAILURES} and last > ${at - DEAD_END_MS}
           and exists (select 1 from runs where runs.ok and runs.at >= recent.since)`
       const [forms, sites] = await Promise.all([
+        // A free audit reads with plain code only: what it cannot read says nothing about the agent.
         // A run with no model never reached the browser. A demand for ID is an answer, not a failure.
         db.execute<{ key: string }>(dead(sql`select r.broker_id as key, f.outcome in ('submitted', 'needs_id') as ok, f.at from form_runs f join requests r on r.ref = f.ref and r.user_id = f.user_id where f.model <> ''`)),
-        db.execute<{ key: string }>(dead(sql`select site_id as key, outcome in ('found', 'none') as ok, at from people_search_results`)),
+        db.execute<{ key: string }>(dead(sql`select p.site_id as key, p.outcome in ('found', 'none') as ok, p.at from people_search_results p left join people_search_scans s on s.id = p.scan_id where p.outcome in ('found', 'none') or s.trigger is distinct from 'audit'`)),
       ])
       return { brokers: new Set([...forms].map((r) => r.key)), sites: new Set([...sites].map((r) => r.key)) }
     },

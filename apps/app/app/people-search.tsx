@@ -25,7 +25,7 @@ const SITE_STATUS: Record<PeopleSearchSiteRow['status'], { label: string; tone: 
   not_found: { label: 'Not found', tone: 'good' },
   error: { label: 'Search failed', tone: 'neutral' },
   pending: { label: 'Not searched yet', tone: 'neutral' },
-  skipped: { label: 'Not searchable', tone: 'neutral' },
+  skipped: { label: 'Not searched', tone: 'neutral' },
 }
 
 const LISTING_STATUS: Record<ListingStatus, string> = {

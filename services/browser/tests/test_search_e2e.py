@@ -87,6 +87,16 @@ def request(site, path: str = '/people/results?name=Jane%20Q%20Public&state=CA')
 	return SearchRequest(url=f'{site.base_url}{path}', domains=['127.0.0.1'], inputs=INPUTS, maxCandidates=5, timeoutSeconds=120)
 
 
+async def test_without_ai_code_reads_the_page_and_never_calls_a_model(site, monkeypatch):
+	llm = ScriptedSearchLLM([], FOUND)
+	res = await run_search(request(site).model_copy(update={'useAi': False}), settings(), llm=llm)
+	assert res.outcome == 'found' and res.candidates[0].name == 'Jane Q Public', res.notes
+	monkeypatch.setattr('app.agent.read_results', _leave_it_to_the_agent)
+	res = await run_search(request(site).model_copy(update={'useAi': False}), settings(), llm=None)  # no key needed either
+	assert (res.outcome, res.candidates, res.steps) == ('failed', [], 0) and 'Plain code' in res.notes
+	assert llm.calls == 0
+
+
 async def test_search_returns_candidates_with_screenshots(site):
 	res = await run_search(request(site), settings(), llm=ScriptedSearchLLM([], FOUND))
 	assert res.outcome == 'found', res.notes

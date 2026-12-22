@@ -96,6 +96,21 @@ Containers restart on their own after a reboot once Docker is running (`restart:
   ```
 - The agent sends legal requests in your name, only from fixed templates, and never uploads ID documents.
 
+## Use your own browser (recommended)
+
+The people-search audit reads sites with plain code and needs no AI key. Many of those sites turn away the browser
+inside Docker, though. In a test on 2026-12-22 it read 1 of the 7 audit sites; a normal browser on the same computer
+read all 7. To use yours (Chrome, Brave, Edge or BrowserOS, in a separate profile, in a visible window), install
+[uv](https://docs.astral.sh/uv/) and keep this running:
+
+```sh
+cd services/browser && uv sync
+BROWSER_PROVIDER=own uv run uvicorn app.main:app --port 8791
+```
+
+Then set `COMPOSE_BROWSER_URL=http://host.docker.internal:8791` in `.env` and start Sepia again. To use broker web
+forms as well, export `OPENROUTER_API_KEY` in that terminal first.
+
 ## Troubleshooting
 
 | Problem | Fix |

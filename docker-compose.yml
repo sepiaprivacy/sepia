@@ -68,7 +68,7 @@ services:
       MODE: ${MODE:-dev}
       MAIL_DRIVER: ${MAIL_DRIVER:-mailpit}
       DATABASE_URL: postgres://sepia:${POSTGRES_PASSWORD:-sepia}@postgres:5432/sepia
-      BROWSER_URL: http://browser:8790
+      BROWSER_URL: ${COMPOSE_BROWSER_URL:-http://browser:8790} # your own browser: docs/self-host.md
       MAILPIT_SMTP_HOST: mailpit
       MAILPIT_SMTP_PORT: "1025"
       MAILPIT_API_URL: http://mailpit:8025

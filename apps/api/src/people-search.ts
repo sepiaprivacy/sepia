@@ -52,10 +52,26 @@ export interface ScanJob {
   scanId: string
   /** Only these sites (a retry of failed searches); all searchable sites when absent. */
   siteIds?: string[]
+  /** The free audit: plain code only, never a model. */
+  audit?: boolean
 }
 
 /** Sites the audit searches: active, with a no-account search URL. */
 export const scanSites = (): PeopleSearchSite[] => peopleSearchSites.filter(searchable)
+
+/** Sites the free audit searches: plain code reads them, so a free account costs no model calls. */
+export const auditSites = (): PeopleSearchSite[] => scanSites().filter((s) => s.plainSearch)
+
+/**
+ * May a scan for this profile use a model? PEOPLE_SEARCH_AI: `paid` (default: only for a plan that was bought, also
+ * during the beta; self-hosted with a key counts), `on` (everyone) or `off` (nobody).
+ */
+async function scanMayUseAi(deps: Deps, userId: string): Promise<boolean> {
+  const setting = deps.env.raw.PEOPLE_SEARCH_AI?.trim().toLowerCase() || 'paid'
+  if (setting === 'on') return true
+  if (setting !== 'paid' || !deps.env.raw.OPENROUTER_API_KEY?.trim()) return false
+  return (await removalAccess({ env: { mode: deps.env.mode, billingMode: 'live' }, store: deps.store }, userId)).removal
+}
 
 const num = (v: string | undefined, fallback: number, min: number, max: number) => {
   const n = Number(v)
@@ -77,7 +93,7 @@ async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRe
   const search = deps.browser.search?.bind(deps.browser)
   if (!search) return failedResult('The browser service cannot search.')
   let res: SearchResult = failedResult('not searched')
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < (req.useAi === false ? 1 : 2); attempt++) {
     if (attempt === 1) await sleep(retryDelay(deps))
     const model = attempt === 1 ? strongModel(deps) : undefined
     try {
@@ -85,7 +101,7 @@ async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRe
     } catch (err) {
       res = failedResult(err instanceof Error ? err.message.slice(0, 300) : 'search failed')
     }
-    await deps.store.recordSiteStat(site.id, SEARCH_FAILED.has(res.outcome) ? 'search_failed' : 'searched', res.model).catch(() => {})
+    if (req.useAi !== false) await deps.store.recordSiteStat(site.id, SEARCH_FAILED.has(res.outcome) ? 'search_failed' : 'searched', res.model).catch(() => {})
     if (!SEARCH_FAILED.has(res.outcome)) break
   }
   return res
@@ -121,15 +137,19 @@ async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: M
 /** Queue a scan. Creates the scan row now so the report shows it running at once. */
 export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger, siteIds?: string[]): Promise<string> {
   const mode = await deps.store.peopleSearchMode(userId)
+  const audit = trigger === 'audit' || !(await scanMayUseAi(deps, userId))
   // Sites that turn every search away right now are left out: searching them costs money and finds nothing.
   const { sites: dead } = await deps.store.deadEnds()
-  if (!siteIds && dead.size) siteIds = scanSites().filter((s) => !dead.has(s.id)).map((s) => s.id)
-  const skipped = trigger === 'retry' ? 0 : scanSites().length - (siteIds?.length ?? scanSites().length)
-  const total = siteIds ? siteIds.length : scanSites().length
+  const all = audit ? auditSites() : scanSites()
+  const chosen = siteIds ? all.filter((s) => siteIds.includes(s.id)) : all.filter((s) => !dead.has(s.id))
+  const skipped = trigger === 'retry' ? 0 : all.length - chosen.length
+  const total = chosen.length
+  const by = trigger
+  if (audit) trigger = 'audit'
   const scanId = await deps.store.createScan(userId, { trigger, mode, sitesTotal: total })
-  const summary = { manual: 'You started a people-search scan.', scheduled: 'Scheduled people-search scan started.', retry: `Retrying ${total} people-search site${total === 1 ? '' : 's'} whose search failed.` }[trigger] + (skipped ? ` ${skipped} site${skipped === 1 ? '' : 's'} could not be searched lately and will be tried again within a week.` : '')
-  await deps.store.addEvent(userId, { actor: trigger === 'manual' ? 'user' : 'system', kind: 'ps_scan_queued', ref: null, summary, data: { scanId, mode, trigger } })
-  await deps.jobs.enqueueScan({ userId, scanId, ...(siteIds ? { siteIds } : {}) })
+  const summary = { manual: 'You started a people-search scan.', scheduled: 'Scheduled people-search scan started.', audit: 'Scheduled people-search scan started.', retry: `Retrying ${total} people-search site${total === 1 ? '' : 's'} whose search failed.` }[by] + (skipped ? ` ${skipped} site${skipped === 1 ? '' : 's'} could not be searched lately and will be tried again within a week.` : '')
+  await deps.store.addEvent(userId, { actor: by === 'manual' ? 'user' : 'system', kind: 'ps_scan_queued', ref: null, summary, data: { scanId, mode, trigger } })
+  await deps.jobs.enqueueScan({ userId, scanId, siteIds: chosen.map((s) => s.id), ...(audit ? { audit } : {}) })
   return scanId
 }
 
@@ -151,6 +171,13 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
       queued++
       continue
     }
+    // A free audit is not retried. Someone who has since bought a plan gets the full scan now, not next month.
+    if (last.trigger === 'audit') {
+      if (!(await scanMayUseAi(deps, userId))) continue
+      await startScan(deps, userId, 'scheduled')
+      queued++
+      continue
+    }
     const failed = (await deps.store.latestSiteResults(userId)).filter((r) => SEARCH_FAILED.has(r.outcome) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && now - r.at <= RETRY_WINDOW_MS && getSite(r.siteId) && searchable(getSite(r.siteId)!))
     if (failed.length) {
       await startScan(deps, userId, 'retry', failed.map((r) => r.siteId))
@@ -166,7 +193,7 @@ async function lastFullScanAt(deps: Deps, userId: string, latest: { trigger: Sca
 }
 
 /** The scan job: search every site (a few at a time), match, settle possibles, store, act, and check earlier opt-outs held. */
-export async function runScan(deps: Deps, { userId, scanId, siteIds }: ScanJob): Promise<void> {
+export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: ScanJob): Promise<void> {
   const { store, log } = deps
   const who = await matchProfileFor(deps, userId)
   const customer = await store.getCustomer(userId)
@@ -177,12 +204,12 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds }: ScanJob):
   const mode = await store.peopleSearchMode(userId)
   const sites = siteIds ? scanSites().filter((s) => siteIds.includes(s.id)) : scanSites()
   let searched = 0
-  let deepChecks = deepCheckBudget(deps)
+  let deepChecks = audit ? 0 : deepCheckBudget(deps) // each one is a model run
   const counts = { found: 0, possible: 0, reappeared: 0, removed: 0, errors: 0, settled: 0 }
 
   async function one(site: PeopleSearchSite) {
     const job = searchFor(site, { legalName: who!.legalName, ...(who!.city ? { city: who!.city } : {}), ...(who!.region ? { region: who!.region } : {}), ...(who!.phone ? { phone: who!.phone } : {}) }, { birthYear: who!.birthYear })
-    const res = job ? await searchWithRetry(deps, site, { url: job.url, domains: site.domains, inputs: job.inputs, maxCandidates: 5, timeoutSeconds: 240 }) : failedResult('This site cannot be searched with the details in your profile.')
+    const res = job ? await searchWithRetry(deps, site, { url: job.url, domains: site.domains, inputs: job.inputs, maxCandidates: 5, timeoutSeconds: audit ? 120 : 240, ...(audit ? { useAi: false } : {}) }) : failedResult('This site cannot be searched with the details in your profile.')
     const now = Date.now()
     const scored = res.candidates.map((c) => ({ c, m: matchListing(who!.profile, c, { now }) })).filter((x) => x.m.verdict !== 'no')
     await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: scored.length, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot })
@@ -519,12 +546,13 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       if (mine.some((l) => l.verdict === 'match' || l.approved)) status = 'found'
       else if (mine.length) status = 'possible'
       else if (!searchable(site)) status = 'skipped'
+      else if (!r && scan?.trigger === 'audit' && !site.plainSearch) status = 'skipped'
       else if (!r) status = 'pending'
       else if (r.outcome === 'found' || r.outcome === 'none') status = 'not_found'
       else status = 'error'
       const note =
         status === 'skipped'
-          ? `Not scanned. ${site.noSearch ?? 'It cannot be searched without an account.'}`
+          ? `Not scanned. ${searchable(site) ? 'It is not part of the free audit.' : site.noSearch ?? 'It cannot be searched without an account.'}`
           : status === 'error'
             ? r!.outcome === 'blocked'
               ? 'The site would not show results: it blocked the search or asked for payment.'

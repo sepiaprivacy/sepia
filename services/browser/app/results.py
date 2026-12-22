@@ -9,7 +9,7 @@ import logging
 import re
 from typing import Any
 
-from .guard import challenge_present
+from .guard import challenge_cleared
 from .models import SearchRequest
 from .prefill import STATE_NAMES, evaluate
 from .search import CandidateReport, clean_candidates
@@ -79,7 +79,7 @@ async def read_results(session: Any, req: SearchRequest) -> list[CandidateReport
 	first, last = (req.inputs.firstName or words[0]).lower(), (req.inputs.lastName or words[-1]).lower()
 	try:
 		for _ in range(int(_WAIT_SECONDS)):
-			if await challenge_present(session):
+			if not await challenge_cleared(session):
 				return []
 			cards = await evaluate(session, f'({_CARDS_JS})({first!r}, {last!r})')
 			found = [c for c in (parse_card(x['href'], x['text'], f'{first} {last}'.title()) for x in cards or []) if c]

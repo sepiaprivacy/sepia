@@ -8,7 +8,7 @@ import { createFakeBrowser } from '@sepia/agent/testing'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { getSite } from '@sepia/broker-data/people-search'
 import { handleInbound } from '../src/inbound.ts'
-import { runScan, scanSites, scheduleScans, RESCAN_INTERVAL_MS } from '../src/people-search.ts'
+import { auditSites, runScan, scanSites, scheduleScans, RESCAN_INTERVAL_MS } from '../src/people-search.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
@@ -40,7 +40,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
   let otherToken = ''
 
   beforeAll(async () => {
-    h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0' } })
+    h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', PEOPLE_SEARCH_AI: 'on' } })
     token = await h.signIn('jordan@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
@@ -200,5 +200,34 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     expect(res.status).toBe(200)
     const left = await h.deps.db.$client`select count(*)::int as n from people_search_scans where user_id = ${other}`
     expect(left[0]!.n).toBe(0)
+  })
+})
+
+describe.skipIf(!process.env.DATABASE_URL)('the free audit', () => {
+  it('searches only the sites plain code reads, once each, and never asks for a model', async () => {
+    const browser = createFakeBrowser()
+    let n = 0
+    browser.searchScript = () => (n++ === 0 ? { outcome: 'failed' } : { outcome: 'none' })
+    const h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', OPENROUTER_API_KEY: 'x' } }) // beta: nobody has bought a plan
+    try {
+      h.setToken(await h.signIn('free@example.com'))
+      await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+      await h.call('POST', '/api/people-search/scan')
+      let r = (await h.call<PeopleSearchReport>('GET', '/api/people-search')).json
+      for (let i = 0; i < 50 && r.scan?.status === 'running'; i++) {
+        await h.deps.jobs.drain('people-search-scan')
+        r = (await h.call<PeopleSearchReport>('GET', '/api/people-search')).json
+      }
+      expect(r.scan).toMatchObject({ status: 'done', trigger: 'audit', sitesTotal: auditSites().length, sitesSearched: auditSites().length })
+      expect(browser.searches).toHaveLength(auditSites().length)
+      expect(browser.searches.every((s) => s.useAi === false && !s.model)).toBe(true)
+      expect(r.sites.filter((s) => s.status === 'pending')).toEqual([])
+      const before = browser.searches.length
+      await scheduleScans(h.deps, Date.now() + 2 * 86_400_000)
+      await h.deps.jobs.drain('people-search-scan')
+      expect(browser.searches).toHaveLength(before) // a failed site is not retried daily
+    } finally {
+      await h.close()
+    }
   })
 })

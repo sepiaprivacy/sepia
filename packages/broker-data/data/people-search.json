@@ -3,6 +3,7 @@
   "sites": [
     {
       "id": "spokeo",
+      "plainSearch": true,
       "name": "Spokeo",
       "domains": [
         "spokeo.com"
@@ -172,6 +173,7 @@
     },
     {
       "id": "mylife",
+      "plainSearch": true,
       "name": "MyLife",
       "domains": [
         "mylife.com"
@@ -362,6 +364,7 @@
     },
     {
       "id": "411",
+      "plainSearch": true,
       "name": "411.com",
       "domains": [
         "411.com"
@@ -773,6 +776,7 @@
     },
     {
       "id": "usphonebook",
+      "plainSearch": true,
       "name": "US Phone Book",
       "domains": [
         "usphonebook.com"
@@ -858,6 +862,7 @@
     },
     {
       "id": "menstoppingviolence",
+      "plainSearch": true,
       "name": "menstoppingviolence.org people directory",
       "domains": [
         "menstoppingviolence.org"
@@ -931,6 +936,7 @@
     },
     {
       "id": "nationalpublicdata",
+      "plainSearch": true,
       "name": "National Public Data",
       "domains": [
         "nationalpublicdata.com"
@@ -1160,6 +1166,7 @@
     },
     {
       "id": "freepeopledirectory",
+      "plainSearch": true,
       "name": "FreePeopleDirectory",
       "domains": [
         "freepeopledirectory.com",
