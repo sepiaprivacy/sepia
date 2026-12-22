@@ -23,3 +23,4 @@ export { HouseholdError, newProfileId, type HouseholdErrorCode, type HouseholdRe
 export { type CampaignRecord, type ConsentInput, type ConsentRecord, type ConsentSource, type FirstAudit, type MarketingRecipient, type MarketingStore, type SendRecord, type SendStatus, type SuppressionReason } from './marketing.ts'
 export { normalizeWaitlistEmail, type WaitlistCounts, type WaitlistPlan, type WaitlistRecord, type WaitlistStore } from './waitlist.ts'
 export { type BillingStore, type EntitlementInput, type EntitlementPeriod, type EntitlementPlan, type EntitlementRecord, type EntitlementSource, type EntitlementStatus } from './billing.ts'
+export { type AccountStore, type AuthorizationRecord, type AuthorizationRecordInput, type NoticeState, type SessionRecord, type ViewLinkRecord } from './account.ts'

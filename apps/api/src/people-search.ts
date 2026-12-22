@@ -66,7 +66,7 @@ export const auditSites = (): PeopleSearchSite[] => scanSites().filter((s) => s.
  * May a scan for this profile use a model? PEOPLE_SEARCH_AI: `paid` (default: only for a plan that was bought, also
  * during the beta; self-hosted with a key counts), `on` (everyone) or `off` (nobody).
  */
-async function scanMayUseAi(deps: Deps, userId: string): Promise<boolean> {
+export async function scanMayUseAi(deps: Deps, userId: string): Promise<boolean> {
   const setting = deps.env.raw.PEOPLE_SEARCH_AI?.trim().toLowerCase() || 'paid'
   if (setting === 'on') return true
   if (setting !== 'paid' || !deps.env.raw.OPENROUTER_API_KEY?.trim()) return false

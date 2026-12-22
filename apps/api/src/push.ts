@@ -1,5 +1,6 @@
 // Expo push notifications for new "Needs you" tasks. No tokens, no request. Tokens Expo reports as
-// DeviceNotRegistered are removed.
+// DeviceNotRegistered are removed. The text is fixed and generic: a card's own title and body can name a broker, a
+// listing's city or a relative, and none of that belongs on a lock screen or with Expo, Apple and Google.
 
 import type { Task } from '@sepia/contracts'
 import type { AppStore } from '@sepia/db'
@@ -12,13 +13,27 @@ export interface Push {
   notifyTask(userId: string, task: Task): Promise<{ sent: number }>
 }
 
-export function createPush(deps: { store: () => AppStore; log: Logger; fetch?: typeof fetch }): Push {
+/** What a push says: nothing about the person, the broker or the listing. It passes through Expo, Apple and Google. */
+export const PUSH_TEXT = { title: 'Sepia', own: 'Something in your account needs you.', other: 'Something needs you for a family member.' } as const
+
+export function createPush(deps: { store: () => AppStore; log: Logger; fetch?: typeof fetch; loginsFor?: (profileId: string) => Promise<string[]> }): Push {
   const doFetch = deps.fetch ?? fetch
   return {
     async notifyTask(userId, task) {
-      const tokens = (await deps.store().listPushTokens(userId)).map((t) => t.token).filter(isExpoToken)
+      const found = new Map<string, boolean>()
+      try {
+        // The phones of whoever answers for this profile: the person, or a dependent's guardians.
+        const logins = (await deps.loginsFor?.(userId)) ?? [userId]
+        for (const id of new Set([userId, ...logins])) for (const t of await deps.store().listPushTokens(id)) if (isExpoToken(t.token)) found.set(t.token, id === userId)
+      } catch (err) {
+        // Called without being awaited when a card is written: it must never throw.
+        deps.log.warn('push skipped: could not read the phones', { taskId: task.id, err })
+        return { sent: 0 }
+      }
+      const tokens = [...found.keys()]
       if (!tokens.length) return { sent: 0 }
-      const messages = tokens.map((to) => ({ to, title: task.title, body: task.body.slice(0, 180), sound: 'default', data: { taskId: task.id, ref: task.ref, kind: task.kind } }))
+      // Ids only in `data`, so a tap can open the right card; the words come from the app after sign-in.
+      const messages = tokens.map((to) => ({ to, title: PUSH_TEXT.title, body: found.get(to) ? PUSH_TEXT.own : PUSH_TEXT.other, sound: 'default', data: { taskId: task.id, ref: task.ref, kind: task.kind } }))
       try {
         const res = await doFetch(EXPO_PUSH_URL, {
           method: 'POST',

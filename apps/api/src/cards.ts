@@ -1,0 +1,182 @@
+// What a person sees on a "Needs you" card and in their mailbox, so that every card can be dealt with inside the app:
+// the message it is about, a page to open when there is one, choices that do something, and what happens after each.
+//
+// The agent and core write a card's title, text and stored options. This file decides how it is presented: which
+// answers are offered (for an unclear reply, the outcomes a person can judge), which stored message belongs to it,
+// and one plain sentence per answer. Answers are applied by answers.ts (letters) and people-search.ts (listings).
+
+import { isPeopleSearchRef, linksIn, PS_REF_PREFIX } from '@sepia/agent'
+import { getSite } from '@sepia/broker-data/people-search'
+import { LISTING_ANSWERS, type MessageDetail, type MessageRow, type Task } from '@sepia/contracts'
+import { law, type Request } from '@sepia/core'
+import type { StoredMessage } from '@sepia/db'
+import type { Context, Hono } from 'hono'
+import { ANSWERS, REPLY_ANSWERS } from './answers.ts'
+import type { Vars } from './tenancy.ts'
+import { BROKERS } from './views.ts'
+import type { Deps } from './wiring.ts'
+
+const AGENT_READS = 'Your agent reads your answer on its next run.'
+const httpsOnly = (url: string | null | undefined) => (url && /^https:\/\//i.test(url) ? url : null)
+
+/** Everything `presentTask` needs about a profile, loaded once for a whole dashboard. */
+export interface CardContext {
+  requests: Map<string, Request>
+  messages: StoredMessage[]
+  mode: string
+}
+
+export async function cardContext(deps: Deps, profileId: string): Promise<CardContext> {
+  const [requests, messages, mode] = await Promise.all([deps.store.listRequests(profileId), deps.store.listMessages(profileId, { limit: 5000 }), deps.store.peopleSearchMode(profileId)])
+  return { requests: new Map(requests.map((r) => [r.ref, r])), messages, mode }
+}
+
+/** The newest stored mail of a request (or of a people-search listing's `ps-…` ref) that came in. */
+const latestInbound = (ctx: CardContext, ref: string) => [...ctx.messages].reverse().find((m) => m.ref === ref && m.direction === 'in')
+
+export async function presentTask(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
+  const request = task.ref ? ctx.requests.get(task.ref) : undefined
+  const broker = request ? BROKERS.get(request.brokerId) : undefined
+  const out: Task = { ...task, messageId: task.messageId ?? null, link: null, outcomes: {} }
+  const say = (o: Record<string, string>) => (out.outcomes = Object.fromEntries(out.options.filter((x) => o[x]).map((x) => [x, o[x]!])))
+
+  // People-search cards belong to a listing, not a request.
+  const listing = task.ref ? null : await deps.store.findListingByTask(profileId, task.id)
+  if (listing) {
+    const site = getSite(listing.siteId)
+    const name = site?.name ?? 'the site'
+    if (task.kind === 'confirm_listing') {
+      out.link = httpsOnly(listing.listingUrl) ? { label: `Open the listing on ${name}`, url: listing.listingUrl } : null
+      say({
+        [LISTING_ANSWERS.yes]: ctx.mode === 'dry_run' ? `Sepia writes down what it would send to ${name}. In test mode nothing is submitted.` : `Sepia asks ${name} to remove this listing and keeps proof.`,
+        [LISTING_ANSWERS.no]: 'Sepia leaves this listing alone and does not ask about it again.',
+      })
+      return out
+    }
+    const optOut = site && site.optOutUrl !== 'unknown' ? httpsOnly(site.optOutUrl) : null
+    if (task.kind === 'verify_email') {
+      out.messageId = latestInbound(ctx, `${PS_REF_PREFIX}${listing.id}`)?.id ?? null
+      say({ [LISTING_ANSWERS.done]: `Sepia records that you confirmed the removal with ${name}. The next scan checks that the listing is gone.` })
+    } else {
+      out.link = optOut ? { label: `Open ${name}'s opt-out page`, url: optOut } : null
+      say({ [LISTING_ANSWERS.done]: `Sepia records that you sent ${name}'s opt-out yourself. The next scan checks that the listing is gone.` })
+    }
+    return out
+  }
+
+  switch (task.kind) {
+    case 'unclear_reply':
+      if (!request) {
+        // Mail that failed the sender check. Reading it is safe; its links are not trusted.
+        say({ 'It is genuine': AGENT_READS, 'Ignore it': 'Nothing happens. The message stays in your mailbox.' })
+        break
+      }
+      out.messageId ??= latestInbound(ctx, request.ref)?.id ?? null
+      // The stored buttons say nothing about what the reply meant. Offer the outcomes a person can judge instead.
+      out.options = [...Object.keys(REPLY_ANSWERS), ANSWERS.skip]
+      out.body = `${broker?.name ?? 'The broker'} replied and your agent could not tell what the reply means. Read it, then say what it says. Sepia does the rest.`
+      say({
+        'They deleted my data': 'The request is closed as deleted.',
+        'They hold nothing on me': 'The request is closed as "no data held". That is not counted as a deletion.',
+        'They refused': 'Sepia answers the refusal once. A second refusal ends in a complaint record you can file.',
+        'They want more information': 'Sepia answers with the details you already gave. It never adds new ones.',
+        'They want an ID document': 'Sepia answers that it will not send one, and asks again.',
+        'They want their web form used': "Sepia fills in the broker's form itself.",
+        [ANSWERS.skip]: 'Sepia stops writing to this company.',
+      })
+      break
+    case 'form_blocked': {
+      const url = httpsOnly(broker?.privacyUrl ?? broker?.website)
+      out.link = url ? { label: `Open ${broker!.name}'s page`, url } : null
+      say({
+        [ANSWERS.submitted]: 'Sepia marks the request as sent today and watches for the answer.',
+        [ANSWERS.skip]: 'Sepia stops writing to this company.',
+        [ANSWERS.mine]: 'Sepia stops working on this company and leaves it to you.',
+      })
+      break
+    }
+    case 'verify_email':
+      if (request) out.messageId ??= latestInbound(ctx, request.ref)?.id ?? null
+      say({ [ANSWERS.confirmed]: 'Sepia marks the request as confirmed and keeps watching for the answer.', [ANSWERS.skip]: 'Sepia stops writing to this company.' })
+      break
+    case 'complaint': {
+      // Sepia prepares the record; the person files. Nothing was filed, and the card must not read as if it was.
+      const regulator = request ? law(request.jurisdiction).regulator : null
+      out.title = `${broker?.name ?? 'A broker'} did not comply`
+      const why = task.body.replace(/^[^:]+:\s*/, '')
+      out.body = `${why.charAt(0).toUpperCase()}${why.slice(1)} Nothing has been filed. The request page holds every dated letter and reply. If you want to complain, you file it yourself${regulator ? ` with the ${regulator.name}` : ''}; Sepia never files in your name.`
+      out.options = [ANSWERS.filed, ANSWERS.notNow]
+      const url = httpsOnly(regulator?.url)
+      out.link = url && regulator ? { label: `Open the ${regulator.name}'s complaint page`, url } : null
+      say({ [ANSWERS.filed]: 'Sepia records on the request that you filed it.', [ANSWERS.notNow]: 'Nothing is filed. You can come back to it from the request page.' })
+      break
+    }
+    case 'question':
+      out.outcomes = Object.fromEntries(task.options.map((o) => [o, AGENT_READS]))
+      break
+    case 'approve_first_letters':
+      say({ Approve: 'Your agent starts sending the first letters.' })
+      break
+    default:
+      break
+  }
+  return out
+}
+
+/** Answers `presentTask` offers in place of the stored ones, so the resolve route accepts them. */
+export function acceptsAnswer(task: Task, answer: string | null): boolean {
+  if (answer == null || !task.options.length) return true
+  return task.options.includes(answer)
+}
+
+// ───────────── the mailbox ─────────────
+
+const preview = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 160)
+
+function brokerNameFor(ctx: CardContext, ref: string | null): string | null {
+  if (!ref) return null
+  if (isPeopleSearchRef(ref)) return 'A people-search site'
+  const r = ctx.requests.get(ref)
+  return r ? (BROKERS.get(r.brokerId)?.name ?? null) : null
+}
+
+const toRow = (ctx: CardContext, m: StoredMessage): MessageRow => ({
+  id: m.id,
+  // A people-search confirmation is not a request: the app has no request page for it.
+  ref: m.ref && !isPeopleSearchRef(m.ref) ? m.ref : null,
+  broker: brokerNameFor(ctx, m.ref),
+  direction: m.direction,
+  at: m.at,
+  from: m.from,
+  to: m.to,
+  subject: m.subject,
+  preview: preview(m.text),
+  verified: m.direction === 'in' ? m.authentic === true : null,
+  classifiedAs: m.classifiedAs,
+})
+
+export function cardRoutes(app: Hono<Vars>, deps: Deps) {
+  const { store } = deps
+
+  app.get('/api/tasks/:id', async (c: Context<Vars>) => {
+    const profileId = c.get('profileId')
+    const task = await store.getTask(profileId, c.req.param('id')!)
+    if (!task) return c.json({ error: 'not_found' }, 404)
+    return c.json(await presentTask(deps, profileId, task, await cardContext(deps, profileId)))
+  })
+
+  // Everything in the profile's Sepia mailbox, newest first: letters sent, replies, people-search confirmations and
+  // mail that failed the sender check.
+  app.get('/api/messages', async (c: Context<Vars>) => {
+    const ctx = await cardContext(deps, c.get('profileId'))
+    return c.json([...ctx.messages].reverse().slice(0, 500).map((m) => toRow(ctx, m)))
+  })
+
+  app.get('/api/messages/:id', async (c: Context<Vars>) => {
+    const ctx = await cardContext(deps, c.get('profileId'))
+    const m = ctx.messages.find((x) => x.id === c.req.param('id'))
+    if (!m) return c.json({ error: 'not_found' }, 404)
+    const detail: MessageDetail = { ...toRow(ctx, m), text: m.text, links: linksIn({ text: m.text }).slice(0, 20) }
+    return c.json(detail)
+  })
+}

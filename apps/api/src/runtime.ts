@@ -1,7 +1,10 @@
 // Background work: what each pg-boss job does. Every agent turn goes through AgentRunner.runTurn here.
 
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
+import { mayAct } from './authorization.ts'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
+import { sweepOrphans } from './account.ts'
+import { runAccountTick } from './account-tick.ts'
 import { handleInbound } from './inbound.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { runScan, scheduleScans } from './people-search.ts'
@@ -12,6 +15,9 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   const customer = await deps.store.getCustomer(userId)
   if (!customer) return deps.log.warn('turn for unknown customer', { userId })
   if (customer.status === 'paused') return deps.log.info('turn skipped: paused', { userId, trigger: trigger.type })
+  // The authorization was withdrawn: nothing is done in the person's name until a new one is signed. Withdrawing also
+  // pauses the profile; this is the second lock, should the status be changed by some other path.
+  if (customer.authorizationRevokedAt != null && !mayAct(deps, customer)) return deps.log.info('turn skipped: authorization withdrawn', { userId, trigger: trigger.type })
   // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still checks).
   const peopleSearch = trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
   if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound' && !peopleSearch) return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })
@@ -68,6 +74,12 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       peopleSearchTick: async () => {
         const n = await scheduleScans(deps)
         deps.log.info('people-search tick', { scans: n })
+      },
+      accountTick: async () => {
+        deps.log.info('account tick', await runAccountTick(deps))
+      },
+      sweepOrphans: async () => {
+        await sweepOrphans(deps)
       },
       ...(deps.env.marketing.automations
         ? {
