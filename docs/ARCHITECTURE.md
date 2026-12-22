@@ -162,11 +162,11 @@ dependents, suppressed or deleted accounts, and an operator CLI. [marketing.md](
 | | `MODE=dev` | `MODE=self` (anyone, on their own machine) | `MODE=cloud` (your hosted service) |
 |---|---|---|---|
 | Who | Us, building it | Anyone who runs `docker compose up` (later a desktop app) | Your customers |
-| Users | Test customers | One person, or a household | Many, with accounts |
-| Login | None | None. Bound to `localhost`, with an optional local password. | Better Auth: magic link, Google, passkeys |
+| Users | Test customers | One person per install (no households yet) | Many, with accounts |
+| Login | Better Auth, as in cloud | None. Published on `127.0.0.1` only; every request must carry the local token and pass the Host and Origin checks (`apps/api/src/local-guard.ts`). | Better Auth: magic link, Google, passkeys |
 | Onboarding | Seed script | First-run setup wizard (the same screens, no account or authorization) | Sign up, profile, confirm emails, sign authorization, mailbox created, (payment later) |
-| Email | Mailpit (fake) | **Their own mailbox over SMTP and IMAP.** Ideally a new address made just for this (Gmail, Fastmail or Proton Bridge with an app password). | SES mailbox on our mail domain |
-| AI | Our OpenRouter key | **Their** OpenRouter key, or a local model through Ollama | Our OpenRouter key |
+| Email | Mailpit (fake) | **Their own mailbox over SMTP and IMAP.** Ideally a new address made just for this (Gmail, Fastmail or iCloud with an app password). Failure notices in that mailbox are read as bounces. | SES mailbox on our mail domain |
+| AI | Our OpenRouter key | **Their** OpenRouter key, or any OpenAI-compatible server through `MODEL_BASE_URL` (Ollama and the like; experimental) | Our OpenRouter key |
 | Browser | Local Chromium | Local Chromium on their home connection, which triggers fewer CAPTCHAs than a server does | Chromium on the server |
 | Cost to us | — | Nothing | ~$10/mo plus usage |
 
