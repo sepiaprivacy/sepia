@@ -270,13 +270,12 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     const maxCostUsd = researchBudget(deps)
     if (!unclear.length || !deps.harness || maxCostUsd <= 0) return
     const { first, last } = splitName(who!.legalName)
-    const places = [[who!.city, who!.region], ...(who!.profile.pastCities ?? []).map((p) => [p.city, p.region])].map((p) => p.filter(Boolean).join(', ')).filter(Boolean)
     const out = await researchListings({
       browser: deps.browser,
       harness: deps.harness,
       model: readConfig(deps.env.raw).model,
       maxCostUsd,
-      who: { legalName: who!.legalName, birthYear: who!.birthYear, places },
+      legalName: who!.legalName,
       inputs: { fullName: who!.legalName, firstName: first, lastName: last },
       items: unclear,
     })

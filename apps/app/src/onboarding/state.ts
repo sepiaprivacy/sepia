@@ -18,6 +18,7 @@ export const ALL_STEPS = [
   'agent', // The plan
   'jurisdiction', // saves the profile to the server
   'emails', // Set up
+  'details', // all optional: what tells you apart from people with your name
   'authorize', // cloud only
   'mailbox',
   'letter', // First letters
@@ -45,7 +46,7 @@ export const PHASES: { label: string; steps: StepId[] }[] = [
   { label: 'Welcome', steps: ['welcome', 'name'] },
   { label: 'Exposure', steps: ['quizEmailAge', 'quizFootprint', 'reveal'] },
   { label: 'The plan', steps: ['agent', 'jurisdiction'] },
-  { label: 'Set up', steps: ['emails', 'authorize', 'mailbox'] },
+  { label: 'Set up', steps: ['emails', 'details', 'authorize', 'mailbox'] },
   { label: 'First letters', steps: ['letter', 'approve'] },
   { label: 'Finish', steps: ['notifications', 'plan', 'launch'] },
 ]

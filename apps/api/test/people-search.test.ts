@@ -144,6 +144,8 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     h.deps.harness = model.harness
     await h.call('POST', '/api/people-search/scan')
     await drainScans()
+    // The model is told the name and nothing else about the customer (packages/core/src/fields.ts promises this).
+    expect(model.requests[0]!.prompt).not.toMatch(/1988|Riley/)
     expect(browser.searches.some((s) => s.readUrls?.[0] === LISTING('jordan-testperson-fresno'))).toBe(true)
     const r = await report()
     expect(r.mode).toBe('auto')

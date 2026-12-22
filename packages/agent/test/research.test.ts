@@ -17,7 +17,7 @@ it('opens what the agent asks for, per site, and records checked facts', async (
   model.queue(call('open_listings', { ids: ['a', 'b', 'nope'] }), calls(['report_facts', { id: 'a', age: 38, places: ['Gary, IN'], relatives: ['Made Up'] }], ['report_facts', { id: 'c', age: 38 }]))
   const out = await researchListings({
     browser, harness: model.harness, model: 'cheap', maxCostUsd: 0.01,
-    who: { legalName: 'John Smith', birthYear: 1988, places: ['Chicago, IL'] }, inputs: { fullName: 'John Smith' },
+    legalName: 'John Smith', inputs: { fullName: 'John Smith' },
     items: ['a', 'b', 'c'].map((id, n) => ({ id, site: { id: 's', name: 'Site', domains: ['people.example'] }, listing: listing(n) })),
   })
   expect(browser.searches).toHaveLength(1) // one browser session for the site

@@ -16,7 +16,7 @@ import { EmailAgeScreen, FootprintScreen, RevealScreen } from './screens/Confron
 import { ApproveScreen, LetterScreen } from './screens/FirstLetters'
 import { LaunchScreen, NotificationsScreen, PlanScreen } from './screens/Finish'
 import { NameScreen, WelcomeScreen } from './screens/Hook'
-import { AuthorizeScreen, EmailsScreen, MailboxScreen } from './screens/Setup'
+import { AuthorizeScreen, DetailsScreen, EmailsScreen, MailboxScreen } from './screens/Setup'
 import { NIGHT, NO_BACK, phaseOf, useOnboardingState, type OnboardingData } from './state'
 import { SubjectContext, type Subject } from './subject'
 
@@ -84,6 +84,8 @@ export function OnboardingFlow({ initial, profileId, subject }: { initial: Parti
         return <JurisdictionScreen ctl={ctl} saving={saving} onContinue={() => void saveProfileAndNext()} />
       case 'emails':
         return <EmailsScreen ctl={ctl} />
+      case 'details':
+        return <DetailsScreen ctl={ctl} />
       case 'authorize':
         return <AuthorizeScreen ctl={ctl} />
       case 'mailbox':
