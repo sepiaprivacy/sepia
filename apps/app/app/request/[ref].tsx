@@ -5,13 +5,16 @@ import { Stack, useLocalSearchParams } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { LAWS } from '@sepia/core'
 import type { FormOutcome } from '@sepia/contracts'
-import { useRequestDetail, type RequestDetail } from '../../src/api'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { api, queryKeys, useRequestDetail, type RequestDetail } from '../../src/api'
 import { MOCK_SCREENSHOT } from '../../src/api/mock'
+import { useConfirm } from '../../src/components/Confirm'
 import { TaskCard } from '../../src/components/dashboard'
 import { Linked, LinkRow } from '../../src/components/Linked'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Card, Chip, ErrorState, Loading, Pill, SectionTitle } from '../../src/components/ui'
+import { Button, Card, Chip, ErrorState, Loading, Pill, SectionTitle } from '../../src/components/ui'
+import { haptics } from '../../src/lib/haptics'
 
 import { longDate, relative, shortDate, time } from '../../src/lib/format'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
@@ -146,7 +149,59 @@ function Header({ d }: { d: RequestDetail }) {
             You file it yourself with the {r.regulator.name}. Sepia never files in your name. What they will ask for is on this page: who the broker is, each letter with its date, and each reply. Your data export holds the same as files.
           </Text>
           <LinkRow label={`${r.regulator.name}: file a complaint`} url={r.regulator.url} />
+          <RecordAnswer d={d} only={FILED} />
         </Card>
+      ) : null}
+      {Object.keys(d.answers ?? {}).some((a) => a !== FILED) ? (
+        <Card style={{ gap: space.md }}>
+          <Text variant="bodyStrong">Did {r.broker} answer you some other way?</Text>
+          <Text variant="callout" tone="muted">
+            A broker sometimes answers by post, by phone or to your own inbox. Record what it said and Sepia stops waiting for it. Recording sends nothing to the broker.
+          </Text>
+          <RecordAnswer d={d} />
+        </Card>
+      ) : null}
+    </View>
+  )
+}
+
+const FILED = 'I filed the complaint'
+
+/**
+ * The answers the API offers for this request (RequestDetail.answers), each with what follows. `only`: just that one
+ * (the complaint card); otherwise every other one. Recording is final, so it asks first.
+ */
+function RecordAnswer({ d, only }: { d: RequestDetail; only?: string }) {
+  const qc = useQueryClient()
+  const confirm = useConfirm()
+  const ref = d.request.ref
+  const record = useMutation({
+    mutationFn: (answer: string) => api.requestAnswer(ref, answer),
+    onSuccess: (next) => {
+      haptics.success()
+      qc.setQueryData(queryKeys.request(ref), next)
+      void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+    },
+  })
+  const offered = Object.entries(d.answers ?? {}).filter(([a]) => (only ? a === only : a !== FILED))
+  if (!offered.length) return null
+  const ask = async (answer: string, what: string) => {
+    if (await confirm({ title: answer, message: `${what} You cannot change this afterwards.`, confirmLabel: 'Record it' })) record.mutate(answer)
+  }
+  return (
+    <View style={{ gap: space.md }}>
+      {offered.map(([answer, what]) => (
+        <View key={answer} style={{ gap: 4 }}>
+          <Button label={answer} variant="secondary" size="sm" loading={record.isPending && record.variables === answer} disabled={record.isPending} onPress={() => void ask(answer, what)} style={{ alignSelf: 'flex-start' }} />
+          <Text variant="caption" tone="muted">
+            {what}
+          </Text>
+        </View>
+      ))}
+      {record.error ? (
+        <Text variant="caption" tone="danger" role="alert">
+          {record.error instanceof Error ? record.error.message : 'Could not record it. Try again.'}
+        </Text>
       ) : null}
     </View>
   )
