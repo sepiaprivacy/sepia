@@ -359,6 +359,13 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
   }
 
   const add = (summary: string, kind: string) => deps.store.addEvent(userId, { actor: 'system', kind, ref: null, summary, data: { plan: saved.plan, status: saved.status } })
+  const billed = deps.env.billingMode === 'live'
+  // A line in the activity feed is seen only by someone who is looking. A plan ending or a payment failing is also
+  // emailed to the login's address: no removal results, no broker names, only what changed and what to do.
+  const email = async (subject: string, text: string) => {
+    const to = billed ? (await deps.store.getUser(userId))?.email : null
+    if (to) await deps.mail.send({ from: `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`, to, subject, text }).catch((err) => deps.log.warn('billing email not sent', { err }))
+  }
   if (is && (!was || prev?.plan !== saved.plan)) {
     await add(`${PLAN_NAME[saved.plan as PaidPlan]} is on.${deps.env.billingMode === 'live' ? ' Your agent is removing your data.' : ''}`, 'plan_started')
     if (deps.env.billingMode === 'live') {
@@ -368,10 +375,17 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
       }
     }
   } else if (was && !is) {
-    await add(saved.status === 'refunded' ? 'Your plan was refunded and has ended.' : 'Your plan has ended. Your agent stopped sending letters and opt-outs; the free audit continues.', 'plan_ended')
+    const what = saved.status === 'refunded' ? 'Your plan was refunded and has ended.' : 'Your plan has ended.'
+    await add(billed ? `${what} Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.` : what, 'plan_ended')
+    await email(
+      'Your Sepia plan has ended',
+      `${what}\n\nWhat happens now: your agent sends nothing new. No new letters, web forms or opt-outs, and no reminders. Requests that were already sent keep their place, and what brokers answer is still filed, so you can see how each one ended. You can still run the free audit, and export or delete your data at any time.\n\nTo carry on with removal, choose a plan in the app: ${deps.env.appUrl}`,
+    )
   } else if (is && saved.status === 'billing_issue' && prev?.status !== 'billing_issue') {
     const until = Math.max(saved.expiresAt ?? 0, saved.graceExpiresAt ?? 0)
-    await add(`A payment for your plan failed. Update it in ${STORE_NAME[saved.source ?? 'other']}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`, 'plan_billing_issue')
+    const fix = `Update it in ${STORE_NAME[saved.source ?? 'other']}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
+    await add(`A payment for your plan failed. ${fix}`, 'plan_billing_issue')
+    await email('A payment for your Sepia plan failed', `We could not take the payment for your Sepia plan. ${fix}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
   } else if (is && saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
     await add(`Your plan will not renew. It stays on until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}.`, 'plan_cancelled')
   }

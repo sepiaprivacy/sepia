@@ -1,6 +1,6 @@
 // Background work: what each pg-boss job does. Every agent turn goes through AgentRunner.runTurn here.
 
-import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
+import { PEOPLE_SEARCH_TURN_NOTE, readConfig } from '@sepia/agent'
 import { ProfileGoneError } from '@sepia/db'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { handleInbound } from './inbound.ts'
@@ -8,6 +8,23 @@ import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { runScan, scheduleScans } from './people-search.ts'
 import type { TurnJob } from './jobs.ts'
 import type { Deps } from './wiring.ts'
+
+const DAY = 86_400_000
+let stopLoggedFor = ''
+
+/**
+ * The service-wide daily spend stop is the operator's to know about, not each customer's: logged as an error once a
+ * day, the first time a turn finds it reached. From then on every turn that day does only what needs no model.
+ */
+export async function noteGlobalStop(deps: Deps, now = Date.now()): Promise<void> {
+  const cap = readConfig(deps.env.raw).caps.globalDayUsd
+  const today = new Date(now).toISOString().slice(0, 10)
+  if (!(cap > 0) || stopLoggedFor === today) return
+  const spentUsd = await deps.store.spentByAllSince(now - (now % DAY))
+  if (spentUsd < cap) return
+  stopLoggedFor = today
+  deps.log.error('daily spend stop reached: AI work for every profile waits until tomorrow (UTC)', { spentUsd, capUsd: cap })
+}
 
 export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Promise<void> {
   const customer = await deps.store.getCustomer(userId)
@@ -24,6 +41,7 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound' && !peopleSearch) return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })
 
   const started = Date.now()
+  await noteGlobalStop(deps, started).catch(() => {})
   await deps.store.setAgentRun(userId, { lastRunAt: started })
   try {
     const result = await deps.agent.runTurn(userId, trigger)
