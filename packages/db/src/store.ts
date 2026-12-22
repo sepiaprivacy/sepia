@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
 import { createPeopleSearchStore, type PeopleSearchStore } from './people-search.ts'
-import type { JurisdictionId, Profile, ReplyKind, Request } from '@sepia/core'
+import type { JurisdictionId, Profile, ReplyKind, Request, StuckReason } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
@@ -105,7 +105,8 @@ const DEAD_END_FAILURES = 4
 const DEAD_END_MS = 7 * 86_400_000
 
 export interface RemovalHealth {
-  brokers: { brokerId: string; states: Record<string, number>; forms: Record<string, number>; mail: Record<string, number>; lastFormAt: number | null }[]
+  /** `stuckWhy`: requests on the operator's list by reason. `formCostUsd`: model spend on this broker's form runs. */
+  brokers: { brokerId: string; states: Record<string, number>; forms: Record<string, number>; mail: Record<string, number>; lastFormAt: number | null; stuckWhy?: Record<string, number>; formCostUsd?: number }[]
   /** People-search sites: opt-outs submitted, and searches or opt-outs that failed. */
   sites: { siteId: string; submitted: number; failed: number; captcha: number }[]
 }
@@ -120,7 +121,25 @@ export interface StoredFormRun {
   finalUrl: string | null
   screenshotKey: string | null
   notes: string
+  kind: 'form' | 'confirm'
+  startUrl: string | null
+  reason: string | null
+  confirmation: string | null
+  filled: string[]
+  submitPressed: boolean
+  missing: string[]
+  costUsd: number | null
   at: number
+}
+
+/** One request the operator has to look at: which broker, why, since when, and the last run with its evidence. */
+export interface StuckRequest {
+  userId: string
+  ref: string
+  brokerId: string
+  reason: string
+  since: number
+  lastRun: StoredFormRun | null
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
@@ -148,8 +167,10 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   lastOutbound(userId: string, ref: string): Promise<StoredMessage | null>
   // form runs, tasks, events
   listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
-  /** Every web form run for a customer, oldest first (the agent's retry timing). */
-  formAttempts(userId: string): Promise<{ ref: string; outcome: FillResult['outcome']; at: number }[]>
+  /** Every web form run for a customer, oldest first (the agent's retry ladder). */
+  formAttempts(userId: string): Promise<{ ref: string; outcome: FillResult['outcome']; at: number; kind: 'form' | 'confirm'; startUrl: string | null; finalUrl: string | null; submitPressed: boolean; missing: string[] }[]>
+  /** The operator's stuck list: every request in state `stuck`, oldest first, with its last run. */
+  stuckRequests(): Promise<StuckRequest[]>
   /** How removal is going per broker, over all customers: counts and failures only, nobody's details. */
   removalHealth(): Promise<RemovalHealth>
   /**
@@ -242,6 +263,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     if (row.sentAt != null) r.sentAt = row.sentAt
     if (row.dueAt != null) r.dueAt = row.dueAt
     if (row.closedAt != null) r.closedAt = row.closedAt
+    if (row.stuckReason != null) r.stuckReason = row.stuckReason as StuckReason
+    if (row.retryFrom != null) r.retryFrom = row.retryFrom
+    if (row.links?.length) r.links = row.links.map((l) => cipher.decrypt(l))
     return r
   }
 
@@ -259,6 +283,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     sentAt: r.sentAt ?? null,
     dueAt: r.dueAt ?? null,
     closedAt: r.closedAt ?? null,
+    stuckReason: r.stuckReason ?? null,
+    retryFrom: r.retryFrom ?? null,
+    links: r.links?.length ? r.links.map((l) => cipher.encrypt(l)) : null,
     updatedAt: now(),
   })
 
@@ -301,9 +328,17 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     model: row.model,
     steps: row.steps,
     seconds: row.seconds,
-    finalUrl: row.finalUrl,
+    finalUrl: dec(row.finalUrl),
     screenshotKey: row.screenshotKey,
-    notes: row.notes,
+    notes: cipher.decrypt(row.notes),
+    kind: row.kind === 'confirm' ? 'confirm' : 'form',
+    startUrl: dec(row.startUrl),
+    reason: row.reason,
+    confirmation: dec(row.confirmation),
+    filled: row.filled ?? [],
+    submitPressed: row.submitPressed,
+    missing: row.missing ?? [],
+    costUsd: row.costUsd,
     at: row.at,
   })
 
@@ -485,10 +520,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return map
     },
 
-    async addFormRun(userId, ref, result) {
+    async addFormRun(userId, ref, result, run = {}) {
       const runId = id('form')
+      // The same attempt stored twice (two copies of one turn got the same result) is one run.
+      if (run.jobKey) {
+        const [seen] = await db.select({ id: formRuns.id }).from(formRuns).where(and(eq(formRuns.userId, userId), eq(formRuns.jobKey, run.jobKey)))
+        if (seen) return seen.id
+      }
       const screenshotKey = result.screenshot ? await putFile(`screenshots/${userId}/${runId}.png`, Buffer.from(result.screenshot, 'base64')) : null
-      await db.insert(formRuns).values({
+      const inserted = await db.insert(formRuns).values({
         id: runId,
         userId,
         ref,
@@ -496,12 +536,26 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         model: result.model,
         steps: result.steps,
         seconds: Math.round(result.seconds),
-        finalUrl: result.finalUrl,
+        // Written from the broker's page, and a confirmation link's address holds a token: encrypted like mail.
+        finalUrl: enc(result.finalUrl),
         screenshotKey,
-        notes: result.notes,
+        notes: cipher.encrypt(result.notes),
+        kind: result.kind ?? 'form',
+        startUrl: enc(run.url),
+        reason: result.reason || null,
+        confirmation: enc(result.confirmation || null),
+        filled: result.filled ?? null,
+        submitPressed: result.submitPressed ?? false,
+        missing: result.missing ?? null,
+        costUsd: result.costUsd ?? null,
+        promptTokens: result.promptTokens ?? null,
+        completionTokens: result.completionTokens ?? null,
+        jobKey: run.jobKey ?? null,
         at: now(),
-      })
-      return runId
+      }).onConflictDoNothing({ target: [formRuns.userId, formRuns.jobKey] }).returning({ id: formRuns.id })
+      if (inserted[0]) return inserted[0].id
+      const [existing] = await db.select({ id: formRuns.id }).from(formRuns).where(and(eq(formRuns.userId, userId), eq(formRuns.jobKey, run.jobKey ?? '')))
+      return existing?.id ?? runId
     },
 
     async addTask(userId, t) {
@@ -675,8 +729,16 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async formAttempts(userId) {
-      const rows = await db.select({ ref: formRuns.ref, outcome: formRuns.outcome, at: formRuns.at }).from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
-      return rows.map((r) => ({ ...r, outcome: r.outcome as FillResult['outcome'] }))
+      const rows = await db.select().from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
+      return rows.map(toFormRun).map((r) => ({ ref: r.ref, outcome: r.outcome, at: r.at, kind: r.kind, startUrl: r.startUrl, finalUrl: r.finalUrl, submitPressed: r.submitPressed, missing: r.missing }))
+    },
+
+    async stuckRequests() {
+      const rows = await db.select().from(requests).where(eq(requests.state, 'stuck')).orderBy(asc(requests.updatedAt))
+      return Promise.all(rows.map(async (r) => {
+        const [last] = await db.select().from(formRuns).where(and(eq(formRuns.userId, r.userId), eq(formRuns.ref, r.ref))).orderBy(desc(formRuns.at)).limit(1)
+        return { userId: r.userId, ref: r.ref, brokerId: r.brokerId, reason: r.stuckReason ?? 'unknown', since: r.updatedAt, lastRun: last ? toFormRun(last) : null }
+      }))
     },
 
     async deadEnds(at = now()) {
@@ -689,8 +751,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           and exists (select 1 from runs where runs.ok and runs.at >= recent.since)`
       const [forms, sites] = await Promise.all([
         // A free audit reads with plain code only: what it cannot read says nothing about the agent.
-        // A run with no model never reached the browser. A demand for ID is an answer, not a failure.
-        db.execute<{ key: string }>(dead(sql`select r.broker_id as key, f.outcome in ('submitted', 'needs_id') as ok, f.at from form_runs f join requests r on r.ref = f.ref and r.user_id = f.user_id where f.model <> ''`)),
+        // A run with no model never reached the browser, and `unavailable` was our own outage: neither says anything
+        // about the broker's form. A demand for ID is an answer, not a failure. Confirmation links are not forms.
+        db.execute<{ key: string }>(dead(sql`select r.broker_id as key, f.outcome in ('submitted', 'needs_id') as ok, f.at from form_runs f join requests r on r.ref = f.ref and r.user_id = f.user_id where f.model <> '' and f.outcome <> 'unavailable' and f.kind = 'form'`)),
         db.execute<{ key: string }>(dead(sql`select p.site_id as key, p.outcome in ('found', 'none') as ok, p.at from people_search_results p left join people_search_scans s on s.id = p.scan_id where p.outcome in ('found', 'none') or s.trigger is distinct from 'audit'`)),
       ])
       return { brokers: new Set([...forms].map((r) => r.key)), sites: new Set([...sites].map((r) => r.key)) }
@@ -698,14 +761,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async removalHealth() {
       const n = sql<number>`count(*)::int`
-      const [states, forms, mail, sites] = await Promise.all([
+      const [states, forms, mail, sites, stuck] = await Promise.all([
         db.select({ brokerId: requests.brokerId, key: requests.state, n }).from(requests).groupBy(requests.brokerId, requests.state),
-        db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number) }).from(formRuns)
+        db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number), cost: sql<number>`coalesce(sum(${formRuns.costUsd}), 0)`.mapWith(Number) }).from(formRuns)
           .innerJoin(requests, and(eq(requests.ref, formRuns.ref), eq(requests.userId, formRuns.userId))).groupBy(requests.brokerId, formRuns.outcome),
         db.select({ brokerId: requests.brokerId, key: events.kind, n }).from(events)
           .innerJoin(requests, and(eq(requests.ref, events.ref), eq(requests.userId, events.userId)))
           .where(inArray(events.kind, ['letter_failed', 'letter_bounced'])).groupBy(requests.brokerId, events.kind),
         db.select().from(brokerStats),
+        db.select({ brokerId: requests.brokerId, key: requests.stuckReason, n }).from(requests).where(eq(requests.state, 'stuck')).groupBy(requests.brokerId, requests.stuckReason),
       ])
       const brokers = new Map<string, RemovalHealth['brokers'][number]>()
       const at = (brokerId: string) => {
@@ -719,7 +783,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         const b = at(r.brokerId)
         b.forms[r.key] = r.n
         b.lastFormAt = Math.max(b.lastFormAt ?? 0, r.lastAt)
+        b.formCostUsd = Math.round(((b.formCostUsd ?? 0) + r.cost) * 1e6) / 1e6
       }
+      for (const r of stuck) (at(r.brokerId).stuckWhy ??= {})[r.key ?? 'unknown'] = r.n
       return {
         brokers: [...brokers.values()],
         sites: sites.filter((s) => s.brokerId.startsWith('ps:')).map((s) => ({ siteId: s.brokerId.slice(3), submitted: s.formSubmitted, failed: s.formFailed, captcha: s.captchaFailed })),

@@ -16,6 +16,7 @@ export {
   type StoreOptions,
   type RemovalHealth,
   type StoredFormRun,
+  type StuckRequest,
   type StoredMessage,
   type WakeScheduler,
 } from './store.ts'
