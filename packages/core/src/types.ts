@@ -190,7 +190,7 @@ export type Event =
   /** The yearly renewed request went out (the caller sends the `rerequest` letter first). */
   | { type: 'rerequest'; at: number }
 
-export type ComplaintReason = 'silence' | 'refused' | 'unreachable'
+export type ComplaintReason = 'silence' | 'refused'
 
 export type Effect =
   | { type: 'send'; letter: LetterKind }

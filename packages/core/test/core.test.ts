@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { authenticate, citation, DAY, formValues, HOLD_DAYS, letter, linkAllowed, LAWS, newRef, newRequest, transition, VERIFY_DAYS, type Broker, type Event, type LetterKind, type Profile, type Request } from '../src/index.ts'
+import { authenticate, citation, DAY, refsIn, formValues, HOLD_DAYS, letter, linkAllowed, LAWS, newRef, newRequest, transition, VERIFY_DAYS, type Broker, type Event, type LetterKind, type Profile, type Request } from '../src/index.ts'
 
 const T0 = Date.UTC(2026, 0, 5)
 const broker: Broker = { id: 'acme', name: 'Acme Data', email: 'privacy@acme-data.com', website: 'https://acme-data.com', domains: ['acme-data.com'], sources: ['test'] }
@@ -179,7 +179,10 @@ describe('inbound authenticity', () => {
 })
 
 it('makes unguessable references', () => {
-  expect(newRef()).toMatch(/^req-[0-9a-f]{8}$/)
+  // 64 random bits: references are unique across every customer, so two never clash.
+  expect(newRef()).toMatch(/^req-[0-9a-f]{16}$/)
+  expect(refsIn(`Re: request [${newRef()}] and the older [req-0000abcd]`)).toHaveLength(2)
+  expect(refsIn('req-0000abcd1')).toEqual([])
 })
 
 describe('endings', () => {
@@ -276,10 +279,9 @@ describe('endings', () => {
     const bounced = run([{ type: 'sent', at: T0 }, { type: 'bounced', at: T0 + DAY, hasForm: true }])
     expect(bounced.r).toMatchObject({ state: 'form_needed', emailDead: true })
     const end = transition(bounced.r, { type: 'deadline', at: T0 + 45 * DAY, canEmail: true })
-    expect(end.request.state).toBe('complaint_ready')
-    expect(end.effects).toContainEqual({ type: 'complaint', reason: 'unreachable' })
-    const quiet = run([{ type: 'sent', at: T0 }, { type: 'bounced', at: T0 + DAY, hasForm: true }, { type: 'deadline', at: T0 + 45 * DAY }], ohio())
-    expect(quiet.r.state).toBe('bounced')
+    // It may be our browser that failed, so this is never a complaint: the request closes as unreachable.
+    expect(end.request).toMatchObject({ state: 'bounced', closedAt: T0 + 45 * DAY })
+    expect(end.effects.some((e) => e.type === 'complaint')).toBe(false)
   })
 
   it('renews a request a year on, only for brokers that confirmed deletion or never answered', () => {

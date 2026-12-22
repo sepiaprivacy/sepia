@@ -20,7 +20,8 @@ export interface InboundMeta {
   dkim?: 'pass' | 'fail' | 'none' | string
 }
 
-const REF = /\breq-[0-9a-f]{8}\b/gi
+// 16 hex digits; requests written before references were lengthened have 8.
+const REF = /\breq-(?:[0-9a-f]{16}|[0-9a-f]{8})\b/gi
 
 export function refsIn(text: string): string[] {
   return [...new Set((text.match(REF) ?? []).map((r) => r.toLowerCase()))]
