@@ -361,7 +361,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     return { id: existing.id, duplicate: true }
   }
 
-  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile }, now, options.peopleSearchMode ?? 'dry_run')
+  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile, deletePrefix: async (prefix) => (options.files ? options.files.deletePrefix(prefix) : 0) }, now, options.peopleSearchMode ?? 'dry_run')
   const marketing = createMarketingStore(db, cipher, now)
   const waitlistStore = createWaitlistStore(db, cipher, now)
 

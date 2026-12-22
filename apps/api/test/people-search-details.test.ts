@@ -20,6 +20,8 @@ describe.skipIf(!DATABASE_URL)('people-search details', () => {
     token = await h.signIn('jordan@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+    // Removal is done in the person's name: it needs their signed authorization.
+    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Testperson', agree: true })
     await h.deps.store.setModeOverride(me, 'approve')
   })
   afterAll(async () => {

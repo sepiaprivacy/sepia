@@ -49,6 +49,11 @@ export interface PeopleSearchSite {
   formRequires?: FormRequirement[]
   /** Where `formRequires` comes from: read on the site's own form (`checkedAt`), or reported by the Big-Ass list. */
   formRequiresSource?: 'site' | 'big-ass-list'
+  /**
+   * The site's own words on the page of a listing that is no longer there ("This record is not available"), read on
+   * the site. A removal is only called proven when the listing's page says so; common wordings are recognised without this.
+   */
+  goneText?: string[]
 }
 
 const SEARCH_INPUTS: readonly SearchInputKind[] = ['name', 'city', 'state', 'age', 'phone', 'email']
@@ -91,6 +96,7 @@ export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
     if (s.formRequiresSource === 'site' && !s.checkedAt) throw bad('formRequires from the site needs checkedAt')
     if (s.formRequiresSource === 'big-ass-list' && !s.source.includes('big-ass-list')) throw bad('formRequires from the Big-Ass list needs that source')
   } else if (s.formRequiresSource !== undefined) throw bad('formRequiresSource without formRequires')
+  if (s.goneText !== undefined && (!Array.isArray(s.goneText) || s.goneText.some((t) => typeof t !== 'string' || t.trim().length < 6))) throw bad('goneText must be phrases of six characters or more')
   return s
 }
 

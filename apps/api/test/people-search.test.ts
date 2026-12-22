@@ -44,6 +44,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     token = await h.signIn('jordan@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Testperson', agree: true })
     otherToken = await h.signIn('bob@example.com')
     other = (await h.callAs<Me>(otherToken, 'GET', '/api/me')).json.user!.id
     h.setToken(token)
@@ -138,9 +139,9 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     await h.deps.store.setModeOverride(me, 'auto')
     browser.searches.length = 0
     const before = browser.searchScript
-    browser.searchScript = (req, n) => (req.readUrls ? { outcome: 'found', pages: req.readUrls.map((url) => ({ url, text: 'Jordan Testperson, Fresno, CA. Relatives: Riley Testperson. Used to live in Oakland, CA', screenshot: null })) } : before(req, n))
+    browser.searchScript = (req, n) => (req.readUrls ? { outcome: 'found', pages: req.readUrls.map((url) => ({ url, text: 'Jordan Testperson, age 38, Fresno, CA. Relatives: Riley Testperson. Used to live in Oakland, CA', screenshot: null })) } : before(req, n))
     const model = scriptedModel()
-    model.queue((v) => call('open_listings', { ids: [v.prompt.match(/^(L\d+) \|/m)![1]!] }), (v) => call('report_facts', { id: v.lastResults[0]!.match(/Listing (L\d+)/)![1]!, places: ['Oakland, CA'], relatives: ['Riley Testperson'] }))
+    model.queue((v) => call('open_listings', { ids: [v.prompt.match(/^(L\d+) \|/m)![1]!] }), (v) => call('report_facts', { id: v.lastResults[0]!.match(/Listing (L\d+)/)![1]!, age: 38, places: ['Oakland, CA'], relatives: ['Riley Testperson'] }))
     h.deps.harness = model.harness
     await h.call('POST', '/api/people-search/scan')
     await drainScans()
@@ -171,10 +172,10 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     expect(await handleInbound(h.deps, mail('no-reply@searchpeoplefree.com'))).toMatchObject({ authentic: false })
   })
 
-  it('the monthly re-scan opens a missing listing before calling it gone, and reopens one that came back', async () => {
+  it('a re-scan calls a listing removed only when its own page says so; one that returns is opened again; one still up is sent again', async () => {
     const [a, b] = (await h.deps.store.listListings(me)).filter((x) => x.siteId === SITE)
-    await h.deps.store.setListingStatus(me, a!.id, 'opted_out')
-    await h.deps.store.setListingStatus(me, b!.id, 'opted_out')
+    await h.deps.store.setListingStatus(me, a!.id, 'opted_out', { submittedAt: Date.now() })
+    await h.deps.store.setListingStatus(me, b!.id, 'opted_out', { submittedAt: Date.now() })
     let page: string | null = null
     browser.searchScript = (req) => {
       if (req.readUrls) return { outcome: 'found', pages: page === null ? [] : req.readUrls.map((url) => ({ url, text: page!, screenshot: null })) }
@@ -182,16 +183,38 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     }
     const scan = async () => runScan(h.deps, { userId: me, scanId: await h.deps.store.createScan(me, { trigger: 'scheduled', mode: 'auto', sitesTotal: 1 }), siteIds: [SITE] })
     const status = async (id: string) => (await h.deps.store.getListing(me, id))!.status
+    const removed = async () => (await report()).totals
     await scan()
     expect(await status(b!.id)).toBe('opted_out') // its page could not be read: nothing is claimed
     page = 'Jordan Testperson lives in Fresno, CA'
     await scan()
     expect(await status(b!.id)).toBe('opted_out') // still up, only not on the first results page
+    // Pages that fail to show the person prove nothing: a block page, an error, the home page, a page still loading.
+    for (const text of ['Access denied. Error 1020.', 'Just a moment... checking your browser', '', 'Find anyone. Search by name, phone or address.', '502 Bad Gateway', 'Testperson family records: 14 people found']) {
+      page = text
+      await scan()
+      expect(await status(b!.id), text).toBe('opted_out')
+    }
+    expect(await removed()).toMatchObject({ removed: 0, checking: 2, optedOut: 0 }) // "the site confirmed" is not "removed"
     page = 'This record is no longer available.'
     await scan()
-    const after = new Map((await h.deps.store.listListings(me)).map((l) => [l.id, l.status]))
-    expect(after.get(a!.id)).toBe('reappeared')
-    expect(after.get(b!.id)).toBe('removed')
+    expect(await status(b!.id)).toBe('removed')
+    expect((await h.deps.store.getListing(me, b!.id))!.removedAt).toBeGreaterThan(0)
+    expect(await removed()).toMatchObject({ removed: 1, checking: 1 })
+    // Seen again a day after the opt-out: sites take days, so nothing changes yet.
+    expect(await status(a!.id)).toBe('opted_out')
+
+    // A week on and still listed: that try failed. It is sent again and the attempt is counted.
+    await h.deps.store.setListingStatus(me, a!.id, 'opted_out', { submittedAt: Date.now() - 8 * 86_400_000 })
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 1 })
+
+    // Verified gone, then back in the results: opened again.
+    await h.deps.store.setListingStatus(me, a!.id, 'removed')
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'reappeared', attempts: 0, removedAt: null })
+    const feed = await h.deps.db.$client`select summary from events where user_id = ${me} and kind = 'ps_listing_reappeared'`
+    expect(feed.at(-1)!.summary).toMatch(/back after it was removed/)
   })
 
   it('schedules scans per customer: first scan, nothing while fresh, then monthly; retries failed sites daily', async () => {
