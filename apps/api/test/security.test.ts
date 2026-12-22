@@ -232,10 +232,17 @@ describe.skipIf(!DATABASE_URL)('self mode: only this computer may talk to the AP
     for (const host of ['localhost:8787', '127.0.0.1:8787', 'localhost']) expect((await as(host)).status, host).toBe(200)
   })
 
-  it('refuses a request sent by a page of another site', async () => {
-    const res = await h.app.request('/api/agent/pause', { method: 'POST', headers: { origin: 'https://evil.example', 'content-type': 'text/plain' }, body: '{}' })
-    expect(res.status).toBe(403)
+  it('refuses a request sent by a page of another site, or of another device on the network', async () => {
+    for (const origin of ['https://evil.example', 'http://192.168.1.50:8081', 'http://10.0.0.7:8081']) {
+      const res = await h.app.request('/api/agent/pause', { method: 'POST', headers: { origin, 'content-type': 'text/plain' }, body: '{}' })
+      expect(res.status, origin).toBe(403)
+      // ...and CORS gives such a page nothing to read either.
+      const read = await h.app.request('/api/me', { headers: { origin } })
+      expect(read.headers.get('access-control-allow-origin'), origin).toBeNull()
+    }
     expect((await h.call<Me>('GET', '/api/me')).json.customer?.status).not.toBe('paused')
+    // The app itself, on this computer.
+    expect((await h.app.request('/api/me', { headers: { origin: 'http://localhost:8081' } })).status).toBe(200)
   })
 })
 

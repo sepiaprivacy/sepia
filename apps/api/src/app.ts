@@ -63,7 +63,10 @@ export function allowedOrigin(deps: Deps, origin: string): boolean {
   if (!origin) return false
   if (origin === deps.env.appUrl) return true
   if (deps.env.mode === 'cloud') return false
-  return EXPO_DEV_ORIGINS.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+):(8081|19000|19006)$/.test(origin)
+  if (EXPO_DEV_ORIGINS.includes(origin)) return true
+  // dev only: the app served to a phone from this computer's address on the local network. Not in self mode, where
+  // there is no sign-in and a page on another device must never be able to drive the API through your browser.
+  return deps.env.mode === 'dev' && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+):(8081|19000|19006)$/.test(origin)
 }
 
 export function createApp(deps: Deps) {
