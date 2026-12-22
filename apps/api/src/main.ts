@@ -17,8 +17,9 @@ if (env.mode !== 'cloud') {
 }
 await ensureLocalUser(deps)
 await startRuntime(deps)
-// self: try the mailbox settings now, in the background, so a wrong one shows up at once and not as silence.
-if (env.mode === 'self') void checkMailbox(deps)
+// An own mailbox (SMTP/IMAP): try its settings now, in the background, so a wrong one shows up at once and not as
+// silence. Does nothing for Mailpit and SES, which have no login to try.
+void checkMailbox(deps)
 
 const app = createApp(deps)
 const server = serve({ fetch: app.fetch, port: env.port, hostname: env.hostname }, (info) => {
