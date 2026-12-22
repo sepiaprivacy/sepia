@@ -1,5 +1,5 @@
 import { transition } from '@sepia/core'
-import type { AppStore, RemovalHealth, StuckRequest } from '@sepia/db'
+import type { AppStore, RemovalHealth, SpendCaps, StuckRequest } from '@sepia/db'
 
 const DONE = ['deleted', 'no_record', 'opted_out']
 // Outages of our own browser are listed apart: they say nothing about the broker.
@@ -9,7 +9,7 @@ const list = (counts: Record<string, number>) => Object.entries(counts).sort((a,
 const usd = (n: number) => `$${n.toFixed(2)}`
 
 /** The operator's list of what does not work yet, worst first: the companies most customers are stuck on. */
-export function removalReport(h: RemovalHealth, names: ReadonlyMap<string, string>, all = false): string {
+export function removalReport(h: RemovalHealth, names: ReadonlyMap<string, string>, all = false, caps?: SpendCaps): string {
   const rows = h.brokers.map((b) => {
     const total = sum(b.states, Object.keys(b.states))
     const stuck = sum(b.states, ['stuck', 'form_needed', 'verify_needed', 'bounced', 'complaint_ready'])
@@ -22,7 +22,13 @@ export function removalReport(h: RemovalHealth, names: ReadonlyMap<string, strin
   const outages = rows.reduce((n, r) => n + sum(r.forms, OURS), 0)
   const shown = rows.filter((r) => all || r.stuck > 0 || r.failures > 0).sort((a, b) => b.stuck - a.stuck || b.failures - a.failures || (a.brokerId < b.brokerId ? -1 : 1))
   const sites = h.sites.filter((s) => all || s.failed + s.captcha > 0).sort((a, b) => b.failed + b.captcha - (a.failed + a.captcha))
+  // What is wrong on our own side comes first: until it is fixed nothing below it moves.
+  const ours = [
+    h.outageAlerts ? `OUR SIDE: ${h.outageAlerts} time${h.outageAlerts === 1 ? '' : 's'} in the last 14 days a customer's browser work failed 8 tries in a row because our own browser or model was not available. Check the browser service, BROWSER_MODEL and BROWSER_DATA_COLLECTION. Each is retried once a day until it works.` : '',
+    h.overCap && caps ? `SPEND: ${h.overCap} profile${h.overCap === 1 ? ' is' : 's are'} over the spend cap (${usd(caps.monthUsd)} in 30 days, ${usd(caps.yearUsd)} in a year). No browser work runs for them until their spend is back under it.` : '',
+  ].filter(Boolean)
   return [
+    ...ours,
     `${done} of ${total} requests finished (deleted, no record or opted out). Web form runs cost ${usd(spent)} so far.${outages ? ` ${outages} form runs did not happen because our own browser or model was not available.` : ''} ${shown.length} ${all ? 'brokers' : 'brokers with problems'}:`,
     ...shown.map((r) => `  ${(names.get(r.brokerId) ?? r.brokerId).slice(0, 36).padEnd(37)} stuck ${r.stuck}/${r.total}  ${[`states: ${list(r.states)}`, list(r.stuckWhy ?? {}) && `why: ${list(r.stuckWhy ?? {})}`, list(r.forms) && `forms: ${list(r.forms)}`, r.formCostUsd ? `cost: ${usd(r.formCostUsd)}` : '', list(r.mail) && `mail: ${list(r.mail)}`].filter(Boolean).join(' | ')}`),
     `${sites.length} people-search ${all ? 'sites' : 'sites with failures'}:`,
