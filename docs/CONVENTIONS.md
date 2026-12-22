@@ -27,7 +27,7 @@
 | `MAIL_REDIRECT_TO` | mail | Staging safety: every outbound letter goes here instead |
 | `POSTMARK_BROADCAST_STREAM` | api, mail (cloud) | Postmark Broadcast stream for opt-in marketing email: `product-updates`. Must differ from the letters and notify streams. docs/marketing.md |
 | `MARKETING_DOMAIN`, `MARKETING_FROM` | api, mail | Marketing sending domain and From: `news.sepiaprivacy.com`, `Sepia Privacy <updates@news.sepiaprivacy.com>`. Must differ from `MAIL_DOMAIN` and `NOTIFY_DOMAIN` |
-| `COMPANY_POSTAL_ADDRESS` | api | Legal name and postal address in every marketing email (CAN-SPAM). Empty: marketing email refuses to send |
+| `COMPANY_POSTAL_ADDRESS` | api | Legal name and postal address in every marketing email (CAN-SPAM). Empty: marketing email refuses to send, and the hosted service cannot open sign-ups |
 | `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("Your audit found N listings"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
 | `MARKETING_BETA_FREE_SEGMENT` | api | Testing only. `1`: while `BILLING_MODE=beta`, accounts without a bought plan count as free for the `free_not_upgraded` segment |
 | `OPENROUTER_API_KEY` | agent, browser | |
@@ -53,7 +53,7 @@
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. Required in cloud when `BILLING_MODE=live` |
 | `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404. Required in cloud when live |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider |
-| `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. docs/deploy.md "Waitlist" |
+| `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. In cloud, `off` is refused at startup until `COMPANY_POSTAL_ADDRESS` is set. docs/deploy.md "Waitlist" |
 | `WAITLIST_ALLOW` | api | Emails or domains (comma-separated) that may still create an account while `WAITLIST_MODE=on`: the team and testers |
 | `SITE_ORIGIN` | api | Marketing site origin(s) allowed to call `/api/waitlist`, comma-separated (default `https://sepiaprivacy.com`; plus localhost:4321 outside cloud) |
 | `PUBLIC_WAITLIST` | site (build) | `true` (default): sign-up CTAs open the waitlist form, Sign in hidden \| `false`: they link to the app |
