@@ -22,7 +22,7 @@ describe('.env.example', () => {
   const example = envExample()
 
   it('the scanner finds the settings we know are read (so an empty result cannot pass)', () => {
-    for (const name of ['MODE', 'DATABASE_URL', 'SELF_API_TOKEN', 'MODEL_BASE_URL', 'SMTP_HOST', 'IMAP_BACKFILL_DAYS', 'BROWSER_PROVIDER', 'BROWSER_BLOCK_PRIVATE', 'COMPOSE_BROWSER_URL', 'EXPO_PUBLIC_API_URL', 'PUBLIC_WAITLIST', 'PEOPLE_SEARCH_MODE']) {
+    for (const name of ['MODE', 'DATABASE_URL', 'SELF_API_TOKEN', 'MODEL_BASE_URL', 'SMTP_HOST', 'IMAP_BACKFILL_DAYS', 'BROWSER_PROVIDER', 'BROWSER_BLOCK_PRIVATE', 'COMPOSE_BROWSER_URL', 'OWN_BROWSER_PORT', 'BROWSER_ALLOWED_HOSTS', 'EXPO_PUBLIC_API_URL', 'PUBLIC_WAITLIST', 'PEOPLE_SEARCH_MODE']) {
       expect(reads.has(name), name).toBe(true)
     }
     expect(reads.size).toBeGreaterThan(80)

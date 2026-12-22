@@ -20,7 +20,7 @@ const PATTERNS: Record<string, RegExp[]> = {
   ],
   py: [new RegExp(`\\bos\\.getenv\\(\\s*['"](${NAME})['"]`, 'g'), new RegExp(`\\bos\\.environ\\.get\\(\\s*['"](${NAME})['"]`, 'g'), new RegExp(`\\b_(?:bool|int)\\(\\s*['"](${NAME})['"]`, 'g')],
   yml: [new RegExp(`\\$\\{(${NAME})[:?}-]`, 'g')],
-  sh: [new RegExp(`\\bget_env (${NAME})\\b`, 'g'), new RegExp(`\\$\\{(${NAME}):-`, 'g'), new RegExp(`\\bfor key in ((?:${NAME} ?)+);`, 'g')],
+  sh: [new RegExp(`\\b(?:get_env|from_env) (${NAME})\\b`, 'g'), new RegExp(`\\$\\{(${NAME}):-`, 'g'), new RegExp(`\\bfor key in ((?:${NAME} ?)+);`, 'g')],
 }
 
 function walk(dir: string, out: string[] = []): string[] {

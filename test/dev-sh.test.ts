@@ -1,0 +1,236 @@
+// scripts/dev.sh is the documented way to start a self-hosted Sepia, so what it writes and prints is part of the
+// product. These tests run the real script in a throwaway folder with stand-ins for docker, curl and uv on the PATH:
+// nothing is built or started, and the stand-ins record how they were called. The full path, with real containers,
+// is scripts/smoke-self.sh.
+
+import { spawnSync } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { ROOT } from './env-scan.ts'
+
+const VERSION = (JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string }).version
+
+const STUBS: Record<string, string> = {
+  // Answers the questions dev.sh asks Docker, and records every call with the settings compose would see.
+  docker: `#!/bin/sh
+echo "docker $* | MODE=\${MODE-unset} BLOCK_PRIVATE=\${BROWSER_BLOCK_PRIVATE-unset} BROWSER_URL=\${COMPOSE_BROWSER_URL-unset}" >> "$STUB_LOG"
+case "$*" in
+  "compose version --short") echo 2.30.0 ;;
+  "network inspect"*) echo 127.0.0.1 ;;
+esac
+exit 0
+`,
+  // Every health check answers: the API, and whatever listens on the own-browser port.
+  curl: `#!/bin/sh
+echo '{"ok":true,"mode":"self","db":true,"mail":{"ok":true,"checkedAt":1,"problems":[]}}'
+`,
+  // "uv run uvicorn app.main:app ..." stays up like the real service; STUB_UV_EXITS makes it die at once, as it
+  // does when its port is taken.
+  uv: `#!/bin/sh
+[ "$1" = run ] || exit 0
+echo "uv $* | MODE=\${MODE-unset} BLOCK_PRIVATE=\${BROWSER_BLOCK_PRIVATE-unset}" >> "$STUB_LOG"
+[ -z "\${STUB_UV_EXITS:-}" ] || exit 1
+trap 'kill "$child" 2>/dev/null; exit 0' TERM INT
+sleep 60 &
+child=$!
+wait "$child"
+`,
+}
+
+const MAILBOX = ['SELF_MAILBOX=me@example.org', 'SMTP_HOST=smtp.example.org', 'SMTP_USER=me@example.org', 'SMTP_PASS=x', 'IMAP_HOST=imap.example.org', 'IMAP_USER=me@example.org', 'IMAP_PASS=x', 'OPENROUTER_API_KEY=sk-or-test']
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+/** True once the process is gone. A killed child of this test process still counts as there until Node has noticed. */
+async function gone(pid: number): Promise<boolean> {
+  for (let i = 0; i < 40 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50))
+  return !alive(pid)
+}
+
+describe('scripts/dev.sh', () => {
+  const dirs: string[] = []
+  const strays: number[] = []
+
+  function sandbox() {
+    const dir = mkdtempSync(join(tmpdir(), 'sepia-dev-sh-'))
+    dirs.push(dir)
+    for (const d of ['scripts', 'bin', 'services/browser']) mkdirSync(join(dir, d), { recursive: true })
+    for (const f of ['scripts/dev.sh', '.env.example', 'package.json']) copyFileSync(join(ROOT, f), join(dir, f))
+    writeFileSync(join(dir, 'services/browser/Dockerfile'), '')
+    for (const [name, body] of Object.entries(STUBS)) {
+      writeFileSync(join(dir, 'bin', name), body)
+      chmodSync(join(dir, 'bin', name), 0o755)
+    }
+    const log = join(dir, 'stub.log')
+    const run = (args: string[], extra: Record<string, string> = {}) => {
+      // A clean environment: the developer's own MODE, ports or keys must not leak into the run.
+      const res = spawnSync('bash', ['scripts/dev.sh', ...args], { cwd: dir, encoding: 'utf8', timeout: 60_000, env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HOME: process.env.HOME ?? dir, STUB_LOG: log, ...extra } })
+      return { code: res.status, out: `${res.stdout}${res.stderr}` }
+    }
+    const env = () => readFileSync(join(dir, '.env'), 'utf8')
+    const value = (key: string) => env().split('\n').find((l) => l.startsWith(`${key}=`))?.slice(key.length + 1)
+    const fillIn = (lines: string[]) => {
+      const keys = new Set(lines.map((l) => l.split('=')[0]))
+      writeFileSync(join(dir, '.env'), [...env().split('\n').filter((l) => !keys.has(l.split('=')[0])), ...lines].join('\n') + '\n')
+    }
+    const calls = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [])
+    const pidFile = join(dir, '.data/own-browser.pid')
+    return { dir, run, env, value, fillIn, calls, pidFile }
+  }
+  /**
+   * A running program of ours that has nothing to do with Sepia. `argv` is extra text on its command line. Started
+   * through a shell that exits, so it is nobody's child, like a service left running after a reboot.
+   */
+  function bystander(...argv: string[]): number {
+    const quoted = [process.execPath, '-e', 'setInterval(() => {}, 1000)', ...argv].map((a) => `'${a}'`).join(' ')
+    const pid = Number(spawnSync('sh', ['-c', `${quoted} >/dev/null 2>&1 & echo $!`], { encoding: 'utf8' }).stdout)
+    expect(pid).toBeGreaterThan(1)
+    strays.push(pid)
+    return pid
+  }
+
+  afterEach(() => {
+    for (const pid of strays.splice(0)) if (alive(pid)) process.kill(pid, 'SIGKILL')
+    for (const dir of dirs.splice(0)) {
+      const pid = Number(existsSync(join(dir, '.data/own-browser.pid')) ? readFileSync(join(dir, '.data/own-browser.pid'), 'utf8') : 0)
+      if (pid && alive(pid)) process.kill(pid)
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('first --self run: writes a self-mode .env that only the owner can read, and stops at the missing settings', () => {
+    const s = sandbox()
+    const first = s.run(['--self'])
+
+    expect(first.code).not.toBe(0)
+    expect(first.out).toMatch(/self mode needs these in \.env: .*SMTP_HOST.*IMAP_PASS.*SELF_MAILBOX.*OPENROUTER_API_KEY \(or MODEL_BASE_URL for a local model\)/)
+    expect(s.calls().some((c) => c.startsWith('docker compose up'))).toBe(false)
+
+    expect(s.value('MODE')).toBe('self')
+    expect(s.value('COMPOSE_PROFILES')).toBe('self')
+    expect(s.value('MAIL_DRIVER')).toBe('smtp')
+    // People-search opt-outs are submitted once the person confirms a listing. The code default, dry_run, submits
+    // nothing at all, so a self-hosted Sepia left on it would never remove a people-search listing.
+    expect(s.value('PEOPLE_SEARCH_MODE')).toBe('approve')
+    expect(s.value('SELF_API_TOKEN')).toMatch(/^[0-9a-f]{64}$/)
+    expect(s.value('BETTER_AUTH_SECRET')).toMatch(/^[0-9a-f]{64}$/)
+    expect(s.value('ENCRYPTION_KEY')!.length).toBeGreaterThanOrEqual(43)
+    expect(statSync(join(s.dir, '.env')).mode & 0o777).toBe(0o600)
+  })
+
+  it('a first run without --self stays a dev install: nothing is submitted to people-search sites', () => {
+    const s = sandbox()
+    const res = s.run([])
+    expect(res.code).toBe(0)
+    expect(s.value('MODE')).toBe('dev')
+    expect(s.value('PEOPLE_SEARCH_MODE')).toBe('dry_run')
+    expect(res.out).toContain(`Starting Sepia ${VERSION} (mode: dev, profiles: dev)`)
+  })
+
+  it('with a mailbox filled in: starts the self profile, prints the version and the mailbox status', () => {
+    const s = sandbox()
+    s.run(['--self'])
+    s.fillIn(MAILBOX)
+    const res = s.run(['--self'])
+
+    expect(res.code).toBe(0)
+    expect(res.out).toContain(`Starting Sepia ${VERSION} (mode: self, profiles: self)`)
+    expect(res.out).toMatch(/Mailbox +working/)
+    // An .env that already exists is never rewritten: the person's own choice of mode stays.
+    s.fillIn(['PEOPLE_SEARCH_MODE=dry_run'])
+    s.run(['--self'])
+    expect(s.value('PEOPLE_SEARCH_MODE')).toBe('dry_run')
+
+    // Compose gets MODE=self and no BROWSER_BLOCK_PRIVATE of its own: the browser service decides that by MODE, so
+    // a later plain `docker compose up -d` behaves the same as this script.
+    const up = s.calls().find((c) => c.startsWith('docker compose up'))!
+    expect(up).toContain('docker compose up --build --detach')
+    expect(up).toContain('MODE=self')
+    expect(up).toContain('BLOCK_PRIVATE=unset')
+  })
+
+  it('after an update: names the settings .env.example has that .env lacks', () => {
+    const s = sandbox()
+    s.run(['--self'])
+    s.fillIn(MAILBOX)
+    expect(s.run(['--self']).out).not.toContain('.env.example has settings your .env does not')
+
+    writeFileSync(join(s.dir, '.env'), s.env().split('\n').filter((l) => !/^(PEOPLE_SEARCH_MODE|WEB_PORT)=/.test(l)).join('\n'))
+    const res = s.run(['--self'])
+    expect(res.code).toBe(0)
+    expect(res.out).toMatch(/\.env\.example has settings your \.env does not: .*WEB_PORT/)
+    expect(res.out).toMatch(/does not: .*PEOPLE_SEARCH_MODE/)
+  })
+
+  describe('--own-browser and the pid file', () => {
+    it('--down stops the browser service it started, and nothing else', async () => {
+      const s = sandbox()
+      mkdirSync(join(s.dir, '.data'))
+      // After a reboot the number in the pid file can belong to any program.
+      const other = bystander()
+      writeFileSync(s.pidFile, `${other}\n`)
+      expect(s.run(['--down']).code).toBe(0)
+      expect(alive(other)).toBe(true)
+      expect(existsSync(s.pidFile)).toBe(false)
+
+      const service = bystander('uvicorn app.main:app', '--port', '8791')
+      writeFileSync(s.pidFile, `${service}\n`)
+      expect(s.run(['--down']).code).toBe(0)
+      expect(await gone(service)).toBe(true)
+
+      writeFileSync(s.pidFile, 'not a number\n')
+      expect(s.run(['--down']).code).toBe(0)
+    })
+
+    it('a stale pid file is not taken for a running service: the service is started, and the other program is left alone', async () => {
+      const s = sandbox()
+      s.run(['--self'])
+      s.fillIn(MAILBOX)
+      mkdirSync(join(s.dir, '.data'))
+      const other = bystander()
+      writeFileSync(s.pidFile, `${other}\n`)
+
+      const res = s.run(['--self', '--own-browser'])
+      expect(res.code).toBe(0)
+      expect(res.out).not.toContain('already running')
+      expect(res.out).toContain('Starting the browser service on this computer (127.0.0.1:8791)')
+      const started = Number(readFileSync(s.pidFile, 'utf8'))
+      expect(started).not.toBe(other)
+      expect(alive(started)).toBe(true)
+      expect(alive(other)).toBe(true)
+      // The service refuses private addresses by MODE, and the API container is pointed at it.
+      expect(s.calls().find((c) => c.startsWith('uv run uvicorn app.main:app'))).toContain('MODE=self BLOCK_PRIVATE=')
+      expect(s.calls().find((c) => c.startsWith('docker compose up'))).toContain('BROWSER_URL=http://host.docker.internal:8791')
+
+      // Running it again starts a fresh one, so changed settings in .env take effect.
+      expect(s.run(['--self', '--own-browser']).code).toBe(0)
+      const again = Number(readFileSync(s.pidFile, 'utf8'))
+      expect(again).not.toBe(started)
+      expect(await gone(started)).toBe(true)
+      expect(alive(again)).toBe(true)
+
+      expect(s.run(['--down']).code).toBe(0)
+      expect(await gone(again)).toBe(true)
+      expect(alive(other)).toBe(true)
+    })
+
+    it('says so when the service exits at once, even if something else answers on its port', () => {
+      const s = sandbox()
+      s.run(['--self'])
+      s.fillIn(MAILBOX)
+      const res = s.run(['--self', '--own-browser'], { STUB_UV_EXITS: '1' })
+      expect(res.code).not.toBe(0)
+      expect(res.out).toContain('The browser service did not start')
+      expect(existsSync(s.pidFile)).toBe(false)
+      expect(s.calls().some((c) => c.startsWith('docker compose up'))).toBe(false)
+    })
+  })
+})
