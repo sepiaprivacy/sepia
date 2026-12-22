@@ -14,6 +14,11 @@ export interface EffectContext {
   broker: Broker
   /** The request as it is after the transition that produced the effects (already saved). */
   request: Request
+  /**
+   * The request as it was before that transition. If the operator's hold refuses a letter, this is saved back, so the
+   * same step (the reminder, the final notice, the answer to a reply) is due again once the hold is cleared.
+   */
+  before?: Request
   now: number
   /**
    * True while the model is running this turn: a `form` effect is left for the model's `fill_form` call. When false
@@ -71,6 +76,15 @@ export function isDeadRecipient(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { deadRecipient?: unknown }).deadRecipient === true
 }
 
+/**
+ * True for an error saying outgoing letters and forms are on hold (the operator's switch: `OutboundPausedError` in
+ * apps/api/src/ops.ts). Checked structurally, like `isDeadRecipient`. It is never recorded as a failed letter: the
+ * turn stops and the work stays due.
+ */
+export function isHeld(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { held?: unknown }).held === true
+}
+
 /** The broker's address does not accept mail: its web form next, or nothing left to try. */
 export function brokerHasForm(broker: Broker): boolean {
   return !!(broker.privacyUrl ?? broker.website)
@@ -117,6 +131,11 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
           await store.addEvent(userId, { actor: 'system', kind: 'letter_sent', ref, summary: `Sent a ${label} to ${broker.name}.`, data: { letter: effect.letter } })
           outcomes.push({ effect: 'send', ok: true, note: `sent ${label}` })
         } catch (err) {
+          if (isHeld(err)) {
+            // Not a failure. The request goes back to where it was and the turn stops (the runner rethrows this).
+            if (ctx.before) await store.saveRequest(userId, ctx.before)
+            throw err
+          }
           const reason = err instanceof Error ? err.message : String(err)
           await store.addEvent(userId, { actor: 'system', kind: 'letter_failed', ref, summary: `Could not send a ${label} to ${broker.name}: ${reason}`, data: { letter: effect.letter } })
           outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}` })

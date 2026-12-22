@@ -34,9 +34,11 @@ export interface HarnessRun {
   maxCostUsd: number
   /** Called for every tool call the harness refused before it reached a tool: unknown tool, invalid arguments, budget. */
   onRejected?: (tool: string, args: unknown, reason: string) => Promise<void>
+  /** Asked before every tool call. True: the run ends now and that tool is not called (stop `halted`). */
+  halt?: () => Promise<boolean>
 }
 
-export type HarnessStop = 'done' | 'max_steps' | 'max_tool_calls' | 'max_cost' | 'error'
+export type HarnessStop = 'done' | 'max_steps' | 'max_tool_calls' | 'max_cost' | 'error' | 'halted'
 
 export interface HarnessResult {
   model: string
@@ -169,6 +171,10 @@ export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
         // No attribution headers: providers do not need to know which app or customer is calling.
         identity: { attribution: null },
         beforeToolCall: async () => {
+          if (stop === 'halted' || (await run.halt?.())) {
+            stop = 'halted'
+            return { block: true, reason: 'This turn has been stopped. Stop now.', terminate: true }
+          }
           if (toolCalls >= run.maxToolCalls) {
             stop = 'max_tool_calls'
             return { block: true, reason: 'The tool budget for this turn is used up. Stop now; you will be woken again.', terminate: true }
@@ -186,7 +192,7 @@ export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
           }
           const text = message.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n').trim()
           if (text) finalText = text
-          if (stop === 'max_tool_calls') return { action: 'end' }
+          if (stop === 'max_tool_calls' || stop === 'halted') return { action: 'end' }
           if (costUsd >= run.maxCostUsd) {
             stop = 'max_cost'
             return { action: 'end' }
@@ -201,7 +207,8 @@ export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
 
       agent.subscribe(async (event) => {
         if (event.type === 'tool_execution_start') started.set(event.toolCallId, event.args)
-        if (event.type === 'tool_execution_end' && !executed.has(event.toolCallId) && run.onRejected) {
+        // A call blocked because the run was halted is not a refusal worth recording: the same work is due again later.
+        if (event.type === 'tool_execution_end' && !executed.has(event.toolCallId) && run.onRejected && stop !== 'halted') {
           const content = (event.result as { content?: { type: string; text?: string }[] } | undefined)?.content ?? []
           const reason = content.map((c) => c.text ?? '').join(' ').trim() || 'rejected'
           await run.onRejected(event.toolName, started.get(event.toolCallId), reason)
