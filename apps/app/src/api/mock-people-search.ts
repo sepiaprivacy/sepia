@@ -5,6 +5,7 @@
 import type { ListingStatus, PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow, SearchHintsInput, Task } from '@sepia/contracts'
 import { missingBirthDetail, type BirthDetail } from '@sepia/core'
 import { FIELDS } from '../privacy/fields'
+import { config } from '../lib/config'
 import { MOCK_SCREENSHOT } from './mock'
 
 const HOUR = 3_600_000
@@ -28,14 +29,18 @@ const MYLIFE = { formRequires: ['birthYear'] as const }
 const MYLIFE_TASK = 'mock-task-mylife-birth-year'
 
 interface MockPsState {
-  scannedAt: number
+  /** When the last scan started; null until the first one (a brand-new account has no results to show yet). */
+  scannedAt: number | null
   answers: Record<string, 'yes' | 'no'>
   hints: SearchHintsInput
   /** The MyLife hand-off was answered "I did it". */
   mylifeDone: boolean
 }
 
-const state: MockPsState = { scannedAt: Date.now() - 2 * DAY, answers: {}, hints: {}, mylifeDone: false }
+const state: MockPsState = { scannedAt: config.mockStart === 'dashboard' ? Date.now() - 2 * DAY : null, answers: {}, hints: {}, mylifeDone: false }
+
+/** A mock scan takes a few seconds, so the "searching…" state can be seen. */
+const SCAN_MS = 7000
 
 /** MyLife's approved listing waits on the birth year until it is given. */
 const mylifeNeeds = (): BirthDetail | null => (state.mylifeDone ? null : missingBirthDetail(MYLIFE, state.hints))
@@ -43,7 +48,8 @@ const mylifeNeeds = (): BirthDetail | null => (state.mylifeDone ? null : missing
 function listing(id: string, siteId: string, verdict: 'match' | 'possible', name: string, city: string, age: number, reasons: string[], approved = false): PeopleSearchListing {
   const answer = state.answers[id] ?? (approved ? 'yes' : undefined)
   const needs = siteId === 'mylife' && answer === 'yes' ? mylifeNeeds() : null
-  const status: ListingStatus = answer === 'no' ? 'rejected' : needs ? 'manual' : siteId === 'mylife' && state.mylifeDone ? 'submitted' : answer === 'yes' ? 'confirmed' : 'found'
+  const status: ListingStatus = answer === 'no' ? 'rejected' : needs ? 'manual' : siteId === 'mylife' && state.mylifeDone ? 'submitted' : answer === 'yes' ? 'submitted' : 'found'
+  const at = state.scannedAt ?? Date.now()
   return {
     id,
     siteId,
@@ -57,31 +63,38 @@ function listing(id: string, siteId: string, verdict: 'match' | 'possible', name
     status,
     needs,
     screenshotUrl: MOCK_SCREENSHOT,
-    firstSeenAt: state.scannedAt,
-    lastSeenAt: state.scannedAt,
-    optOut: answer === 'yes' && !needs ? { at: Date.now(), outcome: 'blocked', notes: 'Dry run: would submit the site’s opt-out for this listing with your name, location and your Sepia mailbox. Nothing was submitted.', screenshotUrl: null, dryRun: true } : null,
+    firstSeenAt: at,
+    lastSeenAt: at,
+    // The proof of an opt-out: what was sent, when, and a screenshot of the site's confirmation page.
+    optOut: answer === 'yes' && !needs ? { at: Date.now(), outcome: 'submitted', notes: 'Submitted the site’s opt-out for this listing. The site showed a confirmation page.', screenshotUrl: MOCK_SCREENSHOT, dryRun: false } : null,
   }
 }
 
 export function mockPeopleSearchReport(legalName: string | null, city: string | null, region: string | null): PeopleSearchReport {
   const name = legalName || 'Jordan Testperson'
   const where = `${city || 'Oakland'}, ${region || 'CA'}`
-  const found: Record<string, PeopleSearchListing[]> = {
+  const searchable = SITES.filter((x) => x.searchable).length
+  const elapsed = state.scannedAt == null ? 0 : Date.now() - state.scannedAt
+  const running = state.scannedAt != null && elapsed < SCAN_MS
+  const searched = state.scannedAt == null ? 0 : running ? Math.min(searchable - 1, Math.floor((elapsed / SCAN_MS) * searchable)) : searchable
+  const all: Record<string, PeopleSearchListing[]> = {
     spokeo: [listing('mock-lst-0001', 'spokeo', 'match', name, where, 38, ['Name matches.', `Lists your city (${where}).`, 'Age 38 fits your birth year.'])],
     searchpeoplefree: [listing('mock-lst-0002', 'searchpeoplefree', 'possible', name, `Fresno, ${region || 'CA'}`, 41, ['Name matches.', 'Lists your state but not your city.', 'Not enough to be sure it is you.'])],
     mylife: [listing('mock-lst-0003', 'mylife', 'match', name, where, 38, ['Name matches.', `Lists your city (${where}).`, 'Lists a relative you named.'], true)],
   }
+  let reached = 0
   const sites: PeopleSearchSiteRow[] = SITES.map((s) => {
-    const listings = (found[s.siteId] ?? []).filter((l) => l.status !== 'rejected')
-    const status: PeopleSearchSiteRow['status'] = listings.some((l) => l.verdict === 'match' || l.status === 'confirmed') ? 'found' : listings.length ? 'possible' : s.searchable ? 'not_found' : 'skipped'
+    const done = s.searchable ? reached++ < searched : state.scannedAt != null && !running
+    const listings = done ? (all[s.siteId] ?? []).filter((l) => l.status !== 'rejected') : []
+    const status: PeopleSearchSiteRow['status'] = !done && s.searchable ? 'pending' : listings.some((l) => l.verdict === 'match' || l.status === 'confirmed') ? 'found' : listings.length ? 'possible' : s.searchable ? 'not_found' : 'skipped'
     return {
       siteId: s.siteId,
       name: s.name,
       domain: s.domain,
       status,
       note: status === 'not_found' ? 'None of the listings we could read is clearly you. That does not prove you are not listed.' : status === 'skipped' ? 'This site cannot be searched without an account, so it is not scanned yet.' : '',
-      searchedAt: s.searchable ? state.scannedAt : null,
-      resultsScreenshotUrl: s.searchable ? MOCK_SCREENSHOT : null,
+      searchedAt: done && s.searchable ? state.scannedAt : null,
+      resultsScreenshotUrl: done && s.searchable ? MOCK_SCREENSHOT : null,
       manualOptOut: s.manual,
       optOutUrl: `https://www.${s.domain}/opt-out`,
       listings,
@@ -89,16 +102,17 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
   })
   const order = { found: 0, possible: 1, error: 2, pending: 3, not_found: 4, skipped: 5 }
   sites.sort((a, b) => order[a.status] - order[b.status])
+  const listings = sites.flatMap((x) => x.listings)
   return {
-    mode: 'dry_run',
-    nextScanAt: state.scannedAt + 30 * DAY,
-    scan: { id: 'mock-scan', status: 'done', trigger: 'scheduled', startedAt: state.scannedAt, finishedAt: state.scannedAt + 6 * 60_000, sitesSearched: 7, sitesTotal: 7 },
+    mode: 'approve',
+    nextScanAt: state.scannedAt == null ? null : state.scannedAt + 30 * DAY,
+    scan: state.scannedAt == null ? null : { id: 'mock-scan', status: running ? 'running' : 'done', trigger: 'audit', startedAt: state.scannedAt, finishedAt: running ? null : state.scannedAt + SCAN_MS, sitesSearched: searched, sitesTotal: searchable },
     totals: {
       sites: sites.filter((s) => s.status !== 'skipped').length,
       found: sites.filter((s) => s.status === 'found').length,
       possible: sites.filter((s) => s.status === 'possible').length,
       notFound: sites.filter((s) => s.status === 'not_found').length,
-      optedOut: 0,
+      optedOut: listings.filter((l) => l.status === 'opted_out' || l.status === 'removed').length,
     },
     sites,
   }

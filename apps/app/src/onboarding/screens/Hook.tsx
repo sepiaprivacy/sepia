@@ -25,20 +25,20 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
           <>
             <Headline size="display" text={`Let's take ${who.first}'s name off the market.`} highlight="off the market" />
             <Lead>
-              The same steps as yours. You answer for {who.first}, and as {who.first}'s guardian you sign the authorization on their behalf. Brokers file children too, often from school,
-              sports and family records.
+              The same steps as yours. You answer for {who.first}, and you sign the authorization on their behalf. Brokers file children too, often from school, sports and family
+              records.
             </Lead>
           </>
         ) : (
           <>
             <Headline size="display" text="You're in. Now let's take your name back." highlight="take your name back" />
             <Lead>
-              {COVERAGE_LABEL} data brokers buy and sell people's names, addresses, phone numbers and habits. A few questions, and your agent starts making them delete yours.
+              {COVERAGE_LABEL} data brokers and people-search sites buy and sell names, addresses, phone numbers and habits. Two questions, and you see where you are listed. Then, if you want, Sepia asks them to delete it.
             </Lead>
           </>
         )}
         <Text variant="caption" tone="faint">
-          About 3 minutes. Nothing is sent until you approve it.
+          The audit is free and takes a minute. Nothing is sent to anyone until you approve it.
         </Text>
       </View>
     </Step>
@@ -61,7 +61,10 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
         ) : (
           <Headline text="First things first: what's your full legal name?" highlight="full legal name" />
         )}
-        <Lead>Brokers file people under the name on official records. {who.Your} letters will use it exactly as typed here.</Lead>
+        <Lead>
+          Brokers file people under the name on official records. {who.Your} letters will use it exactly as typed here, so check the spelling.{' '}
+          {who.dep ? 'Add only someone you may legally act for.' : 'Use your own name: Sepia works only for you and for people you may legally act for.'}
+        </Lead>
       </View>
       <Field
         label={who.dep ? `${who.first}'s full legal name` : 'Full legal name'}

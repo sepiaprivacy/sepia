@@ -1,8 +1,8 @@
-import type { AccountDeleted, AuthorizeInput, BillingStatus, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, MarketingConsent, MarketingConsentInput, Me, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizationView, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, FirstLetters, Household, InviteInput, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, SessionRow, SharedView, Task } from '@sepia/contracts'
 import type { z } from 'zod'
 
 export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
-export type { AccountDeleted, ActivityItem, BillingStatus, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
+export type { AccountDeleted, ActivityItem, AuthorizationView, BillingStatus, FirstLetters, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, MessageDetail, MessageRow, OnboardingStep, RequestDetail, RequestRow, SessionRow, SharedView, Task, Totals } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
 
@@ -26,6 +26,32 @@ export interface Api {
   resumeAgent(): Promise<void>
   runAgent(): Promise<void>
   pushToken(input: z.infer<typeof PushTokenInput>): Promise<void>
+  /** On sign-out: this phone stops getting alerts for the account. */
+  removePushToken(token: string): Promise<void>
+
+  // Your details after setup (the active profile, except notifications and sessions: the login's own).
+  /** Where you live. After a move, letters not sent yet go under the new place's law. */
+  editProfile(input: EditProfileInput): Promise<Me>
+  /** A new legal name. With an authorization in force it needs a signature on the text for the new name. */
+  changeName(input: ChangeNameInput): Promise<Me>
+  removeEmail(address: string): Promise<Me>
+  resendEmail(address: string): Promise<Me>
+  /** The authorization: the text to sign now, the one in force (exactly as signed) and its history. */
+  authorization(): Promise<AuthorizationView>
+  /** The text for a name that is not saved yet (a name change is signed before it is saved). */
+  previewAuthorization(legalName: string): Promise<AuthorizationView>
+  /** Stops all new work in the person's name until a new one is signed. */
+  revokeAuthorization(): Promise<Me>
+  /** The first letters in the order they really go out, and what each lists. */
+  firstLetters(): Promise<FirstLetters>
+  /** The profile's Sepia mailbox, newest first. */
+  messages(): Promise<MessageRow[]>
+  message(id: string): Promise<MessageDetail>
+  /** One card with the message it is about, a page to open and what each answer does. */
+  task(id: string): Promise<Task>
+  setNotifications(email: boolean): Promise<Me>
+  sessions(): Promise<SessionRow[]>
+  signOutEverywhere(): Promise<{ ok: true; ended: number }>
 
   // Households (cloud/dev only). These act on the signed-in user, never on the active profile.
   household(): Promise<Household | null>
@@ -45,6 +71,13 @@ export interface Api {
   deleteAccount(input: DeleteAccountInput): Promise<AccountDeleted>
   /** A guardian permanently deletes a dependent's data (DELETE /api/household/members/:id?purge=1). */
   purgeDependent(profileId: string): Promise<Household | null>
+  /** A dependent removed earlier comes back to the household (their agent stays paused). */
+  restoreDependent(profileId: string): Promise<Household>
+  /** Mail an adult you manage the private link to what is done in their name. */
+  shareView(profileId: string, email: string): Promise<{ ok: true }>
+  /** No sign-in: the token from that link is the key. */
+  sharedView(token: string): Promise<SharedView>
+  sharedStop(token: string): Promise<SharedView>
 
   // People-search: the audit scan report and "Is this you?" answers (the active profile).
   peopleSearch(): Promise<PeopleSearchReport>
@@ -88,6 +121,17 @@ export type ApiErrorCode =
   | 'scan_rate_limited'
   | 'profile_incomplete'
   | 'billing_unavailable'
+  | 'name_locked'
+  | 'name_change_limit'
+  | 'authorization_changed'
+  | 'authorization_required'
+  | 'email_rate_limited'
+  | 'too_many_emails'
+  | 'subscription_active'
+  | 'removed_dependents_remain'
+  | 'not_removed'
+  | 'not_a_managed_adult'
+  | 'invalid_link'
 
 /** What we tell people for each code; the server's own message is the fallback (and wins when the copy is empty). */
 const FRIENDLY: Record<ApiErrorCode, string> = {
@@ -113,6 +157,18 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   scan_rate_limited: 'You can start a scan once a day. Your agent also re-scans every month on its own.',
   profile_incomplete: 'Add your legal name, city and state first, so we know who to look for.',
   billing_unavailable: "We couldn't reach the billing service. Your purchase is safe; try again in a minute.",
+  name_locked: 'Your legal name is locked once the authorization is signed. Change it in Settings: it needs a new signature.',
+  // The server's message says who to write to.
+  name_change_limit: '',
+  authorization_changed: 'The authorization text has changed since it was shown. Read it again, then sign.',
+  authorization_required: 'The authorization was withdrawn, so nothing is sent or searched. Sign a new one in Settings to start again.',
+  email_rate_limited: 'That is a lot of confirmation emails for one day. Try again tomorrow.',
+  too_many_emails: 'You can list up to 10 addresses. Remove one first.',
+  subscription_active: '',
+  removed_dependents_remain: 'You removed someone whose data is still held. Delete it or restore them first.',
+  not_removed: 'That person is not waiting to be restored or deleted.',
+  not_a_managed_adult: 'A private link is for an adult you manage.',
+  invalid_link: 'This link is not valid any more. Ask the person who sent it for a new one.',
 }
 
 export class ApiError extends Error {

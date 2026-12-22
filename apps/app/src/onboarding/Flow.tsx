@@ -5,14 +5,15 @@ import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import Animated, { FadeInLeft, FadeInRight, FadeOutLeft, FadeOutRight, useReducedMotion } from 'react-native-reanimated'
 import { useQueryClient } from '@tanstack/react-query'
-import { api, queryKeys } from '../api'
+import { api, ApiError, queryKeys } from '../api'
+import { familiesEnabled } from '../lib/config'
 import { Text } from '../components/Text'
 import { useProfile } from '../profile/ProfileProvider'
 import { PaletteOverride, useTheme } from '../theme/ThemeProvider'
 import { night, radius, space } from '../theme/tokens'
 import { ProgressHeader } from './components'
 import { AgentScreen, JurisdictionScreen, placeOf } from './screens/Plan'
-import { EmailAgeScreen, FootprintScreen, RevealScreen } from './screens/Confront'
+import { AuditScreen } from './screens/Audit'
 import { ApproveScreen, LetterScreen } from './screens/FirstLetters'
 import { LaunchScreen, NotificationsScreen, PlanScreen } from './screens/Finish'
 import { NameScreen, WelcomeScreen } from './screens/Hook'
@@ -25,8 +26,8 @@ import { SubjectContext, type Subject } from './subject'
  * to the left; reversed going back), a progress bar with the phase name, and Sepia as the guide. Runs for the active
  * profile: yours, or a dependent's (same flow, their copy, the guardian signs).
  */
-export function OnboardingFlow({ initial, profileId, subject }: { initial: Partial<OnboardingData>; profileId: string | null; subject: Subject }) {
-  const ctl = useOnboardingState(initial, profileId, subject.kind)
+export function OnboardingFlow({ initial, userId, profileId, subject }: { initial: Partial<OnboardingData>; userId: string; profileId: string | null; subject: Subject }) {
+  const ctl = useOnboardingState(initial, userId, profileId, subject.kind)
   const { c } = useTheme()
   const insets = useSafeAreaInsets()
   const qc = useQueryClient()
@@ -40,16 +41,29 @@ export function OnboardingFlow({ initial, profileId, subject }: { initial: Parti
   const isNight = NIGHT.has(step)
   const dependent = subject.kind === 'dependent'
 
-  /** The first write to the server: name and place, as soon as both are known. */
+  const [scanError, setScanError] = useState<string | null>(null)
+
+  /**
+   * The first write to the server: name and place, as soon as both are known. The free audit starts in the same
+   * breath, so the next screen shows real results instead of making the person finish setup first.
+   */
   const saveProfileAndNext = useCallback(async () => {
     const { legalName, jurisdiction, city } = ctl.data
     if (!jurisdiction) return
     setSaving(true)
     setError(null)
+    setScanError(null)
     try {
       const me = await api.saveProfile({ legalName: legalName.trim().replace(/\s+/g, ' '), jurisdiction, city: city.trim() || undefined, ...placeOf(jurisdiction) })
       qc.setQueryData(queryKeys.me, me)
       void qc.invalidateQueries({ queryKey: queryKeys.household })
+      try {
+        qc.setQueryData(queryKeys.peopleSearch, await api.startScan())
+      } catch (e) {
+        // Already running or already run today: the audit screen shows what there is. Anything else is said there.
+        if (!(e instanceof ApiError && (e.code === 'scan_running' || e.code === 'scan_rate_limited'))) setScanError(e instanceof Error ? `The search could not be started: ${e.message}` : 'The search could not be started.')
+        void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
+      }
       ctl.next()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.')
@@ -58,11 +72,18 @@ export function OnboardingFlow({ initial, profileId, subject }: { initial: Parti
     }
   }, [ctl, qc])
 
+  /** Keep the free audit, set up removal later (or never): straight to the dashboard, which shows the results. */
+  const auditOnly = useCallback(() => {
+    ctl.update({ auditOnly: true, completed: true })
+    void qc.invalidateQueries()
+    router.replace('/home')
+  }, [ctl, qc])
+
   const finish = useCallback(() => {
-    ctl.update({ completed: true })
+    ctl.update({ completed: true, auditOnly: false })
     void qc.invalidateQueries()
     // Chose Sepia Family: set up the household next.
-    if (!dependent && ctl.data.plan === 'family' && !household) router.replace({ pathname: '/family', params: { create: '1' } })
+    if (!dependent && ctl.data.plan === 'family' && familiesEnabled && !household) router.replace({ pathname: '/family', params: { create: '1' } })
     else router.replace('/')
   }, [ctl, qc, dependent, household])
 
@@ -72,16 +93,14 @@ export function OnboardingFlow({ initial, profileId, subject }: { initial: Parti
         return <WelcomeScreen ctl={ctl} />
       case 'name':
         return <NameScreen ctl={ctl} />
-      case 'quizEmailAge':
-        return <EmailAgeScreen ctl={ctl} />
-      case 'quizFootprint':
-        return <FootprintScreen ctl={ctl} />
-      case 'reveal':
-        return <RevealScreen ctl={ctl} />
-      case 'agent':
-        return <AgentScreen ctl={ctl} />
       case 'jurisdiction':
         return <JurisdictionScreen ctl={ctl} saving={saving} onContinue={() => void saveProfileAndNext()} />
+      case 'audit':
+        return <AuditScreen ctl={ctl} onAuditOnly={auditOnly} scanError={scanError} />
+      case 'agent':
+        return <AgentScreen ctl={ctl} />
+      case 'plan':
+        return <PlanScreen ctl={ctl} onAuditOnly={auditOnly} />
       case 'emails':
         return <EmailsScreen ctl={ctl} />
       case 'details':
@@ -96,8 +115,6 @@ export function OnboardingFlow({ initial, profileId, subject }: { initial: Parti
         return <ApproveScreen ctl={ctl} />
       case 'notifications':
         return <NotificationsScreen ctl={ctl} />
-      case 'plan':
-        return <PlanScreen ctl={ctl} />
       case 'launch':
         return <LaunchScreen ctl={ctl} onFinish={finish} />
     }

@@ -10,6 +10,7 @@ import { relative, shortDate, time } from '../lib/format'
 import { useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { Text } from './Text'
+import { Linked } from './Linked'
 import { Button, Card, Pill, type IconName } from './ui'
 
 /** "Working…" with a pulsing dot, "Idle · next run in 3h", or "Paused". */
@@ -50,7 +51,11 @@ const TASK_ICON: Record<Task['kind'], IconName> = {
   add_detail: 'calendar-outline',
 }
 
-/** A "Needs you" card: the question, and one button per answer. */
+/**
+ * A "Needs you" card: the question, then a way to deal with it without leaving the app. A card about a message, or
+ * with more than two choices, opens its own page (the message in full, every choice with what follows). A simple
+ * yes/no is answered right here.
+ */
 export function TaskCard({ task }: { task: Task }) {
   const { c } = useTheme()
   const qc = useQueryClient()
@@ -62,6 +67,7 @@ export function TaskCard({ task }: { task: Task }) {
       haptics.success()
       qc.setQueryData<Dashboard>(queryKeys.dashboard, (d) => (d ? { ...d, tasks: d.tasks.filter((t) => t.id !== task.id) } : d))
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+      void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
       if (task.ref) void qc.invalidateQueries({ queryKey: queryKeys.request(task.ref) })
     },
     onError: () => setPicked(null),
@@ -69,6 +75,9 @@ export function TaskCard({ task }: { task: Task }) {
   const color = c.group.needs_you
   // "MyLife won't remove you without your birth year. Add it?": the answer is the detail itself, in the details form.
   const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
+  const open = () => router.push(`/task/${task.id}`)
+  const needsPage = !!task.messageId || task.options.length > 2
+  const picks = task.options.length ? task.options : [undefined]
   return (
     <Animated.View exiting={FadeOut.duration(200)} style={{ flexGrow: 1, flexBasis: 300 }}>
       <Card style={{ gap: space.md, height: '100%' }}>
@@ -80,28 +89,28 @@ export function TaskCard({ task }: { task: Task }) {
             <Text variant="bodyStrong">{task.title}</Text>
             <Text variant="caption" tone="faint">
               {relative(task.createdAt)}
-              {task.ref ? ` · ${task.ref}` : ''}
             </Text>
           </View>
         </View>
-        <Text tone="muted" variant="callout">
-          {task.body}
-        </Text>
+        <Linked text={task.body} tone="muted" />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           {addDetail ? <Button size="sm" icon="add" label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} /> : null}
-          {(task.options.length ? task.options : [undefined]).map((opt, i) => (
-            <Button
-              key={opt ?? 'ack'}
-              size="sm"
-              variant={i === 0 && !addDetail ? 'primary' : 'secondary'}
-              label={opt ?? 'Got it'}
-              loading={resolve.isPending && picked === (opt ?? 'ok')}
-              disabled={resolve.isPending}
-              onPress={() => resolve.mutate(opt)}
-            />
-          ))}
-          {task.ref ? <Button size="sm" variant="ghost" label="Details" onPress={() => router.push(`/request/${task.ref}`)} /> : null}
-          {task.kind === 'confirm_listing' ? <Button size="sm" variant="ghost" label="See listing" onPress={() => router.push('/people-search')} /> : null}
+          {needsPage ? (
+            <Button size="sm" icon={task.messageId ? 'mail-open-outline' : 'arrow-forward'} label={task.messageId ? 'Read it and answer' : 'See the choices'} onPress={open} />
+          ) : (
+            picks.map((opt, i) => (
+              <Button
+                key={opt ?? 'ack'}
+                size="sm"
+                variant={i === 0 && !addDetail ? 'primary' : 'secondary'}
+                label={opt ?? 'Got it'}
+                loading={resolve.isPending && picked === (opt ?? 'ok')}
+                disabled={resolve.isPending}
+                onPress={() => resolve.mutate(opt)}
+              />
+            ))
+          )}
+          {needsPage ? null : <Button size="sm" variant="ghost" label="What happens next" onPress={open} />}
         </View>
         {resolve.error ? (
           <Text variant="caption" tone="danger" role="alert">
