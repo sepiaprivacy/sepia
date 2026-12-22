@@ -1,13 +1,21 @@
-// Builds data/brokers.json from the official state registries. Run with `pnpm sync:brokers`.
-// California publishes a CSV anyone can fetch. Oregon and Texas ask programs not to scrape their portals: download
-// their exports by hand into data/raw/ (oregon.csv, texas.csv) and they are merged too.
+// Builds the broker list. Run with `pnpm sync:brokers`; add `-- --offline` (or run `pnpm --filter @sepia/broker-data
+// import`) to skip the registry download and only redo the merge.
+//
+// Step 1, registries → data/registry.json. California publishes a CSV anyone can fetch. Oregon and Texas ask programs
+// not to scrape their portals: download their exports by hand into data/raw/ (oregon.csv, texas.csv) and they are
+// merged too. The site's California numbers come from this file only.
+//
+// Step 2, import → data/brokers.json. Merges the vendored f-ck_data_brokers files (data/vendor/f-ck_data_brokers,
+// MIT, pinned in its README) into the registry rows. Never fetched here or at runtime: update the vendored copy by hand.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mergeBrokers, parseCsv, type RegistryBroker } from './registry.ts'
+import { mergeBrokers, parseCsv, type BrokerRecord, type RegistryBroker } from './registry.ts'
+import { coverageOf, mergeVendor, type VendorData, type VendorEntry, type VendorFixes, type VendorRegional } from './vendor.ts'
 
 const DATA = join(dirname(fileURLToPath(import.meta.url)), '..', 'data')
+const VENDOR = join(DATA, 'vendor', 'f-ck_data_brokers')
 const CA_URL = 'https://cppa.ca.gov/data_broker_registry/registry.csv'
 
 function column(header: string[], ...needles: string[]) {
@@ -61,8 +69,43 @@ function manual(file: string, source: string): RegistryBroker[] {
   return rows.filter((r) => r[name]?.trim()).map((r) => ({ source, sourceId: '', name: r[name]!.trim(), website: r[web]?.trim() || undefined, email: r[mail]?.trim() || undefined, stats: {} }))
 }
 
-const found = [...(await california()), ...manual('oregon.csv', 'or'), ...manual('texas.csv', 'tx')]
-const brokers = mergeBrokers(found)
-writeFileSync(join(DATA, 'brokers.json'), JSON.stringify({ syncedAt: new Date().toISOString(), count: brokers.length, brokers }, null, 1) + '\n')
-const withEmail = brokers.filter((b) => b.email).length
-console.log(`${brokers.length} brokers (${withEmail} with a privacy email, ${brokers.length - withEmail} form-only) from ${new Set(found.map((f) => f.source)).size} registries`)
+const json = (path: string) => JSON.parse(readFileSync(path, 'utf8'))
+const write = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value, null, 1) + '\n')
+
+// ── Step 1: registries ──
+if (!process.argv.includes('--offline')) {
+  const found = [...(await california()), ...manual('oregon.csv', 'or'), ...manual('texas.csv', 'tx')]
+  const rows = mergeBrokers(found)
+  write(join(DATA, 'registry.json'), { syncedAt: new Date().toISOString(), count: rows.length, brokers: rows })
+  console.log(`registry: ${rows.length} brokers from ${new Set(found.map((f) => f.source)).size} registries`)
+}
+const registry = json(join(DATA, 'registry.json')) as { syncedAt: string; brokers: BrokerRecord[] }
+
+// ── Step 2: import the vendored dataset ──
+const upstream = readFileSync(join(VENDOR, 'README.md'), 'utf8').match(/\b[0-9a-f]{40}\b/)?.[0]
+if (!upstream) throw new Error('data/vendor/f-ck_data_brokers/README.md must pin the upstream commit')
+const more = json(join(VENDOR, 'more_brokers.json')) as VendorFixes & { regional?: Record<string, VendorRegional> }
+const vendor: VendorData = {
+  brokers: (json(join(VENDOR, 'brokers.json')) as { brokers: Record<string, VendorEntry> }).brokers,
+  regional: more.regional,
+  fixes: { dead: more.dead, left_out: more.left_out, found: more.found },
+}
+const { brokers, report } = mergeVendor(registry.brokers, vendor)
+const coverage = coverageOf(brokers)
+write(join(DATA, 'brokers.json'), {
+  syncedAt: registry.syncedAt,
+  sources: { registry: registry.syncedAt, 'f-ck_data_brokers': upstream },
+  count: brokers.length,
+  coverage,
+  brokers,
+})
+
+console.log(`import: ${report.vendorEntries} f-ck_data_brokers entries (${report.aliasesCollapsed} same_as aliases collapsed, ${report.leftOut} left out by them)`)
+console.log(`  matched ${report.matchedRegistry} registry rows and ${report.matchedVendor} of their own; added ${report.added}; dropped ${report.dropped.length} unreachable`)
+console.log(`  removed ${report.deadEmailsRemoved} addresses they found dead; rejected ${report.invalidEmails.length} invalid and ${report.freeMailRemoved} personal free-mail addresses`)
+if (report.registryLeftOut.length) console.log(`  on our registry but left out by them (kept, no letters): ${report.registryLeftOut.join('; ')}`)
+console.log(`${brokers.length} companies: ${coverage.total} brokers a letter can go to (${coverage.us} for a US resident), ${coverage.registered} on a state registry`)
+console.log(`  by kind: ${Object.entries(coverage.byKind).map(([k, n]) => `${k} ${n}`).join(', ')}`)
+console.log(`  not written to automatically: ${coverage.business} work-contact lists, ${coverage.excluded} closed or unmatchable, ${coverage.noJurisdiction} covering only places we have no law for`)
+console.log(`  by source: ${Object.entries(coverage.bySource).map(([k, n]) => `${k} ${n}`).join(', ')}`)
+console.log(`  ${coverage.email} with a privacy email, ${coverage.formOnly} form only`)

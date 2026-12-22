@@ -24,7 +24,23 @@ export interface Broker {
   /** Domains whose mail we accept as coming from this broker. */
   domains: string[]
   sources: string[]
+  /** What the company is. Missing means 'broker'. Only brokers and people-search sites get letters automatically. */
+  kind?: BrokerKind
+  /** Jurisdictions whose residents it holds data on. Missing means anyone may write; empty means none of ours. */
+  only?: JurisdictionId[]
+  /** The source's own region codes for `only`, kept as given, including places we have no law for. */
+  regions?: string[]
+  /** Other names the same company is listed under. */
+  aliases?: string[]
+  /** A page that deletes the person's data directly (usually an account deletion page). */
+  deleteUrl?: string
+  /** Sells work contact details only (name, job, work email); written to only when the person asks. */
+  business?: boolean
+  /** Why no letters go to it although it is listed: it closed, asked for named letters to stop, or cannot match one. */
+  excluded?: string
 }
+
+export type BrokerKind = 'broker' | 'people_search' | 'platform' | 'telecom'
 
 export type Channel = 'email' | 'form'
 

@@ -8,7 +8,8 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "sync": "node --experimental-strip-types src/sync.ts"
+    "sync": "node --experimental-strip-types src/sync.ts",
+    "import": "node --experimental-strip-types src/sync.ts --offline"
   },
   "dependencies": {
     "@sepia/core": "workspace:*"

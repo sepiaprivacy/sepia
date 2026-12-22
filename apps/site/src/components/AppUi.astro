@@ -2,10 +2,10 @@
 // The dashboard, redrawn in the site's paper and ink. The structure and wording follow apps/app; broker names are
 // fictional. The activity log ticks while it's on screen (src/scripts/scenes.ts).
 import Mark from './Mark.astro'
-import { registry } from '../lib/registry'
+import { coverage } from '../lib/registry'
 import { REF, broker } from '../lib/sample'
 
-const total = registry.brokers
+const total = coverage.us
 const groups = [
   { key: 'removed', label: 'Removed', n: 214 },
   { key: 'waiting', label: 'Waiting on broker', n: 297 },

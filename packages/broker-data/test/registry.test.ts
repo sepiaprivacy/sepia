@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { cleanEmail, mergeBrokers, parseCsv } from '../src/registry.ts'
-import { brokers } from '../src/index.ts'
+import { brokers, registry } from '../src/index.ts'
 
 describe('registry', () => {
   it('parses quoted CSV with commas, quotes and newlines', () => {
@@ -22,9 +22,10 @@ describe('registry', () => {
   })
 
   it('ships a broker list where every broker can be reached and matched', () => {
-    expect(brokers.length).toBeGreaterThan(500)
+    expect(registry.length).toBeGreaterThan(500)
+    expect(brokers.length).toBeGreaterThan(registry.length)
     for (const b of brokers) {
-      expect(b.email || b.privacyUrl).toBeTruthy()
+      expect(b.email || b.privacyUrl || b.website).toBeTruthy()
       expect(b.domains.length).toBeGreaterThan(0)
     }
     expect(new Set(brokers.map((b) => b.id)).size).toBe(brokers.length)

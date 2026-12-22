@@ -2,7 +2,7 @@
 // The mailbox step needs no input: once everything before it is done, `advance` provisions the mailbox, writes a
 // draft request for every broker and puts the "approve your first letters" card in the person's queue.
 
-import { brokers } from '@sepia/broker-data'
+import { brokers, lettersFor, type BrokerRecord } from '@sepia/broker-data'
 import { newRef, newRequest, type Request } from '@sepia/core'
 import type { Customer } from '@sepia/db'
 import { onboardingStep } from './views.ts'
@@ -35,10 +35,14 @@ export function mailboxHint(legalName: string): string {
   )
 }
 
-/** One draft per broker we can reach: by email when it has an address, otherwise through its web form. */
-export function draftsFor(c: Customer): Request[] {
+/**
+ * One draft per broker we can reach that holds data on people where the customer lives (a broker listed for EU
+ * residents only gets no letter from a US customer): by email when it has an address, otherwise through its web
+ * form. Platforms, phone companies and work-contact lists are not in the batch; they wait for the person to ask.
+ */
+export function draftsFor(c: Pick<Customer, 'jurisdiction'>, list: readonly BrokerRecord[] = brokers): Request[] {
   if (!c.jurisdiction) return []
-  return brokers.filter((b) => b.email || b.website || b.privacyUrl).map((b) => newRequest(newRef(), b.id, c.jurisdiction!, b.email ? 'email' : 'form'))
+  return lettersFor(list, c.jurisdiction).map((b) => newRequest(newRef(), b.id, c.jurisdiction!, b.email ? 'email' : 'form'))
 }
 
 export async function advance(deps: Deps, userId: string): Promise<Customer> {
