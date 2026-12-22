@@ -34,7 +34,10 @@ try {
     await deps.jobs.start()
     const d = await decideSenderDomain(deps, brokerId!, domain!, command === 'approve' ? 'approved' : 'rejected')
     console.log(`${d.domain} ${d.status} for ${d.brokerId}: ${d.replies} held ${d.replies === 1 ? 'reply' : 'replies'} ${d.status === 'approved' ? 'applied' : 'dropped'} for ${d.customers} ${d.customers === 1 ? 'customer' : 'customers'}.`)
-  } else console.log(removalReport(await deps.store.removalHealth(), new Map(brokers.map((b) => [b.id, b.name])), command === 'all'))
+  } else {
+    console.log(removalReport(await deps.store.removalHealth(), new Map(brokers.map((b) => [b.id, b.name])), command === 'all'))
+    console.log(await senderReport(deps))
+  }
 } catch (err) {
   if (!(err instanceof SenderDomainError)) throw err
   console.error(err.message)
