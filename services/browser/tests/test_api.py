@@ -33,7 +33,11 @@ GOOD = {
 	'goal': 'Submit a deletion and do-not-sell request',
 }
 
-CONTRACT_KEYS = {'outcome', 'finalUrl', 'screenshot', 'notes', 'steps', 'model', 'seconds'}
+CONTRACT_KEYS = {
+	'outcome', 'finalUrl', 'screenshot', 'notes', 'steps', 'model', 'seconds',
+	# evidence and cost, read by code (packages/contracts FillResult)
+	'kind', 'confirmation', 'filled', 'submitPressed', 'missing', 'reason', 'costUsd', 'promptTokens', 'completionTokens',
+}
 
 
 def settings(**over) -> Settings:
@@ -77,8 +81,9 @@ async def test_fill_returns_contract_shape():
 	assert body['finalUrl'].endswith('/thanks')
 	assert base64.b64decode(body['screenshot']).startswith(b'\x89PNG')
 	assert isinstance(body['steps'], int) and isinstance(body['seconds'], float)
+	assert body['costUsd'] is None and body['filled'] == [] and body['submitPressed'] is False and body['kind'] == 'form'
 	# defaults and list values come through as the contract defines them
-	assert seen[0].timeoutSeconds == 300
+	assert seen[0].timeoutSeconds == 300 and seen[0].kind == 'form' and seen[0].jobKey is None
 	assert seen[0].values['otherEmails'] == ['jane@example.org']
 
 
@@ -99,6 +104,9 @@ async def test_fill_nullable_fields_serialize_as_null():
 	{'timeoutSeconds': 60.5},
 	{'values': {'fullName': 5}},
 	{'goal': None},
+	{'kind': 'search'},
+	{'jobKey': 'short'},
+	{'jobKey': 'has spaces in it'},
 ])
 async def test_fill_rejects_bad_requests(patch):
 	body = {**GOOD, **patch}
@@ -141,7 +149,7 @@ async def test_concurrency_limit_and_queue():
 	assert peak == 2
 
 
-async def test_hard_cap_turns_a_hung_job_into_failed(monkeypatch):
+async def test_hard_cap_turns_a_hung_job_into_unavailable(monkeypatch):
 	import app.jobs as jobs
 
 	monkeypatch.setattr(jobs, 'HARD_CAP_GRACE', -29.8)  # 30s timeout -> 0.2s hard cap
@@ -152,11 +160,100 @@ async def test_hard_cap_turns_a_hung_job_into_failed(monkeypatch):
 
 	async with client(hang) as c:
 		body = (await c.post('/fill', json={**GOOD, 'timeoutSeconds': 30})).json()
-	assert body['outcome'] == 'failed' and 'abandoned' in body['notes']
+	# Our browser hung: that is not the site's failure.
+	assert body['outcome'] == 'unavailable' and body['reason'] == 'abandoned' and 'abandoned' in body['notes']
 
 
-async def test_missing_api_key_fails_cleanly():
+async def test_missing_api_key_is_our_outage_not_the_sites_failure():
 	from app.agent import run_fill
 
 	res = await run_fill(FillRequest(**GOOD), settings(openrouter_api_key=None))
-	assert res.outcome == 'failed' and 'OPENROUTER_API_KEY' in res.notes and res.model == 'test/model'
+	assert res.outcome == 'unavailable' and res.reason == 'no_model_key'
+	assert 'OPENROUTER_API_KEY' in res.notes and res.model == 'test/model'
+
+
+KEYED = {**GOOD, 'jobKey': 'req-1a2b3c4d:form:0'}
+
+
+async def test_a_job_key_runs_the_form_once_however_often_it_is_sent():
+	runs = 0
+	gate = asyncio.Event()
+
+	async def slow(req: FillRequest) -> FillResult:
+		nonlocal runs
+		runs += 1
+		await gate.wait()
+		return await ok_runner(req)
+
+	async with client(slow) as c:
+		first = asyncio.create_task(c.post('/fill', json=KEYED))
+		await asyncio.sleep(0.1)
+		# The API gave up waiting and sends the same attempt again: it joins the running job.
+		second = asyncio.create_task(c.post('/fill', json=KEYED))
+		await asyncio.sleep(0.1)
+		assert (await c.get(f"/fill/{KEYED['jobKey']}")).status_code == 202
+		gate.set()
+		a, b = await asyncio.gather(first, second)
+		# And after it finished, the stored result is returned instead of a new run.
+		third = await c.post('/fill', json=KEYED)
+		stored = await c.get(f"/fill/{KEYED['jobKey']}")
+	assert runs == 1
+	assert a.json() == b.json() == third.json() == stored.json()
+	assert stored.status_code == 200 and stored.json()['outcome'] == 'submitted'
+
+
+async def test_a_caller_that_hangs_up_does_not_stop_or_lose_the_job():
+	gate = asyncio.Event()
+
+	async def slow(req: FillRequest) -> FillResult:
+		await gate.wait()
+		return await ok_runner(req)
+
+	async with client(slow) as c:
+		gone = asyncio.create_task(c.post('/fill', json=KEYED))
+		await asyncio.sleep(0.1)
+		gone.cancel()
+		await asyncio.sleep(0.05)
+		assert (await c.get(f"/fill/{KEYED['jobKey']}")).status_code == 202
+		gate.set()
+		await asyncio.sleep(0.05)
+		picked_up = await c.get(f"/fill/{KEYED['jobKey']}")
+	assert picked_up.status_code == 200 and picked_up.json()['outcome'] == 'submitted'
+
+
+async def test_an_unknown_job_key_is_404():
+	async with client(ok_runner) as c:
+		assert (await c.get('/fill/req-00000000:form:9')).status_code == 404
+
+
+async def test_a_job_that_cannot_get_a_browser_in_time_is_turned_away_unstarted():
+	runs = 0
+	gate = asyncio.Event()
+
+	async def slow(req: FillRequest) -> FillResult:
+		nonlocal runs
+		runs += 1
+		await gate.wait()
+		return await ok_runner(req)
+
+	async with client(slow, concurrency=1, queue_wait_seconds=0.2) as c:
+		busy = asyncio.create_task(c.post('/fill', json=GOOD))
+		await asyncio.sleep(0.05)
+		late = await c.post('/fill', json=KEYED)
+		assert late.status_code == 503 and late.headers['retry-after'] == '60'
+		# It never started, so nothing is stored under its key and the same attempt may be sent again.
+		assert (await c.get(f"/fill/{KEYED['jobKey']}")).status_code == 404
+		gate.set()
+		assert (await busy).status_code == 200
+		assert (await c.post('/fill', json=KEYED)).status_code == 200
+	assert runs == 2
+
+
+async def test_fill_logs_the_host_only(caplog):
+	link = 'https://www.example-broker.com/confirm?token=SECRET-TOKEN&email=jane%40example.org'
+	with caplog.at_level('INFO'):
+		async with client(ok_runner) as c:
+			assert (await c.post('/fill', json={**GOOD, 'url': link, 'kind': 'confirm'})).status_code == 200
+	text = caplog.text
+	assert 'www.example-broker.com' in text
+	assert 'SECRET-TOKEN' not in text and 'jane' not in text and '/confirm' not in text

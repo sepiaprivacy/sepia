@@ -15,7 +15,7 @@ SEARCH = {
 	'domains': ['acme-people.example'],
 	'inputs': {'fullName': 'Jane Q Public', 'firstName': 'Jane', 'lastName': 'Public', 'city': 'Oakland', 'state': 'CA'},
 }
-KEYS = {'outcome', 'candidates', 'finalUrl', 'screenshot', 'notes', 'steps', 'model', 'seconds', 'pages'}
+KEYS = {'outcome', 'candidates', 'finalUrl', 'screenshot', 'notes', 'steps', 'model', 'seconds', 'pages', 'costUsd', 'promptTokens', 'completionTokens'}
 CANDIDATE_KEYS = {'listingUrl', 'name', 'age', 'locations', 'relatives', 'phones', 'screenshot'}
 
 

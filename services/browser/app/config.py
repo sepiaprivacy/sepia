@@ -51,6 +51,11 @@ def _int(name: str, default: int) -> int:
 	return int(raw) if raw and raw.strip() else default
 
 
+def _float(name: str, default: float) -> float:
+	raw = os.getenv(name)
+	return float(raw) if raw and raw.strip() else default
+
+
 @dataclass(frozen=True)
 class Settings:
 	openrouter_api_key: str | None
@@ -71,10 +76,19 @@ class Settings:
 	search_fallbacks: tuple[str, ...] = ()
 	cdp_url: str | None = None
 	cdp_headers: dict[str, str] | None = None
+	# Model spend one job may reach before it is stopped (US dollars; 0 = no ceiling).
+	max_cost_usd: float = 0.5
+	# Longest a job may wait for a free browser before it is turned away, unstarted, with 503.
+	queue_wait_seconds: int = 120
+	# OpenRouter provider preference for prompts and screenshots: `deny` only routes to providers that do not keep
+	# or train on them; `allow` lets OpenRouter pick any provider.
+	data_collection: str = 'deny'
 
 	def __post_init__(self) -> None:
 		if self.provider not in PROVIDERS:
 			raise ValueError(f'BROWSER_PROVIDER must be one of {PROVIDERS}, not {self.provider!r}')
+		if self.data_collection not in ('deny', 'allow'):
+			raise ValueError(f"BROWSER_DATA_COLLECTION must be 'deny' or 'allow', not {self.data_collection!r}")
 		for name in self.search_fallbacks:
 			if name not in PROVIDERS:
 				raise ValueError(f'BROWSER_SEARCH_FALLBACKS may only name {PROVIDERS}, not {name!r}')
@@ -122,6 +136,9 @@ class Settings:
 			search_fallbacks=tuple(n.strip().lower() for n in os.getenv('BROWSER_SEARCH_FALLBACKS', '').split(',') if n.strip()),
 			cdp_url=os.getenv('BROWSER_CDP_URL') or None,
 			cdp_headers=_cdp_headers(os.getenv('BROWSER_CDP_HEADERS')),
+			max_cost_usd=max(0.0, _float('BROWSER_MAX_COST_USD', 0.5)),
+			queue_wait_seconds=max(0, _int('BROWSER_QUEUE_WAIT_SECONDS', 120)),
+			data_collection=(os.getenv('BROWSER_DATA_COLLECTION') or 'deny').strip().lower(),
 		)
 
 

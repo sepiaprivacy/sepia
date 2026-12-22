@@ -40,11 +40,12 @@ class ScriptedLLM:
 
 	_verified_api_keys = True
 
-	def __init__(self, fill: dict[str, str], *, on_confirmation: str = 'Thank you', missing_field_outcome: str = 'needs_id'):
+	def __init__(self, fill: dict[str, str], *, on_confirmation: str = 'Thank you', missing_field_outcome: str = 'needs_id', missing: list[str] | None = None):
 		self.model = 'scripted-test-llm'
 		self.fill = fill
 		self.on_confirmation = on_confirmation
 		self.missing_field_outcome = missing_field_outcome
+		self.missing = missing or []
 		self.calls = 0
 		self.typed: list[str] = []
 		self.saw_refusal = False
@@ -65,7 +66,7 @@ class ScriptedLLM:
 		self.calls += 1
 		state = _state(messages)
 		history = '\n'.join(_text_of(m) for m in messages)
-		if 'Refused to type' in history:
+		if 'Refused to type' in history or 'Refused to select' in history:
 			self.saw_refusal = True
 		actions = self._decide(state)
 		payload = {
@@ -77,8 +78,8 @@ class ScriptedLLM:
 		}
 		return ChatInvokeCompletion(completion=output_format.model_validate(payload), usage=None)
 
-	def _done(self, outcome: str, notes: str, confirmation: str = '') -> list[dict]:
-		data = {'outcome': outcome, 'notes': notes, 'confirmation': confirmation, 'captcha': 'none'}
+	def _done(self, outcome: str, notes: str, confirmation: str = '', missing: list[str] | None = None) -> list[dict]:
+		data = {'outcome': outcome, 'notes': notes, 'confirmation': confirmation, 'captcha': 'none', 'missing': missing or []}
 		return [{'done': {'success': outcome == 'submitted', 'data': data}}]
 
 	def _decide(self, state: str) -> list[dict]:
@@ -86,7 +87,7 @@ class ScriptedLLM:
 			ref = re.search(r'ACME-\d+', state)
 			return self._done('submitted', 'Submitted the form; confirmation shown.', ref.group(0) if ref else '')
 		if self.saw_refusal:
-			return self._done(self.missing_field_outcome, 'A required field asks for data that was not provided.')
+			return self._done(self.missing_field_outcome, 'A required field asks for data that was not provided.', missing=self.missing)
 		fields = []
 		submit = None
 		for m in _ELEMENT.finditer(state):
