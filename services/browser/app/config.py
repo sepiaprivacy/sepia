@@ -78,6 +78,8 @@ class Settings:
 	cdp_headers: dict[str, str] | None = None
 	# Model spend one job may reach before it is stopped (US dollars; 0 = no ceiling).
 	max_cost_usd: float = 0.5
+	# Prompt plus completion tokens one job may use (0 = no ceiling). The stop that works when no cost is reported.
+	max_tokens: int = 1_000_000
 	# Longest a job may wait for a free browser before it is turned away, unstarted, with 503.
 	queue_wait_seconds: int = 120
 	# OpenRouter provider preference for prompts and screenshots: `deny` only routes to providers that do not keep
@@ -137,6 +139,7 @@ class Settings:
 			cdp_url=os.getenv('BROWSER_CDP_URL') or None,
 			cdp_headers=_cdp_headers(os.getenv('BROWSER_CDP_HEADERS')),
 			max_cost_usd=max(0.0, _float('BROWSER_MAX_COST_USD', 0.5)),
+			max_tokens=max(0, _int('BROWSER_MAX_TOKENS', 1_000_000)),
 			queue_wait_seconds=max(0, _int('BROWSER_QUEUE_WAIT_SECONDS', 120)),
 			data_collection=(os.getenv('BROWSER_DATA_COLLECTION') or 'deny').strip().lower(),
 		)

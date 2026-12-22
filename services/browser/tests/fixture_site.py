@@ -52,6 +52,21 @@ FORM_SILENT = f"""<!doctype html><html><head><title>Acme Data - Privacy request<
   <button type="submit">Submit request</button>
 </form></body></html>"""
 
+# The form comes back with what was typed still in its fields and nothing else: a failed validation, as many sites show
+# it. The only "new" things on the page are the typed values, which are attributes, never visible text.
+def form_echo(fields: dict[str, str] | None = None) -> str:
+	fields = fields or {}
+	value = lambda name: html.escape(fields.get(name, ''), quote=True)  # noqa: E731
+	return f"""<!doctype html><html><head><title>Acme Data - Privacy request</title>{_STYLE}</head><body>
+<h1>Acme Data privacy request</h1>
+<form action="/submit-echo" method="post" aria-label="Privacy request form for residents">
+  <label>Full name <input name="fullName" required placeholder="Your full legal name" value="{value('fullName')}"></label>
+  <label>Email address <input name="email" type="email" required placeholder="you@example.com" value="{value('email')}"></label>
+  <label>Your request <textarea name="requestText" rows="4" aria-label="Describe what you are asking for">{html.escape(fields.get('requestText', ''))}</textarea></label>
+  <button type="submit">Submit request</button>
+</form></body></html>"""
+
+
 FORM_SELECT = f"""<!doctype html><html><head><title>Acme Data - Privacy request</title>{_STYLE}</head><body>
 <h1>Acme Data privacy request</h1>
 <form action="/submit" method="post">
@@ -71,6 +86,20 @@ CONFIRM_BUTTON = f"""<!doctype html><html><head><title>Acme Data</title>{_STYLE}
 
 CONFIRM_EXPIRED = f"""<!doctype html><html><head><title>Acme Data</title>{_STYLE}</head><body>
 <h1>Acme Data privacy centre</h1><p>Sorry, this link has expired. Please submit your request again.</p></body></html>"""
+
+# Bad news with a polite footer: the link is dead, whatever the last line says.
+CONFIRM_EXPIRED_THANKS = f"""<!doctype html><html><head><title>Acme Data</title>{_STYLE}</head><body>
+<h1>Acme Data privacy centre</h1><p>Sorry, this link has expired.</p>
+<footer><p>Thank you for visiting Acme Data. Your request has been received by our team in the past.</p></footer></body></html>"""
+
+# A page that embeds another origin's form, the way a privacy vendor's widget is embedded. `{{frame}}` is filled in by
+# the test with the same server under its other host name, which the browser treats as another site.
+EMBEDS_FRAME = f"""<!doctype html><html><head><title>Acme Data</title>{_STYLE}</head><body>
+<h1>Acme Data privacy centre</h1><iframe src="FRAME_SRC" width="600" height="300" title="Vendor widget title"></iframe></body></html>"""
+
+FRAME_INNER = f"""<!doctype html><html><head><title>Vendor</title>{_STYLE}</head><body>
+<p>Vendor says your request is in the queue.</p>
+<input name="note" placeholder="Vendor placeholder words" value="Vendor typed value" aria-label="Vendor aria words"></body></html>"""
 
 # A tiny people-search site: a search form, a results page, listing pages and an opt-out page a search must never use.
 PEOPLE_SEARCH = f"""<!doctype html><html><head><title>Acme People - Search</title>{_STYLE}</head><body>
@@ -127,7 +156,9 @@ RECAPTCHA_BADGE = f"""<!doctype html><html><head><title>Acme Data - Privacy requ
 
 PAGES = {
 	'/form': FORM, '/form-dob': FORM_DOB, '/form-hcaptcha': FORM_HCAPTCHA, '/form-silent': FORM_SILENT, '/form-select': FORM_SELECT,
-	'/confirm': CONFIRM, '/confirm-button': CONFIRM_BUTTON, '/confirm-expired': CONFIRM_EXPIRED,
+	'/form-echo': form_echo(),
+	'/confirm': CONFIRM, '/confirm-button': CONFIRM_BUTTON, '/confirm-expired': CONFIRM_EXPIRED, '/confirm-expired-thanks': CONFIRM_EXPIRED_THANKS,
+	'/frame-inner': FRAME_INNER,
 	'/challenge': CHALLENGE, '/challenge-stuck': CHALLENGE_STUCK, '/badge': RECAPTCHA_BADGE,
 	'/people': PEOPLE_SEARCH, '/people/results': PEOPLE_RESULTS, '/optout': OPT_OUT,
 	'/person/jane-q-public-oakland-ca': _listing('Jane Q Public', 38, 'Oakland, CA'),
@@ -169,6 +200,9 @@ def start_fixture_site(host: str = '127.0.0.1', port: int = 0) -> FixtureSite:
 		def do_GET(self) -> None:  # noqa: N802
 			site.visits.append(self.path)
 			page = PAGES.get(self.path.split('?')[0])
+			if self.path.split('?')[0] == '/embeds-frame':
+				# The same server by its other name: 127.0.0.1 and localhost are different sites to the browser.
+				page = EMBEDS_FRAME.replace('FRAME_SRC', f'http://localhost:{self.server.server_address[1]}/frame-inner')
 			if page is None:
 				self._send(404, '<h1>Not found</h1>')
 			else:
@@ -182,6 +216,9 @@ def start_fixture_site(host: str = '127.0.0.1', port: int = 0) -> FixtureSite:
 			site.submissions.append(Submission(path=referer, fields=fields))
 			if self.path == '/submit-silent':
 				self._send(200, FORM_SILENT)
+				return
+			if self.path == '/submit-echo':
+				self._send(200, form_echo(fields))
 				return
 			if self.path == '/confirmed':
 				self._send(200, f'<!doctype html><html><head><title>Acme Data</title>{_STYLE}</head><body>'

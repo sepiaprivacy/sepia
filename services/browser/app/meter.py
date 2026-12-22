@@ -1,7 +1,8 @@
 """What one job spent on the model, taken from OpenRouter's own usage figures, and whether the model answered at all.
 
 Every run returns these, so the API can store dollars per run and stop a profile that is over its budget. A run also
-has its own ceiling (BROWSER_MAX_COST_USD): a form that keeps a vision model busy without finishing is stopped."""
+has its own ceiling (BROWSER_MAX_COST_USD): a form that keeps a vision model busy without finishing is stopped. When
+the provider reports no cost, the dollar ceiling cannot bite, so tokens have a ceiling too (BROWSER_MAX_TOKENS)."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ class Meter:
 	"""Totals for one job. `cost_usd` stays None until the provider reports a cost: unknown is not zero."""
 
 	ceiling_usd: float = 0.0
+	ceiling_tokens: int = 0
 	prompt_tokens: int = 0
 	completion_tokens: int = 0
 	cost_usd: float | None = None
@@ -38,7 +40,10 @@ class Meter:
 
 	@property
 	def over_ceiling(self) -> bool:
-		return self.ceiling_usd > 0 and (self.cost_usd or 0.0) >= self.ceiling_usd
+		if self.ceiling_usd > 0 and (self.cost_usd or 0.0) >= self.ceiling_usd:
+			return True
+		# Tokens are counted whether or not a cost came with them: the stop that still works when cost is unknown.
+		return self.ceiling_tokens > 0 and self.prompt_tokens + self.completion_tokens >= self.ceiling_tokens
 
 	@property
 	def provider_down(self) -> bool:
@@ -79,10 +84,11 @@ class MeteredOpenRouter(ChatOpenRouter):
 			raise
 
 
-def meter_of(llm: Any, ceiling_usd: float = 0.0) -> Meter:
+def meter_of(llm: Any, ceiling_usd: float = 0.0, ceiling_tokens: int = 0) -> Meter:
 	"""The meter a model carries, or a fresh one for a model that has none (tests, other clients)."""
 	meter = getattr(llm, 'meter', None)
 	if isinstance(meter, Meter):
 		meter.ceiling_usd = ceiling_usd
+		meter.ceiling_tokens = ceiling_tokens
 		return meter
-	return Meter(ceiling_usd=ceiling_usd)
+	return Meter(ceiling_usd=ceiling_usd, ceiling_tokens=ceiling_tokens)
