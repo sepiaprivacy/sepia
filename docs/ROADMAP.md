@@ -189,7 +189,7 @@ Guardrails, before anything ships:
 | Item | Status | Notes |
 | --- | --- | --- |
 | Zero-data-retention model providers only for customer data, stated on the security page | next | Practise what we preach |
-| Local model option for self-hosters (e.g. Ollama) | later | |
+| Local model option for self-hosters (e.g. Ollama) | built | `MODEL_BASE_URL`: any OpenAI-compatible server, for the agent and the browser service. Tested against a stand-in server only; no particular local model is proven |
 | Delete inbound broker mail when an account is deleted, not at the 90-day expiry | next | |
 | Separate browser workers from the API server as volume grows | later | Browser sessions are the heaviest load |
 | Sending reputation: bounce and complaint dashboards, per-domain warm-up, more letter domains if needed | next | |
