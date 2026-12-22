@@ -3,7 +3,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { AddEmailInput, AuthorizeInput, DevReplyInput, PROFILE_HEADER, ProfileInput, PushTokenInput, ResolveTaskInput } from '@sepia/contracts'
+import { AddEmailInput, AuthorizeInput, DevReplyInput, EmailLettersInput, PROFILE_HEADER, ProfileInput, PushTokenInput, ResolveTaskInput } from '@sepia/contracts'
 import type { Authorization } from '@sepia/db'
 import { LAWS } from '@sepia/core'
 import { Hono, type Context } from 'hono'
@@ -21,6 +21,8 @@ import { applyListingTaskAnswer, peopleSearchRoutes } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
 import { waitlistRoutes } from './waitlist.ts'
 import { applyTaskAnswer } from './answers.ts'
+import { complaintRoutes } from './complaints.ts'
+import { mailboxRoutes } from './mailbox.ts'
 import { advance, approveFirstLetters, AUTHORIZATION_VERSION, OnboardingError, sendEmailConfirmation } from './onboarding.ts'
 import { buildDashboard, buildMe, buildRequestDetail } from './views.ts'
 import { ensureLocalUser, LOCAL_USER_ID, type Deps } from './wiring.ts'
@@ -207,6 +209,8 @@ export function createApp(deps: Deps) {
   peopleSearchRoutes(app, deps, input)
   billingRoutes(app, deps)
   marketingRoutes(app, deps, input)
+  complaintRoutes(app, deps)
+  mailboxRoutes(app, deps)
 
   // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 
@@ -231,9 +235,10 @@ export function createApp(deps: Deps) {
     })
     await store.addEvent(profileId, { actor: 'user', kind: 'profile_saved', ref: null, summary: 'You saved your profile.' })
     // The sign-in email is already proven (the magic link was opened), so it is the first known email, confirmed.
+    // It is not put into letters: no broker is told it unless the person switches that on for this address.
     const user = deps.env.mode === 'self' ? null : await store.getUser(profileId)
     if (user?.email) {
-      const { token } = await store.addKnownEmail(profileId, user.email)
+      const { token } = await store.addKnownEmail(profileId, user.email, { letters: false })
       if (token) await store.confirmEmailToken(token)
     }
     await advance(deps, profileId)
@@ -242,12 +247,23 @@ export function createApp(deps: Deps) {
 
   app.post('/api/onboarding/emails', async (c) => {
     const profileId = c.get('profileId')
-    const { address } = await input(c, AddEmailInput)
+    const { address, letters } = await input(c, AddEmailInput)
     const customer = await store.ensureCustomer(profileId)
     const exists = customer.knownEmails.some((e) => e.address.toLowerCase() === address.toLowerCase())
     if (!exists && customer.knownEmails.length >= MAX_KNOWN_EMAILS) return c.json({ error: `At most ${MAX_KNOWN_EMAILS} addresses` }, 400)
-    await sendEmailConfirmation(deps, profileId, address)
+    // An address added here is one brokers may hold: it goes into letters unless the person says otherwise.
+    if (exists && letters !== undefined) await store.setEmailLetters(profileId, address, letters)
+    await sendEmailConfirmation(deps, profileId, address, { letters: letters ?? true })
     await advance(deps, profileId)
+    return c.json(await me(c))
+  })
+
+  // Which addresses letters list. The sign-in address starts off; any address can be switched either way.
+  app.post('/api/onboarding/emails/letters', async (c) => {
+    const profileId = c.get('profileId')
+    const { address, letters } = await input(c, EmailLettersInput)
+    if (!(await store.setEmailLetters(profileId, address, letters))) return c.json({ error: 'not_found' }, 404)
+    await store.addEvent(profileId, { actor: 'user', kind: 'email_letters_set', ref: null, summary: letters ? 'You chose to list an email address in letters to brokers.' : 'You took an email address out of letters to brokers. Letters already sent cannot be recalled.' })
     return c.json(await me(c))
   })
 

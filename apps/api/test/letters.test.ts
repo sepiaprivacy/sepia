@@ -1,0 +1,278 @@
+// The letters pipeline through the API: which emails go into letters, what becomes of inbound mail, card answers,
+// regulator complaint packets and the operator's sender-domain approval. Needs DATABASE_URL.
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { ComplaintPacket, Dashboard, InboundMail, Me, RequestDetail, SetAsideMail, Task } from '@sepia/contracts'
+import { transition, type Request } from '@sepia/core'
+import { refreshComplaints, SNOOZE_DAYS } from '../src/complaints.ts'
+import { handleInbound } from '../src/inbound.ts'
+import { removalReport } from '../src/removals.ts'
+import { decideSenderDomain, senderReport } from '../src/sender-domains.ts'
+import { BROKERS } from '../src/views.ts'
+import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+
+const DAY = 86_400_000
+const T0 = Date.now() - 80 * DAY
+
+describe.skipIf(!DATABASE_URL)('letters through the API', () => {
+  let h: Harness
+  let userId: string
+  let mailbox: string
+  let n = 0
+
+  /** A request that was sent by email on T0, with its letter on record. */
+  async function sent(skip = 0): Promise<{ request: Request; letterId: string; domain: string; email: string }> {
+    const drafts = (await h.deps.store.listRequests(userId)).filter((r) => r.state === 'draft' && r.channel === 'email' && BROKERS.get(r.brokerId)!.domains.length > 0)
+    const draft = drafts[skip]!
+    const broker = BROKERS.get(draft.brokerId)!
+    const request = transition(draft, { type: 'sent', at: T0, channel: 'email' }).request
+    await h.deps.store.saveRequest(userId, request)
+    const letterId = `<letter-${++n}@mail.localhost>`
+    await h.deps.store.addMessage(userId, { ref: request.ref, direction: 'out', messageId: letterId, mail: { from: mailbox, to: broker.email!, subject: `CCPA deletion and opt-out request: Jordan Lee [${request.ref}]`, text: 'Please delete my data.' } })
+    return { request, letterId, domain: broker.domains[0]!, email: broker.email! }
+  }
+  const mail = (over: Partial<InboundMail>): InboundMail => ({ to: mailbox, from: 'x@unknown.example', subject: 'hello', text: 'hi', messageId: `<in-${++n}@x.example>`, references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: '', ...over })
+  const get = async (ref: string) => (await h.deps.store.getRequest(userId, ref))!
+  const openTasks = async () => (await h.call<Dashboard>('GET', '/api/dashboard')).json.tasks
+  const answer = (task: Task, a: string) => h.call<Task>('POST', `/api/tasks/${task.id}/resolve`, { answer: a })
+
+  beforeAll(async () => {
+    h = await setup('dev')
+    await h.signIn('jordan@example.com')
+    userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })
+    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })
+    await h.call('POST', '/api/onboarding/approve')
+    mailbox = (await h.deps.store.getCustomer(userId))!.mailbox!
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  it('keeps the sign-in email out of letters unless the person chooses it', async () => {
+    expect((await h.deps.store.getProfile(userId))!.knownEmails).toEqual([])
+    const on = (await h.call<Me>('POST', '/api/onboarding/emails/letters', { address: 'jordan@example.com', letters: true })).json
+    expect(on.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: expect.any(Number), letters: true }])
+    expect((await h.deps.store.getProfile(userId))!.knownEmails).toEqual(['jordan@example.com'])
+    await h.call('POST', '/api/onboarding/emails/letters', { address: 'jordan@example.com', letters: false })
+    expect((await h.deps.store.getProfile(userId))!.knownEmails).toEqual([])
+    expect((await h.call('POST', '/api/onboarding/emails/letters', { address: 'nobody@example.com', letters: true })).status).toBe(404)
+  })
+
+  it('drops provider-marked spam, and sets junk aside with no card, no agent run and one feed line', async () => {
+    await h.waitForTurn((t) => t.trigger.type === 'tick') // the turn that approving the first letters started
+    const before = h.agent.calls.length
+    expect(await handleInbound(h.deps, mail({ spam: true }))).toEqual({ status: 'discarded' })
+    for (let i = 0; i < 3; i++) expect(await handleInbound(h.deps, mail({ from: `deals${i}@ads.example`, subject: 'Save 20%' }))).toMatchObject({ status: 'stored', authentic: false, ref: null })
+    await h.deps.jobs.drain('agent-turn')
+    expect(h.agent.calls.length).toBe(before)
+    expect(await h.deps.store.unhandledInbound(userId)).toEqual([])
+    expect((await openTasks()).filter((t) => t.kind !== 'approve_first_letters')).toEqual([])
+    expect((await h.deps.store.eventStats(userId, 'mail_digest')).count).toBe(1)
+    // They can read what was set aside. The spam is not there.
+    const box = (await h.call<{ messages: SetAsideMail[] }>('GET', '/api/mailbox')).json.messages
+    expect(box.map((m) => m.subject)).toEqual(['Save 20%', 'Save 20%', 'Save 20%'])
+    // The operator sees it by sender domain, never by address.
+    const report = removalReport(await h.deps.store.removalHealth(), new Map())
+    expect(report).toContain('ads.example')
+    expect(report).not.toContain('deals0')
+  })
+
+  it('takes signed mail from a broker’s own domain with no reference as a reply to its one open request', async () => {
+    const { request, domain } = await sent()
+    const out = await handleInbound(h.deps, mail({ from: `tickets@${domain}`, subject: 'Your ticket 4411 was received' }))
+    expect(out).toMatchObject({ status: 'stored', authentic: true, ref: request.ref })
+    // Unsigned, it is junk like any other.
+    expect(await handleInbound(h.deps, mail({ from: `tickets@${domain}`, subject: 'Your ticket', spf: 'none', dkim: 'none' }))).toMatchObject({ authentic: false, ref: null })
+  })
+
+  it('makes "It is genuine" real, and gives every other answer an effect', async () => {
+    const { request } = await sent(1)
+    // A reply that names the request but is not signed: kept under the request, never read by the agent.
+    const stored = await handleInbound(h.deps, mail({ from: 'privacy@elsewhere.example', subject: `Re: [${request.ref}]`, text: 'We deleted it.', spf: 'none', dkim: 'none' }))
+    expect(stored).toMatchObject({ authentic: false, ref: request.ref })
+    const id = (stored as { id: string }).id
+    // The agent's turn asks them once (here the card the runner writes is added by hand: the test agent is a stub).
+    const taskId = await h.deps.store.addTask(userId, { ref: request.ref, kind: 'unclear_reply', title: 'A message that may be from them', body: '…', options: ['It is genuine', 'Ignore it'] })
+    await h.deps.store.markHandled(userId, id)
+    await answer({ id: taskId } as Task, 'It is genuine')
+    const inbox = await h.deps.store.unhandledInbound(userId)
+    expect(inbox.find((m) => m.id === id)).toMatchObject({ authentic: true, ref: request.ref, reason: 'customer_vouched' })
+    expect(inbox.find((m) => m.id === id)!.provisional).toBeUndefined()
+    await h.waitForTurn((t) => t.trigger.type === 'task_resolved' && t.trigger.taskId === taskId)
+
+    // An unclear reply: their own reading closes it, with the stale card gone.
+    const unclear = await h.deps.store.addTask(userId, { ref: request.ref, kind: 'unclear_reply', title: 'A reply your agent could not sort', body: '…', options: ['They deleted my data', 'Keep asking them', 'Skip this broker'] })
+    const other = await h.deps.store.addTask(userId, { ref: request.ref, kind: 'form_blocked', title: 'x', body: 'y', options: ['I submitted it myself', 'Skip this broker'] })
+    await answer({ id: unclear } as Task, 'Keep asking them')
+    expect((await get(request.ref)).state).toBe('sent')
+    expect((await h.deps.store.listEvents(userId, { ref: request.ref })).some((e) => e.summary.endsWith('your agent keeps asking them'))).toBe(true)
+    const again = await h.deps.store.addTask(userId, { ref: request.ref, kind: 'unclear_reply', title: 'A reply your agent could not sort', body: '…', options: ['They deleted my data', 'Keep asking them', 'Skip this broker'] })
+    await answer({ id: again } as Task, 'They deleted my data')
+    expect((await get(request.ref)).state).toBe('deleted')
+    expect((await h.deps.store.getTask(userId, other))!.status).toBe('dismissed')
+
+    // "I will handle it" hands the request to them: Sepia stops.
+    const { request: mine } = await sent(2)
+    const blocked = await h.deps.store.addTask(userId, { ref: mine.ref, kind: 'form_blocked', title: 'Their form demands an ID document', body: '…', options: ['Skip this broker', 'I will handle it'] })
+    await answer({ id: blocked } as Task, 'I will handle it')
+    expect((await get(mine.ref)).state).toBe('skipped')
+  })
+
+  describe('complaint packets', () => {
+    const ignored = async (skip: number): Promise<Request> => {
+      const { request, email } = await sent(skip)
+      let r = request
+      const at = [T0 + 45 * DAY, T0 + 60 * DAY, T0 + 70 * DAY]
+      for (const [i, t] of at.entries()) {
+        r = transition(r, { type: 'deadline', at: t }).request
+        if (i < 2) await h.deps.store.addMessage(userId, { ref: r.ref, direction: 'out', messageId: `<chase-${++n}@mail.localhost>`, mail: { from: mailbox, to: email, subject: `${i ? 'Final notice' : 'Reminder'}: [${r.ref}]`, text: i ? 'This is my final notice.' : 'The time to respond has passed.' } })
+      }
+      expect(r.state).toBe('complaint_ready')
+      await h.deps.store.saveRequest(userId, r)
+      await h.deps.store.addEvent(userId, { actor: 'system', kind: 'letter_delivered', ref: r.ref, summary: `Your letter was delivered to ${BROKERS.get(r.brokerId)!.name}'s mail server.` })
+      return r
+    }
+    const cards = async () => (await openTasks()).filter((t) => t.kind === 'complaint')
+    let a: Request
+    let b: Request
+
+    it('gathers every broker that did not comply into one packet and one card per regulator', async () => {
+      a = await ignored(3)
+      b = await ignored(4)
+      await refreshComplaints(h.deps, userId)
+      const [card, ...more] = await cards()
+      expect(more).toEqual([])
+      expect(card).toMatchObject({ ref: null, title: '2 companies did not comply: your complaint packet is ready', options: ['I filed it', 'Not now'] })
+      expect(card!.body).toContain('California Privacy Protection Agency')
+      expect(card!.body).toContain('https://cppa.ca.gov/webapplications/complaint')
+      expect(card!.body).toContain('Sepia never files in your name')
+
+      const { packets } = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json
+      expect(packets).toMatchObject([{ status: 'ready', regulator: 'California Privacy Protection Agency', filingUrl: 'https://cppa.ca.gov/webapplications/complaint' }])
+      expect(packets[0]!.brokers.map((x) => x.ref).sort()).toEqual([a.ref, b.ref].sort())
+
+      // The document is the whole record, and the card can fetch it by its own id.
+      const res = await h.call<string>('GET', `/api/tasks/${card!.id}/packet`)
+      expect(res.res.headers.get('content-type')).toContain('text/plain')
+      expect(res.res.headers.get('content-disposition')).toContain('attachment')
+      const doc = res.json
+      expect(doc).toContain('COMPLAINT PACKET')
+      expect(doc).toContain('File it here: https://cppa.ca.gov/webapplications/complaint')
+      expect(doc).toContain('You file this yourself. Sepia Privacy does not file complaints in your name.')
+      expect(doc).toContain('for Jordan Lee')
+      for (const r of [a, b]) {
+        const name = BROKERS.get(r.brokerId)!.name
+        expect(doc).toContain(`${name} did not complete the request after a reminder and a final notice.`)
+        expect(doc).toContain(`Reference: ${r.ref}`)
+        expect(doc).toContain(`Your letter was delivered to ${name}'s mail server.`)
+      }
+      expect(doc).toContain('Please delete my data.')
+      expect(doc).toContain('This is my final notice.')
+      expect(doc.match(/--- .* SENT to /g)).toHaveLength(6)
+      expect((await h.call<string>('GET', `/api/complaints/${packets[0]!.id}/document`)).json).toBe(doc)
+      // Refreshing again changes nothing: no second card, no rewrite.
+      await refreshComplaints(h.deps, userId)
+      expect(await cards()).toHaveLength(1)
+    })
+
+    it('rewrites the same card when another broker joins, and "Not now" hides it for a month', async () => {
+      const c = await ignored(5)
+      await refreshComplaints(h.deps, userId)
+      const [card, ...more] = await cards()
+      expect(more).toEqual([])
+      expect(card!.title).toBe('3 companies did not comply: your complaint packet is ready')
+      await answer(card!, 'Not now')
+      await refreshComplaints(h.deps, userId)
+      expect(await cards()).toEqual([])
+      expect((await get(c.ref)).state).toBe('complaint_ready')
+      // A month later it is offered again.
+      await refreshComplaints(h.deps, userId, Date.now() + (SNOOZE_DAYS + 1) * DAY)
+      expect(await cards()).toHaveLength(1)
+    })
+
+    it('drops a broker that answered after all, and "I filed it" closes the rest', async () => {
+      await h.deps.store.saveRequest(userId, transition(await get(b.ref), { type: 'reply', at: Date.now(), kind: 'deleted' }).request)
+      await refreshComplaints(h.deps, userId)
+      const [card] = await cards()
+      expect(card!.title).toBe('2 companies did not comply: your complaint packet is ready')
+      expect((await h.call<string>('GET', `/api/tasks/${card!.id}/packet`)).json).not.toContain(`Reference: ${b.ref}`)
+      await answer(card!, 'I filed it')
+      expect((await get(a.ref)).state).toBe('complaint_filed')
+      expect((await get(b.ref)).state).toBe('deleted')
+      const { packets } = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json
+      expect(packets).toMatchObject([{ status: 'filed', filedAt: expect.any(Number) }])
+      await refreshComplaints(h.deps, userId)
+      expect(await cards()).toEqual([])
+      const rows = (await h.call<Dashboard>('GET', '/api/dashboard')).json.requests
+      expect(rows.find((r) => r.ref === a.ref)).toMatchObject({ group: 'closed', label: 'Complaint filed' })
+    })
+
+    it('closes the packet and its card when nothing in it is waiting any more', async () => {
+      const d = await ignored(6)
+      // A packet filed minutes ago: a new one for the same regulator waits a week before its card shows.
+      await refreshComplaints(h.deps, userId)
+      expect(await cards()).toEqual([])
+      await refreshComplaints(h.deps, userId, Date.now() + 8 * DAY)
+      expect(await cards()).toHaveLength(1)
+      await h.deps.store.saveRequest(userId, transition(await get(d.ref), { type: 'reply', at: Date.now(), kind: 'deleted' }).request)
+      await refreshComplaints(h.deps, userId, Date.now() + 8 * DAY)
+      expect(await cards()).toEqual([])
+      const { packets } = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json
+      expect(packets.map((p) => p.status).sort()).toEqual(['filed', 'resolved'])
+    })
+  })
+
+  describe('a reply from an address nobody has seen for that broker', () => {
+    const quote = 'We have deleted all personal information associated with your request.'
+    /** What the agent does with a provisional "deleted": records it, holds it, leaves the request open. */
+    async function heldReply(skip: number, domain: string) {
+      const { request, letterId } = await sent(skip)
+      const out = await handleInbound(h.deps, mail({ from: `support@${domain}`, subject: 'Re: your request', inReplyTo: letterId, references: [letterId], text: quote }))
+      expect(out).toMatchObject({ authentic: true, ref: request.ref, reason: 'new_sender' })
+      const id = (out as { id: string }).id
+      const t = transition(request, { type: 'reply', at: Date.now(), kind: 'deleted', provisional: true })
+      expect(t.effects).toContainEqual({ type: 'hold', kind: 'deleted' })
+      await h.deps.store.saveRequest(userId, t.request)
+      await h.deps.store.holdMessage(userId, id, 'deleted', quote)
+      return { request, id }
+    }
+
+    it('is held until the operator approves the domain, once, for everyone', async () => {
+      const { request, id } = await heldReply(7, 'help.vendor-desk.example')
+      expect((await get(request.ref)).state).toBe('sent')
+      expect(await h.deps.store.unhandledInbound(userId)).not.toContainEqual(expect.objectContaining({ id }))
+      const detail = (await h.call<RequestDetail>('GET', `/api/requests/${request.ref}`)).json
+      expect(detail.messages.find((m) => m.id === id)).toMatchObject({ held: true, quote, classifiedAs: 'deleted' })
+      const report = await senderReport(h.deps)
+      expect(report).toContain('help.vendor-desk.example')
+      expect(report).toContain('held 1 (1 customers)')
+      expect(report).not.toContain('Jordan')
+
+      const done = await decideSenderDomain(h.deps, request.brokerId, 'vendor-desk.example', 'approved')
+      expect(done).toMatchObject({ status: 'approved', replies: 1, customers: 1 })
+      expect((await get(request.ref)).state).toBe('deleted')
+      expect((await h.deps.store.listEvents(userId, { ref: request.ref })).some((e) => e.kind === 'reply_released' && e.summary.includes(quote))).toBe(true)
+      // From now on mail from that domain is the broker's own, for this broker only.
+      const { request: next, letterId } = await sent(8)
+      expect(next.brokerId).not.toBe(request.brokerId)
+      expect(await handleInbound(h.deps, mail({ from: 'support@help.vendor-desk.example', inReplyTo: letterId, references: [letterId] }))).toMatchObject({ authentic: true, reason: 'new_sender' })
+      await h.deps.store.saveRequest(userId, { ...(await get(request.ref)), state: 'sent', closedAt: undefined })
+      const own = await h.deps.store.lastOutbound(userId, request.ref)
+      const accepted = await handleInbound(h.deps, mail({ from: 'support@help.vendor-desk.example', inReplyTo: own!.messageId, references: [own!.messageId] }))
+      expect(accepted).toMatchObject({ authentic: true })
+      expect((accepted as { reason?: string }).reason).toBeUndefined()
+    })
+
+    it('is dropped when the operator rejects the domain, and the request goes on', async () => {
+      const { request, id } = await heldReply(9, 'not-them.example')
+      const done = await decideSenderDomain(h.deps, request.brokerId, 'not-them.example', 'rejected')
+      expect(done).toMatchObject({ status: 'rejected', replies: 1 })
+      expect((await get(request.ref)).state).toBe('sent')
+      expect(await h.deps.store.heldMessages(request.brokerId, 'not-them.example')).toEqual([])
+      expect((await h.call<RequestDetail>('GET', `/api/requests/${request.ref}`)).json.messages.find((m) => m.id === id)).toMatchObject({ held: false })
+      await expect(decideSenderDomain(h.deps, 'no-such-broker', 'x.example', 'approved')).rejects.toThrow(/No broker/)
+      await expect(decideSenderDomain(h.deps, request.brokerId, 'not a domain', 'approved')).rejects.toThrow(/not a domain/)
+    })
+  })
+})
