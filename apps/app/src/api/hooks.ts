@@ -7,12 +7,13 @@ export const queryKeys = {
   dashboard: ['dashboard'] as const,
   request: (ref: string) => ['request', ref] as const,
   peopleSearch: ['people-search'] as const,
+  hints: ['people-search-hints'] as const,
   /** Household queries are per user, not per profile: they survive a profile switch. */
   household: ['household'] as const,
 }
 
 /** Query keys that belong to the active profile (cleared when you switch profiles). */
-export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request', 'people-search'])
+export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request', 'people-search', 'people-search-hints'])
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })

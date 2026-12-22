@@ -14,7 +14,7 @@ import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
 import { kv } from '../lib/storage'
 import { getActiveProfile } from './profile'
-import { mockAnswerListing, mockPeopleSearchReport, mockRescan } from './mock-people-search'
+import { mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
 import { ApiError, type Api, type Customer } from './types'
 
 const HOUR = 3_600_000
@@ -615,7 +615,7 @@ export const mockApi: Api = {
       return { generatedAt, totals: totalsOf([], 0), requests: [], tasks: [], activity: [], agent }
     }
     const f = fixture(c)
-    const tasks = f.tasks.map((t) => ({ ...t, status: p.taskStatus[t.id] ?? t.status }))
+    const tasks = [...f.tasks.map((t) => ({ ...t, status: p.taskStatus[t.id] ?? t.status })), ...mockPeopleSearchTasks(c.firstLettersApprovedAt)]
     const open = tasks.filter((t) => t.status === 'open')
     const doneRefs = new Set(tasks.filter((t) => t.status !== 'open' && t.ref).map((t) => t.ref))
     const rows = f.rows.map((row) => (doneRefs.has(row.ref) ? { ...row, group: 'waiting' as const, label: 'Agent is on it' } : row))
@@ -663,6 +663,8 @@ export const mockApi: Api = {
     await load()
     await wait()
     const { p } = current()
+    const ps = mockResolvePeopleSearchTask(id, answer)
+    if (ps) return ps
     const t = fixture(p.customer).tasks.find((x) => x.id === id)
     if (!t) throw new ApiError(404, 'No such task', 'not_found')
     p.taskStatus[id] = 'done'
@@ -905,8 +907,15 @@ export const mockApi: Api = {
     const c = current().p.customer
     return mockPeopleSearchReport(c.legalName, c.city, c.region)
   },
-  async saveSearchHints() {
+  async searchHints() {
+    await load()
     await wait()
+    return mockHints()
+  },
+  async saveSearchHints(input) {
+    await load()
+    await wait()
+    mockSaveHints(input)
   },
 }
 

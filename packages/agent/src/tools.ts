@@ -2,12 +2,12 @@
 // change and letter, and returns a short line for the model plus a human-readable summary for the activity feed.
 
 import type { FillResult, ListingNeeds } from '@sepia/contracts'
-import { CLOSED, formValues, law, linkAllowed, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
+import { CLOSED, formValues, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { applyEffects, describeOutcomes, sendLetter } from './effects.ts'
-import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
+import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
 import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, quoteFound, type InboxItem, type Turn } from './turn.ts'
 
 export interface ToolRun {
@@ -347,9 +347,9 @@ const peopleSearchOptOut = tool({
 
     /** One clear task, one action, linked to the listing (its answer is applied by the API). */
     const handOff = async (reason: ListingNeeds | 'failed', tries = 0) => {
-      const taskId = await turn.store.addTask(turn.userId, { ref: null, kind: 'form_blocked', ...handoffTask(reason, site, tries) })
+      const taskId = await turn.store.addTask(turn.userId, { ref: null, ...handoffTask(reason, site, tries) })
       await s.setListingTask!(turn.userId, listingId, taskId)
-      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs you (${reason === 'failed' ? 'retries used up' : `it needs ${reason === 'phone' ? 'a phone call' : 'an account'}`}).`, data: { listingId, siteId: site.id, reason } })
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs you (${reason === 'failed' ? 'retries used up' : `it needs ${NEEDS_LABEL[reason]}`}).`, data: { listingId, siteId: site.id, reason } })
     }
     const blocker = siteNeeds(site)
     if (blocker === 'inactive') {
@@ -360,11 +360,19 @@ const peopleSearchOptOut = tool({
       // A resumable blocker: the listing keeps its approval and data; a phone or account driver can pick it up later.
       await s.setListingStatus(turn.userId, listingId, 'manual', { needs: blocker, retryAt: null })
       await handOff(blocker)
-      return fail(`${site.name}'s opt-out needs ${blocker === 'phone' ? 'a phone call' : 'an account'}. Asked the customer.`, `${site.name}'s opt-out needs the customer; asked them.`)
+      return fail(`${site.name}'s opt-out needs ${NEEDS_LABEL[blocker]}. Asked the customer.`, `${site.name}'s opt-out needs the customer; asked them.`)
     }
     if (!urlOnSite(listing.listingUrl, site)) return fail(`The listing URL is not on ${site.name}'s domains.`)
 
-    const values = optOutValues(turn.profile, listing.listingUrl)
+    // A site whose opt-out requires a birth year or date gets it only if the person gave it; otherwise one task asks.
+    const hints = site.formRequires ? ((await s.getSearchHints?.(turn.userId)) ?? {}) : {}
+    const missing = missingBirthDetail(site, hints)
+    if (missing) {
+      await s.setListingStatus(turn.userId, listingId, 'manual', { needs: missing, retryAt: null })
+      await handOff(missing)
+      return fail(`${site.name}'s opt-out requires ${NEEDS_LABEL[missing]}, which the customer has not given. Asked them.`, `${site.name}'s opt-out needs ${NEEDS_LABEL[missing]}; asked the customer.`)
+    }
+    const values = optOutValues(turn.profile, listing.listingUrl, site, hints)
     const url = optOutTarget(site)
     const tries: FillResult[] = []
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -420,11 +428,12 @@ const openPeopleSearchLink = tool({
     if (!linkAllowed(url, siteAsBroker(site))) return fail(`Refused: that link is not an https link on ${site.name}'s own domains.`, `Refused to open a link that is not on ${site.name}'s domain.`)
     if (!linksIn(item.mail).includes(url)) return fail(`Refused: that exact link is not in message ${messageId}.`, `Refused to open a link that was not in ${site.name}'s email.`)
 
+    const hints = site.formRequires ? ((await s.getSearchHints?.(turn.userId)) ?? {}) : {}
     let result: FillResult | null = null
     for (let attempt = 0; attempt < 2 && result?.outcome !== 'submitted'; attempt++) {
       const model = attempt === 1 ? turn.config.browserModelStrong : undefined
       // Many sites' links open the real removal form: the same minimal values as the opt-out, never more.
-      result = await fillOnce(turn, { url, values: optOutValues(turn.profile, listing.listingUrl), goal: OPT_OUT_CONFIRM_GOAL, timeoutSeconds: 240, ...(model ? { model } : {}) })
+      result = await fillOnce(turn, { url, values: optOutValues(turn.profile, listing.listingUrl, site, hints), goal: OPT_OUT_CONFIRM_GOAL, timeoutSeconds: 240, ...(model ? { model } : {}) })
       await s.addOptOutRun(turn.userId, listing.id, { kind: 'verify', result, dryRun: false })
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
     }

@@ -15,7 +15,9 @@ import { mockAuth } from '../../src/api/mock'
 import { useSession } from '../../src/auth/session'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
+import { Disclosure, InformationLink } from '../../src/components/Disclosure'
 import { Button, Card, Divider, Field, Loading, Notice } from '../../src/components/ui'
+import { DetailsForm } from '../../src/profile/DetailsForm'
 import { clearOnboarding } from '../../src/onboarding/state'
 import { config, familiesEnabled } from '../../src/lib/config'
 import { haptics } from '../../src/lib/haptics'
@@ -45,6 +47,7 @@ export default function Settings() {
   const dash = useDashboard()
   const [newEmail, setNewEmail] = useState('')
   const [pushState, setPushState] = useState<string | null>(null)
+  const [editDetails, setEditDetails] = useState(false)
   const customer = me.data?.customer
   const paused = customer?.status === 'paused' || dash.data?.agent.status === 'paused'
 
@@ -72,7 +75,8 @@ export default function Settings() {
   return (
     <Screen title="Settings" width="column" top={<ViewingBanner />}>
       <Section title={viewingName ? `${viewingName}'s profile` : 'You'}>
-        <Row icon="person-outline" label={customer?.legalName ?? '—'} detail={law ? `${law.place} · ${law.short === 'request' ? 'no state privacy law' : law.short}` : undefined} />
+        <Row icon="person-outline" label={customer?.legalName ?? '—'} detail={[customer?.city, law ? `${law.place} · ${law.short === 'request' ? 'no state privacy law' : law.short}` : null].filter(Boolean).join(' · ') || undefined} />
+        <Disclosure field={['legalName', 'place', 'jurisdiction']} />
         {viewingName ? (
           <Row icon="shield-checkmark-outline" label={`Managed by you`} detail={`You signed ${viewingName}'s authorization as their guardian.`} />
         ) : session.email ? (
@@ -131,7 +135,19 @@ export default function Settings() {
         ))}
         <Divider />
         <Field label="Add an email" value={newEmail} onChangeText={setNewEmail} placeholder="name@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" autoCorrect={false} error={addEmail.error instanceof Error ? addEmail.error.message : null} />
+        <Disclosure field="emails" />
         <Button label="Add and send confirmation" size="sm" variant="secondary" icon="add" disabled={!emailOk} loading={addEmail.isPending} onPress={() => addEmail.mutate(newEmail.trim())} style={{ alignSelf: 'flex-start' }} />
+      </Section>
+
+      <Section title="Details for people-search sites">
+        {editDetails ? (
+          <DetailsForm onDone={() => setEditDetails(false)} />
+        ) : (
+          <>
+            <Row icon="id-card-outline" label="Birth year, places, relatives" detail="Optional details that tell you apart from people with the same name, and the birth details a few sites won’t remove you without. Each one says who gets it." />
+            <Button label="Edit details" size="sm" variant="secondary" icon="create-outline" onPress={() => setEditDetails(true)} style={{ alignSelf: 'flex-start' }} />
+          </>
+        )}
       </Section>
 
       <Section title="Notifications">
@@ -170,6 +186,9 @@ export default function Settings() {
       </Section>
 
       <Section title={viewingName ? `${viewingName}'s data` : 'Your data'}>
+        <Row icon="document-text-outline" label="What we do with your information" detail="Every piece of information Sepia may ask for, what it is used for and exactly who receives it." />
+        <InformationLink label="Read it" />
+        <Divider />
         <Row
           icon="download-outline"
           label={viewingName ? `Everything Sepia holds for ${viewingName}` : 'Everything Sepia holds for you'}

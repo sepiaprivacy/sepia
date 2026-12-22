@@ -69,7 +69,7 @@ export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
       <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
         <Ionicons name="lock-closed-outline" size={16} color={c.muted} />
         <Text variant="caption" tone="muted" style={{ flex: 1 }}>
-          No ID, birth date or phone number is ever sent. Brokers must verify you with what they already hold.
+          Letters never include an ID, a birth date or a phone number. Brokers must verify you with what they already hold.
         </Text>
       </View>
     </Step>

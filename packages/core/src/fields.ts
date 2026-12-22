@@ -1,0 +1,260 @@
+// Every piece of personal information Sepia collects (or may collect), what it is for and who receives it. One source
+// of truth: the app renders every form's "Used for … · Sent to …" line, its "Why?" text and the "What we do with your
+// information" screen from this, and the API writes its "add your birth year" tasks from it.
+//
+// `sentTo` is computed from the people-search catalog where it depends on it (which sites' opt-outs require a birth
+// year, which sites' searches take a phone number or an age), so a catalog change changes what the person is told.
+// Core does not depend on the catalog: callers pass the sites in (`@sepia/broker-data/people-search` `fieldSites()`,
+// or the app's generated copy).
+
+export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'birthYear' | 'birthDate' | 'inviteEmail'
+
+/** What a piece of information is used for. */
+export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'invitation'
+
+/**
+ * A birth detail a people-search site's opt-out will not proceed without. `birthDate` means the full date; a site that
+ * needs only the year gets only the year.
+ */
+export type BirthDetail = 'birthYear' | 'birthDate'
+/** What a site's opt-out form requires beyond name, place and the Sepia mailbox. */
+export type FormRequirement = BirthDetail
+export const FORM_REQUIREMENTS: readonly FormRequirement[] = ['birthYear', 'birthDate']
+
+/** The catalog facts the registry needs about one people-search site. */
+export interface FieldSite {
+  name: string
+  formRequires?: readonly FormRequirement[]
+  searchInputs?: readonly string[]
+}
+
+export interface FieldDisclosure {
+  id: PersonalFieldId
+  label: string
+  /** One plain sentence: why Sepia asks. */
+  why: string
+  usedFor: FieldUse[]
+  /** Who receives it, one short phrase each. Empty: it never leaves Sepia. */
+  sentTo: string[]
+  /** The sites named in `sentTo`, when it depends on the catalog. */
+  sites: string[]
+  required: boolean
+  /** What happens without it. */
+  withoutIt: string
+  storage: string
+}
+
+export const FIELD_USE_LABEL: Record<FieldUse, string> = {
+  letters: 'letters to data brokers',
+  search: 'searching people-search sites',
+  matching: 'recognising your listings',
+  opt_out_forms: 'opt-out forms',
+  invitation: 'your household invitation',
+}
+
+const STORED = 'Encrypted before it is stored. In your data export; deleted with your account.'
+const NOT_SENT = 'Never sent anywhere. Your agent compares it with listings on its own side.'
+
+/** The order fields appear in on the "What we do with your information" screen. */
+export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'birthYear', 'birthDate', 'inviteEmail']
+
+/** "A", "A and B", "A, B and C". */
+export function listNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? ''
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** Catalog sites whose opt-out requires this birth detail. A site that needs the full date also needs the year. */
+export function sitesRequiring(sites: readonly FieldSite[], detail: BirthDetail): string[] {
+  return sites.filter((s) => s.formRequires?.includes(detail)).map((s) => s.name)
+}
+
+/** Every disclosure, computed against the given catalog sites. */
+export function personalFields(sites: readonly FieldSite[] = []): Record<PersonalFieldId, FieldDisclosure> {
+  const yearSites = sitesRequiring(sites, 'birthYear')
+  const dateSites = sitesRequiring(sites, 'birthDate')
+  const ageSearch = sites.filter((s) => s.searchInputs?.includes('age')).map((s) => s.name)
+  const removal = 'People-search sites, to find your listing and remove it'
+
+  const f = (d: Omit<FieldDisclosure, 'storage' | 'sites'> & { sites?: string[]; storage?: string }): FieldDisclosure => ({ storage: STORED, sites: [], ...d })
+
+  return {
+    legalName: f({
+      id: 'legalName',
+      label: 'Full legal name',
+      why: 'Brokers file people under their legal name, so every letter, search and opt-out uses it exactly as you type it.',
+      usedFor: ['letters', 'search', 'matching', 'opt_out_forms'],
+      sentTo: ['Every data broker we write to', removal],
+      required: true,
+      withoutIt: 'Sepia cannot ask anyone to delete your data.',
+    }),
+    emails: f({
+      id: 'emails',
+      label: 'Email addresses',
+      why: 'Brokers match records by email. Letters list only the addresses you confirmed, so they can find those records and delete them.',
+      usedFor: ['letters', 'matching'],
+      sentTo: ['Every data broker we write to (confirmed addresses only)'],
+      required: false,
+      withoutIt: 'Brokers that file people by email may not find you. Opt-out forms get your Sepia mailbox, never these.',
+    }),
+    place: f({
+      id: 'place',
+      label: 'City and state',
+      why: 'Many people share your name. Your city and state tell brokers and people-search sites which one is you.',
+      usedFor: ['letters', 'search', 'matching', 'opt_out_forms'],
+      sentTo: ['Every data broker we write to', removal],
+      required: false,
+      withoutIt: 'Your state comes from where you live. Without a city, some sites cannot be searched and brokers find you less often.',
+    }),
+    jurisdiction: f({
+      id: 'jurisdiction',
+      label: 'Where you live',
+      why: 'Your state or country decides which privacy law your letters cite and how fast brokers must answer.',
+      usedFor: ['letters'],
+      sentTo: ['Every data broker we write to'],
+      required: true,
+      withoutIt: 'Sepia cannot tell brokers which law applies.',
+    }),
+    phones: f({
+      id: 'phones',
+      label: 'Phone numbers',
+      why: 'Listings often show phone numbers. One that matches tells your agent a listing is you, so it asks you less.',
+      usedFor: ['matching'],
+      sentTo: [],
+      required: false,
+      withoutIt: 'Your agent asks you about more listings.',
+      storage: `${STORED} ${NOT_SENT}`,
+    }),
+    otherNames: f({
+      id: 'otherNames',
+      label: 'Other names',
+      why: 'A maiden name, nickname or earlier name helps your agent recognise listings filed under it.',
+      usedFor: ['matching'],
+      sentTo: [],
+      required: false,
+      withoutIt: 'Listings under another name may be missed or need your answer.',
+      storage: `${STORED} ${NOT_SENT}`,
+    }),
+    pastCities: f({
+      id: 'pastCities',
+      label: 'Places you lived before',
+      why: 'Listings keep old addresses. A past city that matches tells your agent a listing is you.',
+      usedFor: ['matching'],
+      sentTo: [],
+      required: false,
+      withoutIt: 'Your agent asks you about more listings.',
+      storage: `${STORED} ${NOT_SENT}`,
+    }),
+    relatives: f({
+      id: 'relatives',
+      label: 'Relatives’ names',
+      why: 'People-search sites list relatives. A name that matches tells your agent a listing is you.',
+      usedFor: ['matching'],
+      sentTo: [],
+      required: false,
+      withoutIt: 'Your agent asks you about more listings.',
+      storage: `${STORED} ${NOT_SENT}`,
+    }),
+    birthYear: f({
+      id: 'birthYear',
+      label: 'Birth year',
+      why:
+        'Listings show an age, so your birth year tells you apart from people with the same name.' +
+        (yearSites.length ? ` ${listNames(yearSites)} also won’t remove a listing without it; only ${yearSites.length === 1 ? 'that site gets' : 'those sites get'} it, and only the year.` : ' It is never sent anywhere.'),
+      usedFor: ['matching', ...(ageSearch.length ? (['search'] as const) : []), ...(yearSites.length ? (['opt_out_forms'] as const) : [])],
+      sentTo: [
+        ...(yearSites.length ? [`${listNames(yearSites)}, whose opt-out requires it`] : []),
+        ...(ageSearch.length ? [`${listNames(ageSearch)}, as an age in the search`] : []),
+      ],
+      sites: [...yearSites, ...ageSearch],
+      required: false,
+      withoutIt: yearSites.length ? `Your agent asks you about more listings, and ${listNames(yearSites)} can’t remove you until you add it.` : 'Your agent asks you about more listings.',
+    }),
+    birthDate: f({
+      id: 'birthDate',
+      label: 'Date of birth',
+      why: dateSites.length
+        ? `${listNames(dateSites)} won’t remove a listing without your full date of birth. Only ${dateSites.length === 1 ? 'that site gets' : 'those sites get'} it; every other site and broker never sees it.`
+        : 'No site needs your full date of birth today, so Sepia does not use it.',
+      usedFor: dateSites.length ? ['opt_out_forms'] : [],
+      sentTo: dateSites.length ? [`${listNames(dateSites)}, whose opt-out requires it`] : [],
+      sites: dateSites,
+      required: false,
+      withoutIt: dateSites.length ? `${listNames(dateSites)} can’t remove you until you add it. Nothing else changes.` : 'Nothing changes.',
+    }),
+    inviteEmail: f({
+      id: 'inviteEmail',
+      label: 'Their email',
+      why: 'Sepia emails this person one invitation to join your household. They sign in and set up their own profile.',
+      usedFor: ['invitation'],
+      sentTo: ['Only that address, from Sepia'],
+      required: true,
+      withoutIt: 'Sepia cannot invite them.',
+      storage: 'Encrypted before it is stored. Deleted once they accept, if you revoke the invitation, or with your account.',
+    }),
+  }
+}
+
+/** The short line shown under a field or group: what it is used for, and who receives it. */
+export function disclosureLine(d: FieldDisclosure): { usedFor: string; sentTo: string } {
+  const uses = d.usedFor.map((u) => FIELD_USE_LABEL[u])
+  return {
+    usedFor: uses.length ? `Used for ${listNames(uses)}` : 'Not used today',
+    sentTo: d.sentTo.length ? `Sent to ${d.sentTo.map(lowerGeneric).join('; ')}` : 'Never sent anywhere',
+  }
+}
+
+/** Several fields shown as one group (one line under the group). */
+export function groupDisclosure(ds: readonly FieldDisclosure[]): FieldDisclosure {
+  const uniq = <T>(xs: T[]) => [...new Set(xs)]
+  const first = ds[0]!
+  return {
+    ...first,
+    label: listNames(ds.map((d) => d.label.toLowerCase())).replace(/^./, (c) => c.toUpperCase()),
+    why: ds.map((d) => d.why).join(' '),
+    usedFor: uniq(ds.flatMap((d) => d.usedFor)),
+    sentTo: uniq(ds.flatMap((d) => d.sentTo)),
+    sites: uniq(ds.flatMap((d) => d.sites)),
+    required: ds.some((d) => d.required),
+    withoutIt: uniq(ds.map((d) => d.withoutIt)).join(' '),
+    storage: ds.every((d) => d.storage === first.storage) ? first.storage : STORED,
+  }
+}
+
+/** "Every data broker…" reads "Sent to every data broker…"; a site's name keeps its capital. */
+const lowerGeneric = (s: string) => (/^(Every|People-search) /.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s)
+
+/** The birth detail a site's opt-out still needs from this person, or null when it has what it requires. */
+export function missingBirthDetail(site: { formRequires?: readonly FormRequirement[] }, have: { birthYear?: number | null; birthDate?: string | null }): BirthDetail | null {
+  const req = site.formRequires ?? []
+  if (req.includes('birthDate') && !have.birthDate) return 'birthDate'
+  if (req.includes('birthYear') && !have.birthYear && !have.birthDate) return 'birthYear'
+  return null
+}
+
+/**
+ * The birth values an opt-out form may receive, at exactly the precision the site requires: the year alone when the
+ * year suffices; the full date (and its parts, for forms that split it) only for a site that requires the full date.
+ * Nothing for a site that requires neither.
+ */
+export function birthValues(site: { formRequires?: readonly FormRequirement[] }, have: { birthYear?: number | null; birthDate?: string | null }): Record<string, string> {
+  const req = site.formRequires ?? []
+  const date = have.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(have.birthDate) ? have.birthDate : null
+  if (req.includes('birthDate') && date) {
+    const [y, m, d] = date.split('-') as [string, string, string]
+    return { dateOfBirth: `${m}/${d}/${y}`, dateOfBirthIso: date, birthYear: y, birthMonth: m, birthDay: d }
+  }
+  if (req.includes('birthYear')) {
+    const year = date ? Number(date.slice(0, 4)) : have.birthYear
+    if (year) return { birthYear: String(year) }
+  }
+  return {}
+}
+
+/** A YYYY-MM-DD date that exists and is not in the future (or before 1900). */
+export function validBirthDate(s: string, now = Date.now()): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
+  const t = Date.parse(`${s}T00:00:00Z`)
+  if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== s) return false
+  return Number(s.slice(0, 4)) >= 1900 && t <= now
+}

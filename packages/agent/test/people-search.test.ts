@@ -36,6 +36,17 @@ describe('people-search helpers', () => {
     })
   })
 
+  it('opt-out values: a birth detail only for a site that requires it, only at its precision, only if given', () => {
+    const p = { legalName: 'Jordan Lee', replyTo: 'jordan.k7x2@mail.test', city: 'Oakland', region: 'CA' }
+    const birth = { birthYear: 1988, birthDate: '1988-03-14' }
+    expect(optOutValues(p, SPOKEO_LISTING, getSite('spokeo')!, birth)).not.toHaveProperty('birthYear')
+    const mylife = optOutValues(p, 'https://www.mylife.com/jordan-lee/e123', getSite('mylife')!, birth)
+    expect(mylife.birthYear).toBe('1988')
+    expect(Object.values(mylife)).not.toContain('03/14/1988')
+    expect(optOutValues(p, 'https://www.mylife.com/jordan-lee/e123', getSite('mylife')!, {})).not.toHaveProperty('birthYear')
+    expect(optOutValues(p, 'https://checkpeople.com/x', getSite('checkpeople')!, birth)).toMatchObject({ dateOfBirth: '03/14/1988', birthYear: '1988' })
+  })
+
   it('finds links in text and html', () => {
     expect(linksIn({ text: 'Click https://www.spokeo.com/c?a=1&b=2.', html: '<a href="https://www.spokeo.com/x?y=1&amp;z=2">x</a>' })).toEqual(['https://www.spokeo.com/c?a=1&b=2', 'https://www.spokeo.com/x?y=1&z=2'])
   })
@@ -95,6 +106,34 @@ describe('people_search_opt_out', () => {
     expect(task.options).toEqual(['I did it'])
     expect(task.title).toMatch(/phone call/)
     expect(s.store.listings[0]!.taskId).toBe(task.id)
+  })
+
+  it('a site that requires a birth year the customer has not given becomes one "add it?" task, and no browser run', async () => {
+    const s = setup()
+    s.store.modes.set(USER, 'auto')
+    const id = withListing(s, { siteId: 'mylife', listingUrl: 'https://www.mylife.com/jordan-lee/e123' })
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toEqual([])
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'birthYear', approved: true })
+    const task = s.store.tasks.find((t) => t.kind === 'add_detail')!
+    expect(task.title).toBe('MyLife won’t remove you without your birth year. Add it?')
+    expect(task.body).toContain('only that site gets it, and only the year')
+    expect(s.store.listings[0]!.taskId).toBe(task.id)
+  })
+
+  it('with the birth year given, that site gets the year and nothing more', async () => {
+    const s = setup()
+    s.store.modes.set(USER, 'auto')
+    s.store.hints.set(USER, { birthYear: 1988, birthDate: '1988-03-14', pastCities: [{ city: 'Portland', region: 'OR' }] })
+    const id = withListing(s, { siteId: 'mylife', listingUrl: 'https://www.mylife.com/jordan-lee/e123' })
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(1)
+    const values = s.browser.calls[0]!.values
+    expect(values.birthYear).toBe('1988')
+    expect(Object.keys(values).sort()).toEqual(['birthYear', 'city', 'email', 'firstName', 'fullName', 'lastName', 'listingUrl', 'state'])
+    expect(JSON.stringify(values)).not.toMatch(/03\/14|1988-03|Portland/)
   })
 
   it('retries with backoff on the stronger model, then hands off after the last round', async () => {

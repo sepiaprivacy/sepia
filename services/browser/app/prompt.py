@@ -16,8 +16,8 @@ class FormReport(BaseModel):
 	outcome: Literal['submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed'] = Field(
 		description=(
 			'submitted: you pressed submit once and a confirmation is visible. '
-			'needs_id: a required field or step asks for an ID number, SSN, date of birth, a photo, a selfie or an '
-			'identity document that was not provided. '
+			'needs_id: a required field or step asks for an ID number, SSN, driver\'s license, passport, a photo, a selfie '
+			'or an identity document, or for a date of birth / birth year that the allowed values do not include. '
 			'blocked: something else stops you (login or account required, payment, a required field whose value was '
 			'not provided, an attestation that would be untrue, a site error or block page). '
 			'captcha_failed: you could not get through the CAPTCHA/human check. '
@@ -57,6 +57,38 @@ def _render_values(values: dict[str, str | list[str]]) -> str:
 	return json.dumps(clean, indent=2, ensure_ascii=False)
 
 
+# Value keys a run may carry for a birth detail. Code adds them only for a site whose opt-out requires one, only at
+# the precision it requires (birthYear alone, or the full date and its parts) and only if the person gave it.
+BIRTH_KEYS = ('birthYear', 'dateOfBirth', 'dateOfBirthIso', 'birthMonth', 'birthDay')
+
+
+def birth_supplied(values: dict[str, str | list[str]]) -> tuple[bool, bool]:
+	"""(year given, full date given) for this run."""
+	def has(key: str) -> bool:
+		v = values.get(key)
+		return bool(v.strip()) if isinstance(v, str) else bool(v and any(x.strip() for x in v))
+
+	return has('birthYear') or has('dateOfBirth'), has('dateOfBirth')
+
+
+def _id_rule(values: dict[str, str | list[str]]) -> str:
+	"""Step 4's needs_id rule: a date of birth is needs_id unless this run supplied one for it."""
+	year, full = birth_supplied(values)
+	ids = 'an ID number, SSN, driver\'s license, passport, a photo/selfie, or an identity document upload'
+	if full:
+		return (
+			f'   - {ids}: stop with outcome needs_id. A date of birth or birth year is NOT one of these here: this run\n'
+			'     supplied it (dateOfBirth as MM/DD/YYYY, dateOfBirthIso as YYYY-MM-DD, and birthYear, birthMonth, birthDay\n'
+			'     for split fields); type or select exactly those;'
+		)
+	if year:
+		return (
+			f'   - {ids}: stop with outcome needs_id. A birth year is NOT one of these here: this run supplied birthYear;\n'
+			'     give exactly that. If the form insists on a full date of birth (month and day too), stop with outcome needs_id;'
+		)
+	return f'   - {ids}, or a date of birth or birth year: stop with outcome needs_id;'
+
+
 def build_task(req: FillRequest, captcha_attempts: int) -> str:
 	return f"""
 Goal: {req.goal}
@@ -81,8 +113,7 @@ How to do it:
    signed authorization (for example "I am the consumer or authorized to act on their behalf", "I agree to the
    privacy policy"). Never attest to anything else.
 4. If a REQUIRED field or step asks for something not in the allowed values:
-   - an ID number, SSN, driver's license, passport, date of birth, a photo/selfie, or an identity document upload:
-     stop with outcome needs_id;
+{_id_rule(req.values)}
    - anything else (phone, street address, account login, payment, an untrue attestation): stop with outcome blocked.
    Do not submit a form that is missing required data.
 5. CAPTCHA / human check (hCaptcha, reCAPTCHA, Cloudflare Turnstile, "I am human" checkbox, simple puzzle): complete

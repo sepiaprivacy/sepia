@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { View } from 'react-native'
+import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { REGISTRY } from '../../data/brokerFacts'
@@ -78,6 +79,7 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
         error={error}
         help={valid ? (who.dep ? `${firstName(name)} it is.` : `Nice to meet you, ${firstName(name)}.`) : 'Include any middle name used on official documents.'}
       />
+      <Disclosure field="legalName" />
     </Step>
   )
 }

@@ -5,7 +5,7 @@
 //
 // Catalog entries link to registry brokers by domain at runtime (`registryBrokerFor`), never by id.
 
-import type { Broker } from '@sepia/core'
+import { FORM_REQUIREMENTS, type Broker, type FieldSite, type FormRequirement } from '@sepia/core'
 import data from '../data/people-search.json' with { type: 'json' }
 
 export type SearchInputKind = 'name' | 'city' | 'state' | 'age' | 'phone' | 'email'
@@ -34,6 +34,14 @@ export interface PeopleSearchSite {
   /** Where the facts come from: the site's own pages, the Big-Ass list (facts only), both, or nothing yet (all unknown). */
   source: 'site' | 'big-ass-list' | 'site+big-ass-list' | 'unverified'
   sources: string[]
+  /**
+   * Personal details the opt-out will not proceed without, beyond name, place and the Sepia mailbox. Sepia sends them
+   * to this site only, at this precision only (`birthYear`: the year alone), and only if the person gave them; without
+   * them the listing waits on one "add it?" task. Absent: the form needs nothing more.
+   */
+  formRequires?: FormRequirement[]
+  /** Where `formRequires` comes from: read on the site's own form (`checkedAt`), or reported by the Big-Ass list. */
+  formRequiresSource?: 'site' | 'big-ass-list'
 }
 
 const SEARCH_INPUTS: readonly SearchInputKind[] = ['name', 'city', 'state', 'age', 'phone', 'email']
@@ -65,6 +73,14 @@ export function validateSite(s: PeopleSearchSite): PeopleSearchSite {
   if (!['site', 'big-ass-list', 'site+big-ass-list', 'unverified'].includes(s.source)) throw bad('bad source')
   if (s.source.startsWith('site') && !s.checkedAt) throw bad('facts from the site need checkedAt')
   if (typeof s.active !== 'boolean') throw bad('active must be true or false')
+  if (s.formRequires !== undefined) {
+    if (!Array.isArray(s.formRequires) || !s.formRequires.length || s.formRequires.some((f) => !FORM_REQUIREMENTS.includes(f))) throw bad('bad formRequires')
+    if (new Set(s.formRequires).size !== s.formRequires.length) throw bad('formRequires has duplicates')
+    if (s.formRequires.includes('birthYear') && s.formRequires.includes('birthDate')) throw bad('formRequires: birthDate already includes the year')
+    if (s.formRequiresSource !== 'site' && s.formRequiresSource !== 'big-ass-list') throw bad('formRequires needs formRequiresSource (site or big-ass-list)')
+    if (s.formRequiresSource === 'site' && !s.checkedAt) throw bad('formRequires from the site needs checkedAt')
+    if (s.formRequiresSource === 'big-ass-list' && !s.source.includes('big-ass-list')) throw bad('formRequires from the Big-Ass list needs that source')
+  } else if (s.formRequiresSource !== undefined) throw bad('formRequiresSource without formRequires')
   return s
 }
 
@@ -125,6 +141,16 @@ export function siteNeeds(site: PeopleSearchSite): SiteNeeds | null {
   if (site.confirmation === 'phone') return 'phone'
   if (site.needsAccount === true) return 'account'
   return null
+}
+
+/** The catalog facts the personal-field registry (`core.personalFields`) needs: who requires what, who searches by what. */
+export function fieldSites(sites: readonly PeopleSearchSite[] = peopleSearchSites): FieldSite[] {
+  return sites.filter((s) => s.active).map((s) => ({ name: s.name, searchInputs: [...s.searchInputs], ...(s.formRequires ? { formRequires: [...s.formRequires] } : {}) }))
+}
+
+/** Active sites whose opt-out requires this detail. */
+export function sitesRequiringDetail(detail: FormRequirement): PeopleSearchSite[] {
+  return peopleSearchSites.filter((s) => s.active && s.formRequires?.includes(detail))
 }
 
 /** The opt-out can be submitted by our browser without a person. */

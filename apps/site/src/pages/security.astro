@@ -8,11 +8,12 @@ const stored = [
   { what: 'Your legal name, city and state', why: 'Brokers need them to find your records.', how: 'Encrypted, AES-256-GCM' },
   { what: 'Email addresses you confirmed', why: 'So brokers can match the profiles they hold.', how: 'Encrypted' },
   { what: 'Phone number, if you add one', why: 'Only sent when a broker says it can’t find you without it.', how: 'Encrypted' },
+  { what: 'Birth year or date of birth, only if you add it', why: 'Helps tell you apart from people with the same name. Sent only to a people-search site that won’t remove you without it, and only as much as that site requires: the year alone when the year will do.', how: 'Encrypted' },
   { what: 'Letters, broker replies, raw email', why: 'Your evidence, and how the agent knows what happened.', how: 'Encrypted before storage' },
   { what: 'Form screenshots', why: 'Proof of each submission.', how: 'Encrypted before storage' },
   { what: 'Your signed authorization', why: 'Brokers may ask to see it.', how: 'Encrypted before storage' },
 ]
-const notStored = ['Driver’s license, passport or any ID document', 'Social Security number', 'Date of birth', 'Selfies or photos', 'Your bank or card details (payments go through the payment provider)', 'Your everyday email inbox: we never connect to it']
+const notStored = ['Driver’s license, passport or any ID document', 'Social Security number', 'Selfies or photos', 'Your bank or card details (payments go through the payment provider)', 'Your everyday email inbox: we never connect to it']
 ---
 
 <Base title="Security and your data" og="security" description="What Sepia Privacy stores, how it is encrypted, why we never ask for your ID, how to export or delete everything, and how to run it all yourself.">
@@ -35,6 +36,7 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
         <div class="prose">
           <p>Brokers often answer a deletion request with “send us a photo of your driver’s license.” Handing your ID to a company whose business is selling personal data is the opposite of the point.</p>
           <p>So Sepia doesn’t collect one, and when a broker asks, it refuses in writing and explains how they can verify you with what they already hold.</p>
+          <p>A birth date is different: it’s optional, and Sepia only sends it to a people-search site that won’t remove you without it, and only as much as that site needs (the year alone when the year will do).</p>
         </div>
       </div>
       <ul class="nolist">{notStored.map((n) => <li>{n}</li>)}</ul>
@@ -43,7 +45,7 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
     <section class="blk" aria-labelledby="enc">
       <div class="blk__h"><h2 id="enc" class="h2">Encrypted before it’s written</h2></div>
       <div class="prose">
-        <p>Every personal field (name, location, phone, email addresses) and every message is encrypted in the application with <strong>AES-256-GCM</strong> before it reaches the database. Raw emails, screenshots and your authorization are encrypted the same way before they’re stored, and the storage bucket adds its own encryption on top.</p>
+        <p>Every personal field (name, location, phone, email addresses, birth year or date) and every message is encrypted in the application with <strong>AES-256-GCM</strong> before it reaches the database. Raw emails, screenshots and your authorization are encrypted the same way before they’re stored, and the storage bucket adds its own encryption on top.</p>
         <p>Connections use HTTPS everywhere. The browser that fills broker forms runs separately and never sees the database, mail or storage credentials.</p>
         <p>Nobody at Sepia reads your mail as a matter of course. When support needs to look at a request, we ask you first.</p>
       </div>

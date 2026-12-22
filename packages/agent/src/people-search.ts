@@ -1,9 +1,9 @@
 // People-search: the mode switch, what a search and an opt-out may be given, and the store surface the agent's
 // people-search tools use. Deterministic; no model here.
 
-import { fillSearchUrl, stateCode, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import type { FillResult, ListingNeeds, ListingStatus, PeopleSearchMode, SearchInputs } from '@sepia/contracts'
-import type { Profile } from '@sepia/core'
+import { fieldSites, fillSearchUrl, stateCode, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import type { FillResult, ListingNeeds, ListingStatus, PeopleSearchMode, SearchHintsInput, SearchInputs, Task } from '@sepia/contracts'
+import { birthValues, personalFields, type BirthDetail, type Profile } from '@sepia/core'
 
 export const PEOPLE_SEARCH_MODES: readonly PeopleSearchMode[] = ['dry_run', 'approve', 'auto']
 
@@ -45,18 +45,23 @@ export function searchFor(site: PeopleSearchSite, profile: Pick<Profile, 'legalN
   return { url, inputs }
 }
 
-/** What a site's opt-out form may receive: the listing, the name, the Sepia mailbox (so the confirmation comes to us), and where. */
-export function optOutValues(profile: Pick<Profile, 'legalName' | 'replyTo' | 'city' | 'region'>, listingUrl: string): Record<string, string> {
+/**
+ * What a site's opt-out form may receive: the listing, the name, the Sepia mailbox (so the confirmation comes to us),
+ * and where. Plus a birth year or date of birth only for a site whose opt-out requires it (catalog `formRequires`),
+ * only at the precision it requires, and only if the person gave it (`core.birthValues`).
+ */
+export function optOutValues(profile: Pick<Profile, 'legalName' | 'replyTo' | 'city' | 'region'>, listingUrl: string, site?: Pick<PeopleSearchSite, 'formRequires'>, birth: Pick<SearchHintsInput, 'birthYear' | 'birthDate'> = {}): Record<string, string> {
   const { first, last } = splitName(profile.legalName)
   const values: Record<string, string> = { listingUrl, fullName: profile.legalName, firstName: first, lastName: last, email: profile.replyTo }
   if (profile.city) values.city = profile.city
   const st = stateCode(profile.region)
   if (st) values.state = st
+  if (site) Object.assign(values, birthValues(site, birth))
   return values
 }
 
 export const OPT_OUT_GOAL =
-  "Remove one listing from this people-search site with the site's own opt-out (remove my information) form. The listing to remove is the value listingUrl. If the form asks for the listing's URL, give listingUrl. If the form makes you search first, search with the name and pick the record whose link is listingUrl (or that matches the name, city and state given). Use the email value for any confirmation email. Type only the values provided. Never create an account, never pay, never give a phone number, never upload anything: if the form demands one of these, stop and report blocked (or needs_id for an ID document)."
+  "Remove one listing from this people-search site with the site's own opt-out (remove my information) form. The listing to remove is the value listingUrl. If the form asks for the listing's URL, give listingUrl. If the form makes you search first, search with the name and pick the record whose link is listingUrl (or that matches the name, city and state given). Use the email value for any confirmation email. Type only the values provided. Give a birth year or date of birth only if it is among the values. Never create an account, never pay, never give a phone number, never upload anything: if the form demands one of these, stop and report blocked (or needs_id for an ID document)."
 
 /**
  * The page behind a people-search confirmation link: often just "confirmed", often the real removal form (many sites
@@ -90,22 +95,40 @@ export interface PeopleSearchAgentStore {
   addOptOutRun(userId: string, listingId: string, run: { kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }): Promise<string>
   /** broker_stats per site, so the best model and the failure rate are known. */
   recordSiteStat(siteId: string, outcome: FillResult['outcome'] | 'searched' | 'search_failed', model: string): Promise<void>
+  /** The person's optional details (encrypted): the opt-out reads only the birth year or date, for sites that require it. */
+  getSearchHints(userId: string): Promise<SearchHintsInput>
 }
 
 /** Opt-out rounds before the customer is asked; the wait after each failed round. */
 export const OPT_OUT_ROUNDS = 3
 export const OPT_OUT_BACKOFF_MS = [60 * 60_000, 6 * 60 * 60_000]
 
+const BIRTH_WORDS: Record<BirthDetail, string> = { birthYear: 'birth year', birthDate: 'date of birth' }
+
+/** How a hand-off reason reads in a sentence ("it needs …"). */
+export const NEEDS_LABEL: Record<ListingNeeds, string> = { phone: 'a phone call', account: 'an account', birthYear: 'your birth year', birthDate: 'your date of birth' }
+
 /** One clear task with one action per hand-off reason. */
-export function handoffTask(reason: ListingNeeds | 'failed', site: { name: string; domains: string[]; optOutUrl: string }, tries = 0): { title: string; body: string; options: string[] } {
+export function handoffTask(reason: ListingNeeds | 'failed', site: { name: string; domains: string[]; optOutUrl: string }, tries = 0): { kind: Task['kind']; title: string; body: string; options: string[] } {
   const where = site.optOutUrl !== 'unknown' ? site.optOutUrl : `https://${site.domains[0]}/`
   switch (reason) {
     case 'phone':
-      return { title: `Remove your ${site.name} listing: it needs a phone call`, body: `${site.name} only confirms a removal by calling or texting a phone number, and Sepia has no phone line for you yet. Open ${where}, follow its steps with your listing, and answer the call. We check that it is gone at the next monthly scan.`, options: ['I did it'] }
+      return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs a phone call`, body: `${site.name} only confirms a removal by calling or texting a phone number, and Sepia has no phone line for you yet. Open ${where}, follow its steps with your listing, and answer the call. We check that it is gone at the next monthly scan.`, options: ['I did it'] }
     case 'account':
-      return { title: `Remove your ${site.name} listing: it needs an account`, body: `${site.name} only removes listings from inside an account with a password, which Sepia does not create for you yet. Sign in at ${where} and remove the listing. We check that it is gone at the next monthly scan.`, options: ['I did it'] }
+      return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs an account`, body: `${site.name} only removes listings from inside an account with a password, which Sepia does not create for you yet. Sign in at ${where} and remove the listing. We check that it is gone at the next monthly scan.`, options: ['I did it'] }
+    case 'birthYear':
+    case 'birthDate': {
+      // The explanation comes from the field registry, computed against the catalog.
+      const field = personalFields(fieldSites())[reason]
+      return {
+        kind: 'add_detail',
+        title: `${site.name} won’t remove you without your ${BIRTH_WORDS[reason]}. Add it?`,
+        body: `${field.why} ${field.storage} Add it and your agent finishes the removal, or remove the listing yourself at ${where}.`,
+        options: ['I did it'],
+      }
+    }
     case 'failed':
-      return { title: `Remove your ${site.name} listing yourself`, body: `Sepia tried ${site.name}'s opt-out ${tries} times over several hours and it kept failing. Open ${where} and submit it with your listing; we check that it is gone at the next monthly scan.`, options: ['I did it'] }
+      return { kind: 'form_blocked', title: `Remove your ${site.name} listing yourself`, body: `Sepia tried ${site.name}'s opt-out ${tries} times over several hours and it kept failing. Open ${where} and submit it with your listing; we check that it is gone at the next monthly scan.`, options: ['I did it'] }
   }
 }
 

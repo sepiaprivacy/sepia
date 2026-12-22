@@ -1,6 +1,6 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, HOUSEHOLD_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type Dashboard, type Household, type Me, type PeopleSearchReport, type RequestDetail, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, HOUSEHOLD_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type Dashboard, type Household, type Me, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type Task } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
@@ -154,5 +154,6 @@ export const httpApi: Api = {
   peopleSearch: () => call<PeopleSearchReport>('peopleSearch'),
   startScan: () => call<PeopleSearchReport>('startScan'),
   confirmListing: (id, isMe) => call<PeopleSearchReport>('confirmListing', { params: { id }, body: { isMe } }),
+  searchHints: () => call<SearchHintsInput>('hints'),
   saveSearchHints: (input) => call<void>('saveHints', { body: input }),
 }
