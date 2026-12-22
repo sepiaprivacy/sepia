@@ -1,6 +1,7 @@
 // What is held and what is left behind: the export is everything, a deletion leaves nothing (also when a job was
 // still running), a removed dependent is never orphaned, and a managed adult can see what is done in their name.
 
+import { ProfileGoneError } from '@sepia/db'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
@@ -216,12 +217,19 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     expect(sweeps.length).toBeGreaterThanOrEqual(2)
     expect(JSON.stringify(sweeps)).not.toContain(bob)
 
-    // A form run and a scan that were in flight write under the deleted id afterwards.
+    // The first line of defence: the store refuses to write under an id that is gone, so a form run or a scan that
+    // was in flight stores nothing when it ends.
+    await expect(h.deps.store.saveRequest(bob, { ...request, state: 'sent', sentAt: Date.now() })).rejects.toThrow(ProfileGoneError)
+    await expect(h.deps.store.addEvent(bob, { actor: 'agent', kind: 'form_submitted', ref: request.ref, summary: 'late' })).rejects.toThrow(ProfileGoneError)
+    // The second line: whatever slips past it (a write that had begun before the profile went) is swept. Made here
+    // by letting the writes through while a profile row exists, then taking the row away as the deletion did.
+    await h.deps.store.ensureCustomer(bob)
     await h.deps.store.saveRequest(bob, { ...request, state: 'sent', sentAt: Date.now() })
     await h.deps.store.addFormRun(bob, request.ref, { outcome: 'submitted', finalUrl: 'https://broker.example/done', screenshot: PNG.toString('base64'), notes: 'late', steps: 2, model: 'm', seconds: 5 })
     await h.deps.store.addEvent(bob, { actor: 'agent', kind: 'form_submitted', ref: request.ref, summary: 'late' })
     const scanId = await h.deps.store.createScan(bob, { trigger: 'audit', mode: 'approve', sitesTotal: 1 })
     await h.deps.store.addSiteResult(bob, scanId, 'searchpeoplefree', { outcome: 'none', candidates: 0, notes: 'late', finalUrl: null, screenshot: PNG.toString('base64') })
+    await h.deps.db.$client`delete from customers where user_id = ${bob}`
     expect(existsSync(join(h.deps.env.filesDir, 'screenshots', bob))).toBe(true)
 
     const swept = await sweepOrphans(h.deps)

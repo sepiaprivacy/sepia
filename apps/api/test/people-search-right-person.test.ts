@@ -25,7 +25,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     await h.signIn('carl@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Carl Quillfeather', jurisdiction: 'us-ca', city: 'Columbus', region: 'OH' })
-    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Carl Quillfeather', agree: true })
+    await h.authorize('Carl Quillfeather')
     await h.call('POST', '/api/people-search/hints', { birthYear: 1990 })
   })
   afterAll(async () => {

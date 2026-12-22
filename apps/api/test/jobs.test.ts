@@ -30,7 +30,7 @@ describe.skipIf(!DATABASE_URL)('one turn per customer, however long it runs', ()
     await h.signIn('tess@example.com')
     userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Tess Lee', jurisdiction: 'us-ca' })
-    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Tess Lee', agree: true })
+    await h.authorize('Tess Lee')
     await h.call('POST', '/api/onboarding/approve')
     await h.waitForTurn((t) => t.userId === userId)
   })
@@ -398,7 +398,7 @@ describe.skipIf(!DATABASE_URL)('inbound webhook: the original is deleted once th
     await h.signIn('vic@example.com')
     const userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Vic Lee', jurisdiction: 'us-ca' })
-    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Vic Lee', agree: true })
+    await h.authorize('Vic Lee')
     const mailbox = (await h.deps.store.getCustomer(userId))!.mailbox!
     const mail = (to: string, id: string) => ({ to, from: 'x@unknown.example', subject: 'hi', text: 'hi', messageId: id, references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: 'raw' })
     const post = (m: unknown) => h.callAs(null, 'POST', '/api/inbound/ses', { mails: [m] })

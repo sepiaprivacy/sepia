@@ -297,8 +297,10 @@ export function createApp(deps: Deps) {
     const { address, letters } = await input(c, AddEmailInput)
     const customer = await store.ensureCustomer(profileId)
     const known = customer.knownEmails.find((e) => e.address.toLowerCase() === address.toLowerCase())
-    // Each call can send a confirmation email to an address the caller chose (an already confirmed one sends nothing).
-    if (known?.verifiedAt == null) {
+    // Each call can send a confirmation email to an address the caller chose. An already confirmed one sends nothing,
+    // and neither does the login's own sign-in address (it was proven by signing in).
+    const own = env.mode !== 'self' && profileId === c.get('userId') ? (await store.getUser(profileId))?.email?.toLowerCase() : undefined
+    if (known?.verifiedAt == null && address.toLowerCase() !== own) {
       const rate = deps.limits.addEmail(c.get('userId'), address)
       if (!rate.ok) return tooMany(c, rate, 'Too many confirmation emails were asked for. Try again later.')
     }

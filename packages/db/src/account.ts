@@ -197,7 +197,9 @@ export function createAccountStore(db: Db, cipher: Cipher, now: () => number): A
 
     async listEventsWithData(userId) {
       const rows = await db.select().from(events).where(eq(events.userId, userId)).orderBy(asc(events.at))
-      return rows.map((r) => ({ at: r.at, actor: r.actor, kind: r.kind, ref: r.ref, summary: r.summary, data: r.data ?? null }))
+      // The summary and the detail are encrypted at rest (store.ts addEvent); the detail is JSON under the same key.
+      const open = (stored: unknown): unknown => (typeof stored === 'string' ? JSON.parse(cipher.decrypt(stored)) : (stored ?? null))
+      return rows.map((r) => ({ at: r.at, actor: r.actor, kind: r.kind, ref: r.ref, summary: cipher.decrypt(r.summary), data: open(r.data) }))
     },
 
     async getMessageRow(userId, id) {

@@ -22,7 +22,7 @@ async function onboard(h: Harness, name: string) {
   await h.signIn(`${name}@example.com`)
   const userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
   await h.call('POST', '/api/onboarding/profile', { legalName: `${name} Lee`, jurisdiction: 'us-ca' })
-  await h.call('POST', '/api/onboarding/authorize', { signedName: `${name} Lee`, agree: true })
+  await h.authorize(`${name} Lee`)
   await h.call('POST', '/api/onboarding/approve')
   return { userId, mailbox: (await h.deps.store.getCustomer(userId))!.mailbox! }
 }

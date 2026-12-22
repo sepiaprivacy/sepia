@@ -39,7 +39,7 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     // Their choice: one tap, no confirmation mail (opening the sign-in link already proved the address).
     const before = h.mail.outbox.length
     m = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'jordan@example.com' })).json
-    expect(m.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: expect.any(Number) }])
+    expect(m.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: expect.any(Number), letters: true }])
     expect(h.mail.outbox.length).toBe(before)
 
     // Another address needs its link. Sending it again makes the first link useless.

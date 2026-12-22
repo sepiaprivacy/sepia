@@ -78,7 +78,7 @@ async function afterNameChange(deps: Deps, profileId: string, signed: boolean) {
 async function rescan(deps: Deps, profileId: string) {
   const last = await deps.store.latestScan(profileId)
   if (!last) return
-  if (last.status === 'running') await deps.store.updateScan(profileId, last.id, { status: 'failed', finishedAt: Date.now() })
+  if (last.status === 'running' || last.status === 'queued') await deps.store.updateScan(profileId, last.id, { status: 'failed', finishedAt: Date.now() })
   const customer = await deps.store.getCustomer(profileId)
   if (!customer?.legalName || customer.status === 'paused' || withdrawn(deps, customer)) return
   try {

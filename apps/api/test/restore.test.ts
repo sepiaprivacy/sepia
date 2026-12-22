@@ -14,7 +14,7 @@ describe.skipIf(!DATABASE_URL)('after a restore', () => {
       const token = await h.signIn(`${name}@example.com`)
       const id = (await h.callAs<Me>(token, 'GET', '/api/me')).json.user!.id
       await h.callAs(token, 'POST', '/api/onboarding/profile', { legalName: `${name} Lee`, jurisdiction: 'us-ca' })
-      await h.callAs(token, 'POST', '/api/onboarding/authorize', { signedName: `${name} Lee`, agree: true })
+      await h.authorize(`${name} Lee`, token)
       who[name] = { token, id, mailbox: (await h.deps.store.getCustomer(id))!.mailbox! }
     }
   })

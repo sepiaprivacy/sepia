@@ -94,7 +94,7 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
     await h.signIn('jordan@example.com')
     userId = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })
-    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })
+    await h.authorize('Jordan Lee')
     await h.call('POST', '/api/onboarding/approve')
     mailbox = (await h.deps.store.getCustomer(userId))!.mailbox!
   })
@@ -104,7 +104,11 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
 
   it('keeps the sign-in email out of letters unless the person chooses it', async () => {
     expect((await h.deps.store.getProfile(userId))!.knownEmails).toEqual([])
-    const on = (await h.call<Me>('POST', '/api/onboarding/emails/letters', { address: 'jordan@example.com', letters: true })).json
+    expect((await h.call<Me>('GET', '/api/me')).json.customer?.knownEmails).toEqual([])
+    // Adding it is the person's choice. It was proven by signing in, so no confirmation link is sent.
+    const mails = h.mail.outbox.length
+    const on = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'jordan@example.com' })).json
+    expect(h.mail.outbox.length).toBe(mails)
     expect(on.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: expect.any(Number), letters: true }])
     expect((await h.deps.store.getProfile(userId))!.knownEmails).toEqual(['jordan@example.com'])
     await h.call('POST', '/api/onboarding/emails/letters', { address: 'jordan@example.com', letters: false })

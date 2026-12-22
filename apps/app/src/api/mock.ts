@@ -459,6 +459,7 @@ function totalsOf(rows: RequestRow[], _openTasks: number): Totals {
     withSepia: standing('with_sepia'),
     unreachable: standing('unreachable'),
     escalated: standing('escalated'),
+    ended: standing('closed'),
   }
 }
 

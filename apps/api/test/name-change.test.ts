@@ -123,17 +123,18 @@ describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', () => {
   it('a scan still running when the name changes is ended and a new one searches the new name', async () => {
     expect((await h.call('POST', '/api/people-search/scan')).status).toBe(200)
     const old = (await h.deps.store.latestScan(me))!
-    expect(old.status).toBe('running')
+    // Waiting in line or already searching: either way it was started for the old name.
+    expect(['queued', 'running']).toContain(old.status)
     const searchesBefore = fake.searches.length
 
     expect((await rename('Jordan Testpersen')).status).toBe(200)
     expect((await h.deps.store.getScan(me, old.id))?.status).toBe('failed')
     const next = (await h.deps.store.latestScan(me))!
-    expect(next).toMatchObject({ status: 'running' })
+    expect(['queued', 'running']).toContain(next.status)
     expect(next.id).not.toBe(old.id)
 
     // Both jobs are on the queue. The old one does nothing; the new one searches the new name only.
-    for (let i = 0; i < 50 && (await h.deps.store.getScan(me, next.id))?.status === 'running'; i++) {
+    for (let i = 0; i < 50 && ['queued', 'running'].includes((await h.deps.store.getScan(me, next.id))?.status ?? ''); i++) {
       await h.deps.jobs.drain('people-search-scan')
       await new Promise((r) => setTimeout(r, 100))
     }

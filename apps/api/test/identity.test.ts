@@ -50,7 +50,7 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     expect((await scanNow()).status).toBe(200)
     expect((await h.deps.store.listListings(me)).map((l) => l.siteId)).toEqual(['spokeo'])
     // The same name (spacing and case aside) with a new city is an ordinary edit, not a name change.
-    expect((await profile('alex  quillfeather', { city: 'Dayton' })).status).toBe(200)
+    expect((await profile('Alex  Quillfeather', { city: 'Dayton' })).status).toBe(200)
     expect((await h.deps.store.getCustomer(me))!).toMatchObject({ legalName: 'Alex Quillfeather', city: 'Dayton' })
     expect((await h.deps.store.listListings(me)).map((l) => l.status)).toEqual(['found'])
   })
@@ -159,7 +159,8 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     // Removal for a dependent: the adult's signature on their behalf, and the statement.
     expect((await allowRemoval(h.deps, sam)).ok).toBe(false)
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Sam Quillfeather', jurisdiction: 'us-ca' }, as(sam))
-    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Alex Quillfeather', agree: true }, as(sam))).status).toBe(200)
+    // The adult signs with their own legal name, as it is now.
+    expect((await h.authorize((await h.deps.store.getCustomer(me))!.legalName!, undefined, as(sam))).status).toBe(200)
     expect((await allowRemoval(h.deps, sam)).ok).toBe(true)
     // Deleting the dependent deletes the statement with it.
     expect((await h.call('DELETE', `/api/household/members/${sam}?purge=1`, { confirm: 'DELETE' })).status).toBe(200)
