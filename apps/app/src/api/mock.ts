@@ -9,7 +9,7 @@
 
 import { Platform } from 'react-native'
 import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, type MarketingConsent, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, type MarketingConsent, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
@@ -77,6 +77,7 @@ const demoCustomer = (approvedAt: number, who: { legalName: string; emails: stri
   region: 'CA',
   country: 'US',
   knownEmails: who.emails.map((address, i) => ({ address, verifiedAt: i < 2 ? approvedAt - DAY : null })),
+  lettersEmails: 0, // counted in meOf()
   mailbox: who.mailbox,
   status: 'active',
   onboardingStep: 'done',
@@ -91,6 +92,7 @@ const freshCustomer = (patch: Partial<Customer> = {}): Customer => ({
   region: null,
   country: null,
   knownEmails: [],
+  lettersEmails: 0, // counted in meOf()
   mailbox: null,
   status: 'onboarding',
   onboardingStep: 'profile',
@@ -144,7 +146,7 @@ const wait = (ms = 250 + Math.random() * 350) => new Promise((r) => setTimeout(r
 function ensureOwnProfile(email: string | null): ProfileState {
   const own = (state.profiles[MOCK_ME] ??= profileState(freshCustomer()))
   // Registration confirms the sign-in email: it is the first known email, already verified.
-  if (email && !own.customer.knownEmails.some((e) => e.address === email)) own.customer.knownEmails.unshift({ address: email, verifiedAt: Date.now() })
+  if (email && !own.customer.knownEmails.some((e) => e.address === email)) own.customer.knownEmails.unshift({ address: email, verifiedAt: Date.now(), letters: false })
   return own
 }
 
@@ -195,9 +197,12 @@ const LABEL: Record<RequestState, [string, Group]> = {
   answered: ['We answered their excuse', 'waiting'],
   form_needed: ['Filling their form', 'waiting'],
   verify_needed: ['Confirming the request', 'waiting'],
-  complaint_ready: ['Ready for the regulator', 'stuck'],
-  deleted: ['Deleted', 'removed'],
-  no_record: ['Holds nothing on you', 'removed'],
+  complaint_ready: ['In your complaint packet', 'stuck'],
+  complaint_filed: ['Complaint filed', 'closed'],
+  deleted: ['Broker says deleted', 'removed'],
+  no_record: ['No record found', 'closed'],
+  no_answer: ['No answer (no law requires one)', 'closed'],
+  refused: ['Refused (no law requires it)', 'closed'],
   opted_out: ['Opted out', 'removed'],
   not_a_broker: ['Not a broker', 'off'],
   bounced: ['Address bounced', 'stuck'],
@@ -300,7 +305,7 @@ function buildFixture(customer: Customer): Fixture {
     if (replyAt) {
       const says: Partial<Record<RequestState, string>> = {
         deleted: 'says deleted',
-        no_record: 'says it holds nothing on you',
+        no_record: 'says it found no record of you',
         opted_out: 'opted you out (deletion still asked)',
         acknowledged: 'acknowledged the request',
         answered: 'asked for ID — the agent refused and answered',
@@ -399,7 +404,7 @@ function profileOf(c: Customer): Profile {
   return {
     legalName: c.legalName ?? 'Your Name',
     replyTo: c.mailbox ?? 'you@sepia-mail.com',
-    knownEmails: c.knownEmails.filter((e) => e.verifiedAt).map((e) => e.address),
+    knownEmails: c.knownEmails.filter((e) => e.verifiedAt && e.letters !== false).map((e) => e.address),
     city: c.city ?? undefined,
     region: c.region ?? undefined,
     country: c.country ?? undefined,
@@ -454,7 +459,7 @@ function meOf(): Me {
   return {
     mode: config.mode,
     user: needsSignIn && state.signedInEmail ? { id: 'u_demo', email: state.signedInEmail, name: own?.legalName ?? null } : null,
-    customer: { ...p.customer, knownEmails: p.customer.knownEmails.map((e) => ({ ...e })) },
+    customer: { ...p.customer, knownEmails: p.customer.knownEmails.map((e) => ({ ...e })), lettersEmails: p.customer.knownEmails.filter((e) => e.verifiedAt && e.letters !== false).length },
   }
 }
 
@@ -586,13 +591,21 @@ export const mockApi: Api = {
     await save()
     return meOf()
   },
+  async setEmailLetters(address, letters) {
+    await load()
+    const e = requireCustomer().knownEmails.find((x) => x.address === address.trim().toLowerCase())
+    if (!e) throw new ApiError(404, 'No such address', 'not_found')
+    e.letters = letters
+    await save()
+    return meOf()
+  },
   async addEmail(address) {
     await load()
     await wait()
     const c = requireCustomer()
     const a = address.trim().toLowerCase()
     if (!c.knownEmails.some((e) => e.address === a)) {
-      c.knownEmails.push({ address: a, verifiedAt: null })
+      c.knownEmails.push({ address: a, verifiedAt: null, letters: true })
       // Pretend the person clicks the confirmation link a few seconds later.
       setTimeout(() => {
         const e = c.knownEmails.find((x) => x.address === a)
@@ -626,6 +639,24 @@ export const mockApi: Api = {
       }
     }, 1500)
     return meOf()
+  },
+  // Demo data: the same shape the server returns, from the list and the order this mock "sends" in.
+  async letterPreview(): Promise<LetterPreview> {
+    await load()
+    await wait(200)
+    const { id, p } = current()
+    const c = p.customer
+    const queue = [...FAMOUS_BROKERS, ...MORE_BROKERS].filter((b) => b.email)
+    const head = queue[0]
+    const guardian = id === MOCK_ME ? null : state.profiles[MOCK_ME]?.customer.legalName
+    const agent = c.authorizedAt ? { signedAt: c.authorizedAt, signedBy: guardian ?? c.legalName ?? '', ...(guardian ? { guardian: { name: guardian, relationship: 'child' as const } } : {}) } : undefined
+    const l = head && letter({ kind: 'request', broker: toBroker(head), now: Date.now(), request: newRequest('req-3a1f0000', head.id, (c.jurisdiction ?? 'us-other') as JurisdictionId), profile: { ...profileOf(c), ...(agent ? { agent } : {}) } })
+    return {
+      letter: head && l ? { broker: head.display, site: head.site, from: l.from, to: l.to, subject: l.subject, body: l.body } : null,
+      first: queue.slice(0, 20).map((b) => ({ id: b.id, name: b.display, site: b.site })),
+      perDay: 20,
+      total: queue.length,
+    }
   },
   async approveFirstLetters() {
     await load()
@@ -852,6 +883,13 @@ export const mockApi: Api = {
   },
 
   // ── your data ──
+
+  /** Mock packet: the demo has no stored letters to assemble, so it says what the real file holds. */
+  async complaintPacket() {
+    const filename = `sepia-complaint-packet-${new Date().toISOString().slice(0, 10)}.txt`
+    const text = 'Demo data (EXPO_PUBLIC_API_MOCK). The real packet lists each company that did not comply, with every letter, delivery record and reply in order, and the regulator\'s filing page.\n'
+    return { filename, via: await deliverText(text, filename, 'text/plain') }
+  },
 
   /**
    * Mock export. The real API streams a ZIP (README.txt, profile, letters and replies as .eml, screenshots, …); the

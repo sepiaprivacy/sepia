@@ -13,10 +13,10 @@ import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
 const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
-  { icon: 'mail-outline', title: 'Letters', body: 'Sends a legal deletion letter to every broker, 20–50 a day, from a private address we host for you.' },
+  { icon: 'mail-outline', title: 'Letters', body: 'Sends a legal deletion letter to every broker, about 20 a day, from a private address we host for you.' },
   { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads every answer, pushes back on excuses, and never sends a broker your ID.' },
   { icon: 'browsers-outline', title: 'Forms', body: "Fills in brokers' web forms itself, CAPTCHAs included, and keeps a screenshot as proof." },
-  { icon: 'alarm-outline', title: 'Deadlines', body: 'Chases every legal deadline with reminders and final notices, then prepares a regulator complaint.' },
+  { icon: 'alarm-outline', title: 'Deadlines', body: 'Chases every legal deadline with reminders and final notices, then prepares a regulator complaint packet for you to file.' },
 ]
 
 export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
@@ -98,7 +98,7 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
               <Text variant="callout" tone="muted">
                 {law.binding
                   ? `Brokers must answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent holds them to it.`
-                  : 'Your letters ask politely and many brokers comply for every US resident. California-registered brokers often honor them.'}
+                  : 'Your letters ask politely. No law makes a broker answer here, so there is one reminder and no threat. Some brokers honor every US resident; some will not answer.'}
               </Text>
             </View>
           </View>

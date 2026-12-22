@@ -40,7 +40,7 @@
 | `RATE_LIMIT_SIGN_IN_PER_EMAIL`, `_SIGN_IN_PER_IP`, `_SIGN_UPS_PER_IP`, `_EMAILS_PER_LOGIN`, `_EMAILS_PER_ADDRESS`, `_SCANS_PER_LOGIN` | api | Rate limits (defaults 5 per 15 min, 60 per hour, 50 per day, 20 per hour, 5 per day, 8 per day). `apps/api/src/limits.ts` |
 | `RETENTION_REJECTED_LISTING_DAYS`, `RETENTION_RESULTS_SCREENSHOT_DAYS` | api | Days before a "not me" listing is emptied (7) and a results-page screenshot is deleted (30). [retention.md](retention.md) |
 | `BACKUP_PASSPHRASE` | backup | Required in production: dumps are encrypted with it before upload. `BACKUP_UNENCRYPTED=yes` is the only way to run `backup.sh` without one |
-| `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
+| `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: the default, and the one that gives unclear and closing replies their second reading. Set both to the same id and that model reads those replies twice |
 | `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
 | `BROWSER_BLOCK_PRIVATE` | browser | `true` in production: refuse a site whose address is loopback, private or cloud metadata. Off by default, so local fixtures work |
 | `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check) \| `cdp` (any hosted browser that gives out a Chrome DevTools websocket address). Anything else is rejected at startup |
@@ -69,6 +69,7 @@
 | `PUBLIC_API_URL` | site (build) | API the waitlist form posts to (default `https://api.sepiaprivacy.com`; `http://localhost:8787` in `astro dev`) |
 | `EXPO_PUBLIC_WAITLIST` | app | `true`: /register shows the waitlist without asking the API (otherwise `GET /api/waitlist/status` decides) |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
+| `REREQUEST_AFTER_DAYS` | agent | Ask a broker again this many days after it confirmed deletion or its request closed unanswered. `0` (default) is off; `365` is the yearly renewed request. By code, from the fixed `rerequest` letter, counted against `LETTERS_PER_DAY`: one renewed request per broker per period, and one left unanswered is chased like the first (a reminder, and a final notice where a law binds). docs/costs.md |
 | `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3, 7 and then every 30 days; `pnpm --filter @sepia/api removals` lists what is failing |
 | `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
@@ -77,6 +78,8 @@
 ## Package entry points (names the integration relies on)
 
 - `@sepia/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
+- `@sepia/agent`: `export function applyTransition(ctx, transition)` (sends a transition's letters first and saves the
+  request only when they have gone)
 - `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean> }): AgentRunner`
   (`removal`: the API's billing check; without a plan every removal tool refuses, docs/billing.md)
   and `export function createBrowserClient(env: NodeJS.ProcessEnv): BrowserClient`
@@ -85,6 +88,8 @@
 - `apps/api`: `pnpm --filter @sepia/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @sepia/api migrate` applies migrations
 - `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `POST /search`, `GET /health`
 - `apps/api`: `pnpm --filter @sepia/api people-search mode|scan <email or profile id> ...` (operator only)
+- `apps/api`: `pnpm --filter @sepia/api removals [all|senders|approve <broker id> <domain>|reject <broker id> <domain>]`
+  (operator only): what removal is stuck on, and the sender domains waiting to be approved once for everyone
 - `apps/api`: `pnpm --filter @sepia/api marketing preview|test|send|segments|status ...` (operator only, docs/marketing.md)
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
@@ -102,7 +107,11 @@
   change, say so in your report.
 - Letters are only ever produced by `@sepia/core` `letter()`. Models never write legal text.
 - Never upload or request identity documents. Never open links from mail unless `core.linkAllowed()` says so.
-- Every action that changes a request goes through `core.transition()` and writes an `events` row.
+- Every action that changes a request goes through `core.transition()` and writes an `events` row. A transition that
+  sends a letter is carried out with `applyTransition()`, so a failed send is never recorded as sent.
+- A law row in `packages/core/src/laws.ts` is `verified: true` only when a lawyer checked it (`verifiedBy`,
+  `verifiedAt`). Letters state a duty or quote a section only under a verified row.
+- Every answer a card offers has an effect in `apps/api/src/answers.ts`. Do not add a button that does nothing.
 - An event's `kind` is readable in the database (the operator's counts use it); its `summary` and `data` are encrypted.
   Never put personal data in a kind. An event whose data names another profile's id must be listed in
   `PROFILE_LINK_EVENTS` (packages/db/src/store.ts), so account deletion can remove the id.

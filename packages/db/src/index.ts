@@ -5,9 +5,11 @@ export { createDb, createPinnedConnection, closeDb, runMigrations, migrationsFol
 export { createCipher, plaintextCipher, isEncrypted, parseKey, type Cipher } from './crypto.ts'
 export { heartbeatKey, type OpsCounts, type OpsState, type OpsStore, type QueueHealth } from './ops.ts'
 export { type RetentionStore } from './retention.ts'
+export { type ComplaintRecord, type HeldMessage, type LettersStore, type SenderDomainRecord } from './letters.ts'
 export {
   createStore,
   PROFILE_LINK_EVENTS,
+  PROVISIONAL,
   referencesFromRaw,
   type AppStore,
   type Authorization,

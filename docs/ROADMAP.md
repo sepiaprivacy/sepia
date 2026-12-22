@@ -64,7 +64,9 @@ Make removal work end to end, prove it, launch.
 | --- | --- | --- |
 | Deletion and opt-out letters by email from a private per-customer mailbox | built | 19 US state laws, GDPR, UK, Canada; polite requests in other states |
 | Replies read and answered: deleted, needs more info, wants ID (refused), use our form, refused (challenged) | built | |
-| Deadlines, reminders, final notices, complaint packets for regulators | built | |
+| Deadlines, reminders, final notices, complaint packets for regulators | built | One packet per regulator; the customer files it. Not yet run against a real broker |
+| Yearly renewed request to brokers that confirmed deletion or never answered | built, off by default | `REREQUEST_AFTER_DAYS=365` |
+| Replies from a helpdesk or parent-company address: read, held, approved once by the operator for everyone | built | `removals senders`, `removals approve` |
 | Broker list merged from the MIT-licensed gary23w/f-ck_data_brokers data | built | 1,009 companies; letters only go to brokers that cover the customer |
 | Vermont registry and other states' registries as they appear | next | |
 | Parent companies: one request covers every brand a company runs | next | Fewer letters, fewer duplicate replies |

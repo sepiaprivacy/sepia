@@ -103,7 +103,8 @@ What is in this archive
 -----------------------
 
 profile.json        Your profile: legal name, where you live, phone, your Sepia mailbox, agent status, dates.
-emails.json         The email addresses brokers may know you by, and when each was confirmed.
+emails.json         The email addresses brokers may know you by, when each was confirmed, and whether letters
+                    list it.
 authorization.json  The authorization you signed letting Sepia act for you (name, time, IP, browser, version).
                     For a dependent, the guardian's signature on their behalf.
 requests.json       One line per data broker: where the request stands (${p.counts.requests ?? 0} requests).
@@ -116,6 +117,7 @@ messages/index.txt  The same messages as a readable list (date, direction, broke
 form-runs/          Each time the agent filled a broker's web form (${p.counts.formRuns ?? 0}): outcome, notes and the
                     screenshot it took (.png) where there is one.
 tasks.json          Questions and cards the agent put in your "Needs you" queue, and your answers.
+complaints/         Regulator complaint packets Sepia prepared for you to file, as text files, if there are any.
 people-search.json  People-search sites: every listing found that may be you (site, link, what it showed, why it
                     matched, status), every opt-out attempt and its outcome, and the details you gave for matching.
 activity.json       The full activity feed: everything the agent, the system, brokers and you did (${p.counts.events ?? 0}).
@@ -172,7 +174,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
       exportedAt: now.toISOString(),
     }),
   )
-  yield entry('emails.json', json((customer?.knownEmails ?? []).map((e) => ({ address: e.address, confirmedAt: iso(e.verifiedAt) }))))
+  yield entry('emails.json', json((customer?.knownEmails ?? []).map((e) => ({ address: e.address, confirmedAt: iso(e.verifiedAt), listedInLetters: e.letters !== false }))))
   const a = customer?.authorization
   yield entry(
     'authorization.json',
@@ -280,6 +282,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   yield entry('form-runs/index.json', json(runs))
 
   yield entry('tasks.json', json(tasks.map((t) => ({ ...t, createdAt: iso(t.createdAt) }))))
+  for (const c of await store.listComplaints(profileId)) yield entry(`complaints/${new Date(c.createdAt).toISOString().slice(0, 10)}_${c.status}_${c.id.slice(4, 12)}.txt`, c.document, new Date(c.updatedAt))
   const [listings, optOuts, hints] = await Promise.all([store.listListings(profileId), store.listOptOutRuns(profileId), store.getSearchHints(profileId)])
   yield entry(
     'people-search.json',

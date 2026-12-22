@@ -15,6 +15,8 @@ export const profile: Profile = {
   region: 'CA',
   country: 'US',
   jurisdiction: 'us-ca',
+  // The hosted service sends letters as the person's authorized agent, and the first letter says so.
+  agent: { signedAt: SENT - DAY, signedBy: 'Jordan Kim' },
 }
 
 export const broker: Broker = {

@@ -6,8 +6,11 @@ export * from './mail.ts'
 export * from './match.ts'
 export * from './fields.ts'
 
-/** A request reference: short, unguessable, and easy to spot in a subject line. */
+/**
+ * A request reference: unguessable, and easy to spot in a subject line. 64 random bits, because the reference is
+ * unique across all customers (it is the key of the request) and a clash would silently drop a request.
+ */
 export function newRef(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(4))
+  const bytes = crypto.getRandomValues(new Uint8Array(8))
   return 'req-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }

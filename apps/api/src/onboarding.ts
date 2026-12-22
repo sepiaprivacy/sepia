@@ -3,11 +3,13 @@
 // draft request for every broker and puts the "approve your first letters" card in the person's queue.
 
 import { randomBytes } from 'node:crypto'
+import { createBrokerDirectory, letterQueue, readConfig } from '@sepia/agent'
 import { brokers, lettersFor, type BrokerRecord } from '@sepia/broker-data'
-import { newRef, newRequest, type Request } from '@sepia/core'
+import type { LetterPreview } from '@sepia/contracts'
+import { letter, newRef, newRequest, type Request } from '@sepia/core'
 import type { Customer } from '@sepia/db'
 import { startScan } from './people-search.ts'
-import { onboardingStep } from './views.ts'
+import { BROKERS, brokerSite, onboardingStep } from './views.ts'
 import type { Deps } from './wiring.ts'
 
 /** Version of the authorization text the person signs; bump when the text changes. */
@@ -62,11 +64,37 @@ export async function advance(deps: Deps, userId: string): Promise<Customer> {
       ref: null,
       kind: 'approve_first_letters',
       title: 'Approve your first letters',
-      body: `Your agent is ready to write to ${seeded} data brokers from ${mailbox}, a few dozen a day. Approve to start.`,
+      body: `Your agent is ready to write to ${seeded} data brokers from ${mailbox}, ${readConfig(deps.env.raw).lettersPerDay} a day. Approve to start.`,
       options: ['Approve'],
     })
   }
   return c
+}
+
+/** The order letters go out, as the agent's own directory has it. */
+const DIRECTORY = createBrokerDirectory()
+
+/**
+ * What the person approves: the first letter as it will be sent, and who the first day's letters go to. It is made
+ * the way the agent sends: the same queue (`letterQueue`), the same profile (`store.getProfile`: only the addresses
+ * chosen for letters, the agent line, the guardian's voice) and the same template (`core.letter`). So the letter on
+ * the approval screen is the letter that goes out, word for word.
+ */
+export async function letterPreview(deps: Deps, userId: string): Promise<LetterPreview> {
+  const perDay = readConfig(deps.env.raw).lettersPerDay
+  const [profile, requests] = await Promise.all([deps.store.getProfile(userId), deps.store.listRequests(userId)])
+  if (!profile) return { letter: null, first: [], perDay, total: 0 }
+  const queue = letterQueue(DIRECTORY, requests, profile.jurisdiction)
+  const row = (id: string, name: string) => ({ id, name, site: brokerSite(BROKERS.get(id)) })
+  const head = queue[0]
+  // Before the mailbox step there are no drafts yet: the same letter under a reference that only stands in for one.
+  const l = head && letter({ kind: 'request', profile: { ...profile, replyTo: profile.replyTo || 'your private Sepia address' }, broker: head.broker, request: head.draft ?? newRequest('req-0000000000000000', head.broker.id, profile.jurisdiction), now: Date.now() })
+  return {
+    letter: head && l ? { broker: head.broker.name, site: brokerSite(BROKERS.get(head.broker.id)), from: l.from, to: l.to, subject: l.subject, body: l.body } : null,
+    first: queue.slice(0, perDay).map((q) => row(q.broker.id, q.broker.name)),
+    perDay,
+    total: queue.length,
+  }
 }
 
 export async function approveFirstLetters(deps: Deps, userId: string): Promise<void> {
@@ -85,8 +113,8 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
   if (!(await deps.store.latestScan(userId))) await startScan(deps, userId, 'scheduled')
 }
 
-export async function sendEmailConfirmation(deps: Deps, userId: string, address: string): Promise<void> {
-  const { token, alreadyVerified } = await deps.store.addKnownEmail(userId, address)
+export async function sendEmailConfirmation(deps: Deps, userId: string, address: string, opts: { letters?: boolean } = {}): Promise<void> {
+  const { token, alreadyVerified } = await deps.store.addKnownEmail(userId, address, opts)
   if (alreadyVerified || !token) return
   const link = `${deps.env.publicUrl}/api/emails/confirm?token=${encodeURIComponent(token)}`
   await deps.mail.send({

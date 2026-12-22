@@ -16,7 +16,7 @@ import { radius, space } from '../../theme/tokens'
 import { Cta, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
-import { FIRST_BATCH } from './FirstLetters'
+import { useFirstBatch } from './FirstLetters'
 
 const APP_ICON = require('../../../assets/icon.png')
 
@@ -241,6 +241,8 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
   const family = !who.dep && ctl.data.plan === 'family'
   // With billing live and no paid plan (yet), only the free audit runs: say so instead of promising letters.
   const auditOnly = useBilling().status?.removal === false
+  // The number the server said goes out on the first day; nothing is shown until it has.
+  const firstBatch = useFirstBatch()
   return (
     <View style={{ flex: 1 }}>
       <Step center footer={<Cta label={family ? 'Set up my family' : who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} icon="arrow-forward" onPress={onFinish} />}>
@@ -260,14 +262,14 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
                   : "Your agent is sending its first letters now. I'll let you know when brokers answer."}
             </Lead>
           </Reveal>
-          {auditOnly ? null : (
+          {auditOnly || !firstBatch ? null : (
             <Reveal delay={700}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderRadius: radius.sm, backgroundColor: c.brandSoft }}>
                 <Ionicons name="paper-plane-outline" size={18} color={c.brand} />
                 <Text variant="headline" tone="brand">
-                  {FIRST_BATCH}
+                  {firstBatch}
                 </Text>
-                <Text tone="muted">letters on their way</Text>
+                <Text tone="muted">{firstBatch === 1 ? 'letter' : 'letters'} going out today</Text>
               </View>
             </Reveal>
           )}

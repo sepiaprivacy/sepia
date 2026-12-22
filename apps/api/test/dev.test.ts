@@ -66,8 +66,15 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     const auth = (await h.deps.store.getCustomer(userId))!.authorization
     expect(auth).toMatchObject({ signedName: 'jordan  lee', ip: '203.0.113.9', userAgent: 'vitest', version: expect.any(String) })
 
-    // Only verified addresses reach the agent.
-    expect((await h.deps.store.getProfile(userId))?.knownEmails).toEqual(['jordan@example.com', 'jordan.lee@example.org'])
+    // Only confirmed addresses chosen for letters reach the agent. The sign-in address is not one of them.
+    expect((await h.deps.store.getProfile(userId))?.knownEmails).toEqual(['jordan.lee@example.org'])
+    expect(me.customer?.knownEmails).toEqual([
+      { address: 'jordan@example.com', verifiedAt: expect.any(Number), letters: false },
+      { address: 'jordan.lee@example.org', verifiedAt: expect.any(Number), letters: true },
+      { address: 'old@yahoo.com', verifiedAt: null, letters: true },
+    ])
+    // The hosted letters say who sends them: the signed authorization reaches the letter templates.
+    expect((await h.deps.store.getProfile(userId))?.agent).toMatchObject({ signedBy: 'jordan  lee', signedAt: expect.any(Number) })
 
     const approveTask = (await h.call<Dashboard>('GET', '/api/dashboard')).json.tasks.find((t) => t.kind === 'approve_first_letters')!
     const resolved = (await h.call<Task>('POST', `/api/tasks/${approveTask.id}/resolve`, {})).json
@@ -88,11 +95,13 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     const dash = (await h.call<Dashboard>('GET', '/api/dashboard')).json
     const byState = new Map(dash.requests.map((r) => [r.state, r]))
     const expected: Record<RequestState, string> = {
-      deleted: 'removed', no_record: 'removed', opted_out: 'removed',
+      deleted: 'removed', opted_out: 'removed',
       sent: 'waiting', acknowledged: 'waiting', answered: 'waiting',
       form_needed: 'needs_you', verify_needed: 'needs_you',
       complaint_ready: 'stuck', bounced: 'stuck',
       draft: 'queued',
+      // Closed without a removal: "no record found" is never counted as removed.
+      no_record: 'closed', no_answer: 'closed', refused: 'closed', complaint_filed: 'closed',
       skipped: 'off', not_a_broker: 'off',
     }
     for (const s of states) {
@@ -104,8 +113,9 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect(row.site).toMatch(/\./)
     expect(row.overdue).toBe(true)
     expect(byState.get('acknowledged')!.overdue).toBe(false)
-    expect(dash.totals).toMatchObject({ removed: 3, waiting: 3, needsYou: 2, stuck: 2, overdue: 1, confirmedDeleted: 1, noRecord: 1, optedOut: 1, contacted: states.length - 1, brokersKnown: BROKERS.size })
-    expect(dash.totals.queued).toBe(dash.requests.length - 12)
+    expect(dash.totals).toMatchObject({ removed: 2, waiting: 3, needsYou: 2, stuck: 2, overdue: 1, confirmedDeleted: 1, noRecord: 1, optedOut: 1, contacted: states.length - 1, brokersKnown: BROKERS.size })
+    expect(byState.get('no_record')!.label).toBe('No record found')
+    expect(dash.totals.queued).toBe(dash.requests.length - (states.length - 1))
     expect(dash.agent.status).toMatch(/idle|working/)
   })
 
@@ -139,10 +149,21 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect((await h.call('GET', '/api/requests/req-ffffffff')).status).toBe(404)
   })
 
-  it('refuses to trust a reply from the wrong domain', async () => {
+  it('reads a signed reply on our thread from a new domain as provisional, and never trusts an unsigned one', async () => {
     const request = (await h.deps.store.listRequests(userId)).find((r) => r.state === 'sent')!
     const out = (await h.call('POST', '/api/dev/reply', { ref: request.ref, text: 'Click here to verify', from: 'phish@evil.example' })).json
-    expect(out).toMatchObject({ status: 'stored', ref: null, authentic: false, reason: 'sender_mismatch' })
+    expect(out).toMatchObject({ status: 'stored', ref: request.ref, authentic: true, reason: 'new_sender' })
+    expect((await h.deps.store.unhandledInbound(userId)).find((m) => m.id === out.id)).toMatchObject({ provisional: true })
+    // The operator sees the domain, to approve or reject once for everyone.
+    expect(await h.deps.store.listSenderDomains('pending')).toMatchObject([{ brokerId: request.brokerId, domain: 'evil.example', mails: 1 }])
+    // Unsigned mail that names the request is never read by the agent. It is kept under the request, marked.
+    const mailbox = (await h.deps.store.getCustomer(userId))!.mailbox!
+    const forged: InboundMail = { to: mailbox, from: 'privacy@evil.example', subject: `Re: [${request.ref}]`, text: 'We deleted you.', messageId: '<forged-1@evil.example>', references: [], spf: 'fail', dkim: 'none', receivedAt: Date.now(), raw: '' }
+    await h.call('POST', '/api/inbound/ses', { mails: [forged] })
+    const kept = (await h.deps.store.unhandledInbound(userId)).find((m) => m.mail.messageId === '<forged-1@evil.example>')!
+    expect(kept).toMatchObject({ authentic: false, ref: request.ref, reason: 'auth_failed' })
+    const detail = (await h.call<RequestDetail>('GET', `/api/requests/${request.ref}`)).json
+    expect(detail.messages.find((m) => m.id === kept.id)).toMatchObject({ unverified: true })
   })
 
   it('accepts webhook mail on /api/inbound/ses through MailDriver.parseWebhook', async () => {

@@ -57,6 +57,32 @@ carry every month. So:
 
 Not measured yet: the cost of one broker web form with a real customer, and browser time on a paid cloud browser.
 
+A reply that would close a request (deleted, no record found, not a broker) is read twice: the stronger model
+confirms it before anything is closed (with one model configured, that model reads it twice). That is one extra
+reading per closing reply, by design: a wrong "deleted" ends the chase for good. Replies set aside as junk cost no
+model call and no agent run, and that includes a broker's own newsletters.
+
+A reply that no model got to record (the turn ran out of steps or budget, or a model failed) is read again after an
+hour, then at growing gaps of up to a day, and goes to the customer after three days. That is at most about eight
+more readings of that reply, not one an hour.
+
+### The yearly renewed request
+
+`REREQUEST_AFTER_DAYS=365` is off by default. Sending it is code only: no model call. It is a new round of the same
+request, so what it costs depends on how many brokers stay silent:
+
+| Per customer per year, 680 emailed brokers | Emails | At SES's $0.10 per 1,000 |
+|---|---|---|
+| Every broker answers the renewed request | 680 | $0.07 |
+| Worst case: none answers (a reminder each, and a final notice where a law binds) | about 2,000 | $0.20 |
+
+Letters go out through Postmark today, not SES (docs/deploy.md), and Postmark charges more per email. Its price is
+not checked in this repo: put the current one in before switching this on. As a guide, at $1.50 per 1,000 the worst
+case is about $3 per customer per year, which is 4% of a $69 plan.
+
+Each reply a renewed request brings costs a model reading like any other reply, and two when it closes the request.
+With 680 brokers and the cheap model that is the larger part of the cost of this feature; it has not been measured.
+
 ## How far one server goes
 
 The 2 GB instance runs one Chromium at a time comfortably. The browser is the bottleneck, not mail or the database:

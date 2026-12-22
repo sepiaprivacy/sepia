@@ -23,15 +23,17 @@ const clock = [
 ]
 
 const replies = [
-  { said: '“We’ve deleted your data.”', does: 'Marks the request done, files the confirmation, and checks again on the next scan.' },
-  { said: '“Send us a copy of your ID.”', does: 'Refuses in writing. Explains they can verify you against what they already hold, and that an opt-out of sale needs no verification at all in California.' },
-  { said: '“We couldn’t find you.”', does: 'Sends the extra identifiers you agreed to share (phone, past city), never more.' },
+  { said: '“We’ve deleted your data.”', does: 'A second, stronger model reads the reply again. Only then is the request closed, with the broker’s own words kept as the proof.' },
+  { said: '“Send us a copy of your ID.”', does: 'Refuses in writing. Says they can verify the request against what they already hold, and asks them to stop selling your data in the meantime.' },
+  { said: '“We need more details to find you.”', does: 'Sends the details you agreed to share, never more.' },
+  { said: '“We couldn’t find you.”', does: 'Recorded as “no record found”. That is the broker’s word, so it is never counted as removed.' },
+  { said: '“Prove you act for this person.”', does: 'Answers with when and how you signed the authorization that lets Sepia act for you.' },
   { said: '“Please use our web form.”', does: 'Goes to the form and fills it in its own browser. See below.' },
-  { said: '“Click this link to confirm.”', does: 'Opens it only if it is https and on the broker’s own domain. Anything else is ignored and logged.' },
+  { said: '“Click this link to confirm.”', does: 'Opens it only if it is https and on the broker’s own domain. If the link fails or expires, a letter confirms the request instead.' },
   { said: '“We’ve opted you out.”', does: 'Thanks them, then asks again for what you actually requested: deletion.' },
-  { said: '“We’re declining your request.”', does: 'Asks for the specific legal reason, demands they delete everything an exception doesn’t cover, and warns that a complaint is next.' },
+  { said: '“We’re declining your request.”', does: 'Asks for the specific legal reason, asks them to delete everything an exception doesn’t cover, and says a complaint may follow.' },
   { said: 'Silence.', does: `Counts the days. A reminder the day after the deadline, a final notice ${REMINDER_GRACE_DAYS} days later, then a complaint packet ${NOTICE_GRACE_DAYS} days after that.` },
-  { said: 'Something unclear.', does: 'Asks you, in plain words, with the broker’s message quoted. It never guesses on your behalf.' },
+  { said: 'Something unclear.', does: 'A second, stronger model reads it again. If it is still unclear you get one card, with the broker’s message to read. It never guesses on your behalf.' },
 ]
 
 const never = [
@@ -41,7 +43,7 @@ const never = [
   'Put information in a form that isn’t in your profile.',
   'Pay a broker, create accounts in your name, or agree to new terms for you.',
   'Follow a link that isn’t on the broker’s own website.',
-  'File a complaint with a regulator without asking you first.',
+  'File a complaint with a regulator. It prepares the packet; filing it is yours to do.',
 ]
 
 const toc = [
@@ -87,8 +89,8 @@ const toc = [
       <section id="letters" class="s">
         <h2 class="s__h">The letters</h2>
         <div class="prose">
-          <p>Each letter is written under the law where you live, cites it, states the deadline and carries a reference like <span class="ref">{REF}</span> in the subject, so every reply files itself against the right request. Where your state has no privacy law yet, the letter is a firm request rather than a demand, and brokers that honor every US resident usually comply.</p>
-          <p>Letters go out a few dozen a day, so the first week covers most of the registry.</p>
+          <p>Each letter is your own request, sent for you by Sepia as your authorized agent, and it says so. It names the law where you live, asks for an answer within that law’s deadline and carries a reference like <span class="ref">{REF}</span> in the subject, so every reply files itself against the right request. Where your state has no privacy law yet, the letter is a polite request, not a demand: one reminder follows, and no threat.</p>
+          <p>Letters go out about 20 a day, people-search sites and the most-requested brokers first. Reaching every broker takes about five weeks.</p>
         </div>
         <div class="laws">
           <p class="label laws__h">The laws Sepia writes under · {usStates.length} US states + {abroad.length} more</p>
@@ -138,13 +140,13 @@ const toc = [
         <h2 class="s__h">Escalation</h2>
         <div class="prose">
           <p>When a broker ignores the reminder and the final notice, or refuses without a lawful reason, Sepia prepares a complaint packet for the right regulator, such as the {ca.regulator.name} or your state’s attorney general: what you asked, when, every letter and reply, in order.</p>
-          <p>It asks you before anything is filed. Complaints are your call.</p>
+          <p>You get one packet per regulator, with the regulator’s own filing page. You file it yourself, then tell Sepia. Sepia never files a complaint in your name. Where no privacy law covers you, there is no regulator to go to: Sepia sends one polite reminder and then closes the request as unanswered.</p>
         </div>
       </section>
 
       <section id="stay" class="s">
         <h2 class="s__h">Staying removed</h2>
-        <div class="prose"><p>Removal isn’t permanent by default: brokers buy fresh data and put you back up for sale. Sepia re-scans the people-search sites every month and files again when you show up. Brokers that confirmed deletion are asked again every 90 days.</p></div>
+        <div class="prose"><p>Removal isn’t permanent by default: brokers buy fresh data and put you back up for sale. Sepia re-scans the people-search sites every month and files again when you show up.</p></div>
       </section>
 
       <section id="never" class="s s--never ink">

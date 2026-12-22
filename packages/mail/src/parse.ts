@@ -75,5 +75,10 @@ export async function parseInbound(raw: Buffer | string, opts: ParseOptions): Pr
   }
   if (html) mail.html = html
   if (inReplyTo) mail.inReplyTo = inReplyTo
+  // A ticket system answers from a per-case address in Reply-To: our answer has to go there to reach the case.
+  const replyTo = addresses(parsed.replyTo)[0]
+  if (replyTo && replyTo !== from) mail.replyTo = replyTo
+  const attachments = parsed.attachments.filter((a) => a.contentDisposition === 'attachment' || !a.related).map((a) => (a.filename ?? a.contentType ?? 'file').slice(0, 120))
+  if (attachments.length) mail.attachments = attachments.slice(0, 10)
   return mail
 }

@@ -141,6 +141,25 @@ describe('SES webhook', () => {
     expect(await run(notification({ dmarc: 'FAIL' }))).toMatchObject({ spf: 'none', dkim: 'none' })
   })
 
+  it('flags what SES judged spam and what it judged a virus, each on its own', async () => {
+    const { driver } = setup()
+    const run = async (n: ReturnType<typeof notification>) => (await driver.parseWebhook!(notify(n), {}))[0]!
+    expect(await run(notification())).not.toHaveProperty('spam')
+    expect(await run(notification())).not.toHaveProperty('virus')
+    const spam = notification()
+    spam.receipt.spamVerdict = { status: 'FAIL' }
+    expect(await run(spam)).toMatchObject({ spam: true })
+    expect((await run(spam)).virus).toBeUndefined()
+    const virus = notification()
+    virus.receipt.virusVerdict = { status: 'FAIL' }
+    expect(await run(virus)).toMatchObject({ virus: true })
+    expect((await run(virus)).spam).toBeUndefined()
+    // GRAY is "not sure": kept.
+    const gray = notification()
+    gray.receipt.spamVerdict = { status: 'GRAY' }
+    expect((await run(gray)).spam).toBeUndefined()
+  })
+
   it('rejects a tampered message', async () => {
     const { driver, s3Reads } = setup()
     const m = notify(notification())

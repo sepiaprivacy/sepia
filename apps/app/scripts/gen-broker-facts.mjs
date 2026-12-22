@@ -67,7 +67,7 @@ for (const b of brokers) {
   denied += b.stats?.deleteDenied ?? 0
 }
 
-// Household names people recognise, in the order the agent writes to them first.
+// Household names people recognise, for the registry facts and the demo data. Not the order letters go out in.
 const FAMOUS = [
   'acxiom-llc', 'people-data-labs', 'beenverified-llc-and-its-subsidiaries-and-affiliates', 'intelius-us-search-us-search-pro',
   'truthfinder', 'instant-checkmate', 'whitepages-inc', 'spokeo-com-freepeopledirectory-com-thatsthem-com-peoplewin-c',
@@ -118,7 +118,10 @@ export const REGISTRY = ${JSON.stringify({ syncedAt: data.syncedAt, brokers: bro
 /** Companies letters can go to for a US resident, rounded down (packages/broker-data coverage). */
 export const COVERAGE_LABEL = ${JSON.stringify(`${Math.floor(coverage.us / 100) * 100}+`)}
 
-/** Well-known brokers, in the order the agent writes to them first. */
+/**
+ * Well-known brokers, for the registry facts on the sign-up screens and for demo data. This is not the order letters
+ * go out in: the server decides that and reports it (GET /api/onboarding/letter-preview).
+ */
 export const FAMOUS_BROKERS: BrokerFact[] = ${JSON.stringify(famous, null, 1)}
 
 /** Brokers that denied most of the deletion requests they received. */

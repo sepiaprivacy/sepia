@@ -59,12 +59,28 @@ export function dayLabel(at: number, now = Date.now()): string {
 }
 
 export const GROUPS: { id: Group; label: string; blurb: string }[] = [
-  { id: 'removed', label: 'Removed', blurb: 'Deleted, never held you, or opted out' },
+  { id: 'removed', label: 'Removed', blurb: 'The broker says it deleted your data, or opted you out' },
   { id: 'waiting', label: 'Waiting', blurb: 'Letter sent; the legal clock is running' },
   { id: 'needs_you', label: 'Needs you', blurb: 'A form, an ID wall or a decision' },
   { id: 'queued', label: 'Queued', blurb: 'Written and waiting to send' },
   { id: 'stuck', label: 'Escalate', blurb: 'Refused or unreachable; regulator next' },
+  { id: 'closed', label: 'Closed', blurb: 'No record found, no answer, or a complaint you filed' },
   { id: 'off', label: 'Off list', blurb: 'Skipped or not a broker' },
 ]
 
 export const groupLabel = (g: Group) => GROUPS.find((x) => x.id === g)?.label ?? g
+
+/**
+ * What to tell someone whose letters list no email address, or null when one is listed. The server counts
+ * (`lettersEmails`: confirmed addresses switched on for letters); the app does not work the rule out again.
+ * `name`: the dependent's first name when the profile is someone else's.
+ */
+export function noLettersEmailWarning(customer: { lettersEmails: number; knownEmails: { verifiedAt: number | null; letters?: boolean }[] } | null | undefined, name?: string): string | null {
+  if (!customer || customer.lettersEmails > 0) return null
+  const whose = name ? `${name}'s` : 'your'
+  const them = name ? name : 'you'
+  const get = `Brokers will only get ${whose} name and city, and may not find ${them}.`
+  // An address was added for letters but its confirmation link has not been clicked yet.
+  if (customer.knownEmails.some((e) => !e.verifiedAt && e.letters !== false)) return `No email address is listed in ${whose} letters yet. An address counts once its confirmation link is clicked. Until then: ${get.charAt(0).toLowerCase()}${get.slice(1)}`
+  return `No email address is listed in ${whose} letters. ${get} Put in an address brokers are likely to hold.`
+}

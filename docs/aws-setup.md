@@ -118,7 +118,7 @@ SES console → **Account dashboard** → **Request production access** (or `aws
 - Use case description, honest and specific. For example:
   > Sepia sends data-deletion requests on behalf of individual customers who have signed an authorization.
   > Each customer gets a dedicated address on our mail domain; letters go to the privacy contacts that data brokers
-  > publish in state data-broker registries (e.g. California). Volume: about 20–50 letters per customer per day
+  > publish in state data-broker registries (e.g. California). Volume: about 20 letters per customer per day
   > during the first weeks, then a few per month. We process bounces and complaints through SNS and suppress those
   > recipients; every letter is a legally required request, not marketing, and recipients are businesses' privacy
   > desks. DKIM, SPF and DMARC are set up on a dedicated mail domain.

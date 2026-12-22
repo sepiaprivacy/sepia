@@ -66,6 +66,8 @@ export function TaskCard({ task }: { task: Task }) {
     },
     onError: () => setPicked(null),
   })
+  // The complaint card: the packet is a file to read and file with the regulator. Sepia never files it.
+  const packet = useMutation({ mutationFn: () => api.complaintPacket(task.id) })
   const color = c.group.needs_you
   // "MyLife won't remove you without your birth year. Add it?": the answer is the detail itself, in the details form.
   const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
@@ -89,11 +91,12 @@ export function TaskCard({ task }: { task: Task }) {
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           {addDetail ? <Button size="sm" icon="add" label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} /> : null}
+          {task.kind === 'complaint' ? <Button size="sm" icon="document-text-outline" label="Open the packet" loading={packet.isPending} onPress={() => packet.mutate()} /> : null}
           {(task.options.length ? task.options : [undefined]).map((opt, i) => (
             <Button
               key={opt ?? 'ack'}
               size="sm"
-              variant={i === 0 && !addDetail ? 'primary' : 'secondary'}
+              variant={i === 0 && !addDetail && task.kind !== 'complaint' ? 'primary' : 'secondary'}
               label={opt ?? 'Got it'}
               loading={resolve.isPending && picked === (opt ?? 'ok')}
               disabled={resolve.isPending}
@@ -106,6 +109,11 @@ export function TaskCard({ task }: { task: Task }) {
         {resolve.error ? (
           <Text variant="caption" tone="danger" role="alert">
             {resolve.error instanceof Error ? resolve.error.message : 'Could not send your answer.'}
+          </Text>
+        ) : null}
+        {packet.error ? (
+          <Text variant="caption" tone="danger" role="alert">
+            {packet.error instanceof Error ? packet.error.message : 'Could not open the packet.'}
           </Text>
         ) : null}
       </Card>

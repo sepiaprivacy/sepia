@@ -31,6 +31,7 @@ describe('billing in the agent', () => {
       now: s.now(),
       seen: new Map(),
       handled: new Set(),
+      deferred: new Set(),
       setAside: {},
       escalate: null,
       only: null,
