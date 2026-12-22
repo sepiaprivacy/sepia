@@ -96,7 +96,8 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect(after.history.map((x) => x.kind)).toEqual(['signed'])
     // Encrypted at rest, in the profile and in the history.
     const [row] = await h.deps.db.$client`select "authorization" from customers where user_id = ${jordan}`
-    expect(isEncrypted(row!.authorization.text)).toBe(true)
+    expect(isEncrypted(row!.authorization.text) && isEncrypted(row!.authorization.userAgent) && isEncrypted(row!.authorization.signedName)).toBe(true)
+    expect((await h.deps.store.getCustomer(jordan))!.authorization).toMatchObject({ userAgent: 'vitest', signedName: 'Jordan Lee' })
     expect(row!.authorization.textHash).toBe(view.textHash)
     const [record] = await h.deps.db.$client`select text, signed_name, user_agent from authorization_records where user_id = ${jordan}`
     expect(isEncrypted(record!.text) && isEncrypted(record!.signed_name) && isEncrypted(record!.user_agent)).toBe(true)

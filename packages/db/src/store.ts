@@ -230,6 +230,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           signedName: cipher.decrypt(row.authorization.signedName),
           ...(row.authorization.onBehalfOf ? { onBehalfOf: cipher.decrypt(row.authorization.onBehalfOf) } : {}),
           ...(row.authorization.text ? { text: cipher.decrypt(row.authorization.text) } : {}),
+          ip: row.authorization.ip == null ? null : cipher.decrypt(row.authorization.ip),
+          userAgent: row.authorization.userAgent == null ? null : cipher.decrypt(row.authorization.userAgent),
         }
       : null,
     authorizationRevokedAt: row.authorizationRevokedAt,
@@ -588,6 +590,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
             signedName: cipher.encrypt(patch.authorization.signedName),
             ...(patch.authorization.onBehalfOf ? { onBehalfOf: cipher.encrypt(patch.authorization.onBehalfOf) } : {}),
             ...(patch.authorization.text ? { text: cipher.encrypt(patch.authorization.text) } : {}),
+            // Where and with what the person signed is personal too. (Rows written before this read back unchanged.)
+            ip: patch.authorization.ip == null ? null : cipher.encrypt(patch.authorization.ip),
+            userAgent: patch.authorization.userAgent == null ? null : cipher.encrypt(patch.authorization.userAgent),
           }
         : null
       if ('authorizationRevokedAt' in patch) set.authorizationRevokedAt = patch.authorizationRevokedAt ?? null

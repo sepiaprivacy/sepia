@@ -418,6 +418,8 @@ export interface HouseholdMember {
   canManage: boolean
   onboardingStep: OnboardingStep | null
   totals: Pick<Totals, 'contacted' | 'removed' | 'waiting' | 'needsYou'> | null
+  /** A dependent's relationship to the person who manages them (shown only to those who manage them). */
+  relationship?: 'child' | 'managed_adult' | null
 }
 
 export interface Household {

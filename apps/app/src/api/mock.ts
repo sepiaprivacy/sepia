@@ -650,6 +650,7 @@ function householdView(): Household | null {
         canManage,
         onboardingStep: m.status === 'invited' ? null : isMe || dependent ? (own?.customer.onboardingStep ?? 'profile') : (m.onboardingStep ?? null),
         totals: m.status === 'invited' ? null : canManage ? totalsFor(m.profileId) : admin ? (m.totals ?? null) : null,
+        ...(canManage && dependent ? { relationship: m.relationship ?? null } : {}),
       }
     })
   const removed = h.members.filter((m) => m.removedAt).map((m) => ({ profileId: m.profileId, name: state.profiles[m.profileId]?.customer.legalName ?? m.name, removedAt: m.removedAt!, deleteAt: m.removedAt! + REMOVED_DEPENDENT_DAYS * DAY }))
@@ -719,6 +720,48 @@ function mockBillingStatus(): BillingStatus {
     removal: !live || paid,
     coveredBy: !live ? 'beta' : paid ? 'own' : null,
   }
+}
+
+/** One request with its letters, replies and form attempts, from the fixture. */
+function requestOf(ref: string): RequestDetail {
+  const { p } = current()
+  const c = p.customer
+  const f = fixture(c)
+  const row = rowsOf(p, f).find((x) => x.ref === ref)
+  if (!row) throw new ApiError(404, 'No such request', 'not_found')
+  const fact = [...FAMOUS_BROKERS, ...MORE_BROKERS].find((b) => b.id === row.brokerId)!
+  const profile = profileOf(c)
+  const law = profile.jurisdiction
+  const req = { ...newRequest(ref, row.brokerId, law, row.channel), sentAt: row.sentAt ?? undefined, dueAt: row.dueAt ?? undefined }
+  const messages: RequestDetail['messages'] = []
+  if (row.sentAt && row.channel === 'email') {
+    const l = letter({ kind: 'request', profile, broker: toBroker(fact), request: req, now: row.sentAt })
+    messages.push({ id: `${ref}-out`, direction: 'out', at: row.sentAt, from: l.from, to: l.to, subject: l.subject, text: l.body, classifiedAs: null })
+  }
+  const timeline = f.events.filter((e) => e.ref === ref).sort((a, b) => a.at - b.at)
+  const original = f.states.get(ref) ?? row.state
+  const unclear = f.tasks.some((t) => t.ref === ref && t.kind === 'unclear_reply')
+  const reply = unclear ? UNCLEAR_REPLY : REPLIES[original]
+  const replyEvent = timeline.find((e) => e.actor === 'broker')
+  if (reply && replyEvent) {
+    const kind = unclear ? null : row.state === 'answered' ? 'wants_id' : row.state === 'complaint_ready' ? 'refused' : row.state === 'deleted' || row.state === 'no_record' || row.state === 'opted_out' || row.state === 'acknowledged' || row.state === 'not_a_broker' ? row.state : null
+    messages.push({ id: `${ref}-in`, direction: 'in', at: replyEvent.at, from: fact.email ?? `privacy@${fact.site}`, to: profile.replyTo, subject: `Re: ${messages[0]?.subject ?? 'Your privacy request'}`, text: reply, classifiedAs: kind })
+    if (row.state === 'answered') {
+      const l = letter({ kind: 'refuse_id', profile, broker: toBroker(fact), request: req, now: replyEvent.at + HOUR })
+      messages.push({ id: `${ref}-out2`, direction: 'out', at: replyEvent.at + HOUR, from: l.from, to: l.to, subject: l.subject, text: l.body, classifiedAs: null })
+    }
+  }
+  const formRuns: RequestDetail['formRuns'] = []
+  if (row.channel === 'form' && row.sentAt) {
+    if (row.group === 'needs_you') {
+      formRuns.push({ id: `${ref}-f1`, at: row.sentAt + DAY, outcome: 'blocked', screenshotUrl: null, notes: 'The form would not submit with the details allowed, so your agent stopped and asked you.' })
+    } else {
+      formRuns.push({ id: `${ref}-f1`, at: row.sentAt + DAY, outcome: 'submitted', screenshotUrl: MOCK_SCREENSHOT, notes: 'Submitted the deletion and do-not-sell request. The site showed a confirmation page.' })
+    }
+  }
+  const l = LAWS[law]
+  const tasks = f.tasks.filter((t) => t.ref === ref && (p.taskStatus[t.id] ?? t.status) === 'open')
+  return { request: { ...row, law: l.name, escalation: row.overdue ? 1 : 0, jurisdiction: law, binding: l.binding, regulator: l.regulator }, timeline, messages, formRuns, tasks }
 }
 
 /** Pretend the person clicks the confirmation link a few seconds later. */
@@ -927,44 +970,7 @@ export const mockApi: Api = {
   async request(ref) {
     await load()
     await wait(250)
-    const { p } = current()
-    const c = p.customer
-    const f = fixture(c)
-    const row = rowsOf(p, f).find((x) => x.ref === ref)
-    if (!row) throw new ApiError(404, 'No such request', 'not_found')
-    const fact = [...FAMOUS_BROKERS, ...MORE_BROKERS].find((b) => b.id === row.brokerId)!
-    const profile = profileOf(c)
-    const law = profile.jurisdiction
-    const req = { ...newRequest(ref, row.brokerId, law, row.channel), sentAt: row.sentAt ?? undefined, dueAt: row.dueAt ?? undefined }
-    const messages: RequestDetail['messages'] = []
-    if (row.sentAt && row.channel === 'email') {
-      const l = letter({ kind: 'request', profile, broker: toBroker(fact), request: req, now: row.sentAt })
-      messages.push({ id: `${ref}-out`, direction: 'out', at: row.sentAt, from: l.from, to: l.to, subject: l.subject, text: l.body, classifiedAs: null })
-    }
-    const timeline = f.events.filter((e) => e.ref === ref).sort((a, b) => a.at - b.at)
-    const original = f.states.get(ref) ?? row.state
-    const unclear = f.tasks.some((t) => t.ref === ref && t.kind === 'unclear_reply')
-    const reply = unclear ? UNCLEAR_REPLY : REPLIES[original]
-    const replyEvent = timeline.find((e) => e.actor === 'broker')
-    if (reply && replyEvent) {
-      const kind = unclear ? null : row.state === 'answered' ? 'wants_id' : row.state === 'complaint_ready' ? 'refused' : row.state === 'deleted' || row.state === 'no_record' || row.state === 'opted_out' || row.state === 'acknowledged' || row.state === 'not_a_broker' ? row.state : null
-      messages.push({ id: `${ref}-in`, direction: 'in', at: replyEvent.at, from: fact.email ?? `privacy@${fact.site}`, to: profile.replyTo, subject: `Re: ${messages[0]?.subject ?? 'Your privacy request'}`, text: reply, classifiedAs: kind })
-      if (row.state === 'answered') {
-        const l = letter({ kind: 'refuse_id', profile, broker: toBroker(fact), request: req, now: replyEvent.at + HOUR })
-        messages.push({ id: `${ref}-out2`, direction: 'out', at: replyEvent.at + HOUR, from: l.from, to: l.to, subject: l.subject, text: l.body, classifiedAs: null })
-      }
-    }
-    const formRuns: RequestDetail['formRuns'] = []
-    if (row.channel === 'form' && row.sentAt) {
-      if (row.group === 'needs_you') {
-        formRuns.push({ id: `${ref}-f1`, at: row.sentAt + DAY, outcome: 'blocked', screenshotUrl: null, notes: 'The form would not submit with the details allowed, so your agent stopped and asked you.' })
-      } else {
-        formRuns.push({ id: `${ref}-f1`, at: row.sentAt + DAY, outcome: 'submitted', screenshotUrl: MOCK_SCREENSHOT, notes: 'Submitted the deletion and do-not-sell request. The site showed a confirmation page.' })
-      }
-    }
-    const l = LAWS[law]
-    const tasks = f.tasks.filter((t) => t.ref === ref && (p.taskStatus[t.id] ?? t.status) === 'open')
-    return { request: { ...row, law: l.name, escalation: row.overdue ? 1 : 0, jurisdiction: law, binding: l.binding, regulator: l.regulator }, timeline, messages, formRuns, tasks }
+    return requestOf(ref)
   },
   async resolveTask(id, answer) {
     await load()
@@ -1376,7 +1382,7 @@ async function mailboxOf(): Promise<MessageDetail[]> {
   const f = fixture(c)
   const out: MessageDetail[] = []
   for (const row of rowsOf(p, f).filter((r) => r.sentAt).slice(0, 25)) {
-    const d = await mockApi.request(row.ref)
+    const d = requestOf(row.ref)
     for (const m of d.messages) {
       const text = m.text
       const row2: MessageRow = { id: m.id, ref: row.ref, broker: row.broker, direction: m.direction, at: m.at, from: m.from, to: m.to, subject: m.subject, preview: text.replace(/\s+/g, ' ').slice(0, 160), verified: m.direction === 'in' ? true : null, classifiedAs: m.classifiedAs }

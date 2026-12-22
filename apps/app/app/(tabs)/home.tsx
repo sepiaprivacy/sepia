@@ -105,7 +105,7 @@ export default function Home() {
               <Text variant="number" accessibilityLabel={`${t.confirmedDeleted} confirmed deleted`}>
                 {t.confirmedDeleted}
               </Text>
-              <Text variant="caption" tone="muted" center>
+              <Text variant="caption" tone="muted" center style={{ maxWidth: 84 }}>
                 confirmed deleted
               </Text>
             </Ring>
