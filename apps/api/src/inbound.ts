@@ -23,6 +23,8 @@ import { authenticate, domainOf, refsIn, requestForSender, type Authenticity, ty
 import { PROVISIONAL } from '@sepia/db'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { formRequestFor } from '@sepia/agent'
+import { parseBounce } from '@sepia/mail'
+import { handleMailEvent } from './mail-events.ts'
 import { peopleSearchRefFor } from './people-search.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -31,6 +33,7 @@ export type InboundOutcome =
   | { status: 'unknown_mailbox' }
   | { status: 'discarded' }
   | { status: 'ignored' }
+  | { status: 'bounce'; userId: string; ref: string; permanent: boolean }
   | { status: 'stored'; userId: string; id: string; ref: string | null; authentic: boolean; reason?: string; duplicate: boolean }
 
 /** Junk gets one line in the activity feed at most this often. */
@@ -116,6 +119,14 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
     reason = SPAM
   }
 
+  // A mailbox we only read has no provider webhook to report a dead address: the failure notice arrives as mail
+  // (self mode always; any setup without mail events). One that names a letter this mailbox sent is handled like a
+  // provider bounce. It is not a reply, so it is not stored and the agent never reads it.
+  if (!verdict.ok && !deps.mailEvents) {
+    const bounced = await bounceNotice(deps, userId, mail, sent)
+    if (bounced) return bounced
+  }
+
   // Self mode reads the person's own inbox. Their private mail is none of our business: keep only mail that names one
   // of their requests or comes from a known broker domain, and never store or log anything else.
   if (deps.env.mode === 'self' && !verdict.ok && !refsIn(mail.subject).length) {
@@ -155,6 +166,29 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   await deps.jobs.enqueueTurn(userId, { type: 'inbound', messageId: stored.id })
   deps.log.info('inbound stored', { userId, id: stored.id, ref, authentic: verdict.ok, reason })
   return { ...outcome, duplicate: false }
+}
+
+/**
+ * A delivery failure notice about one of this mailbox's own letters, or null. The notice is only believed when it
+ * names a Message-ID this mailbox sent: handleMailEvent checks the mailbox and that id again before anything changes.
+ */
+async function bounceNotice(deps: Deps, userId: string, mail: InboundMail, sent: ReadonlyMap<string, string>): Promise<InboundOutcome | null> {
+  const report = await parseBounce(mail.raw).catch(() => null)
+  const messageId = report?.messageIds.find((id) => sent.has(id))
+  if (!report || !messageId) return null
+  const outcome = await handleMailEvent(deps, {
+    type: 'bounce',
+    provider: 'dsn',
+    messageId,
+    from: mail.to,
+    recipient: report.recipient ?? '',
+    permanent: report.permanent,
+    at: mail.receivedAt,
+    detail: report.detail,
+    stream: null,
+  })
+  if (outcome.status === 'unmatched') return null
+  return { status: 'bounce', userId, ref: outcome.ref, permanent: report.permanent }
 }
 
 /** dev: a reply as the broker would send it — from its own domain, SPF/DKIM pass, threaded on our last letter. */

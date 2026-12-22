@@ -8,18 +8,20 @@ terraform {
     }
   }
 
-  # Remote state in the Sepia account, created once by scripts/bootstrap-tofu-state.sh. S3-native locking
-  # (use_lockfile), no DynamoDB. The state holds the app's IAM secret keys, so it is also encrypted client-side below.
+  # Remote state in your own AWS account, in the bucket scripts/bootstrap-tofu-state.sh creates once. S3-native
+  # locking (use_lockfile), no DynamoDB. The state holds the app's IAM secret keys, so it is also encrypted
+  # client-side below.
+  # The bucket is not named here: its name carries an account id, and every operator has their own. It comes from
+  # backend.hcl (git-ignored; copy backend.hcl.example):  tofu init -backend-config=backend.hcl
   backend "s3" {
-    bucket       = "sepia-tofu-state-064401727110"
     key          = "prod/sepia.tfstate"
     region       = "us-east-1"
     encrypt      = true
     use_lockfile = true
   }
 
-  # OpenTofu state and plan encryption. The passphrase only ever comes from the environment:
-  #   export TF_VAR_state_passphrase="$(op read 'op://Private/Sepia OpenTofu state/password')"
+  # OpenTofu state and plan encryption. The passphrase only ever comes from the environment
+  # (TF_VAR_state_passphrase, read from your password manager; docs/aws-setup.md).
   # It is never committed. Losing it means losing the state: the S3 copy is unreadable without it.
   encryption {
     key_provider "pbkdf2" "main" {

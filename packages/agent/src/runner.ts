@@ -22,6 +22,7 @@ import { createBrokerDirectory, withApprovedDomains, type BrokerDirectory } from
 import { checkBudget, noteBudgetStop } from './budget.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, applyTransition, describeOutcomes, isHeld, sendLetter, VOUCH_OPTIONS } from './effects.ts'
+import { modelSettings } from './endpoint.ts'
 import { settleForms } from './forms.ts'
 import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessRun, type HarnessTool } from './harness.ts'
 import { isPeopleSearchRef } from './people-search.ts'
@@ -42,7 +43,7 @@ export interface AgentRunnerDeps {
   mail: MailDriver
   browser: BrowserClient
   env: NodeJS.ProcessEnv
-  /** The model loop. Defaults to Pi with OpenRouter. Tests pass a scripted model. */
+  /** The model loop. Defaults to Pi with OpenRouter, or the endpoint in MODEL_BASE_URL. Tests pass a scripted model. */
   harness?: AgentHarness
   /** Defaults to the official broker registries. */
   brokers?: BrokerDirectory
@@ -111,7 +112,7 @@ function describeTrigger(trigger: AgentTrigger, answered?: { title: string; answ
 
 export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
   const config: AgentConfig = readConfig(deps.env)
-  const harness = deps.harness ?? createPiHarness({ apiKey: config.openrouterApiKey, routing: providerPreferences(deps.env) })
+  const harness = deps.harness ?? createPiHarness({ ...modelSettings(deps.env), routing: providerPreferences(deps.env) })
   const brokers = deps.brokers ?? createBrokerDirectory()
   const clock = deps.now ?? Date.now
   const store = deps.store as AgentStore

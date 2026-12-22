@@ -1,0 +1,44 @@
+# The self-host path, from a clean checkout: scripts/dev.sh --self against a throwaway mail server, setup through
+# the API, health. This is the check that was missing when self mode could not start in Docker at all.
+name: self-host-smoke
+
+on:
+  pull_request:
+    paths:
+      - "docker-compose.yml"
+      - "Dockerfile.api"
+      - "deploy/Dockerfile.web"
+      - "deploy/Caddyfile.local"
+      - "services/browser/**"
+      - "scripts/**"
+      - ".env.example"
+      - "apps/api/**"
+      - "apps/app/**"
+      - "packages/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/self-host-smoke.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-host-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: shellcheck
+        run: shellcheck scripts/dev.sh scripts/smoke-self.sh
+
+      # Builds the three images, starts the self profile as its own compose project, runs the checks and removes
+      # it. No model, broker or mail provider is contacted (scripts/smoke-self.sh says how).
+      - name: scripts/smoke-self.sh
+        run: scripts/smoke-self.sh

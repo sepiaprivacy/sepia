@@ -15,7 +15,9 @@ import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { bodyLimits, tooMany } from './limits.ts'
 import { HEARTBEAT } from './ops.ts'
+import { localGuard } from './local-guard.ts'
 import { handleMailEvent } from './mail-events.ts'
+import { mailHealthView } from './mail-health.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
@@ -66,9 +68,11 @@ export function allowedOrigin(deps: Deps, origin: string): boolean {
   if (!origin) return false
   if (origin === deps.env.appUrl) return true
   if (deps.env.mode === 'cloud') return false
+  // self: this computer only. There is no sign-in, so a page served by another device on the network is not the app,
+  // and must never be able to drive the API through your browser.
+  if (deps.env.mode === 'self') return /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):(8081|19000|19006)$/.test(origin)
   if (EXPO_DEV_ORIGINS.includes(origin)) return true
-  // dev only: the app served to a phone from this computer's address on the local network. Not in self mode, where
-  // there is no sign-in and a page on another device must never be able to drive the API through your browser.
+  // dev only: the app served to a phone from this computer's address on the local network.
   return deps.env.mode === 'dev' && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+):(8081|19000|19006)$/.test(origin)
 }
 
@@ -114,6 +118,8 @@ export function createApp(deps: Deps) {
   const waitlistOrigin = (origin: string) => env.siteOrigins.includes(origin) || allowedOrigin(deps, origin)
   const waitlistCors = cors({ origin: (origin) => (waitlistOrigin(origin) ? origin : null), allowHeaders: ['Content-Type'], allowMethods: ['GET', 'POST', 'OPTIONS'], maxAge: 600 })
   app.use('/api/*', (c, next) => (c.req.path === '/api/waitlist' || c.req.path.startsWith('/api/waitlist/') ? waitlistCors(c, next) : appCors(c, next)))
+  // self mode has no sign-in: only this computer's own app, carrying the local token, gets past here (local-guard.ts).
+  app.use('/api/*', localGuard(env, (origin) => allowedOrigin(deps, origin)))
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse()
     if (err instanceof OnboardingError) return c.json({ error: err.message }, err.status)
@@ -135,7 +141,8 @@ export function createApp(deps: Deps) {
     } catch {
       // reported below
     }
-    return c.json({ ok: db, mode: env.mode, db, time: Date.now() }, db ? 200 : 503)
+    // self: also whether the person's own mailbox works, so the start script can say so. `ok` stays about the API.
+    return c.json({ ok: db, mode: env.mode, db, time: Date.now(), ...(env.mode === 'self' ? { mail: mailHealthView(deps.mailHealth) } : {}) }, db ? 200 : 503)
   })
 
   if (deps.auth) {

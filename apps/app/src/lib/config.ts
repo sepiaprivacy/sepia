@@ -8,6 +8,11 @@ const mock = process.env.EXPO_PUBLIC_API_MOCK === '1' || process.env.EXPO_PUBLIC
 export const config = {
   apiUrl: (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8787').replace(/\/+$/, ''),
   mode,
+  /**
+   * Self mode only: the local token the API asks for on every request, since self mode has no sign-in
+   * (EXPO_PUBLIC_SELF_TOKEN, the API's SELF_API_TOKEN). scripts/dev.sh puts it into the web build.
+   */
+  selfToken: mode === 'self' ? process.env.EXPO_PUBLIC_SELF_TOKEN || null : null,
   /** Run against in-memory fixtures instead of the API. */
   mock,
   /** Mock only: start a fresh session in onboarding or on an established dashboard (web: also `?demo=dashboard`). */

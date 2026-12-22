@@ -12,8 +12,9 @@ import { createLimits, type Limits } from './limits.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
 import { createPush, type Push } from './push.ts'
-import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, providerPreferences, readConfig, type AgentHarness, type PlanStanding } from '@sepia/agent'
-import { createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MarketingSender } from '@sepia/mail'
+import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding } from '@sepia/agent'
+import { createMailCheck, createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MailProblem, type MarketingSender } from '@sepia/mail'
+import { newMailHealth, type MailHealth } from './mail-health.ts'
 
 export interface Deps {
   env: Env
@@ -28,9 +29,11 @@ export interface Deps {
   mailEvents: MailEventSource | null
   /** Amazon's originals of inbound mail, deleted once handled (inbound-copy.ts); null unless mail arrives through SES. */
   inboundCopies: InboundCopies | null
+  /** Whether the person's own mailbox works (self mode; mail-health.ts). */
+  mailHealth: MailHealth
   browser: BrowserClient
   agent: AgentRunner
-  /** The model loop for listing research; null without a model key. */
+  /** The model loop for listing research; null without a model (no OPENROUTER_API_KEY and no MODEL_BASE_URL). */
   harness: AgentHarness | null
   jobs: Jobs
   push: Push
@@ -49,6 +52,8 @@ export interface DepsOverrides {
   mail?: MailDriver
   mailEvents?: MailEventSource | null
   inboundCopies?: InboundCopies | null
+  /** Replaces the mailbox login check (tests). */
+  mailCheck?: (() => Promise<MailProblem[]>) | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
   agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; held: () => Promise<boolean> }) => AgentRunner
@@ -110,10 +115,12 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     mail,
     mailEvents,
     inboundCopies: overrides.inboundCopies !== undefined ? overrides.inboundCopies : createInboundCopies(env.raw),
+    // A replaced mail driver (tests) has no settings to check, unless the test brings its own check.
+    mailHealth: newMailHealth(overrides.mailCheck !== undefined ? overrides.mailCheck : overrides.mail ? null : createMailCheck(env.raw)),
     marketingMail,
     browser,
     agent,
-    harness: overrides.harness ?? (env.raw.OPENROUTER_API_KEY?.trim() ? createPiHarness({ apiKey: env.raw.OPENROUTER_API_KEY.trim(), routing: providerPreferences(env.raw) }) : null),
+    harness: overrides.harness ?? (modelConfigured(env.raw) ? createPiHarness({ ...modelSettings(env.raw), routing: providerPreferences(env.raw) }) : null),
     jobs,
     push,
     limits,

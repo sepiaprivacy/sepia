@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { ImapFlow } from 'imapflow'
 import nodemailer from 'nodemailer'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { createMailDriver } from '../src/index.ts'
+import { createMailCheck, createMailDriver } from '../src/index.ts'
 
 const IMAGE = 'greenmail/standalone:2.1.16'
 const NAME = `bh-greenmail-test-${randomBytes(3).toString('hex')}`
@@ -20,6 +20,8 @@ function dockerAvailable(): boolean {
     execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 15_000 })
     return true
   } catch {
+    // Skipping is fine on a laptop without Docker. In CI it would hide that the real mail driver was never tested.
+    if (process.env.CI) throw new Error('Docker is not available in CI: the tests against a real mail server would all be skipped')
     return false
   }
 }
@@ -113,5 +115,19 @@ describe.skipIf(!hasDocker)('smtp driver: IMAP polling against a real server', (
     await c.logout()
     expect(flags.length).toBe(3)
     expect(flags.flat()).not.toContain('\\Seen')
+  }, 60_000)
+
+  it('the login check passes with working settings and names the setting that is wrong', async () => {
+    expect(await createMailCheck(env())!()).toEqual([])
+
+    const wrongImapPort = await createMailCheck({ ...env(), IMAP_PORT: '1' })!()
+    expect(wrongImapPort).toHaveLength(1)
+    expect(wrongImapPort[0]).toMatchObject({ side: 'imap', kind: 'connect' })
+    expect(wrongImapPort[0]!.message).toContain('IMAP_HOST 127.0.0.1 on IMAP_PORT 1')
+
+    const wrongSmtpPort = await createMailCheck({ ...env(), SMTP_PORT: '1' })!()
+    expect(wrongSmtpPort.map((p) => [p.side, p.kind])).toEqual([['smtp', 'connect']])
+    // The password is never part of what is reported.
+    expect(JSON.stringify([...wrongImapPort, ...wrongSmtpPort])).not.toContain('pw')
   }, 60_000)
 })

@@ -8,16 +8,16 @@ in order. Plan on an hour of work plus a day of waiting for AWS to lift the SES 
 
 - An AWS account, with the AWS CLI logged in as an administrator for the setup (`aws sts get-caller-identity`).
 - OpenTofu 1.13 or newer (`brew install opentofu`). This repo uses OpenTofu, not HashiCorp Terraform.
-- The state-encryption passphrase. Kai keeps it in 1Password as **"Sepia OpenTofu state"**. Every `tofu` command
-  needs it in the environment:
+- A state-encryption passphrase (16+ characters) that you make up once and keep in your password manager. Every
+  `tofu` command needs it in the environment:
   ```sh
-  export TF_VAR_state_passphrase="$(op read 'op://Private/Sepia OpenTofu state/password')"   # with the 1Password CLI
+  export TF_VAR_state_passphrase="$(op read 'op://<vault>/<item>/password')"   # e.g. with the 1Password CLI
   # or keep it in the repo's git-ignored .env (TF_VAR_state_passphrase=...) and load it: set -a; . ./.env; set +a
   ```
   **Losing this passphrase means losing the state.** The S3 copy is encrypted with it and cannot be read without it.
   Never commit it, never put it in `terraform.tfvars`.
 - **Two domains:**
-  - The product domain, `sepiaprivacy.com`. The API goes to `api.sepiaprivacy.com` and the web app to `app.sepiaprivacy.com`.
+  - The product domain, e.g. `example.com`. The API goes to `api.example.com` and the web app to `app.example.com`.
   - A separate **mail domain** for customer mailboxes, e.g. `example-mail.com`. Brokers will mark some letters as
     spam; a separate domain keeps that away from your brand domain's reputation. A subdomain such as
     `mail.example.com` works too, but a separate domain isolates better.
@@ -27,24 +27,29 @@ in order. Plan on an hour of work plus a day of waiting for AWS to lift the SES 
 
 ## 1. Remote state (once per AWS account)
 
-State lives in S3 in the Sepia Privacy account (`sepia-tofu-state-064401727110`): versioned, public access blocked,
-SSE-S3, TLS only, with S3-native locking (`use_lockfile = true`, no DynamoDB). It is also encrypted client-side by
-OpenTofu (pbkdf2 key, AES-GCM, enforced for state and plan files), because it contains the generated IAM keys.
+State lives in an S3 bucket in your own AWS account (default name `sepia-tofu-state-<account id>`): versioned,
+public access blocked, SSE-S3, TLS only, with S3-native locking (`use_lockfile = true`, no DynamoDB). It is also
+encrypted client-side by OpenTofu (pbkdf2 key, AES-GCM, enforced for state and plan files), because it contains the
+generated IAM keys.
 
 ```sh
-AWS_PROFILE=sepia scripts/bootstrap-tofu-state.sh   # idempotent
+# The account id is a guard: the script refuses to run if you are logged into a different account.
+TOFU_STATE_ACCOUNT_ID=<your 12-digit account id> AWS_PROFILE=<your profile> scripts/bootstrap-tofu-state.sh   # idempotent
+cp infra/tofu/backend.hcl.example infra/tofu/backend.hcl    # then put in the bucket name the script printed
 ```
+
+`backend.hcl` is not committed: the bucket name carries your account id.
 
 ## 2. Apply OpenTofu
 
 ```sh
-export AWS_PROFILE=sepia
-export TF_VAR_state_passphrase="$(op read 'op://Private/Sepia OpenTofu state/password')"
+export AWS_PROFILE=<your profile>
+export TF_VAR_state_passphrase="$(op read 'op://<vault>/<item>/password')"
 cd infra/tofu
 cp terraform.tfvars.example terraform.tfvars
 # edit: domain, mail_domain, region, ssh_public_key (contents of ~/.ssh/sepia.pub),
 #       route53_zone_id / mail_route53_zone_id if your domains are hosted in Route 53
-tofu init
+tofu init -backend-config=backend.hcl
 tofu plan -out=sepia.tfplan     # review it
 tofu apply sepia.tfplan
 ```

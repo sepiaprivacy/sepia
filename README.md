@@ -1,68 +1,147 @@
 # Sepia
 
-A hosted service that gets people's personal data deleted from data brokers, end to end. The design is in
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Sepia asks data brokers and people-search sites to delete a person's data, follows up when they do not answer, and
+checks people-search sites again every month. An agent writes the requests, reads the replies, fills in the web
+forms and tracks every deadline. It only ever acts for the person who asked, and it never sends an identity
+document.
 
-## Status
+There are two ways to use it, from this one codebase:
 
-| Phase | What | State |
-|---|---|---|
-| P0 | `packages/core`: law table, letters, request state machine, inbound authenticity checks | ✅ built and tested |
-| P0 | `packages/broker-data`: broker list built from the official California registry (Oregon and Texas from manual exports), merged with the f-ck_data_brokers dataset | ✅ 1,009 companies: 844 brokers we write to (721 for a US resident), 72 platforms and phone companies |
-| P1 | Mail loop: per-user alias, sending, receiving, reply reader | next |
-| P2 | `apps/web`: auth, onboarding, dashboard, durable workflows | |
-| P3 | Browser forms, CAPTCHA, verification links | |
-| P4 | Escalation packets, re-requests, MCP, billing | |
+- **Hosted**, at [sepiaprivacy.com](https://sepiaprivacy.com): we run it for you. Sign-ups are on a waitlist until
+  launch.
+- **Self-hosted**: you run it on your own computer for yourself, with your own mailbox and model key, free. See
+  [docs/self-host.md](docs/self-host.md).
+
+The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), the plan in [docs/ROADMAP.md](docs/ROADMAP.md) and
+what changed in [CHANGELOG.md](CHANGELOG.md).
+
+## Where it stands
+
+Read this before you rely on it.
+
+**Built and tested** (code and automated tests exist):
+
+- The broker list, from the official California, Oregon and Texas registries and other public sources.
+- Legal letters from fixed templates, sent from a mailbox that belongs to one person only. A model never writes
+  legal text.
+- Reading replies: a reply is trusted only if it threads to a letter we sent and comes from that broker's domain.
+- A deadline engine: reminders and follow-ups on the dates the laws set.
+- A browser agent for broker web forms, limited to the broker's own site and to the values it was given.
+- A people-search audit (which sites list you) and opt-outs for those sites.
+- The app for iPhone, Android and web; households; data export; account deletion.
+- Self-hosting with Docker: one person, own mailbox over SMTP and IMAP, OpenRouter or any OpenAI-compatible model
+  server.
+
+**Not proven yet:**
+
+- Nothing has run from start to finish against real brokers for a real person. That is the next milestone
+  (ROADMAP "M0"). Until then every success rate is unknown, and so is the real cost in model calls.
+- The law table and the letter wording are not yet reviewed by a lawyer. Laws whose citations are not verified are
+  named in letters without a section number.
+
+**Known gaps:**
+
+- Many people-search sites turn away an automated browser. From the Docker browser, the code-only audit read 1 of 7
+  sites in our own test. A browser on your own computer does better (docs/self-host.md).
+- Some broker forms stop an automated browser with a human check. When the agent cannot finish a form, it asks
+  the person.
+- Self-hosting is for one person per install, web app only, and a local model is experimental.
+- The hosted service is not open for sign-ups yet.
+
+## Run it yourself
+
+```sh
+git clone https://github.com/sepiaprivacy/sepia.git && cd sepia
+scripts/dev.sh --self      # first run writes .env and tells you what to fill in; run it again to start
+```
+
+You need Docker, a mailbox made for this, and a model (an OpenRouter key or your own model server). The full guide,
+including what leaves your computer, updating and removing everything, is [docs/self-host.md](docs/self-host.md).
 
 ## Develop
 
+Requirements: Node 22, pnpm 10, Docker, and [uv](https://docs.astral.sh/uv/) for the browser service.
+
 ```sh
 pnpm install
-pnpm test            # vitest
-pnpm typecheck
-pnpm sync:brokers    # refresh packages/broker-data/data/registry.json from the registries, then merge into brokers.json
-pnpm --filter @sepia/broker-data import   # redo only the merge with the vendored f-ck_data_brokers files
+scripts/dev.sh              # dev mode: Postgres, the API, the browser service and Mailpit, which catches every letter
+pnpm --filter @sepia/app web        # the app, http://localhost:8081
+pnpm --filter @sepia/site dev       # the marketing site, http://localhost:4321
+scripts/reply.sh <ref> "We have deleted your data."   # fake a broker's reply in dev mode
 ```
 
-### Marketing site
+Dev mode never sends real mail. `.env.example` lists every setting with a one-line explanation.
 
-`apps/site` is the public website at sepiaprivacy.com: Astro, static output, a few hundred bytes of client JS. Plans,
-features, competitors and brand tokens come from `@sepia/brand`; the registry numbers are computed at build time from
-`packages/broker-data`; the sample letters are rendered with `@sepia/core`'s own templates.
+### Tests
 
 ```sh
-pnpm --filter @sepia/site dev       # http://localhost:4321 (links to the app at http://localhost:8081)
-pnpm --filter @sepia/site build     # astro check + static build into apps/site/dist
-pnpm --filter @sepia/site preview   # serve the build on :4321 (stop with: pnpm --filter @sepia/site exec astro preview stop)
+pnpm typecheck                                   # packages and the API
+pnpm --filter @sepia/app exec tsc --noEmit       # the app
+pnpm --filter @sepia/site build                  # the site (type check and build)
+
+DATABASE_URL=postgres://... pnpm test            # vitest
+cd services/browser && uv sync && uv run python -m pytest -q -m "not llm"
+scripts/smoke-self.sh                            # the self-host path, start to finish, on a throwaway install
 ```
 
-`PUBLIC_APP_URL` sets where "Sign in" and "Free audit" point (default `http://localhost:8081` in dev,
-`https://app.sepiaprivacy.com` in builds). In production the site is built into the web image
-(`deploy/Dockerfile.web`) and Caddy serves it at the apex domain, redirecting `www` (`SITE_HOST`, default
-`sepiaprivacy.com`).
+- **Most API and database tests need `DATABASE_URL`** (any Postgres 17 you can create databases on; each test file
+  creates and drops its own). Without it those suites are skipped, and `pnpm test` still says green.
+- The mail tests that need a real mail server start a GreenMail or Mailpit container, and are skipped without
+  Docker. With `CI` set, a missing database or a missing Docker fails the run instead.
+- Test files run six at a time, because each holds its own Postgres connections. If several runs share one database
+  and you see `too many clients`, lower it: `pnpm test --maxWorkers=2`.
+- No test calls a model provider, a mail provider or a real broker site. The few that would are marked `live` or
+  `llm` and are off unless you turn them on with your own keys.
+- `scripts/smoke-self.sh` needs a checkout without a `.env`. It builds the self-host stack as its own Docker project,
+  sets it up through the API against a throwaway mail server, and removes it again.
 
-Blog posts are Markdown files in `apps/site/src/content/blog`; the file name is the URL.
+### Layout
 
-```sh
-pnpm --filter @sepia/site post "My title"   # creates the file as a draft
-```
+| Path | What |
+|---|---|
+| `packages/core` | The law table, letter templates, the request state machine, checks on incoming mail. No I/O. |
+| `packages/broker-data` | The broker list and the people-search catalog, with the scripts that build them. |
+| `packages/contracts` | Types and route names shared by the API, the agent and the app. |
+| `packages/db` | Postgres schema (Drizzle), the store, field encryption. |
+| `packages/mail` | Mail drivers: Mailpit (dev), your own mailbox over SMTP and IMAP (self), SES and Postmark (hosted). |
+| `packages/agent` | The agent: its tools, the model loop, people-search. |
+| `packages/brand` | Name, colours, plans and the mascot artwork (see "The name and the mascot"). |
+| `apps/api` | The HTTP API and background jobs (Hono, pg-boss). |
+| `apps/app` | The app for iPhone, Android and web (Expo). |
+| `apps/site` | The marketing site (Astro). |
+| `services/browser` | The browser service (Python, Browser Use, Playwright). |
+| `deploy`, `infra` | How the hosted service is deployed. Not needed to self-host. |
 
-Drafts show on the dev server and are left out of builds. To publish, remove `draft: true` and push to `main`. Images can
-sit next to the post (`![Alt text](./photo.png)`). For a YouTube video, paste an iframe pointing at
-`https://www.youtube-nocookie.com/embed/<id>`.
+## Contributing and security
 
-## Legal review before launch
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to send a change, and how to correct a broker's contact details or a law
+  entry.
+- [SECURITY.md](SECURITY.md): how to report a vulnerability privately.
+- [docs/CONVENTIONS.md](docs/CONVENTIONS.md): the rules the code follows.
+
+## Legal review
 
 `packages/core/src/laws.ts` and `packages/core/src/letters.ts` contain statements about the law and the letters sent
-in users' names. Counsel reviews both. Laws whose citations are not yet verified are named in letters without a
-section number.
+in people's names. A lawyer reviews both before the hosted service opens. Until an entry is marked verified, treat
+it as our reading of the law, not as legal advice.
 
-## License
+## License and credits
 
-MIT, see [LICENSE](LICENSE). Use it, fork it, host it.
+The code is MIT-licensed, see [LICENSE](LICENSE). Use it, fork it, host it.
 
-The broker list includes data from [f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers) (MIT, copyright
-the fuck_data_brokers contributors), vendored with its license in `packages/broker-data/data/vendor/f-ck_data_brokers`.
+- The broker list includes data from [f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers) (MIT,
+  copyright the fuck_data_brokers contributors), vendored with its license in
+  `packages/broker-data/data/vendor/f-ck_data_brokers`.
+- Some entries in the people-search catalog (`packages/broker-data/data/people-search.json`, marked
+  `"source": "big-ass-list"`) take facts, such as which sites exist and what their opt-out asks for, from the
+  [Big-Ass Data Broker Opt-Out List](https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List) by Yael Grauer.
+  That list is licensed CC BY-NC-SA, which is non-commercial. None of its text is copied here, and the entries are
+  marked so they can be told apart. If you use the catalog commercially, read [TRADEMARKS.md](TRADEMARKS.md) first.
+- Official registry data comes from the California, Oregon and Texas data broker registries.
 
-The name "Sepia Privacy" and the Sepia mascot artwork are not covered by the license: please use your own name and
-art if you run your own copy, so people can tell the services apart.
+### The name and the mascot
+
+The MIT license covers the code. It does not cover the name "Sepia Privacy", the Sepia logo or the cuttlefish
+mascot artwork in `packages/brand/assets`. Running Sepia for yourself with the name and artwork as they are is
+fine. If you offer it to other people, as a service or a product, give it your own name and artwork so people can
+tell the services apart. The details are in [TRADEMARKS.md](TRADEMARKS.md).

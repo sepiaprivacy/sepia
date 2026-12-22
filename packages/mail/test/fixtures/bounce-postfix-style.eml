@@ -1,0 +1,63 @@
+Return-Path: <>
+Delivered-To: jordan.privacy@example.org
+Received: by mailout.mailhost.example (Postfix) id 4T9xYz1AbCz9sRk; Mon,  4 Jan 2027 18:00:09 +0000 (UTC)
+Date: Mon,  4 Jan 2027 18:00:09 +0000 (UTC)
+From: MAILER-DAEMON@mailhost.example (Mail Delivery System)
+Subject: Undelivered Mail Returned to Sender
+To: jordan.privacy@example.org
+Auto-Submitted: auto-replied
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="4T9xYw6QmNz9sRh.1830621609/mailout.mailhost.example"
+Content-Transfer-Encoding: 8bit
+Message-Id: <4T9xYz1AbCz9sRk@mailout.mailhost.example>
+
+This is a MIME-encapsulated message.
+
+--4T9xYw6QmNz9sRh.1830621609/mailout.mailhost.example
+Content-Description: Notification
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: 8bit
+
+This is the mail system at host mailout.mailhost.example.
+
+I'm sorry to have to inform you that your message could not
+be delivered to one or more recipients. It's attached below.
+
+<privacy@closed-broker.example>: Host or domain name not found. Name service
+    error for name=closed-broker.example type=MX: Host not found
+
+--4T9xYw6QmNz9sRh.1830621609/mailout.mailhost.example
+Content-Description: Delivery report
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mailout.mailhost.example
+X-Postfix-Queue-ID: 4T9xYw6QmNz9sRh
+X-Postfix-Sender: rfc822; jordan.privacy@example.org
+Arrival-Date: Mon,  4 Jan 2027 18:00:05 +0000 (UTC)
+
+Final-Recipient: rfc822; privacy@closed-broker.example
+Original-Recipient: rfc822;privacy@closed-broker.example
+Action: failed
+Status: 5.4.4
+Diagnostic-Code: X-Postfix; Host or domain name not found. Name service error
+    for name=closed-broker.example type=MX: Host not found
+
+--4T9xYw6QmNz9sRh.1830621609/mailout.mailhost.example
+Content-Description: Undelivered Message Headers
+Content-Type: text/rfc822-headers
+Content-Transfer-Encoding: 8bit
+
+Return-Path: <jordan.privacy@example.org>
+Received: from localhost (localhost [IPv6:::1])
+	by mailout.mailhost.example (Postfix) with ESMTPSA id 4T9xYw6QmNz9sRh
+	for <privacy@closed-broker.example>; Mon,  4 Jan 2027 18:00:05 +0000 (UTC)
+From: Jordan Lee <jordan.privacy@example.org>
+To: privacy@closed-broker.example
+Subject: Request to delete my personal information [req-5e6f7a8b]
+Message-ID: <bbbbbbbbbbbbbbbbbbbbbbbbbb@example.org>
+Date: Mon, 04 Jan 2027 18:00:04 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+--4T9xYw6QmNz9sRh.1830621609/mailout.mailhost.example--

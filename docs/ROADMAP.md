@@ -191,7 +191,7 @@ Guardrails, before anything ships:
 | Item | Status | Notes |
 | --- | --- | --- |
 | Zero-data-retention model providers only for customer data, stated on the security page | built (the page is next) | Every request to OpenRouter says no data collection and zero retention, with an optional provider allow-list (`OPENROUTER_PROVIDERS`). The security page does not name the providers yet |
-| Local model option for self-hosters (e.g. Ollama) | later | |
+| Local model option for self-hosters (e.g. Ollama) | built | `MODEL_BASE_URL`: any OpenAI-compatible server, for the agent and the browser service. Tested against a stand-in server only; no particular local model is proven |
 | Delete inbound broker mail when an account is deleted, not at the 90-day expiry | built | Amazon's original of each message is deleted as soon as the API has handled it; the bucket keeps unhandled mail 7 days (docs/retention.md) |
 | Separate browser workers from the API server as volume grows | later | Browser sessions are the heaviest load |
 | Sending reputation: bounce and complaint dashboards, per-domain warm-up, more letter domains if needed | next | |

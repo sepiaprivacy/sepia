@@ -10,7 +10,7 @@
 // called removed, and a removed listing that returns is opened again.
 
 import { auditFacts, getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { AWAITING_MAIL, checkScanBudget, handoffTask, NEEDS_LABEL, noteBudgetStop, noteScanShare, OPT_OUT_DUE, OPT_OUT_ROUNDS, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchVariants, splitName } from '@sepia/agent'
+import { AWAITING_MAIL, checkScanBudget, handoffTask, modelConfigured, NEEDS_LABEL, noteBudgetStop, noteScanShare, OPT_OUT_DUE, OPT_OUT_ROUNDS, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchVariants, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
   LISTING_ANSWERS,
@@ -135,7 +135,7 @@ async function overSpendCap(deps: Deps, userId: string, opts: { quiet?: boolean 
 async function scanMayUseAi(deps: Deps, userId: string, opts: { quiet?: boolean } = {}): Promise<boolean> {
   const setting = deps.env.raw.PEOPLE_SEARCH_AI?.trim().toLowerCase() || 'paid'
   if (setting !== 'on') {
-    if (setting !== 'paid' || !deps.env.raw.OPENROUTER_API_KEY?.trim()) return false
+    if (setting !== 'paid' || !modelConfigured(deps.env.raw)) return false
     if (!(await removalAccess({ env: { ...deps.env, billingMode: 'live' }, store: deps.store }, userId)).removal) return false
   }
   return !(await overSpendCap(deps, userId, opts))

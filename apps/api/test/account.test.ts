@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PROFILE_HEADER, type AccountDeleted, type Household, type InboundMail, type Me } from '@sepia/contracts'
 import { transition } from '@sepia/core'
 import { unzip } from '../src/zip.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, SELF_TOKEN, setup, type Harness } from './helpers.ts'
 
 const as = (profileId: string) => ({ [PROFILE_HEADER]: profileId })
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex')
@@ -327,7 +327,9 @@ describe.skipIf(!DATABASE_URL)('your data in self mode', () => {
 
   it('exports and deletes the one local profile, then starts fresh', async () => {
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })
-    const res = await h.app.request('/api/account/export')
+    // There is no sign-in in self mode, so the whole export hangs on the local token.
+    expect((await h.app.request('/api/account/export')).status).toBe(401)
+    const res = await h.app.request('/api/account/export', { headers: { authorization: `Bearer ${SELF_TOKEN}` } })
     expect(res.status).toBe(200)
     const files = await unzip(Buffer.from(await res.arrayBuffer()))
     expect(JSON.parse(files.get('sepia-export/profile.json')!.toString())).toMatchObject({ legalName: 'Jordan Lee' })

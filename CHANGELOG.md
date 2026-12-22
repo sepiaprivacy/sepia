@@ -1,0 +1,81 @@
+# Changelog
+
+What changed, for people who run Sepia themselves. Security fixes and new settings are called out so you know when
+an update matters. Versions follow `MAJOR.MINOR.PATCH`; releases are tagged `vMAJOR.MINOR.PATCH`.
+
+How to update: [docs/self-host.md](docs/self-host.md#updating).
+
+## Unreleased
+
+Nothing yet.
+
+## 0.1.0
+
+The first version with a number. Self-hosting did not work before this one: update, do not stay on an older
+checkout.
+
+### Security
+
+- **Self mode: the local API is closed to other websites and devices.** Self mode has no sign-in, and until now any
+  web page open in your browser could send commands to `http://localhost:8787`. Every request must now carry a
+  local token, be addressed to this computer, and not come from another site. Other devices on your network are no
+  longer accepted as the app.
+- **Self mode: the browser container no longer receives your whole `.env`.** It used to get the mailbox password,
+  the encryption key and the database password. It now gets only its model and browser settings, and in self mode
+  it refuses addresses on your own computer and network. That follows `MODE`, so it holds however the stack is
+  started.
+- **The browser service answers only to names it knows.** It is published on `127.0.0.1`, and had no check of the
+  name a request was addressed to, so a web page that pointed its own domain at your computer could have sent it
+  jobs. Requests addressed to anything but `localhost`, `127.0.0.1`, `browser` or `host.docker.internal` now get
+  400. `BROWSER_ALLOWED_HOSTS` adds names, e.g. the private address of a separate browser server.
+
+### Fixed
+
+- `scripts/dev.sh --self` never came up in Docker, because the API ignored `HOST` in self mode and listened where
+  Docker could not reach it.
+- Setup could not be finished in self mode: the address confirmation was sent from an address the own-mailbox driver
+  refuses. It is now sent from your Sepia mailbox, and that mailbox itself needs no confirmation.
+- A letter that bounces is now noticed in self mode. The failure notice in your mailbox moves that broker to its
+  web form. Before, the request stayed "waiting".
+- A mailbox that stops working (wrong password, IMAP off) now puts a card on the dashboard and shows in
+  `/api/health` and in the start script. Before, it failed only in the log. Sending and reading are tracked
+  separately: a wrong SMTP setting is not cleared because reading still works, and the card comes back while the
+  mailbox is broken.
+
+### Added
+
+- A local model: `MODEL_BASE_URL` points the agent and the browser service at any OpenAI-compatible server (Ollama,
+  LM Studio, llama.cpp). Experimental; see the guide for what works worse.
+- `scripts/dev.sh --self --own-browser` runs the browser service on your computer with a browser you have installed.
+- `scripts/smoke-self.sh` and a CI job test the self-host path from a clean checkout.
+- The start script prints the version and tells you when `.env.example` has settings your `.env` lacks.
+- `SECURITY.md`, `CONTRIBUTING.md`, `TRADEMARKS.md` and issue templates.
+
+### Changed
+
+- The self-host web image no longer builds the marketing site.
+- `scripts/dev.sh --self` writes `PEOPLE_SEARCH_MODE=approve` on first run: an opt-out is submitted only for a
+  listing you confirmed as yours.
+- Proton Mail Bridge, households and "a few dollars a month" are no longer claimed for self-hosting, on the site's
+  pricing page either. See "What works and what does not" in the guide.
+
+### New settings
+
+All optional except where noted. Each is explained in `.env.example`.
+
+- `SELF_API_TOKEN` (self mode; the start script generates it. If you start the API another way, one is created
+  under `FILES_DIR`, and the web app needs the same value as `EXPO_PUBLIC_SELF_TOKEN`).
+- `MODEL_BASE_URL`, `MODEL_API_KEY` (with `MODEL_BASE_URL`, `AGENT_MODEL` is required).
+- `BROWSER_BLOCK_PRIVATE` now defaults to `true` in self and cloud mode (the browser service reads `MODE`), and
+  to `false` in dev.
+- `BROWSER_ALLOWED_HOSTS`, `OWN_BROWSER_PORT`.
+- `COMPOSE_BROWSER_URL`, `IMAP_SECURE`, `IMAP_BACKFILL_DAYS`, `AGENT_MAX_COST_USD` and other settings the code
+  already read are now documented.
+
+### If you are updating an older checkout
+
+Run `scripts/dev.sh --self`. It adds `SELF_API_TOKEN` to your `.env` and rebuilds the web app with it. If you
+relied on the browser container reading other values from `.env`, name them in `docker-compose.yml`.
+
+An existing `.env` keeps its `PEOPLE_SEARCH_MODE`. If it says `dry_run`, nothing is submitted to people-search
+sites; set `approve` to have Sepia opt you out of the listings you confirm.

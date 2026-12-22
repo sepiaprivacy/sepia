@@ -31,8 +31,9 @@ export interface DriverDeps {
 }
 
 /**
- * A delivery outcome reported by the sending provider (Postmark webhooks), matched to the letter by our own
- * Message-ID. Not part of the MailDriver contract (packages/contracts): the API reads it through createMailEvents().
+ * A delivery outcome, matched to the letter by our own Message-ID: reported by the sending provider (Postmark
+ * webhooks, read through createMailEvents()), or read from a failure notice that arrived in the mailbox (`dsn`,
+ * bounce.ts). Not part of the MailDriver contract (packages/contracts).
  */
 export interface MailEvent {
   /**
@@ -41,7 +42,7 @@ export interface MailEvent {
    * broadcast stream acts on it (apps/api/src/marketing.ts).
    */
   type: 'bounce' | 'complaint' | 'delivery' | 'subscription'
-  provider: 'postmark'
+  provider: 'postmark' | 'dsn'
   /** The Message-ID `send()` returned, from the metadata we attach to every message; null if missing. */
   messageId: string | null
   /** Our sending address (the customer's mailbox), from the same metadata or the provider's From. */

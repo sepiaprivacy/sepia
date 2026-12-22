@@ -14,6 +14,7 @@ from typing import Any
 
 from .config import OPENROUTER_BASE_URL, Settings, provider_preferences, redact
 from browser_use import Agent, BrowserSession
+from browser_use.llm.openai.chat import ChatOpenAI
 
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
 from .evidence import clean, confirmation_sentence, link_expired, page_text, quote_in_values, quote_on_page, reads_as_confirmation, reads_as_failure
@@ -217,11 +218,17 @@ def decide_outcome(f: RunFacts) -> Decision:
 	return Decision(outcome=outcome, notes=text[:_NOTES_MAX], confirmation=confirmation, reason=reason, missing=missing)
 
 
-def make_llm(model: str, settings: Settings) -> MeteredOpenRouter:
-	# The only place a model client is made. Every request carries the provider rules (no data collection, zero
-	# retention, the allow-list: prompts and screenshots show the customer's data), and no header that says which
-	# app is calling. When no provider meets the rules the call fails and the job ends as `unavailable`.
-	# `usage.include` makes OpenRouter report the cost of each call.
+def make_llm(model: str, settings: Settings) -> MeteredOpenRouter | ChatOpenAI:
+	# The only place a model client is made.
+	if settings.model_base_url:
+		# Any OpenAI-compatible server (MODEL_BASE_URL): the person's own. Local servers such as Ollama take any key,
+		# but the client insists on one; the OpenRouter key is never sent there, and no OpenRouter field is. A local
+		# model answers slowly: allow it more time. It reports no cost, so nothing is metered for it.
+		return ChatOpenAI(model=model, api_key=settings.model_api_key or 'not-needed', base_url=settings.model_base_url, max_retries=2, timeout=300)
+	# OpenRouter: every request carries the provider rules (no data collection, zero retention, the allow-list:
+	# prompts and screenshots show the customer's data), and no header that says which app is calling. When no
+	# provider meets the rules the call fails and the job ends as `unavailable`. `usage.include` makes OpenRouter
+	# report the cost of each call.
 	extra_body: dict[str, Any] = {'usage': {'include': True}, 'provider': provider_preferences(settings)}
 	return MeteredOpenRouter(
 		model=model,
@@ -328,8 +335,9 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
 		return result('failed', 'The address is not on the public internet.', reason='private_address')
 	if llm is None:
-		if not settings.openrouter_api_key:
-			return result('unavailable', 'OPENROUTER_API_KEY is not set on the browser service.', reason='no_model_key')
+		problem = settings.model_problem(model)
+		if problem:
+			return result('unavailable', problem, reason='no_model_key')
 		llm = make_llm(model, settings)
 	meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
 
@@ -520,8 +528,9 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
 		return result('failed', 'The address is not on the public internet.')
 	if llm is None and req.useAi:
-		if not settings.openrouter_api_key:
-			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.', reason='no_model_key')
+		problem = settings.model_problem(model)
+		if problem:
+			return result('failed', problem, reason='no_model_key')
 		llm = make_llm(model, settings)
 	if llm is not None:
 		meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
