@@ -50,11 +50,24 @@ class FillRequest(BaseModel):
 	model: str | None = None
 	cloudCredentials: CloudCredentials | None = None
 	timeoutSeconds: int = Field(default=300, ge=30, le=900)
+	identify: dict[str, str | list[str]] = Field(default_factory=dict)
+	"""Facts for recognising the right record in a list. Read-only: never typed (the guard allows only `values`)."""
 
 	@field_validator('url')
 	@classmethod
 	def _url(cls, v: str) -> str:
 		return _http_url(v)
+
+
+class PickedRecord(BaseModel):
+	"""The record a run chose from a list, as the model reported it. This service says whether a page of the run printed
+	such a record (`FillResult.pickedOnPage`); the caller checks that it is the approved listing."""
+
+	url: str | None = None
+	name: str
+	age: int | None = None
+	locations: list[str] = Field(default_factory=list)
+	relatives: list[str] = Field(default_factory=list)
 
 
 class FillResult(BaseModel):
@@ -79,6 +92,16 @@ class FillResult(BaseModel):
 	"""Model spend for this run in US dollars, as OpenRouter reported it. None when no cost was reported."""
 	promptTokens: int = 0
 	completionTokens: int = 0
+	picked: PickedRecord | None = None
+	fitting: int = 0
+	typedKeys: list[str] = Field(default_factory=list)
+	"""Keys of `values` the run really typed into a page. Seen by the typing guard, not reported by the model."""
+	pickedOnPage: bool = False
+	"""`picked` was printed, with the details reported for it, on a page the run was on, and no click of the run was
+	inside another person's record (app/seen.py)."""
+	sameNameShown: int | None = None
+	"""People with the `identify` name on one page of the run: 0 the surname was on no page, 2 or more a list of
+	namesakes. None when it is not known: no facts were given, or a page of the run could not be read."""
 
 
 # ───────────── POST /search ─────────────
@@ -149,6 +172,8 @@ class SearchCandidate(BaseModel):
 
 class ListingPage(BaseModel):
 	url: str
+	finalUrl: str | None = None
+	"""Where the browser ended after opening `url`. Another address means the site sent it elsewhere."""
 	text: str
 	screenshot: str | None
 

@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .models import FillRequest, Missing
+from .models import FillRequest, Missing, PickedRecord
 
 
 class FormReport(BaseModel):
@@ -40,6 +40,8 @@ class FormReport(BaseModel):
 			'payment, other.'
 		),
 	)
+	picked: PickedRecord | None = Field(default=None, description='Only when you chose one record from a list of people: that record exactly as the page shows it (its link, name, age, places, relatives). Null when you chose nothing.')
+	fitting: int = Field(default=0, description='Only when the page listed several people: how many of them fit the facts for recognising the record. 0 when there was no list.')
 
 
 SYSTEM_EXTENSION = """
@@ -147,6 +149,20 @@ def _role_step(values: dict[str, str | list[str]]) -> str:
 	)
 
 
+def _identify_section(identify: dict[str, str | list[str]]) -> str:
+	"""The record to recognise. These facts are for reading the page only; the guard refuses to type them."""
+	if not identify:
+		return ''
+	return f"""Facts for recognising the right record (READ-ONLY: never type any of these into the page):
+{_render_values(identify)}
+If the page shows a list of people to choose from, choose only the record that fits these facts, and report it in
+picked exactly as the page shows it, with fitting = how many records in the list fit. If more than one record fits,
+or none does, do NOT choose and do NOT submit: stop with outcome blocked and say so in notes. A relative with the same
+name is a different person.
+
+"""
+
+
 def build_task(req: FillRequest, captcha_attempts: int, own_mode: bool = False) -> str:
 	if req.kind == 'confirm':
 		return build_confirm_task(req, captcha_attempts, own_mode)
@@ -159,7 +175,7 @@ Form page: {req.url}
 Allowed values (the ONLY text you may type into the page; keys describe what each value is):
 {_render_values(req.values)}
 
-How to do it:
+{_identify_section(req.identify)}How to do it:
 1. Find the privacy request form on this page. If the page only links to it (e.g. "Do Not Sell", "Delete my data",
    "Privacy request", "Your privacy choices") on the same site or a privacy vendor (OneTrust, TrustArc, Transcend, Ketch,
    Osano), follow that link. If there is no such form, stop with outcome not_found.
@@ -212,7 +228,7 @@ How to do it:
    identity document or number.
 {captcha_step}
 
-Finish with the done action: outcome, notes (short), confirmation, captcha, missing.
+Finish with the done action: outcome, notes (short), confirmation, captcha, missing{', picked, fitting' if req.identify else ''}.
 """.strip()
 
 

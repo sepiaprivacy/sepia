@@ -3,17 +3,21 @@
 // agent's tools. Every query filters by the profile id. PII is encrypted; listing URLs are found by an HMAC.
 
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm'
 import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput } from '@sepia/contracts'
+import { nameParts } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { brokerStats, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans } from './schema.ts'
+import { brokerStats, dependentAttestations, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks } from './schema.ts'
 
 /** Extra fields a status change may carry. */
 export interface ListingStatusExtra {
   attempts?: number
   retryAt?: number | null
   needs?: ListingNeeds | null
+  submittedAt?: number | null
+  confirmMailAt?: number | null
+  recordKnown?: boolean
 }
 
 export interface ScanRecord {
@@ -23,8 +27,16 @@ export interface ScanRecord {
   status: 'running' | 'done' | 'failed'
   sitesTotal: number
   sitesSearched: number
+  /** Model spend of the scan, in dollars. */
+  costUsd: number
   startedAt: number
   finishedAt: number | null
+}
+
+/** One search run on a site in a scan: what was looked for, and how it went. */
+export interface SiteQuery {
+  label: string
+  outcome: string
 }
 
 export interface SiteResultRecord {
@@ -35,6 +47,8 @@ export interface SiteResultRecord {
   candidates: number
   notes: string
   finalUrl: string | null
+  /** The searches run on this site (the legal name, then other names and past cities). */
+  queries: SiteQuery[]
   screenshotKey: string | null
   at: number
 }
@@ -46,7 +60,21 @@ export interface ListingDetails {
   relatives: string[]
   phones: string[]
   reasons: string[]
+  /**
+   * Only on a listing the customer said is not them: keyed digests of the phones and relatives it showed. They cannot
+   * be read back; they only let another listing that shows the same phone or relative be recognised (`personKeys`).
+   */
+  notMine?: PersonKeys
 }
+
+/** Keyed digests of phone numbers and of relatives' names (first and last name). */
+export interface PersonKeys {
+  phones: string[]
+  relatives: string[]
+}
+
+/** The sentence left in an "Is this you?" card once it is answered or expires. The listing's details are not kept there. */
+export const ANSWERED_QUESTION_BODY = 'This question is closed. The listing it showed is not kept here.'
 
 export interface ListingRecord extends ListingDetails {
   id: string
@@ -60,6 +88,12 @@ export interface ListingRecord extends ListingDetails {
   attempts: number
   retryAt: number | null
   needs: ListingNeeds | null
+  submittedAt: number | null
+  confirmMailAt: number | null
+  /** The form that was sent told the site which record this is (schema.ts). */
+  recordKnown: boolean
+  /** When the listing's own page was read and no longer showed the person. */
+  removedAt: number | null
   screenshotKey: string | null
   lastScanId: string | null
   firstSeenAt: number
@@ -81,6 +115,32 @@ export interface OptOutRecord {
 
 export type SearchHints = SearchHintsInput
 
+/** The statement an adult agreed to when adding someone they act for, exactly as it was shown. */
+export interface AttestationRecord {
+  profileId: string
+  byUserId: string
+  relationship: 'child' | 'managed_adult'
+  version: string
+  text: string
+  ip: string | null
+  at: number
+}
+
+/** Per site, over all customers: how searches went, how opt-outs went, and where listings are stuck. */
+export interface PeopleSearchHealth {
+  sites: {
+    siteId: string
+    /** Search outcomes: found, none, blocked, captcha_failed, failed. */
+    searches: Record<string, number>
+    /** Opt-out form and confirmation-link runs by outcome (dry runs left out). */
+    optOuts: Record<string, number>
+    /** Listings by status; `manual` is split by what it waits for (`manual:pick`). */
+    listings: Record<string, number>
+    /** Start of the longest wait among listings submitted but not yet verified gone. */
+    oldestWaitingAt: number | null
+  }[]
+}
+
 export interface PeopleSearchStore {
   // the agent's surface (PeopleSearchAgentStore in @sepia/agent)
   peopleSearchMode(userId: string): Promise<PeopleSearchMode>
@@ -98,11 +158,11 @@ export interface PeopleSearchStore {
   /** Operator only (scripts/people-search-mode.ts): never exposed through the API. */
   setModeOverride(userId: string, mode: PeopleSearchMode | null): Promise<void>
   createScan(userId: string, s: { trigger: ScanRecord['trigger']; mode: PeopleSearchMode; sitesTotal: number }): Promise<string>
-  updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'finishedAt'>>): Promise<void>
+  updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'finishedAt' | 'costUsd'>>): Promise<void>
   latestScan(userId: string): Promise<ScanRecord | null>
   /** Start of the newest scan that searched every site (manual or scheduled, not a retry). */
   latestFullScanAt(userId: string): Promise<number | null>
-  addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null; steps?: number; costUsd?: number | null; reason?: string }): Promise<string>
+  addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null; steps?: number; costUsd?: number | null; reason?: string; queries?: SiteQuery[] }): Promise<string>
   /** The newest result per site. */
   latestSiteResults(userId: string): Promise<SiteResultRecord[]>
   /** Insert or refresh a listing (by profile, site and URL). Returns the record and what it was before. */
@@ -115,11 +175,55 @@ export interface PeopleSearchStore {
   listOptOutRuns(userId: string, listingId?: string): Promise<OptOutRecord[]>
   /** Profiles with at least one finished scan (the monthly re-scan wakes these). */
   profilesWithScans(): Promise<string[]>
+  /**
+   * "Not me": the listing is someone else's, so what we hold about them shrinks to what stops us asking again and
+   * stops their other listings being taken for the customer's: digests of their phones and relatives, which cannot be
+   * read back. The name, age, places, relatives, phones, reasons and screenshots are deleted, and so is the text of
+   * the question that showed them.
+   */
+  forgetListing(userId: string, id: string): Promise<void>
+  /** Digests of a listing's phones and relatives, to compare with what a "Not me" listing kept. */
+  personKeys(of: { phones?: string[]; relatives?: string[] }): PersonKeys
+  /**
+   * An "Is this you?" card names the person a listing shows, and their age and places. Once it is answered or
+   * expires, that text is replaced by a fixed sentence. Other kinds of task are left alone.
+   */
+  scrubListingQuestion(userId: string, taskId: string): Promise<void>
+  /**
+   * Deletes "possibly you" listings that were never answered and not seen since `before`, with their screenshots and
+   * their question: they are other people's records until proven otherwise.
+   */
+  expireUnanswered(before: number): Promise<number>
+  /** Model spend of a profile's scans since a time, in dollars. */
+  scanSpend(userId: string, since: number): Promise<number>
+  /** The operator's view of how each site fares across all customers since a time. Counts only, no personal data. */
+  peopleSearchHealth(since: number): Promise<PeopleSearchHealth>
+  /**
+   * Wipes what was found under a name that is being changed: scans, results, listings and opt-out evidence. Questions
+   * and hand-offs about those listings are closed, and "Is this you?" cards lose the details they showed.
+   */
+  clearFindings(userId: string): Promise<void>
+
+  // Who is being searched (apps/api/src/identity.ts)
+  getNameChangedAt(userId: string): Promise<number | null>
+  setNameChangedAt(userId: string, at: number): Promise<void>
+  hasScan(userId: string): Promise<boolean>
+  /** Notes that an account had a name searched. `name` is hashed here; only the hash is stored. */
+  recordSearchedName(accountId: string, name: string): Promise<void>
+  /** How many different names an account has had searched since a time, and whether this name is one of them. */
+  searchedNames(accountId: string, since: number, name: string): Promise<{ count: number; known: boolean }>
+  /** Drops ledger entries not searched since `before` (the limit counts one year). */
+  forgetOldNames(before: number): Promise<number>
+  saveAttestation(a: AttestationRecord): Promise<void>
+  getAttestation(profileId: string): Promise<AttestationRecord | null>
   /** Delete every people-search row of a profile (files go with screenshots/<id>/). Returns counts. */
   deletePeopleSearch(tx: Pick<Db, 'delete'>, userId: string): Promise<Record<string, number>>
 }
 
 const id = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
+
+/** A name as the ledger compares it: letters only, lower-case, so "John  Smith" and "john smith." are one name. */
+const nameKey = (name: string) => name.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 
 /** The URL as a listing's identity: no fragment, no trailing slash, lower-case host. */
 export function normalizeListingUrl(url: string): string {
@@ -136,7 +240,7 @@ export function normalizeListingUrl(url: string): string {
 export function createPeopleSearchStore(
   db: Db,
   cipher: Cipher,
-  files: { put(key: string, data: Uint8Array): Promise<string | null>; delete?(key: string): Promise<void> },
+  files: { put(key: string, data: Uint8Array): Promise<string | null>; delete?(key: string): Promise<void>; deletePrefix?(prefix: string): Promise<number> },
   now: () => number,
   defaultMode: PeopleSearchMode,
 ): PeopleSearchStore {
@@ -158,6 +262,7 @@ export function createPeopleSearchStore(
       relatives: d.relatives,
       phones: d.phones,
       reasons: d.reasons,
+      ...(d.notMine ? { notMine: d.notMine } : {}),
       verdict: row.verdict,
       status: row.status as ListingStatus,
       approved: row.approvedAt != null,
@@ -166,6 +271,10 @@ export function createPeopleSearchStore(
       attempts: row.attempts,
       retryAt: row.retryAt,
       needs: row.needs as ListingNeeds | null,
+      submittedAt: row.submittedAt,
+      confirmMailAt: row.confirmMailAt,
+      recordKnown: row.recordKnown,
+      removedAt: row.removedAt,
       screenshotKey: row.screenshotKey,
       lastScanId: row.lastScanId,
       firstSeenAt: row.firstSeenAt,
@@ -179,6 +288,7 @@ export function createPeopleSearchStore(
     status: row.status,
     sitesTotal: row.sitesTotal,
     sitesSearched: row.sitesSearched,
+    costUsd: row.costMicros / 1_000_000,
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
   })
@@ -186,6 +296,15 @@ export function createPeopleSearchStore(
   async function getModeOverride(userId: string) {
     const [row] = await db.select({ mode: peopleSearchProfiles.mode }).from(peopleSearchProfiles).where(eq(peopleSearchProfiles.userId, userId))
     return row?.mode ?? null
+  }
+  const digits = (phone: string) => phone.replace(/\D/g, '').slice(-10)
+  const personKeys = (of: { phones?: string[]; relatives?: string[] }): PersonKeys => ({
+    phones: (of.phones ?? []).map(digits).filter((d) => d.length === 10).map((d) => cipher.digest(`phone|${d}`)),
+    // First and last name, as the matcher compares relatives: a middle name or initial does not make another person.
+    relatives: (of.relatives ?? []).map((r) => nameParts(r)).filter((p) => !!p).map((p) => cipher.digest(`name|${p.first} ${p.last.join('')}`)),
+  })
+  async function scrubListingQuestion(userId: string, taskId: string) {
+    await db.update(tasks).set({ body: cipher.encrypt(ANSWERED_QUESTION_BODY) }).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId), eq(tasks.kind, 'confirm_listing')))
   }
   async function getListing(userId: string, lid: string) {
     const [row] = await db.select().from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
@@ -226,6 +345,11 @@ export function createPeopleSearchStore(
       if (extra.attempts !== undefined) set.attempts = extra.attempts
       if (extra.retryAt !== undefined) set.retryAt = extra.retryAt
       if (extra.needs !== undefined) set.needs = extra.needs
+      if (extra.submittedAt !== undefined) set.submittedAt = extra.submittedAt
+      if (extra.confirmMailAt !== undefined) set.confirmMailAt = extra.confirmMailAt
+      if (extra.recordKnown !== undefined) set.recordKnown = extra.recordKnown
+      // "removed" is a claim: it carries the time the listing's page was read and found gone.
+      set.removedAt = status === 'removed' ? now() : null
       await db.update(peopleSearchListings).set(set).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     },
     async recordSiteStat(siteId, outcome, model) {
@@ -279,7 +403,8 @@ export function createPeopleSearchStore(
         return { listing: (await getListing(userId, existing.id))!, created: false, previous: 'rejected' }
       }
       const listingId = existing?.id ?? id('lst')
-      const fresh = await shot(userId, `${listingId}-${l.now}`, l.screenshot)
+      // A folder per listing, so a listing that turns out to be someone else's can have its screenshots deleted.
+      const fresh = await shot(userId, `${listingId}/${l.now}`, l.screenshot)
       const screenshotKey = fresh ?? existing?.screenshotKey ?? null
       const details = encJson(l.details)
       if (existing) {
@@ -314,7 +439,8 @@ export function createPeopleSearchStore(
       await db.insert(peopleSearchScans).values({ id: scanId, userId, trigger: s.trigger, mode: s.mode, status: 'running', sitesTotal: s.sitesTotal, startedAt: now() })
       return scanId
     },
-    async updateScan(userId, scanId, patch) {
+    async updateScan(userId, scanId, { costUsd, ...rest }) {
+      const patch = { ...rest, ...(costUsd !== undefined ? { costMicros: Math.round(costUsd * 1_000_000) } : {}) }
       if (!Object.keys(patch).length) return
       await db.update(peopleSearchScans).set(patch).where(and(eq(peopleSearchScans.userId, userId), eq(peopleSearchScans.id, scanId)))
     },
@@ -333,8 +459,14 @@ export function createPeopleSearchStore(
     },
     async addSiteResult(userId, scanId, siteId, r) {
       const rid = id('psr')
-      const screenshotKey = await shot(userId, rid, r.screenshot)
-      await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), screenshotKey, reason: r.reason || null, steps: r.steps ?? null, costUsd: r.costUsd ?? null, at: now() })
+      // A results page shows every namesake, so only the newest one per site is kept: the folder is emptied first.
+      const safe = /^[A-Za-z0-9_-]+$/.test(userId) && /^[a-z0-9-]+$/.test(siteId)
+      if (safe && r.screenshot) {
+        await files.deletePrefix?.(`screenshots/${userId}/ps/results/${siteId}/`)
+        await db.update(peopleSearchResults).set({ screenshotKey: null }).where(and(eq(peopleSearchResults.userId, userId), eq(peopleSearchResults.siteId, siteId)))
+      }
+      const screenshotKey = await shot(userId, safe ? `results/${siteId}/${rid}` : rid, r.screenshot)
+      await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), queries: r.queries?.length ? encJson(r.queries) : null, screenshotKey, reason: r.reason || null, steps: r.steps ?? null, costUsd: r.costUsd ?? null, at: now() })
       return rid
     },
     async latestSiteResults(userId) {
@@ -343,7 +475,7 @@ export function createPeopleSearchStore(
         .from(peopleSearchResults)
         .where(eq(peopleSearchResults.userId, userId))
         .orderBy(peopleSearchResults.siteId, desc(peopleSearchResults.at))
-      return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), screenshotKey: r.screenshotKey, at: r.at }))
+      return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), queries: r.queries ? decJson<SiteQuery[]>(r.queries) : [], screenshotKey: r.screenshotKey, at: r.at }))
     },
 
     async addOptOutRun(userId, listingId, run) {
@@ -377,6 +509,127 @@ export function createPeopleSearchStore(
       return rows.map((r) => r.userId)
     },
 
+    personKeys,
+    scrubListingQuestion,
+    async forgetListing(userId, lid) {
+      const l = await getListing(userId, lid)
+      if (!l) return
+      // Taking back "Not me" and saying it again must not lose the digests: the details are already gone by then.
+      const before = l.notMine ?? { phones: [], relatives: [] }
+      const now_ = personKeys(l)
+      const notMine = { phones: [...new Set([...before.phones, ...now_.phones])], relatives: [...new Set([...before.relatives, ...now_.relatives])] }
+      const kept: ListingDetails = { name: '', age: null, locations: [], relatives: [], phones: [], reasons: [], notMine }
+      await db
+        .update(peopleSearchListings)
+        .set({ details: encJson(kept), screenshotKey: null, updatedAt: now() })
+        .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
+      if (l.taskId) await scrubListingQuestion(userId, l.taskId)
+      if (/^[A-Za-z0-9_-]+$/.test(userId) && /^[A-Za-z0-9_-]+$/.test(lid)) await files.deletePrefix?.(`screenshots/${userId}/ps/${lid}/`)
+    },
+    async expireUnanswered(before) {
+      const gone = await db
+        .delete(peopleSearchListings)
+        .where(and(eq(peopleSearchListings.status, 'found'), eq(peopleSearchListings.verdict, 'possible'), isNull(peopleSearchListings.approvedAt), lt(peopleSearchListings.lastSeenAt, before)))
+        .returning({ id: peopleSearchListings.id, userId: peopleSearchListings.userId, taskId: peopleSearchListings.taskId })
+      for (const g of gone) {
+        if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
+        // Its "Is this you?" question goes with it, and so does what the question said about the person.
+        if (!g.taskId) continue
+        await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, g.userId), eq(tasks.id, g.taskId), eq(tasks.status, 'open')))
+        await scrubListingQuestion(g.userId, g.taskId)
+      }
+      return gone.length
+    },
+    async scanSpend(userId, since) {
+      const [row] = await db
+        .select({ micros: sql<number>`coalesce(sum(${peopleSearchScans.costMicros}), 0)`.mapWith(Number) })
+        .from(peopleSearchScans)
+        .where(and(eq(peopleSearchScans.userId, userId), gte(peopleSearchScans.startedAt, since)))
+      return (row?.micros ?? 0) / 1_000_000
+    },
+    async peopleSearchHealth(since) {
+      const n = sql<number>`count(*)::int`
+      const [searches, optOuts, listings] = await Promise.all([
+        db.select({ siteId: peopleSearchResults.siteId, key: peopleSearchResults.outcome, n }).from(peopleSearchResults).where(gte(peopleSearchResults.at, since)).groupBy(peopleSearchResults.siteId, peopleSearchResults.outcome),
+        db
+          .select({ siteId: peopleSearchListings.siteId, kind: peopleSearchOptOuts.kind, key: peopleSearchOptOuts.outcome, n })
+          .from(peopleSearchOptOuts)
+          .innerJoin(peopleSearchListings, and(eq(peopleSearchListings.id, peopleSearchOptOuts.listingId), eq(peopleSearchListings.userId, peopleSearchOptOuts.userId)))
+          .where(and(gte(peopleSearchOptOuts.at, since), eq(peopleSearchOptOuts.dryRun, false)))
+          .groupBy(peopleSearchListings.siteId, peopleSearchOptOuts.kind, peopleSearchOptOuts.outcome),
+        db
+          .select({ siteId: peopleSearchListings.siteId, status: peopleSearchListings.status, needs: peopleSearchListings.needs, n, oldest: sql<number | null>`min(${peopleSearchListings.submittedAt})`.mapWith(Number) })
+          .from(peopleSearchListings)
+          .groupBy(peopleSearchListings.siteId, peopleSearchListings.status, peopleSearchListings.needs),
+      ])
+      const sites = new Map<string, PeopleSearchHealth['sites'][number]>()
+      const at = (siteId: string) => {
+        let s = sites.get(siteId)
+        if (!s) sites.set(siteId, (s = { siteId, searches: {}, optOuts: {}, listings: {}, oldestWaitingAt: null }))
+        return s
+      }
+      const add = (into: Record<string, number>, key: string, count: number) => (into[key] = (into[key] ?? 0) + count)
+      for (const r of searches) add(at(r.siteId).searches, r.key, r.n)
+      for (const r of optOuts) add(at(r.siteId).optOuts, r.kind === 'verify' ? `link ${r.key}` : r.key, r.n)
+      for (const r of listings) {
+        const s = at(r.siteId)
+        add(s.listings, r.status === 'manual' && r.needs ? `manual:${r.needs}` : r.status, r.n)
+        if (['submitted', 'awaiting_email', 'opted_out'].includes(r.status) && r.oldest) s.oldestWaitingAt = Math.min(s.oldestWaitingAt ?? r.oldest, r.oldest)
+      }
+      return { sites: [...sites.values()].sort((a, b) => (a.siteId < b.siteId ? -1 : 1)) }
+    },
+    async clearFindings(userId) {
+      await db.delete(peopleSearchOptOuts).where(eq(peopleSearchOptOuts.userId, userId))
+      const gone = await db.delete(peopleSearchListings).where(eq(peopleSearchListings.userId, userId)).returning({ taskId: peopleSearchListings.taskId })
+      // Open questions and hand-offs about listings that no longer exist are closed, so they cannot be answered.
+      const linked = gone.map((g) => g.taskId).filter((t): t is string => !!t)
+      if (linked.length) await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, userId), inArray(tasks.id, linked), eq(tasks.status, 'open')))
+      // Every "Is this you?" card of this profile, answered or not, described a listing found under the old name.
+      await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, userId), eq(tasks.kind, 'confirm_listing'), eq(tasks.status, 'open')))
+      await db.update(tasks).set({ body: cipher.encrypt(ANSWERED_QUESTION_BODY) }).where(and(eq(tasks.userId, userId), eq(tasks.kind, 'confirm_listing')))
+      await db.delete(peopleSearchResults).where(eq(peopleSearchResults.userId, userId))
+      await db.delete(peopleSearchScans).where(eq(peopleSearchScans.userId, userId))
+      if (/^[A-Za-z0-9_-]+$/.test(userId)) await files.deletePrefix?.(`screenshots/${userId}/ps/`)
+    },
+
+    async getNameChangedAt(userId) {
+      const [row] = await db.select({ at: peopleSearchProfiles.nameChangedAt }).from(peopleSearchProfiles).where(eq(peopleSearchProfiles.userId, userId))
+      return row?.at ?? null
+    },
+    async setNameChangedAt(userId, at) {
+      await db
+        .insert(peopleSearchProfiles)
+        .values({ userId, nameChangedAt: at, updatedAt: now() })
+        .onConflictDoUpdate({ target: peopleSearchProfiles.userId, set: { nameChangedAt: at, updatedAt: now() } })
+    },
+    async hasScan(userId) {
+      const [row] = await db.select({ id: peopleSearchScans.id }).from(peopleSearchScans).where(eq(peopleSearchScans.userId, userId)).limit(1)
+      return !!row
+    },
+    async recordSearchedName(accountId, name) {
+      const t = now()
+      await db
+        .insert(peopleSearchNames)
+        .values({ accountId, nameKey: cipher.digest(nameKey(name)), firstAt: t, lastAt: t })
+        .onConflictDoUpdate({ target: [peopleSearchNames.accountId, peopleSearchNames.nameKey], set: { lastAt: t } })
+    },
+    async searchedNames(accountId, since, name) {
+      const rows = await db.select({ key: peopleSearchNames.nameKey }).from(peopleSearchNames).where(and(eq(peopleSearchNames.accountId, accountId), gte(peopleSearchNames.lastAt, since)))
+      const key = cipher.digest(nameKey(name))
+      return { count: rows.length, known: rows.some((r) => r.key === key) }
+    },
+    async forgetOldNames(before) {
+      return (await db.delete(peopleSearchNames).where(lt(peopleSearchNames.lastAt, before)).returning({ k: peopleSearchNames.nameKey })).length
+    },
+    async saveAttestation(a) {
+      const row = { profileId: a.profileId, byUserId: a.byUserId, relationship: a.relationship, version: a.version, text: a.text, ip: a.ip, at: a.at }
+      await db.insert(dependentAttestations).values(row).onConflictDoUpdate({ target: dependentAttestations.profileId, set: row })
+    },
+    async getAttestation(profileId) {
+      const [row] = await db.select().from(dependentAttestations).where(eq(dependentAttestations.profileId, profileId))
+      return row ?? null
+    },
+
     async deletePeopleSearch(tx, userId) {
       const n = async (table: typeof peopleSearchScans | typeof peopleSearchResults | typeof peopleSearchListings | typeof peopleSearchOptOuts) =>
         (await tx.delete(table).where(eq(table.userId, userId)).returning({ k: table.id })).length
@@ -386,6 +639,12 @@ export function createPeopleSearchStore(
         peopleSearchListings: await n(peopleSearchListings),
         peopleSearchOptOuts: await n(peopleSearchOptOuts),
         peopleSearchProfiles: (await tx.delete(peopleSearchProfiles).where(eq(peopleSearchProfiles.userId, userId)).returning({ k: peopleSearchProfiles.userId })).length,
+        // The names this account had searched go with the account. Deleting a dependent does not take its entry off
+        // the account that vouched for it: otherwise one seat could be used to look up person after person. What stays
+        // is a keyed hash of the name, for a year (forgetOldNames).
+        peopleSearchNames: (await tx.delete(peopleSearchNames).where(eq(peopleSearchNames.accountId, userId)).returning({ k: peopleSearchNames.nameKey })).length,
+        // The statement made for this profile, if it is a dependent.
+        dependentAttestations: (await tx.delete(dependentAttestations).where(eq(dependentAttestations.profileId, userId)).returning({ k: dependentAttestations.profileId })).length,
       }
     },
   }

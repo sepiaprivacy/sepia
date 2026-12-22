@@ -77,6 +77,8 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
   const dateSites = sitesRequiring(sites, 'birthDate')
   const ageSearch = sites.filter((s) => s.searchInputs?.includes('age')).map((s) => s.name)
   const removal = 'People-search sites, to find your listing and remove it'
+  // Other names and past cities are typed into a site's own search, like the legal name and current city. Nothing else.
+  const searching = 'People-search sites, typed into their search to find your listings'
 
   const f = (d: Omit<FieldDisclosure, 'storage' | 'sites'> & { sites?: string[]; storage?: string }): FieldDisclosure => ({ storage: STORED, sites: [], ...d })
 
@@ -130,22 +132,20 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
     otherNames: f({
       id: 'otherNames',
       label: 'Other names',
-      why: 'A maiden name, nickname or earlier name helps your agent recognise listings filed under it.',
-      usedFor: ['matching'],
-      sentTo: [],
+      why: 'Brokers keep old names. Your agent also searches people-search sites under a maiden name, nickname or earlier name you list, and recognises listings filed under it.',
+      usedFor: ['search', 'matching'],
+      sentTo: [searching],
       required: false,
-      withoutIt: 'Listings under another name may be missed or need your answer.',
-      storage: `${STORED} ${NOT_SENT}`,
+      withoutIt: 'Listings under another name are not looked for, and one that turns up may need your answer.',
     }),
     pastCities: f({
       id: 'pastCities',
       label: 'Places you lived before',
-      why: 'Listings keep old addresses. A past city that matches tells your agent a listing is you.',
-      usedFor: ['matching'],
-      sentTo: [],
+      why: 'Listings keep old addresses. Your agent also searches people-search sites for you in the cities you list, and a past city that matches tells it a listing is you.',
+      usedFor: ['search', 'matching'],
+      sentTo: [searching],
       required: false,
-      withoutIt: 'Your agent asks you about more listings.',
-      storage: `${STORED} ${NOT_SENT}`,
+      withoutIt: 'Listings at an old address are not looked for, and your agent asks you about more listings.',
     }),
     relatives: f({
       id: 'relatives',

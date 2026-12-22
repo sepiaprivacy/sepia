@@ -129,6 +129,18 @@ OPT_OUT = f"""<!doctype html><html><head><title>Acme People - Opt out</title>{_S
 <h1>Opt out</h1><form action="/optout" method="post"><label>Listing URL <input name="listingUrl"></label>
 <label>Email <input name="email"></label><button type="submit">Remove</button></form></body></html>"""
 
+# An opt-out that makes you choose: two people with the name, each with its own remove button.
+OPT_OUT_CHOOSE = f"""<!doctype html><html><head><title>Acme People - Which record?</title>{_STYLE}</head><body>
+<h1>Choose the record to remove</h1>
+<form action="/optout-choose" method="post">
+<div class="card"><h2><a href="/person/jane-q-public-oakland-ca">Jane Q Public, 38</a></h2>
+  <p>Lives in Oakland, CA.</p><p>Related to: Riley Public</p>
+  <button type="submit" name="record" value="oakland">Remove this record</button></div>
+<div class="card"><h2><a href="/person/jane-public-austin-tx">Jane Public, 71</a></h2>
+  <p>Lives in Austin, TX.</p>
+  <button type="submit" name="record" value="austin">Remove this record</button></div>
+</form></body></html>"""
+
 # A fake human check. `/challenge` clears itself after a moment (title and widget both go away), so a `wait_for_person`
 # call returns; `/challenge-stuck` never clears, so the wait times out.
 CHALLENGE = f"""<!doctype html><html><head><title>Just a moment...</title>{_STYLE}</head><body>
@@ -160,7 +172,7 @@ PAGES = {
 	'/confirm': CONFIRM, '/confirm-button': CONFIRM_BUTTON, '/confirm-expired': CONFIRM_EXPIRED, '/confirm-expired-thanks': CONFIRM_EXPIRED_THANKS,
 	'/frame-inner': FRAME_INNER,
 	'/challenge': CHALLENGE, '/challenge-stuck': CHALLENGE_STUCK, '/badge': RECAPTCHA_BADGE,
-	'/people': PEOPLE_SEARCH, '/people/results': PEOPLE_RESULTS, '/optout': OPT_OUT,
+	'/people': PEOPLE_SEARCH, '/people/results': PEOPLE_RESULTS, '/optout': OPT_OUT, '/optout-choose': OPT_OUT_CHOOSE,
 	'/person/jane-q-public-oakland-ca': _listing('Jane Q Public', 38, 'Oakland, CA'),
 	'/person/jane-public-austin-tx': _listing('Jane Public', 71, 'Austin, TX'),
 }
@@ -199,6 +211,12 @@ def start_fixture_site(host: str = '127.0.0.1', port: int = 0) -> FixtureSite:
 
 		def do_GET(self) -> None:  # noqa: N802
 			site.visits.append(self.path)
+			# A removed listing on a site that sends you back to its search page instead of saying so.
+			if self.path == '/person/removed-and-redirected':
+				self.send_response(302)
+				self.send_header('location', '/people')
+				self.end_headers()
+				return
 			page = PAGES.get(self.path.split('?')[0])
 			if self.path.split('?')[0] == '/embeds-frame':
 				# The same server by its other name: 127.0.0.1 and localhost are different sites to the browser.

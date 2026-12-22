@@ -24,6 +24,7 @@ from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
 from .results import read_results
+from .seen import clicked_another, picked_on_page, same_name_shown
 from .search import CandidateReport, SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
 
 log = logging.getLogger('sepia.browser.agent')
@@ -302,7 +303,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	model = req.model or settings.model
 	own_mode = settings.provider == 'own'
 	meter = Meter()
-	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds)
+	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=str(req.identify.get('name') or '') or None)
 
 	def result(outcome: FormOutcome, notes: str, *, final_url: str | None = None, shot: str | None = None, steps: int = 0, confirmation: str = '', reason: str = '', missing: tuple[Missing, ...] = ()) -> FillResult:
 		return FillResult(
@@ -437,7 +438,18 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		)
 	)
 	notes = d.notes if not meter.last_error or d.outcome == 'submitted' else f'{d.notes} Model: {meter.last_error}.'
-	return result(d.outcome, notes, final_url=final_url, shot=shot, steps=steps, confirmation=d.confirmation, reason=d.reason, missing=d.missing)
+	out = result(d.outcome, notes, final_url=final_url, shot=shot, steps=steps, confirmation=d.confirmation, reason=d.reason, missing=d.missing)
+	# What code saw, whatever the model says: the values that were typed, and what the pages printed.
+	out.typedKeys = sorted(tools.typed_keys)
+	# Only when every page of the run was read: a page nobody saw may have been the one with the list of people.
+	if req.identify and tools.pages and not tools.pages_missed:
+		out.sameNameShown = same_name_shown(str(req.identify.get('name', '')), tools.pages)
+	# Which record the run chose, as it reported it, and whether a page of the run printed such a record. The caller
+	# checks it against the listing that was approved.
+	if report is not None and req.identify:
+		out.picked, out.fitting = report.picked, max(0, report.fitting)
+		out.pickedOnPage = report.picked is not None and picked_on_page(report.picked, tools.pages) and not clicked_another(report.picked, tools.clicked)
+	return out
 
 
 def _supplied(values: dict[str, str | list[str]]) -> tuple[str, ...]:
@@ -650,7 +662,7 @@ async def _read_listings(req: SearchRequest, settings: Settings) -> SearchResult
 			if shot is None or not await challenge_cleared(session):
 				continue
 			text = await evaluate(session, 'document.body ? document.body.innerText : ""')
-			pages.append(ListingPage(url=url, text=str(text or '')[:_PAGE_TEXT_MAX], screenshot=shot))
+			pages.append(ListingPage(url=url, finalUrl=await _final_url(session), text=str(text or '')[:_PAGE_TEXT_MAX], screenshot=shot))
 	except Exception as e:
 		error = redact(f'{type(e).__name__}: {e}', settings)[:200]
 		log.error('could not read listings: %s', error)
@@ -658,6 +670,14 @@ async def _read_listings(req: SearchRequest, settings: Settings) -> SearchResult
 		await _close_provider(provider)
 		shutil.rmtree(workdir, ignore_errors=True)
 	return SearchResult(outcome='found' if pages else 'failed', candidates=[], finalUrl=None, screenshot=None, notes=error or f'Read {len(pages)} of {len(req.readUrls)} listing pages.', steps=0, model='', seconds=round(time.monotonic() - started, 1), pages=pages)
+
+
+async def _final_url(session: BrowserSession) -> str | None:
+	"""The address the browser is on now, so the caller can tell a listing's page from wherever a redirect led."""
+	try:
+		return await asyncio.wait_for(session.get_current_page_url(), timeout=10)
+	except Exception:
+		return None
 
 
 async def _listing_screenshot(session: BrowserSession, url: str, domains: list[str]) -> str | None:

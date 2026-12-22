@@ -25,10 +25,16 @@ describe('personal field registry', () => {
     const f = personalFields(SITES)
     expect(disclosureLine(f.legalName).sentTo).toBe('Sent to every data broker we write to; people-search sites, to find your listing and remove it')
     expect(f.emails.sentTo).toEqual(['Every data broker we write to (confirmed addresses only)'])
-    for (const id of ['pastCities', 'relatives', 'phones', 'otherNames'] as const) {
+    for (const id of ['relatives', 'phones'] as const) {
       expect(f[id].sentTo).toEqual([])
       expect(f[id].usedFor).toEqual(['matching'])
       expect(disclosureLine(f[id]).sentTo).toBe('Never sent anywhere')
+    }
+    // Other names and past cities are searched for (apps/api people-search), so the sites' search boxes receive them.
+    for (const id of ['otherNames', 'pastCities'] as const) {
+      expect(f[id].usedFor).toEqual(['search', 'matching'])
+      expect(f[id].sentTo).toEqual(['People-search sites, typed into their search to find your listings'])
+      expect(f[id].storage).not.toMatch(/Never sent/)
     }
   })
 

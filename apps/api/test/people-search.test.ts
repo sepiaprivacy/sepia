@@ -44,6 +44,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     token = await h.signIn('jordan@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Testperson', agree: true })
     otherToken = await h.signIn('bob@example.com')
     other = (await h.callAs<Me>(otherToken, 'GET', '/api/me')).json.user!.id
     h.setToken(token)
@@ -62,6 +63,13 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     }
     throw new Error('scan did not finish')
   }
+
+  it('says what the free audit covers from the catalog, not from copy', async () => {
+    const facts = (await h.call<{ auditSites: string[]; searchable: number; catalog: number }>('GET', '/api/people-search/coverage')).json
+    expect(facts.auditSites).toEqual(auditSites().map((s) => s.name))
+    expect(facts.searchable).toBe(scanSites().length)
+    expect(facts.auditSites.length).toBeLessThan(facts.catalog)
+  })
 
   it('needs a session and a profile', async () => {
     expect((await h.callAs(null, 'GET', '/api/people-search')).status).toBe(401)
@@ -138,9 +146,9 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     await h.deps.store.setModeOverride(me, 'auto')
     browser.searches.length = 0
     const before = browser.searchScript
-    browser.searchScript = (req, n) => (req.readUrls ? { outcome: 'found', pages: req.readUrls.map((url) => ({ url, text: 'Jordan Testperson, Fresno, CA. Relatives: Riley Testperson. Used to live in Oakland, CA', screenshot: null })) } : before(req, n))
+    browser.searchScript = (req, n) => (req.readUrls ? { outcome: 'found', pages: req.readUrls.map((url) => ({ url, text: 'Jordan Testperson, age 38, Fresno, CA. Relatives: Riley Testperson. Used to live in Oakland, CA', screenshot: null })) } : before(req, n))
     const model = scriptedModel()
-    model.queue((v) => call('open_listings', { ids: [v.prompt.match(/^(L\d+) \|/m)![1]!] }), (v) => call('report_facts', { id: v.lastResults[0]!.match(/Listing (L\d+)/)![1]!, places: ['Oakland, CA'], relatives: ['Riley Testperson'] }))
+    model.queue((v) => call('open_listings', { ids: [v.prompt.match(/^(L\d+) \|/m)![1]!] }), (v) => call('report_facts', { id: v.lastResults[0]!.match(/Listing (L\d+)/)![1]!, age: 38, places: ['Oakland, CA'], relatives: ['Riley Testperson'] }))
     h.deps.harness = model.harness
     await h.call('POST', '/api/people-search/scan')
     await drainScans()
@@ -171,27 +179,83 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     expect(await handleInbound(h.deps, mail('no-reply@searchpeoplefree.com'))).toMatchObject({ authentic: false })
   })
 
-  it('the monthly re-scan opens a missing listing before calling it gone, and reopens one that came back', async () => {
+  it('a re-scan calls a listing removed only when its own page says so; one that returns is opened again; one still up is sent again', async () => {
     const [a, b] = (await h.deps.store.listListings(me)).filter((x) => x.siteId === SITE)
-    await h.deps.store.setListingStatus(me, a!.id, 'opted_out')
-    await h.deps.store.setListingStatus(me, b!.id, 'opted_out')
+    await h.deps.store.setListingStatus(me, a!.id, 'opted_out', { submittedAt: Date.now() })
+    await h.deps.store.setListingStatus(me, b!.id, 'opted_out', { submittedAt: Date.now() })
     let page: string | null = null
+    // Where the browser ended: the listing's own address, unless the site sent it elsewhere.
+    let landed: string | null | undefined
     browser.searchScript = (req) => {
-      if (req.readUrls) return { outcome: 'found', pages: page === null ? [] : req.readUrls.map((url) => ({ url, text: page!, screenshot: null })) }
+      if (req.readUrls) return { outcome: 'found', pages: page === null ? [] : req.readUrls.map((url) => ({ url, finalUrl: landed === undefined ? url : landed, text: page!, screenshot: null })) }
       return req.url.startsWith('https://www.searchpeoplefree.com/find/jordan-testperson/') ? { outcome: 'found', candidates: [cand(a!.listingUrl.split('/find/')[1]!, { age: 38, locations: ['Oakland, CA'] })] } : { outcome: 'none' }
     }
     const scan = async () => runScan(h.deps, { userId: me, scanId: await h.deps.store.createScan(me, { trigger: 'scheduled', mode: 'auto', sitesTotal: 1 }), siteIds: [SITE] })
     const status = async (id: string) => (await h.deps.store.getListing(me, id))!.status
+    const removed = async () => (await report()).totals
     await scan()
     expect(await status(b!.id)).toBe('opted_out') // its page could not be read: nothing is claimed
     page = 'Jordan Testperson lives in Fresno, CA'
     await scan()
     expect(await status(b!.id)).toBe('opted_out') // still up, only not on the first results page
+    // Pages that fail to show the person prove nothing: a block page, an error, the home page, a page still loading.
+    for (const text of ['Access denied. Error 1020.', 'Just a moment... checking your browser', '', 'Find anyone. Search by name, phone or address.', '502 Bad Gateway', 'Testperson family records: 14 people found']) {
+      page = text
+      await scan()
+      expect(await status(b!.id), text).toBe('opted_out')
+    }
+    // Words that sound like "gone" on a page that is about something else: an area code, a search hint, a footer, a
+    // firewall, a FAQ. And a real "not found" page that the browser only reached by being sent somewhere else.
+    for (const text of [
+      'Popular searches: (404) 555-0134, (212) 555-0188. Residents of 404 Elm Street.',
+      'Person not found? Try a different spelling.',
+      'Error 404. The requested URL was rejected. Please consult with your administrator. Your support ID is 1234.',
+      `Search millions of public records. ${'Find people by name, phone or address. '.repeat(12)} If your record has been removed it can take 72 hours. What if a record was removed? Page not found.`,
+    ]) {
+      page = text
+      await scan()
+      expect(await status(b!.id), text).toBe('opted_out')
+    }
     page = 'This record is no longer available.'
+    for (const elsewhere of ['https://www.searchpeoplefree.com/', 'https://www.searchpeoplefree.com/find?notfound=1', null]) {
+      landed = elsewhere
+      await scan()
+      expect(await status(b!.id), String(elsewhere)).toBe('opted_out')
+    }
+    expect(await removed()).toMatchObject({ removed: 0, checking: 2, optedOut: 0 }) // "the site confirmed" is not "removed"
+    landed = undefined
     await scan()
-    const after = new Map((await h.deps.store.listListings(me)).map((l) => [l.id, l.status]))
-    expect(after.get(a!.id)).toBe('reappeared')
-    expect(after.get(b!.id)).toBe('removed')
+    expect(await status(b!.id)).toBe('removed')
+    expect((await h.deps.store.getListing(me, b!.id))!.removedAt).toBeGreaterThan(0)
+    expect(await removed()).toMatchObject({ removed: 1, checking: 1 })
+    // Seen again a day after the opt-out: sites take days, so nothing changes yet.
+    expect(await status(a!.id)).toBe('opted_out')
+
+    // A week on and still listed: that try failed. It is sent again and the attempt is counted.
+    await h.deps.store.setListingStatus(me, a!.id, 'opted_out', { submittedAt: Date.now() - 8 * 86_400_000 })
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 1 })
+    // Sent again and still up a week later, twice more: the third failed round ends it, with one task for the person
+    // and a line the operator's report counts. It does not loop.
+    await h.deps.store.setListingStatus(me, a!.id, 'submitted', { submittedAt: Date.now() - 8 * 86_400_000 })
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 2 })
+    await h.deps.store.setListingStatus(me, a!.id, 'awaiting_email', { submittedAt: Date.now() - 8 * 86_400_000 })
+    await scan()
+    const gaveUp = await h.deps.store.getListing(me, a!.id)
+    expect(gaveUp).toMatchObject({ status: 'failed', attempts: 3 })
+    expect(await h.deps.store.getTask(me, gaveUp!.taskId!)).toMatchObject({ status: 'open', kind: 'form_blocked', title: expect.stringMatching(/yourself/) })
+    const still = await h.deps.db.$client`select data from events where user_id = ${me} and kind = 'ps_still_listed' order by at`
+    expect(still.map((e) => (e.data as { gaveUp: boolean }).gaveUp)).toEqual([false, false, true])
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'failed', attempts: 3 }) // seen again: nothing more happens
+
+    // Verified gone, then back in the results: opened again.
+    await h.deps.store.setListingStatus(me, a!.id, 'removed')
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'reappeared', attempts: 0, removedAt: null })
+    const feed = await h.deps.db.$client`select summary from events where user_id = ${me} and kind = 'ps_listing_reappeared'`
+    expect(feed.at(-1)!.summary).toMatch(/back after it was removed/)
   })
 
   it('schedules scans per customer: first scan, nothing while fresh, then monthly; retries failed sites daily', async () => {

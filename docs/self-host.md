@@ -103,6 +103,22 @@ Containers restart on their own after a reboot once Docker is running (`restart:
   ```
 - The agent sends legal requests in your name, only from fixed templates, and never uploads ID documents.
 
+## Turn on people-search removals
+
+Out of the box Sepia only looks: it searches people-search sites, keeps a screenshot of each listing and asks "Is this
+you?". Nothing is submitted to a site (`PEOPLE_SEARCH_MODE=dry_run`), so you can see what it found first.
+
+To have it send the opt-outs, set this in `.env` and start Sepia again:
+
+```sh
+PEOPLE_SEARCH_MODE=approve
+```
+
+From then on, each listing you confirm with "Yes, that's me" gets its opt-out form submitted, the confirmation email
+is opened, and a later scan reads the listing's page. A listing is shown as gone only when that page says the record
+is no longer there. Opt-out forms need an AI key (`OPENROUTER_API_KEY`); the search alone does not. Where a site's
+form lists several people who could be you, Sepia stops and asks instead of guessing.
+
 ## Use your own browser (recommended)
 
 The people-search audit reads sites with plain code and needs no AI key. Many of those sites turn away the browser

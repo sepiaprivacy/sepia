@@ -45,7 +45,10 @@ export function createFakeBrowser(script: FillScript = () => ({ outcome: 'submit
     async fill(req) {
       browser.calls.push(structuredClone(req))
       const r = browser.script(req, browser.calls.length)
-      return { finalUrl: req.url, screenshot: null, notes: '', steps: 3, model: 'fake-browser', seconds: 1, ...r }
+      // What the real service's own code reports. By default the fake is an honest run on a form that takes every
+      // value (the listing's link too), and a record it says it chose was on the page. A script overrides any of it.
+      const seen = { typedKeys: Object.keys(req.values), pickedOnPage: !!r.picked, sameNameShown: 1 }
+      return { finalUrl: req.url, screenshot: null, notes: '', steps: 3, model: 'fake-browser', seconds: 1, ...seen, ...r }
     },
     async search(req) {
       browser.searches.push(structuredClone(req))

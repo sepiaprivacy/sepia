@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
+import type { FillResult } from '@sepia/contracts'
 import { brokers as registry } from '@sepia/broker-data'
-import { envPeopleSearchMode, effectiveMode, optOutValues, searchFor } from '../src/people-search.ts'
+import { checkPick, envPeopleSearchMode, effectiveMode, identifyFacts, optOutValues, searchFor, searchVariants, splitName } from '../src/people-search.ts'
 import { getSite } from '@sepia/broker-data/people-search'
 import { createAgentRunner } from '../src/index.ts'
 import { createBrokerDirectory } from '../src/brokers.ts'
 import { linksIn } from '../src/tools.ts'
-import { call, inbound } from '../src/testing/index.ts'
+import { call, inbound, type FillScript } from '../src/testing/index.ts'
 import { BROKERS, DAY, setup, T0, USER } from './fixture.ts'
 
 const SPOKEO_LISTING = 'https://www.spokeo.com/Jordan-Lee/California/Oakland/p1234'
@@ -15,11 +16,17 @@ function withListing(s: ReturnType<typeof setup>, over: Partial<Parameters<typeo
 }
 
 describe('people-search helpers', () => {
-  it('mode defaults to dry_run; a typo never turns submitting on; the operator override wins', () => {
+  it('hosted defaults to approve, everywhere else to dry_run; a typo never turns submitting on; auto is the operator\'s, per profile', () => {
     expect(envPeopleSearchMode({})).toBe('dry_run')
-    expect(envPeopleSearchMode({ PEOPLE_SEARCH_MODE: 'AUTO' })).toBe('auto')
-    expect(envPeopleSearchMode({ PEOPLE_SEARCH_MODE: 'autoo' })).toBe('dry_run')
+    expect(envPeopleSearchMode({ MODE: 'self' })).toBe('dry_run')
+    expect(envPeopleSearchMode({ MODE: 'cloud' })).toBe('approve')
+    expect(envPeopleSearchMode({ MODE: 'self', PEOPLE_SEARCH_MODE: 'approve' })).toBe('approve')
+    expect(envPeopleSearchMode({ MODE: 'cloud', PEOPLE_SEARCH_MODE: 'dry_run' })).toBe('dry_run')
+    expect(envPeopleSearchMode({ MODE: 'cloud', PEOPLE_SEARCH_MODE: 'aprove' })).toBe('dry_run')
+    // Never a default for everyone: the environment cannot turn on removal without asking.
+    expect(envPeopleSearchMode({ MODE: 'cloud', PEOPLE_SEARCH_MODE: 'AUTO' })).toBe('approve')
     expect(effectiveMode({ PEOPLE_SEARCH_MODE: 'dry_run' }, 'approve')).toBe('approve')
+    expect(effectiveMode({ MODE: 'cloud' }, 'auto')).toBe('auto')
   })
 
   it('builds a search with only name, city and state (and age only when the site takes it)', () => {
@@ -47,6 +54,37 @@ describe('people-search helpers', () => {
     expect(Object.values(mylife)).not.toContain('03/14/1988')
     expect(optOutValues(p, 'https://www.mylife.com/jordan-lee/e123', getSite('mylife')!, {})).not.toHaveProperty('birthYear')
     expect(optOutValues(p, 'https://checkpeople.com/x', getSite('checkpeople')!, birth)).toMatchObject({ dateOfBirth: '03/14/1988', birthYear: '1988' })
+  })
+
+  it('a title or a Jr is never taken for the surname, in searches or on forms', () => {
+    expect(splitName('John Smith Jr.')).toEqual({ first: 'John', last: 'Smith' })
+    expect(splitName('Dr. Alan Reed')).toEqual({ first: 'Alan', last: 'Reed' })
+    expect(splitName('Mary Smith-Jones')).toEqual({ first: 'Mary', last: 'Smith-Jones' })
+    expect(splitName('Maria de la Cruz')).toEqual({ first: 'Maria', last: 'de la Cruz' })
+    // A lone "Van" or "Le" before a Vietnamese family name is a middle name: the site is asked for the surname Nguyen.
+    expect(splitName('Minh Van Nguyen')).toEqual({ first: 'Minh', last: 'Nguyen' })
+    expect(splitName('Anna Le Tran')).toEqual({ first: 'Anna', last: 'Tran' })
+    expect(splitName('Erik Van Dyke')).toEqual({ first: 'Erik', last: 'Van Dyke' })
+    expect(optOutValues({ legalName: 'Minh Van Nguyen', replyTo: 'm@mail.test' }, SPOKEO_LISTING)).toMatchObject({ firstName: 'Minh', lastName: 'Nguyen', fullName: 'Minh Van Nguyen' })
+    expect(searchFor(getSite('spokeo')!, { legalName: 'John Smith Jr.' })).toEqual({ url: 'https://www.spokeo.com/John-Smith', inputs: { fullName: 'John Smith', firstName: 'John', lastName: 'Smith' } })
+    expect(optOutValues({ legalName: 'John Smith Jr.', replyTo: 'j@mail.test' }, SPOKEO_LISTING)).toMatchObject({ firstName: 'John', lastName: 'Smith', fullName: 'John Smith Jr.' })
+  })
+
+  it('searches the other names and past cities too, capped, and never the same search twice', () => {
+    const person = { legalName: 'Mary Jones', city: 'Austin', region: 'TX' }
+    const hints = { otherNames: ['Mary Quillfeather', 'Molly Jones'], pastCities: [{ city: 'Columbus', region: 'OH' }, { city: 'Dayton', region: 'OH' }] }
+    const byCity = searchVariants(getSite('searchpeoplefree')!, person, hints)
+    expect(byCity.map((v) => v.label)).toEqual(['Mary Jones in Austin, TX', 'Mary Quillfeather in Austin, TX', 'Molly Jones in Austin, TX', 'Mary Jones in Columbus, OH'])
+    expect(byCity[3]!.url).toBe('https://www.searchpeoplefree.com/find/mary-jones/oh/columbus')
+    expect(searchVariants(getSite('searchpeoplefree')!, person, hints, 1).map((v) => v.label)).toEqual(['Mary Jones in Austin, TX', 'Mary Quillfeather in Austin, TX'])
+    // Spokeo's search takes a name only: an old city would be the same search again.
+    expect(searchVariants(getSite('spokeo')!, person, hints, 6).map((v) => v.label)).toEqual(['Mary Jones', 'Mary Quillfeather', 'Molly Jones'])
+    expect(searchVariants(getSite('spokeo')!, person, {}, 3)).toHaveLength(1)
+    expect(searchVariants(getSite('nuwber')!, person, hints)).toEqual([])
+    // A surname that can be read two ways is searched both ways, the likelier one first.
+    const twoWays = searchVariants(getSite('spokeo')!, { legalName: 'Minh Van Nguyen' }, {}, 3)
+    expect(twoWays.map((v) => [v.label, v.url])).toEqual([['Minh Van Nguyen', 'https://www.spokeo.com/Minh-Nguyen'], ['Minh Van Nguyen (surname Van Nguyen)', 'https://www.spokeo.com/Minh-Van%20Nguyen']])
+    expect(searchVariants(getSite('spokeo')!, { legalName: 'Minh Van Nguyen' }, {}, 0)).toHaveLength(1)
   })
 
   it('finds links in text and html', () => {
@@ -197,6 +235,160 @@ describe('people_search_opt_out', () => {
   })
 })
 
+// The form may show several people and make the browser choose. The model chooses; code checks what it chose.
+describe('the record an opt-out acts on', () => {
+  const NOW = Date.UTC(2027, 0, 4)
+  const mine = { listingUrl: 'https://www.beenverified.com/people/john-smith/p-1', name: 'John Smith', age: 36, locations: ['Columbus, OH', 'Dayton, OH'], relatives: ['Mary Smith'], phones: ['614-555-0100'] }
+  it('the browser gets what the listing showed to recognise it, without the phone', () => {
+    expect(identifyFacts(mine)).toEqual({ name: 'John Smith', age: '36', places: ['Columbus, OH', 'Dayton, OH'], relatives: ['Mary Smith'] })
+    expect(identifyFacts({ name: 'John Smith' })).toEqual({ name: 'John Smith' })
+  })
+
+  // `picked` and `fitting` are the model's word. `typedKeys`, `pickedOnPage` and `sameNameShown` are what the browser
+  // service's own code saw. Only the second kind can make a run count.
+  type Seen = Pick<FillResult, 'picked' | 'fitting' | 'typedKeys' | 'pickedOnPage' | 'sameNameShown'>
+  const ownLink = { url: 'https://beenverified.com/people/john-smith/p-1/', name: 'J Smith', age: null, locations: [], relatives: [] }
+  const right = { url: null, name: 'John Smith', age: 36, locations: ['Dayton, OH'], relatives: ['Mary Smith'] }
+  const father = { url: null, name: 'John Smith', age: 71, locations: ['Columbus, OH'], relatives: ['Mary Smith'] }
+  const noLink = ['firstName', 'lastName', 'email']
+  type Case = [what: string, result: Seen, step: 'form' | 'link', ok: boolean, known?: boolean]
+  const cases: Case[] = [
+    ['the listing link was typed into the form', { typedKeys: [...noLink, 'listingUrl'], sameNameShown: 1 }, 'form', true],
+    ["the listing's own link, on a page the run saw", { picked: ownLink, pickedOnPage: true, fitting: 1 }, 'form', true],
+    ["the listing's own link, only repeated back by the model", { picked: ownLink, pickedOnPage: false, fitting: 1 }, 'form', false],
+    ["the listing's own link, but two records fitted", { picked: ownLink, pickedOnPage: true, fitting: 2 }, 'form', false],
+    ['the same person by age, places and a relative, on the page', { picked: right, pickedOnPage: true, fitting: 1 }, 'form', true],
+    ['the same person by the facts, but on no page of the run', { picked: right, pickedOnPage: false, fitting: 1 }, 'form', false],
+    ['the father: same name, city, phone and relative, another age', { picked: father, pickedOnPage: true, fitting: 1 }, 'form', false],
+    ['the father reported, though the link was typed too', { picked: father, pickedOnPage: true, typedKeys: ['listingUrl'] }, 'form', false],
+    ['a namesake in the same city with no age shown', { picked: { ...father, age: null, relatives: [] }, pickedOnPage: true, fitting: 1 }, 'form', false],
+    ['the wife', { picked: { url: null, name: 'Mary Smith', age: 35, locations: ['Columbus, OH'], relatives: ['John Smith'] }, pickedOnPage: true, fitting: 1 }, 'form', false],
+    ['two records fit, even when it chose one that looks right', { picked: right, pickedOnPage: true, fitting: 2 }, 'form', false],
+    ['no link typed, a person shown, and no word on what was chosen', { typedKeys: noLink, sameNameShown: 1, picked: null, fitting: 0 }, 'form', false],
+    ['no link typed, a list of namesakes shown, no word', { typedKeys: noLink, sameNameShown: 3 }, 'form', false],
+    ['a form that only takes an email: no page showed anyone of that name', { typedKeys: ['email'], sameNameShown: 0 }, 'form', true],
+    ['a browser service that reports nothing of what it saw', {}, 'form', false],
+    ['a run where a page could not be read: unknown is not "nobody shown"', { typedKeys: ['email'], sameNameShown: null }, 'form', false],
+    ['the same on a confirmation page', { typedKeys: [], sameNameShown: null }, 'link', false, true],
+    ['a browser service that reports nothing, on a confirmation page', {}, 'link', false, true],
+    // The page behind a confirmation link.
+    ['a confirmation page that names nobody', { typedKeys: [], sameNameShown: 0 }, 'link', true],
+    ['a confirmation page naming the one record the form was told about', { typedKeys: [], sameNameShown: 1 }, 'link', true, true],
+    ['a page naming one person, after a form that never said which record', { typedKeys: ['email'], sameNameShown: 1 }, 'link', false, false],
+    ['a confirmation page that lists two people with the name, no word', { typedKeys: [], sameNameShown: 2 }, 'link', false, true],
+    ['a confirmation page where the record chosen is checked', { picked: right, pickedOnPage: true, fitting: 1, sameNameShown: 2 }, 'link', true, false],
+  ]
+  it.each(cases)('%s', (_what, result, step, ok, known) => {
+    expect(checkPick({ ...mine, ...(known === undefined ? {} : { recordKnown: known }) }, result, step, NOW).ok).toBe(ok)
+  })
+
+  function pickSetup(fill: FillScript) {
+    const s = setup({ fill })
+    s.store.modes.set(USER, 'auto')
+    const id = s.store.addListing(USER, { siteId: 'beenverified', status: 'confirmed', approved: true, ...mine })
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    return { s, id }
+  }
+
+  it('the facts go along as read-only data, never among the values the browser may type', async () => {
+    const { s } = pickSetup(() => ({ outcome: 'submitted', picked: { url: mine.listingUrl, name: 'John Smith', age: 36, locations: [], relatives: [] }, fitting: 1 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const sent = s.browser.calls[0]!
+    expect(sent.identify).toEqual({ name: 'John Smith', age: '36', places: ['Columbus, OH', 'Dayton, OH'], relatives: ['Mary Smith'] })
+    expect(JSON.stringify(sent.values)).not.toMatch(/Mary Smith|Dayton|36|614/)
+    expect(s.store.listings[0]).toMatchObject({ status: 'awaiting_email', submittedAt: T0 })
+  })
+
+  it('the wrong record: not counted as submitted, never retried blind, the customer is asked once', async () => {
+    const { s } = pickSetup(() => ({ outcome: 'submitted', picked: { url: null, name: 'John Smith', age: 71, locations: ['Columbus, OH'], relatives: ['Mary Smith'] }, fitting: 1 }))
+    const res = await s.runner.runTurn(USER, { type: 'tick' })
+    expect(res.toolCalls.find((c) => c.tool === 'people_search_opt_out')?.ok).toBe(false)
+    expect(s.browser.calls).toHaveLength(1) // no second try on the stronger model
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick', approved: true })
+    const tasks = s.store.tasks.filter((t) => t.kind === 'form_blocked')
+    expect(tasks).toHaveLength(1)
+    expect(tasks[0]!.title).toBe('Which BeenVerified record is yours?')
+    expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')).toMatchObject({ data: { reason: 'mismatch', submitted: true } })
+    // When the form went out is kept, so the confirmation email is recognised as this listing's and not the next one's.
+    expect(s.store.listings[0]).toMatchObject({ submittedAt: T0, confirmMailAt: null })
+    // Its confirmation email will not be opened: the listing does not wait for mail.
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(1)
+    const mid = s.store.deliverPeopleSearch(USER, s.store.listings[0]!.id, inbound({ from: 'no-reply@beenverified.com', to: 'jordan.k7x2@mail.test', subject: 'Confirm', text: 'https://www.beenverified.com/optout/confirm?t=1' }))
+    s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: 'https://www.beenverified.com/optout/confirm?t=1' }))
+    const after = await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
+    expect(after.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    expect(s.browser.calls).toHaveLength(1)
+    expect(await s.store.unhandledInbound(USER)).toEqual([])
+  })
+
+  it('more than one fitting record: the browser stops, nothing is sent, the customer is asked', async () => {
+    const { s } = pickSetup(() => ({ outcome: 'blocked', picked: null, fitting: 2, notes: 'Two John Smiths, 36, in Columbus.' }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(1)
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+    expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')).toMatchObject({ data: { reason: 'ambiguous', submitted: false } })
+    expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')!.summary).toMatch(/Nothing was sent/)
+  })
+
+  it('a listing that shows no age is checked against the birth year the person gave, which is never sent along', async () => {
+    const chosen = { url: null, name: 'John Smith', age: 36, locations: ['Dayton, OH'], relatives: ['Mary Smith'] }
+    const run = async (birthYear?: number) => {
+      const s = setup({ fill: () => ({ outcome: 'submitted', picked: chosen, fitting: 1 }) })
+      s.store.modes.set(USER, 'auto')
+      if (birthYear) s.store.hints.set(USER, { birthYear })
+      const id = s.store.addListing(USER, { siteId: 'beenverified', status: 'confirmed', approved: true, ...mine, age: null })
+      s.model.queue(call('people_search_opt_out', { listingId: id }))
+      await s.runner.runTurn(USER, { type: 'tick' })
+      return s
+    }
+    // Nothing tells the chosen record from a relative's: stop and ask.
+    expect((await run()).store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+    // With the birth year the age of the chosen record fits. T0 is 2027: born 1991 is 36.
+    const s = await run(1991)
+    expect(s.store.listings[0]).toMatchObject({ status: 'awaiting_email' })
+    expect(JSON.stringify(s.browser.calls[0])).not.toMatch(/1991|"age"/)
+    expect((await run(1956)).store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' }) // the record is 36, the customer 71
+  })
+
+  it('a run that did not give the form the listing link and does not say what it chose does not count', async () => {
+    const { s } = pickSetup(() => ({ outcome: 'submitted', typedKeys: ['firstName', 'lastName', 'email'] }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+    expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')).toMatchObject({ data: { reason: 'not_reported' } })
+    expect(s.store.tasks.find((t) => t.kind === 'form_blocked')!.body).toMatch(/could not confirm/)
+  })
+
+  it('the same on a site where nobody has checked how the form works, which is most of them', async () => {
+    const site = getSite('thatsthem')!
+    expect(site.needsListingUrl).toBe('unknown')
+    const s = setup({ fill: () => ({ outcome: 'submitted', typedKeys: ['firstName', 'lastName', 'email'] }) })
+    s.store.modes.set(USER, 'approve')
+    const id = s.store.addListing(USER, { siteId: site.id, status: 'confirmed', approved: true, ...mine, listingUrl: 'https://thatsthem.com/name/John-Smith/1' })
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    const res = await s.runner.runTurn(USER, { type: 'user', note: 'go' })
+    expect(res.toolCalls.find((c) => c.tool === 'people_search_opt_out')?.ok).toBe(false)
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+  })
+
+  it('a link the model only repeats back does not count, on any site', async () => {
+    const { s } = pickSetup(() => ({ outcome: 'submitted', typedKeys: [], picked: { url: mine.listingUrl, name: 'John Smith', age: 36, locations: [], relatives: [] }, pickedOnPage: false, fitting: 1 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+    expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')).toMatchObject({ data: { reason: 'mismatch', submitted: true } })
+  })
+
+  it('what the form was told is remembered: the link typed, or only an email address', async () => {
+    const typed = pickSetup(() => ({ outcome: 'submitted' })).s // the fake types every value, the link too
+    await typed.runner.runTurn(USER, { type: 'tick' })
+    expect(typed.store.listings[0]).toMatchObject({ status: 'awaiting_email', recordKnown: true })
+    expect(typed.store.events.find((e) => e.kind === 'ps_opt_out_submitted')).toMatchObject({ data: { pick: 'typed_url' } })
+    const emailOnly = pickSetup(() => ({ outcome: 'submitted', typedKeys: ['email'], sameNameShown: 0 })).s
+    await emailOnly.runner.runTurn(USER, { type: 'tick' })
+    expect(emailOnly.store.listings[0]).toMatchObject({ status: 'awaiting_email', recordKnown: false })
+  })
+})
+
 describe('people-search confirmation email', () => {
   function awaiting() {
     const s = setup()
@@ -244,6 +436,69 @@ describe('people-search confirmation email', () => {
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
     expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
     expect(s.browser.calls).toEqual([])
+  })
+
+  it('the page behind the link is checked like the opt-out: a different person there stops it', async () => {
+    const { s, id, mid, good } = awaiting()
+    s.browser.script = () => ({ outcome: 'submitted', picked: { url: null, name: 'Jordan Lee', age: 70, locations: ['Reno, NV'], relatives: [] }, fitting: 1 })
+    s.store.listings[0]!.age = 38
+    s.store.listings[0]!.locations = ['Oakland, CA']
+    s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: good }))
+    const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
+    expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    expect(s.browser.calls[0]!.identify).toMatchObject({ name: 'Jordan Lee', age: '38' })
+    expect(s.store.listings.find((l) => l.id === id)).toMatchObject({ status: 'manual', needs: 'pick' })
+  })
+
+  it('"Not me" after the form was sent: the email is closed and its link is never opened', async () => {
+    const { s, id, mid, good } = awaiting()
+    s.store.listings.find((l) => l.id === id)!.approved = false
+    s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: good }))
+    const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
+    expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    expect(s.browser.calls).toEqual([])
+    expect(await s.store.unhandledInbound(USER)).toEqual([])
+    expect(s.store.events.filter((e) => e.kind === 'ps_mail_closed')).toHaveLength(1)
+
+    // Said between reading the inbox and opening the link: the link tool refuses on its own.
+    const late = awaiting()
+    late.s.model.queue(call('read_inbox'), () => {
+      late.s.store.listings.find((l) => l.id === late.id)!.approved = false
+      return call('open_people_search_link', { messageId: late.mid, url: late.good })
+    })
+    const refused = await late.s.runner.runTurn(USER, { type: 'inbound', messageId: late.mid })
+    expect(refused.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    expect(late.s.browser.calls).toEqual([])
+  })
+
+  it('a link page that simply confirms counts; one that lists several people, or names one after an email-only form, does not', async () => {
+    const run = async (seen: Partial<FillResult>, recordKnown: boolean) => {
+      const { s, id, mid, good } = awaiting()
+      s.store.listings[0]!.recordKnown = recordKnown
+      s.browser.script = () => ({ outcome: 'submitted', typedKeys: [], ...seen })
+      s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: good }))
+      await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
+      return s.store.listings.find((l) => l.id === id)!
+    }
+    expect(await run({ sameNameShown: 0 }, false)).toMatchObject({ status: 'opted_out' })
+    expect(await run({ sameNameShown: 1 }, true)).toMatchObject({ status: 'opted_out' })
+    expect(await run({ sameNameShown: 1 }, false)).toMatchObject({ status: 'manual', needs: 'pick' })
+    expect(await run({ sameNameShown: 2 }, true)).toMatchObject({ status: 'manual', needs: 'pick' })
+  })
+
+  it('mail for a listing that no longer waits, or with no link we may open, is closed and written down, not skipped forever', async () => {
+    const { s, id, mid } = awaiting()
+    const noLink = s.store.deliverPeopleSearch(USER, id, inbound({ from: 'no-reply@spokeo.com', to: 'jordan.k7x2@mail.test', subject: 'We got your request', text: 'Thanks. Track it at https://tracking.example/x' }))
+    s.model.queue(call('read_inbox'))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: noLink })
+    expect((await s.store.unhandledInbound(USER)).map((m) => m.id)).toEqual([mid]) // the one with a real link stays
+    expect(s.store.events.filter((e) => e.kind === 'ps_mail_closed').map((e) => e.summary)).toEqual([expect.stringMatching(/no link on the site's own domains/)])
+
+    await s.store.setListingStatus!(USER, id, 'opted_out')
+    s.model.queue(call('read_inbox'))
+    await s.runner.runTurn(USER, { type: 'user', note: 'check' })
+    expect(await s.store.unhandledInbound(USER)).toEqual([])
+    expect(s.store.events.filter((e) => e.kind === 'ps_mail_closed')).toHaveLength(2)
   })
 
   it('people-search mail is never set aside as unverified nor shown to the second-opinion pass', async () => {

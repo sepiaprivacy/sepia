@@ -1,8 +1,9 @@
 // Operator CLI: where removals get stuck, across all customers, and the commands to act on it.
 //
 //   pnpm --filter @sepia/api removals                              brokers and sites with failures, worst first (counts
-//                                                                  only), then mail that failed the sender check by
-//                                                                  sender domain
+//                                                                  only); people-search per site (searches, opt-outs
+//                                                                  and why they failed, stuck listings); then mail
+//                                                                  that failed the sender check by sender domain
 //   pnpm --filter @sepia/api removals all                          every broker contacted
 //   pnpm --filter @sepia/api removals stuck                        every request Sepia could not finish, with the reason
 //                                                                  and last run
@@ -23,8 +24,10 @@
 import { writeFile } from 'node:fs/promises'
 import { readConfig } from '@sepia/agent'
 import { brokers } from '@sepia/broker-data'
+import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { loadDotEnv } from './env.ts'
 import { createLogger } from './log.ts'
+import { peopleSearchHealthReport } from './people-search-health.ts'
 import { removalReport, requeueStuck, stuckReport } from './removals.ts'
 import { decideSenderDomain, SenderDomainError, senderReport } from './sender-domains.ts'
 import { createDeps } from './wiring.ts'
@@ -65,6 +68,8 @@ try {
     const config = readConfig(deps.env.raw)
     const caps = { monthUsd: config.spendCapMonthUsd, yearUsd: config.spendCapYearUsd }
     console.log(removalReport(await store.removalHealth(caps), names, command === 'all', caps))
+    // People-search per site: searches (the free audit's too), opt-outs by outcome, and where listings are stuck.
+    console.log('\n' + peopleSearchHealthReport(await store.peopleSearchHealth(Date.now() - 30 * 86_400_000), new Map(peopleSearchSites.map((s) => [s.id, s.name])), { all: command === 'all' }))
     console.log(await senderReport(deps))
   }
 } catch (err) {

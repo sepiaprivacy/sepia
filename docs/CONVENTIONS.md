@@ -60,10 +60,13 @@
 | `BROWSER_QUEUE_WAIT_SECONDS` | browser, agent | How long a job may wait for a free browser before it is turned away unstarted with 503 (default 120). The agent's client waits this long, plus the job's time limit, plus 90 s |
 | `REQUEST_VOICE` | agent | In whose voice a web form speaks. `consumer` (default): as the person, like every letter. `agent`: as their authorized agent, and only for a broker with no email address, which never gets a letter (one reference, one voice: `core.formVoice`). Always `consumer` with `MODE=self` |
 | `AUTHORIZED_AGENT_NAME` | agent | The agent's name as the signed authorization gives it (default `Sepia Privacy`). Used only with `REQUEST_VOICE=agent` |
-| `PEOPLE_SEARCH_MODE` | api, agent | `dry_run` (default: search and screenshot, never submit) \| `approve` (submit only listings the customer confirmed) \| `auto` (the product: everything unattended). Anything else is `dry_run`. Per-profile override: `pnpm --filter @sepia/api people-search mode <email> <mode>` |
+| `PEOPLE_SEARCH_MODE` | api, agent | `approve` (the customer confirms "that's me", then Sepia submits the opt-out) \| `dry_run` (search and screenshot, never submit). Unset: `approve` when `MODE=cloud`, `dry_run` in `dev` and `self`. A value that is not recognised is `dry_run`. `auto` (sure matches removed without asking) is never a default: here it reads as `approve`, and the operator sets it for one profile with `pnpm --filter @sepia/api people-search mode <email> auto` |
+| `PEOPLE_SEARCH_EXTRA_SEARCHES` | api | Searches per site beyond the first, for the other names and past cities the person listed (default 3, 0 = off). Plain code only: they never call the model |
+| `PEOPLE_SEARCH_EXTRA_AI_SEARCHES` | api | The same on sites only the model can read (default 0, at most 2). Each is a paid model run on every scan, and no per-profile cap covers searches yet |
+| `PEOPLE_SEARCH_NAMES_PER_YEAR` | api | Different names one account may have searched in a year, its own and its dependents' (default 6). Not applied in `self` |
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
-| `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides |
+| `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides. Never in the free audit. What a scan spent is stored on the scan (`people_search_scans.cost_micros`) |
 | `FAMILY_BETA` | api | `1` gives new households 4 seats (Family) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
 | `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). docs/billing.md |
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. Required in cloud when `BILLING_MODE=live` |
@@ -94,8 +97,10 @@
 - `@sepia/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
 - `apps/api`: `pnpm --filter @sepia/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @sepia/api migrate` applies migrations
 - `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `GET /fill/{jobKey}`, `POST /search`, `GET /health`
-- `apps/api`: `pnpm --filter @sepia/api removals [all | stuck | screenshot <ref> <file> | retry <broker id | ref>]` (operator
-  only: what is failing, the stuck list with reasons, a stuck run's screenshot, and re-queueing after a fix)
+- `apps/api`: `pnpm --filter @sepia/api removals [all | stuck | screenshot <ref> <file> | retry <broker id | ref> | senders | approve <broker id> <domain> | reject <broker id> <domain>]`
+  (operator only: what is failing per broker, then people-search per site (searches by outcome, opt-outs and why they
+  failed, listings stuck); the stuck list with reasons, a stuck run's screenshot, re-queueing after a fix; and the
+  sender domains waiting for a decision)
 - `apps/api`: `pnpm --filter @sepia/api people-search mode|scan <email or profile id> ...` (operator only)
 - `apps/api`: `pnpm --filter @sepia/api removals [all|senders|approve <broker id> <domain>|reject <broker id> <domain>]`
   (operator only): what removal is stuck on, and the sender domains waiting to be approved once for everyone

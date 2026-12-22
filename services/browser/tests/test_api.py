@@ -37,6 +37,8 @@ CONTRACT_KEYS = {
 	'outcome', 'finalUrl', 'screenshot', 'notes', 'steps', 'model', 'seconds',
 	# evidence and cost, read by code (packages/contracts FillResult)
 	'kind', 'confirmation', 'filled', 'submitPressed', 'missing', 'reason', 'costUsd', 'promptTokens', 'completionTokens',
+	# which record a people-search run acted on, as code saw it
+	'picked', 'fitting', 'typedKeys', 'pickedOnPage', 'sameNameShown',
 }
 
 

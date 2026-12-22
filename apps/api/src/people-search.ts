@@ -6,10 +6,11 @@
 // a few at a time → core.matchListing() scores each candidate → match/possible listings are stored with their
 // screenshots and become "Is this you?" tasks → the customer confirms → (mode approve/auto) the agent's
 // people_search_opt_out tool submits the site's form → the site's confirmation email is tagged here → the agent opens
-// its link → the monthly re-scan checks the listing stays gone and re-submits when it returns.
+// its link → a later scan reads the listing's own page; only when that page no longer shows the person is the listing
+// called removed, and a removed listing that returns is opened again.
 
-import { getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { AWAITING_MAIL, handoffTask, NEEDS_LABEL, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchFor, splitName } from '@sepia/agent'
+import { auditFacts, getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import { AWAITING_MAIL, handoffTask, NEEDS_LABEL, OPT_OUT_DUE, OPT_OUT_ROUNDS, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchVariants, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
   LISTING_ANSWERS,
@@ -26,10 +27,12 @@ import {
   type SearchRequest,
   type SearchResult,
 } from '@sepia/contracts'
-import { domainMatches, domainOf, matchListing, missingBirthDetail, nameStrength, normalizeText, parsePlace, type MatchProfile, type MatchResult } from '@sepia/core'
-import { normalizeListingUrl, type ListingRecord } from '@sepia/db'
+import { domainMatches, domainOf, isCommonName, matchListing, missingBirthDetail, type MatchProfile, type MatchResult } from '@sepia/core'
+import { normalizeListingUrl, type ListingRecord, type SiteQuery } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { removalAccess } from './billing.ts'
+import { allowRemoval, allowSearch } from './identity.ts'
+import { listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
@@ -43,8 +46,19 @@ export const RESCAN_INTERVAL_MS = 30 * DAY
 const RETRY_WINDOW_MS = 4 * DAY
 /** A scan still "running" after this is treated as dead (the job expired). */
 const STALE_SCAN_MS = 2 * HOUR
-/** Statuses a re-scan checks: an opt-out was sent, so the listing should disappear. */
-const OPTED: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_out']
+/** An opt-out was sent, so the listing should disappear: a scan reads its page to see whether it has. */
+const SENT: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_out']
+/** Sites take days to act on an opt-out. A listing still showing after this long counts as a failed try. */
+export const STILL_LISTED_GRACE_MS = 7 * DAY
+/** A confirmation email that has not come this long after the form was sent is not coming. */
+export const CONFIRMATION_DEADLINE_MS = 2 * DAY
+/** How long the email of an opt-out that was stopped after sending is still expected, so it is not given to another listing. */
+const STOPPED_MAIL_MS = 7 * DAY
+/**
+ * "Possibly you" listings nobody answered are other people's records until proven otherwise. One that the monthly
+ * re-scan no longer finds is deleted this long after it was last seen.
+ */
+export const UNANSWERED_KEEP_MS = 35 * DAY
 const SEARCH_FAILED = new Set(['failed', 'captcha_failed'])
 
 export interface ScanJob {
@@ -86,6 +100,16 @@ const researchBudget = (deps: Deps) => {
   const n = Number(deps.env.raw.LISTING_RESEARCH_MAX_COST_USD?.trim() || '0.01')
   return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0.01
 }
+/**
+ * PEOPLE_SEARCH_EXTRA_SEARCHES: searches per site beyond the first, for the other names and past cities the person
+ * listed (default 3, 0 turns them off). They run as plain code only (`useAi: false`), on the sites plain code can
+ * read, so they cost no model call on any plan.
+ *
+ * PEOPLE_SEARCH_EXTRA_AI_SEARCHES: the same on sites only the model can read (default 0, at most 2). Each one is a
+ * paid model run every month, and nothing here caps what a profile's searches cost, so it is off until the operator
+ * turns it on.
+ */
+const extraSearches = (deps: Deps, plain: boolean) => (plain ? num(deps.env.raw.PEOPLE_SEARCH_EXTRA_SEARCHES, 3, 0, 6) : Math.min(num(deps.env.raw.PEOPLE_SEARCH_EXTRA_SEARCHES, 3, 0, 6), num(deps.env.raw.PEOPLE_SEARCH_EXTRA_AI_SEARCHES, 0, 0, 2)))
 /** Listings read per results page, and "Is this you?" questions asked per scan (the rest wait in the report). */
 const MAX_LISTINGS = 40
 const MAX_QUESTIONS = 5
@@ -95,13 +119,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const failedResult = (notes: string): SearchResult => ({ outcome: 'failed', candidates: [], finalUrl: null, screenshot: null, notes, steps: 0, model: '', seconds: 0 })
 
 /** One browser search, retried once after a pause on the stronger model when it failed (CAPTCHA, timeout, layout). */
-async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRequest): Promise<SearchResult> {
+async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRequest, tries = 2): Promise<SearchResult> {
   const search = deps.browser.search?.bind(deps.browser)
   if (!search) return failedResult('The browser service cannot search.')
   let res: SearchResult = failedResult('not searched')
   // What the site cost over both tries, so the stored result carries all of it.
   let spent: number | null = null
-  for (let attempt = 0; attempt < (req.useAi === false ? 1 : 2); attempt++) {
+  for (let attempt = 0; attempt < (req.useAi === false ? 1 : tries); attempt++) {
     if (attempt === 1) await sleep(retryDelay(deps))
     const model = attempt === 1 ? strongModel(deps) : undefined
     try {
@@ -118,7 +142,7 @@ async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRe
   return { ...res, costUsd: spent }
 }
 
-async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: MatchProfile; legalName: string; city: string | null; region: string | null; phone: string | null; birthYear: number | null } | null> {
+async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: MatchProfile; legalName: string; city: string | null; region: string | null; phone: string | null; birthYear: number | null; hints: SearchHintsInput } | null> {
   const c = await deps.store.getCustomer(userId)
   if (!c?.legalName) return null
   const hints = await deps.store.getSearchHints(userId)
@@ -131,6 +155,7 @@ async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: M
     region: c.region,
     phone: c.phone,
     birthYear,
+    hints: { ...hints, birthYear },
     profile: {
       legalName: c.legalName,
       otherNames: hints.otherNames ?? [],
@@ -145,8 +170,12 @@ async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: M
   }
 }
 
-/** Queue a scan. Creates the scan row now so the report shows it running at once. */
-export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger, siteIds?: string[]): Promise<string> {
+/**
+ * Queue a scan. Creates the scan row now so the report shows it running at once. Null when this profile may not be
+ * searched (identity.ts: a dependent nobody vouched for, or an account that has had too many names searched).
+ */
+export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger, siteIds?: string[]): Promise<string | null> {
+  if (!(await allowSearch(deps, userId)).ok) return null
   const mode = await deps.store.peopleSearchMode(userId)
   const audit = trigger === 'audit' || !(await scanMayUseAi(deps, userId))
   // Sites that turn every search away right now are left out: searching them costs money and finds nothing.
@@ -175,27 +204,62 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
   for (const userId of ids) {
     const customer = await deps.store.getCustomer(userId)
     if (!customer?.legalName || customer.status === 'paused') continue
+    // Deadlines do not wait for a scan: an opt-out whose confirmation email never came is settled every day.
+    await settleWaiting(deps, userId, now)
     const last = await deps.store.latestScan(userId)
     if (last?.status === 'running' && now - last.startedAt < STALE_SCAN_MS) continue
     if (!last || now - (await lastFullScanAt(deps, userId, last)) >= RESCAN_INTERVAL_MS) {
-      await startScan(deps, userId, 'scheduled')
-      queued++
+      if (await startScan(deps, userId, 'scheduled')) queued++
       continue
     }
     // A free audit is not retried. Someone who has since bought a plan gets the full scan now, not next month.
     if (last.trigger === 'audit') {
       if (!(await scanMayUseAi(deps, userId))) continue
-      await startScan(deps, userId, 'scheduled')
-      queued++
+      if (await startScan(deps, userId, 'scheduled')) queued++
       continue
     }
     const failed = (await deps.store.latestSiteResults(userId)).filter((r) => SEARCH_FAILED.has(r.outcome) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && now - r.at <= RETRY_WINDOW_MS && getSite(r.siteId) && searchable(getSite(r.siteId)!))
-    if (failed.length) {
-      await startScan(deps, userId, 'retry', failed.map((r) => r.siteId))
-      queued++
-    }
+    if (failed.length && (await startScan(deps, userId, 'retry', failed.map((r) => r.siteId)))) queued++
   }
+  const expired = await deps.store.expireUnanswered(now - UNANSWERED_KEEP_MS)
+  await deps.store.forgetOldNames(now - 366 * DAY)
+  if (expired) deps.log.info('unanswered possible listings deleted', { expired })
   return queued
+}
+
+/**
+ * Opt-outs waiting on a confirmation email, checked daily. No email two days after the form was sent: a site that is
+ * known to send one gets the form again, once, and then the listing is marked failed so the operator sees it; a site
+ * that may not send one at all moves on to "submitted", and a scan reads the listing's page to see if it is gone.
+ */
+export async function settleWaiting(deps: Deps, userId: string, now = Date.now()): Promise<number> {
+  const { store } = deps
+  let settled = 0
+  for (const l of await store.listListings(userId, ['awaiting_email'])) {
+    const since = Math.max(l.submittedAt ?? l.lastSeenAt, l.confirmMailAt ?? 0)
+    if (now - since < CONFIRMATION_DEADLINE_MS) continue
+    const site = getSite(l.siteId)
+    if (!site) continue
+    settled++
+    const data = { listingId: l.id, siteId: site.id, mailSeen: l.confirmMailAt != null }
+    if (site.confirmation !== 'email_link') {
+      await store.setListingStatus(userId, l.id, 'submitted', { retryAt: null })
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_not_needed', ref: null, summary: `${site.name} sent no confirmation email in two days. The request stands; a scan checks whether the listing is gone.`, data })
+      continue
+    }
+    const attempts = l.attempts + 1
+    if (attempts >= 2) {
+      await store.setListingStatus(userId, l.id, 'failed', { attempts, retryAt: null })
+      const taskId = await store.addTask(userId, { ref: null, ...handoffTask('failed', site, attempts * 2) })
+      await store.setListingTask(userId, l.id, taskId)
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_missing', ref: null, summary: `${site.name} never confirmed the opt-out by email, twice. It is marked as failed.`, data: { ...data, gaveUp: true } })
+      continue
+    }
+    await store.setListingStatus(userId, l.id, 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_missing', ref: null, summary: `${site.name} sent no usable confirmation email in two days. Your agent is sending the opt-out again.`, data: { ...data, gaveUp: false } })
+  }
+  if (settled) await wakeAgentIfDue(deps, userId, await store.peopleSearchMode(userId))
+  return settled
 }
 
 async function lastFullScanAt(deps: Deps, userId: string, latest: { trigger: ScanTrigger; startedAt: number }): Promise<number> {
@@ -215,62 +279,112 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   const mode = await store.peopleSearchMode(userId)
   const sites = siteIds ? scanSites().filter((s) => siteIds.includes(s.id)) : scanSites()
   let searched = 0
-  const counts = { found: 0, possible: 0, reappeared: 0, removed: 0, errors: 0, settled: 0 }
+  const counts = { found: 0, possible: 0, reappeared: 0, stillListed: 0, removed: 0, errors: 0, settled: 0 }
   const now = Date.now()
   const gathered: Gathered[] = []
+  let commonName: boolean | null = null
+  const names = [who.legalName, ...(who.profile.otherNames ?? [])]
+  const person = { legalName: who.legalName, ...(who.city ? { city: who.city } : {}), ...(who.region ? { region: who.region } : {}), ...(who.phone ? { phone: who.phone } : {}) }
 
-  /** Read one site's results. Nothing is decided yet: the other sites help tell namesakes apart. */
+  /**
+   * Read one site's results: the legal name where they live now, then the other names and past cities they listed
+   * (brokers mostly hold old names and old addresses). Nothing is decided yet: the other sites help tell namesakes apart.
+   */
   async function gather(site: PeopleSearchSite) {
-    const job = searchFor(site, { legalName: who!.legalName, ...(who!.city ? { city: who!.city } : {}), ...(who!.region ? { region: who!.region } : {}), ...(who!.phone ? { phone: who!.phone } : {}) }, { birthYear: who!.birthYear })
-    const res = job
-      ? await searchWithRetry(deps, site, { url: job.url, domains: site.domains, inputs: job.inputs, maxCandidates: MAX_LISTINGS, maxScreenshots: 3, timeoutSeconds: audit ? 120 : 240, ...(audit ? { useAi: false } : {}) })
-      : failedResult('This site cannot be searched with the details in your profile.')
-    const commonName = isCommonName(who!.profile, res.candidates)
-    for (const c of res.candidates) gathered.push({ id: `L${gathered.length + 1}`, site, commonName, listing: c, match: matchListing(who!.profile, c, { now, commonName }) })
+    const variants = searchVariants(site, person, who!.hints, extraSearches(deps, !!audit || !!site.plainSearch), now)
+    let res = failedResult('This site cannot be searched with the details in your profile.')
+    const queries: SiteQuery[] = []
+    const found = new Map<string, SearchCandidate>()
+    // What every search of this site cost together (the extra ones are plain code and cost nothing).
+    let spent: number | null = null
+    for (const [i, v] of variants.entries()) {
+      // A site that turned the first search away would turn the others away too.
+      if (i > 0 && res.outcome !== 'found' && res.outcome !== 'none') break
+      // After the first search, a site plain code can read is read by plain code only: an old name mostly finds
+      // nothing, and "nothing" must not fall through to a paid model run.
+      const codeOnly = !!audit || (i > 0 && !!site.plainSearch)
+      const r = await searchWithRetry(deps, site, { url: v.url, domains: site.domains, inputs: v.inputs, maxCandidates: MAX_LISTINGS, maxScreenshots: 3, timeoutSeconds: codeOnly ? 120 : 240, ...(codeOnly ? { useAi: false } : {}) }, i === 0 ? 2 : 1)
+      queries.push({ label: v.label, outcome: r.outcome })
+      if (r.costUsd != null) spent = (spent ?? 0) + r.costUsd
+      for (const c of r.candidates) if (!found.has(normalizeListingUrl(c.listingUrl))) found.set(normalizeListingUrl(c.listingUrl), c)
+      if (i === 0) res = r
+      else if (r.outcome === 'found' && res.outcome === 'none') res = { ...res, outcome: 'found' }
+    }
+    for (const c of found.values()) gathered.push({ id: `L${gathered.length + 1}`, site, listing: c, match: matchListing(who!.profile, c, { now }) })
     if (res.outcome !== 'found' && res.outcome !== 'none') counts.errors++
     const plausible = gathered.filter((g) => g.site.id === site.id && g.match.verdict !== 'no').length
-    await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: plausible, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot, steps: res.steps, costUsd: res.costUsd ?? null, ...(res.reason ? { reason: res.reason } : {}) })
-    if (res.outcome === 'found' || res.outcome === 'none') await checkGone(site, new Set(res.candidates.map((c) => normalizeListingUrl(c.listingUrl))), job?.inputs)
+    await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: plausible, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot, queries, steps: res.steps, costUsd: spent, ...(res.reason ? { reason: res.reason } : {}) })
+    if (res.outcome === 'found' || res.outcome === 'none') await checkGone(site, new Set(found.keys()), variants[0]?.inputs)
     searched++
     await store.updateScan(userId, scanId, { sitesSearched: searched })
   }
 
   /**
-   * An opted-out listing missing from the results may only be further down the list, so its own page is opened. It is
-   * gone only when that page loads and no longer names the person; when the page cannot be read, nothing is claimed.
+   * A listing we asked the site to remove and that the results no longer show may only be further down the list, so
+   * its own page is opened. It is called removed only on proof (people-search-proof.ts): the page was read, says in
+   * the site's words that the record is gone, and no longer shows the person. Anything else claims nothing.
    */
   async function checkGone(site: PeopleSearchSite, listed: ReadonlySet<string>, inputs: SearchRequest['inputs'] | undefined) {
-    const missing = (await store.listListings(userId, OPTED)).filter((l) => l.siteId === site.id && !listed.has(normalizeListingUrl(l.listingUrl))).slice(0, 10)
-    if (!missing.length || !inputs || !deps.browser.search) return
-    const res = await deps.browser.search({ url: missing[0]!.listingUrl, domains: site.domains, inputs, maxCandidates: 1, timeoutSeconds: 200, readUrls: missing.map((l) => l.listingUrl), useAi: false }).catch(() => null)
-    const last = normalizeText(inputs.lastName ?? who!.legalName.split(/\s+/).at(-1)!)
-    for (const l of missing) {
-      const page = res?.pages?.find((p) => p.url === l.listingUrl)
-      if (!page || normalizeText(page.text).split(' ').includes(last)) continue
+    const waiting = (await store.listListings(userId, SENT)).filter((l) => l.siteId === site.id && !listed.has(normalizeListingUrl(l.listingUrl))).slice(0, 10)
+    if (!waiting.length || !inputs || !deps.browser.search) return
+    const res = await deps.browser.search({ url: waiting[0]!.listingUrl, domains: site.domains, inputs, maxCandidates: 1, timeoutSeconds: 200, readUrls: waiting.map((l) => l.listingUrl), useAi: false }).catch(() => null)
+    for (const l of waiting) {
+      const page = res?.pages?.find((p) => normalizeListingUrl(p.url) === normalizeListingUrl(l.listingUrl))
+      // A page that ended on another address (the home page, a search page) is not the listing's page any more.
+      const moved = !page?.finalUrl || !samePage(page.finalUrl, l.listingUrl)
+      if (!page || listingPageState(page.text, [...names, l.name], site, moved) !== 'gone') continue
       await store.setListingStatus(userId, l.id, 'removed')
       counts.removed++
-      await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone.`, data: { listingId: l.id, siteId: site.id } })
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone: its page no longer shows you.`, data: { listingId: l.id, siteId: site.id } })
     }
   }
 
-  /** Judge every listing again, now also knowing the phones and relatives on listings already known to be theirs. */
+  /**
+   * Judge every listing with everything now known: whether the name is common (the bundled list, or what the sites'
+   * own pages showed), what the customer already answered, and the phones on listings known to be theirs.
+   */
   async function judge() {
-    const mine = (await store.listListings(userId)).filter((l) => l.approved)
+    const stored = await store.listListings(userId)
+    const key = (siteId: string, url: string) => `${siteId}|${normalizeListingUrl(url)}`
+    const rejected = stored.filter((l) => l.status === 'rejected')
+    const mine = stored.filter((l) => l.approved && l.status !== 'rejected')
     // Already confirmed as theirs: still theirs, whatever the results page shows of it today.
-    const known = new Map(mine.map((l) => [`${l.siteId}|${normalizeListingUrl(l.listingUrl)}`, l]))
-    for (const g of gathered) {
-      const l = known.get(`${g.site.id}|${normalizeListingUrl(g.listing.listingUrl)}`)
-      if (l) g.match = { verdict: 'match', score: 100, reasons: l.reasons }
+    const known = new Map(mine.map((l) => [key(l.siteId, l.listingUrl), l]))
+    const refused = new Set(rejected.map((l) => key(l.siteId, l.listingUrl)))
+    // Decided once, from the result pages as the sites showed them (before any listing page added to a record).
+    if (commonName === null) {
+      const bySite = new Map<string, SearchCandidate[]>()
+      for (const g of gathered) bySite.set(g.site.id, [...(bySite.get(g.site.id) ?? []), g.listing])
+      commonName = names.some(isCommonName) || pagesShowManyNamesakes(who!.profile, [...bySite.values()])
     }
-    for (let round = 0; round < 2; round++) {
-      const sure = gathered.filter((g) => g.match.verdict === 'match').map((g) => g.listing)
-      const linked = { phones: [...mine, ...sure].flatMap((l) => l.phones), relatives: [...mine, ...sure].flatMap((l) => l.relatives) }
-      for (const g of gathered) if (g.match.verdict !== 'match') g.match = matchListing({ ...who!.profile, linked }, g.listing, { now, commonName: g.commonName })
+    const common = commonName
+    // "Not me": that person's phones and relatives now count against other listings that show them. Only digests of
+    // them were kept, so the comparison is made here, digest against digest.
+    const notPhones = new Set(rejected.flatMap((l) => l.notMine?.phones ?? []))
+    const notRelatives = new Set(rejected.flatMap((l) => l.notMine?.relatives ?? []))
+    const sharesNotMine = (c: SearchCandidate) => {
+      const keys = store.personKeys(c)
+      return keys.phones.some((k) => notPhones.has(k)) || keys.relatives.some((k) => notRelatives.has(k))
     }
+    const decide = (g: Gathered, linked?: MatchProfile['linked']) => {
+      const k = key(g.site.id, g.listing.listingUrl)
+      if (refused.has(k)) return { verdict: 'no' as const, score: 0, reasons: ['You said this listing is not you.'] }
+      const l = known.get(k)
+      if (l) return { verdict: 'match' as const, score: 100, reasons: l.reasons }
+      return matchListing({ ...who!.profile, ...(linked ? { linked } : {}) }, g.listing, { now, commonName: common, sharesNotMine: sharesNotMine(g.listing) })
+    }
+    for (const g of gathered) g.match = decide(g)
+    // One round of linking, from listings the customer confirmed and this scan's sure matches. Links never chain, and
+    // a listing the customer rejected never anchors one.
+    const sure = gathered.filter((g) => g.match.verdict === 'match').map((g) => g.listing)
+    const linked = { phones: [...mine, ...sure].flatMap((l) => l.phones), relatives: [...mine, ...sure].flatMap((l) => l.relatives) }
+    for (const g of gathered) if (g.match.verdict !== 'match') g.match = decide(g, linked)
   }
 
   /** The agent opens the unclear listings and reports what they show; code then judges them with those facts. */
   async function research() {
+    // The free audit never calls a model. Elsewhere the spend is capped per scan and written on the scan.
+    if (audit) return
     const unclear = gathered.filter((g) => g.match.verdict === 'possible').sort((a, b) => b.match.score - a.match.score)
     const maxCostUsd = researchBudget(deps)
     if (!unclear.length || !deps.harness || maxCostUsd <= 0) return
@@ -284,14 +398,15 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
       inputs: { fullName: who!.legalName, firstName: first, lastName: last },
       items: unclear,
     })
+    await store.updateScan(userId, scanId, { costUsd: out.costUsd })
     for (const g of unclear) {
       const r = out.results.get(g.id)
       if (r) g.listing = r.listing
     }
     await judge()
     counts.settled = unclear.filter((g) => g.match.verdict !== 'possible').length
-    log.info('listing research done', { userId, scanId, unclear: unclear.length, opened: out.opened, settled: counts.settled, costUsd: out.costUsd })
-    await store.addEvent(userId, { actor: 'agent', kind: 'ps_research', ref: null, summary: `Compared ${gathered.length} listings with your name and opened ${out.opened}: ${counts.settled} settled, ${unclear.length - counts.settled} still unclear.`, data: { scanId, costUsd: out.costUsd } })
+    log.info('listing research done', { userId, scanId, unclear: unclear.length, opened: out.opened, settled: counts.settled, costUsd: out.costUsd, budgetUsd: maxCostUsd })
+    await store.addEvent(userId, { actor: 'agent', kind: 'ps_research', ref: null, summary: `Compared ${gathered.length} listings with your name and opened ${out.opened}: ${counts.settled} settled, ${unclear.length - counts.settled} still unclear.`, data: { scanId, costUsd: out.costUsd, budgetUsd: maxCostUsd } })
   }
 
   async function keep() {
@@ -310,8 +425,9 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
       counts[match.verdict === 'match' ? 'found' : 'possible']++
       const ask = match.verdict === 'match' || questions > 0
       if (up.created && match.verdict === 'possible') questions--
-      await onListingSeen(deps, userId, site, up.listing, up.created && ask, up.previous, mode)
-      if (up.previous && OPTED.includes(up.previous)) counts.reappeared++
+      const seen = await onListingSeen(deps, userId, site, up.listing, up.created && ask, up.previous, mode, now)
+      if (seen === 'reappeared') counts.reappeared++
+      if (seen === 'still_listed') counts.stillListed++
     }
   }
 
@@ -338,7 +454,8 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     throw err
   }
   const parts = [`${counts.found} likely listing${counts.found === 1 ? '' : 's'}`, `${counts.possible} possible`]
-  if (counts.reappeared) parts.push(`${counts.reappeared} back after an opt-out`)
+  if (counts.reappeared) parts.push(`${counts.reappeared} back after being removed`)
+  if (counts.stillListed) parts.push(`${counts.stillListed} still listed after an opt-out`)
   if (counts.removed) parts.push(`${counts.removed} confirmed gone`)
   await store.addEvent(userId, { actor: 'system', kind: 'ps_scan_done', ref: null, summary: `People-search scan of ${searched} sites: ${parts.join(', ')}.${mode === 'dry_run' ? ' (Dry run: nothing is submitted.)' : ''}`, data: { scanId, ...counts, mode } })
   log.info('people-search scan done', { userId, scanId, sites: searched, ...counts, mode })
@@ -348,16 +465,8 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
 interface Gathered {
   id: string
   site: PeopleSearchSite
-  commonName: boolean
   listing: SearchCandidate
   match: MatchResult
-}
-
-/** Do several people on this site share the name, so that city and age could fit more than one of them? */
-export function isCommonName(profile: MatchProfile, candidates: readonly SearchCandidate[]): boolean {
-  const same = candidates.filter((c) => nameStrength(profile.legalName, c.name) === 2)
-  const city = profile.city ? normalizeText(profile.city) : null
-  return same.length >= 8 || (!!city && same.filter((c) => c.locations.some((l) => parsePlace(l).city === city)).length >= 2)
 }
 
 /**
@@ -367,6 +476,11 @@ export function isCommonName(profile: MatchProfile, candidates: readonly SearchC
  */
 async function approveForRemoval(deps: Deps, userId: string, listing: ListingRecord, site: PeopleSearchSite, mode: PeopleSearchMode, by: 'user' | 'auto') {
   const { store } = deps
+  // Removal is done in a person's name: only with their signed authorization (a dry run sends nothing, so needs none).
+  if (mode !== 'dry_run') {
+    const consent = await allowRemoval(deps, userId)
+    if (!consent.ok) throw new ConsentError(consent.message)
+  }
   await store.approveListing(userId, listing.id, true)
   const blocker = siteNeeds(site)
   if (blocker === 'inactive') {
@@ -403,33 +517,60 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
   if (mode === 'dry_run') await recordDryRunPlan(deps, userId, listing, site)
 }
 
-/** A listing seen in a scan: approve a sure match (auto), ask about the rest, or re-open an opt-out that came back. */
-async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite, listing: ListingRecord, created: boolean, previous: ListingStatus | null, mode: PeopleSearchMode) {
+/** Refused: nobody signed for removals in this profile's name (identity.ts `allowRemoval`). */
+export class ConsentError extends Error {}
+
+/**
+ * A listing seen in a scan. One that was verified gone and is back is opened again. One we asked the site to remove
+ * and that is still up after a week counts as a failed try and is sent again. A sure match is approved in auto mode
+ * (the operator's setting), whenever it is seen unanswered. Everything else becomes an "Is this you?" question.
+ */
+async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite, listing: ListingRecord, ask: boolean, previous: ListingStatus | null, mode: PeopleSearchMode, now: number): Promise<'reappeared' | 'still_listed' | null> {
   const { store } = deps
-  if (previous && OPTED.includes(previous)) {
-    // Back after an opt-out. Already approved, so it is re-submitted (never in dry_run).
+  if (previous === 'removed') {
+    // Back after it was gone. Already approved, so it is submitted again (never in dry_run).
     await store.setListingStatus(userId, listing.id, 'reappeared', { attempts: 0, retryAt: null })
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_reappeared', ref: null, summary: `Your listing on ${site.name} is back after an opt-out.${mode === 'dry_run' ? '' : ' Your agent is removing it again.'}`, data: { listingId: listing.id, siteId: site.id } })
-    if (siteNeeds(site)) await approveForRemoval(deps, userId, listing, site, mode, 'auto')
-    return
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_reappeared', ref: null, summary: `Your listing on ${site.name} is back after it was removed.${mode === 'dry_run' ? '' : ' Your agent is removing it again.'}`, data: { listingId: listing.id, siteId: site.id } })
+    return 'reappeared'
   }
-  if (!created) return
-  if (mode === 'auto' && listing.verdict === 'match') return approveForRemoval(deps, userId, listing, site, mode, 'auto')
+  if (previous && SENT.includes(previous)) {
+    if (now - (listing.submittedAt ?? listing.approvedAt ?? now) < STILL_LISTED_GRACE_MS) return null
+    const attempts = listing.attempts + 1
+    const gaveUp = attempts >= OPT_OUT_ROUNDS
+    await store.setListingStatus(userId, listing.id, gaveUp ? 'failed' : 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
+    if (gaveUp) await store.setListingTask(userId, listing.id, await store.addTask(userId, { ref: null, ...handoffTask('failed', site, attempts * 2) }))
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_still_listed', ref: null, summary: `Your listing on ${site.name} is still up after the opt-out.${gaveUp ? ' It is marked as failed.' : mode === 'dry_run' ? '' : ' Your agent is sending it again.'}`, data: { listingId: listing.id, siteId: site.id, attempts, gaveUp } })
+    return 'still_listed'
+  }
+  if (listing.status !== 'found' || listing.approved) return null
+  if (mode === 'auto' && listing.verdict === 'match') {
+    try {
+      await approveForRemoval(deps, userId, listing, site, mode, 'auto')
+      if (listing.taskId && (await store.getTask(userId, listing.taskId))?.status === 'open') await store.resolveTask(userId, listing.taskId, 'A sure match')
+      if (listing.taskId) await store.scrubListingQuestion(userId, listing.taskId)
+      return null
+    } catch (err) {
+      if (!(err instanceof ConsentError)) throw err
+      // Not signed for: fall through and ask, like any other listing.
+    }
+  }
+  if (!ask) return null
   const where = listing.locations.slice(0, 2).join('; ')
   const taskId = await store.addTask(userId, {
     ref: null,
     kind: 'confirm_listing',
     title: listing.verdict === 'match' ? `Found you on ${site.name}?` : `Is this you on ${site.name}?`,
-    body: `${site.name} lists ${listing.name}${listing.age ? `, ${listing.age}` : ''}${where ? ` (${where})` : ''}. ${listing.reasons.slice(0, 3).join(' ')} If it is you, we ask ${site.name} to remove it.`,
+    body: `${site.name} lists ${listing.name}${listing.age ? `, ${listing.age}` : ''}${where ? ` (${where})` : ''}. ${listing.reasons.slice(0, 3).join(' ')} ${mode === 'dry_run' ? 'This is a test run: nothing is sent to the site.' : `If it is you, we ask ${site.name} to remove it.`}`,
     options: [LISTING_ANSWERS.yes, LISTING_ANSWERS.no],
   })
   await store.setListingTask(userId, listing.id, taskId)
+  return null
 }
 
 async function wakeAgentIfDue(deps: Deps, userId: string, mode: PeopleSearchMode) {
   if (mode === 'dry_run') return
   // Opt-outs are removal: a paid plan's (the audit itself is free). Approved listings wait for the plan to start.
-  if (!(await removalAccess(deps, userId)).removal) return
+  if (!(await removalAccess(deps, userId)).removal || !(await allowRemoval(deps, userId)).ok) return
   const due = (await deps.store.listListings(userId, OPT_OUT_DUE)).filter((l) => l.approved)
   if (due.length) await deps.jobs.enqueueTurn(userId, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
 }
@@ -443,21 +584,43 @@ export async function answerListing(deps: Deps, userId: string, listingId: strin
   if (!site) return null
   // A rejected listing that retention has emptied (docs/retention.md) is only a hash now: there is nothing to confirm.
   if (!listing.listingUrl) return null
+  const mode = await store.peopleSearchMode(userId)
+  // Checked before anything is written, so a refusal leaves the question open.
+  if (isMe && mode !== 'dry_run' && listing.status === 'found') {
+    const consent = await allowRemoval(deps, userId)
+    if (!consent.ok) throw new ConsentError(consent.message)
+  }
   if (listing.taskId) {
     const task = await store.getTask(userId, listing.taskId)
     if (task?.status === 'open') await store.resolveTask(userId, task.id, isMe ? LISTING_ANSWERS.yes : LISTING_ANSWERS.no)
+    // The card named the person, their age and places. Answered either way, it keeps none of that.
+    await store.scrubListingQuestion(userId, listing.taskId)
   }
   if (!isMe) {
     await store.approveListing(userId, listingId, false)
-    if (['found', 'confirmed', 'reappeared', 'manual'].includes(listing.status)) await store.setListingStatus(userId, listingId, 'rejected')
-    await store.addEvent(userId, { actor: 'user', kind: 'ps_listing_rejected', ref: null, summary: `You said a listing on ${site.name} is not you.`, data: { listingId } })
+    // Whatever was already done: nothing more is sent, and no confirmation link is opened (the agent's tools require
+    // the approval). A listing already proven gone stays as it is.
+    const sent = SENT.includes(listing.status)
+    const forget = sent || ['found', 'confirmed', 'reappeared', 'manual', 'failed'].includes(listing.status)
+    if (forget) {
+      await store.setListingStatus(userId, listingId, 'rejected')
+      // Someone else's record: keep only what stops us asking again and taking their other listings for the customer's.
+      await store.forgetListing(userId, listingId)
+    }
+    const summary = `You said a listing on ${site.name} is not you.${forget ? ' Its details and screenshot were deleted.' : ''}${sent ? ` A removal request had already been sent to ${site.name}; Sepia does not confirm it or follow it up.` : ''}`
+    await store.addEvent(userId, { actor: 'user', kind: 'ps_listing_rejected', ref: null, summary, data: { listingId, afterSending: sent } })
     return store.getListing(userId, listingId)
   }
-  if (!['found', 'rejected'].includes(listing.status)) {
+  if (listing.status === 'rejected') {
+    // "Not me" deleted what the listing showed. Taking it back puts it up for the next scan to read again and ask about.
+    await store.setListingStatus(userId, listingId, 'found')
+    await store.addEvent(userId, { actor: 'user', kind: 'ps_listing_unrejected', ref: null, summary: `You took back "Not me" for a listing on ${site.name}. The next scan reads it again.`, data: { listingId } })
+    return store.getListing(userId, listingId)
+  }
+  if (listing.status !== 'found') {
     await store.approveListing(userId, listingId, true)
     return store.getListing(userId, listingId)
   }
-  const mode = await store.peopleSearchMode(userId)
   await approveForRemoval(deps, userId, listing, site, mode, 'user')
   await wakeAgentIfDue(deps, userId, mode)
   return store.getListing(userId, listingId)
@@ -472,23 +635,35 @@ export async function applyListingTaskAnswer(deps: Deps, userId: string, taskId:
   if (!listing) return false
   const site = getSite(listing.siteId)
   if (answer === LISTING_ANSWERS.yes || answer === LISTING_ANSWERS.no) {
-    await answerListing(deps, userId, listing.id, answer === LISTING_ANSWERS.yes)
+    try {
+      await answerListing(deps, userId, listing.id, answer === LISTING_ANSWERS.yes)
+    } catch (err) {
+      if (!(err instanceof ConsentError)) throw err
+      await deps.store.addEvent(userId, { actor: 'system', kind: 'ps_consent_missing', ref: null, summary: err.message, data: { listingId: listing.id } })
+    }
     return true
   }
   if (answer === LISTING_ANSWERS.done && ['manual', 'failed', 'awaiting_email'].includes(listing.status)) {
-    await deps.store.setListingStatus(userId, listing.id, listing.status === 'awaiting_email' ? 'opted_out' : 'submitted', { retryAt: null })
-    await deps.store.addEvent(userId, { actor: 'user', kind: 'ps_listing_user_done', ref: null, summary: `You handled ${site?.name ?? 'a site'}'s opt-out yourself. The next scan checks the listing is gone.`, data: { listingId: listing.id } })
+    await deps.store.setListingStatus(userId, listing.id, listing.status === 'awaiting_email' ? 'opted_out' : 'submitted', { retryAt: null, submittedAt: Date.now() })
+    // Their word that it was sent, not proof that it is gone: "removed" is only said once the listing's page shows it.
+    await deps.store.addEvent(userId, { actor: 'user', kind: 'ps_listing_user_done', ref: null, summary: `You handled ${site?.name ?? 'a site'}'s opt-out yourself. A scan checks whether the listing is gone.`, data: { listingId: listing.id } })
   }
   return true
 }
 
+/** The details that can tell two records with one name apart. Adding one is a reason to try a stopped opt-out again. */
+const TELLING_DETAILS = ['birthYear', 'birthDate', 'relatives', 'pastCities'] as const
+
 /**
  * Save the person's details: a field left out keeps its value, null clears it. A full date of birth sets the year
- * too. Listings waiting on a birth detail that is now given resume at once (their task closes, the agent wakes).
+ * too. Listings waiting on a birth detail that is now given resume at once (their task closes, the agent wakes). An
+ * opt-out stopped because the record could not be confirmed resumes only when a detail that tells records apart has
+ * changed, and its failed rounds still count, so it cannot be sent again and again.
  */
 export async function saveHints(deps: Deps, userId: string, input: SearchHintsInput): Promise<SearchHintsInput> {
   const { store } = deps
-  const merged: Record<string, unknown> = { ...(await store.getSearchHints(userId)) }
+  const before = await store.getSearchHints(userId)
+  const merged: Record<string, unknown> = { ...before }
   for (const [k, v] of Object.entries(input)) {
     if (v === undefined) continue
     if (v === null) delete merged[k]
@@ -498,18 +673,31 @@ export async function saveHints(deps: Deps, userId: string, input: SearchHintsIn
   if (next.birthDate) next.birthYear = Number(next.birthDate.slice(0, 4))
   await store.saveSearchHints(userId, next)
   await store.addEvent(userId, { actor: 'user', kind: 'ps_hints_saved', ref: null, summary: 'You updated the details that help recognise and remove your listings.' })
+  const told = TELLING_DETAILS.some((k) => next[k] != null && JSON.stringify(next[k]) !== JSON.stringify(before[k] ?? null))
 
-  const waiting = (await store.listListings(userId, ['manual'])).filter((l) => l.needs === 'birthYear' || l.needs === 'birthDate')
+  const waiting = (await store.listListings(userId, ['manual'])).filter((l) => l.needs === 'birthYear' || l.needs === 'birthDate' || l.needs === 'pick')
   let resumed = 0
   for (const l of waiting) {
     const site = getSite(l.siteId)
     if (!site || missingBirthDetail(site, next)) continue
+    if (l.needs === 'pick') {
+      // One more try with the new detail, as one more round: OPT_OUT_ROUNDS still ends it.
+      if (!told) continue
+      const attempts = l.attempts + 1
+      const gaveUp = attempts >= OPT_OUT_ROUNDS
+      if (l.taskId && (await store.getTask(userId, l.taskId))?.status === 'open') await store.resolveTask(userId, l.taskId, 'Added')
+      await store.setListingStatus(userId, l.id, gaveUp ? 'failed' : 'confirmed', { needs: null, attempts, retryAt: null })
+      if (gaveUp) await store.setListingTask(userId, l.id, await store.addTask(userId, { ref: null, ...handoffTask('failed', site, attempts * 2) }))
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: gaveUp ? `Sepia could not tell which ${site.name} record is yours after ${attempts} tries. It is marked as failed.` : `You added details. Your agent tries ${site.name}'s opt-out again with them.`, data: { listingId: l.id, siteId: site.id, attempts, gaveUp } })
+      if (!gaveUp) resumed++
+      continue
+    }
     await store.setListingStatus(userId, l.id, 'confirmed', { needs: null, attempts: 0, retryAt: null })
     if (l.taskId) {
       const task = await store.getTask(userId, l.taskId)
       if (task?.status === 'open') await store.resolveTask(userId, task.id, 'Added')
     }
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: `You added ${NEEDS_LABEL[l.needs!]}. Your agent is asking ${site.name} to remove your listing.`, data: { listingId: l.id, siteId: site.id } })
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: `You added ${NEEDS_LABEL[l.needs!]}. Your agent is asking ${site.name} to remove your listing.`, data: { listingId: l.id, siteId: site.id, reason: l.needs } })
     resumed++
   }
   if (resumed) await wakeAgentIfDue(deps, userId, await store.peopleSearchMode(userId))
@@ -534,16 +722,33 @@ async function recordDryRunPlan(deps: Deps, userId: string, listing: ListingReco
  * Mail that names none of our requests may still be a people-search site's confirmation email for an opt-out we
  * submitted. It is accepted only when: the sender's domain is the site's own, SPF or DKIM passed and neither failed,
  * and this customer has a listing on that site waiting for the email. Returns the message ref (`ps-<listingId>`).
+ *
+ * Several listings can wait on one sender (two listings on one site; brands that share a mail domain). An email that
+ * contains a waiting listing's own link is that listing's. Otherwise each waiting listing gets its own email, in the
+ * order the opt-outs were sent, so a second email is never spent on a listing that already has one. The page behind
+ * the link is then checked against the listing like any opt-out (the agent's pick check). A listing whose opt-out was
+ * stopped after the form went out, or that the customer has since said is not them, still takes its email here; the
+ * agent then closes it unopened.
  */
-export async function peopleSearchRefFor(deps: Deps, userId: string, mail: Pick<InboundMail, 'from' | 'spf' | 'dkim'>): Promise<string | null> {
+export async function peopleSearchRefFor(deps: Deps, userId: string, mail: Pick<InboundMail, 'from' | 'spf' | 'dkim'> & Partial<Pick<InboundMail, 'text' | 'html'>>, now = Date.now()): Promise<string | null> {
   if (mail.spf === 'fail' || mail.dkim === 'fail' || (mail.spf !== 'pass' && mail.dkim !== 'pass')) return null
   const sender = domainOf(mail.from)
   if (!sender) return null
-  const waiting = await deps.store.listListings(userId, AWAITING_MAIL)
-  const hit = waiting
-    .filter((l) => getSite(l.siteId)?.domains.some((d) => domainMatches(sender, d)))
-    .sort((a, b) => b.lastSeenAt - a.lastSeenAt)[0]
-  return hit ? `${PS_REF_PREFIX}${hit.id}` : null
+  // An opt-out stopped after its form was sent (the record could not be confirmed, or the customer then said "Not
+  // me") still gets its email, so the email is not spent on the next listing. Nothing acts on it: the agent closes
+  // mail for a listing that is not waiting.
+  const stopped = (l: ListingRecord) => ((l.status === 'manual' && l.needs === 'pick') || l.status === 'rejected') && l.submittedAt != null && now - l.submittedAt < STOPPED_MAIL_MS && l.confirmMailAt == null
+  const waiting = (await deps.store.listListings(userId, [...AWAITING_MAIL, 'manual', 'rejected'])).filter((l) => (AWAITING_MAIL.includes(l.status) || stopped(l)) && getSite(l.siteId)?.domains.some((d) => domainMatches(sender, d)))
+  if (!waiting.length) return null
+  const body = `${mail.text ?? ''}\n${mail.html ?? ''}`.toLowerCase()
+  const bare = (url: string) => normalizeListingUrl(url).replace(/^https?:\/\/(www\.)?/i, '').toLowerCase()
+  const named = waiting.find((l) => body.includes(bare(l.listingUrl)))
+  const sentAt = (l: ListingRecord) => l.submittedAt ?? l.lastSeenAt
+  const expectsMail = (l: ListingRecord) => l.status !== 'submitted'
+  const next = [...waiting].sort((a, b) => Number(a.confirmMailAt != null) - Number(b.confirmMailAt != null) || Number(expectsMail(b)) - Number(expectsMail(a)) || sentAt(a) - sentAt(b))[0]!
+  const hit = named ?? next
+  await deps.store.setListingStatus(userId, hit.id, hit.status, { confirmMailAt: now })
+  return `${PS_REF_PREFIX}${hit.id}`
 }
 
 // ───────────── report ─────────────
@@ -573,6 +778,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       screenshotUrl: l.screenshotKey ? `${base}/listings/${l.id}/screenshot` : null,
       firstSeenAt: l.firstSeenAt,
       lastSeenAt: l.lastSeenAt,
+      removedAt: l.status === 'removed' ? l.removedAt : null,
       optOut: run ? { at: run.at, outcome: run.outcome, notes: run.notes, screenshotUrl: run.screenshotKey ? `${base}/listings/${l.id}/opt-out/screenshot` : null, dryRun: run.dryRun } : null,
     }
   }
@@ -607,6 +813,8 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
         status,
         note,
         searchedAt: r?.at ?? null,
+        // Only searches the site answered: an extra search plain code could not read is not called a search.
+        searched: r?.queries.filter((q, i) => i === 0 || q.outcome === 'found' || q.outcome === 'none').map((q) => q.label) ?? [],
         resultsScreenshotUrl: r?.screenshotKey ? `${base}/sites/${site.id}/screenshot` : null,
         manualOptOut: !optOutAutomatable(site),
         optOutUrl: site.optOutUrl === 'unknown' ? null : site.optOutUrl,
@@ -627,7 +835,11 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       found: sites.filter((s) => s.status === 'found').length,
       possible: sites.filter((s) => s.status === 'possible').length,
       notFound: sites.filter((s) => s.status === 'not_found').length,
-      optedOut: listings.filter((l) => l.status === 'opted_out' || l.status === 'removed').length,
+      // "Removed" means proven: the listing's own page was read and no longer shows the person.
+      removed: listings.filter((l) => l.status === 'removed').length,
+      // Sent to the site, not yet proven gone.
+      checking: listings.filter((l) => SENT.includes(l.status)).length,
+      optedOut: listings.filter((l) => l.status === 'removed').length,
     },
     sites,
   }
@@ -647,6 +859,9 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
 
   app.get('/api/people-search', async (c) => c.json(await buildPeopleSearchReport(deps, c.get('profileId'))))
 
+  /** What the catalog and the free audit cover, counted from the data, so the app never has to quote a number by hand. */
+  app.get('/api/people-search/coverage', (c) => c.json(auditFacts()))
+
   app.post('/api/people-search/scan', async (c) => {
     const profileId = c.get('profileId')
     const customer = await store.getCustomer(profileId)
@@ -654,6 +869,9 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     const last = await store.latestScan(profileId)
     if (last?.status === 'running' && Date.now() - last.startedAt < STALE_SCAN_MS) return c.json({ error: 'scan_running', message: 'A scan is already running.' }, 409)
     if (deps.env.mode === 'cloud' && last && Date.now() - last.startedAt < MANUAL_SCAN_INTERVAL_MS) return c.json({ error: 'scan_rate_limited', message: 'You can scan once a day.' }, 429)
+    // Only the account holder, and dependents an adult vouched for; and only a few different names per account.
+    const allowed = await allowSearch(deps, profileId)
+    if (!allowed.ok) return c.json({ error: allowed.error, message: allowed.message }, allowed.status)
     await startScan(deps, profileId, 'manual')
     return c.json(await buildPeopleSearchReport(deps, profileId))
   })
@@ -661,7 +879,11 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
   app.post('/api/people-search/listings/:id/confirm', async (c) => {
     const profileId = c.get('profileId')
     const { isMe } = await input(c, ConfirmListingInput)
-    const done = await answerListing(deps, profileId, c.req.param('id'), isMe)
+    const done = await answerListing(deps, profileId, c.req.param('id'), isMe).catch((err) => {
+      if (err instanceof ConsentError) return err
+      throw err
+    })
+    if (done instanceof ConsentError) return c.json({ error: 'authorization_required', message: done.message }, 403)
     if (!done) return c.json({ error: 'not_found' }, 404)
     return c.json(await buildPeopleSearchReport(deps, profileId))
   })

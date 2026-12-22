@@ -29,6 +29,14 @@ export type ProfileInput = z.infer<typeof ProfileInput>
 export const AddEmailInput = z.object({ address: z.string().email(), letters: z.boolean().optional() })
 export const EmailLettersInput = z.object({ address: z.string().email(), letters: z.boolean() })
 export const AuthorizeInput = z.object({ signedName: z.string().min(2).max(120), agree: z.literal(true) })
+/**
+ * POST /api/profile/legal-name: change a legal name that is locked (the authorization was signed, or a scan was run,
+ * under the old one). The request is the new signature: `signedName` is the new name typed again (for a dependent,
+ * the signing adult's own name). -> { ok: true, changed: boolean, openRequests?: number, message?: string }; 429
+ * `name_change_limit` (once in 90 days). `openRequests`: letters already sent under the old name, which stay open
+ * (`message` says so in a sentence to show the person).
+ */
+export const ChangeLegalNameInput = z.object({ legalName: z.string().min(2).max(120), signedName: z.string().min(2).max(120), agree: z.literal(true) })
 
 export const OnboardingStep = z.enum(['profile', 'emails', 'authorize', 'mailbox', 'approve', 'done'])
 export type OnboardingStep = z.infer<typeof OnboardingStep>
@@ -317,8 +325,23 @@ export const FillRequest = z.object({
   jobKey: z.string().min(8).max(120).regex(/^[A-Za-z0-9_.:-]+$/).optional(),
   model: z.string().optional(),
   timeoutSeconds: z.number().int().min(30).max(900).default(300),
+  /**
+   * Facts for recognising the right record when a form makes the browser choose one from a list (a people-search
+   * opt-out). Read-only: they are never typed, and the typing guard refuses them like any other text outside `values`.
+   */
+  identify: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
 })
 export type FillRequest = z.infer<typeof FillRequest>
+
+/** The record a run chose from a list, as the model reported it. Code checks it against the page and the approved listing. */
+export const PickedRecord = z.object({
+  url: z.string().nullable(),
+  name: z.string(),
+  age: z.number().int().nullable(),
+  locations: z.array(z.string()),
+  relatives: z.array(z.string()),
+})
+export type PickedRecord = z.infer<typeof PickedRecord>
 
 export const FillResult = z.object({
   outcome: FormOutcome,
@@ -343,6 +366,23 @@ export const FillResult = z.object({
   costUsd: z.number().nonnegative().nullable().optional(),
   promptTokens: z.number().int().nonnegative().optional(),
   completionTokens: z.number().int().nonnegative().optional(),
+  /** The record the run chose from a list, or null when the form took the listing itself. The model's word. */
+  picked: PickedRecord.nullable().optional(),
+  /** How many records in that list fitted the `identify` facts. More than one: the run must stop, not choose. */
+  fitting: z.number().int().optional(),
+  // What the browser service's own code saw, whatever the model reported:
+  /** Keys of `values` that were really typed into a page (`listingUrl` when the form was given the listing's link). */
+  typedKeys: z.array(z.string()).optional(),
+  /**
+   * A page of the run printed `picked` (its name with the age, places and relatives reported, and its link if any),
+   * and no click of the run was inside another person's row or card.
+   */
+  pickedOnPage: z.boolean().optional(),
+  /**
+   * People with the `identify` name on one page of the run: 0 the surname was on no page, 2 or more a list of
+   * namesakes. Null or absent when it is not known (a page of the run could not be read): never read that as 0.
+   */
+  sameNameShown: z.number().int().nullable().optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 
@@ -408,7 +448,7 @@ export const SearchResult = z.object({
   model: z.string(),
   seconds: z.number(),
   /** Only for `readUrls`. The text is the site's: data, never instructions. */
-  pages: z.array(z.object({ url: z.string().url(), text: z.string(), screenshot: z.string().nullable() })).optional(),
+  pages: z.array(z.object({ url: z.string().url(), finalUrl: z.string().nullable().optional(), text: z.string(), screenshot: z.string().nullable() })).optional(),
   /** Set when our side failed, not the site (`unreachable`, `no_model_key`, `model_error`, `browser_error`). */
   reason: z.string().max(60).optional(),
   /** Model spend for this search in US dollars, as OpenRouter reported it. Null when none was reported (or no model ran). */
@@ -528,6 +568,8 @@ export const DependentInput = z.object({
   relationship: z.enum(['child', 'managed_adult']),
   /** The guardian/manager confirms they have the right to act for this person. */
   attest: z.literal(true),
+  /** The statement exactly as the app showed it, so what is stored is what was agreed to. */
+  statement: z.string().min(40).max(1000).optional(),
 })
 
 export const HOUSEHOLD_ROUTES = {
@@ -588,13 +630,14 @@ export const ACCOUNT_ROUTES = {
 // request's profile (X-Sepia-Profile, as everywhere).
 //
 // PEOPLE_SEARCH_MODE (env; the operator can override it per profile with a script, customers cannot):
-//   auto     the product: search, match, submit, click the confirmation link, keep evidence, re-scan monthly and
-//            re-submit, all unattended. Sure matches are removed without asking; a possible match is checked again on
-//            its own listing page first, and only a still-ambiguous one asks "Is this you?". A person is asked only for
-//            a step Sepia cannot do yet (a phone call/SMS, an account: `needs`), or after retries are used up. An ID
-//            demand is never a hand-off: it is refused in writing and escalated like a letter's.
-//   approve  testing: submit only listings the customer confirmed
-//   dry_run  testing: search and screenshot; never submit anything (the configured default for now)
+//   approve  the hosted default: the customer confirms "that's me" for each listing, then Sepia submits the opt-out,
+//            opens the confirmation link, keeps evidence, and re-scans. A person is asked beyond that only for a step
+//            Sepia cannot do yet (a phone call/SMS, an account: `needs`), when several records on a site could be
+//            them (`needs: pick`), or after retries are used up. An ID demand is never a hand-off: it is refused in
+//            writing and escalated like a letter's.
+//   dry_run  the default outside the hosted service: search and screenshot; never submit anything
+//   auto     operator only, one profile at a time, never an environment default: sure matches are approved without
+//            asking; everything else as in approve.
 
 export const PeopleSearchMode = z.enum(['dry_run', 'approve', 'auto'])
 export type PeopleSearchMode = z.infer<typeof PeopleSearchMode>
@@ -606,8 +649,9 @@ export const LISTING_STATUSES = ['found', 'confirmed', 'rejected', 'submitted', 
  * found: matched, waiting for a decision ("Is this you?"). confirmed: approved (by the customer, or auto for a sure
  * match); opt-out due. rejected: not them. submitted: opt-out submitted, nothing more expected. awaiting_email:
  * submitted, the site's confirmation email is expected (with a retry time: the site's page did not confirm the submit,
- * and it is tried once more then if no email came). opted_out: confirmed by link. removed: a re-scan no longer finds
- * it. reappeared: found again after an opt-out (re-submitted, already approved). manual: blocked on a step Sepia cannot
+ * and it is tried once more then if no email came). opted_out: the site confirmed the request by link, which is
+ * not yet proof that the listing is gone. removed: proven gone (its own page was read and no longer shows the
+ * person). reappeared: found again after it was removed (re-submitted, already approved). manual: blocked on a step Sepia cannot
  * do yet, named in `needs` (phone, account), or waiting for a detail the site's opt-out requires and the person has not
  * given (birthYear, birthDate); the listing keeps its approval and data so it resumes once that is solved. failed: retries
  * used up; handed to the customer, except when the opt-out may have been sent and was never confirmed (no card: the
@@ -622,8 +666,11 @@ export type ListingStatus = (typeof LISTING_STATUSES)[number]
  * encrypted vault) picks up listings in `manual` with these `needs` and resumes the opt-out without searching again.
  * `birthYear` / `birthDate`: the site's opt-out requires it (catalog `formRequires`) and the person has not added it;
  * saving it resumes the opt-out at once.
+ * `pick`: the site's opt-out showed more than one record that could be the person, or the record the browser chose
+ * could not be confirmed as the approved listing. Sepia never guesses; more details (a birth year, a relative) let it
+ * tell the records apart and try again.
  */
-export type ListingNeeds = 'phone' | 'account' | 'birthYear' | 'birthDate'
+export type ListingNeeds = 'phone' | 'account' | 'birthYear' | 'birthDate' | 'pick'
 
 /** `audit`: the free scan. Plain code only, on the sites it can read; it never calls a model. */
 export type ScanTrigger = 'manual' | 'scheduled' | 'retry' | 'audit'
@@ -644,6 +691,8 @@ export interface PeopleSearchListing {
   screenshotUrl: string | null
   firstSeenAt: number
   lastSeenAt: number
+  /** Status `removed` only: when the listing's own page was read and no longer showed the person. */
+  removedAt?: number | null
   /** Latest opt-out attempt. */
   optOut: { at: number; outcome: FormOutcome; notes: string; screenshotUrl: string | null; dryRun: boolean } | null
 }
@@ -656,6 +705,8 @@ export interface PeopleSearchSiteRow {
   status: 'found' | 'possible' | 'not_found' | 'error' | 'skipped' | 'pending'
   note: string
   searchedAt: number | null
+  /** What the site was searched for in the latest scan: "Mary Jones in Columbus, OH", then other names and past cities. */
+  searched?: string[]
   resultsScreenshotUrl: string | null
   /** The site's opt-out needs something we cannot automate (account, phone call). */
   manualOptOut: boolean
@@ -668,7 +719,11 @@ export interface PeopleSearchReport {
   scan: { id: string; status: 'running' | 'done' | 'failed'; trigger: ScanTrigger; startedAt: number; finishedAt: number | null; sitesSearched: number; sitesTotal: number } | null
   /** When the next scheduled scan is due (first scan, then monthly). */
   nextScanAt: number | null
-  totals: { sites: number; found: number; possible: number; notFound: number; optedOut: number }
+  /**
+   * `removed`: listings proven gone (their own page was read and no longer shows the person). `checking`: opt-outs sent
+   * to the site and not yet proven gone. `optedOut` is the old name for `removed`, kept for older clients.
+   */
+  totals: { sites: number; found: number; possible: number; notFound: number; optedOut: number; removed?: number; checking?: number }
   sites: PeopleSearchSiteRow[]
 }
 
@@ -705,6 +760,7 @@ export const PEOPLE_SEARCH_ROUTES = {
   listingScreenshot: 'GET /api/people-search/listings/:id/screenshot', // -> image/png
   resultsScreenshot: 'GET /api/people-search/sites/:siteId/screenshot', // -> image/png (latest results page)
   optOutScreenshot: 'GET /api/people-search/listings/:id/opt-out/screenshot', // -> image/png (latest opt-out attempt)
+  coverage: 'GET /api/people-search/coverage', // -> { catalog, active, searchable, auditSites: string[], auditSources, checkedAt } (counted from the catalog)
   hints: 'GET /api/people-search/hints', // -> SearchHintsInput (what was saved)
   saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true } (merged: omitted fields keep their value)
 } as const

@@ -2,15 +2,22 @@
 // people-search tools use. Deterministic; no model here.
 
 import { fieldSites, fillSearchUrl, stateCode, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import type { FillResult, ListingNeeds, ListingStatus, PeopleSearchMode, SearchHintsInput, SearchInputs, Task } from '@sepia/contracts'
-import { birthValues, personalFields, type BirthDetail, type Profile } from '@sepia/core'
+import type { FillResult, ListingNeeds, ListingStatus, PeopleSearchMode, PickedRecord, SearchHintsInput, SearchInputs, Task } from '@sepia/contracts'
+import { birthValues, matchListing, nameParts, nameReadings, parsePlace, personalFields, type BirthDetail, type MatchProfile, type Profile } from '@sepia/core'
 
 export const PEOPLE_SEARCH_MODES: readonly PeopleSearchMode[] = ['dry_run', 'approve', 'auto']
 
-/** PEOPLE_SEARCH_MODE, default dry_run. Anything unrecognised is dry_run: a typo never turns submitting on. */
+/**
+ * The default mode for every profile. Hosted (MODE=cloud): `approve`, the customer confirms "that's me" and Sepia
+ * submits the opt-out. Anywhere else: `dry_run` until PEOPLE_SEARCH_MODE says otherwise. A value that is not
+ * recognised is dry_run, so a typo never turns submitting on. `auto` is never a default: the operator switches it on
+ * for one profile at a time (people-search-cli), so here it reads as `approve`.
+ */
 export function envPeopleSearchMode(env: NodeJS.ProcessEnv): PeopleSearchMode {
   const v = env.PEOPLE_SEARCH_MODE?.trim().toLowerCase()
-  return (PEOPLE_SEARCH_MODES as readonly string[]).includes(v ?? '') ? (v as PeopleSearchMode) : 'dry_run'
+  if (!v) return env.MODE?.trim().toLowerCase() === 'cloud' ? 'approve' : 'dry_run'
+  if (v === 'auto') return 'approve'
+  return v === 'approve' ? 'approve' : 'dry_run'
 }
 
 /** The operator's per-profile override wins over the environment. */
@@ -18,18 +25,26 @@ export function effectiveMode(env: NodeJS.ProcessEnv, override: PeopleSearchMode
   return override ?? envPeopleSearchMode(env)
 }
 
+/**
+ * First and last name as a search box or an opt-out form takes them: no title, no Jr or III (a site would look for the
+ * surname "Jr"), a hyphenated or "de la" surname kept whole. "Minh Van Nguyen" gives the surname Nguyen: a lone "Van"
+ * or "Le" before a Vietnamese family name is a middle name (`core.nameParts`).
+ */
 export function splitName(legalName: string): { first: string; last: string } {
-  const parts = legalName.trim().split(/\s+/)
-  return { first: parts[0] ?? '', last: parts.length > 1 ? parts[parts.length - 1]! : '' }
+  const typed = nameParts(legalName)?.typed
+  return typed ? { first: typed.first, last: typed.last } : { first: legalName.trim().split(/\s+/)[0] ?? '', last: '' }
 }
+
+type SearchProfile = Pick<Profile, 'legalName' | 'city' | 'region' | 'phone'>
 
 /**
  * The search for one site: its results URL and the only values the browser may type. Name, city and state; age and
  * phone only if the site's search takes them and we know them. Null when the site cannot be searched for this person.
+ * `name` is the first and last name to search with, when it is not the usual reading of the legal name.
  */
-export function searchFor(site: PeopleSearchSite, profile: Pick<Profile, 'legalName' | 'city' | 'region' | 'phone'>, hints: { birthYear?: number | null } = {}, now = Date.now()): { url: string; inputs: SearchInputs } | null {
+export function searchFor(site: PeopleSearchSite, profile: SearchProfile, hints: { birthYear?: number | null } = {}, now = Date.now(), name = splitName(profile.legalName)): { url: string; inputs: SearchInputs } | null {
   if (typeof site.searchUrl !== 'string' || site.searchUrl === 'unknown' || site.needsAccount === true) return null
-  const { first, last } = splitName(profile.legalName)
+  const { first, last } = name
   if (!first || !last) return null
   const state = stateCode(profile.region) ?? undefined
   const city = profile.city?.trim() || undefined
@@ -37,12 +52,56 @@ export function searchFor(site: PeopleSearchSite, profile: Pick<Profile, 'legalN
   // A template that needs a value we do not have (a city, say) cannot be searched for this person.
   const url = fillSearchUrl(site.searchUrl, { first, last, ...(city ? { city } : {}), ...(state ? { state } : {}), ...(age ? { age } : {}) })
   if (!url) return null
-  const inputs: SearchInputs = { fullName: profile.legalName.trim(), firstName: first, lastName: last }
+  const inputs: SearchInputs = { fullName: nameParts(profile.legalName)?.typed.full ?? `${first} ${last}`, firstName: first, lastName: last }
   if (city && site.searchInputs.includes('city')) inputs.city = city
   if (state && site.searchInputs.includes('state')) inputs.state = state
   if (age && site.searchInputs.includes('age')) inputs.age = String(age)
   if (profile.phone && site.searchInputs.includes('phone')) inputs.phone = profile.phone
   return { url, inputs }
+}
+
+export interface SearchVariant {
+  /** What the report says this search looked for: "Mary Jones in Columbus, OH". */
+  label: string
+  url: string
+  inputs: SearchInputs
+}
+
+/**
+ * Every search worth running on one site for this person: the legal name where they live now, then the other names
+ * they listed (a maiden name, a nickname) and the cities they used to live in, because brokers mostly hold old
+ * addresses and old names. A name whose surname can be read two ways ("Erik Van Dyke": Van Dyke, or Dyke) is searched
+ * both ways. A search that would be the same as an earlier one (the site takes no city) is left out. `extra` caps the
+ * searches after the first.
+ */
+export function searchVariants(
+  site: PeopleSearchSite,
+  profile: SearchProfile,
+  hints: Pick<SearchHintsInput, 'birthYear' | 'otherNames' | 'pastCities'> = {},
+  extra = 3,
+  now = Date.now(),
+): SearchVariant[] {
+  const out: SearchVariant[] = []
+  const seen = new Set<string>()
+  const add = (p: SearchProfile) => {
+    for (const [i, reading] of nameReadings(p.legalName).entries()) {
+      if (out.length >= 1 + extra) return
+      const s = searchFor(site, p, hints, now, { first: reading.typed.first, last: reading.typed.last })
+      if (!s) continue
+      const key = JSON.stringify([s.url, s.inputs])
+      if (seen.has(key)) continue
+      seen.add(key)
+      const place = [s.inputs.city, s.inputs.state].filter(Boolean).join(', ')
+      out.push({ ...s, label: `${s.inputs.fullName}${i ? ` (surname ${s.inputs.lastName})` : ''}${place ? ` in ${place}` : ''}` })
+    }
+  }
+  add(profile)
+  const others = [
+    ...(hints.otherNames ?? []).map((legalName) => ({ ...profile, legalName })),
+    ...(hints.pastCities ?? []).map((p) => ({ legalName: profile.legalName, city: p.city, ...(p.region ? { region: p.region } : {}), ...(profile.phone ? { phone: profile.phone } : {}) })),
+  ]
+  for (const p of others) add(p)
+  return out
 }
 
 /**
@@ -60,28 +119,110 @@ export function optOutValues(profile: Pick<Profile, 'legalName' | 'replyTo' | 'c
   return values
 }
 
-export const OPT_OUT_GOAL =
-  "Remove one listing from this people-search site with the site's own opt-out (remove my information) form. The listing to remove is the value listingUrl. If the form asks for the listing's URL, give listingUrl. If the form makes you search first, search with the name and pick the record whose link is listingUrl (or that matches the name, city and state given). Use the email value for any confirmation email. Type only the values provided. Give a birth year or date of birth only if it is among the values. Never create an account, never pay, never give a phone number, never upload anything: if the form demands one of these, stop and report blocked (or needs_id for an ID document)."
+const PICK_RULE =
+  "If the form makes you search first, search with the name and choose the record whose link is listingUrl. If no link says so, choose only the record that fits the facts for recognising it (name, age, places, relatives), and report the record you chose. A parent, child or spouse can share the name, the address and the phone: the age and the relatives tell them apart. If more than one record fits, or none does, do not choose and do not submit: stop and report blocked."
+
+export const OPT_OUT_GOAL = `Remove one listing from this people-search site with the site's own opt-out (remove my information) form. The listing to remove is the value listingUrl. If the form asks for the listing's URL, give listingUrl. ${PICK_RULE} Use the email value for any confirmation email. Type only the values provided. Give a birth year or date of birth only if it is among the values. Never create an account, never pay, never give a phone number, never upload anything: if the form demands one of these, stop and report blocked (or needs_id for an ID document).`
 
 /**
  * The page behind a people-search confirmation link: often just "confirmed", often the real removal form (many sites
  * email a link to it after a first step). The same values as the opt-out, nothing more.
  */
-export const OPT_OUT_CONFIRM_GOAL =
-  "This page was opened from the people-search site's confirmation email for removing one listing (the value listingUrl). If it simply confirms, you are done. If it shows the removal form or asks you to find the record, complete it: give listingUrl where a listing URL is asked, or search with the name and pick the record whose link is listingUrl (or that matches the name, city and state given), then press its remove/submit button once. Type only the values provided. Never create an account, never pay, never give a phone number, never upload anything."
+export const OPT_OUT_CONFIRM_GOAL = `This page was opened from the people-search site's confirmation email for removing one listing (the value listingUrl). If it simply confirms, you are done. If it shows the removal form or asks you to find the record, complete it: give listingUrl where a listing URL is asked. ${PICK_RULE} Then press its remove/submit button once. Type only the values provided. Never create an account, never pay, never give a phone number, never upload anything.`
+
+/** What the approved listing showed, kept with it: the facts that tell this record from a namesake's. */
+export interface ListingFacts {
+  name: string
+  age?: number | null
+  locations?: string[]
+  relatives?: string[]
+  phones?: string[]
+}
+
+/**
+ * The facts the browser gets for recognising the approved record in a list. Read-only (`FillRequest.identify`): the
+ * typing guard only ever allows `values`, so none of this can be typed into a site. Phones are left out: the opt-out
+ * never gives one.
+ */
+export function identifyFacts(listing: ListingFacts): Record<string, string | string[]> {
+  const facts: Record<string, string | string[]> = { name: listing.name }
+  if (listing.age) facts.age = String(listing.age)
+  if (listing.locations?.length) facts.places = listing.locations.slice(0, 6)
+  if (listing.relatives?.length) facts.relatives = listing.relatives.slice(0, 6)
+  return facts
+}
+
+export type PickCheck = { ok: true; by: 'listing_url' | 'facts' | 'typed_url' | 'nothing_to_choose' } | { ok: false; reason: 'ambiguous' | 'mismatch' | 'not_reported'; detail: string }
+
+const sameUrl = (a: string, b: string) => {
+  const norm = (u: string) => u.trim().split('#')[0]!.replace(/\/+$/, '').replace(/^https?:\/\/(www\.)?/i, '').toLowerCase()
+  return norm(a) === norm(b)
+}
+
+/**
+ * Did the run act on the record the customer approved? The browser model chooses; this code checks, and it goes by
+ * what the browser service's own code saw, never by the model's word alone (the model is handed the listing's link
+ * and facts, so it could simply repeat them).
+ *
+ * A run counts when one of these holds:
+ * - `typed_url`: the listing's link was really typed into the form (`typedKeys`), so the site was told which record.
+ * - `listing_url` / `facts`: the record the run says it chose was printed on a page of the run (`pickedOnPage`) and
+ *   carries the listing's own link, or agrees with the listing's facts as surely as `core.matchListing()` demands.
+ * - `nothing_to_choose`: no page of the run showed anyone of that surname (`sameNameShown` 0), as on a form that only
+ *   takes an email address. Or, on the page behind a confirmation link (`step: 'link'`), the page named one person
+ *   and the form before it had already told the site which record (`recordKnown`).
+ *
+ * A run that saw more than one fitting record never counts. Anything else is "not reported": the form may have made
+ * the run choose, and nothing shows what it chose. A browser service that reports none of this fails closed.
+ */
+export function checkPick(
+  listing: ListingFacts & { listingUrl: string; recordKnown?: boolean },
+  result: Pick<FillResult, 'picked' | 'fitting' | 'typedKeys' | 'pickedOnPage' | 'sameNameShown'>,
+  step: 'form' | 'link',
+  now = Date.now(),
+): PickCheck {
+  if ((result.fitting ?? 0) > 1) return { ok: false, reason: 'ambiguous', detail: `${result.fitting} records on the site fit this listing.` }
+  const picked: PickedRecord | null = result.picked ?? null
+  if (picked) {
+    const shown = `${picked.name}${picked.age ? `, ${picked.age}` : ''}`
+    if (!result.pickedOnPage) return { ok: false, reason: 'mismatch', detail: `The record the run says it chose (${shown}) was not on a page it saw.` }
+    if (picked.url && sameUrl(picked.url, listing.listingUrl)) return { ok: true, by: 'listing_url' }
+    const [home, ...older] = listing.locations ?? []
+    const place = home ? parsePlace(home) : null
+    const asProfile: MatchProfile = {
+      legalName: listing.name,
+      birthYear: listing.age ? new Date(now).getUTCFullYear() - listing.age : null,
+      city: place?.city ?? null,
+      region: place?.state ?? null,
+      pastCities: older.map(parsePlace).filter((p) => p.city).map((p) => ({ city: p.city!, region: p.state })),
+      relatives: listing.relatives ?? [],
+    }
+    const m = matchListing(asProfile, { name: picked.name, age: picked.age, locations: picked.locations, relatives: picked.relatives }, { now })
+    if (m.verdict === 'match') return { ok: true, by: 'facts' }
+    return { ok: false, reason: 'mismatch', detail: `The record chosen (${shown}) could not be confirmed as the approved listing.` }
+  }
+  if (result.typedKeys?.includes('listingUrl')) return { ok: true, by: 'typed_url' }
+  if (result.sameNameShown === 0) return { ok: true, by: 'nothing_to_choose' }
+  if (step === 'link' && listing.recordKnown && result.sameNameShown === 1) return { ok: true, by: 'nothing_to_choose' }
+  return { ok: false, reason: 'not_reported', detail: "The form was not given the listing's link, and nothing shows which record it acted on." }
+}
 
 /** One people-search listing as the agent sees it. */
-export interface AgentListing {
+export interface AgentListing extends ListingFacts {
   id: string
   siteId: string
   listingUrl: string
-  name: string
   status: ListingStatus
   /** The customer said "Yes, that's me" (or auto mode approved a sure match). */
   approved: boolean
   /** Opt-out rounds that failed so far, and the backoff: no try before retryAt. */
   attempts: number
   retryAt: number | null
+  /** When the opt-out form was last submitted, and when a confirmation email was tied to this listing. */
+  submittedAt?: number | null
+  confirmMailAt?: number | null
+  /** The opt-out form that was sent told the site which record this is (its link was typed, or the choice was checked). */
+  recordKnown?: boolean
 }
 
 /** Optional store methods for people-search. The Postgres store and the memory store implement them. */
@@ -89,7 +230,7 @@ export interface PeopleSearchAgentStore {
   peopleSearchMode(userId: string): Promise<PeopleSearchMode>
   listListings(userId: string, statuses?: readonly ListingStatus[]): Promise<AgentListing[]>
   getListing(userId: string, id: string): Promise<AgentListing | null>
-  setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null }): Promise<void>
+  setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null; submittedAt?: number | null; confirmMailAt?: number | null; recordKnown?: boolean }): Promise<void>
   setListingTask(userId: string, id: string, taskId: string | null): Promise<void>
   /** Evidence of an opt-out or confirmation-link attempt (screenshot kept). */
   addOptOutRun(userId: string, listingId: string, run: { kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }): Promise<string>
@@ -106,7 +247,7 @@ export const OPT_OUT_BACKOFF_MS = [60 * 60_000, 6 * 60 * 60_000]
 const BIRTH_WORDS: Record<BirthDetail, string> = { birthYear: 'birth year', birthDate: 'date of birth' }
 
 /** How a hand-off reason reads in a sentence ("it needs …"). */
-export const NEEDS_LABEL: Record<ListingNeeds, string> = { phone: 'a phone call', account: 'an account', birthYear: 'your birth year', birthDate: 'your date of birth' }
+export const NEEDS_LABEL: Record<ListingNeeds, string> = { phone: 'a phone call', account: 'an account', birthYear: 'your birth year', birthDate: 'your date of birth', pick: 'you to say which record is yours' }
 
 /** One clear task with one action per hand-off reason. */
 export function handoffTask(reason: ListingNeeds | 'failed', site: { name: string; domains: string[]; optOutUrl: string }, tries = 0): { kind: Task['kind']; title: string; body: string; options: string[] } {
@@ -127,6 +268,13 @@ export function handoffTask(reason: ListingNeeds | 'failed', site: { name: strin
         options: ['I did it'],
       }
     }
+    case 'pick':
+      return {
+        kind: 'form_blocked',
+        title: `Which ${site.name} record is yours?`,
+        body: `Sepia could not confirm that ${site.name}'s removal form was acting on your record and not on a relative's or a namesake's, so it stopped. It will not guess. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; we check that it is gone at the next scan.`,
+        options: ['I did it'],
+      }
     case 'failed':
       return { kind: 'form_blocked', title: `Remove your ${site.name} listing yourself`, body: `Sepia tried ${site.name}'s opt-out ${tries} times over several hours and it kept failing. Open ${where} and submit it with your listing; we check that it is gone at the next monthly scan.`, options: ['I did it'] }
   }
