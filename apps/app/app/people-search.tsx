@@ -142,7 +142,7 @@ export default function PeopleSearchScreen() {
 
               {other.length ? (
                 <View>
-                  <SectionTitle title="Not searched" note="Sites that failed this time (retried daily) or need an account to search." />
+                  <SectionTitle title="Not searched" note="Sites whose search failed this time, or that cannot be searched without an account." />
                   <Card padded={false}>
                     {other.map((s, i) => (
                       <SiteLine key={s.siteId} site={s} last={i === other.length - 1} />

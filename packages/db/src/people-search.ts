@@ -406,7 +406,13 @@ export function createPeopleSearchStore(
     },
     async addSiteResult(userId, scanId, siteId, r) {
       const rid = id('psr')
-      const screenshotKey = await shot(userId, rid, r.screenshot)
+      // A results page shows every namesake, so only the newest one per site is kept: the folder is emptied first.
+      const safe = /^[A-Za-z0-9_-]+$/.test(userId) && /^[a-z0-9-]+$/.test(siteId)
+      if (safe && r.screenshot) {
+        await files.deletePrefix?.(`screenshots/${userId}/ps/results/${siteId}/`)
+        await db.update(peopleSearchResults).set({ screenshotKey: null }).where(and(eq(peopleSearchResults.userId, userId), eq(peopleSearchResults.siteId, siteId)))
+      }
+      const screenshotKey = await shot(userId, safe ? `results/${siteId}/${rid}` : rid, r.screenshot)
       await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), queries: r.queries?.length ? encJson(r.queries) : null, screenshotKey, at: now() })
       return rid
     },
