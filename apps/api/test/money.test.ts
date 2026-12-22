@@ -4,7 +4,7 @@
 // cancelled. No network.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { AccountDeleted, BillingStatus, Household, Me, RevenueCatEvent } from '@sepia/contracts'
+import type { AccountDeleted, BillingStatus, Household, LetterPreview, Me, RevenueCatEvent } from '@sepia/contracts'
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { newRequest } from '@sepia/core'
 import { ProfileGoneError } from '@sepia/db'
@@ -86,11 +86,12 @@ describe.skipIf(!DATABASE_URL)('test purchases', () => {
 
 describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
   let h: Harness
+  const fake = createFakeBrowser()
   const send = async (ev: RevenueCatEvent) => (await h.callAs<{ outcome: string }>(null, 'POST', '/api/billing/revenuecat', { api_version: '1.0', event: ev }, { authorization: AUTH })).json
   const turnsFor = (id: string) => h.agent.calls.filter((c) => c.userId === id)
 
   beforeAll(async () => {
-    h = await setup('dev', { browser: createFakeBrowser(), env: { BILLING_MODE: 'live', REVENUECAT_WEBHOOK_AUTH: AUTH } })
+    h = await setup('dev', { browser: fake, env: { BILLING_MODE: 'live', REVENUECAT_WEBHOOK_AUTH: AUTH } })
   })
   afterAll(async () => {
     await h?.close()
@@ -105,6 +106,10 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     expect(await h.agentDeps.plan(yearly.id)).toEqual({ removal: true, period: 'yearly' })
     expect(await h.agentDeps.plan(monthly.id)).toEqual({ removal: true, period: 'monthly' })
     expect(await h.agentDeps.plan(free.id)).toEqual({ removal: false, period: null })
+    // The approval screen asks the server how many letters go out a day, and the answer goes by the plan in effect.
+    const perDay = async (token: string) => (await h.callAs<LetterPreview>(token, 'GET', '/api/onboarding/letter-preview')).json.perDay
+    expect(await perDay(yearly.token)).toBe(20)
+    expect(await perDay(monthly.token)).toBe(3)
     const hh = (await h.callAs<Household>(monthly.token, 'POST', '/api/household', { name: 'Monthly' })).json
     expect(hh.seats).toBe(4)
     const kid = (await h.callAs<Household>(monthly.token, 'POST', '/api/household/dependents', { legalName: 'Kid Person', relationship: 'child', attest: true })).json.members.find((m) => m.kind === 'dependent')!.profileId
@@ -258,7 +263,8 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
   })
 
   it('a scan running when its profile is deleted stops searching and stores nothing', async () => {
-    const browser = h.deps.browser as ReturnType<typeof createFakeBrowser>
+    // The fake itself: `deps.browser` is a wrapper around it (the operator's hold on forms).
+    const browser = fake
     const p = await signUp(h, 'scanned@example.com')
     const scanId = await h.deps.store.createScan(p.id, { trigger: 'manual', mode: 'dry_run', sitesTotal: 3 })
     browser.searches.length = 0

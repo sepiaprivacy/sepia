@@ -331,7 +331,7 @@ describe.skipIf(!DATABASE_URL)('the retention run', () => {
     }
   })
 
-  it('a scan left "running" with no job behind it is marked failed; one still queued is left alone', async () => {
+  it('a scan with no job behind it is marked failed; one still waiting in the queue is left alone', async () => {
     const { store, jobs } = h.deps
     const dead = await store.createScan(userId, { trigger: 'audit', mode: 'dry_run', sitesTotal: 3 })
     const queued = await store.createScan(userId, { trigger: 'audit', mode: 'dry_run', sitesTotal: 3 })
@@ -339,7 +339,7 @@ describe.skipIf(!DATABASE_URL)('the retention run', () => {
     const counts = await runRetention(h.deps, Date.now() + 7 * 3_600_000)
     expect(counts.staleScans).toBe(1)
     const rows = await h.deps.db.$client`select id, status from people_search_scans where id in (${dead}, ${queued})`
-    expect(Object.fromEntries(rows.map((r) => [r.id, r.status]))).toEqual({ [dead]: 'failed', [queued]: 'running' })
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.status]))).toEqual({ [dead]: 'failed', [queued]: 'queued' })
   })
 })
 

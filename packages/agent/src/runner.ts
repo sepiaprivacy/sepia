@@ -465,7 +465,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
             model: config.modelStrong,
             system: strongSystemPrompt(),
             prompt: `Read these ${unclear.length} repl${unclear.length === 1 ? 'y' : 'ies'} again: ${unclear.join(', ')}. Call read_inbox to see them.`,
-            tools: wrap(STRONG_TOOLS, turn, toolCalls, guard),
+            // On hold the second reading files too, and is offered nothing that sends or asks the person.
+            tools: wrap(removal ? STRONG_TOOLS : HOLD_TOOLS, turn, toolCalls, guard),
             maxSteps: Math.min(config.maxSteps, 4 + 3 * unclear.length),
             maxToolCalls: Math.min(config.maxSteps, 4 + 3 * unclear.length),
             maxCostUsd: left,
@@ -486,8 +487,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // it did not get to it. That is not the person's work. The reply stays in the inbox and is read again: after
       // an hour, then at growing gaps (its age, a day at most). Never stuck: after three days it goes to the person
       // as one card, with the message readable on the request page.
+      // Over the spend cap it is different: no model may read anything, so the reply simply waits for room under the
+      // cap (the operator's report lists the profile). Its broker gets no reminder meanwhile (`runDeadlines`).
       let readAgainAt: number | null = null
-      for (const m of await store.unhandledInbound(userId)) {
+      for (const m of ai ? await store.unhandledInbound(userId) : []) {
         if (!m.authentic || !m.ref || m.classifiedAs || isPeopleSearchRef(m.ref) || turn.handled.has(m.id) || turn.deferred.has(m.id)) continue
         const age = turn.now - m.mail.receivedAt
         if (age < STALE_REPLY_MS) {
@@ -506,14 +509,15 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // A reply read this turn may leave its request past due (an acknowledgement, then nothing): the deadline runs now.
       await runDeadlines(turn, guard)
 
-      // Next wake-up, whichever comes first: soon if the model was cut short (backing off), when an unrecorded reply
-      // is due to be read again, tomorrow morning if first letters remain.
+      // Next wake-up, whichever comes first: when an unrecorded reply is due to be read again, and either soon
+      // because the model was cut short (backing off; after a few of those in a day the daily check is the next
+      // try) or tomorrow morning if first letters remain.
       const after = await computeDue(turn)
       const soon: number[] = []
       const retry = stoppedEarly ? await retryAfterEarlyStop(turn) : null
       if (retry !== null) soon.push(retry)
       if (readAgainAt !== null) soon.push(readAgainAt)
-      if (after.approved && after.notContacted + after.drafts.length + after.forms.length + after.formsWaiting > 0) soon.push(dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR)
+      if (!stoppedEarly && after.approved && after.notContacted + after.drafts.length + after.forms.length + after.formsWaiting > 0) soon.push(dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR)
       const followUp = soon.length ? Math.min(...soon) : null
       if (followUp !== null && !turn.wakes.some((w) => w > now && w <= followUp!)) {
         await store.scheduleWake(userId, followUp, { type: 'tick' })

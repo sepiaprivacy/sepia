@@ -40,8 +40,8 @@ describe('the spend ledger', () => {
     s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }))
     await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
     const forms = s.store.spend.filter((x) => x.kind === 'form')
-    // Two tries, each 12 steps at the assumed cent a step.
-    expect(forms).toHaveLength(2)
+    // One try (a second in the same turn needs a stronger browser model), 12 steps at the assumed cent a step.
+    expect(forms).toHaveLength(1)
     expect(forms[0]).toMatchObject({ estimated: true, outcome: 'failed' })
     expect(forms[0]!.usd).toBeCloseTo(0.12, 6)
   })
@@ -157,9 +157,13 @@ describe('spend caps', () => {
       call('record_reply', { messageId: form, kind: 'wants_form', quote: 'Please use our online privacy form.' }),
       call('fill_form', { ref: acme.ref }),
       say('Done.'),
+      // A reply that closes a request is read a second time before anything changes.
+      call('read_inbox'),
+      call('record_reply', { messageId: deleted, kind: 'deleted', quote: 'We have deleted your data.' }),
+      say('Done.'),
     )
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: deleted })
-    expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['read_inbox', true], ['record_reply', true], ['record_reply', true], ['fill_form', true]])
+    expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['read_inbox', true], ['record_reply', true], ['record_reply', true], ['fill_form', true], ['read_inbox', true], ['record_reply', true]])
     expect((await s.requestFor('bigbroker')).state).toBe('deleted')
     expect(await s.requestFor('acme')).toMatchObject({ state: 'sent', channel: 'form' })
     expect(s.store.events.filter((e) => e.kind === SPEND_CAP_EVENT)).toHaveLength(0)
@@ -226,7 +230,7 @@ describe('spend caps', () => {
   })
 
   it('a cap reached in the middle of a turn stops the next browser run before anything is recorded', async () => {
-    const s = setup({ fill: () => ({ outcome: 'failed', steps: 10, model: 'vision', costUsd: 2 }) })
+    const s = setup({ fill: () => ({ outcome: 'failed', steps: 10, model: 'vision', costUsd: 4 }) })
     s.model.queue(call('send_letters', { count: 4 }))
     await s.runner.runTurn(USER, { type: 'tick' })
     const a = await s.replyFrom('acme', 'Please use our online privacy form.')
@@ -236,11 +240,11 @@ describe('spend caps', () => {
       call('read_inbox'),
       call('record_reply', { messageId: a, kind: 'wants_form', quote: 'Please use our online privacy form.' }),
       call('record_reply', { messageId: b, kind: 'wants_form', quote: 'Please use our online privacy form.' }),
-      call('fill_form', { ref: acme.ref }), // two tries at $2: over the $3 cap
+      call('fill_form', { ref: acme.ref }), // one try at $4: over the $3 cap
       call('fill_form', { ref: datacorp.ref }),
     )
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: a })
-    expect(s.browser.calls).toHaveLength(2)
+    expect(s.browser.calls).toHaveLength(1)
     expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'fill_form', ok: false })
     expect(s.store.events.at(-1)!.summary).toContain('spend cap')
     // The form that was never tried has no failed run against it, so it is not pushed back by the retry schedule.

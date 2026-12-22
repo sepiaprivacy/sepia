@@ -20,17 +20,38 @@ describe('on hold', () => {
     const s = await started({ removal: () => paid })
     paid = false
     const id = await s.replyFrom('bigbroker', 'We have deleted the personal information associated with your request.')
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'deleted', quote: 'We have deleted the personal information' }), say('Filed.'))
+    const asked = s.model.requests.length
+    const reading = [call('read_inbox'), call('record_reply', { messageId: id, kind: 'deleted', quote: 'We have deleted the personal information' }), say('Filed.')]
+    // A reply that closes a request is read twice before it closes anything, on hold as at any other time.
+    s.model.queue(...reading, ...reading)
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
-    expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['read_inbox', true], ['record_reply', true]])
+    expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['read_inbox', true], ['record_reply', true], ['read_inbox', true], ['record_reply', true]])
     expect((await s.requestFor('bigbroker')).state).toBe('deleted')
     expect(s.mail.sent).toHaveLength(4)
-    expect(s.model.requests.at(-1)!.model).toBe('cheap')
-    // Only the two filing tools were offered: nothing that sends.
-    expect(s.model.requests.at(-1)!.tools.sort()).toEqual(['read_inbox', 'record_reply'])
-    // The model run is in the ledger even though nobody is paying: it is what the cap counts.
-    expect(s.store.spend.filter((x) => x.kind === 'turn')).toHaveLength(2)
+    const runs = s.model.requests.slice(asked)
+    expect([...new Set(runs.map((r) => r.model))]).toEqual(['cheap', 'strong'])
+    // Only the two filing tools were offered, both times: nothing that sends.
+    for (const r of runs) expect([...r.tools].sort()).toEqual(['read_inbox', 'record_reply'])
+    // The model runs are in the ledger even though nobody is paying: they are what the cap counts.
+    expect(s.store.spend.filter((x) => x.kind === 'turn')).toHaveLength(3)
     expect(res.nextWakeAt).toBeNull()
+  })
+
+  it('on hold, a reply from a sender not approved for the broker closes nothing: it is held for the operator', async () => {
+    let paid = true
+    const s = await started({ removal: () => paid })
+    paid = false
+    const quote = 'We have deleted the personal information associated with your request.'
+    const id = await s.replyFrom('bigbroker', quote, { from: 'support@bigbroker.helpdesk.example' })
+    expect(await s.store.unhandledInbound(USER)).toMatchObject([{ id, provisional: true }])
+    const reading = [call('read_inbox'), call('record_reply', { messageId: id, kind: 'deleted', quote }), say('Filed.')]
+    s.model.queue(...reading, ...reading)
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    // Filing without a plan is not a way round the sender check: the request stays open.
+    expect((await s.requestFor('bigbroker')).state).toBe('sent')
+    expect(s.store.messages.find((m) => m.id === id)).toMatchObject({ held: true, classifiedAs: 'deleted', handled: true })
+    expect(s.store.events.some((e) => e.kind === 'reply_held')).toBe(true)
+    expect(s.mail.sent).toHaveLength(4)
   })
 
   it('a reply that needs an answer is filed and waits; resuming answers it by code before any deadline', async () => {
@@ -104,7 +125,8 @@ describe('on hold', () => {
 
     // Resumed: the unread reply is read in the same turn, and Big Broker is never told it did not respond.
     s.store.setProfile({ ...(await s.profile()), paused: false })
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'deleted', quote: 'We have deleted your data.' }), say('Done.'))
+    const reading = [call('read_inbox'), call('record_reply', { messageId: id, kind: 'deleted', quote: 'We have deleted your data.' }), say('Done.')]
+    s.model.queue(...reading, ...reading) // a closing reply is read twice
     await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.mail.sent.slice(4).some((m) => m.to === 'privacy@bigbroker.com')).toBe(false)
     expect((await s.requestFor('bigbroker')).state).toBe('deleted')
@@ -119,7 +141,10 @@ describe('on hold', () => {
     s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'unclear', quote: 'Kindly advise on the matter' }), say('Filed.'))
     await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
     expect(s.store.tasks).toHaveLength(0) // nobody is asked while on hold
-    expect(s.store.messages.find((m) => m.id === id)).toMatchObject({ classifiedAs: 'unclear', handled: false })
+    // One reading called it unclear and no second reading settled it: it is not filed as anything, and stays unread.
+    const waiting = s.store.messages.find((m) => m.id === id)!
+    expect(waiting.handled).toBe(false)
+    expect(waiting.classifiedAs).toBeUndefined()
 
     paid = true
     s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'unclear', quote: 'Kindly advise on the matter' }), say('Done.'), call('read_inbox'), call('record_reply', { messageId: id, kind: 'acknowledged', quote: 'Kindly advise on the matter' }), say('Done.'))
@@ -140,10 +165,9 @@ describe('on hold', () => {
     expect((await s.requestFor('acme')).state).toBe('sent')
 
     paid = true
-    const acme = await s.requestFor('acme')
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'verify_link', quote: 'Please click the link below to confirm your request.' }), call('open_verification_link', { ref: acme.ref, url: link }), say('Done.'))
+    // Work resumes: code acts on the filed reply and opens the link it kept. No model has to read the mail again.
     const res = await s.runner.runTurn(USER, { type: 'tick' })
-    expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['read_inbox', true], ['record_reply', true], ['open_verification_link', true]])
+    expect(res.toolCalls.map((c) => c.tool)).not.toContain('record_reply')
     expect(s.browser.calls.map((c) => c.url)).toEqual([link])
     expect((await s.requestFor('acme')).state).toBe('sent')
     expect(s.store.messages.find((m) => m.id === id)!.handled).toBe(true)
