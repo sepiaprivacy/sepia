@@ -36,6 +36,10 @@ brokers for a real person. Nothing is proven yet; that is the job of this phase.
 | People-search opt-out, confirmation-email click, evidence | building | Each listing approved by the customer at first |
 | Monthly re-scan and re-removal | building | |
 | Dry run on the owner: search and screenshot only, then opt-outs one at a time | next | Shows where sites block automation before customers rely on it |
+| Fully automated by default: search, match, opt-out, confirmation, re-scan, all on a schedule | building | The person is asked only when the agent truly can't act; dry run and approve modes are for testing |
+| Agentic phone calls and SMS with a number per customer | next | For sites that confirm by phone; same approach as the voice agent built for another product. Removes that hand-off |
+| Managed site accounts: generated passwords in an encrypted per-customer vault, agent signs in | next | For sites that require an account to opt out. Removes that hand-off |
+| ID demands answered with a refusal and legal escalation, never handed to the person | built | Letters already do this; people-search uses the same path |
 
 **1b. Ready for customers**
 
