@@ -3,6 +3,7 @@ import { runMigrations } from '@sepia/db'
 import { createApp } from './app.ts'
 import { startRuntime } from './runtime.ts'
 import { loadDotEnv } from './env.ts'
+import { checkMailbox } from './mail-health.ts'
 import { createDeps, ensureLocalUser } from './wiring.ts'
 
 loadDotEnv()
@@ -16,6 +17,8 @@ if (env.mode !== 'cloud') {
 }
 await ensureLocalUser(deps)
 await startRuntime(deps)
+// self: try the mailbox settings now, in the background, so a wrong one shows up at once and not as silence.
+if (env.mode === 'self') void checkMailbox(deps)
 
 const app = createApp(deps)
 const server = serve({ fetch: app.fetch, port: env.port, hostname: env.hostname }, (info) => {

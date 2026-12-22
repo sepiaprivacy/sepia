@@ -15,6 +15,7 @@ import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { localGuard } from './local-guard.ts'
 import { handleMailEvent } from './mail-events.ts'
+import { mailHealthView } from './mail-health.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
@@ -118,7 +119,8 @@ export function createApp(deps: Deps) {
     } catch {
       // reported below
     }
-    return c.json({ ok: db, mode: env.mode, db, time: Date.now() }, db ? 200 : 503)
+    // self: also whether the person's own mailbox works, so the start script can say so. `ok` stays about the API.
+    return c.json({ ok: db, mode: env.mode, db, time: Date.now(), ...(env.mode === 'self' ? { mail: mailHealthView(deps.mailHealth) } : {}) }, db ? 200 : 503)
   })
 
   if (deps.auth) {

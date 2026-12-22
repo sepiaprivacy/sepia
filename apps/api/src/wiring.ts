@@ -10,7 +10,8 @@ import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createPush, type Push } from './push.ts'
 import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, type AgentHarness } from '@sepia/agent'
-import { createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MarketingSender } from '@sepia/mail'
+import { createMailCheck, createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MailProblem, type MarketingSender } from '@sepia/mail'
+import { newMailHealth, type MailHealth } from './mail-health.ts'
 
 export interface Deps {
   env: Env
@@ -23,6 +24,8 @@ export interface Deps {
   marketingMail: MarketingSender | null
   /** Bounce/complaint/delivery webhooks of the outbound provider (Postmark); null when it has none. */
   mailEvents: MailEventSource | null
+  /** Whether the person's own mailbox works (self mode; mail-health.ts). */
+  mailHealth: MailHealth
   browser: BrowserClient
   agent: AgentRunner
   /** The model loop for listing research; null without a model (no OPENROUTER_API_KEY and no MODEL_BASE_URL). */
@@ -39,6 +42,8 @@ export interface Deps {
 export interface DepsOverrides {
   mail?: MailDriver
   mailEvents?: MailEventSource | null
+  /** Replaces the mailbox login check (tests). */
+  mailCheck?: (() => Promise<MailProblem[]>) | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
   agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean> }) => AgentRunner
@@ -87,6 +92,8 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     files,
     mail,
     mailEvents,
+    // A replaced mail driver (tests) has no settings to check, unless the test brings its own check.
+    mailHealth: newMailHealth(overrides.mailCheck !== undefined ? overrides.mailCheck : overrides.mail ? null : createMailCheck(env.raw)),
     marketingMail,
     browser,
     agent,
