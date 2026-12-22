@@ -45,9 +45,10 @@ Postmark's price has to be put in its place. Do not quote the "All in" row as a 
 | **All in** | | **≈ $1–3.50** | **≈ $0.20–0.60** |
 
 Model calls dominate. The cost per form run and per turn is recorded per model (see ARCHITECTURE.md §3), so the
-cheapest model that still succeeds can be chosen from data. The decided bound is a cap on model spend per profile:
-$3 a month and $25 a year by default, set by env. Over the cap, AI work stops for that profile and code-only work
-continues.
+cheapest model that still succeeds can be chosen from data. Decided, not built yet: a cap on model spend per profile
+of $3 a month and $25 a year by default, set by env. Over the cap, AI work will stop for that profile and code-only
+work will continue. Today only a single agent turn (`AGENT_MAX_COST_USD`) and a single scan's listing research
+(`LISTING_RESEARCH_MAX_COST_USD`) are capped, so no figure here is a bound on a customer's yearly cost.
 
 ### What keeps it inside the price
 
