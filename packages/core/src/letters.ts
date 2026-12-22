@@ -198,19 +198,3 @@ export function letter({ kind, profile, broker, request, now }: LetterInput): Le
   }
   return { kind, to: broker.email, from: profile.replyTo, subject: prefix[kind] + base, body: bodies[kind]() }
 }
-
-/** The values a broker's web form may receive. The browser agent chooses fields; it never invents values. */
-export function formValues(profile: Profile, request: Request) {
-  const l = law(request.jurisdiction)
-  return {
-    fullName: profile.legalName,
-    firstName: profile.legalName.split(/\s+/)[0] ?? profile.legalName,
-    lastName: profile.legalName.split(/\s+/).slice(1).join(' '),
-    email: profile.replyTo,
-    otherEmails: profile.knownEmails,
-    city: profile.city ?? '',
-    region: profile.region ?? '',
-    country: profile.country ?? '',
-    requestText: `Please delete all personal information you hold about me and stop selling or sharing it, under the ${citation(l, 'delete')}. Reference ${request.ref}.`,
-  }
-}

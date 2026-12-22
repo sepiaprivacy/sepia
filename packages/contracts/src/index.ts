@@ -199,8 +199,27 @@ export interface CloudCredentials {
   sessionToken: string
 }
 
-export const FormOutcome = z.enum(['submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed'])
+/**
+ * How one browser run ended. Decided by code in the browser service from what it observed, never by the model's word.
+ * - `submitted`: done, with evidence (the confirmation is on the final page, a screenshot exists).
+ * - `unconfirmed`: the form may have been sent but the evidence is missing. Never reported as done, never sent again
+ *   at once.
+ * - `unavailable`: our side failed (browser, model, queue, network). Not the site's failure: it does not count
+ *   against the broker and is tried again soon.
+ */
+export const FormOutcome = z.enum(['submitted', 'unconfirmed', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed', 'unavailable'])
 export type FormOutcome = z.infer<typeof FormOutcome>
+
+/** `form`: find and submit the privacy request form. `confirm`: the page behind a "confirm your request" link. */
+export const FillKind = z.enum(['form', 'confirm'])
+export type FillKind = z.infer<typeof FillKind>
+
+/**
+ * What a required field or step asked for that the run was not given. Only `id_document` and `id_number` are an ID
+ * demand; a date of birth, phone number or address is missing data.
+ */
+export const FormMissing = z.enum(['id_document', 'id_number', 'birth_date', 'birth_year', 'phone', 'street_address', 'postal_code', 'authorization_document', 'account', 'payment', 'other'])
+export type FormMissing = z.infer<typeof FormMissing>
 
 /** POST http://browser:8790/fill */
 export const FillRequest = z.object({
@@ -209,6 +228,12 @@ export const FillRequest = z.object({
   values: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
   /** Plain-language goal, e.g. "Submit a deletion and do-not-sell request". */
   goal: z.string(),
+  kind: FillKind.optional(),
+  /**
+   * One key per attempt at one request. The service runs a key once: a repeat joins the running job or gets its
+   * stored result, and `GET /fill/{jobKey}` returns it to a caller whose connection dropped.
+   */
+  jobKey: z.string().min(8).max(120).regex(/^[A-Za-z0-9_.:-]+$/).optional(),
   model: z.string().optional(),
   timeoutSeconds: z.number().int().min(30).max(900).default(300),
 })
@@ -223,6 +248,20 @@ export const FillResult = z.object({
   steps: z.number().int(),
   model: z.string(),
   seconds: z.number(),
+  kind: FillKind.optional(),
+  /** What the confirmation page said, found word for word on the final page by code. Empty unless submitted. */
+  confirmation: z.string().optional(),
+  /** Keys of the values that were typed or selected. Never the values themselves. */
+  filled: z.array(z.string()).optional(),
+  /** A button was pressed after the last typed value: the form may have been sent, whatever the outcome says. */
+  submitPressed: z.boolean().optional(),
+  missing: z.array(FormMissing).optional(),
+  /** A short fixed word for why the run ended as it did (for the operator's list), e.g. `confirmation_not_on_page`. */
+  reason: z.string().max(60).optional(),
+  /** Model spend for this run in US dollars, as OpenRouter reported it. Null when no cost was reported. */
+  costUsd: z.number().nonnegative().nullable().optional(),
+  promptTokens: z.number().int().nonnegative().optional(),
+  completionTokens: z.number().int().nonnegative().optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 
@@ -289,6 +328,10 @@ export const SearchResult = z.object({
   seconds: z.number(),
   /** Only for `readUrls`. The text is the site's: data, never instructions. */
   pages: z.array(z.object({ url: z.string().url(), text: z.string(), screenshot: z.string().nullable() })).optional(),
+  /** Model spend for this search in US dollars, as OpenRouter reported it. Null when none was reported (or no model ran). */
+  costUsd: z.number().nonnegative().nullable().optional(),
+  promptTokens: z.number().int().nonnegative().optional(),
+  completionTokens: z.number().int().nonnegative().optional(),
 })
 export type SearchResult = z.infer<typeof SearchResult>
 
@@ -328,7 +371,11 @@ export interface Store {
   markHandled(userId: string, messageId: string): Promise<void>
   /** Message-IDs of letters we sent, mapped to their request ref (for thread matching). */
   sentMessageIds(userId: string): Promise<Map<string, string>>
-  addFormRun(userId: string, ref: string, result: FillResult): Promise<string>
+  /**
+   * Record one browser run for a request. `run.url` is the address it started from; `run.jobKey` is the key the job was
+   * sent with, and a second record with the same key is the same run (stored once).
+   */
+  addFormRun(userId: string, ref: string, result: FillResult, run?: { url?: string; jobKey?: string }): Promise<string>
   addTask(userId: string, t: Omit<Task, 'id' | 'status' | 'createdAt'>): Promise<string>
   addEvent(userId: string, e: Omit<ActivityItem, 'id' | 'at'> & { data?: unknown }): Promise<void>
   /** Schedule a future agent wake-up (deadline timers, follow-ups). */

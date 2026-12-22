@@ -57,6 +57,25 @@ export function transition(current: Request, event: Event): Transition {
       r.state = 'sent'
       keepClock(event.at)
       break
+    case 'stuck':
+      // Ours to fix, not the broker's to answer: no deadline runs, so no reminder or complaint is built on it.
+      r.state = 'stuck'
+      r.stuckReason = event.reason
+      delete r.dueAt
+      effects.push({ type: 'cancel_schedule' })
+      break
+    case 'retry':
+      // The operator fixed something (an address, the browser): the step that failed is due again.
+      if (r.state !== 'stuck') break
+      r.retryFrom = event.at
+      if (r.stuckReason === 'verify_failed') {
+        r.state = 'verify_needed'
+        effects.push({ type: 'verify' })
+      } else {
+        r.state = 'form_needed'
+        effects.push({ type: 'form', reason: 'retry' })
+      }
+      break
     case 'bounced':
       if (event.hasForm) {
         r.state = 'form_needed'
@@ -67,7 +86,7 @@ export function transition(current: Request, event: Event): Transition {
       close('skipped', event.at)
       break
     case 'deadline': {
-      if (r.state === 'draft' || r.state === 'form_needed' || r.state === 'verify_needed' || r.state === 'complaint_ready' || r.state === 'opted_out') break
+      if (r.state === 'draft' || r.state === 'form_needed' || r.state === 'verify_needed' || r.state === 'complaint_ready' || r.state === 'opted_out' || r.state === 'stuck') break
       if (r.dueAt && event.at < r.dueAt) break // a stale timer
       if (r.escalation === 0) {
         r.escalation = 1
@@ -116,6 +135,11 @@ export function transition(current: Request, event: Event): Transition {
           break
         case 'wants_form':
           r.state = 'form_needed'
+          // The address the broker pointed to, when it gave one: its form is opened there first.
+          if (event.links?.length) {
+            r.links = [...event.links]
+            r.retryFrom = event.at
+          }
           effects.push({ type: 'form', reason: 'wants_form' })
           break
         case 'wants_id':
@@ -142,6 +166,11 @@ export function transition(current: Request, event: Event): Transition {
           break
         case 'verify_link':
           r.state = 'verify_needed'
+          // Kept on the request, so the link can be opened in any later turn, not only the one that read the mail.
+          if (event.links?.length) {
+            r.links = [...event.links]
+            r.retryFrom = event.at
+          }
           effects.push({ type: 'verify' })
           break
         case 'unclear':
@@ -151,5 +180,8 @@ export function transition(current: Request, event: Event): Transition {
       break
     }
   }
+  if (r.state !== 'stuck') delete r.stuckReason
+  // The broker's addresses are for the step they were given for; once it is done they are spent.
+  if (event.type === 'form_submitted' || event.type === 'verified' || CLOSED.has(r.state)) delete r.links
   return { request: r, effects }
 }
