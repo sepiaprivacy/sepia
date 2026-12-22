@@ -137,6 +137,8 @@ always headless, healthcheck on `/health`. In compose give the service `shm_size
 | `BROWSER_SEARCH_FALLBACKS` | none | Browsers a search tries next, in order, when a site turns the first one away, e.g. `agentcore,cdp`. All attempts share the one time budget. |
 | `BROWSER_CDP_URL` | — | `cdp` only: the `wss://` Chrome DevTools address of the hosted browser (`ws://` only for localhost). Secret: never logged, redacted in errors. |
 | `BROWSER_CDP_HEADERS` | — | `cdp` only: optional JSON object of headers the endpoint wants. Secret: never logged, redacted in errors. |
+| `BROWSER_BLOCK_PRIVATE` | `true` when `MODE` is `self` or `cloud`, else `false` | Refuse a site whose address is loopback, private or cloud metadata. Off in dev, where the fixtures are local. |
+| `BROWSER_ALLOWED_HOSTS` | none | Extra names the service answers to, comma-separated. It always answers to `localhost`, `127.0.0.1`, `browser` and `host.docker.internal`; a request addressed to any other name gets `400` (a web page that points its own domain at this computer). |
 | `BROWSER_USE_LOGGING_LEVEL` | `warning` | `info` logs every step, **including the typed personal data**. Local debugging only. |
 
 Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded extensions are disabled.

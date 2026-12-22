@@ -121,9 +121,11 @@ services:
       BROWSER_MAX_STEPS: ${BROWSER_MAX_STEPS:-}
       BROWSER_COORDINATE_CLICKS: ${BROWSER_COORDINATE_CLICKS:-}
       BROWSER_CAPTCHA_ATTEMPTS: ${BROWSER_CAPTCHA_ATTEMPTS:-}
-      # true: refuse sites on loopback, private or cloud-metadata addresses. scripts/dev.sh turns it on in self mode;
-      # off in dev, where the test fixtures are local.
-      BROWSER_BLOCK_PRIVATE: ${BROWSER_BLOCK_PRIVATE:-false}
+      # Refuse sites on loopback, private or cloud-metadata addresses. Empty: the service decides by MODE (on in
+      # self, off in dev, where the test fixtures are local). No default here, so it never depends on how the stack
+      # was started. test/compose.test.ts checks that.
+      BROWSER_BLOCK_PRIVATE: ${BROWSER_BLOCK_PRIVATE:-}
+      BROWSER_ALLOWED_HOSTS: ${BROWSER_ALLOWED_HOSTS:-}
     shm_size: "1gb" # Chromium needs more than Docker's 64 MB default
     ports:
       - "127.0.0.1:${BROWSER_PORT:-8790}:8790"

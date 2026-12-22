@@ -26,7 +26,7 @@ async def ok_search(req: SearchRequest) -> SearchResult:
 
 def client(runner=ok_runner, search=ok_search, **over) -> httpx.AsyncClient:
 	app = create_app(settings(**over), runner=runner, search_runner=search)
-	return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test')
+	return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost')
 
 
 async def test_search_returns_contract_shape():

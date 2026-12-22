@@ -45,7 +45,7 @@ def settings(**over) -> Settings:
 
 def client(runner, **over) -> httpx.AsyncClient:
 	app = create_app(settings(**over), runner=runner)
-	return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test')
+	return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost')
 
 
 async def ok_runner(req: FillRequest) -> FillResult:
@@ -160,3 +160,55 @@ async def test_missing_api_key_fails_cleanly():
 
 	res = await run_fill(FillRequest(**GOOD), settings(openrouter_api_key=None))
 	assert res.outcome == 'failed' and 'OPENROUTER_API_KEY' in res.notes and res.model == 'test/model'
+
+
+# The service listens where the person's everyday browser can reach it (127.0.0.1). A page that points its own domain
+# at 127.0.0.1 (DNS rebinding) must not be able to post jobs: such a request carries the page's domain as Host.
+
+
+@pytest.mark.parametrize('host', ['evil.example', 'evil.example:8790', 'localhost.evil.example', '127.0.0.1.evil.example:8790'])
+async def test_a_request_under_an_unknown_name_is_refused(host):
+	ran = []
+
+	async def runner(req: FillRequest) -> FillResult:
+		ran.append(req)
+		return await ok_runner(req)
+
+	async with client(runner) as c:
+		assert (await c.get('/health', headers={'host': host})).status_code == 400
+		assert (await c.post('/fill', json=GOOD, headers={'host': host})).status_code == 400
+		assert (await c.post('/search', json={}, headers={'host': host})).status_code == 400
+	assert ran == []
+
+
+@pytest.mark.parametrize('host', ['localhost:8790', '127.0.0.1:8791', 'browser:8790', 'host.docker.internal:8791', 'LOCALHOST'])
+async def test_the_names_sepia_itself_uses_are_served(host):
+	async with client(ok_runner) as c:
+		assert (await c.get('/health', headers={'host': host})).status_code == 200
+		assert (await c.post('/fill', json=GOOD, headers={'host': host})).status_code == 200
+
+
+async def test_more_names_can_be_allowed_by_setting(monkeypatch):
+	monkeypatch.setenv('BROWSER_ALLOWED_HOSTS', ' 10.0.0.7, Worker.internal ')
+	assert Settings.from_env().allowed_hosts == ('10.0.0.7', 'worker.internal')
+	async with client(ok_runner, allowed_hosts=('10.0.0.7',)) as c:
+		assert (await c.get('/health', headers={'host': '10.0.0.7:8790'})).status_code == 200
+		assert (await c.get('/health', headers={'host': '10.0.0.8:8790'})).status_code == 400
+
+
+# Refusing sites on this computer and network must not depend on how the service was started: it follows MODE.
+
+
+@pytest.mark.parametrize(('mode', 'explicit', 'expected'), [
+	('self', None, True),
+	('cloud', None, True),
+	(' Self ', '', True),  # compose passes an unset value as an empty string
+	('dev', None, False),
+	(None, None, False),
+	('self', 'false', False),  # an explicit choice wins
+	('dev', 'true', True),
+])
+def test_private_addresses_are_refused_by_default_wherever_real_requests_run(monkeypatch, mode, explicit, expected):
+	for name, value in (('MODE', mode), ('BROWSER_BLOCK_PRIVATE', explicit)):
+		monkeypatch.delenv(name, raising=False) if value is None else monkeypatch.setenv(name, value)
+	assert Settings.from_env().block_private is expected

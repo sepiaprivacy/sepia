@@ -30,7 +30,15 @@ describe('docker-compose.yml (the local and self-host stack)', () => {
     for (const secret of ['SMTP_PASS', 'IMAP_PASS', 'ENCRYPTION_KEY', 'BETTER_AUTH_SECRET', 'SELF_API_TOKEN', 'POSTGRES_PASSWORD', 'DATABASE_URL', 'AWS_SECRET_ACCESS_KEY', 'POSTMARK_SERVER_TOKEN', 'REVENUECAT_SECRET_KEY']) {
       expect(browser, secret).not.toContain(secret)
     }
-    expect(browser).toContain('BROWSER_BLOCK_PRIVATE')
+  })
+
+  it('leaves refusing private addresses to the browser service, which decides by MODE', () => {
+    // A default written here would win over the service's own rule (on in self mode). It once said "false", and
+    // only scripts/dev.sh turned it on, so a plain `docker compose up -d` of a self-host install turned it off.
+    const browser = service('browser')
+    expect(browser).toMatch(/^\s*BROWSER_BLOCK_PRIVATE: \$\{BROWSER_BLOCK_PRIVATE:-\}$/m)
+    expect(browser).toMatch(/^\s*MODE: \$\{MODE:-dev\}$/m)
+    expect(readFileSync(join(ROOT, 'scripts/dev.sh'), 'utf8')).not.toMatch(/export BROWSER_BLOCK_PRIVATE/)
   })
 
   it('publishes every port on this computer only', () => {

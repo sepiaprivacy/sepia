@@ -84,8 +84,10 @@ any number of API containers can share the work.
    the compose file (the provider backs up), `./deploy.sh`. Frees ~450 MB on the instance for Chromium.
 3. **Separate browser workers:** start a second Lightsail instance (bootstrap.sh, same `browser` image), run only
    the browser service on it with port 8790 open to the first instance's **private** IP (Lightsail instances in one
-   region can talk privately), and set `BROWSER_URL=http://<private-ip>:8790`. For several workers, put them behind
-   a small Caddy `reverse_proxy` with multiple upstreams, or run `--scale browser=N` on a bigger box.
+   region can talk privately), and set `BROWSER_URL=http://<private-ip>:8790` on the first instance and
+   `BROWSER_ALLOWED_HOSTS=<private-ip>` on the worker (the service refuses a request addressed to a name it does
+   not know). For several workers, put them behind a small Caddy `reverse_proxy` with multiple upstreams, or run
+   `--scale browser=N` on a bigger box.
 4. **More API containers / instances:** set `RUN_MIGRATIONS=false` on all but one, and either run more replicas
    behind Caddy on the same box or add instances behind a Lightsail load balancer ($18/mo) once there are two
    servers. pg-boss distributes jobs and timers across them.
