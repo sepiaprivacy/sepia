@@ -1,7 +1,7 @@
 // An in-memory Store for tests and local experiments. It runs the same authenticity check as the real inbound path.
 
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, SearchHintsInput, Task } from '@sepia/contracts'
-import { authenticate, domainMatches, domainOf, refsIn, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
+import { authenticate, refsIn, requestForSender, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
 import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
 import type { AgentStore } from '../turn.ts'
 
@@ -160,12 +160,9 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
         return b ? { ...b, domains: [...b.domains, ...(store.approved.get(b.id) ?? [])] } : undefined
       }
       let auth = authenticate(mail, sent, brokerOf)
-      // Signed mail from a broker's own domain with no reference belongs to the one open request for that broker.
-      if (!auth.ok && auth.reason === 'no_reference' && (mail.spf === 'pass' || mail.dkim === 'pass') && mail.spf !== 'fail' && mail.dkim !== 'fail') {
-        const sender = domainOf(mail.from)
-        const open = [...reqs(userId).values()].filter((r) => r.state !== 'draft' && r.closedAt === undefined && brokerOf(r.ref)?.domains.some((d) => domainMatches(sender, d)))
-        if (open.length === 1) auth = { ok: true, ref: open[0]!.ref, via: 'thread' }
-      }
+      // Signed mail from a broker's own domain with no reference may belong to the one open request for that broker.
+      const bySender = !auth.ok && auth.reason === 'no_reference' ? requestForSender(mail, [...reqs(userId).values()], brokerOf) : undefined
+      if (bySender) auth = { ok: true, ref: bySender, via: 'thread' }
       const mid = id('m')
       // Mail that fails the check but names one of the customer's own requests keeps that reference, so they can read it there.
       const named = auth.ok ? [] : refsIn(mail.subject).filter((r) => reqs(userId).has(r))

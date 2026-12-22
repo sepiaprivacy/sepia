@@ -195,12 +195,12 @@ const recordReply = removalTool({
     if (problem) return fail(`Rejected: ${problem}.`, `Rejected a classification whose quote did not hold up.`, item.ref)
     if (kind === 'unclear' && turn.escalate) {
       turn.escalate.add(messageId)
-      return { ok: true, result: `Message ${messageId} will get a second reading by a stronger model after you finish. Move on.`, summary: `A reply on ${item.ref} was unclear; asked a stronger model to read it.`, ref: item.ref }
+      return { ok: true, result: `Message ${messageId} gets a second reading after you finish. Move on.`, summary: `A reply on ${item.ref} was unclear; it gets a second reading.`, ref: item.ref }
     }
-    // A reply that closes a request is never believed on one reading by the faster model.
+    // A reply that closes a request is never believed on one reading.
     if (CLOSING_KINDS.has(kind) && turn.escalate) {
       turn.escalate.add(messageId)
-      return { ok: true, result: `"${kind}" closes the request, so a stronger model reads message ${messageId} again before anything changes. Move on.`, summary: `A reply on ${item.ref} looks like "${kind.replace(/_/g, ' ')}"; a stronger model checks it before the request is closed.`, ref: item.ref }
+      return { ok: true, result: `"${kind}" closes the request, so message ${messageId} is read a second time before anything changes. Move on.`, summary: `A reply on ${item.ref} looks like "${kind.replace(/_/g, ' ')}"; it is read a second time before the request is closed.`, ref: item.ref }
     }
     const r = await applyReply(turn, item, kind, quote)
     const short = quote.length > 120 ? quote.slice(0, 117) + '…' : quote

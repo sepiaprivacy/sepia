@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { authenticate, citation, regulatorIn, DAY, refsIn, formValues, HOLD_DAYS, letter, linkAllowed, LAWS, newRef, newRequest, transition, VERIFY_DAYS, type Broker, type Event, type LetterKind, type Profile, type Request } from '../src/index.ts'
+import { authenticate, citation, regulatorIn, requestForSender, DAY, refsIn, formValues, HOLD_DAYS, letter, linkAllowed, LAWS, newRef, newRequest, transition, VERIFY_DAYS, type Broker, type Event, type LetterKind, type Profile, type Request } from '../src/index.ts'
 
 const T0 = Date.UTC(2026, 0, 5)
 const broker: Broker = { id: 'acme', name: 'Acme Data', email: 'privacy@acme-data.com', website: 'https://acme-data.com', domains: ['acme-data.com'], sources: ['test'] }
@@ -291,6 +291,37 @@ describe('endings', () => {
     expect(renewed.request.closedAt).toBeUndefined()
     const skipped = run([{ type: 'sent', at: T0 }, { type: 'skip', at: T0 + DAY }]).r
     expect(transition(skipped, { type: 'rerequest', at: T0 + 370 * DAY }).request).toBe(skipped)
+  })
+})
+
+describe('mail from a broker with no reference', () => {
+  const signed = { spf: 'pass', dkim: 'pass' }
+  const at = (state: Request['state'], channel: Request['channel'] = 'email'): Request => ({ ...newRequest('req-0000abcd', 'acme', 'us-ca', channel), state, sentAt: T0, dueAt: T0 + 45 * DAY })
+  const brokerFor = () => broker
+  const ref = (subject: string, r: Request, from = 'tickets@acme-data.com', auth = signed) => requestForSender({ from, subject, ...auth }, [r], brokerFor)
+
+  it('is the answer to a request that went through the web form or waits for a link, whatever its subject', () => {
+    expect(ref('Thank you', at('form_needed'))).toBe('req-0000abcd')
+    expect(ref('Thank you', at('verify_needed'))).toBe('req-0000abcd')
+    expect(ref('Thank you', at('sent', 'form'))).toBe('req-0000abcd')
+  })
+
+  it('is a reply to an emailed request only when the subject reads like a privacy desk', () => {
+    for (const subject of ['Your request has been received', 'Ticket 4411 opened', 'Case #88213', 'Re: data subject request', 'Your deletion is complete', 'Opt-out confirmation'])
+      expect(ref(subject, at('sent')), subject).toBe('req-0000abcd')
+    // Brokers are marketers: their newsletters and offers are not replies.
+    for (const subject of ['Save 20% on audience data this week', 'Our March newsletter', 'In case you missed it: new segments', 'Webinar: reaching more customers', 'We updated our terms'])
+      expect(ref(subject, at('answered')), subject).toBeUndefined()
+  })
+
+  it('is never taken unsigned, from another domain, for a closed request, or when two requests fit', () => {
+    expect(ref('Your request', at('sent'), 'tickets@acme-data.com', { spf: 'none', dkim: 'none' })).toBeUndefined()
+    expect(ref('Your request', at('sent'), 'tickets@acme-data.com', { spf: 'pass', dkim: 'fail' })).toBeUndefined()
+    expect(ref('Your request', at('sent'), 'tickets@onetrust.com')).toBeUndefined()
+    expect(ref('Your request', at('deleted'))).toBeUndefined()
+    expect(ref('Your request', at('draft'))).toBeUndefined()
+    const two = [at('sent'), { ...at('sent'), ref: 'req-0000ffff' }]
+    expect(requestForSender({ from: 'tickets@acme-data.com', subject: 'Your request', ...signed }, two, brokerFor)).toBeUndefined()
   })
 })
 

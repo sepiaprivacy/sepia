@@ -6,16 +6,20 @@
 // - verified (signed, on our thread or reference, from a domain accepted for that broker): the agent reads it.
 // - provisional (signed and on our thread, from a domain not seen for that broker): the agent reads it, nothing it
 //   says can close a request, and the domain goes on the operator's list to approve once for everyone.
-// - signed mail from a broker's own domain with no reference (a ticket system's fresh thread, a web form's
-//   acknowledgement): it belongs to that customer's one open request for that broker.
+// - signed mail from a broker's own domain with no reference: it belongs to that customer's one open request for that
+//   broker when that request is with the broker's web form or confirmation link, or when the subject reads like a
+//   privacy desk's (core `requestForSender`). The broker's newsletters and offers do not.
 // - it names one of the customer's requests but fails the check: kept under that request so they can read it. The
 //   agent never sees it; they are asked once whether it is genuine.
 // - anything else is junk: stored so they can read it, never acted on, no card, no notification, no agent run.
-// - what the receiving provider marks as spam or a virus is dropped unstored.
+// - a virus (the receiving provider's verdict) is dropped unstored, whoever sent it.
+// - spam (the same provider's verdict) is only a hint. A message of the first four kinds is kept whatever the
+//   provider thinks of it: a real reply must not vanish. Junk marked spam is dropped unstored, except from a known
+//   broker's domain: that is kept set aside with the reason `spam`, so the operator's report shows the domain.
 
 import { randomUUID } from 'node:crypto'
 import type { InboundMail } from '@sepia/contracts'
-import { authenticate, CLOSED, domainMatches, domainOf, refsIn, type Authenticity, type Broker } from '@sepia/core'
+import { authenticate, domainOf, refsIn, requestForSender, type Authenticity, type Broker } from '@sepia/core'
 import { PROVISIONAL } from '@sepia/db'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { peopleSearchRefFor } from './people-search.ts'
@@ -37,7 +41,17 @@ export function withApproved<B extends Broker>(broker: B, approved: ReadonlyMap<
   return extra?.length ? { ...broker, domains: [...new Set([...broker.domains, ...extra])] } : broker
 }
 
-const signed = (mail: InboundMail) => mail.spf !== 'fail' && mail.dkim !== 'fail' && (mail.spf === 'pass' || mail.dkim === 'pass')
+/** `auth_reason` of junk the receiving provider marked spam that was kept because it came from a broker's domain. */
+export const SPAM = 'spam'
+
+let brokerDomains: ReadonlySet<string> | undefined
+/** True when the address is on a domain (or a subdomain of one) listed for any broker or people-search site. */
+function fromKnownBroker(address: string, approved: ReadonlyMap<string, readonly string[]>): boolean {
+  brokerDomains ??= new Set([...BROKERS.values(), ...peopleSearchSites].flatMap((b) => b.domains.map((d) => d.toLowerCase())))
+  const extra = new Set([...approved.values()].flat())
+  const labels = domainOf(address).split('.')
+  return labels.some((_, i) => i < labels.length - 1 && (brokerDomains!.has(labels.slice(i).join('.')) || extra.has(labels.slice(i).join('.'))))
+}
 
 export async function handleInbound(deps: Deps, mail: InboundMail): Promise<InboundOutcome> {
   // The mailbox of a deleted profile: drop the mail without storing or logging anything about it.
@@ -45,9 +59,9 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
     deps.log.info('inbound mail for a deleted mailbox dropped')
     return { status: 'discarded' }
   }
-  // The receiving provider's own verdict. Nothing about it is kept.
-  if (mail.spam) {
-    deps.log.info('inbound mail marked spam or virus by the provider dropped', { fromDomain: domainOf(mail.from) })
+  // A virus is never kept, whoever sent it.
+  if (mail.virus) {
+    deps.log.info('inbound mail with a virus dropped', { fromDomain: domainOf(mail.from) })
     return { status: 'discarded' }
   }
   const customer = await deps.store.findCustomerByMailbox(mail.to)
@@ -68,12 +82,10 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   // Not about a letter: maybe a people-search site confirming an opt-out we submitted (sender, SPF/DKIM and a
   // pending opt-out on that site are all checked). Tagged `ps-<listingId>`; the agent may open its link.
   const psRef = !letterVerdict.ok && letterVerdict.reason === 'no_reference' ? await peopleSearchRefFor(deps, userId, mail) : null
-  // No reference, but signed mail from a broker's own domain (never a shared vendor's): a new ticket thread, or the
-  // answer to a web form, which cannot carry our reference. It belongs to the one open request for that broker.
-  if (!psRef && !letterVerdict.ok && letterVerdict.reason === 'no_reference' && signed(mail)) {
-    const sender = domainOf(mail.from)
-    const open = requests.filter((r) => r.state !== 'draft' && !CLOSED.has(r.state) && r.state !== 'opted_out' && brokerFor(r.ref)?.domains.some((d) => domainMatches(sender, d)))
-    if (open.length === 1) letterVerdict = { ok: true, ref: open[0]!.ref, via: 'sender' }
+  // No reference, but signed mail from a broker's own domain: the answer to a web form, or a privacy desk's new thread.
+  if (!psRef && !letterVerdict.ok && letterVerdict.reason === 'no_reference') {
+    const bySender = requestForSender(meta, requests, brokerFor)
+    if (bySender) letterVerdict = { ok: true, ref: bySender, via: 'sender' }
   }
   const verdict = psRef ? ({ ok: true, ref: psRef, via: 'people_search' } as const) : letterVerdict
   const provisional = verdict.ok && 'provisional' in verdict && verdict.provisional === true
@@ -81,14 +93,22 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   // under the request (marked as not verified), and they can vouch for it.
   const named = verdict.ok ? [] : verdict.refs.filter((r) => brokerOfRef.has(r))
   const ref = verdict.ok ? verdict.ref : named.length === 1 ? named[0]! : null
-  const reason = verdict.ok ? (provisional ? PROVISIONAL : undefined) : verdict.reason
+  let reason: string | undefined = verdict.ok ? (provisional ? PROVISIONAL : undefined) : verdict.reason
+
+  // The provider's spam verdict only decides about junk: mail that passed the check, or names one of their requests,
+  // was kept above whatever it says. Junk so marked is dropped unstored, unless a broker's own domain sent it.
+  if (mail.spam && !verdict.ok && !ref) {
+    if (!fromKnownBroker(mail.from, approved)) {
+      deps.log.info('inbound junk marked spam by the provider dropped', { fromDomain: domainOf(mail.from) })
+      return { status: 'discarded' }
+    }
+    reason = SPAM
+  }
 
   // Self mode reads the person's own inbox. Their private mail is none of our business: keep only mail that names one
   // of their requests or comes from a known broker domain, and never store or log anything else.
   if (deps.env.mode === 'self' && !verdict.ok && !refsIn(mail.subject).length) {
-    const sender = domainOf(mail.from)
-    const known = [...BROKERS.values(), ...peopleSearchSites].some((b) => b.domains.some((d) => domainMatches(sender, d)))
-    if (!known) return { status: 'ignored' }
+    if (!fromKnownBroker(mail.from, approved)) return { status: 'ignored' }
   }
 
   const stored = await deps.store.addInbound(userId, { mail, ref, authentic: verdict.ok, ...(reason ? { reason } : {}) })
