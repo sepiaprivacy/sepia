@@ -31,7 +31,7 @@ export const faq = [
   },
   {
     q: 'How long does it take?',
-    a: 'Letters start going out the day you authorize, a few dozen a day. Most brokers answer within their legal deadline, usually 45 days in the US. Some confirm in days; the stubborn ones get a reminder, a final notice, and then a complaint to the regulator. People-search listings are re-scanned every month and re-removed if they come back.',
+    a: 'Letters start going out the day you approve them, about 20 a day. Most brokers answer within their legal deadline, usually 45 days in the US. Some confirm in days; the stubborn ones get a reminder, a final notice, and then a complaint packet you can file with the regulator. People-search listings are re-scanned every month and re-removed if they come back.',
   },
   {
     q: 'Can I see what the agent is doing?',

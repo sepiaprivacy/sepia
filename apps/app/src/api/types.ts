@@ -42,6 +42,8 @@ export interface Api {
   // account, never the active profile.
   /** Web: downloads the archive. iOS/Android: saves it and opens the share sheet. */
   exportData(): Promise<ExportResult>
+  /** The regulator complaint packet a "complaint" card offers, as a text file to read and file. */
+  complaintPacket(taskId: string): Promise<ExportResult>
   deleteAccount(input: DeleteAccountInput): Promise<AccountDeleted>
   /** A guardian permanently deletes a dependent's data (DELETE /api/household/members/:id?purge=1). */
   purgeDependent(profileId: string): Promise<Household | null>

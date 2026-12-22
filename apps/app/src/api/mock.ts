@@ -195,9 +195,12 @@ const LABEL: Record<RequestState, [string, Group]> = {
   answered: ['We answered their excuse', 'waiting'],
   form_needed: ['Filling their form', 'waiting'],
   verify_needed: ['Confirming the request', 'waiting'],
-  complaint_ready: ['Ready for the regulator', 'stuck'],
-  deleted: ['Deleted', 'removed'],
-  no_record: ['Holds nothing on you', 'removed'],
+  complaint_ready: ['In your complaint packet', 'stuck'],
+  complaint_filed: ['Complaint filed', 'closed'],
+  deleted: ['Broker says deleted', 'removed'],
+  no_record: ['No record found', 'closed'],
+  no_answer: ['No answer (no law requires one)', 'closed'],
+  refused: ['Refused (no law requires it)', 'closed'],
   opted_out: ['Opted out', 'removed'],
   not_a_broker: ['Not a broker', 'off'],
   bounced: ['Address bounced', 'stuck'],
@@ -852,6 +855,13 @@ export const mockApi: Api = {
   },
 
   // ── your data ──
+
+  /** Mock packet: the demo has no stored letters to assemble, so it says what the real file holds. */
+  async complaintPacket() {
+    const filename = `sepia-complaint-packet-${new Date().toISOString().slice(0, 10)}.txt`
+    const text = 'Demo data (EXPO_PUBLIC_API_MOCK). The real packet lists each company that did not comply, with every letter, delivery record and reply in order, and the regulator\'s filing page.\n'
+    return { filename, via: await deliverText(text, filename, 'text/plain') }
+  },
 
   /**
    * Mock export. The real API streams a ZIP (README.txt, profile, letters and replies as .eml, screenshots, …); the

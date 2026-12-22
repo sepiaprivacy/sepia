@@ -63,6 +63,7 @@ export const light: Palette = {
     queued: '#6A625B',
     needs_you: '#8A5A1E',
     stuck: brand.alert,
+    closed: '#5C6670',
     off: '#7A736C',
   },
 }
@@ -97,6 +98,7 @@ export const dark: Palette = {
     queued: '#ADA79F',
     needs_you: '#D9AE6A',
     stuck: '#E8907E',
+    closed: '#A3ADB8',
     off: '#958F88',
   },
 }
