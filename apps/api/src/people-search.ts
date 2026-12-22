@@ -207,7 +207,7 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
   let queued = 0
   for (const userId of ids) {
     const customer = await deps.store.getCustomer(userId)
-    if (!customer?.legalName || customer.status === 'paused') continue
+    if (!customer?.legalName || customer.status === 'paused' || customer.status === 'deleting') continue
     const last = await deps.store.latestScan(userId)
     if (scanInProgress(last, now)) continue
     if (last && !(await removalAccess(deps, userId)).removal) continue
