@@ -109,6 +109,16 @@ export interface RemovalHealth {
   brokers: { brokerId: string; states: Record<string, number>; forms: Record<string, number>; mail: Record<string, number>; lastFormAt: number | null; stuckWhy?: Record<string, number>; formCostUsd?: number }[]
   /** People-search sites: opt-outs submitted, and searches or opt-outs that failed. */
   sites: { siteId: string; submitted: number; failed: number; captcha: number }[]
+  /** Times in the last 14 days a profile's browser work failed many tries in a row because our own side was down. */
+  outageAlerts?: number
+  /** Profiles over their spend cap right now (asked for with `caps`): no browser work runs for them. */
+  overCap?: number
+}
+
+/** The spend caps the agent enforces (SPEND_CAP_MONTH_USD, SPEND_CAP_YEAR_USD), so the report can count who is over. */
+export interface SpendCaps {
+  monthUsd: number
+  yearUsd: number
 }
 
 export interface StoredFormRun {
@@ -168,11 +178,18 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   // form runs, tasks, events
   listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
   /** Every web form run for a customer, oldest first (the agent's retry ladder). */
-  formAttempts(userId: string): Promise<{ ref: string; outcome: FillResult['outcome']; at: number; kind: 'form' | 'confirm'; startUrl: string | null; finalUrl: string | null; submitPressed: boolean; missing: string[] }[]>
+  formAttempts(userId: string): Promise<{ ref: string; outcome: FillResult['outcome']; at: number; kind: 'form' | 'confirm'; startUrl: string | null; finalUrl: string | null; submitPressed: boolean; missing: string[]; reason: string | null }[]>
+  /**
+   * This profile's latest browser runs in a row (forms, confirmation links, people-search opt-outs) that our own side
+   * could not run. A job that merely hung (`abandoned`, `timeout_before_start`) is passed over: that is one page.
+   */
+  browserOutages(userId: string): Promise<{ outages: number; lastAt: number }>
+  /** Model spend recorded for this profile since `since` (US dollars): every browser run that reported a cost. */
+  modelSpend(userId: string, since: number): Promise<number>
   /** The operator's stuck list: every request in state `stuck`, oldest first, with its last run. */
   stuckRequests(): Promise<StuckRequest[]>
   /** How removal is going per broker, over all customers: counts and failures only, nobody's details. */
-  removalHealth(): Promise<RemovalHealth>
+  removalHealth(caps?: SpendCaps): Promise<RemovalHealth>
   /**
    * Broker forms and people-search sites that fail for everyone right now, so each customer does not pay to find out
    * again. One is tried again once its last failure is a week old, and is back in use after one success.
@@ -730,7 +747,32 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async formAttempts(userId) {
       const rows = await db.select().from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
-      return rows.map(toFormRun).map((r) => ({ ref: r.ref, outcome: r.outcome, at: r.at, kind: r.kind, startUrl: r.startUrl, finalUrl: r.finalUrl, submitPressed: r.submitPressed, missing: r.missing }))
+      return rows.map(toFormRun).map((r) => ({ ref: r.ref, outcome: r.outcome, at: r.at, kind: r.kind, startUrl: r.startUrl, finalUrl: r.finalUrl, submitPressed: r.submitPressed, missing: r.missing, reason: r.reason }))
+    },
+
+    async browserOutages(userId) {
+      const rows = await db.execute<{ outcome: string; reason: string | null; at: string | number }>(sql`
+        select outcome, reason, at from form_runs where user_id = ${userId}
+        union all
+        select outcome, null as reason, at from people_search_opt_outs where user_id = ${userId} and not dry_run
+        order by at desc limit 50`)
+      let outages = 0
+      let lastAt = 0
+      for (const r of rows) {
+        if (r.outcome !== 'unavailable') break
+        if (r.reason === 'abandoned' || r.reason === 'timeout_before_start') continue
+        outages++
+        lastAt = Math.max(lastAt, Number(r.at))
+      }
+      return { outages, lastAt }
+    },
+
+    async modelSpend(userId, since) {
+      const [row] = await db.execute<{ usd: string | number | null }>(sql`
+        select (select coalesce(sum(cost_usd), 0) from form_runs where user_id = ${userId} and at >= ${since})
+             + (select coalesce(sum(cost_usd), 0) from people_search_opt_outs where user_id = ${userId} and at >= ${since})
+             + (select coalesce(sum(cost_usd), 0) from people_search_results where user_id = ${userId} and at >= ${since}) as usd`)
+      return Number(row?.usd ?? 0)
     },
 
     async stuckRequests() {
@@ -760,8 +802,19 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return { brokers: new Set([...forms].map((r) => r.key)), sites: new Set([...sites].map((r) => r.key)) }
     },
 
-    async removalHealth() {
+    async removalHealth(caps) {
       const n = sql<number>`count(*)::int`
+      const day = 86_400_000
+      const [alerts] = await db.execute<{ n: number }>(sql`select count(*)::int as n from events where kind = 'browser_outage' and at >= ${now() - 14 * day}`)
+      const [over] = caps
+        ? await db.execute<{ n: number }>(sql`
+            with spend as (
+              select user_id, cost_usd, at from form_runs where cost_usd is not null
+              union all select user_id, cost_usd, at from people_search_opt_outs where cost_usd is not null
+              union all select user_id, cost_usd, at from people_search_results where cost_usd is not null),
+            totals as (select user_id, coalesce(sum(cost_usd) filter (where at >= ${now() - 30 * day}), 0) as m, coalesce(sum(cost_usd) filter (where at >= ${now() - 365 * day}), 0) as y from spend group by user_id)
+            select count(*)::int as n from totals where (${caps.monthUsd}::float8 > 0 and m >= ${caps.monthUsd}::float8) or (${caps.yearUsd}::float8 > 0 and y >= ${caps.yearUsd}::float8)`)
+        : [undefined]
       const [states, forms, mail, sites, stuck] = await Promise.all([
         db.select({ brokerId: requests.brokerId, key: requests.state, n }).from(requests).groupBy(requests.brokerId, requests.state),
         db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number), cost: sql<number>`coalesce(sum(${formRuns.costUsd}), 0)`.mapWith(Number) }).from(formRuns)
@@ -790,6 +843,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return {
         brokers: [...brokers.values()],
         sites: sites.filter((s) => s.brokerId.startsWith('ps:')).map((s) => ({ siteId: s.brokerId.slice(3), submitted: s.formSubmitted, failed: s.formFailed, captcha: s.captchaFailed })),
+        ...(alerts?.n ? { outageAlerts: alerts.n } : {}),
+        ...(over ? { overCap: over.n } : {}),
       }
     },
 
