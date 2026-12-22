@@ -18,12 +18,12 @@ const COPY: Record<Intent | 'default', { eyebrow: string; title: string; lead: s
   audit: {
     eyebrow: 'Free audit',
     title: 'Check where you are listed.',
-    lead: `Create your account to run your free audit: Sepia reads ${AUDIT_SITES.length} people-search sites and shows you what it finds, with screenshots. No card.`,
+    lead: `Create your account to run your free audit. It runs at the end of setup, after you sign the authorization: Sepia reads ${AUDIT_SITES.length} people-search sites and shows you what it finds, with screenshots. No card.`,
   },
   protect: {
     eyebrow: 'Sepia Privacy',
     title: 'Take your name off the market.',
-    lead: 'Create your account. Your agent writes to every broker on its list that takes email, in your name, reads the replies and follows each request to an answer.',
+    lead: 'Create your account. Your agent writes to every broker on its list that takes email, in your name, reads the replies and follows up on each request.',
   },
   family: {
     eyebrow: 'Sepia Family',

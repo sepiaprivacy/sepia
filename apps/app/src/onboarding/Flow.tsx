@@ -12,7 +12,7 @@ import { PaletteOverride, useTheme } from '../theme/ThemeProvider'
 import { night, radius, space } from '../theme/tokens'
 import { ProgressHeader } from './components'
 import { AgentScreen, JurisdictionScreen, placeOf } from './screens/Plan'
-import { EmailAgeScreen, FootprintScreen, RevealScreen } from './screens/Confront'
+import { RevealScreen } from './screens/Confront'
 import { ApproveScreen, LetterScreen } from './screens/FirstLetters'
 import { LaunchScreen, NotificationsScreen, PlanScreen } from './screens/Finish'
 import { NameScreen, WelcomeScreen } from './screens/Hook'
@@ -72,10 +72,6 @@ export function OnboardingFlow({ initial, profileId, subject }: { initial: Parti
         return <WelcomeScreen ctl={ctl} />
       case 'name':
         return <NameScreen ctl={ctl} />
-      case 'quizEmailAge':
-        return <EmailAgeScreen ctl={ctl} />
-      case 'quizFootprint':
-        return <FootprintScreen ctl={ctl} />
       case 'reveal':
         return <RevealScreen ctl={ctl} />
       case 'agent':
