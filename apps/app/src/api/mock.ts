@@ -199,6 +199,7 @@ const LABEL: Record<RequestState, [string, Group]> = {
   verify_needed: ['Confirming the request', 'waiting'],
   complaint_ready: ['In your complaint packet', 'stuck'],
   complaint_filed: ['Complaint filed', 'closed'],
+  stuck: ['We could not finish this one', 'stuck'],
   deleted: ['Broker says deleted', 'removed'],
   no_record: ['No record found', 'closed'],
   no_answer: ['No answer (no law requires one)', 'closed'],

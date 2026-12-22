@@ -114,7 +114,7 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
 
   it('keeps what a request has learned: where the broker answers, its extension, a held reply, the links to open', async () => {
     const draft = (await h.deps.store.listRequests(userId)).at(-1)!
-    const full: Request = { ...draft, state: 'verify_needed', sentAt: T0, dueAt: T0 + 90 * DAY, replyTo: 'case-1@tickets.example.com', replyMessageId: '<t-1@tickets.example.com>', extendedUntil: T0 + 90 * DAY, heldAt: T0 + DAY, emailDead: true, verify: { links: ['https://example.com/c?t=1'], tries: 1, until: T0 + 3 * DAY, retryAt: T0 + DAY } }
+    const full: Request = { ...draft, state: 'verify_needed', sentAt: T0, dueAt: T0 + 90 * DAY, replyTo: 'case-1@tickets.example.com', replyMessageId: '<t-1@tickets.example.com>', extendedUntil: T0 + 90 * DAY, heldAt: T0 + DAY, emailDead: true, links: ['https://example.com/c?t=1'], retryFrom: T0 + DAY, verify: { until: T0 + 3 * DAY } }
     await h.deps.store.saveRequest(userId, full)
     expect(await get(draft.ref)).toEqual(full)
     await h.deps.store.saveRequest(userId, draft)

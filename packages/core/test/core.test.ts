@@ -245,23 +245,27 @@ describe('endings', () => {
     expect(transition(held.r, { type: 'reply', at: T0 + 41 * DAY, kind: 'deleted' }).request.state).toBe('deleted')
   })
 
-  it('keeps the confirmation links, retries, and confirms by letter when the link cannot be used', () => {
+  it('keeps the confirmation links, and confirms by letter when the link cannot be used', () => {
     const links = ['https://acme-data.com/confirm?t=1']
     const waiting = run([{ type: 'sent', at: T0 }, { type: 'reply', at: T0 + DAY, kind: 'verify_link', links }])
-    expect(waiting.r).toMatchObject({ state: 'verify_needed', dueAt: T0 + 45 * DAY, verify: { links, tries: 0, until: T0 + (1 + VERIFY_DAYS) * DAY } })
-    expect(transition(waiting.r, { type: 'verified', at: T0 + DAY }).request).toMatchObject({ state: 'sent', dueAt: T0 + 45 * DAY })
-    // Two failed tries wait and retry; the third gives up on the link.
-    let r = waiting.r
-    for (let i = 0; i < 2; i++) {
-      const t = transition(r, { type: 'verify_tried', at: T0 + DAY })
-      expect(t.request.state).toBe('verify_needed')
-      expect(t.effects).toEqual([{ type: 'schedule', at: t.request.verify!.retryAt, wake: true }])
-      r = t.request
-    }
-    const third = transition(r, { type: 'verify_tried', at: T0 + DAY })
-    expect(third.effects).toContainEqual({ type: 'send', letter: 'confirm_by_reply' })
-    expect(third.request).toMatchObject({ state: 'answered', dueAt: T0 + 45 * DAY })
-    expect(third.request.verify).toBeUndefined()
+    expect(waiting.r).toMatchObject({ state: 'verify_needed', dueAt: T0 + 45 * DAY, links, verify: { until: T0 + (1 + VERIFY_DAYS) * DAY } })
+    const verified = transition(waiting.r, { type: 'verified', at: T0 + DAY }).request
+    expect(verified).toMatchObject({ state: 'sent', dueAt: T0 + 45 * DAY })
+    expect(verified.verify).toBeUndefined()
+    expect(verified.links).toBeUndefined()
+    // Every link is spent (the agent's link ladder says so). There is an address to write to: confirmed by letter.
+    const spent = transition(waiting.r, { type: 'stuck', at: T0 + 2 * DAY, reason: 'verify_failed', canEmail: true })
+    expect(spent.effects).toContainEqual({ type: 'send', letter: 'confirm_by_reply' })
+    expect(spent.request).toMatchObject({ state: 'answered', dueAt: T0 + 45 * DAY })
+    expect(spent.request.verify).toBeUndefined()
+    expect(spent.request.links).toBeUndefined()
+    expect(spent.request.stuckReason).toBeUndefined()
+    // No address to write to: it goes to the operator's list with its reason, and no letter is claimed.
+    const nowhere = transition(waiting.r, { type: 'stuck', at: T0 + 2 * DAY, reason: 'verify_failed', canEmail: false })
+    expect(nowhere.request).toMatchObject({ state: 'stuck', stuckReason: 'verify_failed' })
+    expect(nowhere.effects.some((e) => e.type === 'send')).toBe(false)
+    // The operator's retry gives the link a new time limit.
+    expect(transition(nowhere.request, { type: 'retry', at: T0 + 9 * DAY }).request).toMatchObject({ state: 'verify_needed', verify: { until: T0 + (9 + VERIFY_DAYS) * DAY } })
     // An unopened link expires: the timer alone moves the request on. Before that it does nothing.
     expect(transition(waiting.r, { type: 'deadline', at: T0 + 2 * DAY }).effects).toEqual([])
     expect(transition(waiting.r, { type: 'deadline', at: T0 + (1 + VERIFY_DAYS) * DAY }).effects).toContainEqual({ type: 'send', letter: 'confirm_by_reply' })
@@ -275,13 +279,22 @@ describe('endings', () => {
     const fallback = transition(asked.r, { type: 'deadline', at: T0 + 45 * DAY, canEmail: true })
     expect(fallback.effects).toContainEqual({ type: 'send', letter: 'form_fallback' })
     expect(fallback.request).toMatchObject({ state: 'answered', escalation: 0, dueAt: T0 + 60 * DAY })
-    // The address bounced and the form never went through: nothing is left to try.
+    // The form's own tries ran out first (the agent's ladder): the same way out, at once, and the clock keeps running.
+    const early = transition(asked.r, { type: 'stuck', at: T0 + 16 * DAY, reason: 'form_failing', canEmail: true })
+    expect(early.effects).toContainEqual({ type: 'send', letter: 'form_fallback' })
+    expect(early.request).toMatchObject({ state: 'answered', dueAt: T0 + 45 * DAY })
+    expect(early.request.stuckReason).toBeUndefined()
+    // The address bounced and the form never went through: the deadline closes nothing and builds no complaint
+    // (it may be our browser that failed). The form's tries decide, and they end on the operator's list.
     const bounced = run([{ type: 'sent', at: T0 }, { type: 'bounced', at: T0 + DAY, hasForm: true }])
     expect(bounced.r).toMatchObject({ state: 'form_needed', emailDead: true })
-    const end = transition(bounced.r, { type: 'deadline', at: T0 + 45 * DAY, canEmail: true })
-    // It may be our browser that failed, so this is never a complaint: the request closes as unreachable.
-    expect(end.request).toMatchObject({ state: 'bounced', closedAt: T0 + 45 * DAY })
-    expect(end.effects.some((e) => e.type === 'complaint')).toBe(false)
+    const late = transition(bounced.r, { type: 'deadline', at: T0 + 45 * DAY, canEmail: true })
+    expect(late.request).toEqual(bounced.r)
+    expect(late.effects).toEqual([])
+    const end = transition(bounced.r, { type: 'stuck', at: T0 + 12 * DAY, reason: 'form_failing', canEmail: false })
+    expect(end.request).toMatchObject({ state: 'stuck', stuckReason: 'form_failing' })
+    expect(end.request.dueAt).toBeUndefined()
+    expect(end.effects.some((e) => e.type === 'complaint' || e.type === 'send')).toBe(false)
   })
 
   it('renews a request a year on, only for brokers that confirmed deletion or never answered', () => {
@@ -395,8 +408,12 @@ describe('what the letters say', () => {
     // Self-hosted: the person writes for themselves, and says so.
     expect(letter({ kind: 'request', profile, broker, request: sentIn('us-ca'), now: T0 }).body).not.toMatch(/agent/i)
     expect(letter({ kind: 'authorization', profile, broker, request: sentIn('us-ca'), now: T0 }).body).toContain('No agent acts for me.')
-    expect(formValues(hosted, sentIn('us-ca')).submitterRole).toBe('authorized agent acting for the consumer')
-    expect(formValues(profile, sentIn('us-ca')).submitterRole).toBe('the consumer')
+    // A web form says the same as the first letter: the person asks, and Sepia is named as the agent that sends it.
+    const form = formValues(hosted, sentIn('us-ca'))
+    expect(form.submitterRole).toBe('the consumer (myself)')
+    expect(form.requestText).toContain('This request is sent for me by Sepia Privacy, my authorized agent.')
+    expect(formValues(profile, sentIn('us-ca')).submitterRole).toBe('the consumer (myself)')
+    expect(String(formValues(profile, sentIn('us-ca')).requestText)).not.toMatch(/agent/i)
   })
 
   it('speaks as the guardian for a child, never as the child', () => {
@@ -407,6 +424,11 @@ describe('what the letters say', () => {
     expect(l.body).toContain('Delete all personal information you hold about Sam Lee')
     expect(l.body).not.toMatch(/\babout me\b|\bmy personal\b/)
     expect(l.body).toContain('Jordan Lee, for Sam Lee\nReference: req-0000abcd')
+    // A web form for the child says the same: the guardian asks, about the child by name.
+    const form = formValues(child, sentIn('us-ca'))
+    expect(form.submitterRole).toBe('parent or legal guardian of the consumer')
+    expect(form.requestText).toBe('I am Jordan Lee, the parent or legal guardian of Sam Lee. Please delete all personal information you hold about Sam Lee and stop selling or sharing it under the California Consumer Privacy Act. This request is sent for Sam Lee by Sepia Privacy, the authorized agent I appointed. Reference req-0000abcd.')
+    expect(String(formValues(child, sentIn('us-ca'), { name: 'Sepia Privacy' }).requestText)).not.toMatch(/\b(me|my)\b/)
   })
 
   it('answers where the broker answered from, and falls back to the listed address', () => {

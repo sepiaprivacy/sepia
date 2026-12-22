@@ -1,4 +1,4 @@
-"""HTTP API: GET /health, POST /fill, POST /search. Run with `uv run uvicorn app.main:app --port 8790`."""
+"""HTTP API: GET /health, POST /fill, GET /fill/{jobKey}, POST /search. Run with `uv run uvicorn app.main:app --port 8790`."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 
 			return await run_search(req, settings)
 
-	queue = JobQueue(runner, settings.concurrency, settings.queue_max, search_runner, settings.person_wait_seconds)
+	queue = JobQueue(runner, settings.concurrency, settings.queue_max, search_runner, settings.person_wait_seconds, settings.queue_wait_seconds)
 
 	@asynccontextmanager
 	async def lifespan(_: FastAPI):
@@ -70,16 +70,25 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 
 	@app.post('/fill', response_model=FillResult)
 	async def fill(req: FillRequest) -> FillResult:
-		# A form URL can be a one-time confirmation link (its token is in the address) or name the person: log the
-		# host only, as for searches.
+		# A form address can hold a one-time token or an email address (confirmation links): log the host only.
 		host = urlparse(req.url).hostname or '?'
-		log.info('fill %s (timeout %ss, model %s)', host, req.timeoutSeconds, req.model or settings.model)
+		log.info('fill %s (%s, timeout %ss, model %s)', host, req.kind, req.timeoutSeconds, req.model or settings.model)
 		try:
 			res = await queue.submit(req)
 		except QueueFull:
 			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
-		log.info('fill %s -> %s in %.1fs, %d steps', host, res.outcome, res.seconds, res.steps)
+		log.info('fill %s -> %s (%s) in %.1fs, %d steps, $%s', host, res.outcome, res.reason or '-', res.seconds, res.steps, res.costUsd if res.costUsd is not None else '?')
 		return res
+
+	@app.get('/fill/{job_key}', response_model=None)
+	async def fill_result(job_key: str) -> FillResult | JSONResponse:
+		"""The result of a form job sent with this `jobKey`, for a caller whose connection dropped while it ran."""
+		found = queue.lookup(job_key)
+		if found is None:
+			raise HTTPException(status_code=404, detail='unknown job')
+		if found == 'running':
+			return JSONResponse(status_code=202, content={'status': 'running'})
+		return found
 
 	@app.post('/search', response_model=SearchResult)
 	async def search(req: SearchRequest) -> SearchResult:

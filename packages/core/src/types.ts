@@ -76,6 +76,7 @@ export type RequestState =
   | 'verify_needed' // broker sent a confirmation link or code
   | 'complaint_ready' // ignored or refused through every escalation: it goes into the regulator complaint packet
   | 'complaint_filed' // the person says they filed the complaint we prepared
+  | 'stuck' // we could not finish this by ourselves; it is on the operator's list with a reason, not the person's
   | 'deleted' // broker confirmed deletion
   | 'no_record' // broker says it found nothing with the details given (not proof that it holds nothing)
   | 'opted_out' // broker opted the person out but did not confirm deletion
@@ -86,6 +87,33 @@ export type RequestState =
   | 'skipped' // the person chose not to write to this broker
 
 export const CLOSED: ReadonlySet<RequestState> = new Set(['deleted', 'no_record', 'not_a_broker', 'bounced', 'skipped', 'no_answer', 'refused', 'complaint_filed'])
+
+/**
+ * Why a request is on the operator's list. Each is something Sepia could not do, said plainly: the person is not
+ * asked to do it, no deadline runs against the broker for it, and nothing is retried until the operator re-queues it.
+ */
+export type StuckReason =
+  | 'form_not_found' // no privacy request form at any address we have for the broker
+  | 'form_blocked' // the form wants a login, a payment or something else we do not give
+  | 'form_wants_authorization' // the form wants a document proving an agent may act; we upload nothing
+  | 'form_needs_detail' // the form requires a date of birth, phone number or address we were not given
+  | 'form_failing' // the form kept failing (a human check, site errors)
+  | 'form_unconfirmed' // sent more than once with no confirmation we could check
+  | 'id_demanded' // the form demands an identity document and the broker has no address to refuse it in writing
+  | 'verify_failed' // the broker's confirmation link could not be completed
+  | 'verify_link_offsite' // the confirmation email holds no link on the broker's own domains (a mail service's tracking link)
+  | 'no_address' // the broker wants its form used and we have no address for one
+
+export const STUCK_REASONS: readonly StuckReason[] = ['form_not_found', 'form_blocked', 'form_wants_authorization', 'form_needs_detail', 'form_failing', 'form_unconfirmed', 'id_demanded', 'verify_failed', 'verify_link_offsite', 'no_address']
+
+/**
+ * Stuck reasons no retry can change under today's rules: the form wants something Sepia does not give, or the link is
+ * one Sepia does not open. The person is told so plainly, not that a fix is coming.
+ */
+export const STUCK_FOR_GOOD: ReadonlySet<StuckReason> = new Set(['id_demanded', 'form_needs_detail', 'form_blocked', 'form_wants_authorization', 'verify_link_offsite'])
+
+/** In whose voice a request is made: the person's own, or an authorized agent's on their behalf. */
+export type Voice = 'consumer' | 'agent'
 
 /** The fixed set of things a broker reply can mean. The agent classifies; the code decides what happens. */
 export type ReplyKind =
@@ -111,16 +139,13 @@ export const REPLY_KINDS: readonly ReplyKind[] = [
 /** Replies that end a request. They need the strongest evidence, and are held when the sender is not approved yet. */
 export const CLOSING_KINDS: ReadonlySet<ReplyKind> = new Set(['deleted', 'no_record', 'not_a_broker'])
 
-/** A confirmation link the broker sent: the links code may open, and how long we keep trying. */
+/**
+ * A confirmation link the broker sent is waiting to be opened. The links themselves are `Request.links`; which one is
+ * tried when is decided from the recorded browser runs (the agent's link ladder).
+ */
 export interface PendingVerification {
-  /** https links from the broker's verified email that are on its accepted domains. */
-  links: string[]
-  /** Failed tries at opening one. */
-  tries: number
   /** After this the link is taken as expired and the request is confirmed by letter instead. */
   until: number
-  /** Not before this: the wait after a failed try. */
-  retryAt?: number
 }
 
 export interface Request {
@@ -152,6 +177,18 @@ export interface Request {
   /** The broker's listed email address bounced for good: nothing more is sent to it. */
   emailDead?: boolean
   verify?: PendingVerification
+  /** Set while `state` is `stuck`. */
+  stuckReason?: StuckReason
+  /**
+   * When the form or confirmation step last started over: the operator re-queued it, or the broker gave a new
+   * address. Tries before this are spent and do not count towards giving up.
+   */
+  retryFrom?: number
+  /**
+   * Addresses the broker itself gave in a verified reply for the next step (its form, or its confirmation link), best
+   * first. Each is https and on the broker's own domains; code checked that before it was stored.
+   */
+  links?: string[]
 }
 
 export type LetterKind =
@@ -172,7 +209,8 @@ export type Event =
   /**
    * `provisional`: the mail is signed and names our request, but its sender is not on the broker's accepted domains
    * yet. It may move a request along; it may never close one, open a link or move a deadline (those are held).
-   * `links`: for `verify_link`, the https links in the mail that are on the broker's accepted domains.
+   * `links`: for `verify_link` and `wants_form`, the https links in the mail that are on the broker's accepted
+   * domains and that code may open for that step.
    * `replyTo`, `messageId`: the address on the broker's accepted domains this reply should be answered at, and the
    * reply's Message-ID. The caller checks the address; a provisional reply never sets it.
    */
@@ -180,8 +218,6 @@ export type Event =
   | { type: 'bounced'; at: number; hasForm: boolean }
   | { type: 'form_submitted'; at: number }
   | { type: 'verified'; at: number }
-  /** A try at opening the confirmation link failed. */
-  | { type: 'verify_tried'; at: number }
   /** `canEmail`: the broker has an address we can write to (listed, or one it answered from). Default: the request's channel. */
   | { type: 'deadline'; at: number; canEmail?: boolean }
   | { type: 'skip'; at: number }
@@ -189,6 +225,14 @@ export type Event =
   | { type: 'complaint_filed'; at: number }
   /** The yearly renewed request went out (the caller sends the `rerequest` letter first). */
   | { type: 'rerequest'; at: number }
+  /**
+   * A form or confirmation link could not be completed by us. `canEmail`: the broker has an address we can write to.
+   * Then a request the broker already has goes on by letter and is not stuck.
+   */
+  | { type: 'stuck'; at: number; reason: StuckReason; canEmail?: boolean }
+  | { type: 'retry'; at: number }
+  /** A reminder or final notice that had to go through the broker's web form could not be delivered. */
+  | { type: 'reminder_undelivered'; at: number }
 
 export type ComplaintReason = 'silence' | 'refused'
 
@@ -197,7 +241,7 @@ export type Effect =
   /** `wake` only wakes the agent then; without it this is the request's new deadline. */
   | { type: 'schedule'; at: number; wake?: true }
   | { type: 'cancel_schedule' }
-  | { type: 'form'; reason: 'wants_form' | 'bounced' }
+  | { type: 'form'; reason: 'wants_form' | 'bounced' | 'retry' }
   | { type: 'verify' }
   /** A closing reply from a sender not yet approved: recorded, not applied, and shown to the operator. */
   | { type: 'hold'; kind: ReplyKind }

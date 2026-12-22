@@ -9,9 +9,6 @@ export const NOTICE_GRACE_DAYS = 10
 export const HOLD_DAYS = 14
 /** Confirmation links usually expire in a day or three: after this the request is confirmed by letter instead. */
 export const VERIFY_DAYS = 3
-/** Failed tries at a confirmation link before the request is confirmed by letter instead. */
-export const VERIFY_TRIES = 3
-const VERIFY_RETRY_MS = 6 * 3_600_000
 
 export function newRequest(ref: string, brokerId: string, jurisdiction: Request['jurisdiction'], channel: Request['channel'] = 'email'): Request {
   return { ref, brokerId, jurisdiction, channel, state: 'draft', escalation: 0, refusals: 0, answered: [], deletionChased: false }
@@ -30,18 +27,28 @@ export function heldWhenProvisional(r: Request, kind: ReplyKind): boolean {
 }
 
 /**
+ * The broker received this request through its web form and has since let a deadline pass: a reminder or final
+ * notice is what is being sent now, not the first request.
+ */
+export function deliveredByForm(r: Pick<Request, 'channel' | 'sentAt' | 'escalation'>): boolean {
+  return r.channel === 'form' && r.sentAt !== undefined && r.escalation > 0
+}
+
+/**
  * The only way a request changes. Pure: same request and event, same result. Workflows, webhooks and the agent
  * produce events; this decides what they mean and what to do next.
  *
  * Every state has a way out. A request ends as deleted, no record, opted out, not a broker, bounced, skipped, no
  * answer or refused (where no law binds the broker), or with a complaint the person files. Code takes the way out by
  * itself when the time is up: a web form a broker asked for, or a confirmation link, that does not go through falls
- * back to a letter. Two states wait on someone instead, and are not ended here: `complaint_ready` waits for the
- * person to file (or skip), and a `draft` for a broker that only has a web form waits for that form to work (it was
- * never sent, so it has no deadline). docs/ARCHITECTURE.md section 4a.
+ * back to a letter while there is an address that takes mail. Two states wait on someone instead, and are not ended
+ * here: `complaint_ready` waits for the person to file (or skip), and `stuck` waits for the operator. `stuck` is a
+ * request we could not make or finish by ourselves and cannot chase by letter: a broker with no working email
+ * address whose form never went through. It carries its reason, has no deadline against the broker, and the
+ * operator's `retry` puts it back. docs/ARCHITECTURE.md section 4a.
  */
 export function transition(current: Request, event: Event): Transition {
-  const r: Request = { ...current, answered: [...current.answered], ...(current.verify ? { verify: { ...current.verify, links: [...current.verify.links] } } : {}) }
+  const r: Request = { ...current, answered: [...current.answered], ...(current.verify ? { verify: { ...current.verify } } : {}) }
   const effects: Effect[] = []
   const l = law(r.jurisdiction)
   const schedule = (at: number) => {
@@ -74,8 +81,19 @@ export function transition(current: Request, event: Event): Transition {
   const confirmByLetter = (at: number) => {
     r.state = 'answered'
     delete r.verify
+    delete r.links
     if (answer('verify_link')) effects.push({ type: 'send', letter: 'confirm_by_reply' })
     keepClock(at)
+  }
+  /**
+   * The web form the broker asked for could not be completed and email still reaches it. A request made by email
+   * stands, and the broker is told so once. True when that letter goes out now.
+   */
+  const formByLetter = (): boolean => {
+    r.state = 'answered'
+    if (r.channel !== 'email' || !answer('wants_form')) return false
+    effects.push({ type: 'send', letter: 'form_fallback' })
+    return true
   }
 
   /** The yearly renewed request reopens a request the broker closed by deleting, or never answered. Nothing else. */
@@ -97,16 +115,48 @@ export function transition(current: Request, event: Event): Transition {
       delete r.verify
       keepClock(event.at)
       break
-    case 'verify_tried': {
-      if (r.state !== 'verify_needed' || !r.verify) break
-      r.verify.tries += 1
-      if (r.verify.tries >= VERIFY_TRIES) confirmByLetter(event.at)
-      else {
-        r.verify.retryAt = event.at + VERIFY_RETRY_MS
-        effects.push({ type: 'schedule', at: r.verify.retryAt, wake: true })
+    case 'stuck':
+      // A form or a confirmation link we could not complete does not end the chase while the broker has our request
+      // and there is an address that takes mail: the request goes on by letter and its clock keeps running.
+      if (event.canEmail && r.sentAt !== undefined && r.state === 'verify_needed') {
+        confirmByLetter(event.at)
+        break
+      }
+      if (event.canEmail && r.sentAt !== undefined && r.state === 'form_needed') {
+        formByLetter()
+        keepClock(event.at)
+        break
+      }
+      // Ours to fix, not the broker's to answer: no deadline runs, so no reminder or complaint is built on it.
+      r.state = 'stuck'
+      r.stuckReason = event.reason
+      delete r.dueAt
+      delete r.verify
+      effects.push({ type: 'cancel_schedule' })
+      break
+    case 'reminder_undelivered':
+      // The first request reached the broker and its clock is running. That our second visit to its form failed is no
+      // reason to let the broker off: back to waiting, same deadline, same step, so the next deadline still escalates.
+      if (!deliveredByForm(r) || r.state !== 'form_needed') break
+      r.state = 'sent'
+      r.retryFrom = event.at + 1 // the next notice gets its own tries; the one that just failed is not one of them
+      schedule(Math.max(r.dueAt ?? 0, event.at))
+      break
+    case 'retry':
+      // The operator fixed something (an address, the browser): the step that failed is due again.
+      if (r.state !== 'stuck') break
+      // A confirmation mail with no link we may open: nothing to try again until that rule changes.
+      if (r.stuckReason === 'verify_link_offsite') break
+      r.retryFrom = event.at
+      if (r.stuckReason === 'verify_failed') {
+        r.state = 'verify_needed'
+        r.verify = { until: event.at + VERIFY_DAYS * DAY }
+        effects.push({ type: 'verify' }, { type: 'schedule', at: r.verify.until, wake: true })
+      } else {
+        r.state = 'form_needed'
+        effects.push({ type: 'form', reason: 'retry' })
       }
       break
-    }
     case 'bounced':
       r.emailDead = true
       delete r.replyTo
@@ -141,30 +191,34 @@ export function transition(current: Request, event: Event): Transition {
       break
     }
     case 'deadline': {
-      if (r.state === 'draft' || r.state === 'complaint_ready' || r.state === 'opted_out') break
+      if (r.state === 'draft' || r.state === 'complaint_ready' || r.state === 'opted_out' || r.state === 'stuck') break
       if (r.state === 'verify_needed') {
         // The link was not opened in time. The request's own deadline keeps running underneath.
-        if (!r.verify || event.at >= r.verify.until) confirmByLetter(event.at)
+        if (r.verify && event.at < r.verify.until) break
+        if (event.canEmail ?? true) confirmByLetter(event.at)
+        else {
+          // Nowhere to write to either: it goes to the operator's list, like a link that kept failing.
+          r.state = 'stuck'
+          r.stuckReason = 'verify_failed'
+          delete r.dueAt
+          delete r.verify
+          effects.push({ type: 'cancel_schedule' })
+        }
         break
       }
       if (r.dueAt && event.at < r.dueAt) break // a stale timer
       if (r.state === 'form_needed') {
-        // The web form did not go through by the deadline. Where email still works, the emailed request stands and
-        // the chase goes on by letter; where the form was the only channel, there is no way left to reach them.
-        if (r.emailDead || !(event.canEmail ?? r.channel === 'email')) {
-          // No address that takes mail and a form that never went through: nothing is left to try. That may be our
-          // browser's failure as much as theirs, so it is not a complaint: it closes as unreachable, and the
-          // operator's report lists it to fix.
-          close('bounced', event.at)
-          break
-        }
-        r.state = 'answered'
-        if (answer('wants_form')) {
-          effects.push({ type: 'send', letter: 'form_fallback' })
+        // The web form did not go through by the deadline. Where the form is the only channel, the form's own tries
+        // decide (the agent's ladder): they end with the request on the operator's list (`stuck`), or back with the
+        // broker when it already had the request (`reminder_undelivered`). Nothing is closed or escalated here.
+        if (r.emailDead || !(event.canEmail ?? r.channel === 'email')) break
+        // Email still works: the chase goes on by letter, whatever our browser could not do.
+        if (formByLetter()) {
           schedule(event.at + REMINDER_GRACE_DAYS * DAY)
           break
         }
-        // They were already told the emailed request stands: the next step below goes by email.
+        // They were already told the emailed request stands (or got the request through the form): the next step
+        // below goes by email.
       }
       if (!l.binding) {
         // No law binds the broker: one polite reminder, then the request closes quietly. No notice, no complaint.
@@ -241,7 +295,16 @@ export function transition(current: Request, event: Event): Transition {
           if (r.state === 'sent') r.state = 'acknowledged'
           break
         case 'wants_form':
+          // "Use our form" in answer to a form we already sent is usually the broker's automatic reply to that very
+          // form. It may send the form once more; after that the same answer changes nothing, or we would submit, get
+          // the same reply and submit again for ever. The request stays with the broker and its clock keeps running.
+          if (r.channel === 'form' && r.sentAt !== undefined && !answer(event.kind)) break
           r.state = 'form_needed'
+          // The address the broker pointed to, when it gave one: its form is opened there first.
+          if (event.links?.length) {
+            r.links = [...event.links]
+            r.retryFrom = event.at
+          } else if (current.state === 'verify_needed') delete r.links // those were confirmation links, not a form
           effects.push({ type: 'form', reason: 'wants_form' })
           break
         case 'wants_id':
@@ -270,9 +333,15 @@ export function transition(current: Request, event: Event): Transition {
         case 'verify_link':
           if (event.links?.length) {
             r.state = 'verify_needed'
-            r.verify = { links: event.links.slice(0, 8), tries: 0, until: event.at + VERIFY_DAYS * DAY }
+            // Kept on the request, so the link can be opened in any later turn, not only the one that read the mail.
+            r.links = [...event.links]
+            r.retryFrom = event.at
+            r.verify = { until: event.at + VERIFY_DAYS * DAY }
             effects.push({ type: 'verify' }, { type: 'schedule', at: r.verify.until, wake: true })
-          } else confirmByLetter(event.at) // no link on the broker's own domains that we may open
+          } else {
+            delete r.links // whatever was kept was for an earlier step, never this confirmation
+            confirmByLetter(event.at) // no link on the broker's own domains that we may open
+          }
           break
         case 'unclear':
           effects.push({ type: 'task', kind: 'unclear_reply', note: 'Your agent could not tell what this reply means.' })
@@ -281,5 +350,9 @@ export function transition(current: Request, event: Event): Transition {
       break
     }
   }
+  if (r.state !== 'stuck') delete r.stuckReason
+  if (r.state !== 'verify_needed') delete r.verify
+  // The broker's addresses are for the step they were given for; once it is done they are spent.
+  if (event.type === 'form_submitted' || event.type === 'verified' || CLOSED.has(r.state)) delete r.links
   return { request: r, effects }
 }

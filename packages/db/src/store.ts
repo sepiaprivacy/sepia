@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
 import { createPeopleSearchStore, type PeopleSearchStore } from './people-search.ts'
-import type { JurisdictionId, Profile, ReplyKind, Request } from '@sepia/core'
+import type { JurisdictionId, Profile, ReplyKind, Request, StuckReason } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
@@ -131,11 +131,22 @@ const DEAD_END_FAILURES = 4
 const DEAD_END_MS = 7 * 86_400_000
 
 export interface RemovalHealth {
-  brokers: { brokerId: string; states: Record<string, number>; forms: Record<string, number>; mail: Record<string, number>; lastFormAt: number | null }[]
+  /** `stuckWhy`: requests on the operator's list by reason. `formCostUsd`: model spend on this broker's form runs. */
+  brokers: { brokerId: string; states: Record<string, number>; forms: Record<string, number>; mail: Record<string, number>; lastFormAt: number | null; stuckWhy?: Record<string, number>; formCostUsd?: number }[]
   /** Mail that did not pass the sender check, by sender domain and reason, over all customers (no addresses). */
   unverifiedMail: { domain: string; reason: string; n: number }[]
   /** People-search sites: opt-outs submitted, and searches or opt-outs that failed. */
   sites: { siteId: string; submitted: number; failed: number; captcha: number }[]
+  /** Times in the last 14 days a profile's browser work failed many tries in a row because our own side was down. */
+  outageAlerts?: number
+  /** Profiles over their spend cap right now (asked for with `caps`): no browser work runs for them. */
+  overCap?: number
+}
+
+/** The spend caps the agent enforces (SPEND_CAP_MONTH_USD, SPEND_CAP_YEAR_USD), so the report can count who is over. */
+export interface SpendCaps {
+  monthUsd: number
+  yearUsd: number
 }
 
 export interface StoredFormRun {
@@ -148,7 +159,25 @@ export interface StoredFormRun {
   finalUrl: string | null
   screenshotKey: string | null
   notes: string
+  kind: 'form' | 'confirm'
+  startUrl: string | null
+  reason: string | null
+  confirmation: string | null
+  filled: string[]
+  submitPressed: boolean
+  missing: string[]
+  costUsd: number | null
   at: number
+}
+
+/** One request the operator has to look at: which broker, why, since when, and the last run with its evidence. */
+export interface StuckRequest {
+  userId: string
+  ref: string
+  brokerId: string
+  reason: string
+  since: number
+  lastRun: StoredFormRun | null
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
@@ -179,10 +208,19 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   lastOutbound(userId: string, ref: string): Promise<StoredMessage | null>
   // form runs, tasks, events
   listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
-  /** Every web form run for a customer, oldest first (the agent's retry timing). */
-  formAttempts(userId: string): Promise<{ ref: string; outcome: FillResult['outcome']; at: number }[]>
+  /** Every web form run for a customer, oldest first (the agent's retry ladder). */
+  formAttempts(userId: string): Promise<{ ref: string; outcome: FillResult['outcome']; at: number; kind: 'form' | 'confirm'; startUrl: string | null; finalUrl: string | null; submitPressed: boolean; missing: string[]; reason: string | null }[]>
+  /**
+   * This profile's latest browser runs in a row (forms, confirmation links, people-search opt-outs) that our own side
+   * could not run. A job that merely hung (`abandoned`, `timeout_before_start`) is passed over: that is one page.
+   */
+  browserOutages(userId: string): Promise<{ outages: number; lastAt: number; busy?: boolean }>
+  /** Model spend recorded for this profile since `since` (US dollars): every browser run that reported a cost. */
+  modelSpend(userId: string, since: number): Promise<number>
+  /** The operator's stuck list: every request in state `stuck`, oldest first, with its last run. */
+  stuckRequests(): Promise<StuckRequest[]>
   /** How removal is going per broker, over all customers: counts and failures only, nobody's details. */
-  removalHealth(): Promise<RemovalHealth>
+  removalHealth(caps?: SpendCaps): Promise<RemovalHealth>
   /**
    * Broker forms and people-search sites that fail for everyone right now, so each customer does not pay to find out
    * again. One is tried again once its last failure is a week old, and is back in use after one success.
@@ -308,6 +346,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     if (row.heldAt != null) r.heldAt = row.heldAt
     if (row.emailDead) r.emailDead = true
     if (row.verify) r.verify = row.verify
+    if (row.stuckReason != null) r.stuckReason = row.stuckReason as StuckReason
+    if (row.retryFrom != null) r.retryFrom = row.retryFrom
+    if (row.links?.length) r.links = row.links.map((l) => cipher.decrypt(l))
     return r
   }
 
@@ -331,6 +372,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     heldAt: r.heldAt ?? null,
     emailDead: r.emailDead ?? false,
     verify: r.verify ?? null,
+    stuckReason: r.stuckReason ?? null,
+    retryFrom: r.retryFrom ?? null,
+    links: r.links?.length ? r.links.map((l) => cipher.encrypt(l)) : null,
     updatedAt: now(),
   })
 
@@ -378,6 +422,14 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     finalUrl: dec(row.finalUrl),
     screenshotKey: row.screenshotKey,
     notes: cipher.decrypt(row.notes),
+    kind: row.kind === 'confirm' ? 'confirm' : 'form',
+    startUrl: dec(row.startUrl),
+    reason: row.reason,
+    confirmation: dec(row.confirmation),
+    filled: row.filled ?? [],
+    submitPressed: row.submitPressed,
+    missing: row.missing ?? [],
+    costUsd: row.costUsd,
     at: row.at,
   })
 
@@ -587,10 +639,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return map
     },
 
-    async addFormRun(userId, ref, result) {
+    async addFormRun(userId, ref, result, run = {}) {
       const runId = id('form')
+      // The same attempt stored twice (two copies of one turn got the same result) is one run.
+      if (run.jobKey) {
+        const [seen] = await db.select({ id: formRuns.id }).from(formRuns).where(and(eq(formRuns.userId, userId), eq(formRuns.jobKey, run.jobKey)))
+        if (seen) return seen.id
+      }
       const screenshotKey = result.screenshot ? await putFile(`screenshots/${userId}/${runId}.png`, Buffer.from(result.screenshot, 'base64')) : null
-      await db.insert(formRuns).values({
+      const inserted = await db.insert(formRuns).values({
         id: runId,
         userId,
         ref,
@@ -598,12 +655,26 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         model: result.model,
         steps: result.steps,
         seconds: Math.round(result.seconds),
+        // Written from the broker's page, and a confirmation link's address holds a token: encrypted like mail.
         finalUrl: enc(result.finalUrl),
         screenshotKey,
         notes: cipher.encrypt(result.notes),
+        kind: result.kind ?? 'form',
+        startUrl: enc(run.url),
+        reason: result.reason || null,
+        confirmation: enc(result.confirmation || null),
+        filled: result.filled ?? null,
+        submitPressed: result.submitPressed ?? false,
+        missing: result.missing ?? null,
+        costUsd: result.costUsd ?? null,
+        promptTokens: result.promptTokens ?? null,
+        completionTokens: result.completionTokens ?? null,
+        jobKey: run.jobKey ?? null,
         at: now(),
-      })
-      return runId
+      }).onConflictDoNothing({ target: [formRuns.userId, formRuns.jobKey] }).returning({ id: formRuns.id })
+      if (inserted[0]) return inserted[0].id
+      const [existing] = await db.select({ id: formRuns.id }).from(formRuns).where(and(eq(formRuns.userId, userId), eq(formRuns.jobKey, run.jobKey ?? '')))
+      return existing?.id ?? runId
     },
 
     async addTask(userId, t, opts) {
@@ -796,8 +867,44 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async formAttempts(userId) {
-      const rows = await db.select({ ref: formRuns.ref, outcome: formRuns.outcome, at: formRuns.at }).from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
-      return rows.map((r) => ({ ...r, outcome: r.outcome as FillResult['outcome'] }))
+      const rows = await db.select().from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
+      return rows.map(toFormRun).map((r) => ({ ref: r.ref, outcome: r.outcome, at: r.at, kind: r.kind, startUrl: r.startUrl, finalUrl: r.finalUrl, submitPressed: r.submitPressed, missing: r.missing, reason: r.reason }))
+    },
+
+    async browserOutages(userId) {
+      const rows = await db.execute<{ outcome: string; reason: string | null; at: string | number }>(sql`
+        select outcome, reason, at from form_runs where user_id = ${userId}
+        union all
+        select outcome, null as reason, at from people_search_opt_outs where user_id = ${userId} and not dry_run
+        order by at desc limit 50`)
+      let outages = 0
+      let lastAt = 0
+      let busy = false
+      for (const r of rows) {
+        if (r.outcome !== 'unavailable') break
+        if (r.reason === 'abandoned' || r.reason === 'timeout_before_start') continue
+        // The latest outage being "every browser was taken" is a busy hour, not a breakdown (form-ladder.ts).
+        if (outages === 0) busy = r.reason === 'queue_full'
+        outages++
+        lastAt = Math.max(lastAt, Number(r.at))
+      }
+      return { outages, lastAt, ...(busy ? { busy } : {}) }
+    },
+
+    async modelSpend(userId, since) {
+      const [row] = await db.execute<{ usd: string | number | null }>(sql`
+        select (select coalesce(sum(cost_usd), 0) from form_runs where user_id = ${userId} and at >= ${since})
+             + (select coalesce(sum(cost_usd), 0) from people_search_opt_outs where user_id = ${userId} and at >= ${since})
+             + (select coalesce(sum(cost_usd), 0) from people_search_results where user_id = ${userId} and at >= ${since}) as usd`)
+      return Number(row?.usd ?? 0)
+    },
+
+    async stuckRequests() {
+      const rows = await db.select().from(requests).where(eq(requests.state, 'stuck')).orderBy(asc(requests.updatedAt))
+      return Promise.all(rows.map(async (r) => {
+        const [last] = await db.select().from(formRuns).where(and(eq(formRuns.userId, r.userId), eq(formRuns.ref, r.ref))).orderBy(desc(formRuns.at)).limit(1)
+        return { userId: r.userId, ref: r.ref, brokerId: r.brokerId, reason: r.stuckReason ?? 'unknown', since: r.updatedAt, lastRun: last ? toFormRun(last) : null }
+      }))
     },
 
     async deadEnds(at = now()) {
@@ -810,18 +917,31 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           and exists (select 1 from runs where runs.ok and runs.at >= recent.since)`
       const [forms, sites] = await Promise.all([
         // A free audit reads with plain code only: what it cannot read says nothing about the agent.
-        // A run with no model never reached the browser. A demand for ID is an answer, not a failure.
-        db.execute<{ key: string }>(dead(sql`select r.broker_id as key, f.outcome in ('submitted', 'needs_id') as ok, f.at from form_runs f join requests r on r.ref = f.ref and r.user_id = f.user_id where f.model <> ''`)),
-        db.execute<{ key: string }>(dead(sql`select p.site_id as key, p.outcome in ('found', 'none') as ok, p.at from people_search_results p left join people_search_scans s on s.id = p.scan_id where p.outcome in ('found', 'none') or s.trigger is distinct from 'audit'`)),
+        // A run with no model never reached the browser, and `unavailable` was our own outage: neither says anything
+        // about the broker's form. A demand for ID is an answer, not a failure. Confirmation links are not forms.
+        db.execute<{ key: string }>(dead(sql`select r.broker_id as key, f.outcome in ('submitted', 'needs_id') as ok, f.at from form_runs f join requests r on r.ref = f.ref and r.user_id = f.user_id where f.model <> '' and f.outcome <> 'unavailable' and f.kind = 'form'`)),
+        // A search our own side could not run (service unreachable, model down) says nothing about the site either.
+        db.execute<{ key: string }>(dead(sql`select p.site_id as key, p.outcome in ('found', 'none') as ok, p.at from people_search_results p left join people_search_scans s on s.id = p.scan_id where (p.outcome in ('found', 'none') or s.trigger is distinct from 'audit') and p.reason is null`)),
       ])
       return { brokers: new Set([...forms].map((r) => r.key)), sites: new Set([...sites].map((r) => r.key)) }
     },
 
-    async removalHealth() {
+    async removalHealth(caps) {
       const n = sql<number>`count(*)::int`
-      const [states, forms, mail, sites, unverified] = await Promise.all([
+      const day = 86_400_000
+      const [alerts] = await db.execute<{ n: number }>(sql`select count(*)::int as n from events where kind = 'browser_outage' and at >= ${now() - 14 * day}`)
+      const [over] = caps
+        ? await db.execute<{ n: number }>(sql`
+            with spend as (
+              select user_id, cost_usd, at from form_runs where cost_usd is not null
+              union all select user_id, cost_usd, at from people_search_opt_outs where cost_usd is not null
+              union all select user_id, cost_usd, at from people_search_results where cost_usd is not null),
+            totals as (select user_id, coalesce(sum(cost_usd) filter (where at >= ${now() - 30 * day}), 0) as m, coalesce(sum(cost_usd) filter (where at >= ${now() - 365 * day}), 0) as y from spend group by user_id)
+            select count(*)::int as n from totals where (${caps.monthUsd}::float8 > 0 and m >= ${caps.monthUsd}::float8) or (${caps.yearUsd}::float8 > 0 and y >= ${caps.yearUsd}::float8)`)
+        : [undefined]
+      const [states, forms, mail, sites, unverified, stuck] = await Promise.all([
         db.select({ brokerId: requests.brokerId, key: requests.state, n }).from(requests).groupBy(requests.brokerId, requests.state),
-        db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number) }).from(formRuns)
+        db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number), cost: sql<number>`coalesce(sum(${formRuns.costUsd}), 0)`.mapWith(Number) }).from(formRuns)
           .innerJoin(requests, and(eq(requests.ref, formRuns.ref), eq(requests.userId, formRuns.userId))).groupBy(requests.brokerId, formRuns.outcome),
         db.select({ brokerId: requests.brokerId, key: events.kind, n }).from(events)
           .innerJoin(requests, and(eq(requests.ref, events.ref), eq(requests.userId, events.userId)))
@@ -831,6 +951,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         // the part before the @ is dropped at once.
         db.select({ from: messages.fromAddr, reason: messages.authReason }).from(messages)
           .where(and(eq(messages.direction, 'in'), eq(messages.authentic, false))).orderBy(desc(messages.at)).limit(UNVERIFIED_SAMPLE),
+        db.select({ brokerId: requests.brokerId, key: requests.stuckReason, n }).from(requests).where(eq(requests.state, 'stuck')).groupBy(requests.brokerId, requests.stuckReason),
       ])
       const byDomain = new Map<string, { domain: string; reason: string; n: number }>()
       for (const r of unverified) {
@@ -852,11 +973,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         const b = at(r.brokerId)
         b.forms[r.key] = r.n
         b.lastFormAt = Math.max(b.lastFormAt ?? 0, r.lastAt)
+        b.formCostUsd = Math.round(((b.formCostUsd ?? 0) + r.cost) * 1e6) / 1e6
       }
+      for (const r of stuck) (at(r.brokerId).stuckWhy ??= {})[r.key ?? 'unknown'] = r.n
       return {
         brokers: [...brokers.values()],
         unverifiedMail: [...byDomain.values()].sort((a, b) => b.n - a.n).slice(0, 200),
         sites: sites.filter((s) => s.brokerId.startsWith('ps:')).map((s) => ({ siteId: s.brokerId.slice(3), submitted: s.formSubmitted, failed: s.formFailed, captcha: s.captchaFailed })),
+        ...(alerts?.n ? { outageAlerts: alerts.n } : {}),
+        ...(over ? { overCap: over.n } : {}),
       }
     },
 

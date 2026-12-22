@@ -22,6 +22,7 @@ import type { InboundMail } from '@sepia/contracts'
 import { authenticate, domainOf, refsIn, requestForSender, type Authenticity, type Broker } from '@sepia/core'
 import { PROVISIONAL } from '@sepia/db'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
+import { formRequestFor } from '@sepia/agent'
 import { peopleSearchRefFor } from './people-search.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -78,14 +79,24 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   }
 
   const meta = { from: mail.from, subject: mail.subject, references: mail.references, spf: mail.spf, dkim: mail.dkim, ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}) }
-  let letterVerdict: Authenticity | { ok: true; ref: string; via: 'sender'; provisional?: false } = authenticate(meta, sent, brokerFor)
+  let letterVerdict: Authenticity | { ok: true; ref: string; via: 'sender' | 'form_reference' | 'form_sender'; provisional?: false } = authenticate(meta, sent, brokerFor)
   // Not about a letter: maybe a people-search site confirming an opt-out we submitted (sender, SPF/DKIM and a
   // pending opt-out on that site are all checked). Tagged `ps-<listingId>`; the agent may open its link.
   const psRef = !letterVerdict.ok && letterVerdict.reason === 'no_reference' ? await peopleSearchRefFor(deps, userId, mail) : null
-  // No reference, but signed mail from a broker's own domain: the answer to a web form, or a privacy desk's new thread.
+  // Or a broker answering a web form we submitted. A form has no letter to thread on, so the mail is matched by the
+  // reference typed into the form, or by the sender's own domain plus a form this customer sent that broker (SPF or
+  // DKIM must pass, and an ambiguous match is no match). It then goes through the same classification as a reply.
   if (!psRef && !letterVerdict.ok && letterVerdict.reason === 'no_reference') {
-    const bySender = requestForSender(meta, requests, brokerFor)
-    if (bySender) letterVerdict = { ok: true, ref: bySender, via: 'sender' }
+    const byId = (id: string) => {
+      const b = BROKERS.get(id)
+      return b && withApproved(b, approved)
+    }
+    const formMatch = formRequestFor(mail, requests, byId, await deps.store.formAttempts(userId))
+    // No form of ours behind it either, but signed mail from a broker's own domain: a request waiting on its form or
+    // its confirmation link, or a privacy desk's new thread.
+    const bySender = formMatch ? undefined : requestForSender(meta, requests, brokerFor)
+    if (formMatch) letterVerdict = { ok: true, ...formMatch }
+    else if (bySender) letterVerdict = { ok: true, ref: bySender, via: 'sender' }
   }
   const verdict = psRef ? ({ ok: true, ref: psRef, via: 'people_search' } as const) : letterVerdict
   const provisional = verdict.ok && 'provisional' in verdict && verdict.provisional === true

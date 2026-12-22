@@ -102,7 +102,7 @@ export interface PeopleSearchStore {
   latestScan(userId: string): Promise<ScanRecord | null>
   /** Start of the newest scan that searched every site (manual or scheduled, not a retry). */
   latestFullScanAt(userId: string): Promise<number | null>
-  addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null }): Promise<string>
+  addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null; steps?: number; costUsd?: number | null; reason?: string }): Promise<string>
   /** The newest result per site. */
   latestSiteResults(userId: string): Promise<SiteResultRecord[]>
   /** Insert or refresh a listing (by profile, site and URL). Returns the record and what it was before. */
@@ -334,7 +334,7 @@ export function createPeopleSearchStore(
     async addSiteResult(userId, scanId, siteId, r) {
       const rid = id('psr')
       const screenshotKey = await shot(userId, rid, r.screenshot)
-      await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), screenshotKey, at: now() })
+      await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), screenshotKey, reason: r.reason || null, steps: r.steps ?? null, costUsd: r.costUsd ?? null, at: now() })
       return rid
     },
     async latestSiteResults(userId) {
@@ -360,6 +360,8 @@ export function createPeopleSearchStore(
         notes: cipher.encrypt(run.result.notes),
         finalUrl: enc(run.result.finalUrl),
         screenshotKey,
+        steps: run.result.steps,
+        costUsd: run.result.costUsd ?? null,
         at: now(),
       })
       return rid

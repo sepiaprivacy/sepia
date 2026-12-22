@@ -17,11 +17,13 @@ import { radius, space } from '../../src/theme/tokens'
 
 const OUTCOME: Record<FormOutcome, { label: string; tone: 'good' | 'warn' | 'bad' }> = {
   submitted: { label: 'Submitted', tone: 'good' },
+  unconfirmed: { label: 'May have been sent, not confirmed', tone: 'warn' },
   blocked: { label: 'Blocked', tone: 'warn' },
-  needs_id: { label: 'Wanted ID — refused', tone: 'warn' },
-  captcha_failed: { label: 'CAPTCHA failed', tone: 'bad' },
+  needs_id: { label: 'Wanted ID, refused', tone: 'warn' },
+  captcha_failed: { label: 'Human check not passed', tone: 'bad' },
   not_found: { label: 'Form not found', tone: 'bad' },
   failed: { label: 'Failed', tone: 'bad' },
+  unavailable: { label: 'Our browser was not available', tone: 'warn' },
 }
 
 /** The mock's stand-in confirmation screenshot (real ones come from the API through ApiImage). */

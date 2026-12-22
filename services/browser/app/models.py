@@ -7,8 +7,19 @@ from typing import Literal
 
 from pydantic import AnyUrl, BaseModel, ConfigDict, Field, SecretStr, field_validator
 
-FormOutcome = Literal['submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed']
-OUTCOMES: tuple[FormOutcome, ...] = ('submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed')
+# submitted: done, with evidence code checked (see agent.decide_outcome). unconfirmed: the run may have sent the form
+# but the evidence is missing; never reported as done. unavailable: our side failed (browser, model, queue), not the site.
+FormOutcome = Literal['submitted', 'unconfirmed', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed', 'unavailable']
+OUTCOMES: tuple[FormOutcome, ...] = ('submitted', 'unconfirmed', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed', 'unavailable')
+
+# form: find and submit the privacy request form. confirm: the page behind a "confirm your request" link from an email.
+JobKind = Literal['form', 'confirm']
+
+# What a required field or step asked for that the run was not given. Only the two id_* items are an ID demand; a date
+# of birth, a phone number or a street address is missing data, never an identity document.
+Missing = Literal['id_document', 'id_number', 'birth_date', 'birth_year', 'phone', 'street_address', 'postal_code', 'authorization_document', 'account', 'payment', 'other']
+MISSING: tuple[Missing, ...] = ('id_document', 'id_number', 'birth_date', 'birth_year', 'phone', 'street_address', 'postal_code', 'authorization_document', 'account', 'payment', 'other')
+ID_DEMANDS: frozenset[str] = frozenset({'id_document', 'id_number'})
 
 
 def _http_url(v: str) -> str:
@@ -32,6 +43,10 @@ class FillRequest(BaseModel):
 	url: str
 	values: dict[str, str | list[str]]
 	goal: str
+	kind: JobKind = 'form'
+	jobKey: str | None = Field(default=None, min_length=8, max_length=120, pattern=r'^[A-Za-z0-9_.:-]+$')
+	"""One key per attempt at one request. A second call with the same key joins the running job or gets its stored
+	result; it never starts the form again."""
 	model: str | None = None
 	cloudCredentials: CloudCredentials | None = None
 	timeoutSeconds: int = Field(default=300, ge=30, le=900)
@@ -50,6 +65,20 @@ class FillResult(BaseModel):
 	steps: int
 	model: str
 	seconds: float
+	kind: JobKind = 'form'
+	confirmation: str = ''
+	"""What the confirmation page said, found word for word on the final page by code. Empty when nothing was found."""
+	filled: list[str] = Field(default_factory=list)
+	"""Keys of the values that were typed or selected, in order. Never the values themselves."""
+	submitPressed: bool = False
+	"""A button was pressed after the last value was typed: the form may have been sent, whatever the outcome says."""
+	missing: list[Missing] = Field(default_factory=list)
+	reason: str = ''
+	"""A short fixed word for why the run ended as it did (see agent.decide_outcome), for the operator's list."""
+	costUsd: float | None = None
+	"""Model spend for this run in US dollars, as OpenRouter reported it. None when no cost was reported."""
+	promptTokens: int = 0
+	completionTokens: int = 0
 
 
 # ───────────── POST /search ─────────────
@@ -134,3 +163,9 @@ class SearchResult(BaseModel):
 	model: str
 	seconds: float
 	pages: list[ListingPage] = Field(default_factory=list)
+	reason: str = ''
+	"""Set when our side failed, not the site (`no_model_key`, `model_error`, `browser_error`): the caller must not
+	count the search against the site."""
+	costUsd: float | None = None
+	promptTokens: int = 0
+	completionTokens: int = 0

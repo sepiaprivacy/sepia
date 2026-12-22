@@ -1,5 +1,10 @@
 """Concurrency limit with a bounded queue in front of `run_fill` and `run_search`: both kinds of job share one queue,
-so a burst of scans can never run more Chromiums than BROWSER_CONCURRENCY."""
+so a burst of scans can never run more Chromiums than BROWSER_CONCURRENCY.
+
+A form job with a `jobKey` runs once per key. It runs in its own task, so a caller that hangs up does not stop it and
+does not lose it: a second `POST /fill` with the same key joins the running job, and `GET /fill/{jobKey}` returns the
+stored result. A job that cannot get a browser within BROWSER_QUEUE_WAIT_SECONDS is turned away unstarted (503), so
+time in the queue never eats the caller's patience for a job that is in fact running."""
 
 from __future__ import annotations
 
@@ -7,7 +12,8 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import TypeVar
+from dataclasses import dataclass
+from typing import Literal, TypeVar
 from urllib.parse import urlparse
 
 from .config import DEFAULT_PERSON_WAIT_SECONDS
@@ -21,12 +27,22 @@ SearchRunner = Callable[[SearchRequest], Awaitable[SearchResult]]
 
 # On top of the job's own timeout: browser start-up, evidence and teardown. After this the job is abandoned.
 HARD_CAP_GRACE = 60
+# How long a finished keyed job's result is kept for pickup, and how many are kept. A caller that lost its connection
+# asks again within minutes; each result holds a screenshot, and this container's memory belongs to Chromium.
+RESULT_TTL_SECONDS = 30 * 60
+RESULTS_MAX = 16
 
 T = TypeVar('T')
 
 
 class QueueFull(Exception):
 	pass
+
+
+@dataclass
+class _Keyed:
+	task: asyncio.Future
+	done_at: float | None = None
 
 
 class JobQueue:
@@ -39,10 +55,14 @@ class JobQueue:
 		queue_max: int,
 		search_runner: SearchRunner | None = None,
 		person_wait_seconds: int = DEFAULT_PERSON_WAIT_SECONDS,
+		queue_wait_seconds: float | None = None,
 	):
 		self._runner = runner
 		self._search_runner = search_runner
 		self._person_wait_seconds = max(0, int(person_wait_seconds))
+		# None: wait for a browser as long as it takes (tests). The service passes BROWSER_QUEUE_WAIT_SECONDS.
+		self._queue_wait_seconds = queue_wait_seconds
+		self._keyed: dict[str, _Keyed] = {}
 		self._sem = asyncio.Semaphore(concurrency)
 		self.concurrency = concurrency
 		self.queue_max = queue_max
@@ -51,28 +71,78 @@ class JobQueue:
 		self.completed = 0
 
 	async def submit(self, req: FillRequest) -> FillResult:
-		def abandoned(seconds: float) -> FillResult:
-			return FillResult(outcome='failed', finalUrl=None, screenshot=None, notes=f'Job abandoned after {req.timeoutSeconds + HARD_CAP_GRACE}s.', steps=0, model=req.model or '', seconds=seconds)
+		"""Run a form job, once per `jobKey`: a repeat of a key joins the job or gets its stored result."""
+		if req.jobKey is None:
+			return await self._fill(req)
+		self._forget_old()
+		entry = self._keyed.get(req.jobKey)
+		if entry is None:
+			entry = self._keyed[req.jobKey] = _Keyed(task=asyncio.ensure_future(self._fill(req)))
+			entry.task.add_done_callback(lambda _t, e=entry: setattr(e, 'done_at', time.monotonic()))
+		try:
+			# Shielded: this caller going away must not cancel a form that may be about to press submit.
+			return await asyncio.shield(entry.task)
+		except QueueFull:
+			# Never started, so the same key may be tried again later.
+			if self._keyed.get(req.jobKey) is entry:
+				del self._keyed[req.jobKey]
+			raise
 
-		return await self._run(lambda: self._runner(req), req.timeoutSeconds, req.url, abandoned)
+	def lookup(self, job_key: str) -> FillResult | Literal['running'] | None:
+		"""The stored result of a keyed job, 'running' while it is queued or running, None when the key is unknown."""
+		self._forget_old()
+		entry = self._keyed.get(job_key)
+		if entry is None:
+			return None
+		if not entry.task.done():
+			return 'running'
+		if entry.task.cancelled() or entry.task.exception() is not None:
+			return None
+		return entry.task.result()
+
+	def _forget_old(self) -> None:
+		now = time.monotonic()
+		for key, e in list(self._keyed.items()):
+			if e.done_at is not None and now - e.done_at > RESULT_TTL_SECONDS:
+				del self._keyed[key]
+		done = sorted((e.done_at, key) for key, e in self._keyed.items() if e.done_at is not None)
+		for _, key in done[: max(0, len(done) - RESULTS_MAX)]:
+			del self._keyed[key]
+
+	async def _fill(self, req: FillRequest) -> FillResult:
+		def abandoned(seconds: float, pressed: bool) -> FillResult:
+			# A job cut off after a button press may have sent the form: unconfirmed, so it is not sent again at once.
+			return FillResult(
+				outcome='unconfirmed' if pressed else 'unavailable', finalUrl=None, screenshot=None, kind=req.kind, submitPressed=pressed, reason='abandoned',
+				notes=f'Job abandoned after {req.timeoutSeconds + HARD_CAP_GRACE}s.', steps=0, model=req.model or '', seconds=seconds,
+			)
+
+		# Form addresses can carry one-time tokens (confirmation links): log the host only.
+		return await self._run(lambda: self._runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
 
 	async def submit_search(self, req: SearchRequest) -> SearchResult:
 		if self._search_runner is None:
 			raise RuntimeError('no search runner')
 		runner = self._search_runner
 
-		def abandoned(seconds: float) -> SearchResult:
+		def abandoned(seconds: float, _pressed: bool) -> SearchResult:
 			return SearchResult(outcome='failed', candidates=[], finalUrl=None, screenshot=None, notes=f'Job abandoned after {req.timeoutSeconds + HARD_CAP_GRACE}s.', steps=0, model=req.model or '', seconds=seconds)
 
 		# Search URLs carry the person's name: log the host only.
 		return await self._run(lambda: runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
 
-	async def _run(self, job: Callable[[], Awaitable[T]], timeout: int, label: str, abandoned: Callable[[float], T]) -> T:
+	async def _run(self, job: Callable[[], Awaitable[T]], timeout: int, label: str, abandoned: Callable[[float, bool], T]) -> T:
 		if self.running >= self.concurrency and self.waiting >= self.queue_max:
 			raise QueueFull()
 		self.waiting += 1
 		try:
-			await self._sem.acquire()
+			if self._queue_wait_seconds is None:
+				await self._sem.acquire()
+			else:
+				await asyncio.wait_for(self._sem.acquire(), timeout=self._queue_wait_seconds)
+		except TimeoutError:
+			# No browser came free in time. Nothing was started, so the caller may safely try again later.
+			raise QueueFull() from None
 		finally:
 			self.waiting -= 1
 		self.running += 1
@@ -100,7 +170,7 @@ class JobQueue:
 				done, _ = await asyncio.wait({task}, timeout=remaining)
 		except TimeoutError:
 			log.error('job exceeded hard cap: %s', label)
-			return abandoned(round(time.monotonic() - started, 1))
+			return abandoned(round(time.monotonic() - started, 1), tracker.pressed)
 		finally:
 			if not task.done():
 				task.cancel()

@@ -1,6 +1,6 @@
 import { formValues, letter, newRequest, REMINDER_GRACE_DAYS } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
-import { FORM_GOAL } from '../src/tools.ts'
+import { FORM_GOAL, VERIFY_GOAL } from '../src/tools.ts'
 import { inbound, call, calls, say } from '../src/testing/index.ts'
 import { DAY, setup, T0, USER } from './fixture.ts'
 
@@ -129,7 +129,11 @@ describe('a customer from approval to replies and deadlines', () => {
     // wants_form → the browser filled the broker's form with core's values only → submitted, clock restarted.
     expect(s.browser.calls).toHaveLength(1)
     const formReq = { ...acme, state: 'form_needed' as const }
-    expect(s.browser.calls[0]).toEqual({ url: 'https://acme-data.com/privacy-request', values: formValues(profile, formReq), goal: FORM_GOAL, timeoutSeconds: 300 })
+    // Acme got a first-person letter, so its form speaks as the person too: one reference, one voice. One job key
+    // per attempt.
+    expect(s.browser.calls[0]).toEqual({ url: 'https://acme-data.com/privacy-request', values: formValues(profile, formReq), goal: FORM_GOAL, kind: 'form', jobKey: `${acme.ref}:form:0`, timeoutSeconds: 300 })
+    expect(s.browser.calls[0]!.values).toMatchObject({ submitterRole: 'the consumer (myself)', reference: acme.ref })
+    expect(String(s.browser.calls[0]!.values.requestText)).toContain('about me')
     const ac = await s.requestFor('acme')
     expect(ac).toMatchObject({ state: 'sent', channel: 'form', dueAt: T0 + 46 * DAY })
     expect(s.store.formRuns).toHaveLength(1)
@@ -165,8 +169,8 @@ describe('a customer from approval to replies and deadlines', () => {
     expect(day46.nextWakeAt).toBe(T0 + 46 * DAY)
   })
 
-  it('answers needs_id from the form with the refusal letter, and tries a failing form again later without asking the customer', async () => {
-    const s = setup({ fill: (req) => (req.url.includes('acme') ? { outcome: 'captcha_failed', notes: 'captcha loop' } : { outcome: 'needs_id' }) })
+  it('answers needs_id from the form with the refusal letter; a failing form climbs a bounded ladder, then goes to the operator, never to the customer', async () => {
+    const s = setup({ fill: (req) => (req.url.includes('acme') ? { outcome: 'captcha_failed', notes: 'captcha loop' } : { outcome: 'needs_id', missing: ['id_document'] }) })
     s.model.queue(call('send_letters', { count: 4 }))
     await s.runner.runTurn(USER, { type: 'tick' })
     s.advance(DAY)
@@ -181,16 +185,16 @@ describe('a customer from approval to replies and deadlines', () => {
     )
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: a })
     expect(res.toolCalls.filter((c) => c.tool === 'fill_form').map((c) => c.ok)).toEqual([false, true])
-    // Acme: two tries, then again another day. Nobody is asked.
-    expect(s.browser.calls.filter((c) => c.url.includes('acme'))).toHaveLength(2)
+    // Acme: one try (the same model again would only fail the same way), then again another day. Nobody is asked.
+    expect(s.browser.calls.filter((c) => c.url.includes('acme'))).toHaveLength(1)
     expect(s.store.tasks.filter((t) => t.ref === acme.ref)).toEqual([])
     expect((await s.requestFor('acme')).state).toBe('form_needed')
     // PeopleFind's form wanted ID: the refusal letter went out instead.
     expect((await s.requestFor('peoplefind')).state).toBe('answered')
     expect(s.mail.sent.some((m) => m.to === 'privacy@peoplefind.com' && m.text.includes('I will not send one'))).toBe(true)
-    expect(s.store.formRuns).toHaveLength(3)
+    expect(s.store.formRuns).toHaveLength(2)
 
-    // Not due an hour later; due again the next day, then after three more.
+    const tried = () => s.browser.calls.filter((c) => c.url.includes('acme')).length
     const due = async () => {
       const before = s.model.requests.length
       s.model.queue(call('fill_form', { ref: acme.ref }))
@@ -198,6 +202,7 @@ describe('a customer from approval to replies and deadlines', () => {
       expect(s.model.requests.length).toBeGreaterThan(before)
       return r.toolCalls.find((c) => c.tool === 'fill_form')!.summary
     }
+    // Not due an hour later; due again after 1 day, then 3 more, then 7 more.
     s.advance(3_600_000)
     expect(await due()).toContain('has none due')
     s.advance(DAY)
@@ -206,7 +211,21 @@ describe('a customer from approval to replies and deadlines', () => {
     expect(await due()).toContain('has none due')
     s.advance(2 * DAY)
     expect(await due()).toContain('trying again')
-    expect(s.browser.calls.filter((c) => c.url.includes('acme'))).toHaveLength(6)
+    expect(tried()).toBe(3)
+    s.advance(7 * DAY)
+    // The fourth failed round is the last: it goes to the operator's list with the reason, and the customer is told plainly.
+    const last = await due()
+    expect(tried()).toBe(4)
+    expect(last).toBe("Acme Data's web form kept failing when Sepia tried it. It is on our list to fix. You do not need to do anything.")
+    expect(await s.requestFor('acme')).toMatchObject({ state: 'stuck', stuckReason: 'form_failing' })
+    expect((await s.requestFor('acme')).dueAt).toBeUndefined()
+    expect(s.store.tasks.filter((t) => t.ref === acme.ref)).toEqual([])
+    // And it stays there: not retried a month later, and no reminder or complaint grows out of our own failure.
+    s.advance(60 * DAY)
+    expect(await due()).toContain('has none due')
+    expect(tried()).toBe(4)
+    expect(s.mail.sent.filter((m) => m.to === 'privacy@acme-data.com' && /Reminder|Final notice/.test(m.subject))).toEqual([])
+    expect(s.store.tasks.filter((t) => t.kind === 'complaint' && t.ref === acme.ref)).toEqual([])
   })
 
   it('contacts a broker with no email address through its web form, and chases it there', async () => {
@@ -225,6 +244,53 @@ describe('a customer from approval to replies and deadlines', () => {
     expect(s.store.events.filter((e) => e.kind === 'letter_failed')).toEqual([])
   })
 
+  it('a form-only broker that took the request and then ignored it still reaches the complaint when our reminders cannot get through its form', async () => {
+    // The first visit works; every later visit to the form fails.
+    let visits = 0
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => (visits++ === 0 ? { outcome: 'submitted' } : { outcome: 'failed', reason: 'no_report' }) })
+    await s.store.saveRequest(USER, newRequest('req-formonly1', 'formonly', 'us-ca', 'form'))
+    s.model.always((view) => (view.lastResults.length ? say('Done.') : call('fill_form', { ref: 'req-formonly1' })))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(await s.requestFor('formonly')).toMatchObject({ state: 'sent', channel: 'form', sentAt: T0, dueAt: T0 + 45 * DAY })
+
+    // Follow every wake-up the agent sets for itself, as the job queue does.
+    const states = new Set<string>()
+    for (let i = 0; i < 80 && (await s.requestFor('formonly')).state !== 'complaint_ready'; i++) {
+      s.advance(Math.min(...s.store.wakes.map((w) => w.at).filter((at) => at > s.now())) - s.now())
+      await s.runner.runTurn(USER, { type: 'tick' })
+      states.add((await s.requestFor('formonly')).state)
+    }
+    const r = await s.requestFor('formonly')
+    expect(r).toMatchObject({ state: 'complaint_ready', escalation: 2, sentAt: T0 })
+    // It was never taken off the path: "stuck" would have dropped the deadline and hidden that the request was delivered.
+    expect(states.has('stuck')).toBe(false)
+    // One delivery, then four tries at the reminder and four at the final notice, each on its own ladder.
+    expect(s.browser.calls).toHaveLength(9)
+    // The record the complaint packet is built from says what happened, with dates: both notices were tried, neither got through.
+    const undelivered = s.store.events.filter((e) => e.kind === 'reminder_undelivered')
+    expect(undelivered.map((e) => (e.data as { letter: string }).letter)).toEqual(['reminder', 'final_notice'])
+    expect(undelivered[0]!.summary).toBe('Could not deliver the reminder to Form Only through its web form. The first request reached them and its deadline still runs.')
+    expect(undelivered[0]!.at).toBe(T0 + (45 + 11) * DAY)
+    const complaint = s.store.tasks.find((t) => t.kind === 'complaint' && t.ref === 'req-formonly1')!
+    expect(complaint.body).toContain('did not complete the request submitted through its web form. Sepia tried to remind it through the same form.')
+    expect(complaint.body).not.toContain('after a reminder and a final notice')
+    expect(s.mail.sent).toEqual([])
+  })
+
+  it('a form whose first submission never worked is still stuck, not waiting on the broker', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'failed' }) })
+    await s.store.saveRequest(USER, newRequest('req-formonly1', 'formonly', 'us-ca', 'form'))
+    s.model.always((view) => (view.lastResults.length ? say('Done.') : call('fill_form', { ref: 'req-formonly1' })))
+    for (const wait of [0, DAY, 3 * DAY, 7 * DAY]) {
+      s.advance(wait)
+      await s.runner.runTurn(USER, { type: 'tick' })
+    }
+    const r = await s.requestFor('formonly')
+    expect(r).toMatchObject({ state: 'stuck', stuckReason: 'form_failing' })
+    expect(r.dueAt).toBeUndefined()
+    expect(s.store.events.some((e) => e.kind === 'reminder_undelivered')).toBe(false)
+  })
+
   it('submits no first form before the customer approves, and keeps to FORMS_PER_DAY', async () => {
     const held = setup({ approved: false })
     await held.store.saveRequest(USER, newRequest('req-formonly1', 'formonly', 'us-ca', 'form'))
@@ -236,7 +302,7 @@ describe('a customer from approval to replies and deadlines', () => {
     expect(none.browser.calls).toEqual([])
   })
 
-  it('confirms a verification link only on the broker domain and only if it is in the broker mail', async () => {
+  it('confirms a verification link only on the broker domain and only if it is in the broker mail, with the confirm job and its own key', async () => {
     const s = setup()
     s.model.queue(call('send_letters', { count: 1 }))
     await s.runner.runTurn(USER, { type: 'tick' })
@@ -256,8 +322,11 @@ describe('a customer from approval to replies and deadlines', () => {
       ['open_verification_link', false],
       ['open_verification_link', true],
     ])
-    expect(s.browser.calls).toEqual([{ url: 'https://bigbroker.com/confirm?t=abc123', values: {}, goal: expect.stringContaining('enter nothing else'), timeoutSeconds: 120 }])
-    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent', dueAt: T0 + 45 * DAY })
+    // A confirmation link is its own kind of job (not "find the form"), given only the mailbox and the reference.
+    expect(s.browser.calls).toEqual([{ url: 'https://bigbroker.com/confirm?t=abc123', values: { email: 'jordan.k7x2@mail.test', reference: big.ref }, goal: VERIFY_GOAL, kind: 'confirm', jobKey: `${big.ref}:confirm:0`, timeoutSeconds: 120 }])
+    const done = await s.requestFor('bigbroker')
+    expect(done).toMatchObject({ state: 'sent', dueAt: T0 + 45 * DAY })
+    expect(done.links).toBeUndefined()
   })
 
   it('asks the stronger model about unclear replies, and the customer if it is still unclear', async () => {

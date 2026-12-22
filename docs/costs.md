@@ -40,8 +40,9 @@ emails a month.
 | OpenRouter: browser form runs (vision model, ~50–150 forms) | depends on model | $0.50–2.00 | $0.05–0.20 |
 | **All in** | | **≈ $1–3.50** | **≈ $0.20–0.60** |
 
-Model calls dominate. The cost per form run and per turn is recorded per model (see ARCHITECTURE.md §3), so the
-cheapest model that still succeeds can be chosen from data.
+Model calls dominate. Every browser run stores what it cost (`form_runs.cost_usd`, and the same column on
+people-search searches and opt-out runs), taken from OpenRouter's own usage figures, with the model and the step
+count. `pnpm --filter @sepia/api removals` adds it up per broker. The cost of an agent turn is logged, not stored.
 
 ### What keeps it inside the price
 
@@ -52,7 +53,21 @@ carry every month. So:
 - Code fills the search form and reads the results; the model runs only when that finds nothing.
 - `store.deadEnds()`: a form or site that failed four times in a row, over all customers, while others worked is left
   alone for a week and then tried again. Customers do not each pay to rediscover it.
-- A failed form waits 1, 3, 7 and then 30 days per customer, and `FORMS_PER_DAY` caps the forms tried in a day.
+- A failed form waits 1, 3 and 7 days per customer, then stops and goes to the operator's list; `FORMS_PER_DAY`
+  caps the forms tried in a day. There is one run per try, not two: a second run in the same turn happens only
+  after a plain failure and only on `BROWSER_MODEL_STRONG`.
+- One browser job is stopped at `BROWSER_MAX_COST_USD` (default $0.50), or at `BROWSER_MAX_TOKENS` when the
+  provider reports no cost.
+- One profile is stopped at `SPEND_CAP_MONTH_USD` (default $3 in 30 days) and `SPEND_CAP_YEAR_USD` (default $25 in
+  365 days): over either, no browser job is started for it until its spend is back under the cap. Counted today:
+  the reported cost of every browser run (forms, confirmation links, people-search searches and opt-outs). The
+  agent's own model calls per turn are capped by `AGENT_MAX_COST_USD` but are not yet stored, so they are not in
+  this sum.
+- An outage of our own browser or model costs one try and one agent turn per customer after 15 minutes, 1 hour,
+  4 hours, and then once a day (a browser service that was only full is waited out for an hour at most). Wake-ups
+  that fall inside a wait do not ask the model.
+- A confirmation link whose page says the request itself is confirmed is read by code: no model call. So is one
+  that says the link is dead.
 - `pnpm --filter @sepia/api removals` lists what fails, worst first. Each fix removes a cost and adds a removal.
 
 Not measured yet: the cost of one broker web form with a real customer, and browser time on a paid cloud browser.
@@ -85,7 +100,8 @@ With 680 brokers and the cheap model that is the larger part of the cost of this
 
 ## How far one server goes
 
-The 2 GB instance runs one Chromium at a time comfortably. The browser is the bottleneck, not mail or the database:
+The 2 GB instance runs one Chromium at a time comfortably (`BROWSER_CONCURRENCY` is 2 in production today: see
+docker-compose.prod.yml). The browser is the bottleneck, not mail or the database:
 
 - Agent turns, mail and the dashboard: thousands of customers (an idle customer is just rows in Postgres).
 - Form filling: ~1–3 minutes per form, one at a time → roughly 500–1,000 forms a day → about 5–10 **new** customers
