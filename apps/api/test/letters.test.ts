@@ -4,7 +4,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ComplaintPacket, Dashboard, InboundMail, Me, RequestDetail, SetAsideMail, Task } from '@sepia/contracts'
 import { transition, type Request } from '@sepia/core'
-import { refreshComplaints, SNOOZE_DAYS } from '../src/complaints.ts'
+import { UNCLEAR_OPTIONS, VOUCH_OPTIONS } from '@sepia/agent'
+import { applyTaskAnswer } from '../src/answers.ts'
+import { COMPLAINT_OPTIONS, refreshComplaints, SNOOZE_DAYS } from '../src/complaints.ts'
 import { handleInbound } from '../src/inbound.ts'
 import { removalReport } from '../src/removals.ts'
 import { decideSenderDomain, senderReport } from '../src/sender-domains.ts'
@@ -57,6 +59,15 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
     await h.call('POST', '/api/onboarding/emails/letters', { address: 'jordan@example.com', letters: false })
     expect((await h.deps.store.getProfile(userId))!.knownEmails).toEqual([])
     expect((await h.call('POST', '/api/onboarding/emails/letters', { address: 'nobody@example.com', letters: true })).status).toBe(404)
+  })
+
+  it('keeps what a request has learned: where the broker answers, its extension, a held reply, the links to open', async () => {
+    const draft = (await h.deps.store.listRequests(userId)).at(-1)!
+    const full: Request = { ...draft, state: 'verify_needed', sentAt: T0, dueAt: T0 + 90 * DAY, replyTo: 'case-1@tickets.example.com', replyMessageId: '<t-1@tickets.example.com>', extendedUntil: T0 + 90 * DAY, heldAt: T0 + DAY, emailDead: true, verify: { links: ['https://example.com/c?t=1'], tries: 1, until: T0 + 3 * DAY, retryAt: T0 + DAY } }
+    await h.deps.store.saveRequest(userId, full)
+    expect(await get(draft.ref)).toEqual(full)
+    await h.deps.store.saveRequest(userId, draft)
+    expect(await get(draft.ref)).toEqual(draft)
   })
 
   it('drops provider-marked spam, and sets junk aside with no card, no agent run and one feed line', async () => {
@@ -117,6 +128,18 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
     const blocked = await h.deps.store.addTask(userId, { ref: mine.ref, kind: 'form_blocked', title: 'Their form demands an ID document', body: '…', options: ['Skip this broker', 'I will handle it'] })
     await answer({ id: blocked } as Task, 'I will handle it')
     expect((await get(mine.ref)).state).toBe('skipped')
+  })
+
+  it('has an effect for every answer a card can offer', async () => {
+    const offered = [...UNCLEAR_OPTIONS, ...VOUCH_OPTIONS, 'I submitted it myself', 'I confirmed it', 'I will handle it']
+    for (const [i, option] of offered.entries()) {
+      const { request } = await sent(10 + i)
+      const task = { id: `task_${i}`, ref: request.ref, kind: 'unclear_reply', title: 't', body: 'b', options: [option], status: 'done', createdAt: Date.now() } as Task
+      expect(await applyTaskAnswer(h.deps, userId, task, option), option).toEqual(expect.any(String))
+      expect((await h.deps.store.listEvents(userId, { ref: request.ref })).some((e) => e.actor === 'user' && e.kind === 'request_updated'), option).toBe(true)
+    }
+    // The complaint card's answers are exercised below; they are the only other buttons the letters pipeline offers.
+    expect(COMPLAINT_OPTIONS).toEqual(['I filed it', 'Not now'])
   })
 
   describe('complaint packets', () => {
@@ -204,6 +227,8 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       expect(packets).toMatchObject([{ status: 'filed', filedAt: expect.any(Number) }])
       await refreshComplaints(h.deps, userId)
       expect(await cards()).toEqual([])
+      // The packet is part of everything Sepia holds: it is in the export.
+      expect((await h.call<string>('GET', '/api/account/export')).json).toContain('sepia-export/complaints/')
       const rows = (await h.call<Dashboard>('GET', '/api/dashboard')).json.requests
       expect(rows.find((r) => r.ref === a.ref)).toMatchObject({ group: 'closed', label: 'Complaint filed' })
     })

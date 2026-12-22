@@ -76,6 +76,16 @@ describe.skipIf(!DATABASE_URL)('postmark webhooks', () => {
     expect((await h.deps.store.getRequest(b.userId, b.ref))!.state).toBe('sent')
   })
 
+  it('a spam report is recorded, and the operator sees it per broker', async () => {
+    const b = who.bob!
+    const res = await post({ RecordType: 'SpamComplaint', MessageStream: 'broker-letters', Email: 'privacy@broker.example', From: b.mailbox, BouncedAt: new Date().toISOString(), Metadata: { sepia_message_id: b.messageId, sepia_from: b.mailbox } })
+    expect(res.json.outcomes).toEqual(['recorded'])
+    const request = (await h.deps.store.getRequest(b.userId, b.ref))!
+    expect(request.state).toBe('sent')
+    const health = await h.deps.store.removalHealth()
+    expect(health.brokers.find((x) => x.brokerId === request.brokerId)!.mail).toEqual({ letter_complaint: 1 })
+  })
+
   it('a soft bounce is recorded only', async () => {
     const a = who.alice!
     expect((await post(bounce(a.mailbox, a.messageId, { Type: 'SoftBounce', TypeCode: 4096, Inactive: false }))).json.outcomes).toEqual(['recorded'])
