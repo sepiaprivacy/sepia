@@ -290,7 +290,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		return result('failed', 'The search URL is an opt-out, account or payment page.')
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
 		return result('failed', 'The address is not on the public internet.')
-	if llm is None:
+	if llm is None and req.useAi:
 		if not settings.openrouter_api_key:
 			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
 		llm = make_llm(model, settings)
@@ -319,7 +319,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			if await _prepare_search_page(session, req):
 				initial_actions = []
 				read = await read_results(session, req)
-			if not read:
+			if not read and req.useAi:
 				agent = Agent(
 					task=build_search_task(req, settings.captcha_attempts, own_mode),
 					llm=llm,
@@ -376,6 +376,8 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		await _close_provider(provider)
 		shutil.rmtree(workdir, ignore_errors=True)
 
+	if not read and not req.useAi and error is None and not captcha_on_page:
+		return result('failed', 'Plain code found nothing it could read on this page.', final_url=final_url, shot=shot)
 	outcome, notes = decide_search_outcome(report, len(candidates), captcha_on_page=captcha_on_page, timed_out=timed_out, error=error, refused=tools.blocked_inputs + tools.blocked_urls)
 	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps)
 

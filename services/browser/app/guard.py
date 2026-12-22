@@ -78,6 +78,16 @@ async def challenge_present(browser_session: Any) -> bool:
 		return False
 
 
+async def challenge_cleared(browser_session: Any, seconds: float = 10.0) -> bool:
+	"""Many sites show a short "Just a moment" page that goes away by itself. Wait for that, touching nothing. False
+	when a check is still there afterwards: that one wants a person."""
+	for _ in range(int(seconds * 2)):
+		if not await challenge_present(browser_session):
+			return True
+		await asyncio.sleep(0.5)
+	return not await challenge_present(browser_session)
+
+
 async def bring_to_front(browser_session: Any) -> None:
 	"""Raise the visible window so the person notices the check. Best effort."""
 	try:

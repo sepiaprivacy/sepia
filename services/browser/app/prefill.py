@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import unquote_plus, urlparse
 
 from .domains import on_domains
-from .guard import challenge_present
+from .guard import challenge_cleared
 from .models import SearchInputs, SearchRequest
 from .search import forbidden_for_search
 
@@ -146,7 +146,7 @@ async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
 		if already_searched(req):
 			return False
 		current = str(await session.get_current_page_url() or '')
-		if not on_domains(current, req.domains) or forbidden_for_search(current) or await challenge_present(session):
+		if not on_domains(current, req.domains) or forbidden_for_search(current) or not await challenge_cleared(session):
 			return False
 		found = await evaluate(session, _FIND_JS)
 		if not isinstance(found, dict):

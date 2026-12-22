@@ -159,11 +159,11 @@ async def fill(monkeypatch, pg, html: str) -> tuple[bool, str]:
 	async def evaluate(session, expression):
 		return await session.pg.evaluate(expression)
 
-	async def no_check(session):
-		return False
+	async def cleared(session):
+		return True
 
 	monkeypatch.setattr(prefill, 'evaluate', evaluate)
-	monkeypatch.setattr(prefill, 'challenge_present', no_check)
+	monkeypatch.setattr(prefill, 'challenge_cleared', cleared)
 	pg.html = html
 	await pg.goto('https://people.example/')
 	return await prefill.prefill_search_form(Session(pg), request()), pg.url
@@ -199,3 +199,21 @@ def test_a_results_address_is_not_searched_again():
 	assert prefill.already_searched(request('https://people.example/find/jane-public/ca'))
 	assert prefill.already_searched(request('https://people.example/s?n=Jane%20Public'))
 	assert not prefill.already_searched(request('https://people.example/'))
+
+
+async def test_a_page_that_clears_by_itself_is_waited_for(monkeypatch):
+	from app import guard
+
+	shown = iter([True, True, False])
+
+	async def present(session):
+		return next(shown, False)
+
+	monkeypatch.setattr(guard, 'challenge_present', present)
+	assert await guard.challenge_cleared(object(), 5)
+
+	async def stays(session):
+		return True
+
+	monkeypatch.setattr(guard, 'challenge_present', stays)
+	assert not await guard.challenge_cleared(object(), 1)

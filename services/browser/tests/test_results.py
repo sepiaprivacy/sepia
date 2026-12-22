@@ -27,11 +27,11 @@ async def read(monkeypatch, pg, body: str):
 	async def evaluate(session, expression):
 		return await session.pg.evaluate(expression)
 
-	async def no_check(session):
-		return False
+	async def cleared(session):
+		return True
 
 	monkeypatch.setattr(results, 'evaluate', evaluate)
-	monkeypatch.setattr(results, 'challenge_present', no_check)
+	monkeypatch.setattr(results, 'challenge_cleared', cleared)
 	monkeypatch.setattr(results, '_WAIT_SECONDS', 1)
 	pg.html = f'<nav><a href="/">Home</a><a href="/pricing">Pricing</a></nav><main>{body}</main>'
 	await pg.goto('https://people.example/')

@@ -24,6 +24,8 @@ export interface PeopleSearchSite {
    * the site's own search form, which the browser fills with `searchInputs`. Null when searching needs an account.
    */
   searchUrl: string | null
+  /** Plain code reads this site's results (confirmed in a real browser), so the free audit searches it. */
+  plainSearch?: boolean
   /** For an active site that cannot be searched: why, as a sentence the person reads in their report. */
   noSearch?: string
   searchInputs: SearchInputKind[]

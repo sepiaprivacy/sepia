@@ -206,7 +206,7 @@ export const peopleSearchProfiles = pgTable('people_search_profiles', {
 export const peopleSearchScans = pgTable('people_search_scans', {
   id: text('id').primaryKey(),
   userId: text('user_id').notNull(),
-  trigger: text('trigger').$type<'manual' | 'scheduled' | 'retry'>().notNull(),
+  trigger: text('trigger').$type<'manual' | 'scheduled' | 'retry' | 'audit'>().notNull(),
   mode: text('mode').notNull(),
   status: text('status').$type<'running' | 'done' | 'failed'>().notNull(),
   sitesTotal: integer('sites_total').notNull(),
