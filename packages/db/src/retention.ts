@@ -27,6 +27,8 @@ export interface RetentionStore {
    * time, or was lost). Marked failed, so the report stops showing them as running; returns how many.
    */
   failStaleScans(before: number, jobQueue?: string): Promise<number>
+  /** Where one scan stands (`running`, `done`, `failed`), or null when it is gone. */
+  scanStatus(userId: string, scanId: string): Promise<string | null>
   /** Expired sign-in sessions and used-up or expired sign-in links (a link's row holds the email address). */
   deleteExpiredAuthRows(): Promise<{ sessions: number; verifications: number }>
 }
@@ -89,6 +91,11 @@ export function createRetentionStore(db: Db, cipher: Cipher, now: () => number):
         .where(and(eq(peopleSearchScans.status, 'running'), lt(peopleSearchScans.startedAt, before), noJob))
         .returning({ id: peopleSearchScans.id })
       return rows.length
+    },
+
+    async scanStatus(userId, scanId) {
+      const [row] = await db.select({ status: peopleSearchScans.status }).from(peopleSearchScans).where(and(eq(peopleSearchScans.userId, userId), eq(peopleSearchScans.id, scanId)))
+      return row?.status ?? null
     },
 
     async deleteExpiredAuthRows() {
