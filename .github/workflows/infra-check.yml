@@ -34,6 +34,7 @@ jobs:
           OPENROUTER_API_KEY=x
           AWS_REGION=us-east-1
           BACKUP_S3_URI=s3://example/backups
+          BACKUP_PASSPHRASE=x
           BACKUP_AWS_ACCESS_KEY_ID=x
           BACKUP_AWS_SECRET_ACCESS_KEY=x
           ENV
@@ -53,3 +54,6 @@ jobs:
 
       - name: shellcheck
         run: shellcheck scripts/*.sh deploy/*.sh deploy/backup/*.sh
+
+      - name: Compose files keep secrets away from the browser and require the backup passphrase
+        run: scripts/check-compose.sh

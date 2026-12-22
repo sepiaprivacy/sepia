@@ -1,11 +1,14 @@
-# Build the four images on every push to main, push them to GHCR, then deploy to the Lightsail instance over SSH.
+# On every push to main: run the checks (ci.yml), and only if they pass build the four images, push them to GHCR and
+# deploy to the Lightsail instance over SSH. A failed check, build or deploy fails this workflow, and GitHub emails
+# whoever pushed.
 # Setup (docs/deploy.md):
 #   Repository variables:  API_HOST (api.example.com), APP_HOST (app.example.com; the marketing site links to it,
 #                          default app.sepiaprivacy.com), DEPLOY_ENABLED ("true" once the server is ready),
 #                          DEPLOY_USER (optional, default "ubuntu"), PUBLIC_WAITLIST (optional, default "true":
 #                          the site's sign-up CTAs open the waitlist; "false" once sign-ups open, docs/deploy.md)
 #   Repository secrets:    LIGHTSAIL_HOST (static IP), LIGHTSAIL_SSH_KEY (private key for DEPLOY_USER),
-#                          LIGHTSAIL_KNOWN_HOSTS (optional; `ssh-keyscan -t ed25519 <ip>` output, pins the host key)
+#                          LIGHTSAIL_KNOWN_HOSTS (required; `ssh-keyscan -t ed25519 <ip>` output, checked against the
+#                          key shown in the Lightsail console once. The deploy refuses a server it cannot identify)
 name: deploy
 
 on:
@@ -22,7 +25,12 @@ permissions:
   packages: write
 
 jobs:
+  # Type check, every unit test, the browser service's tests, the compose checks and a restore drill.
+  test:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: test
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: true
@@ -101,11 +109,13 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          if [ -n "$KNOWN_HOSTS" ]; then
-            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          else
-            ssh-keyscan -T 15 "$HOST" > ~/.ssh/known_hosts
+          # The server's key must be known beforehand. Trusting whatever answers at that address would hand the
+          # deploy key's access (and the registry token below) to anyone who can get in the way.
+          if [ -z "$KNOWN_HOSTS" ]; then
+            echo "LIGHTSAIL_KNOWN_HOSTS is not set. Add the output of 'ssh-keyscan -t ed25519 <server ip>' as that repository secret (docs/deploy.md)." >&2
+            exit 1
           fi
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
 
       - name: Copy compose file and deploy script
         run: |
