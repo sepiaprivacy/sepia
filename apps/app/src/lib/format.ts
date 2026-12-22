@@ -59,11 +59,12 @@ export function dayLabel(at: number, now = Date.now()): string {
 }
 
 export const GROUPS: { id: Group; label: string; blurb: string }[] = [
-  { id: 'removed', label: 'Removed', blurb: 'Deleted, never held you, or opted out' },
+  { id: 'removed', label: 'Removed', blurb: 'The broker says it deleted your data, or opted you out' },
   { id: 'waiting', label: 'Waiting', blurb: 'Letter sent; the legal clock is running' },
   { id: 'needs_you', label: 'Needs you', blurb: 'A form, an ID wall or a decision' },
   { id: 'queued', label: 'Queued', blurb: 'Written and waiting to send' },
   { id: 'stuck', label: 'Escalate', blurb: 'Refused or unreachable; regulator next' },
+  { id: 'closed', label: 'Closed', blurb: 'No record found, no answer, or a complaint you filed' },
   { id: 'off', label: 'Off list', blurb: 'Skipped or not a broker' },
 ]
 

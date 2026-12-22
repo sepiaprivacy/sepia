@@ -128,7 +128,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
         </View>
       </View>
       <Lead>
-        Your agent starts with the biggest names, then sends 20–50 a day until all {COVERAGE_LABEL} brokers have heard from you.
+        Your agent starts with people-search sites and the biggest brokers, then sends about 20 a day until all {COVERAGE_LABEL} brokers have heard from you.
       </Lead>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }} accessibilityLabel={`First letters go to ${batch.map((b) => b.display).join(', ')}`}>
         {batch.map((b, i) => (

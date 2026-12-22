@@ -133,7 +133,14 @@ function Message({ m, initiallyOpen }: { m: RequestDetail['messages'][number]; i
         <Text variant="bodyStrong" numberOfLines={open ? undefined : 1}>
           {m.subject}
         </Text>
+        {m.unverified ? <Chip tone="warn" label="Not verified. Your agent did not act on it." icon="alert-circle-outline" /> : null}
+        {m.held ? <Chip tone="warn" label="Waiting: Sepia is checking this sender" icon="hourglass-outline" /> : null}
         {m.classifiedAs ? <Chip label={`Your agent read this as: ${m.classifiedAs.replace(/_/g, ' ')}`} icon="reader-outline" /> : null}
+        {m.classifiedAs && m.quote ? (
+          <Text variant="caption" tone="muted">
+            Because it says: “{m.quote}”
+          </Text>
+        ) : null}
       </Pressable>
       {open ? (
         <View style={{ paddingHorizontal: space.lg, paddingBottom: space.lg, gap: space.sm }}>
