@@ -259,7 +259,7 @@ own admin AWS credentials. Do these in order.
 
 ```sh
 # 1. On the server, while the old database still answers: note who deleted their data since the backup.
-#    The file holds keyed hashes of deleted mailboxes, no addresses.
+#    The file holds keyed hashes of deleted profile ids (p:) and mailboxes (m:). No ids, no addresses.
 dc exec -T api pnpm -s --filter @sepia/api ops tombstones > tombstones.txt
 
 # 2. Hold outgoing letters for the whole restore (in .env, so the restored database starts held too), stop the
@@ -275,12 +275,15 @@ dc run --rm -e AWS_ACCESS_KEY_ID=... -e AWS_SECRET_ACCESS_KEY=... -e AWS_SESSION
   backup restore s3://<files bucket>/backups/sepia-20261221T031700Z.dump.enc
 
 # 4. Start the API again (it applies any newer migrations; letters stay held), then delete again everyone who
-#    had deleted their data after the backup was taken. Their data must not come back.
+#    had deleted their data after the backup was taken, whether or not they ever had a Sepia mailbox (someone who
+#    only ran the free audit has none and is found by the hash of their id). Their data must not come back.
 dc up -d api
 dc cp tombstones.txt api:/tmp/tombstones.txt
 dc exec -T api pnpm -s --filter @sepia/api ops redo-deletions /tmp/tombstones.txt
 
-# 5. Look. When it is right, take the OUTBOUND_PAUSED=1 line out of .env again and let letters go.
+# 5. Look. When it is right, take the OUTBOUND_PAUSED=1 line out of .env again and let letters go. Turns that
+#    were skipped while held (new mail, timers that came due) are queued again by the health check, within 10
+#    minutes of the restart; everything else follows at the next daily run.
 dc exec -T api pnpm -s --filter @sepia/api ops status
 sed -i '/^OUTBOUND_PAUSED=1$/d' .env && ./deploy.sh
 # when you are sure: dc exec postgres psql -U sepia -d postgres -c 'drop database sepia_before_restore'
@@ -289,7 +292,22 @@ sed -i '/^OUTBOUND_PAUSED=1$/d' .env && ./deploy.sh
 What a restore loses: everything after the backup was taken, up to 24 hours. Letters sent in that window are
 unknown to the restored database and may be sent again; replies received in that window are gone from it (the
 agent's files in S3 are not rolled back). If the old database is lost entirely, step 1 is impossible, and the
-deletions since the backup cannot be redone from anything Sepia keeps.
+deletions since the backup cannot be redone from anything Sepia keeps. A profile deleted before the release that
+added the `p:` lines is in the file only if it had a mailbox.
+
+### After deploying a release that encrypts more
+
+A release that starts encrypting a column encrypts what it writes from then on. Rows written before stay readable
+until this is run, once, after the deploy (it can run while the API is up, and running it again changes nothing):
+
+```sh
+dc exec -T api pnpm -s --filter @sepia/api ops encrypt-existing
+# {"tasks":12,"events":340,"formRuns":8,"messages":51,"authorizations":3}   rows changed, by table
+```
+
+It covers cards (title, text, answer), activity lines and their data, form-run notes and final addresses, message
+sender, recipient, subject, text and quote, and the authorization's signed name, IP address and browser. Backups
+taken before it ran still hold the readable rows until they expire.
 
 ## When something is wrong
 
@@ -318,11 +336,18 @@ should not):
 dc exec -T api pnpm -s --filter @sepia/api ops hold-letters on "why"
 ```
 
-Within 5 seconds no letter leaves and no agent turn starts, whatever a running turn tries. Inbound mail is still
-received, checked and stored, and customers can still sign in. Nothing is lost: what was due stays due.
-`ops hold-letters off` lets letters go again and wakes every active customer. If the API cannot be reached, set
-`OUTBOUND_PAUSED=1` in `.env` and run `./deploy.sh`. A web form that a turn was already filling when the switch
-was thrown still finishes; no new one starts.
+Within 5 seconds no letter leaves, no web form is started and no agent turn starts. A turn that is already
+running stops before its next step. Inbound mail is still received, checked and stored, customers can still sign
+in, and people-search scans still search (a scan submits nothing).
+
+What was due stays due. A reminder, final notice or answer to a broker that the hold refuses is not recorded as
+sent or as failed: the request goes back to where it was. Every turn that was skipped or stopped is remembered
+with what woke it (new mail, a timer, an answer). `ops hold-letters off` queues those turns again and wakes every
+active customer. If the API cannot be reached, set `OUTBOUND_PAUSED=1` in `.env` and run `./deploy.sh`; when you
+take the line out again and redeploy, the health check queues the remembered turns within 10 minutes.
+
+What the switch cannot stop: a letter already handed to the mail provider, and a web form the browser was
+already filling when the switch was thrown (one form, a few minutes at most). Nothing new starts after it.
 
 **If the server may have been broken into:** hold letters, then treat every secret in `.env` as known. Rotate the
 Postgres password, `BETTER_AUTH_SECRET` (signs everyone out), the Postmark, OpenRouter, RevenueCat and AWS keys
