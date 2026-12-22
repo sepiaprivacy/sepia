@@ -92,12 +92,27 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
 export async function sendEmailConfirmation(deps: Deps, userId: string, address: string): Promise<void> {
   const { token, alreadyVerified } = await deps.store.addKnownEmail(userId, address)
   if (alreadyVerified || !token) return
+  const self = deps.env.mode === 'self' ? deps.env.selfMailbox : null
+  // self: the mailbox Sepia sends from is already proven (its app password is in the settings), so it needs no link.
+  if (self && address.trim().toLowerCase() === self.toLowerCase()) {
+    await deps.store.confirmEmailToken(token)
+    await deps.store.addEvent(userId, { actor: 'user', kind: 'email_confirmed', ref: null, summary: 'You added the mailbox Sepia sends from.' })
+    return
+  }
   const link = `${deps.env.publicUrl}/api/emails/confirm?token=${encodeURIComponent(token)}`
-  await deps.mail.send({
-    from: `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`,
-    to: address,
-    subject: 'Confirm this address for Sepia',
-    text: `Confirm that brokers may know you by this address, so your agent can ask them to delete it:\n\n${link}\n\nIf you did not ask for this, ignore this email.`,
-  })
+  try {
+    await deps.mail.send({
+      // self: the person's own mailbox is the only address the driver may send from (there is no notify domain).
+      from: self ? `Sepia Privacy <${self}>` : `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`,
+      to: address,
+      subject: 'Confirm this address for Sepia',
+      text: `Confirm that brokers may know you by this address, so your agent can ask them to delete it:\n\n${link}\n\nIf you did not ask for this, ignore this email.`,
+    })
+  } catch (err) {
+    if (!self) throw err
+    // The person runs this themselves: say what to fix instead of a bare server error.
+    deps.log.error('confirmation email failed', { err })
+    throw new OnboardingError('Sepia could not send the confirmation email from your mailbox. Check the SMTP settings in .env, restart, then add the address again.')
+  }
   await deps.store.addEvent(userId, { actor: 'system', kind: 'email_confirmation_sent', ref: null, summary: 'Confirmation link sent to an address you added.' })
 }
