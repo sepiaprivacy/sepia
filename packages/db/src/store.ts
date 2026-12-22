@@ -148,9 +148,15 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   // requests
   /** Insert requests that do not exist yet (by ref, or by user + broker). Returns how many were inserted. */
   seedRequests(userId: string, list: Request[]): Promise<number>
+  /** Delete never-sent drafts for these brokers (after a move they no longer apply). Returns how many. */
+  deleteDrafts(userId: string, brokerIds: string[]): Promise<number>
   // messages
   addInbound(userId: string, m: { mail: InboundMail; ref: string | null; authentic: boolean; reason?: string }): Promise<{ id: string; duplicate: boolean }>
-  listMessages(userId: string, opts?: { ref?: string; limit?: number }): Promise<StoredMessage[]>
+  /** Oldest first, or with `newestFirst` the newest `limit` (the mailbox: a long history must not hide today's mail). */
+  listMessages(userId: string, opts?: { ref?: string; limit?: number; newestFirst?: boolean }): Promise<StoredMessage[]>
+  getMessage(userId: string, id: string): Promise<StoredMessage | null>
+  /** The id of the newest stored mail that came in for a request (or a `ps-…` ref). Reads no message text. */
+  latestInboundId(userId: string, ref: string): Promise<string | null>
   lastOutbound(userId: string, ref: string): Promise<StoredMessage | null>
   // form runs, tasks, events
   listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
@@ -170,11 +176,18 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   /** Record what the agent decided an inbound message means (accepts our row id or the RFC Message-ID). */
   classifyMessage(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
   getTask(userId: string, id: string): Promise<Task | null>
+  /**
+   * Close an open task. Returns null when the task is unknown or already closed, so an answer posted twice is applied
+   * once: whoever gets the task back applies it.
+   */
   resolveTask(userId: string, id: string, answer: string | null, status?: 'done' | 'dismissed'): Promise<Task | null>
   listEvents(userId: string, opts?: { ref?: string; limit?: number }): Promise<ActivityItem[]>
   // push
   addPushToken(userId: string, token: string, platform: string): Promise<void>
   listPushTokens(userId: string): Promise<{ token: string; platform: string }[]>
+  /** One login's own phone (sign-out). */
+  removePushToken(userId: string, token: string): Promise<void>
+  /** Tokens Expo says are dead, wherever they are stored. Never called with a token a client sent. */
   removePushTokens(tokens: string[]): Promise<void>
   // files
   readFile(key: string): Promise<Buffer | null>
@@ -673,6 +686,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return inserted
     },
 
+    async deleteDrafts(userId, brokerIds) {
+      if (!brokerIds.length) return 0
+      const rows = await db
+        .delete(requests)
+        .where(and(eq(requests.userId, userId), eq(requests.state, 'draft'), isNull(requests.sentAt), inArray(requests.brokerId, brokerIds)))
+        .returning({ ref: requests.ref })
+      return rows.length
+    },
+
     async addInbound(userId, m) {
       const extra: { authentic: boolean; reason?: string } = { authentic: m.authentic }
       if (m.reason) extra.reason = m.reason
@@ -681,8 +703,23 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async listMessages(userId, opts = {}) {
       const where = opts.ref ? and(eq(messages.userId, userId), eq(messages.ref, opts.ref)) : eq(messages.userId, userId)
-      const rows = await db.select().from(messages).where(where).orderBy(asc(messages.at)).limit(opts.limit ?? 500)
+      const rows = await db.select().from(messages).where(where).orderBy(opts.newestFirst ? desc(messages.at) : asc(messages.at)).limit(opts.limit ?? 500)
       return rows.map(toMessage)
+    },
+
+    async getMessage(userId, messageRowId) {
+      const [row] = await db.select().from(messages).where(and(eq(messages.userId, userId), eq(messages.id, messageRowId)))
+      return row ? toMessage(row) : null
+    },
+
+    async latestInboundId(userId, ref) {
+      const [row] = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.userId, userId), eq(messages.ref, ref), eq(messages.direction, 'in')))
+        .orderBy(desc(messages.at))
+        .limit(1)
+      return row?.id ?? null
     },
 
     async lastOutbound(userId, ref) {
@@ -772,7 +809,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       const [row] = await db
         .update(tasks)
         .set({ status, answer, resolvedAt: now() })
-        .where(and(eq(tasks.userId, userId), eq(tasks.id, taskId)))
+        .where(and(eq(tasks.userId, userId), eq(tasks.id, taskId), eq(tasks.status, 'open')))
         .returning()
       return row ? toTask(row) : null
     },
@@ -792,6 +829,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async listPushTokens(userId) {
       return db.select({ token: pushTokens.token, platform: pushTokens.platform }).from(pushTokens).where(eq(pushTokens.userId, userId))
+    },
+
+    async removePushToken(userId, token) {
+      await db.delete(pushTokens).where(and(eq(pushTokens.userId, userId), eq(pushTokens.token, token)))
     },
 
     async removePushTokens(list) {
