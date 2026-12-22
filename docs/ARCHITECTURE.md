@@ -239,8 +239,9 @@ dependents, the household and the account are deleted. A member or admin is just
 - **Database backups.** The nightly `pg_dump` in `s3://<files bucket>/backups/` is kept for 30 days
   (`backup_retention_days`) and is not edited: deleted data leaves backups when they expire, 30 days after deletion
   at most. Dumps are encrypted with `BACKUP_PASSPHRASE` before they leave the server. If a backup is restored,
-  everyone who deleted their data after it was taken is deleted again from the mailbox tombstones of the database
-  being replaced (`ops tombstones`, then `ops redo-deletions`; [deploy.md](deploy.md) "Restore a backup").
+  everyone who deleted their data after it was taken is deleted again, with or without a Sepia mailbox, from the
+  keyed hashes of deleted profile ids and mailboxes kept by the database being replaced (`ops tombstones`, then
+  `ops redo-deletions`; [deploy.md](deploy.md) "Restore a backup"). If that database is lost, they cannot be.
 - **The SES inbound bucket** is no longer one of these. SES writes the original of each inbound message there
   before the API sees it; the API deletes it as soon as it has handled the message (stored under its own key, or
   dropped because the mailbox belongs to a deleted account or to nobody). Mail that arrived while the API was down
@@ -261,14 +262,22 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
   and scans are rate limited. Signed-in routes answer only the app's own pages. `apps/api/src/limits.ts`.
 - **Long jobs.** Turns and scans keep a heartbeat instead of a short time limit: a turn that runs for an hour is not
   started a second time, and a job whose worker died is retried within about a minute. A database lock per customer
-  backs this up. `apps/api/src/jobs.ts`, `runtime.ts`.
+  (and per scan) backs this up. The lock is checked every 30 seconds: if its connection dropped, the turn is told to
+  stop before its next step, and the retry cannot start beside it in the same process. `apps/api/src/jobs.ts`,
+  `runtime.ts`.
 - **Alerts.** Every 10 minutes the API checks the job queue, the model, spend, its own error log, the mail webhooks,
   the nightly backup, the browser service and the disk, and emails `OPERATOR_EMAIL` when something is wrong.
   `apps/api/src/ops.ts`. It cannot report that the server itself is down: that needs a monitor outside it.
 - **The hold switch.** `pnpm --filter @sepia/api ops hold-letters on` (or `OUTBOUND_PAUSED=1`) stops every outgoing
-  letter and every new agent turn at once, while inbound mail is still received and stored. [deploy.md](deploy.md).
-- **Push notifications** carry the same fixed words for every task and no personal data. A device is notified only
-  while the sign-in session that registered it exists, so signing out ends them. `apps/api/src/push.ts`.
+  letter, every new web form and every new agent turn at once, and a running turn before its next step, while
+  inbound mail is still received and stored. A refused letter is not recorded as failed: the request goes back, and
+  the turns that were skipped are queued again when the hold is cleared. A form already being filled still
+  finishes. [deploy.md](deploy.md).
+- **Push notifications** carry the same fixed words for every task and no personal data. A device is notified until
+  its sign-in signs out, someone else signs in on the same phone, or the account is deleted. A session that only ran
+  out does not end them: the card a customer must answer often comes weeks after they last opened the app, and the
+  notification is the only way they hear of it. The app registers the device again on every launch and sign-in.
+  `apps/api/src/push.ts`, `apps/app/src/lib/push.ts`.
 - **AI providers.** Every request to OpenRouter, from the agent and from the browser service, carries
   `data_collection: deny`, zero data retention, and the `OPENROUTER_PROVIDERS` allow-list. If no provider meets the
   rules the request fails. `packages/agent/src/harness.ts`, `services/browser/app/config.py`.
