@@ -1,7 +1,7 @@
 // The agent's tools. Each one checks its arguments (zod), checks the request's state, lets `core` decide every state
 // change and letter, and returns a short line for the model plus a human-readable summary for the activity feed.
 
-import type { FillResult, ListingNeeds } from '@sepia/contracts'
+import type { FillResult, ListingNeeds, SearchHintsInput } from '@sepia/contracts'
 import { CLOSED, DAY, formValues, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
@@ -363,6 +363,16 @@ async function closePeopleSearchMail(turn: Turn, messageId: string, siteName: st
 }
 
 /**
+ * The approved listing as code knows it for the check: what the listing showed, plus the person's own age and
+ * relatives where the listing showed none. These extra details never leave this process: the browser is only given
+ * what the listing itself showed (`identifyFacts`).
+ */
+function knownAs(listing: AgentListing, details: SearchHintsInput, now: number): AgentListing {
+  const year = details.birthYear ?? (details.birthDate ? Number(details.birthDate.slice(0, 4)) : null)
+  return { ...listing, age: listing.age ?? (year ? new Date(now).getUTCFullYear() - year : null), relatives: [...(listing.relatives ?? []), ...(details.relatives ?? [])] }
+}
+
+/**
  * The run could not show it acted on the approved record: several records fit, or the one it chose is not confirmed as
  * the listing. Sepia never guesses between people, so the listing stops here and the customer is asked once. A form
  * that was already submitted is not counted, and its confirmation email is never opened.
@@ -421,7 +431,8 @@ const peopleSearchOptOut = removalTool({
     if (!urlOnSite(listing.listingUrl, site)) return fail(`The listing URL is not on ${site.name}'s domains.`)
 
     // A site whose opt-out requires a birth year or date gets it only if the person gave it; otherwise one task asks.
-    const hints = site.formRequires ? ((await s.getSearchHints?.(turn.userId)) ?? {}) : {}
+    const details = (await s.getSearchHints?.(turn.userId)) ?? {}
+    const hints = site.formRequires ? details : {}
     const missing = missingBirthDetail(site, hints)
     if (missing) {
       await s.setListingStatus(turn.userId, listingId, 'manual', { needs: missing, retryAt: null })
@@ -441,7 +452,7 @@ const peopleSearchOptOut = removalTool({
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       tries.push(result)
       // Code, not the model, decides whether the right record was acted on.
-      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(listing, site, result, turn.now) : null
+      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), site, result, turn.now) : null
       if (pick && !pick.ok) return stopOnPick(turn, site, listingId, pick, result.outcome === 'submitted')
       if (result.outcome === 'submitted') {
         const next = site.confirmation === 'none' ? 'submitted' : 'awaiting_email'
@@ -489,7 +500,8 @@ const openPeopleSearchLink = removalTool({
     if (!linkAllowed(url, siteAsBroker(site))) return fail(`Refused: that link is not an https link on ${site.name}'s own domains.`, `Refused to open a link that is not on ${site.name}'s domain.`)
     if (!linksIn(item.mail).includes(url)) return fail(`Refused: that exact link is not in message ${messageId}.`, `Refused to open a link that was not in ${site.name}'s email.`)
 
-    const hints = site.formRequires ? ((await s.getSearchHints?.(turn.userId)) ?? {}) : {}
+    const details = (await s.getSearchHints?.(turn.userId)) ?? {}
+    const hints = site.formRequires ? details : {}
     let result: FillResult | null = null
     for (let attempt = 0; attempt < 2 && result?.outcome !== 'submitted'; attempt++) {
       const model = attempt === 1 ? turn.config.browserModelStrong : undefined
@@ -498,7 +510,7 @@ const openPeopleSearchLink = removalTool({
       await s.addOptOutRun(turn.userId, listing.id, { kind: 'verify', result, dryRun: false })
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       // The page behind the link may be the real removal form with a list to choose from: the same check as the opt-out.
-      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(listing, { needsListingUrl: 'unknown' }, result, turn.now) : null
+      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), { needsListingUrl: 'unknown' }, result, turn.now) : null
       if (pick && !pick.ok) {
         await s.markHandled(turn.userId, messageId)
         turn.handled.add(messageId)

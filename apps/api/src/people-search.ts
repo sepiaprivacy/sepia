@@ -9,7 +9,7 @@
 // its link → a later scan reads the listing's own page; only when that page no longer shows the person is the listing
 // called removed, and a removed listing that returns is opened again.
 
-import { getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import { auditFacts, getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { AWAITING_MAIL, handoffTask, NEEDS_LABEL, OPT_OUT_DUE, OPT_OUT_ROUNDS, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchVariants, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
@@ -52,8 +52,11 @@ const SENT: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_ou
 export const STILL_LISTED_GRACE_MS = 7 * DAY
 /** A confirmation email that has not come this long after the form was sent is not coming. */
 export const CONFIRMATION_DEADLINE_MS = 2 * DAY
-/** "Possibly you" listings nobody answered are other people's records until proven otherwise: deleted after this long. */
-export const UNANSWERED_KEEP_MS = 30 * DAY
+/**
+ * "Possibly you" listings nobody answered are other people's records until proven otherwise. One that the monthly
+ * re-scan no longer finds is deleted this long after it was last seen.
+ */
+export const UNANSWERED_KEEP_MS = 35 * DAY
 const SEARCH_FAILED = new Set(['failed', 'captcha_failed'])
 
 export interface ScanJob {
@@ -557,7 +560,7 @@ export async function answerListing(deps: Deps, userId: string, listingId: strin
   if (!site) return null
   const mode = await store.peopleSearchMode(userId)
   // Checked before anything is written, so a refusal leaves the question open.
-  if (isMe && mode !== 'dry_run' && ['found', 'rejected'].includes(listing.status)) {
+  if (isMe && mode !== 'dry_run' && listing.status === 'found') {
     const consent = await allowRemoval(deps, userId)
     if (!consent.ok) throw new ConsentError(consent.message)
   }
@@ -575,7 +578,13 @@ export async function answerListing(deps: Deps, userId: string, listingId: strin
     await store.addEvent(userId, { actor: 'user', kind: 'ps_listing_rejected', ref: null, summary: `You said a listing on ${site.name} is not you. Its details and screenshot were deleted.`, data: { listingId } })
     return store.getListing(userId, listingId)
   }
-  if (!['found', 'rejected'].includes(listing.status)) {
+  if (listing.status === 'rejected') {
+    // "Not me" deleted what the listing showed. Taking it back puts it up for the next scan to read again and ask about.
+    await store.setListingStatus(userId, listingId, 'found')
+    await store.addEvent(userId, { actor: 'user', kind: 'ps_listing_unrejected', ref: null, summary: `You took back "Not me" for a listing on ${site.name}. The next scan reads it again.`, data: { listingId } })
+    return store.getListing(userId, listingId)
+  }
+  if (listing.status !== 'found') {
     await store.approveListing(userId, listingId, true)
     return store.getListing(userId, listingId)
   }
@@ -797,6 +806,9 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
   }
 
   app.get('/api/people-search', async (c) => c.json(await buildPeopleSearchReport(deps, c.get('profileId'))))
+
+  /** What the catalog and the free audit cover, counted from the data, so the app never has to quote a number by hand. */
+  app.get('/api/people-search/coverage', (c) => c.json(auditFacts()))
 
   app.post('/api/people-search/scan', async (c) => {
     const profileId = c.get('profileId')

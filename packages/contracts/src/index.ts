@@ -603,6 +603,7 @@ export const PEOPLE_SEARCH_ROUTES = {
   listingScreenshot: 'GET /api/people-search/listings/:id/screenshot', // -> image/png
   resultsScreenshot: 'GET /api/people-search/sites/:siteId/screenshot', // -> image/png (latest results page)
   optOutScreenshot: 'GET /api/people-search/listings/:id/opt-out/screenshot', // -> image/png (latest opt-out attempt)
+  coverage: 'GET /api/people-search/coverage', // -> { catalog, active, searchable, auditSites: string[], auditSources, checkedAt } (counted from the catalog)
   hints: 'GET /api/people-search/hints', // -> SearchHintsInput (what was saved)
   saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true } (merged: omitted fields keep their value)
 } as const
