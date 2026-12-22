@@ -49,7 +49,17 @@ locals {
     }],
   )
 
+  # Company email on the apex (Google Workspace): verification, MX, SPF, DKIM, DMARC. Each is added only once its
+  # variable is set, so an empty config changes nothing.
+  company_email_records = concat(
+    length(var.apex_txt) > 0 ? [{ key = "company-apex-txt", zone = "web", name = var.domain, type = "TXT", ttl = 60, values = var.apex_txt }] : [],
+    length(var.company_mx) > 0 ? [{ key = "company-mx", zone = "web", name = var.domain, type = "MX", ttl = 300, values = var.company_mx }] : [],
+    var.company_dkim != "" ? [{ key = "company-dkim", zone = "web", name = "google._domainkey.${var.domain}", type = "TXT", ttl = 300, values = [var.company_dkim] }] : [],
+    var.company_dmarc != "" ? [{ key = "company-dmarc", zone = "web", name = "_dmarc.${var.domain}", type = "TXT", ttl = 300, values = [var.company_dmarc] }] : [],
+  )
+
   route53_records = concat(
+    [for r in local.company_email_records : r if var.route53_zone_id != ""],
     [for r in local.notify_records : r if var.route53_zone_id != ""],
     [for r in local.web_records : r if var.route53_zone_id != ""],
     [for r in local.mail_records : r if var.mail_route53_zone_id != ""],

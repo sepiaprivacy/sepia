@@ -103,3 +103,29 @@ variable "state_passphrase" {
   type        = string
   sensitive   = true
 }
+
+# Company email on the apex domain (Google Workspace). All empty by default.
+
+variable "apex_txt" {
+  description = "TXT values on the apex domain: Google site verification and, once mail is live, the SPF record (\"v=spf1 include:_spf.google.com ~all\"). Route 53 keeps all apex TXT values in one record set."
+  type        = list(string)
+  default     = []
+}
+
+variable "company_mx" {
+  description = "MX values for company email on the apex domain, e.g. [\"1 smtp.google.com\"]."
+  type        = list(string)
+  default     = []
+}
+
+variable "company_dkim" {
+  description = "Google Workspace DKIM TXT value for google._domainkey (from Admin console > Gmail > Authenticate email). Long values are split into 255-character chunks by Route 53 syntax: pass them pre-split with \"\" \"\" between chunks."
+  type        = string
+  default     = ""
+}
+
+variable "company_dmarc" {
+  description = "DMARC TXT for the apex domain. Start with monitoring: \"v=DMARC1; p=none; rua=mailto:...\"."
+  type        = string
+  default     = ""
+}
