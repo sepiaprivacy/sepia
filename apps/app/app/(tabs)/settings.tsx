@@ -126,7 +126,7 @@ export default function Settings() {
       </Section>
 
       <Section title="Privacy mailbox">
-        <Row icon="mail-outline" label={customer?.mailbox ?? 'Not created yet'} detail="Letters go out from here and ask brokers to reply here. Sepia never connects to your own inbox." selectable />
+        <Row icon="mail-outline" label={customer?.mailbox ?? 'Not created yet'} detail="Letters go out from here and ask brokers to reply here." selectable />
       </Section>
 
       <Section title="Emails brokers may know">
