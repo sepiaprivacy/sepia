@@ -684,3 +684,43 @@ export const BILLING_ROUTES = {
   syncBilling: 'POST /api/billing/sync', // -> BillingStatus (re-reads RevenueCat now: after a purchase or restore)
   revenuecatWebhook: 'POST /api/billing/revenuecat', // RevenueCat webhook (Authorization: REVENUECAT_WEBHOOK_AUTH)
 } as const
+
+// ───────────────────────────── Marketing email: opt-in product updates ─────────────────────────────
+//
+// Optional, opt-in only (docs/marketing.md). Consent belongs to a login (the Better Auth user), never to a profile:
+// dependents and household members are never marketed to unless they have their own login and opted in themselves.
+// Every change is an append-only consent record (proof of consent). Sending is a separate path on its own Postmark
+// broadcast stream and domain, never the letters or notify streams.
+
+/** The exact opt-in wording people see. Bump `version` whenever `text` changes; records keep the version they saw. */
+export const MARKETING_CONSENT_WORDING = {
+  version: '2026-12-21',
+  text: 'Send me occasional product updates and tips. Unsubscribe anytime.',
+} as const
+
+/** Where a consent change came from. Customers can set only `signup` and `settings`. */
+export type MarketingConsentSource = 'signup' | 'settings' | 'import' | 'unsubscribe_link' | 'postmark' | 'operator'
+
+export const MarketingConsentInput = z.object({
+  optedIn: z.boolean(),
+  source: z.enum(['signup', 'settings']),
+  /** The wording version the person saw; the server records the current one when omitted. */
+  wordingVersion: z.string().max(40).optional(),
+})
+
+export interface MarketingConsent {
+  /** false when marketing email does not exist here (self mode). */
+  available: boolean
+  optedIn: boolean
+  source: MarketingConsentSource | null
+  at: number | null
+  wordingVersion: string | null
+  /** Our address bounced or was reported as spam: nothing is sent even while opted in. */
+  suppressed: boolean
+}
+
+export const MARKETING_ROUTES = {
+  marketingConsent: 'GET /api/marketing/consent', // -> MarketingConsent (the signed-in login, never X-Sepia-Profile)
+  setMarketingConsent: 'POST /api/marketing/consent', // MarketingConsentInput -> MarketingConsent
+  marketingUnsubscribe: 'POST /api/marketing/unsubscribe', // ?token= (no sign-in; GET too: the link in every email)
+} as const

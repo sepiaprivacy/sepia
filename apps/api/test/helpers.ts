@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserClient, Mode } from '@sepia/contracts'
+import type { MarketingSender } from '@sepia/mail'
 import { createTestDatabase } from '@sepia/db/testing'
 import { createApp } from '../src/app.ts'
 import { createLogger } from '../src/log.ts'
@@ -11,7 +12,7 @@ import { createDeps } from '../src/wiring.ts'
 
 export const DATABASE_URL = process.env.DATABASE_URL
 
-export async function setup(mode: Mode, opts: { env?: Record<string, string>; fetch?: typeof fetch; browser?: BrowserClient } = {}) {
+export async function setup(mode: Mode, opts: { env?: Record<string, string>; fetch?: typeof fetch; browser?: BrowserClient; marketingMail?: MarketingSender | null } = {}) {
   const db = await createTestDatabase(DATABASE_URL!)
   const filesDir = await mkdtemp(join(tmpdir(), 'bh-api-'))
   const selfMailbox = 'me@example.com'
@@ -19,7 +20,7 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
   let agent!: StubAgentRunner
   const deps = createDeps(
     { MODE: mode, DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, ...opts.env },
-    { mail, agent: ({ store }) => (agent = new StubAgentRunner({ store })), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}) },
+    { mail, agent: ({ store }) => (agent = new StubAgentRunner({ store })), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}) },
   )
   await startRuntime(deps, { schedules: false })
   const app = createApp(deps)

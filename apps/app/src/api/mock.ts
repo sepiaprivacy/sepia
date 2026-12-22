@@ -9,7 +9,7 @@
 
 import { Platform } from 'react-native'
 import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, type MarketingConsent, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
@@ -66,6 +66,8 @@ interface MockState {
   exports?: Record<string, number[]>
   /** The account's plan, for the fake store (EXPO_PUBLIC_MOCK_BILLING=live). */
   billing?: { plan: 'free' | 'sepia' | 'family'; period: BillingPeriod | null; since: number }
+  /** Product updates: the account's consent records, newest last (append-only, like the API). */
+  marketing?: { optedIn: boolean; source: 'signup' | 'settings'; at: number; wordingVersion: string | null }[]
 }
 
 const demoCustomer = (approvedAt: number, who: { legalName: string; emails: string[]; mailbox: string; city?: string }): Customer => ({
@@ -872,6 +874,7 @@ export const mockApi: Api = {
       tasks: dash.tasks,
       activity: dash.activity,
       household: householdView(),
+      ...(id === MOCK_ME && needsSignIn ? { marketing: { productUpdates: mockMarketingView().optedIn ? 'on' : 'off', consentHistory: state.marketing ?? [] } } : {}),
     }
     await wait(600)
     const slug = (p.customer.legalName ?? 'profile').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'profile'
@@ -906,6 +909,7 @@ export const mockApi: Api = {
     }
     delete state.profiles[MOCK_ME]
     state.exports = {}
+    state.marketing = []
     state.signedInEmail = null
     fixtureCache.clear()
     await save()
@@ -967,6 +971,32 @@ export const mockApi: Api = {
     await wait(300)
     return mockBillingStatus()
   },
+
+  // ── product updates (the signed-in account's own choice; same rules as the API) ──
+
+  async marketingConsent() {
+    await load()
+    await wait(120)
+    return mockMarketingView()
+  },
+  async setMarketingConsent(input) {
+    await load()
+    await wait(250)
+    if (!needsSignIn) throw new ApiError(404, 'Not available when you run Sepia yourself', 'not_found')
+    const history = (state.marketing ??= [])
+    const last = history[history.length - 1]
+    // The sign-up box is recorded once, as the first record; it never overrides a later choice.
+    if (input.source === 'signup' && last) return mockMarketingView()
+    if (!last || last.optedIn !== input.optedIn) history.push({ optedIn: input.optedIn, source: input.source, at: Date.now(), wordingVersion: input.optedIn ? (input.wordingVersion ?? MARKETING_CONSENT_WORDING.version) : null })
+    await save()
+    return mockMarketingView()
+  },
+}
+
+function mockMarketingView(): MarketingConsent {
+  if (!needsSignIn) return { available: false, optedIn: false, source: null, at: null, wordingVersion: null, suppressed: false }
+  const last = state.marketing?.[state.marketing.length - 1]
+  return { available: true, optedIn: last?.optedIn ?? false, source: last?.source ?? null, at: last?.at ?? null, wordingVersion: last?.wordingVersion ?? null, suppressed: false }
 }
 
 /** The owner can leave only once everyone else (and every pending invite) is gone; there is no ownership transfer. */

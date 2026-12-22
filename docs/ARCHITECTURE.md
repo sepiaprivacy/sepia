@@ -128,6 +128,10 @@ to the broker's web form, or closes it as bounced. Setup: [deploy.md](deploy.md#
 Both paths turn mail into the same format and go through the same anti-spoofing check, the same agent and the same
 `core`.
 
+**Marketing email** (opt-in product updates) is a separate path: its own Postmark Broadcast stream (`product-updates`)
+and domain (`news.sepiaprivacy.com`), consent recorded per login as append-only proof, segments that never include
+dependents, suppressed or deleted accounts, and an operator CLI. [marketing.md](marketing.md).
+
 **One-time cloud setup:**
 1. A separate mail domain, to protect your brand domain's reputation.
 2. Its MX record pointed at SES.

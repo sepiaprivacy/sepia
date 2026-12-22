@@ -151,6 +151,14 @@ export function createRateLimiter(perSecond: number, now: () => number = Date.no
   }
 }
 
+/** The outbound driver MAIL_OUTBOUND_DRIVER names, or null when MAIL_DRIVER also sends. */
+export function outboundDriverOf(env: NodeJS.ProcessEnv): 'postmark' | null {
+  const v = env.MAIL_OUTBOUND_DRIVER?.trim().toLowerCase()
+  if (!v || v === (env.MAIL_DRIVER ?? 'mailpit').trim().toLowerCase()) return null
+  if (v === 'postmark') return v
+  throw new Error(`mail: unknown MAIL_OUTBOUND_DRIVER "${env.MAIL_OUTBOUND_DRIVER}" (expected postmark, or empty to send with MAIL_DRIVER)`)
+}
+
 export function intEnv(value: string | undefined, fallback: number): number {
   const n = Number(value)
   return Number.isFinite(n) && n > 0 ? n : fallback

@@ -10,7 +10,7 @@ import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createPush, type Push } from './push.ts'
 import { createAgentRunner, createBrowserClient, envPeopleSearchMode } from '@sepia/agent'
-import { createMailDriver, createMailEvents, type MailEventSource } from '@sepia/mail'
+import { createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MarketingSender } from '@sepia/mail'
 
 export interface Deps {
   env: Env
@@ -19,6 +19,8 @@ export interface Deps {
   store: AppStore
   files: FileStore
   mail: MailDriver
+  /** Opt-in product email on its own stream and domain (marketing.ts); null when not configured or in self mode. */
+  marketingMail: MarketingSender | null
   /** Bounce/complaint/delivery webhooks of the outbound provider (Postmark); null when it has none. */
   mailEvents: MailEventSource | null
   browser: BrowserClient
@@ -35,6 +37,7 @@ export interface Deps {
 export interface DepsOverrides {
   mail?: MailDriver
   mailEvents?: MailEventSource | null
+  marketingMail?: MarketingSender | null
   browser?: BrowserClient
   agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean> }) => AgentRunner
   log?: Logger
@@ -62,6 +65,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
 
   const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
+  const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   const browser: BrowserClient = overrides.browser ?? createBrowserClient(env.raw)
   // Billing is enforced inside the agent too: without a plan its removal tools refuse (apps/api/src/billing.ts).
   const removal = async (profileId: string) => (await removalAccess({ env, store: store! }, profileId)).removal
@@ -80,6 +84,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     files,
     mail,
     mailEvents,
+    marketingMail,
     browser,
     agent,
     jobs,
@@ -90,6 +95,20 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
       await jobs.stop().catch((err) => log.warn('jobs stop failed', { err }))
       await closeDb(db).catch((err) => log.warn('db close failed', { err }))
     },
+  }
+}
+
+/**
+ * The marketing sender, or null when this deployment cannot send marketing email (SES or SMTP outbound): consent
+ * still works, nothing is sent. With MARKETING_AUTOMATIONS=on a configuration error stops the API from starting.
+ */
+function marketingSenderFrom(env: Env, log: Logger): MarketingSender | null {
+  try {
+    return createMarketingSender(env.raw)
+  } catch (err) {
+    if (env.marketing.automations) throw err
+    log.info('marketing email not configured', { reason: err instanceof Error ? err.message : String(err) })
+    return null
   }
 }
 

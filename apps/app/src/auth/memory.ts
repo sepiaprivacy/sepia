@@ -6,6 +6,7 @@ import { kv } from '../lib/storage'
 const HAS_ACCOUNT = 'sepia.hasAccount'
 const RETURN_TO = 'sepia.returnTo'
 const INTENT = 'sepia.intent'
+const SIGNUP_CONSENT = 'sepia.signupProductUpdates'
 
 export type Intent = 'audit' | 'protect' | 'family'
 
@@ -37,6 +38,18 @@ export const memory = {
   },
   async setIntent(intent: Intent | null) {
     if (intent) await kv.set(INTENT, intent)
+  },
+  /**
+   * The "product updates" box on /register, kept across the magic-link round trip (the account does not exist until
+   * the link is opened). Sent once after sign-in by SignupConsentSync, with the wording version it showed.
+   */
+  async setSignupConsent(optedIn: boolean, wordingVersion: string) {
+    await kv.set(SIGNUP_CONSENT, { optedIn, wordingVersion })
+  },
+  async takeSignupConsent(): Promise<{ optedIn: boolean; wordingVersion: string } | null> {
+    const v = await kv.get<{ optedIn?: unknown; wordingVersion?: unknown }>(SIGNUP_CONSENT)
+    await kv.remove(SIGNUP_CONSENT)
+    return v && typeof v.optedIn === 'boolean' && typeof v.wordingVersion === 'string' ? { optedIn: v.optedIn, wordingVersion: v.wordingVersion } : null
   },
   async intent(): Promise<Intent | null> {
     const v = await kv.get<string>(INTENT)

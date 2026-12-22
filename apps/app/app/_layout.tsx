@@ -9,6 +9,7 @@ import * as SplashScreen from 'expo-splash-screen'
 import * as SystemUI from 'expo-system-ui'
 import { QueryProvider } from '../src/api/QueryProvider'
 import { SessionProvider } from '../src/auth/session'
+import { SignupConsentSync } from '../src/auth/SignupConsentSync'
 import { ConfirmProvider } from '../src/components/Confirm'
 import { configureForegroundNotifications } from '../src/lib/push'
 import { ProfileProvider } from '../src/profile/ProfileProvider'
@@ -78,6 +79,7 @@ function Root() {
       <SessionProvider>
         <ProfileProvider>
           <ConfirmProvider>
+            <SignupConsentSync />
             <Navigator />
           </ConfirmProvider>
         </ProfileProvider>

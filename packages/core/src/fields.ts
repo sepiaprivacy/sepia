@@ -7,10 +7,10 @@
 // Core does not depend on the catalog: callers pass the sites in (`@sepia/broker-data/people-search` `fieldSites()`,
 // or the app's generated copy).
 
-export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'birthYear' | 'birthDate' | 'inviteEmail'
+export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'birthYear' | 'birthDate' | 'inviteEmail' | 'productUpdates'
 
 /** What a piece of information is used for. */
-export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'invitation'
+export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'invitation' | 'product_updates'
 
 /**
  * A birth detail a people-search site's opt-out will not proceed without. `birthDate` means the full date; a site that
@@ -50,13 +50,14 @@ export const FIELD_USE_LABEL: Record<FieldUse, string> = {
   matching: 'recognising your listings',
   opt_out_forms: 'opt-out forms',
   invitation: 'your household invitation',
+  product_updates: 'optional product updates',
 }
 
 const STORED = 'Encrypted before it is stored. In your data export; deleted with your account.'
 const NOT_SENT = 'Never sent anywhere. Your agent compares it with listings on its own side.'
 
 /** The order fields appear in on the "What we do with your information" screen. */
-export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'birthYear', 'birthDate', 'inviteEmail']
+export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'birthYear', 'birthDate', 'inviteEmail', 'productUpdates']
 
 /** "A", "A and B", "A, B and C". */
 export function listNames(names: readonly string[]): string {
@@ -192,6 +193,16 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       withoutIt: 'Sepia cannot invite them.',
       storage: 'Encrypted before it is stored. Deleted once they accept, if you revoke the invitation, or with your account.',
     }),
+    productUpdates: f({
+      id: 'productUpdates',
+      label: 'Product updates',
+      why: 'Only if you tick the box: an occasional email about what Sepia can do for you, sent to your sign-in email. It is off unless you turn it on, and every email has a one-click unsubscribe.',
+      usedFor: ['product_updates'],
+      sentTo: ['Your sign-in email only, from news.sepiaprivacy.com via Postmark. Never shared'],
+      required: false,
+      withoutIt: 'You get no product email. Sign-in links and news about your own requests still arrive.',
+      storage: 'Kept as proof of your choice: when and where you made it and the wording you saw. Encrypted where it holds your IP address and browser. In your data export; deleted with your account.',
+    }),
   }
 }
 
@@ -222,7 +233,7 @@ export function groupDisclosure(ds: readonly FieldDisclosure[]): FieldDisclosure
 }
 
 /** "Every data broker…" reads "Sent to every data broker…"; a site's name keeps its capital. */
-const lowerGeneric = (s: string) => (/^(Every|People-search) /.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s)
+const lowerGeneric = (s: string) => (/^(Every|People-search|Your) /.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s)
 
 /** The birth detail a site's opt-out still needs from this person, or null when it has what it requires. */
 export function missingBirthDetail(site: { formRequires?: readonly FormRequirement[] }, have: { birthYear?: number | null; birthDate?: string | null }): BirthDetail | null {

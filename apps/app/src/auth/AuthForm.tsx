@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { ActivityIndicator, Linking, Pressable, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { AddEmailInput } from '@sepia/contracts'
+import { AddEmailInput, MARKETING_CONSENT_WORDING } from '@sepia/contracts'
 import { brand } from '@sepia/brand'
-import { Button, Field } from '../components/ui'
+import { Disclosure } from '../components/Disclosure'
+import { Button, Checkbox, Field } from '../components/ui'
 import { Text } from '../components/Text'
 import { config } from '../lib/config'
 import { haptics } from '../lib/haptics'
 import { useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
+import { memory } from './memory'
 import { useSession } from './session'
 
 const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).success
@@ -24,13 +26,17 @@ export function AuthForm({ mode, next, onSwitchMode }: { mode: 'register' | 'sig
   const [sent, setSent] = useState<string | null>(null)
   const [busy, setBusy] = useState<'email' | 'google' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Opt-in only: unticked until the person ticks it. Kept on the device until the account exists (SignupConsentSync).
+  const [updates, setUpdates] = useState(false)
   const valid = validEmail(email)
+  const rememberUpdates = () => (mode === 'register' ? memory.setSignupConsent(updates, MARKETING_CONSENT_WORDING.version) : Promise.resolve())
 
   const send = async () => {
     if (!valid) return
     setBusy('email')
     setError(null)
     try {
+      await rememberUpdates()
       await session.sendMagicLink(email, { next })
       setSent(email.trim())
       haptics.success()
@@ -45,6 +51,7 @@ export function AuthForm({ mode, next, onSwitchMode }: { mode: 'register' | 'sig
     setBusy('google')
     setError(null)
     try {
+      await rememberUpdates()
       await session.signInWithGoogle?.({ next })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not continue with Google.')
@@ -132,6 +139,14 @@ export function AuthForm({ mode, next, onSwitchMode }: { mode: 'register' | 'sig
         error={error}
         help={mode === 'register' ? "No password. We'll email you a link that signs you in." : undefined}
       />
+      {mode === 'register' ? (
+        <View style={{ gap: space.xs }}>
+          <Checkbox checked={updates} onChange={setUpdates} label={MARKETING_CONSENT_WORDING.text}>
+            <Text variant="callout">{MARKETING_CONSENT_WORDING.text}</Text>
+          </Checkbox>
+          <Disclosure field="productUpdates" />
+        </View>
+      ) : null}
       <Button label={mode === 'register' ? 'Create my account' : 'Email me a sign-in link'} size="lg" disabled={!valid} loading={busy === 'email'} onPress={() => void send()} />
       {mode === 'register' ? (
         <Text variant="caption" tone="faint" center>

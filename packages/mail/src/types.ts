@@ -35,7 +35,12 @@ export interface DriverDeps {
  * Message-ID. Not part of the MailDriver contract (packages/contracts): the API reads it through createMailEvents().
  */
 export interface MailEvent {
-  type: 'bounce' | 'complaint' | 'delivery'
+  /**
+   * `subscription`: Postmark's SubscriptionChange (an address added to or removed from a stream's suppression list:
+   * an unsubscribe through Postmark's link, a hard bounce, a spam complaint, a manual change). Only the marketing
+   * broadcast stream acts on it (apps/api/src/marketing.ts).
+   */
+  type: 'bounce' | 'complaint' | 'delivery' | 'subscription'
   provider: 'postmark'
   /** The Message-ID `send()` returned, from the metadata we attach to every message; null if missing. */
   messageId: string | null
@@ -48,6 +53,12 @@ export interface MailEvent {
   /** Provider's bounce type and description, for the activity feed and logs. */
   detail: string
   stream: string | null
+  /** subscription only: true = the address is now suppressed (SuppressSending), false = reactivated. */
+  suppress?: boolean
+  /** subscription only: HardBounce | SpamComplaint | ManualSuppression (null on reactivation). */
+  suppressionReason?: string | null
+  /** subscription only: who made the change: Recipient | Customer | Admin. */
+  origin?: string | null
 }
 
 /** Turns an authenticated provider webhook into events. Throws WebhookError (401 when not authenticated, 400 when malformed). */

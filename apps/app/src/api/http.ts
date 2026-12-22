@@ -1,16 +1,16 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type BillingStatus, type Dashboard, type Household, type Me, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type BillingStatus, type MarketingConsent, type Dashboard, type Household, type Me, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type Task } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
 import { getActiveProfile } from './profile'
 import { ApiError, type Api, type ExportResult } from './types'
 
-const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES } as const
+const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES } as const
 type RouteName = keyof typeof ALL_ROUTES
 /** Routes that act on the signed-in user, not the active profile: they never carry X-Sepia-Profile. */
-const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), 'deleteAccount', 'purgeDependent'])
+const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), ...Object.keys(MARKETING_ROUTES), 'deleteAccount', 'purgeDependent'])
 
 /** Split a contracts route ("POST /api/tasks/:id/resolve") and fill its params. */
 function route(name: RouteName, params: Record<string, string> = {}): { method: string; path: string } {
@@ -158,4 +158,6 @@ export const httpApi: Api = {
   saveSearchHints: (input) => call<void>('saveHints', { body: input }),
   billing: () => call<BillingStatus>('billing'),
   syncBilling: () => call<BillingStatus>('syncBilling'),
+  marketingConsent: () => call<MarketingConsent>('marketingConsent'),
+  setMarketingConsent: (input) => call<MarketingConsent>('setMarketingConsent', { body: input }),
 }
