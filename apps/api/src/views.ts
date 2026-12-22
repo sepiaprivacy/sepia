@@ -81,6 +81,8 @@ export async function buildMe(deps: Deps, userId: string, profileId: string = us
       region: c.region,
       country: c.country,
       knownEmails: c.knownEmails.map((e) => ({ address: e.address, verifiedAt: e.verifiedAt, letters: e.letters !== false })),
+      // The same rule the store applies when it builds the profile letters are written from.
+      lettersEmails: c.knownEmails.filter((e) => e.verifiedAt != null && e.letters !== false).length,
       mailbox: c.mailbox,
       status: c.status,
       onboardingStep: onboardingStep(c, deps.env.mode),

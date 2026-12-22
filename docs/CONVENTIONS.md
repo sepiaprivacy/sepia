@@ -31,7 +31,7 @@
 | `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("Your audit found N listings"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
 | `MARKETING_BETA_FREE_SEGMENT` | api | Testing only. `1`: while `BILLING_MODE=beta`, accounts without a bought plan count as free for the `free_not_upgraded` segment |
 | `OPENROUTER_API_KEY` | agent, browser | |
-| `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
+| `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: the default, and the one that gives unclear and closing replies their second reading. Set both to the same id and that model reads those replies twice |
 | `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
 | `BROWSER_BLOCK_PRIVATE` | browser | `true` in production: refuse a site whose address is loopback, private or cloud metadata. Off by default, so local fixtures work |
 | `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check) \| `cdp` (any hosted browser that gives out a Chrome DevTools websocket address). Anything else is rejected at startup |
@@ -60,7 +60,7 @@
 | `PUBLIC_API_URL` | site (build) | API the waitlist form posts to (default `https://api.sepiaprivacy.com`; `http://localhost:8787` in `astro dev`) |
 | `EXPO_PUBLIC_WAITLIST` | app | `true`: /register shows the waitlist without asking the API (otherwise `GET /api/waitlist/status` decides) |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
-| `REREQUEST_AFTER_DAYS` | agent | Ask a broker again this many days after it confirmed deletion or its request closed unanswered. `0` (default) is off; `365` is the yearly renewed request. By code, from the fixed `rerequest` letter, counted against `LETTERS_PER_DAY`: at most one letter per broker per period |
+| `REREQUEST_AFTER_DAYS` | agent | Ask a broker again this many days after it confirmed deletion or its request closed unanswered. `0` (default) is off; `365` is the yearly renewed request. By code, from the fixed `rerequest` letter, counted against `LETTERS_PER_DAY`: one renewed request per broker per period, and one left unanswered is chased like the first (a reminder, and a final notice where a law binds). docs/costs.md |
 | `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3, 7 and then every 30 days; `pnpm --filter @sepia/api removals` lists what is failing |
 | `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |

@@ -10,6 +10,7 @@ import { Button, Checkbox, Field, Notice } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { Sepia } from '../../guide/Sepia'
 import { config } from '../../lib/config'
+import { noLettersEmailWarning } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
@@ -55,6 +56,8 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
   const duplicate = emails.some((e) => e.address === draft.trim().toLowerCase())
   const canAdd = validEmail(draft) && !duplicate && !add.isPending
   const canContinue = emails.length > 0 || who.dep
+  // The sign-in address alone is enough to go on, but it is not in letters: say what that means for being found.
+  const noEmail = noLettersEmailWarning(me.data?.customer, who.dep ? who.first : undefined)
   return (
     <Step footer={<Cta label={emails.length ? 'Continue' : who.dep ? `${who.first} has no email — continue` : 'Add at least one email'} disabled={!canContinue} onPress={ctl.next} />}>
       <View style={{ gap: space.md }}>
@@ -110,6 +113,11 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
         <Disclosure field="emails" />
         <Button label="Add email" icon="add" variant="secondary" disabled={!canAdd} loading={add.isPending} onPress={() => add.mutate(draft.trim())} style={{ alignSelf: 'flex-start' }} />
       </View>
+      {noEmail ? (
+        <Notice tone="warn" icon="alert-circle-outline">
+          {noEmail}
+        </Notice>
+      ) : null}
       <Text variant="caption" tone="faint">
         You can carry on while confirmations arrive. Letters only list confirmed addresses.
       </Text>

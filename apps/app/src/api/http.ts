@@ -1,6 +1,6 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type BillingStatus, type MarketingConsent, type Dashboard, type Household, type Me, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type BillingStatus, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type Task } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
@@ -138,6 +138,7 @@ export const httpApi: Api = {
   addEmail: (address) => call<Me>('addEmail', { body: { address } }),
   setEmailLetters: (address, letters) => call<Me>('emailLetters', { body: { address, letters } }),
   authorize: (input) => call<Me>('authorize', { body: input }),
+  letterPreview: () => call<LetterPreview>('letterPreview'),
   approveFirstLetters: () => call<Me>('approveFirstLetters'),
   dashboard: () => call<Dashboard>('dashboard'),
   request: (ref) => call<RequestDetail>('request', { params: { ref } }),

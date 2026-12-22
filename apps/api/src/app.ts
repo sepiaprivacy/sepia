@@ -23,7 +23,7 @@ import { waitlistRoutes } from './waitlist.ts'
 import { applyTaskAnswer } from './answers.ts'
 import { complaintRoutes } from './complaints.ts'
 import { mailboxRoutes } from './mailbox.ts'
-import { advance, approveFirstLetters, AUTHORIZATION_VERSION, OnboardingError, sendEmailConfirmation } from './onboarding.ts'
+import { advance, approveFirstLetters, AUTHORIZATION_VERSION, letterPreview, OnboardingError, sendEmailConfirmation } from './onboarding.ts'
 import { buildDashboard, buildMe, buildRequestDetail } from './views.ts'
 import { ensureLocalUser, LOCAL_USER_ID, type Deps } from './wiring.ts'
 
@@ -298,6 +298,11 @@ export function createApp(deps: Deps) {
     })
     await advance(deps, profileId)
     return c.json(await me(c))
+  })
+
+  // The first letter as it will be sent, and who the first day's letters go to: what the approval screen shows.
+  app.get('/api/onboarding/letter-preview', async (c) => {
+    return c.json(await letterPreview(deps, c.get('profileId')))
   })
 
   app.post('/api/onboarding/approve', async (c) => {

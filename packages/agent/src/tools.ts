@@ -6,6 +6,7 @@ import { CLOSED, CLOSING_KINDS, DAY, formValues, law, linkAllowed, missingBirthD
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import { letterQueue } from './brokers.ts'
 import { applyEffects, applyTransition, bounceRequest, describeOutcomes, isDeadRecipient, sendLetter } from './effects.ts'
 import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
 import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, formRetryAt, iso, linksIn, quoteProblem, type InboxItem, type Turn } from './turn.ts'
@@ -75,17 +76,10 @@ const sendLetters = removalTool({
     const n = Math.min(count, due.lettersLeftToday)
     if (n <= 0) return fail(`Today's letter budget (${turn.config.lettersPerDay}) is used up. Nothing was sent.`, "Today's letter budget is used up.")
 
-    const contacted = new Set(requests.map((r) => r.brokerId))
     // One queue, biggest first: drafts written at sign-up and brokers added to the list since, by the same order.
-    const queue: Request[] = [
-      ...due.drafts,
-      ...turn.brokers
-        .emailable(turn.profile.jurisdiction)
-        .filter((b) => !contacted.has(b.id))
-        .map((b) => newRequest(newRef(), b.id, turn.profile.jurisdiction, 'email')),
-    ]
-      .sort((a, b) => turn.brokers.rank(a.brokerId) - turn.brokers.rank(b.brokerId))
+    const queue: Request[] = letterQueue(turn.brokers, requests, turn.profile.jurisdiction)
       .slice(0, n)
+      .map((q) => q.draft ?? newRequest(newRef(), q.broker.id, turn.profile.jurisdiction, 'email'))
 
     const sent: string[] = []
     const dead: string[] = []

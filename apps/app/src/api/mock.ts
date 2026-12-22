@@ -9,7 +9,7 @@
 
 import { Platform } from 'react-native'
 import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, type MarketingConsent, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, type MarketingConsent, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
@@ -77,6 +77,7 @@ const demoCustomer = (approvedAt: number, who: { legalName: string; emails: stri
   region: 'CA',
   country: 'US',
   knownEmails: who.emails.map((address, i) => ({ address, verifiedAt: i < 2 ? approvedAt - DAY : null })),
+  lettersEmails: 0, // counted in meOf()
   mailbox: who.mailbox,
   status: 'active',
   onboardingStep: 'done',
@@ -91,6 +92,7 @@ const freshCustomer = (patch: Partial<Customer> = {}): Customer => ({
   region: null,
   country: null,
   knownEmails: [],
+  lettersEmails: 0, // counted in meOf()
   mailbox: null,
   status: 'onboarding',
   onboardingStep: 'profile',
@@ -303,7 +305,7 @@ function buildFixture(customer: Customer): Fixture {
     if (replyAt) {
       const says: Partial<Record<RequestState, string>> = {
         deleted: 'says deleted',
-        no_record: 'says it holds nothing on you',
+        no_record: 'says it found no record of you',
         opted_out: 'opted you out (deletion still asked)',
         acknowledged: 'acknowledged the request',
         answered: 'asked for ID — the agent refused and answered',
@@ -457,7 +459,7 @@ function meOf(): Me {
   return {
     mode: config.mode,
     user: needsSignIn && state.signedInEmail ? { id: 'u_demo', email: state.signedInEmail, name: own?.legalName ?? null } : null,
-    customer: { ...p.customer, knownEmails: p.customer.knownEmails.map((e) => ({ ...e })) },
+    customer: { ...p.customer, knownEmails: p.customer.knownEmails.map((e) => ({ ...e })), lettersEmails: p.customer.knownEmails.filter((e) => e.verifiedAt && e.letters !== false).length },
   }
 }
 
@@ -637,6 +639,24 @@ export const mockApi: Api = {
       }
     }, 1500)
     return meOf()
+  },
+  // Demo data: the same shape the server returns, from the list and the order this mock "sends" in.
+  async letterPreview(): Promise<LetterPreview> {
+    await load()
+    await wait(200)
+    const { id, p } = current()
+    const c = p.customer
+    const queue = [...FAMOUS_BROKERS, ...MORE_BROKERS].filter((b) => b.email)
+    const head = queue[0]
+    const guardian = id === MOCK_ME ? null : state.profiles[MOCK_ME]?.customer.legalName
+    const agent = c.authorizedAt ? { signedAt: c.authorizedAt, signedBy: guardian ?? c.legalName ?? '', ...(guardian ? { guardian: { name: guardian, relationship: 'child' as const } } : {}) } : undefined
+    const l = head && letter({ kind: 'request', broker: toBroker(head), now: Date.now(), request: newRequest('req-3a1f0000', head.id, (c.jurisdiction ?? 'us-other') as JurisdictionId), profile: { ...profileOf(c), ...(agent ? { agent } : {}) } })
+    return {
+      letter: head && l ? { broker: head.display, site: head.site, from: l.from, to: l.to, subject: l.subject, body: l.body } : null,
+      first: queue.slice(0, 20).map((b) => ({ id: b.id, name: b.display, site: b.site })),
+      perDay: 20,
+      total: queue.length,
+    }
   },
   async approveFirstLetters() {
     await load()

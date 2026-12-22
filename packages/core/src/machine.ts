@@ -34,8 +34,11 @@ export function heldWhenProvisional(r: Request, kind: ReplyKind): boolean {
  * produce events; this decides what they mean and what to do next.
  *
  * Every state has a way out. A request ends as deleted, no record, opted out, not a broker, bounced, skipped, no
- * answer or refused (where no law binds the broker), or with a complaint the person files. Nothing waits forever:
- * a web form or a confirmation link that does not go through falls back to a letter when its time is up.
+ * answer or refused (where no law binds the broker), or with a complaint the person files. Code takes the way out by
+ * itself when the time is up: a web form a broker asked for, or a confirmation link, that does not go through falls
+ * back to a letter. Two states wait on someone instead, and are not ended here: `complaint_ready` waits for the
+ * person to file (or skip), and a `draft` for a broker that only has a web form waits for that form to work (it was
+ * never sent, so it has no deadline). docs/ARCHITECTURE.md section 4a.
  */
 export function transition(current: Request, event: Event): Transition {
   const r: Request = { ...current, answered: [...current.answered], ...(current.verify ? { verify: { ...current.verify, links: [...current.verify.links] } } : {}) }

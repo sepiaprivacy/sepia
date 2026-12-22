@@ -1,5 +1,5 @@
 import { appliesTo, brokers as registry, isLetterBroker, type BrokerRecord } from '@sepia/broker-data'
-import type { Broker, JurisdictionId } from '@sepia/core'
+import type { Broker, JurisdictionId, Request } from '@sepia/core'
 
 /** The brokers an agent works through. Defaults to the official registries in @sepia/broker-data. */
 export interface BrokerDirectory {
@@ -35,6 +35,22 @@ export function createBrokerDirectory(list: readonly BrokerRecord[] = registry):
     emailable: (jurisdiction) => emailable.filter((b) => appliesTo(b, jurisdiction)),
     rank: (id) => rank.get(id) ?? Number.MAX_SAFE_INTEGER,
   }
+}
+
+/**
+ * The first letters still to go, in the order they go out: the drafts written at sign-up, and brokers added to the
+ * list since (`draft: null`: the sender writes the request). One queue for sending them (`send_letters`), for
+ * counting them, and for showing the person who is written to first, so the three cannot disagree. A draft whose
+ * broker has left the list, or no longer has an address, is not in it.
+ */
+export function letterQueue(dir: BrokerDirectory, requests: readonly Request[], jurisdiction: JurisdictionId): { broker: Broker; draft: Request | null }[] {
+  const contacted = new Set(requests.map((r) => r.brokerId))
+  const drafts = requests.flatMap((draft) => {
+    const broker = draft.state === 'draft' && draft.channel === 'email' ? dir.get(draft.brokerId) : undefined
+    return broker?.email ? [{ broker, draft }] : []
+  })
+  const added = dir.emailable(jurisdiction).filter((b) => !contacted.has(b.id)).map((broker) => ({ broker, draft: null }))
+  return [...drafts, ...added].sort((a, b) => dir.rank(a.broker.id) - dir.rank(b.broker.id))
 }
 
 /**
