@@ -21,6 +21,15 @@ async function wantsForm(s: ReturnType<typeof setup>, brokerId = 'acme', ref = '
   await s.store.saveRequest(USER, r)
   return r
 }
+/**
+ * The same, and the broker's listed address has since stopped taking mail: the form is the only way left. (While an
+ * address still takes mail, a form that cannot be completed is answered by letter, not left on the operator's list.)
+ */
+async function wantsFormNoEmail(s: ReturnType<typeof setup>): Promise<Request> {
+  const r = { ...(await wantsForm(s)), emailDead: true }
+  await s.store.saveRequest(USER, r)
+  return r
+}
 async function fill(s: ReturnType<typeof setup>, ref: string) {
   s.model.queue(call('fill_form', { ref }))
   const res = await s.runner.runTurn(USER, { type: 'tick' })
@@ -198,7 +207,7 @@ describe('the ladder is bounded and ends at the operator, not the customer', () 
 
   it('"no form here" is an answer: the next round starts from the next address, then it stops', async () => {
     const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'not_found' }) })
-    const r = await wantsForm(s)
+    const r = await wantsFormNoEmail(s)
     expect((await fill(s, r.ref))!.summary).toContain('trying again on 2027-01-05')
     s.advance(DAY)
     const last = await fill(s, r.ref)
@@ -206,11 +215,57 @@ describe('the ladder is bounded and ends at the operator, not the customer', () 
     expect(last!.summary).toBe("We could not find a privacy request form on Acme Data's website. It is on our list to fix. You do not need to do anything.")
     expect(await s.requestFor('acme')).toMatchObject({ state: 'stuck', stuckReason: 'form_not_found' })
     expect(s.store.tasks).toEqual([])
+    expect(s.mail.sent).toEqual([])
+  })
+
+  it('a form the broker asked for that cannot be completed does not stop the request: it goes on by letter', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'not_found' }) })
+    const r = await wantsForm(s)
+    await fill(s, r.ref)
+    s.advance(DAY)
+    const last = await fill(s, r.ref)
+    // The same bounded tries. Then the fixed letter says the emailed request stands, and the clock keeps running.
+    expect(s.browser.calls).toHaveLength(2)
+    expect(last!.summary).toBe("Acme Data's web form could not be completed, so your agent went on by email. Sent letter saying the emailed request stands; next check 2027-02-17.")
+    const after = await s.requestFor('acme')
+    expect(after).toMatchObject({ state: 'answered', dueAt: r.dueAt })
+    expect(after.stuckReason).toBeUndefined()
+    expect(s.mail.sent.map((m) => m.subject)).toEqual([expect.stringMatching(/^Re: .*\[req-acme0001\]$/)])
+    expect(s.mail.sent[0]!.text).toContain('made by email, stands')
+    // Never the customer's job, and the form is not tried again behind the letter.
+    expect(s.store.tasks).toEqual([])
+    s.advance(10 * DAY)
+    expect(await fill(s, r.ref)).toBeUndefined() // nothing due: the model is not even asked
+    expect(s.browser.calls).toHaveLength(2)
+    // The broker stays on the clock: the deadline brings the reminder, by email.
+    s.advance(40 * DAY)
+    await s.runner.runTurn(USER, { type: 'deadline', ref: r.ref })
+    expect(s.mail.sent.at(-1)!.subject).toMatch(/^(Reminder|Following up): /)
+  })
+
+  it('the letter that could not go leaves the request as it was, and the next run sends it', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'not_found' }) })
+    const r = await wantsForm(s)
+    await fill(s, r.ref)
+    s.advance(DAY)
+    const send = s.mail.send
+    s.mail.send = async () => {
+      throw new Error('mail provider down')
+    }
+    await fill(s, r.ref)
+    // Nothing is recorded as sent and nothing is stuck.
+    expect(await s.requestFor('acme')).toMatchObject({ state: 'form_needed' })
+    s.mail.send = send
+    s.advance(HOUR)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(await s.requestFor('acme')).toMatchObject({ state: 'answered' })
+    expect(s.mail.sent).toHaveLength(1)
+    expect(s.browser.calls).toHaveLength(2)
   })
 
   it('a form that requires a date of birth is not an ID demand: no refusal letter, a truthful reason', async () => {
     const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'blocked', missing: ['birth_date'], reason: 'missing_data' }) })
-    const r = await wantsForm(s)
+    const r = await wantsFormNoEmail(s)
     await fill(s, r.ref)
     expect(await s.requestFor('acme')).toMatchObject({ state: 'form_needed' })
     s.advance(DAY)
@@ -277,7 +332,7 @@ describe('the ladder is bounded and ends at the operator, not the customer', () 
 
   it('the operator re-queues a stuck request and its earlier tries no longer count', async () => {
     const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'not_found' }) })
-    const r = await wantsForm(s)
+    const r = await wantsFormNoEmail(s)
     await fill(s, r.ref)
     s.advance(DAY)
     await fill(s, r.ref)
@@ -532,13 +587,19 @@ describe('confirmation links never stick', () => {
     expect(s.store.events.some((e) => e.kind === 'verify_link_opened' && e.summary === 'Confirmed the request with Big Broker.')).toBe(true)
   })
 
-  it('a link that does not work is opened once, then the request goes to the operator: no card asks the customer to open an email', async () => {
+  it('a link that does not work is opened once, then the request is confirmed by letter: no card asks the customer to open an email', async () => {
     const s = setup({ fill: (req) => ({ outcome: 'failed', reason: 'link_expired', finalUrl: req.url }) })
     await asked(s, 'Please confirm your request: https://bigbroker.com/confirm?t=old')
+    const sentBefore = s.mail.sent.length
     s.advance(2 * 60_000)
     await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.browser.calls).toHaveLength(1)
-    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'stuck', stuckReason: 'verify_failed' })
+    // The broker wrote to us, so there is an address to answer: the fixed letter confirms in place of the link.
+    const after = await s.requestFor('bigbroker')
+    expect(after).toMatchObject({ state: 'answered' })
+    expect(after.stuckReason).toBeUndefined()
+    expect(after.links).toBeUndefined()
+    expect(s.mail.sent.slice(sentBefore).map((m) => m.text)).toEqual([expect.stringContaining('I confirm the request by this email')])
     expect(s.store.tasks).toEqual([])
     // A link is never opened a second time, however often the agent wakes or is asked to.
     s.advance(DAY)
@@ -562,17 +623,24 @@ describe('confirmation links never stick', () => {
     expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent' })
   })
 
-  it('a confirmation email with no link we may open is said so at once, not left waiting for ever', async () => {
+  it('a confirmation email with no link we may open is answered at once by letter, not left waiting for ever', async () => {
     const s = setup()
     const res = await asked(s, 'Please confirm your request: https://click.mailtracker.example/c/abc123')
-    expect(res.toolCalls.find((c) => c.tool === 'record_reply')!.summary).toContain("Big Broker asked to confirm the request with a link that is not on its own website. Sepia only opens links on Big Broker's own website, so the request was not confirmed. Sepia cannot finish this one by itself. Your data may still be with Big Broker.")
-    // Its own reason, so the operator can count how many removals wait on this rule.
-    const stuck = await s.requestFor('bigbroker')
-    expect(stuck).toMatchObject({ state: 'stuck', stuckReason: 'verify_link_offsite' })
+    expect(res.toolCalls.find((c) => c.tool === 'record_reply')!.summary).toContain('Request is now answered. Sent letter confirming the request in place of their link')
+    const after = await s.requestFor('bigbroker')
+    expect(after).toMatchObject({ state: 'answered' })
+    expect(after.links).toBeUndefined()
+    expect(s.mail.sent.at(-1)!.text).toContain('I confirm the request by this email')
+    expect(s.mail.sent.filter((m) => m.text.includes('I confirm the request by this email'))).toHaveLength(1)
+    // The link is never opened, and the host it points to goes on the operator's list to approve or reject.
     expect(s.browser.calls).toEqual([])
+    expect(s.store.senderDomains).toContainEqual({ brokerId: 'bigbroker', domain: 'click.mailtracker.example', seen: 'link' })
     expect(s.store.tasks).toEqual([])
-    // "Retry" has nothing to retry: it does not put the request back only for it to stick again a turn later.
-    expect(transition(stuck, { type: 'retry', at: s.now() }).request).toMatchObject({ state: 'stuck', stuckReason: 'verify_link_offsite' })
+    // Where there is no address to write to either, the reason is kept apart on the operator's list, and "retry" has
+    // nothing to retry: it does not put the request back only for it to stick again a turn later.
+    const nowhere = transition({ ...after, state: 'verify_needed' }, { type: 'stuck', at: s.now(), reason: 'verify_link_offsite', canEmail: false }).request
+    expect(nowhere).toMatchObject({ state: 'stuck', stuckReason: 'verify_link_offsite' })
+    expect(transition(nowhere, { type: 'retry', at: s.now() }).request).toMatchObject({ state: 'stuck', stuckReason: 'verify_link_offsite' })
   })
 
   it('when the confirmation link fails, code never moves on to a "cancel this request" link in the same email', async () => {
@@ -584,7 +652,8 @@ describe('confirmation links never stick', () => {
       await s.runner.runTurn(USER, { type: 'tick' })
     }
     expect(s.browser.calls.map((c) => c.url)).toEqual(['https://bigbroker.com/dsar/confirm?token=abc'])
-    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'stuck', stuckReason: 'verify_failed' })
+    // The one link is spent: confirmed by letter, and the cancel link was never an option.
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'answered' })
   })
 
   it('linkLadder: each link once, a run that never reached the page once more a day later', () => {
@@ -613,7 +682,9 @@ describe('mail that answers a web form', () => {
     s.advance(3 * DAY)
     const m = await s.store.deliver(USER, inbound({ from: 'noreply@formonly.com', to: 'jordan.k7x2@mail.test', subject: 'Your privacy request', text: 'We have deleted your personal information.', at: s.now() }))
     expect(s.store.messages.find((x) => x.id === m)).toMatchObject({ ref: FORM_ONLY, authentic: true })
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'deleted', quote: 'We have deleted your personal information.' }))
+    // A reply that closes a request is read twice before anything changes.
+    const record = [call('read_inbox'), call('record_reply', { messageId: m, kind: 'deleted', quote: 'We have deleted your personal information.' }), say('Done.')]
+    s.model.queue(...record, ...record)
     await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
     expect(await s.requestFor('formonly')).toMatchObject({ state: 'deleted' })
     // No "message we could not verify" card went to the customer.

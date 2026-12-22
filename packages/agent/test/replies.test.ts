@@ -428,23 +428,21 @@ describe('confirmation links', () => {
     s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'verify_link', quote: 'Please confirm your request here' }), say('Done.'))
     await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
     const big = await s.requestFor('bigbroker')
-    expect(big).toMatchObject({ state: 'verify_needed', verify: { links: ['https://bigbroker.com/confirm?t=abc123'], tries: 0 } })
-    // The next wake has work, names the link, and the model opens it.
+    // Only the link on the broker's own domain is kept, with the time it has to be opened in.
+    expect(big).toMatchObject({ state: 'verify_needed', links: ['https://bigbroker.com/confirm?t=abc123'], verify: { until: s.now() + VERIFY_DAYS * DAY } })
+    // At the next wake code opens it by itself, whatever the model does, and the tracker link is never touched.
     s.advance(HOUR)
-    s.model.queue((view) => {
-      expect(view.prompt).toContain(`Confirmation link to open for ${big.ref} (Big Broker)`)
-      expect(view.prompt).toContain('https://bigbroker.com/confirm?t=abc123')
-      expect(view.prompt).not.toContain('tracker.example')
-      return call('open_verification_link', { ref: big.ref, url: 'https://bigbroker.com/confirm?t=abc123' })
-    })
     const res = await s.runner.runTurn(USER, { type: 'tick' })
-    expect(res.toolCalls).toMatchObject([{ tool: 'open_verification_link', ok: true }])
-    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent' })
-    expect((await s.requestFor('bigbroker')).verify).toBeUndefined()
+    expect(res.toolCalls.map((c) => c.tool)).not.toContain('open_verification_link')
+    expect(s.browser.calls.map((c) => c.url)).toEqual(['https://bigbroker.com/confirm?t=abc123'])
+    const after = await s.requestFor('bigbroker')
+    expect(after).toMatchObject({ state: 'sent' })
+    expect(after.verify).toBeUndefined()
+    expect(after.links).toBeUndefined()
   })
 
-  it('retries a failing link, then confirms by letter, and never hands it to the customer', async () => {
-    const s = setup({ fill: () => ({ outcome: 'failed', notes: 'page did not load' }) })
+  it('retries a link whose page never loaded, then confirms by letter, and never hands it to the customer', async () => {
+    const s = setup({ fill: () => ({ outcome: 'failed', notes: 'page did not load', finalUrl: null }) })
     await firstLetters(s)
     s.advance(DAY)
     const m = await linkMail(s)
@@ -452,20 +450,22 @@ describe('confirmation links', () => {
     s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'verify_link', quote: 'Please confirm your request here' }))
     await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
     const big = await s.requestFor('bigbroker')
-    for (let i = 0; i < 3; i++) {
-      s.model.queue(call('open_verification_link', { ref: big.ref, url }))
-      const res = await s.runner.runTurn(USER, { type: 'tick' })
-      expect(res.toolCalls).toMatchObject([{ tool: 'open_verification_link', ok: false }])
-      if (i < 2) {
-        expect((await s.requestFor('bigbroker')).state).toBe('verify_needed')
-        // Not before the wait is over.
-        const asked = s.model.requests.length
-        await s.runner.runTurn(USER, { type: 'tick' })
-        expect(s.model.requests.slice(asked).some((r) => r.prompt.includes('Confirmation link to open'))).toBe(false)
-        s.advance(6 * HOUR)
-      }
-    }
-    expect(s.browser.calls).toHaveLength(3)
+    // The model asks for the link: it is opened, the page never loads, and the request keeps waiting.
+    s.model.queue(call('open_verification_link', { ref: big.ref, url }))
+    const first = await s.runner.runTurn(USER, { type: 'user', note: 'check' })
+    expect(first.toolCalls).toMatchObject([{ tool: 'open_verification_link', ok: false }])
+    expect(s.browser.calls).toHaveLength(1)
+    expect((await s.requestFor('bigbroker')).state).toBe('verify_needed')
+    // Not before the wait is over: an hour later nothing is opened and no model is asked about it.
+    s.advance(HOUR)
+    const asked = s.model.requests.length
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(1)
+    expect(s.model.requests.slice(asked).some((r) => r.prompt.includes('Confirmation links to open'))).toBe(false)
+    // A day later code tries it once more by itself. That is the last try: the letter confirms instead.
+    s.advance(DAY)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(2)
     const after = await s.requestFor('bigbroker')
     expect(after).toMatchObject({ state: 'answered', dueAt: big.dueAt })
     expect(s.mail.sent.at(-1)!.text).toContain('Please treat this email as my confirmation')
