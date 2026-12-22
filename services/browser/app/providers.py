@@ -102,6 +102,7 @@ class AgentCoreBrowserProvider:
 
 	async def open(self, workdir: Path, allowed: list[str], timeout_seconds: int) -> BrowserSession:
 		client, credentials = await asyncio.to_thread(self._connect)
+		self._client = client  # close() needs it to stop the remote session
 		response = await asyncio.to_thread(
 			client.start_browser_session,
 			browserIdentifier=self._browser_id,
