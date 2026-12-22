@@ -1,6 +1,6 @@
 # cp terraform.tfvars.example terraform.tfvars, then edit. terraform.tfvars is not committed.
-domain      = "sepiaprivacy.com"      # api.sepiaprivacy.com, app.sepiaprivacy.com
-mail_domain = "mail.sepiaprivacy.com" # customer mailboxes: jordan.k7x2@mail.sepiaprivacy.com
+domain      = "example.com"      # api.example.com, app.example.com
+mail_domain = "mail.example.com" # customer mailboxes: jordan.k7x2@mail.example.com
 region      = "us-east-1"
 
 # Route 53 hosted zone ids. Leave "" to create the records yourself from `tofu output dns_records`.
@@ -17,7 +17,7 @@ subscribe_api_to_sns = false
 
 # Postmark (outbound mail): fill from Postmark's DNS settings once the domains are added there. Empty = no records.
 # postmark_dkim = {
-#   "mail.sepiaprivacy.com"   = { selector = "20261221123456pm", value = "k=rsa;p=MIGf..." }
-#   "notify.sepiaprivacy.com" = { selector = "20261221123457pm", value = "k=rsa;p=MIGf..." }
+#   "mail.example.com"   = { selector = "20261221123456pm", value = "k=rsa;p=MIGf..." }
+#   "notify.example.com" = { selector = "20261221123457pm", value = "k=rsa;p=MIGf..." }
 # }
-# postmark_return_path_domains = ["mail.sepiaprivacy.com", "notify.sepiaprivacy.com"]
+# postmark_return_path_domains = ["mail.example.com", "notify.example.com"]

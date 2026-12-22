@@ -1,0 +1,4 @@
+# cp backend.hcl.example backend.hcl, then edit. backend.hcl is not committed.
+# The state bucket scripts/bootstrap-tofu-state.sh created (it prints this line). Used by:
+#   tofu init -backend-config=backend.hcl
+bucket = "sepia-tofu-state-123456789012"
