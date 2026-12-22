@@ -164,6 +164,37 @@ before running it by hand.
 
 Images are tagged with the commit SHA and `latest`; `release.env` on the server records which SHA is running.
 
+## Waitlist
+
+Until sign-ups open, Sepia runs behind a waitlist. Two switches, both on in production by default:
+
+| Switch | Where | Effect |
+|---|---|---|
+| `WAITLIST_MODE=on` | server `.env` (API) | No new account is created by any method (magic link or Google); an address without an account gets no sign-in email; existing accounts sign in as usual. `GET /api/waitlist/status` says `{ "open": false }`, so the app's /register shows the waitlist form. |
+| `PUBLIC_WAITLIST=true` | site build arg (repository variable `PUBLIC_WAITLIST`, default `true`) | Every "Free audit", "Run free audit" and plan CTA on sepiaprivacy.com opens the waitlist form; "Sign in" is hidden. |
+
+Sign-ups go to `POST /api/waitlist` (one encrypted row per address, deduped by a keyed hash; `SITE_ORIGIN` sets which
+site origins may call it). No email is sent to people on the list yet: outbound email is in test mode. The hook for a
+"you're on the list" email is marked in `apps/api/src/waitlist.ts`.
+
+On the server (or anywhere with `DATABASE_URL` and `ENCRYPTION_KEY`):
+
+```sh
+dc exec api pnpm --filter @sepia/api waitlist count               # totals, by plan and by source
+dc exec api pnpm --filter @sepia/api waitlist list 20             # the 20 oldest
+dc exec api pnpm --filter @sepia/api waitlist export /tmp/wl.csv  # every row (file 0600, addresses in the clear)
+dc cp api:/tmp/wl.csv . && dc exec api rm /tmp/wl.csv             # copy it off, then delete it on the server
+dc exec api pnpm --filter @sepia/api waitlist invite 50           # mark the 50 oldest invited (sends nothing yet)
+dc exec api pnpm --filter @sepia/api waitlist remove a@example.com  # a deletion request by email
+```
+
+Deleting an account also deletes the waitlist row of its sign-in address.
+
+**Open sign-ups:** set `WAITLIST_MODE=off` in `/opt/sepia/.env` and the repository variable `PUBLIC_WAITLIST=false`,
+then redeploy (push to `main`, or re-run the deploy workflow, so the site is rebuilt; `./deploy.sh` alone restarts the
+API with the new `.env`). Invite links or an operator override that let one person past the waitlist are not built
+yet; until then, the owner tests with an account that already exists.
+
 ## Backups
 
 The `backup` container runs `pg_dump` every night at 03:17 UTC (`BACKUP_SCHEDULE`) and streams it to

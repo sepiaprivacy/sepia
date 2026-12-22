@@ -58,6 +58,12 @@ export function start() {
   kick()
 }
 
+/** Hold smooth scrolling still while a modal is open (the waitlist dialog), and let it go after. */
+export function holdScroll(hold: boolean) {
+  if (hold) lenis?.stop()
+  else lenis?.start()
+}
+
 /** Run `frame` every animation frame while `el` is within (or near) the viewport. */
 export function whileVisible(el: Element, frame: Frame, margin = '15% 0px') {
   if (reduced) return

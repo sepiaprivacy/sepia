@@ -17,6 +17,7 @@ const GROUPS: { title: string; note: string; ids: PersonalFieldId[] }[] = [
   { title: 'Birth details', note: 'Optional. Sent only to a site that won’t remove you without them.', ids: ['birthYear', 'birthDate'] },
   { title: 'Family', note: 'Only when you invite someone to your household.', ids: ['inviteEmail'] },
   { title: 'Email from Sepia', note: 'Optional, and off unless you turn it on.', ids: ['productUpdates'] },
+  { title: 'Waitlist', note: 'Only if you joined the waitlist before Sepia opened.', ids: ['waitlistEmail'] },
 ]
 
 const NEVER = ['ID numbers or Social Security numbers', 'Driver’s licenses or passports', 'Photos or selfies', 'Any identity document']

@@ -25,13 +25,21 @@ ARG EXPO_PUBLIC_API_URL=http://localhost:8787
 ARG EXPO_PUBLIC_MODE=cloud
 # RevenueCat Web Billing public key (docs/billing.md). Empty: the web app stays on the beta billing provider.
 ARG EXPO_PUBLIC_REVENUECAT_WEB_KEY=
+# Empty: /register asks the API (GET /api/waitlist/status). true: always the waitlist.
+ARG EXPO_PUBLIC_WAITLIST=
 ENV EXPO_PUBLIC_API_URL=${EXPO_PUBLIC_API_URL} \
     EXPO_PUBLIC_MODE=${EXPO_PUBLIC_MODE} \
-    EXPO_PUBLIC_REVENUECAT_WEB_KEY=${EXPO_PUBLIC_REVENUECAT_WEB_KEY}
+    EXPO_PUBLIC_REVENUECAT_WEB_KEY=${EXPO_PUBLIC_REVENUECAT_WEB_KEY} \
+    EXPO_PUBLIC_WAITLIST=${EXPO_PUBLIC_WAITLIST}
 RUN pnpm --filter @sepia/app export:web && test -f apps/app/dist/index.html
 # The marketing site links to the app (sign in, free audit); PUBLIC_* values are inlined at build time.
 ARG PUBLIC_APP_URL=https://app.sepiaprivacy.com
-ENV PUBLIC_APP_URL=${PUBLIC_APP_URL}
+# Waitlist (docs/deploy.md "Waitlist"): true = every sign-up CTA opens the waitlist form, posting to PUBLIC_API_URL.
+ARG PUBLIC_WAITLIST=true
+ARG PUBLIC_API_URL=https://api.sepiaprivacy.com
+ENV PUBLIC_APP_URL=${PUBLIC_APP_URL} \
+    PUBLIC_WAITLIST=${PUBLIC_WAITLIST} \
+    PUBLIC_API_URL=${PUBLIC_API_URL}
 RUN pnpm --filter @sepia/site build && test -f apps/site/dist/index.html && test -f apps/site/dist/404.html
 
 FROM ${CADDY_IMAGE}

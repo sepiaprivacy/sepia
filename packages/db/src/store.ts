@@ -13,7 +13,8 @@ import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, type HouseholdStore } from './households.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
-import { billingEvents, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks } from './schema.ts'
+import { billingEvents, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
+import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
 export interface FileStore {
@@ -113,7 +114,7 @@ export interface StoredFormRun {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -343,6 +344,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
   const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile }, now, options.peopleSearchMode ?? 'dry_run')
   const marketing = createMarketingStore(db, cipher, now)
+  const waitlistStore = createWaitlistStore(db, cipher, now)
 
   const store: AppStore = {
     db,
@@ -350,6 +352,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...createBillingStore(db, now),
     ...marketing,
     ...peopleSearch,
+    ...waitlistStore,
 
     // ───────────── contracts Store ─────────────
 
@@ -743,6 +746,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
             // Pending magic links hold the email in their JSON value.
             const needle = JSON.stringify({ email: login.email }).slice(1, -1).toLowerCase()
             counts.verifications = (await tx.delete(verification).where(sql`position(${needle} in lower(${verification.value})) > 0`).returning({ k: verification.id })).length
+            // Their waitlist row, if they joined before signing up: the reason for it is gone with the account.
+            counts.waitlist = (await tx.delete(waitlist).where(eq(waitlist.emailHash, waitlistStore.waitlistKey(login.email))).returning({ k: waitlist.id })).length
           }
         }
 

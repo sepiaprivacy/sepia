@@ -1,0 +1,140 @@
+---
+// One email field and "Join the waitlist". A plain form post to the API works without JavaScript (the API answers
+// with a 303 back to /waitlist#joined); with it, the script below posts JSON and confirms in place. `website` is a
+// honeypot: hidden from people and screen readers, filled by bots, dropped by the API.
+import { API_URL } from '../lib/site'
+
+interface Props {
+  /** Prefix for element ids (two forms can share a page: the /waitlist page and the dialog). */
+  id: string
+  source: string
+  plan?: string
+  /** In the dialog: the confirmation gets a Close button. */
+  dialog?: boolean
+}
+const { id, source, plan = '', dialog = false } = Astro.props
+---
+
+<form class="wl" action={`${API_URL}/api/waitlist`} method="post" data-wl-form>
+  <div class="wl__fields">
+    <label class="label wl__label" for={`${id}-email`}>Email</label>
+    <div class="wl__row">
+      <input
+        id={`${id}-email`}
+        class="wl__input"
+        type="email"
+        name="email"
+        required
+        maxlength="254"
+        autocomplete="email"
+        autocapitalize="off"
+        spellcheck="false"
+        inputmode="email"
+        placeholder="you@example.com"
+        aria-describedby={`${id}-note ${id}-msg`}
+        data-wl-email
+      />
+      <button class="btn btn--ink wl__btn" type="submit" data-wl-submit>Join the waitlist</button>
+    </div>
+    <div class="wl__hp" aria-hidden="true">
+      <label>Website <input type="text" name="website" tabindex="-1" autocomplete="off" /></label>
+    </div>
+    <input type="hidden" name="plan" value={plan} data-wl-plan />
+    <input type="hidden" name="source" value={source} data-wl-source />
+    <p class="wl__note" id={`${id}-note`}>Sepia opens to new people in early 2027. We’ll email you once, when it’s your turn.</p>
+  </div>
+  <p class="wl__msg" id={`${id}-msg`} role="status" aria-live="polite" data-wl-msg></p>
+  <div class="wl__done" tabindex="-1" data-wl-done hidden>
+    <p class="wl__done-h">You’re on the list.</p>
+    <p class="wl__note">We’ll email you once, when it’s your turn. No newsletter, and your address is never sent to a broker.</p>
+    {dialog && <button class="btn btn--ghost wl__close" type="button" data-wl-close>Close</button>}
+  </div>
+</form>
+
+<style>
+  .wl { display: grid; gap: 10px; }
+  .wl__fields { display: grid; gap: 10px; }
+  .wl__label { color: var(--muted); }
+  .wl__row { display: grid; gap: 8px; }
+  .wl__input {
+    height: 48px; width: 100%; min-width: 0; padding: 0 14px; border-radius: 4px;
+    border: 1px solid rgb(31 27 24 / 0.24); background: rgb(255 255 255 / 0.55); color: var(--ink);
+    font-family: var(--f-sans); font-size: 1rem; transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease);
+  }
+  .wl__input::placeholder { color: var(--faint); }
+  .wl__input:hover { border-color: rgb(31 27 24 / 0.4); }
+  .wl__input:focus { border-color: var(--ink); background: #fff; }
+  .wl__input:focus-visible { outline: 2px solid var(--sepia); outline-offset: 2px; }
+  .wl__input[aria-invalid='true'] { border-color: var(--sepia); }
+  .wl__btn { width: 100%; }
+  .wl__btn[aria-busy='true'] { opacity: 0.7; cursor: progress; }
+  .wl__note { font-size: 0.875rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+  .wl__msg:empty { display: none; }
+  .wl__msg { font-size: 0.875rem; line-height: 1.45; color: var(--ink); font-weight: 500; }
+  .wl__hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  .wl__done { display: grid; gap: 8px; outline: none; }
+  .wl__done[hidden] { display: none; }
+  .wl__done-h { font-size: 1.25rem; font-weight: 500; letter-spacing: -0.01em; line-height: 1.25; }
+  .wl__close { justify-self: start; margin-top: 8px; }
+  .wl[data-state='done'] .wl__fields { display: none; }
+  @media (min-width: 520px) {
+    .wl__row { grid-template-columns: 1fr auto; }
+    .wl__btn { width: auto; }
+  }
+</style>
+
+<script>
+  // Post as JSON and confirm in place. Every form on the page (dialog and /waitlist page) gets this once.
+  const MESSAGES = {
+    invalid: 'Enter a valid email address.',
+    busy: 'Too many sign-ups from this network. Try again in a little while.',
+    offline: 'Couldn’t reach Sepia. Check your connection and try again.',
+    error: 'Something went wrong on our side. Try again in a minute.',
+  }
+
+  for (const form of document.querySelectorAll<HTMLFormElement>('form[data-wl-form]')) {
+    form.noValidate = true
+    const email = form.querySelector<HTMLInputElement>('[data-wl-email]')!
+    const submit = form.querySelector<HTMLButtonElement>('[data-wl-submit]')!
+    const msg = form.querySelector<HTMLElement>('[data-wl-msg]')!
+    const done = form.querySelector<HTMLElement>('[data-wl-done]')!
+    const say = (text: string) => { msg.textContent = text }
+
+    email.addEventListener('input', () => {
+      if (email.getAttribute('aria-invalid') === 'true' && email.validity.valid) { email.removeAttribute('aria-invalid'); say('') }
+    })
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault()
+      if (submit.getAttribute('aria-busy') === 'true') return
+      const value = email.value.trim()
+      email.value = value
+      if (!value || !email.checkValidity()) {
+        email.setAttribute('aria-invalid', 'true')
+        say(MESSAGES.invalid)
+        email.focus()
+        return
+      }
+      const data = new FormData(form)
+      const body: Record<string, string> = {}
+      for (const [k, v] of data) if (typeof v === 'string' && v.trim()) body[k] = v.trim()
+      submit.setAttribute('aria-busy', 'true')
+      say('')
+      try {
+        const res = await fetch(form.action, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) })
+        if (res.ok) {
+          form.dataset.state = 'done'
+          done.hidden = false
+          done.focus()
+          return
+        }
+        if (res.status === 400) { email.setAttribute('aria-invalid', 'true'); say(MESSAGES.invalid); email.focus() }
+        else say(res.status === 429 ? MESSAGES.busy : MESSAGES.error)
+      } catch {
+        say(MESSAGES.offline)
+      } finally {
+        submit.removeAttribute('aria-busy')
+      }
+    })
+  }
+</script>

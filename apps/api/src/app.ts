@@ -19,6 +19,7 @@ import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
 import { applyListingTaskAnswer, peopleSearchRoutes } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
+import { waitlistRoutes } from './waitlist.ts'
 import { applyTaskAnswer } from './answers.ts'
 import { advance, approveFirstLetters, AUTHORIZATION_VERSION, OnboardingError, sendEmailConfirmation } from './onboarding.ts'
 import { buildDashboard, buildMe, buildRequestDetail } from './views.ts'
@@ -46,7 +47,7 @@ async function input<T>(c: Context, schema: Parser<T>): Promise<T> {
 const MAX_KNOWN_EMAILS = 10
 const normName = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
 
-function clientIp(c: Context): string | null {
+export function clientIp(c: Context): string | null {
   const xff = c.req.header('x-forwarded-for')
   if (xff) return xff.split(',')[0]!.trim() || null
   try {
@@ -81,17 +82,18 @@ export function createApp(deps: Deps) {
     const path = c.req.path.startsWith('/api/emails/confirm') ? '/api/emails/confirm' : c.req.path.replace(/^(\/api\/household\/(?:members|invites)\/)(?!accept$)[^/]+/, '$1:profileId')
     log.info('http', { reqId, method: c.req.method, path, status: c.res.status, ms: Math.round(performance.now() - t0) })
   })
-  app.use(
-    '/api/*',
-    cors({
-      origin: (origin) => (allowedOrigin(deps, origin) ? origin : null),
-      credentials: true,
-      allowHeaders: ['Content-Type', 'Authorization', 'expo-origin', 'x-request-id', PROFILE_HEADER],
-      allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-      exposeHeaders: ['set-auth-token', 'x-request-id', 'content-disposition'],
-      maxAge: 600,
-    }),
-  )
+  const appCors = cors({
+    origin: (origin) => (allowedOrigin(deps, origin) ? origin : null),
+    credentials: true,
+    allowHeaders: ['Content-Type', 'Authorization', 'expo-origin', 'x-request-id', PROFILE_HEADER],
+    allowMethods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+    exposeHeaders: ['set-auth-token', 'x-request-id', 'content-disposition'],
+    maxAge: 600,
+  })
+  // The waitlist is called from the marketing site (SITE_ORIGIN) as well as the app, without credentials.
+  const waitlistOrigin = (origin: string) => env.siteOrigins.includes(origin) || allowedOrigin(deps, origin)
+  const waitlistCors = cors({ origin: (origin) => (waitlistOrigin(origin) ? origin : null), allowHeaders: ['Content-Type'], allowMethods: ['GET', 'POST', 'OPTIONS'], maxAge: 600 })
+  app.use('/api/*', (c, next) => (c.req.path === '/api/waitlist' || c.req.path.startsWith('/api/waitlist/') ? waitlistCors(c, next) : appCors(c, next)))
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse()
     if (err instanceof OnboardingError) return c.json({ error: err.message }, err.status)
@@ -183,6 +185,7 @@ export function createApp(deps: Deps) {
 
   billingWebhookRoute(app, deps)
   marketingPublicRoutes(app, deps)
+  waitlistRoutes(app, deps, { originAllowed: waitlistOrigin, clientIp })
 
   // ── signed in (self: the implicit local user), then scoped to exactly one profile (tenancy.ts) ──
   app.use('/api/*', async (c, next) => {

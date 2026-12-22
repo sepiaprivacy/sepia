@@ -10,6 +10,7 @@
     "migrate": "tsx src/migrate.ts",
     "people-search": "tsx src/people-search-cli.ts",
     "marketing": "tsx src/marketing-cli.ts",
+    "waitlist": "tsx src/waitlist-cli.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

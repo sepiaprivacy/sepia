@@ -43,6 +43,13 @@
       "when": 1797914956373,
       "tag": "0005_marketing",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797916923764,
+      "tag": "0006_waitlist",
+      "breakpoints": true
     }
   ]
 }
