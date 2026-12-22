@@ -27,6 +27,12 @@ export type ProfileInput = z.infer<typeof ProfileInput>
 
 export const AddEmailInput = z.object({ address: z.string().email() })
 export const AuthorizeInput = z.object({ signedName: z.string().min(2).max(120), agree: z.literal(true) })
+/**
+ * POST /api/profile/legal-name: change a legal name that is locked (the authorization was signed, or a scan was run,
+ * under the old one). The request is the new signature: `signedName` is the new name typed again (for a dependent,
+ * the signing adult's own name). -> { ok: true, changed: boolean }; 429 `name_change_limit` (once in 90 days).
+ */
+export const ChangeLegalNameInput = z.object({ legalName: z.string().min(2).max(120), signedName: z.string().min(2).max(120), agree: z.literal(true) })
 
 export const OnboardingStep = z.enum(['profile', 'emails', 'authorize', 'mailbox', 'approve', 'done'])
 export type OnboardingStep = z.infer<typeof OnboardingStep>
@@ -211,8 +217,23 @@ export const FillRequest = z.object({
   goal: z.string(),
   model: z.string().optional(),
   timeoutSeconds: z.number().int().min(30).max(900).default(300),
+  /**
+   * Facts for recognising the right record when a form makes the browser choose one from a list (a people-search
+   * opt-out). Read-only: they are never typed, and the typing guard refuses them like any other text outside `values`.
+   */
+  identify: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
 })
 export type FillRequest = z.infer<typeof FillRequest>
+
+/** The record a run chose from a list, as the page showed it. Code checks it against the listing that was approved. */
+export const PickedRecord = z.object({
+  url: z.string().nullable(),
+  name: z.string(),
+  age: z.number().int().nullable(),
+  locations: z.array(z.string()),
+  relatives: z.array(z.string()),
+})
+export type PickedRecord = z.infer<typeof PickedRecord>
 
 export const FillResult = z.object({
   outcome: FormOutcome,
@@ -223,6 +244,10 @@ export const FillResult = z.object({
   steps: z.number().int(),
   model: z.string(),
   seconds: z.number(),
+  /** The record the run chose from a list, or null when the form took the listing itself. */
+  picked: PickedRecord.nullable().optional(),
+  /** How many records in that list fitted the `identify` facts. More than one: the run must stop, not choose. */
+  fitting: z.number().int().optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 
@@ -389,6 +414,8 @@ export const DependentInput = z.object({
   relationship: z.enum(['child', 'managed_adult']),
   /** The guardian/manager confirms they have the right to act for this person. */
   attest: z.literal(true),
+  /** The statement exactly as the app showed it, so what is stored is what was agreed to. */
+  statement: z.string().min(40).max(1000).optional(),
 })
 
 export const HOUSEHOLD_ROUTES = {
@@ -466,8 +493,9 @@ export const LISTING_STATUSES = ['found', 'confirmed', 'rejected', 'submitted', 
 /**
  * found: matched, waiting for a decision ("Is this you?"). confirmed: approved (by the customer, or auto for a sure
  * match); opt-out due. rejected: not them. submitted: opt-out submitted, nothing more expected. awaiting_email:
- * submitted, the site's confirmation email is expected. opted_out: confirmed by link. removed: a re-scan no longer finds
- * it. reappeared: found again after an opt-out (re-submitted, already approved). manual: blocked on a step Sepia cannot
+ * submitted, the site's confirmation email is expected. opted_out: the site confirmed the request by link, which is
+ * not yet proof that the listing is gone. removed: proven gone (its own page was read and no longer shows the
+ * person). reappeared: found again after it was removed (re-submitted, already approved). manual: blocked on a step Sepia cannot
  * do yet, named in `needs` (phone, account), or waiting for a detail the site's opt-out requires and the person has not
  * given (birthYear, birthDate); the listing keeps its approval and data so it resumes once that is solved. failed: retries used up; handed to the customer. id_refused: the site demanded an ID document; refused
  * in writing and escalated through the letters where a law applies, otherwise recorded.
@@ -480,8 +508,11 @@ export type ListingStatus = (typeof LISTING_STATUSES)[number]
  * encrypted vault) picks up listings in `manual` with these `needs` and resumes the opt-out without searching again.
  * `birthYear` / `birthDate`: the site's opt-out requires it (catalog `formRequires`) and the person has not added it;
  * saving it resumes the opt-out at once.
+ * `pick`: the site's opt-out showed more than one record that could be the person, or the record the browser chose
+ * could not be confirmed as the approved listing. Sepia never guesses; more details (a birth year, a relative) let it
+ * tell the records apart and try again.
  */
-export type ListingNeeds = 'phone' | 'account' | 'birthYear' | 'birthDate'
+export type ListingNeeds = 'phone' | 'account' | 'birthYear' | 'birthDate' | 'pick'
 
 /** `audit`: the free scan. Plain code only, on the sites it can read; it never calls a model. */
 export type ScanTrigger = 'manual' | 'scheduled' | 'retry' | 'audit'
@@ -502,6 +533,8 @@ export interface PeopleSearchListing {
   screenshotUrl: string | null
   firstSeenAt: number
   lastSeenAt: number
+  /** Status `removed` only: when the listing's own page was read and no longer showed the person. */
+  removedAt?: number | null
   /** Latest opt-out attempt. */
   optOut: { at: number; outcome: FormOutcome; notes: string; screenshotUrl: string | null; dryRun: boolean } | null
 }
@@ -514,6 +547,8 @@ export interface PeopleSearchSiteRow {
   status: 'found' | 'possible' | 'not_found' | 'error' | 'skipped' | 'pending'
   note: string
   searchedAt: number | null
+  /** What the site was searched for in the latest scan: "Mary Jones in Columbus, OH", then other names and past cities. */
+  searched?: string[]
   resultsScreenshotUrl: string | null
   /** The site's opt-out needs something we cannot automate (account, phone call). */
   manualOptOut: boolean
@@ -526,7 +561,11 @@ export interface PeopleSearchReport {
   scan: { id: string; status: 'running' | 'done' | 'failed'; trigger: ScanTrigger; startedAt: number; finishedAt: number | null; sitesSearched: number; sitesTotal: number } | null
   /** When the next scheduled scan is due (first scan, then monthly). */
   nextScanAt: number | null
-  totals: { sites: number; found: number; possible: number; notFound: number; optedOut: number }
+  /**
+   * `removed`: listings proven gone (their own page was read and no longer shows the person). `checking`: opt-outs sent
+   * to the site and not yet proven gone. `optedOut` is the old name for `removed`, kept for older clients.
+   */
+  totals: { sites: number; found: number; possible: number; notFound: number; optedOut: number; removed?: number; checking?: number }
   sites: PeopleSearchSiteRow[]
 }
 

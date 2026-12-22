@@ -35,11 +35,23 @@ class FillRequest(BaseModel):
 	model: str | None = None
 	cloudCredentials: CloudCredentials | None = None
 	timeoutSeconds: int = Field(default=300, ge=30, le=900)
+	identify: dict[str, str | list[str]] = Field(default_factory=dict)
+	"""Facts for recognising the right record in a list. Read-only: never typed (the guard allows only `values`)."""
 
 	@field_validator('url')
 	@classmethod
 	def _url(cls, v: str) -> str:
 		return _http_url(v)
+
+
+class PickedRecord(BaseModel):
+	"""The record a run chose from a list, as the page showed it. The caller checks it; this service does not."""
+
+	url: str | None = None
+	name: str
+	age: int | None = None
+	locations: list[str] = Field(default_factory=list)
+	relatives: list[str] = Field(default_factory=list)
 
 
 class FillResult(BaseModel):
@@ -50,6 +62,8 @@ class FillResult(BaseModel):
 	steps: int
 	model: str
 	seconds: float
+	picked: PickedRecord | None = None
+	fitting: int = 0
 
 
 # ───────────── POST /search ─────────────

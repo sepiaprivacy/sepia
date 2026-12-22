@@ -232,7 +232,11 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			refused_inputs=tools.blocked_inputs,
 		)
 	)
-	return result(outcome, notes, final_url=final_url, shot=shot, steps=steps)
+	out = result(outcome, notes, final_url=final_url, shot=shot, steps=steps)
+	# Which record the run chose, as it reported it. The caller checks it against the listing that was approved.
+	if report is not None and req.identify:
+		out.picked, out.fitting = report.picked, max(0, report.fitting)
+	return out
 
 
 async def _close_provider(provider: BrowserProvider) -> None:
