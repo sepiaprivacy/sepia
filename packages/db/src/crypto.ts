@@ -4,7 +4,9 @@
 
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from 'node:crypto'
 
-const PREFIX = 'enc:v1:'
+/** How every encrypted text value starts. */
+export const ENCRYPTED_PREFIX = 'enc:v1:'
+const PREFIX = ENCRYPTED_PREFIX
 
 export interface Cipher {
   encrypt(plain: string): string

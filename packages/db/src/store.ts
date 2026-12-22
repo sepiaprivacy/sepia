@@ -13,10 +13,11 @@ import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, type HouseholdStore } from './households.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
-import { billingEvents, brokerStats, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
+import { billingEvents, brokerStats, customers, deletionLog, entitlements, events, formRuns, heldTurns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
 import { createOpsStore, type OpsStore } from './ops.ts'
 import { createRetentionStore, type RetentionStore } from './retention.ts'
+import { createBackfillStore, type BackfillStore } from './backfill.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
 export interface FileStore {
@@ -134,7 +135,7 @@ export interface StoredFormRun {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -181,10 +182,14 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   // push
   /** `sessionId`: the sign-in session registering the device (null where there is no sign-in: self mode). */
   addPushToken(userId: string, token: string, platform: string, sessionId?: string | null): Promise<void>
-  /** A profile's devices whose sign-in session is still alive. */
+  /**
+   * A profile's devices. A device stays until its sign-in signs out, someone else signs in on it, Expo reports it
+   * gone or the profile is deleted. A session that merely ran out does not end it: the card a customer must answer
+   * often comes weeks after they last opened the app.
+   */
   listPushTokens(userId: string): Promise<{ token: string; platform: string }[]>
-  /** Delete devices whose session is gone; with `requireSession` (cloud) also those registered without one. */
-  prunePushTokens(opts: { requireSession: boolean }): Promise<number>
+  /** Signing out: forget every device this sign-in session registered, for every profile. Returns how many. */
+  removeSessionPushTokens(sessionId: string): Promise<number>
   removePushTokens(tokens: string[]): Promise<void>
   // files
   readFile(key: string): Promise<Buffer | null>
@@ -199,7 +204,8 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
    * Permanently delete every row of one profile, in one transaction: requests, messages, form runs, tasks, events,
    * push tokens, the customer row and its household membership; with `login`, also the Better Auth user (sessions and
    * accounts cascade) and pending magic links for its email. References to the id elsewhere are scrubbed. The mailbox
-   * is tombstoned (HMAC only) for `tombstoneDays`, and a count-only row goes to deletion_log.
+   * is tombstoned (HMAC only) for `tombstoneDays`, and a count-only row goes to deletion_log with a keyed hash of
+   * the id (kept for the same `tombstoneDays`), so a restored backup can be cleaned of this profile again.
    */
   deleteProfile(userId: string, opts: { login: boolean; kind: 'account' | 'dependent'; tombstoneDays: number }): Promise<DeletionCounts>
   /** True while a deleted profile's mailbox is tombstoned: inbound to it is dropped, provisioning must not reuse it. */
@@ -406,6 +412,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...waitlistStore,
     ...createOpsStore(db, cipher, now),
     ...createRetentionStore(db, cipher, now),
+    ...createBackfillStore(db, cipher),
 
     // ───────────── contracts Store ─────────────
 
@@ -817,24 +824,11 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async listPushTokens(userId) {
-      // Only devices whose sign-in session is still alive: signing out deletes the session, which ends notifications.
-      return db
-        .select({ token: pushTokens.token, platform: pushTokens.platform })
-        .from(pushTokens)
-        .where(
-          and(
-            eq(pushTokens.userId, userId),
-            or(isNull(pushTokens.sessionId), sql`exists (select 1 from ${session} s where s.id = ${pushTokens.sessionId} and s.expires_at > now())`),
-          ),
-        )
+      return db.select({ token: pushTokens.token, platform: pushTokens.platform }).from(pushTokens).where(eq(pushTokens.userId, userId))
     },
 
-    async prunePushTokens(opts) {
-      const dead = sql`${pushTokens.sessionId} is not null and not exists (select 1 from ${session} s where s.id = ${pushTokens.sessionId} and s.expires_at > now())`
-      const rows = await db
-        .delete(pushTokens)
-        .where(opts.requireSession ? or(isNull(pushTokens.sessionId), dead) : dead)
-        .returning({ k: pushTokens.token })
+    async removeSessionPushTokens(sessionId) {
+      const rows = await db.delete(pushTokens).where(eq(pushTokens.sessionId, sessionId)).returning({ k: pushTokens.token })
       return rows.length
     },
 
@@ -881,6 +875,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         counts.tasks = (await tx.delete(tasks).where(eq(tasks.userId, userId)).returning({ k: tasks.id })).length
         counts.events = (await tx.delete(events).where(eq(events.userId, userId)).returning({ k: events.id })).length
         counts.pushTokens = (await tx.delete(pushTokens).where(eq(pushTokens.userId, userId)).returning({ k: pushTokens.token })).length
+        await tx.delete(heldTurns).where(eq(heldTurns.userId, userId))
         Object.assign(counts, await peopleSearch.deletePeopleSearch(tx, userId))
         counts.householdMembers = (await tx.delete(householdMembers).where(eq(householdMembers.profileId, userId)).returning({ k: householdMembers.profileId })).length
         // The cached entitlement goes; the subscription itself lives on with the store (Apple, Google, Stripe), where the
@@ -943,7 +938,11 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           counts.mailboxTombstoned = 1
         }
         await tx.delete(mailboxTombstones).where(sql`${mailboxTombstones.expiresAt} < ${at}`)
-        await tx.insert(deletionLog).values({ id: id('del'), at, kind: opts.kind, counts })
+        // Every deletion leaves a keyed hash of the id, mailbox or not (someone who only ran the free audit has none),
+        // so `ops redo-deletions` can find this profile in a restored backup. Kept as long as a tombstone, then emptied.
+        const profileHash = opts.tombstoneDays > 0 ? cipher.digest(userId) : null
+        await tx.update(deletionLog).set({ profileHash: null }).where(and(isNotNull(deletionLog.profileHash), sql`${deletionLog.at} < ${at - opts.tombstoneDays * 86_400_000}`))
+        await tx.insert(deletionLog).values({ id: id('del'), at, kind: opts.kind, counts, profileHash })
         return counts
       })
     },

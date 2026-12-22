@@ -120,26 +120,32 @@ describe.skipIf(!DATABASE_URL)('at rest (Postgres)', () => {
     expect(data).toContainEqual({ note: 'no ids here' })
   })
 
-  describe('push registrations follow the sign-in session', () => {
+  describe('push registrations end with sign-out, not with time', () => {
     const session = async (id: string, userId: string, expires: string) => {
       await db.$client`insert into "user" (id, name, email, email_verified) values (${userId}, '', ${userId + '@example.com'}, true) on conflict do nothing`
       await db.$client`insert into session (id, expires_at, token, user_id) values (${id}, now() + ${expires}::interval, ${'tok-' + id}, ${userId})`
     }
+    const phone = [{ token: 'ExponentPushToken[phone]', platform: 'ios' }]
 
-    it('a device is notified only while the session that registered it exists', async () => {
+    it('a device is still notified after its session ran out, and after that session row is cleaned away', async () => {
       await session('sess_a', 'login_a', '7 days')
       await store.addPushToken('login_a', 'ExponentPushToken[phone]', 'ios', 'sess_a')
-      expect(await store.listPushTokens('login_a')).toEqual([{ token: 'ExponentPushToken[phone]', platform: 'ios' }])
-      // Signing out deletes the session row. Nothing else has to happen for notifications to stop.
-      await db.$client`delete from session where id = 'sess_a'`
-      expect(await store.listPushTokens('login_a')).toEqual([])
-      expect(await store.prunePushTokens({ requireSession: true })).toBe(1)
+      expect(await store.listPushTokens('login_a')).toEqual(phone)
+      // A week without opening the app. The card that needs an answer often comes later than that.
+      await db.$client`update session set expires_at = now() - interval '1 hour' where id = 'sess_a'`
+      expect(await store.listPushTokens('login_a')).toEqual(phone)
+      expect((await store.deleteExpiredAuthRows()).sessions).toBe(1)
+      expect(await store.listPushTokens('login_a')).toEqual(phone)
     })
 
-    it('an expired session counts as signed out', async () => {
-      await session('sess_old', 'login_b', '-1 hour')
-      await store.addPushToken('login_b', 'ExponentPushToken[b]', 'ios', 'sess_old')
+    it('signing out removes what that sign-in registered, for every profile, and nothing else', async () => {
+      await session('sess_b', 'login_b', '7 days')
+      await store.addPushToken('login_b', 'ExponentPushToken[b]', 'ios', 'sess_b')
+      await store.addPushToken('prf_dependent_of_b', 'ExponentPushToken[b]', 'ios', 'sess_b')
+      expect(await store.removeSessionPushTokens('sess_b')).toBe(2)
       expect(await store.listPushTokens('login_b')).toEqual([])
+      expect(await store.listPushTokens('prf_dependent_of_b')).toEqual([])
+      expect(await store.listPushTokens('login_a')).toEqual(phone)
     })
 
     it('the next person to sign in on the same phone takes the device over', async () => {
@@ -157,13 +163,48 @@ describe.skipIf(!DATABASE_URL)('at rest (Postgres)', () => {
       expect(await store.listPushTokens('login_d')).toHaveLength(1)
     })
 
-    it('where there is no sign-in (self-hosted) a registration needs no session', async () => {
-      await store.prunePushTokens({ requireSession: false }) // leftovers of the cases above
+    it('a registration with no session (self-hosted, or made before sessions were recorded) is kept', async () => {
       await store.addPushToken('local', 'ExponentPushToken[local]', 'ios')
-      expect(await store.listPushTokens('local')).toHaveLength(1)
-      expect(await store.prunePushTokens({ requireSession: false })).toBe(0)
+      await store.deleteExpiredAuthRows()
       expect(await store.listPushTokens('local')).toHaveLength(1)
     })
+  })
+
+  it('rows written before a column was encrypted: `encryptExisting` seals them, once', async () => {
+    const sql = db.$client
+    const who = 'user_old_rows'
+    const auth = { signedName: createCipher(KEY).encrypt('Robin Vale'), signedAt: 1, ip: '203.0.113.7', userAgent: 'OldPhone/1.0', version: 'v1' }
+    await sql`insert into customers (user_id, created_at, "authorization") values (${who}, 1, ${JSON.stringify(auth)}::jsonb)`
+    await sql`insert into tasks (id, user_id, kind, title, body, options, status, answer, created_at) values ('task_unsealed', ${who}, 'question', 'Is 12 Elm Street yours?', 'A broker asks about Robin Vale.', '[]'::jsonb, 'done', 'Yes, until 2019', 1)`
+    await sql`insert into events (id, user_id, actor, kind, summary, data, at) values ('evt_unsealed', ${who}, 'agent', 'agent.record_reply', 'Acme replied about Robin Vale', ${JSON.stringify({ quote: 'We hold 12 Elm Street' })}::jsonb, 1)`
+    await sql`insert into events (id, user_id, actor, kind, summary, at) values ('evt_unsealed_nodata', ${who}, 'system', 'deadline', 'Acme: the deadline passed', 1)`
+    await sql`insert into form_runs (id, user_id, ref, outcome, model, steps, seconds, final_url, notes, at) values ('form_unsealed', ${who}, 'req-old', 'submitted', 'm', 1, 1, 'https://broker.example/done?email=robin@example.com', 'Typed Robin Vale', 1)`
+    await sql`insert into messages (id, user_id, direction, message_id, from_addr, to_addr, subject, text, at) values ('msg_unsealed', ${who}, 'in', '<old@broker.example>', 'privacy@broker.example', 'robin.vale.k1@mail.example', ${createCipher(KEY).encrypt('Re: request')}, ${createCipher(KEY).encrypt('Done.')}, 1)`
+    const secrets = ['Elm Street', 'Robin Vale', '2019', 'robin@example.com', 'robin.vale', 'privacy@broker.example', '203.0.113.7', 'OldPhone']
+    const everything = async () => (await Promise.all(['tasks', 'events', 'form_runs', 'messages', 'customers'].map(dump))).join('\n')
+    for (const secret of secrets) expect(await everything()).toContain(secret)
+
+    const counts = await store.encryptExisting(2)
+    // At least these rows (other cases in this file leave old plain rows of their own).
+    for (const [table, n] of Object.entries({ tasks: 1, events: 2, formRuns: 1, messages: 1, authorizations: 1 })) expect(counts[table as keyof typeof counts]).toBeGreaterThanOrEqual(n)
+    const after = await everything()
+    for (const secret of secrets) expect(after).not.toContain(secret)
+    const [task] = await sql`select title, body, answer from tasks where id = 'task_unsealed'`
+    expect(isEncrypted(task!.title) && isEncrypted(task!.body) && isEncrypted(task!.answer)).toBe(true)
+
+    // Everything still reads back as it was written.
+    expect(await store.getTask(who, 'task_unsealed')).toMatchObject({ title: 'Is 12 Elm Street yours?', body: 'A broker asks about Robin Vale.' })
+    expect(await store.eventData(who, 'evt_unsealed')).toEqual({ quote: 'We hold 12 Elm Street' })
+    expect(await store.eventData(who, 'evt_unsealed_nodata')).toBeNull()
+    expect((await store.listEvents(who)).map((e) => e.summary).sort()).toEqual(['Acme replied about Robin Vale', 'Acme: the deadline passed'])
+    expect(await store.getFormRun(who, 'form_unsealed')).toMatchObject({ notes: 'Typed Robin Vale', finalUrl: 'https://broker.example/done?email=robin@example.com' })
+    expect((await store.listMessages(who))[0]).toMatchObject({ from: 'privacy@broker.example', to: 'robin.vale.k1@mail.example', subject: 'Re: request', text: 'Done.' })
+    expect((await store.getCustomer(who))!.authorization).toMatchObject({ signedName: 'Robin Vale', ip: '203.0.113.7', userAgent: 'OldPhone/1.0' })
+
+    // A second run finds nothing, and changes nothing.
+    const before = await everything()
+    expect(await store.encryptExisting()).toEqual({ tasks: 0, events: 0, formRuns: 0, messages: 0, authorizations: 0 })
+    expect(await everything()).toBe(before)
   })
 
   describe('people-search: a listing the person said is not them', () => {

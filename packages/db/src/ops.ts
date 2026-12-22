@@ -2,10 +2,12 @@
 // (last backup, last mail webhook), and the counts the health check turns into alerts (apps/api/src/ops.ts).
 // Counts and times only: nothing here reads a name, an address or a message.
 
+import type { AgentTrigger } from '@sepia/contracts'
 import { eq, gte, isNotNull, sql } from 'drizzle-orm'
+import { user } from './auth-schema.ts'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { customers, mailboxTombstones, opsState } from './schema.ts'
+import { customers, deletionLog, heldTurns, mailboxTombstones, opsState } from './schema.ts'
 
 export interface OpsState {
   value: Record<string, unknown>
@@ -40,11 +42,21 @@ export interface OpsStore {
   opsCounts(opts: { since: number; eventKinds: readonly string[] }): Promise<OpsCounts>
   /** Every live tombstone: the keyed hash of a deleted profile's mailbox and when it lapses. No address. */
   listMailboxTombstones(): Promise<{ addressHash: string; expiresAt: number }[]>
+  /** The keyed hash of the id of every profile deleted in the last `tombstoneDays`, and when. No id. */
+  listDeletedProfileHashes(): Promise<{ profileHash: string; deletedAt: number }[]>
   /**
-   * Profiles whose mailbox matches one of these tombstone hashes. After a backup is restored these are the people
-   * who deleted their data after the backup was taken and are back in the database (apps/api/src/restore.ts).
+   * Profiles and logins in this database that were deleted before: their id, or their mailbox, hashes to one of
+   * these. After a backup is restored these are the people who deleted their data after the backup was taken and are
+   * back in the database (apps/api/src/restore.ts). Matching by id finds those who never had a mailbox.
    */
-  profilesWithTombstonedMailbox(hashes: readonly string[]): Promise<string[]>
+  profilesDeletedBefore(hashes: { mailboxes: readonly string[]; profiles: readonly string[] }): Promise<string[]>
+  /**
+   * Remember a turn that did not run because outgoing work is held: the profile and what woke it. One per profile
+   * and kind of trigger; a later one of the same kind replaces the earlier.
+   */
+  holdTurn(userId: string, trigger: AgentTrigger): Promise<void>
+  /** Take every remembered turn out of the list, to queue them again. */
+  takeHeldTurns(): Promise<{ userId: string; trigger: AgentTrigger }[]>
 }
 
 export const heartbeatKey = (name: string) => `heartbeat:${name}`
@@ -74,11 +86,32 @@ export function createOpsStore(db: Db, cipher: Cipher, now: () => number): OpsSt
     async listMailboxTombstones() {
       return db.select({ addressHash: mailboxTombstones.addressHash, expiresAt: mailboxTombstones.expiresAt }).from(mailboxTombstones).where(gte(mailboxTombstones.expiresAt, now()))
     },
-    async profilesWithTombstonedMailbox(hashes) {
-      const wanted = new Set(hashes)
-      if (!wanted.size) return []
-      const rows = await db.select({ userId: customers.userId, mailbox: customers.mailbox }).from(customers).where(isNotNull(customers.mailbox))
-      return rows.filter((r) => wanted.has(cipher.digest(r.mailbox!.toLowerCase()))).map((r) => r.userId)
+    async listDeletedProfileHashes() {
+      const rows = await db.select({ profileHash: deletionLog.profileHash, deletedAt: deletionLog.at }).from(deletionLog).where(isNotNull(deletionLog.profileHash))
+      return rows.map((r) => ({ profileHash: r.profileHash!, deletedAt: r.deletedAt }))
+    },
+    async profilesDeletedBefore(hashes) {
+      const mailboxes = new Set(hashes.mailboxes)
+      const profiles = new Set(hashes.profiles)
+      if (!mailboxes.size && !profiles.size) return []
+      // Hashes are keyed, so they are computed here, row by row: SQL cannot do it. Only run after a restore.
+      const rows = await db.select({ userId: customers.userId, mailbox: customers.mailbox }).from(customers)
+      const logins = await db.select({ id: user.id }).from(user)
+      const found = new Set<string>()
+      for (const r of rows) if (profiles.has(cipher.digest(r.userId)) || (r.mailbox && mailboxes.has(cipher.digest(r.mailbox.toLowerCase())))) found.add(r.userId)
+      // A login whose profile row is missing is still a person who asked to be deleted.
+      for (const l of logins) if (profiles.has(cipher.digest(l.id))) found.add(l.id)
+      return [...found]
+    },
+
+    async holdTurn(userId, trigger) {
+      // Inbound mail and a people-search run pass checks a plain wake-up does not (runtime.ts), so each kind is kept.
+      const kind = trigger.type === 'user' ? `user:${(trigger.note ?? '').slice(0, 60)}` : trigger.type
+      await db.insert(heldTurns).values({ userId, kind, trigger, at: now() }).onConflictDoUpdate({ target: [heldTurns.userId, heldTurns.kind], set: { trigger, at: now() } })
+    },
+    async takeHeldTurns() {
+      const rows = await db.delete(heldTurns).returning({ userId: heldTurns.userId, trigger: heldTurns.trigger, at: heldTurns.at })
+      return rows.sort((a, b) => a.at - b.at).map((r) => ({ userId: r.userId, trigger: r.trigger }))
     },
 
     async opsCounts({ since, eventKinds }) {
