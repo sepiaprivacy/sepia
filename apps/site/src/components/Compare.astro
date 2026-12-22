@@ -1,5 +1,6 @@
 ---
-// Sepia against the services people usually compare it with. Figures from @sepia/brand COMPETITORS.
+// Sepia against the services people usually compare it with. Rows come from @sepia/brand comparison(), which only
+// returns competitors whose figures were read on the vendor's own page; each row shows that page and the date.
 import type { Competitor } from '@sepia/brand'
 interface Props { rows: Competitor[]; tone?: 'ink' | 'paper' }
 const { rows, tone = 'ink' } = Astro.props
@@ -28,7 +29,7 @@ const { rows, tone = 'ink' } = Astro.props
       </tbody>
     </table>
   </div>
-  <p class="fine cmp__src">Competitor prices and coverage as reported by independent reviews in December 2026 (Gizmodo, Cyberpresso, offlist.me, Paperweight, TechRadar, CrabClear). Plans change often: check each provider’s own site before you decide.</p>
+  <p class="fine cmp__src">Read on each provider’s own page: {rows.filter((c) => c.source).map((c) => `${c.name} on ${c.checkedAt}`).join(', ')}. Plans change often: check their site before you decide. Sepia’s row describes what it does today, not a count of removals.</p>
 </figure>
 
 <style>

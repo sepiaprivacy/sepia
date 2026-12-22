@@ -8,7 +8,7 @@ import GitHubMark from './GitHubMark.astro'
 const by = (id: PlanId) => {
   const groups: Record<PlanId, string[]> = {
     free: ['See it'],
-    sepia: ['Remove it', 'Keep it removed'],
+    sepia: ['Remove it', 'Follow through'],
     family: ['Proof and control'],
     self: ['Remove it'],
   }
@@ -18,8 +18,6 @@ const split = (price: string) => {
   const m = price.match(/^(\$[\d.]+)(.*)$/)
   return m ? { amount: m[1]!, unit: m[2]!.replace('/', 'per ') } : { amount: price, unit: '' }
 }
-// The site's own line for a plan where it tells the story better than the shared tagline in @sepia/brand.
-const taglines: Partial<Record<PlanId, string>> = { sepia: 'Sepia takes you off the market, and keeps you off.' }
 const tiers = PLANS.filter((p) => p.id !== 'self')
 const self = PLANS.find((p) => p.id === 'self')!
 ---
@@ -34,7 +32,7 @@ const self = PLANS.find((p) => p.id === 'self')!
           <p class="label plan__name" id={`plan-${p.id}`}>{p.name}</p>
           <p class="plan__price"><span class="num">{amount}</span>{unit && <span class="label">{unit}</span>}</p>
           <p class="label plan__note">{p.priceNote} · {p.people}</p>
-          <p class="plan__tag">{taglines[p.id] ?? p.tagline}</p>
+          <p class="plan__tag">{p.tagline}</p>
           <ul class="plan__list">
             {p.id === 'family' && <li>Everything in Sepia Privacy</li>}
             {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' && f.label !== 'People covered' ? `${f.label} (${f.plans[p.id]})` : f.label === 'People covered' ? `${f.plans[p.id]} people` : f.label}</li>)}

@@ -1,16 +1,20 @@
 ---
-// The dashboard, redrawn in the site's paper and ink. The structure and wording follow apps/app; broker names are
-// fictional. The activity log ticks while it's on screen (src/scripts/scenes.ts).
+// An example of the dashboard, redrawn in the site's paper and ink. It is an illustration, not a result: the page says
+// so next to it, the broker names are fictional, and every line in the feed is something the product does today
+// (nothing from the rows marked "in testing" or "soon" in @sepia/brand FEATURES). The activity log ticks while it's on
+// screen (src/scripts/scenes.ts).
 import Mark from './Mark.astro'
 import { coverage } from '../lib/registry'
+import { audit } from '../lib/audit'
 import { REF, broker } from '../lib/sample'
 
 const total = coverage.us
+const answered = 214
 const groups = [
-  { key: 'removed', label: 'Removed', n: 214 },
+  { key: 'removed', label: 'Deleted or nothing held', n: answered },
   { key: 'waiting', label: 'Waiting on broker', n: 297 },
   { key: 'needs', label: 'Needs you', n: 1 },
-  { key: 'escalating', label: 'Escalating', n: 19 },
+  { key: 'escalating', label: 'Following up', n: 19 },
 ]
 const queued = total - groups.reduce((s, g) => s + g.n, 0)
 const all = [...groups, { key: 'queued', label: 'Queued', n: queued }]
@@ -18,18 +22,18 @@ const all = [...groups, { key: 'queued', label: 'Queued', n: queued }]
 const feed = [
   { t: '13:05', what: 'Litware Marketing passed its deadline. Reminder sent', ref: 'req-b71a92d3', tone: '' },
   { t: '11:40', what: 'Tailspin Lookup confirmed deletion in writing', ref: 'req-3e8f6c21', tone: 'ok' },
-  { t: '10:02', what: 'Contoso Records asked for a photo ID. Refused; verification details sent instead', ref: 'req-55d2a0fe', tone: 'warn' },
-  { t: '09:21', what: 'Opt-out form filled on Fabrikam People Search, CAPTCHA solved', ref: 'req-9c04e7b1', tone: '', shot: true },
+  { t: '10:02', what: 'Contoso Records asked for a photo ID. Refused in writing', ref: 'req-55d2a0fe', tone: 'warn' },
+  { t: '09:21', what: 'Proseware Data replied that it holds nothing on Jordan', ref: 'req-9c04e7b1', tone: 'ok' },
   { t: '09:14', what: `CCPA request sent to ${broker.name.replace(', Inc.', '')}`, ref: REF, tone: '' },
-  { t: '08:52', what: 'Adatum Directory listing is back. Removal filed again', ref: 'req-7d10ab44', tone: '', shot: true },
+  { t: '08:52', what: `Monthly check: ${audit.count} people-search sites read, 1 possible listing`, ref: 'people-search', tone: '', shot: true },
   { t: '08:30', what: 'Wingtip Data confirmed deletion in writing', ref: 'req-c2e95f08', tone: 'ok' },
 ]
 ---
 
-<div class="ui" role="img" aria-label={`Sepia Privacy dashboard: 214 of ${total} brokers removed, 297 waiting, one decision needed, and a log of what the agent did today.`}>
+<div class="ui" role="img" aria-label={`An example of the Sepia Privacy dashboard with made-up numbers: ${answered} of ${total} brokers answered, 297 waiting, one question for you, and a log of what the agent did today.`}>
   <div class="ui__bar" aria-hidden="true">
     <span class="ui__brand"><Mark size={18} /> Sepia</span>
-    <span class="label ui__url">app.sepiaprivacy.com</span>
+    <span class="label ui__url">Example</span>
     <span class="label ui__who">Jordan K.</span>
   </div>
   <div class="ui__body" aria-hidden="true">
@@ -40,7 +44,7 @@ const feed = [
       </div>
       <div class="card">
         <div class="card__row"><p class="label">Progress</p><p class="label">{total} brokers</p></div>
-        <p class="ui__big"><span class="num" data-removed>214</span> removed</p>
+        <p class="ui__big"><span class="num" data-removed>{answered}</span> answered</p>
         <div class="seg">{all.map((g) => <span class={`seg--${g.key}`} style={`flex:${g.n}`} />)}</div>
         <ul class="legend label">
           {all.map((g) => <li><span class={`sw seg--${g.key}`} />{g.label}<b class="num">{g.n}</b></li>)}
@@ -48,9 +52,9 @@ const feed = [
       </div>
       <div class="card card--needs">
         <p class="label needs__l"><span class="dot"></span>Needs you · 1</p>
-        <p class="needs__t">Ridgeline Data ignored the final notice</p>
-        <p class="needs__b">A complaint for the California Privacy Protection Agency is ready, with all three letters attached. File it in your name?</p>
-        <div class="needs__acts"><span class="b b--ink">Review and file</span><span class="b">Give them a week</span></div>
+        <p class="needs__t">Is this you on Fabrikam People Search?</p>
+        <p class="needs__b">Fabrikam People Search lists Jordan Kim, 41 (Oakland, CA). Name matches. Lists your city. If it is you, we ask Fabrikam People Search to remove it.</p>
+        <div class="needs__acts"><span class="b b--ink">Yes, that’s me</span><span class="b">Not me</span></div>
       </div>
     </div>
     <div class="card ui__side">

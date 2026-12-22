@@ -1,33 +1,37 @@
 ---
-import { brand, COMPETITORS, FEATURES, PLANS, type Cell } from '@sepia/brand'
+import { brand, comparison, FEATURES, LIMITS, PLANS, TESTING, type Cell } from '@sepia/brand'
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import PlanGrid from '../components/PlanGrid.astro'
 import Compare from '../components/Compare.astro'
 import Edge from '../components/Edge.astro'
 import Cta from '../components/Cta.astro'
-import { SITE_URL, monthly, paidPlans, yearlyPrice } from '../lib/site'
-import { registry } from '../lib/registry'
+import { SITE_URL, WAITLIST, monthly, paidPlans, yearlyPrice } from '../lib/site'
+import { coverage } from '../lib/registry'
+import { audit, weeksToWriteAll } from '../lib/audit'
 
 const groups = [...new Set(FEATURES.map((f) => f.group))]
 const family = PLANS.find((p) => p.id === 'family')!
 const single = PLANS.find((p) => p.id === 'sepia')!
 const perPerson = (yearlyPrice(family) / 4).toFixed(2).replace(/\.00$/, '')
+const rivals = comparison(coverage.label)
+// Nobody can buy while the waitlist is on, so search engines are not told the plans are in stock.
+const availability = `https://schema.org/${WAITLIST ? 'PreOrder' : 'InStock'}`
 const mark = (v: Cell) => (typeof v === 'string' ? { text: v, label: v } : v ? { text: 'Yes', label: 'Included' } : { text: '—', label: 'Not included' })
 
 const jsonLd = [{
   '@context': 'https://schema.org',
   '@type': 'Product',
   name: brand.name,
-  description: 'Data broker removal by an AI agent: legal deletion letters, web forms, deadlines, escalation and monthly re-scans.',
+  description: 'Data broker removal requests by an AI agent: deletion letters, replies answered, deadlines tracked and a monthly re-check of people-search sites.',
   brand: { '@type': 'Brand', name: brand.name },
   url: `${SITE_URL}/pricing`,
-  offers: PLANS.map((p) => ({ '@type': 'Offer', name: p.name, price: yearlyPrice(p), priceCurrency: 'USD', url: `${SITE_URL}/pricing`, availability: 'https://schema.org/InStock' })),
+  offers: PLANS.map((p) => ({ '@type': 'Offer', name: p.name, price: yearlyPrice(p), priceCurrency: 'USD', url: `${SITE_URL}/pricing`, availability })),
 }]
 ---
 
 <Base title="Data broker removal pricing" og="pricing" description={`Sepia Privacy pricing: a free audit, ${single.price} for one person (${monthly(single)}), ${family.price} for a household of up to four, or free and open source if you host it yourself.`} jsonLd={jsonLd}>
-  <PageHead label="Pricing" shape="coin" title="See who’s selling you, free. Sepia takes it from there." lede={`The audit shows where you’re listed for sale, with screenshots, and who the ${registry.brokers} registered brokers are. A plan takes you off the market and keeps you off. Cancel any time; your letters and evidence stay yours to export.`} />
+  <PageHead label="Pricing" shape="coin" title={`Check ${audit.count} people-search sites, free. Then Sepia writes to the brokers.`} lede={`The free audit reads ${audit.count} people-search sites and shows what it finds, with screenshots. A plan sends a deletion letter to each of the ${coverage.emailLabel} brokers on Sepia’s list that take email, reads the replies and follows each request to an answer. Cancel any time; your letters and replies stay yours to export.`} />
 
   <Edge from="paper" />
   <section class="ink plans-sec" aria-labelledby="plans-h">
@@ -37,15 +41,15 @@ const jsonLd = [{
       <div class="notes">
         <div>
           <h3 class="label label--lg">Yearly or monthly</h3>
-          <p>{paidPlans.map((p) => `${p.name} is ${p.price}, or ${monthly(p)} billed monthly`).join('. ')}. Yearly is cheaper because removal is a yearly job: brokers buy fresh copies of your data, and the monthly re-scans are what keep you off the market.</p>
+          <p>{paidPlans.map((p) => `${p.name} is ${p.price}, or ${monthly(p)} billed monthly`).join('. ')}. Yearly is cheaper because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and people-search sites are checked again every month.</p>
         </div>
         <div>
           <h3 class="label label--lg">Sepia Family</h3>
-          <p>Up to four people in one household for {family.price}, about ${perPerson} each. Everyone gets their own profile, letters and private mailbox, so a broker never links you together because of us. One dashboard shows everyone’s progress.</p>
+          <p>Up to four people in one household for {family.price}, about ${perPerson} each. Everyone gets their own profile, letters and private mailbox, so no letter names another member of the household. The household’s owner and admins see each member’s progress totals.</p>
         </div>
         <div>
           <h3 class="label label--lg">Self-hosted is really free</h3>
-          <p>Same agent, same letters, on your own computer with your own mailbox and AI key. You pay your model provider directly, usually a few dollars in the first month. <a href="/self-host">How to run it</a></p>
+          <p>Same agent, same letters, on your own computer with your own mailbox and your own OpenRouter key. You pay the AI provider directly. We have not measured a typical month yet. <a href="/self-host">How to run it</a></p>
         </div>
       </div>
     </div>
@@ -55,7 +59,7 @@ const jsonLd = [{
   <section class="wrap matrix-sec" aria-labelledby="matrix">
     <div class="matrix-head">
       <h2 id="matrix" class="h2">What each plan includes</h2>
-      <p class="label">{FEATURES.length} rows, from the same list the app uses</p>
+      <p class="label">{FEATURES.length} rows, from the same list the app uses · “{TESTING}” means built but not yet proven on real sites</p>
     </div>
     <div class="scroller" tabindex="0" role="region" aria-labelledby="matrix">
       <table class="matrix">
@@ -78,7 +82,11 @@ const jsonLd = [{
         ))}
       </table>
     </div>
-    <Compare rows={COMPETITORS} tone="paper" />
+    <div class="limits">
+      <h2 id="limits" class="h2">What Sepia can’t do yet</h2>
+      <ul>{LIMITS.map((l) => <li>{l}</li>)}</ul>
+    </div>
+    {rivals.length > 0 && <Compare rows={rivals} tone="paper" />}
   </section>
 
   <Cta secondary={{ href: '/how-it-works', label: 'How it works' }} />
@@ -93,6 +101,9 @@ const jsonLd = [{
   @media (min-width: 900px) { .notes { grid-template-columns: repeat(3, 1fr); gap: 48px; } }
 
   .matrix-sec { padding-block: 48px 96px; }
+  .limits { margin-top: 72px; max-width: 760px; }
+  .limits ul { list-style: none; margin-top: 20px; }
+  .limits li { padding: 12px 0; border-top: 1px dashed var(--line); color: var(--muted); }
   .matrix-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 32px; }
   .matrix-head .label { color: var(--faint); }
   .scroller { overflow-x: auto; }

@@ -1,5 +1,6 @@
 ---
 import Legal from '../layouts/Legal.astro'
+import { packetSoon, phoneAppsSoon, TESTING } from '@sepia/brand'
 import { legal, operator } from '../lib/legal'
 import { links } from '../lib/site'
 const mail = `mailto:${legal.email}`
@@ -9,12 +10,13 @@ const mail = `mailto:${legal.email}`
   <p>These terms are an agreement between you and {operator} (“Sepia”, “we”, “us”). They cover sepiaprivacy.com, the Sepia apps and the hosted service. By creating an account or using the service, you agree to them. If you do not agree, please do not use the service. Our <a href="/privacy">privacy policy</a> explains how we handle personal information.</p>
 
   <h2>1. What Sepia does</h2>
-  <p>Sepia looks for your information on people-search sites and, depending on your plan, asks data brokers and people-search sites to delete it or stop selling it. It sends letters, fills in forms, reads replies, follows up, and prepares complaints for your approval. Much of this is done by automated software, including AI.</p>
+  <p>Sepia looks for your information on people-search sites and, depending on your plan, asks data brokers and people-search sites to delete it or stop selling it. It sends letters, reads replies and follows up. Filling in web forms and people-search opt-outs are {TESTING}: our <a href="/pricing">pricing page</a> marks every feature that is in testing or not built yet, and that page is part of the description of the service. When a broker still refuses, Sepia marks the request ready for a complaint{packetSoon() ? '' : ' and prepares a packet of the correspondence'}; you file any complaint yourself, and Sepia never files one in your name. Much of the work is done by automated software, including AI.</p>
 
   <h2>2. What we can’t promise</h2>
   <ul>
     <li><strong>We are not a law firm.</strong> We do not give legal advice, and using Sepia does not create an attorney-client relationship. Our letters are standard requests made on your instructions.</li>
-    <li><strong>We do not control brokers.</strong> A broker may refuse, delay, fail to find you, or publish your information again. Some information, such as public records and news, may be exempt from deletion.</li>
+    <li><strong>We do not control brokers.</strong> A broker may refuse, delay, fail to find you, or publish your information again. Some information, such as public records and news, may be exempt from deletion. We do not promise that any broker deletes your information.</li>
+    <li><strong>The law differs by place.</strong> Our letters name a privacy law only where we have one on file for where you live. Elsewhere they are polite requests that a broker may decline. What a law requires of a particular broker is a legal question we do not answer.</li>
     <li><strong>We cannot find everything.</strong> Coverage changes, searches can miss listings, and automated matching can make mistakes. Please check anything the app asks you to confirm.</li>
     <li><strong>We do not prevent every harm.</strong> Sepia reduces exposure. It does not guarantee protection from identity theft, fraud, stalking or harassment, and it is not an emergency service. If you are in danger, contact your local emergency number.</li>
   </ul>
@@ -23,9 +25,9 @@ const mail = `mailto:${legal.email}`
   <p>You must be at least 18 and able to enter a contract. Give us accurate information, keep it up to date, and keep access to your email account secure, because that is how you sign in. Tell us promptly if you think someone else has used your account.</p>
 
   <h2>4. Your authorization</h2>
-  <p>Before we send requests for you, you sign an authorization in the app. It appoints Sepia as your authorized agent for the limited purpose it describes. You agree to sign electronically and to receive records electronically; you can download a copy with your data export.</p>
+  <p>Before we send requests for you, you sign an authorization in the app. It appoints Sepia as your authorized agent for the limited purpose it describes. You agree to sign electronically and to receive records electronically; your data export includes the record of your signature (the name you signed with, when, and the version you signed).</p>
   <p>You allow us to share the details needed for a request with the companies we contact, to receive and answer their replies at your Sepia mailbox, and to complete their forms and verification steps.</p>
-  <p>You can withdraw your authorization at any time in Settings or by emailing us. We will then stop new requests, but we cannot recall those already sent.</p>
+  <p>You can withdraw your authorization at any time by emailing us. Pausing the agent in Settings stops all sending at once. After you withdraw we stop new requests, but we cannot recall those already sent.</p>
 
   <h2>5. Families and dependents</h2>
   <p>Each adult in a household uses their own account and signs their own authorization. You may add a dependent only if you are their parent or legal guardian, or are legally authorized to act for them. You confirm that is true whenever you add one, and you must tell us if it changes. The household owner is responsible for the plan and can remove members.</p>
@@ -53,6 +55,7 @@ const mail = `mailto:${legal.email}`
 
   <h2>8. Your information and our software</h2>
   <p>Your information stays yours. You give us permission to use it only as needed to run the service, as described in the privacy policy.</p>
+  <p>We do not sell personal information collected through Sepia, and we do not share it for advertising. This commitment stays with the information: it survives any later change to these terms or to the privacy policy, and it binds anyone who takes over the service. Changing it for information already collected would need your fresh, explicit consent.</p>
   <p>Sepia’s source code is available on <a href={links.repo} target="_blank" rel="noopener noreferrer">GitHub</a> under the MIT License, and that license governs your use of the code. These terms govern the hosted service. The Sepia name, logo and mascot are not licensed to you by either.</p>
 
   <h2>9. Pausing, ending and changing the service</h2>
@@ -72,11 +75,11 @@ const mail = `mailto:${legal.email}`
   <p>Please email us first. We will both try in good faith to resolve the problem within 30 days. If we cannot, either of us may go to court, including small claims court where it qualifies. These terms are governed by the law of the place where you live, and claims may be brought in the courts there. You do not have to use arbitration, and you do not waive any right to a jury or to take part in a class action.</p>
 
   <h2>14. Apps from Apple and Google</h2>
-  <p>If you use our iPhone or iPad app, this agreement is with us, not Apple. Apple grants no warranty for the app and has no duty to maintain or support it, or to handle claims about it, including product liability, legal compliance, consumer protection and intellectual property claims. If the app fails to meet a warranty that applies, you may tell Apple and it may refund the app’s purchase price; Apple has no other warranty obligation. You may use the app on Apple devices you own or control, as the App Store terms allow. You confirm that you are not in a country under a US embargo or on a US restricted-party list. Apple and its subsidiaries are third-party beneficiaries of these terms and may enforce them. If you use our Android app, Google Play’s terms also apply.</p>
+  <p>{phoneAppsSoon() && 'There are no iPhone or Android apps yet; this section applies once there are. '}If you use our iPhone or iPad app, this agreement is with us, not Apple. Apple grants no warranty for the app and has no duty to maintain or support it, or to handle claims about it, including product liability, legal compliance, consumer protection and intellectual property claims. If the app fails to meet a warranty that applies, you may tell Apple and it may refund the app’s purchase price; Apple has no other warranty obligation. You may use the app on Apple devices you own or control, as the App Store terms allow. You confirm that you are not in a country under a US embargo or on a US restricted-party list. Apple and its subsidiaries are third-party beneficiaries of these terms and may enforce them. If you use our Android app, Google Play’s terms also apply.</p>
 
   <h2>15. General</h2>
   <p>We may update these terms. We will post the new version here and tell you by email or in the app before a significant change takes effect. If you do not agree, you can cancel and close your account before then. If part of these terms cannot be enforced, the rest still applies. Not enforcing a term is not giving it up. You may not transfer your account; we may transfer this agreement to a successor that takes on our obligations. These terms, the privacy policy and any authorization you sign are the whole agreement about the service.</p>
 
   <h2>16. Contact</h2>
-  <p>Questions or legal notices: <a href={mail}>{legal.email}</a>.{legal.address && ` Post: ${legal.entity || 'Sepia Privacy'}, ${legal.address}.`}</p>
+  <p>Questions or legal notices: <a href={mail}>{legal.email}</a>.{legal.complete && ` Post: ${legal.entity}, ${legal.address}.`}</p>
 </Legal>
