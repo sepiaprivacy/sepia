@@ -144,6 +144,13 @@ export function createApp(deps: Deps) {
       log.warn('sign-in link rate limited', { reqId: c.get('reqId') })
       return tooMany(c, rate, 'Too many sign-in links were asked for. Try again in a few minutes.')
     })
+    // Signing out ends notifications on that device: what this sign-in registered goes before the session does.
+    // (A session that only ran out keeps its devices: push.ts says why.)
+    app.post('/api/auth/sign-out', async (c, next) => {
+      const session = await auth.api.getSession({ headers: c.req.raw.headers }).catch(() => null)
+      if (session) await store.removeSessionPushTokens(session.session.id)
+      return next()
+    })
     app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
   }
 

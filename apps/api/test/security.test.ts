@@ -4,8 +4,10 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BrowserClient, Me } from '@sepia/contracts'
+import { TOO_MANY_SIGNUPS } from '../src/auth.ts'
 import { loadEnv } from '../src/env.ts'
 import { MAX_BODY, MAX_WEBHOOK_BODY } from '../src/limits.ts'
+import { runRetention } from '../src/retention.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const ORIGIN = 'http://localhost:8081'
@@ -83,21 +85,55 @@ describe.skipIf(!DATABASE_URL)('sessions: a copy of the database is not a way in
     }
   })
 
-  it('signing out ends notifications on that device', async () => {
+  it('a device keeps its notifications when the session runs out, and loses them on sign-out', async () => {
+    const sql = h.deps.db.$client
     const token = await h.signIn('nia@example.com')
-    const me = (await h.callAs<Me>(token, 'GET', '/api/me')).json
-    expect((await h.callAs(token, 'POST', '/api/push-token', { token: 'ExponentPushToken[nia-phone]', platform: 'ios' })).status).toBe(200)
-    pushes.length = 0
-    await h.deps.store.addTask(me.user!.id, { ref: null, kind: 'question', title: 'A question', body: 'With details.', options: ['Yes'] })
-    await new Promise((r) => setTimeout(r, 50))
-    expect(pushes).toHaveLength(1)
+    const userId = (await h.callAs<Me>(token, 'GET', '/api/me')).json.user!.id
+    const register = (as: string) => h.callAs(as, 'POST', '/api/push-token', { token: 'ExponentPushToken[nia-phone]', platform: 'ios' })
+    /** How many notifications one new card causes. */
+    const pushesFor = async (title: string) => {
+      pushes.length = 0
+      await h.deps.store.addTask(userId, { ref: null, kind: 'question', title, body: 'With details.', options: ['Yes'] })
+      await new Promise((r) => setTimeout(r, 50))
+      return pushes.length
+    }
+    expect((await register(token)).status).toBe(200)
+    expect(await pushesFor('A question')).toBe(1)
 
-    expect((await h.callAs(token, 'POST', '/api/auth/sign-out', {})).status).toBe(200)
+    // A week passes without opening the app: the session has run out. A broker's reply comes now.
+    await sql`update session set expires_at = now() - interval '1 minute' where user_id = ${userId}`
     expect((await h.callAs(token, 'GET', '/api/me')).status).toBe(401)
-    pushes.length = 0
-    await h.deps.store.addTask(me.user!.id, { ref: null, kind: 'question', title: 'Another question', body: 'More details.', options: ['Yes'] })
-    await new Promise((r) => setTimeout(r, 50))
-    expect(pushes).toHaveLength(0)
+    expect(await pushesFor('A broker replied')).toBe(1)
+    // The dead session row is removed (by the next request that presents it, or by the nightly clean-up). The device stays.
+    await runRetention(h.deps)
+    expect((await sql`select count(*)::int as n from session where user_id = ${userId}`)[0]!.n).toBe(0)
+    expect(await pushesFor('Is this you?')).toBe(1)
+
+    // They sign in again and the app registers the device again by itself: still one device, one notification.
+    const again = await h.signIn('nia@example.com')
+    expect((await register(again)).status).toBe(200)
+    expect(await pushesFor('Another question')).toBe(1)
+
+    // Signing out is what ends it.
+    expect((await h.callAs(again, 'POST', '/api/auth/sign-out', {})).status).toBe(200)
+    expect((await h.callAs(again, 'GET', '/api/me')).status).toBe(401)
+    expect(await pushesFor('After sign-out')).toBe(0)
+    expect((await sql`select count(*)::int as n from push_tokens where user_id = ${userId}`)[0]!.n).toBe(0)
+  })
+
+  it('signing out on one device leaves the other device notified; a device registered before sessions were recorded is kept', async () => {
+    const sql = h.deps.db.$client
+    const phone = await h.signIn('odo@example.com')
+    const userId = (await h.callAs<Me>(phone, 'GET', '/api/me')).json.user!.id
+    const tablet = await h.signIn('odo@example.com')
+    await h.callAs(phone, 'POST', '/api/push-token', { token: 'ExponentPushToken[odo-phone]', platform: 'ios' })
+    await h.callAs(tablet, 'POST', '/api/push-token', { token: 'ExponentPushToken[odo-tablet]', platform: 'ios' })
+    // As the rows of people who registered before this release look: no session recorded.
+    await sql`insert into push_tokens (user_id, token, platform, session_id, created_at) values (${userId}, 'ExponentPushToken[odo-old]', 'android', null, 1)`
+
+    expect((await h.callAs(phone, 'POST', '/api/auth/sign-out', {})).status).toBe(200)
+    await runRetention(h.deps)
+    expect((await h.deps.store.listPushTokens(userId)).map((t) => t.token).sort()).toEqual(['ExponentPushToken[odo-old]', 'ExponentPushToken[odo-tablet]'])
   })
 
   it('answers only pages of the app: a request from another site is refused before it does anything', async () => {
@@ -128,7 +164,7 @@ describe.skipIf(!DATABASE_URL)('sessions: a copy of the database is not a way in
 describe.skipIf(!DATABASE_URL)('rate limits on the routes that send email', () => {
   let h: Harness
   beforeAll(async () => {
-    h = await setup('dev', { env: { RATE_LIMIT_SIGN_IN_PER_IP: '4', RATE_LIMIT_SIGN_UPS_PER_IP: '2', RATE_LIMIT_EMAILS_PER_ADDRESS: '2', RATE_LIMIT_EMAILS_PER_LOGIN: '4' } })
+    h = await setup('dev', { env: { RATE_LIMIT_SIGN_IN_PER_IP: '5', RATE_LIMIT_SIGN_UPS_PER_IP: '2', RATE_LIMIT_EMAILS_PER_ADDRESS: '2', RATE_LIMIT_EMAILS_PER_LOGIN: '4' } })
   })
   afterAll(async () => {
     await h?.close()
@@ -150,25 +186,46 @@ describe.skipIf(!DATABASE_URL)('rate limits on the routes that send email', () =
 
   it('sign-in links: a limit per network address, whatever the email addresses', async () => {
     const ip = '198.51.100.20'
-    for (let i = 0; i < 4; i++) expect((await ask(`victim${i}@example.com`, ip)).status).toBe(200)
-    expect((await ask('victim4@example.com', ip)).status).toBe(429)
-    expect(sentTo('victim4@example.com')).toBe(0)
-    expect((await ask('victim4@example.com', '198.51.100.21')).status).toBe(200)
+    for (let i = 0; i < 5; i++) expect((await ask(`victim${i}@example.com`, ip)).status).toBe(200)
+    expect((await ask('victim5@example.com', ip)).status).toBe(429)
+    expect(sentTo('victim5@example.com')).toBe(0)
+    expect((await ask('victim5@example.com', '198.51.100.21')).status).toBe(200)
   })
 
-  it('new accounts: a limit per network address per day', async () => {
+  it('new accounts: a limit per network address per day, and the person is told the real reason', async () => {
     const ip = '198.51.100.30'
-    const signUp = async (email: string) => {
-      await ask(email, '198.51.100.99') // asking is limited apart; this case is about creating the account
+    const open = async (email: string) => {
       const link = h.mail.lastTo(email)!.text.match(/https?:\/\/\S+/)![0]
-      const res = await h.app.request(link, { headers: { origin: ORIGIN, 'x-forwarded-for': ip } })
-      return res.headers.get('set-auth-token')
+      return h.app.request(link, { headers: { origin: ORIGIN, 'x-forwarded-for': ip } })
     }
-    expect(await signUp('new1@example.com')).toBeTruthy()
-    expect(await signUp('new2@example.com')).toBeTruthy()
-    expect(await signUp('new3@example.com')).toBeNull()
+    // Three people on one carrier address ask for a link while the address still has room (the limit here is 2).
+    const asked = await Promise.all(['new1@example.com', 'new2@example.com', 'new3@example.com'].map((email) => ask(email, ip)))
+    for (const a of asked) expect(a.status).toBe(200)
+    expect((await open('new1@example.com')).headers.get('set-auth-token')).toBeTruthy()
+    expect((await open('new2@example.com')).headers.get('set-auth-token')).toBeTruthy()
+    // The third link was sent in good faith but the address is now full: no account, and the app is told why
+    // (it used to be told nothing, and showed "that link has expired").
+    const third = await open('new3@example.com')
+    expect(third.headers.get('set-auth-token')).toBeNull()
+    expect(third.status).toBe(302)
+    expect(new URL(third.headers.get('location')!).searchParams.get('error')).toBe(TOO_MANY_SIGNUPS)
     const users = await h.deps.db.$client`select email from "user" where email like 'new%@example.com' order by email`
     expect(users.map((u) => u.email)).toEqual(['new1@example.com', 'new2@example.com'])
+
+    // From now on a new person on that address gets no dead link: the email itself says what happened. The API's
+    // answer is the same as for anyone, so it cannot be used to find out who has an account.
+    const fourth = await ask('new4@example.com', ip)
+    expect(fourth.status).toBe(200)
+    expect(fourth.json).toEqual(asked[0]!.json)
+    const notice = h.mail.lastTo('new4@example.com')!
+    expect(notice.text).toMatch(/Too many new accounts were started from this network today/)
+    expect(notice.text).not.toMatch(/https?:\/\//)
+    // Someone who already has an account still gets a working link from the same address.
+    expect((await ask('new1@example.com', ip)).status).toBe(200)
+    expect((await open('new1@example.com')).headers.get('set-auth-token')).toBeTruthy()
+    // Asking did not use up the count: another network address is unaffected.
+    expect((await ask('new5@example.com', '198.51.100.31')).status).toBe(200)
+    expect(h.mail.lastTo('new5@example.com')!.text).toMatch(/https?:\/\//)
   })
 
   it('confirmation emails: a limit per address and per login', async () => {

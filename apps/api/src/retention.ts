@@ -19,13 +19,12 @@ export interface RetentionCounts {
   files: number
   sessions: number
   signInLinks: number
-  pushTokens: number
   staleScans: number
 }
 
 export async function runRetention(deps: Pick<Deps, 'env' | 'store' | 'log'>, now = Date.now()): Promise<RetentionCounts> {
   const { env, store, log } = deps
-  const counts: RetentionCounts = { rejectedListings: 0, resultScreenshots: 0, files: 0, sessions: 0, signInLinks: 0, pushTokens: 0, staleScans: 0 }
+  const counts: RetentionCounts = { rejectedListings: 0, resultScreenshots: 0, files: 0, sessions: 0, signInLinks: 0, staleScans: 0 }
   const remove = async (key: string) => {
     await store.deleteFile(key)
     counts.files++
@@ -52,11 +51,10 @@ export async function runRetention(deps: Pick<Deps, 'env' | 'store' | 'log'>, no
   }
 
   // Sign-in leftovers: ended sessions, and sign-in links past their 15 minutes (each row holds an email address).
+  // The devices those sessions registered for notifications stay (push.ts): signing out removes them, time does not.
   const auth = await store.deleteExpiredAuthRows()
   counts.sessions = auth.sessions
   counts.signInLinks = auth.verifications
-  // Devices whose sign-in is gone get no notifications (the store already skips them); forget them altogether.
-  counts.pushTokens = await store.prunePushTokens({ requireSession: env.mode !== 'self' })
   counts.staleScans = await store.failStaleScans(now - STALE_SCAN_MS, QUEUES.scan)
 
   log.info('retention run done', { ...counts })
