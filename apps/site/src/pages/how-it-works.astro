@@ -3,10 +3,10 @@ import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import Sheet from '../components/Sheet.astro'
 import Cta from '../components/Cta.astro'
-import { LIMITS, packetSoon } from '@sepia/brand'
+import { LIMITS, optOutsSoon, packetSoon } from '@sepia/brand'
 import { LAWS, REMINDER_GRACE_DAYS, NOTICE_GRACE_DAYS } from '@sepia/core'
 import { coverage } from '../lib/registry'
-import { audit, LETTERS_PER_DAY, LISTING_SHOTS, weeksToWriteAll } from '../lib/audit'
+import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from '../lib/audit'
 import { COUNSEL_REVIEWED } from '../lib/legal'
 import { profile, reminderLetter, sentLabel, REF, timeline } from '../lib/sample'
 
@@ -16,6 +16,7 @@ const usStates = laws.filter((l) => l.region === 'US')
 const abroad = laws.filter((l) => l.region !== 'US')
 const noSection = laws.filter((l) => !l.verified).length
 const packet = packetSoon()
+const optOuts = !optOutsSoon()
 
 // The clock, to scale: response window, then reminder grace, then final-notice grace.
 const reminderDay = ca.responseDays + 1
@@ -51,7 +52,7 @@ const never = [
 ]
 
 const toc = [
-  ['audit', 'The audit'], ['authorize', 'Authorization'], ['mailbox', 'Your mailbox'], ['letters', 'The letters'], ['clock', 'The clock'],
+  ['authorize', 'Authorization'], ['mailbox', 'Your mailbox'], ['audit', 'The audit'], ['letters', 'The letters'], ['clock', 'The clock'],
   ['replies', 'Replies'], ['forms', 'Web forms'], ['escalation', 'Complaints'], ['stay', 'Checking again'], ['limits', 'What it can’t do yet'], ['never', 'Never'],
 ]
 ---
@@ -66,20 +67,11 @@ const toc = [
     </nav>
 
     <article class="doc__body">
-      <section id="audit" class="s">
-        <h2 class="s__h">The audit</h2>
-        <div class="prose">
-          <p>Give your name and state, and your city if you like. Sepia reads {audit.count} people-search sites with plain code: {audit.list}. It saves a screenshot of each results page and of up to {LISTING_SHOTS} listings per site that may be you.</p>
-          <p>Sepia’s catalog has {audit.catalog} people-search sites. The audit does not read the other {audit.notScanned}: plain code cannot read them, and most turn automated browsers away. Your report names every one and says “not scanned”, so a clean audit is not mistaken for proof that you are not listed. With a plan, Sepia also tries those sites with an AI-driven browser. That search is in testing and many sites turn it away.</p>
-          <p>The audit is free and doesn’t ask for a card.</p>
-        </div>
-      </section>
-
       <section id="authorize" class="s">
         <h2 class="s__h">Authorization</h2>
         <div class="prose">
-          <p>Before any letter goes out, you sign a one-page authorization that lets Sepia send deletion and opt-out requests in your name and handle the replies. The letters themselves are written in your name.</p>
-          <p>Every email address is confirmed before it can appear in a letter: your sign-in address when you sign in, any other with a link. You can pause the agent in Settings at any time, which stops all sending. To withdraw the authorization, write to us and we stop for good.</p>
+          <p>Setup starts with your name, your state, and your city if you like. Before the audit runs or any letter goes out, you sign a one-page authorization that lets Sepia send deletion and opt-out requests in your name and handle the replies. The letters themselves are written in your name.</p>
+          <p>Every email address is confirmed before it can appear in a letter{SIGN_IN_EMAIL_IN_LETTERS ? ': your sign-in address when you sign in, any other with a link. Your sign-in address is always on the list today' : ', with a link sent to that address'}. You can pause the agent in Settings at any time, which stops all sending. To withdraw the authorization, write to us and we stop for good.</p>
         </div>
       </section>
 
@@ -89,6 +81,15 @@ const toc = [
           <p>Sepia creates an address just for this, like <span class="ref">{profile.replyTo}</span>. Every letter goes out from it and asks the broker to reply to it, so replies, verification links and “we’re sorry to see you go” emails land there and not in your inbox.</p>
           <p>The letter also lists the email addresses on your profile that are confirmed for letters, because brokers match records by email. A broker can see those addresses. Sepia never connects to your own inbox.</p>
           <p>Each incoming message is checked against the broker’s real domains before the agent reads it, so a spoofed “please confirm your identity” email can’t steer it.</p>
+        </div>
+      </section>
+
+      <section id="audit" class="s">
+        <h2 class="s__h">The audit</h2>
+        <div class="prose">
+          <p>The audit runs at the end of setup, after you sign the authorization and approve the start. Sepia searches with your name and state, and your city if you gave one. It reads {audit.count} people-search sites with plain code: {audit.list}. It saves a screenshot of each results page, and shows you a screenshot of up to {LISTING_SHOTS} listings per site that may be you.{AUDIT_MAY_USE_AI && ' If a listing is unclear, an AI model may open it to tell people with your name apart.'}</p>
+          <p>Sepia’s catalog has {audit.catalog} people-search sites. The audit does not read the other {audit.notScanned}: plain code cannot read them, and most turn automated browsers away. Your report names every one and says “not scanned”, so a clean audit is not mistaken for proof that you are not listed. With a plan, Sepia also tries those sites with an AI-driven browser. That search is in testing and many sites turn it away.</p>
+          <p>The audit is free and doesn’t ask for a card.</p>
         </div>
       </section>
 
@@ -140,7 +141,9 @@ const toc = [
         <div class="prose">
           <p>Some brokers take requests only through a web form, and most people-search sites take opt-outs only through theirs. Sepia has a browser agent that opens the form, fills it with values from your profile and saves a screenshot. It cannot upload files. It may tick a box such as “I am authorized to act for this person” or “I agree to the privacy policy”, and nothing that would be untrue.</p>
           <p>This part is built and in testing. It has not yet been proven on enough real sites to promise a result, and many sites block automated browsers or put a human check (CAPTCHA) in the way. Sepia cannot promise to get through one. When a form fails, the attempt is recorded with what happened, tried again later, and tracked so we can fix it.</p>
-          <p>For a people-search site, the hosted service sends an opt-out only for a listing you confirmed is you. Some opt-outs end in a phone call, a text message or an account on the site{audit.handOff.length > 0 && ` (${audit.handOff.join(', ')} today)`}. Sepia cannot do those yet and tells you so.</p>
+          {optOuts
+            ? <p>For a people-search site, the hosted service sends an opt-out only for a listing you confirmed is you. Some opt-outs end in a phone call, a text message or an account on the site{audit.handOff.length > 0 && ` (${audit.handOff.join(', ')} today)`}. Sepia cannot do those yet and tells you so.</p>
+            : <p>The hosted service does not send people-search opt-outs yet. It finds the listings, asks you which are yours and writes down what it would send. Sending is coming soon, and only for a listing you confirmed is you. Some opt-outs end in a phone call, a text message or an account on the site{audit.handOff.length > 0 && ` (${audit.handOff.join(', ')} today)`}. Sepia will not be able to do those.</p>}
         </div>
       </section>
 
@@ -154,7 +157,7 @@ const toc = [
 
       <section id="stay" class="s">
         <h2 class="s__h">Checking again</h2>
-        <div class="prose"><p>Removal isn’t permanent: brokers buy fresh data. Sepia checks the people-search sites again every month, and a listing that returns after an opt-out is opened again. It does not yet write again to a broker that has already answered.</p></div>
+        <div class="prose"><p>Removal isn’t permanent: brokers buy fresh data. Sepia checks the people-search sites again every month{optOuts ? ', and a listing that returns after an opt-out is opened again' : ' and shows you what it finds'}. It does not yet write again to a broker that has already answered.</p></div>
       </section>
 
       <section id="limits" class="s">

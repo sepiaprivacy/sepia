@@ -53,15 +53,15 @@ export function hero(root: HTMLElement) {
   const bigEl = root.querySelector<HTMLElement>('[data-big]')
   const rows = [...root.querySelectorAll<HTMLElement>('[data-row]')]
   const bigTarget = Number(bigEl?.dataset.big ?? 0)
+  /** How many brokers on Sepia's list take a letter by email (the page computes it from the broker data). */
+  const letters = Number(countEls[0]?.dataset.points ?? 0)
 
   const r = rng(1798)
   const BANDS = 26
   const bands: { lat: number; text: string; speed: number }[] = []
-  let fields = 0
   for (let k = 0; k < BANDS; k++) {
     const parts: string[] = []
     while (parts.join(' · ').length < 260) parts.push(...record(r))
-    fields += parts.length
     bands.push({
       lat: lerp(-1.2, 1.2, (k + 0.5) / BANDS),
       text: parts.join(' · ') + ' · ',
@@ -319,9 +319,11 @@ export function hero(root: HTMLElement) {
     ctx.globalAlpha = 1
 
     // Read-outs.
-    const shown = q === 0 ? fields : q >= 0.95 ? 0 : Math.round((fields * alive) / Math.max(1, seen))
+    // The number is letters Sepia still has to send, which does reach 0. It once counted the person's data down to 0,
+    // which promised that brokers delete. The ink only sets the pace.
+    const shown = q === 0 ? letters : q >= 0.95 ? 0 : Math.round((letters * alive) / Math.max(1, seen))
     if (shown !== lastCount) { for (const el of countEls) el.textContent = shown.toLocaleString('en-US'); lastCount = shown }
-    const status = q === 0 ? 'For sale' : q < 0.2 ? 'Sepia is writing' : q < 0.9 ? 'Brokers answering' : 'Every broker asked'
+    const status = q === 0 ? 'For sale' : q < 0.2 ? 'Sepia is writing' : q < 0.9 ? 'Reading replies' : 'Every letter sent'
     if (statusEl && status !== lastStatus) { statusEl.textContent = status; lastStatus = status }
     if (!motion) return
     if (cleanEl) cleanEl.style.opacity = String(seg(sNow, T.clean[0], T.clean[1]) * (1 - seg(sNow, T.clean[2], T.clean[3])))
