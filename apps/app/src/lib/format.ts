@@ -69,3 +69,18 @@ export const GROUPS: { id: Group; label: string; blurb: string }[] = [
 ]
 
 export const groupLabel = (g: Group) => GROUPS.find((x) => x.id === g)?.label ?? g
+
+/**
+ * What to tell someone whose letters list no email address, or null when one is listed. The server counts
+ * (`lettersEmails`: confirmed addresses switched on for letters); the app does not work the rule out again.
+ * `name`: the dependent's first name when the profile is someone else's.
+ */
+export function noLettersEmailWarning(customer: { lettersEmails: number; knownEmails: { verifiedAt: number | null; letters?: boolean }[] } | null | undefined, name?: string): string | null {
+  if (!customer || customer.lettersEmails > 0) return null
+  const whose = name ? `${name}'s` : 'your'
+  const them = name ? name : 'you'
+  const get = `Brokers will only get ${whose} name and city, and may not find ${them}.`
+  // An address was added for letters but its confirmation link has not been clicked yet.
+  if (customer.knownEmails.some((e) => !e.verifiedAt && e.letters !== false)) return `No email address is listed in ${whose} letters yet. An address counts once its confirmation link is clicked. Until then: ${get.charAt(0).toLowerCase()}${get.slice(1)}`
+  return `No email address is listed in ${whose} letters. ${get} Put in an address brokers are likely to hold.`
+}

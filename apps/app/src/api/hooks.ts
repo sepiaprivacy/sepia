@@ -5,6 +5,7 @@ import { api } from './client'
 export const queryKeys = {
   me: ['me'] as const,
   dashboard: ['dashboard'] as const,
+  letterPreview: ['letter-preview'] as const,
   request: (ref: string) => ['request', ref] as const,
   peopleSearch: ['people-search'] as const,
   hints: ['people-search-hints'] as const,
@@ -20,7 +21,7 @@ export function useMarketingConsent(enabled = true) {
 }
 
 /** Query keys that belong to the active profile (cleared when you switch profiles). */
-export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request', 'people-search', 'people-search-hints', 'billing'])
+export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'letter-preview', 'request', 'people-search', 'people-search-hints', 'billing'])
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })

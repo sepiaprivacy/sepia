@@ -27,7 +27,7 @@ const replies = [
   { said: '“Send us a copy of your ID.”', does: 'Refuses in writing. Says they can verify the request against what they already hold, and asks them to stop selling your data in the meantime.' },
   { said: '“We need more details to find you.”', does: 'Sends the details you agreed to share, never more.' },
   { said: '“We couldn’t find you.”', does: 'Recorded as “no record found”. That is the broker’s word, so it is never counted as removed.' },
-  { said: '“Prove you act for this person.”', does: 'Answers with the authorization you signed: when, how, and its full text.' },
+  { said: '“Prove you act for this person.”', does: 'Answers with when and how you signed the authorization that lets Sepia act for you.' },
   { said: '“Please use our web form.”', does: 'Goes to the form and fills it in its own browser. See below.' },
   { said: '“Click this link to confirm.”', does: 'Opens it only if it is https and on the broker’s own domain. If the link fails or expires, a letter confirms the request instead.' },
   { said: '“We’ve opted you out.”', does: 'Thanks them, then asks again for what you actually requested: deletion.' },

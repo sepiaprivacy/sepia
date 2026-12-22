@@ -1,8 +1,8 @@
-import type { AccountDeleted, AuthorizeInput, BillingStatus, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, MarketingConsent, MarketingConsentInput, Me, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizeInput, BillingStatus, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, Task } from '@sepia/contracts'
 import type { z } from 'zod'
 
 export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
-export type { AccountDeleted, ActivityItem, BillingStatus, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
+export type { AccountDeleted, ActivityItem, BillingStatus, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, LetterPreview, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
 
@@ -20,6 +20,8 @@ export interface Api {
   /** Whether letters to brokers list this address. The sign-in address starts out of them. */
   setEmailLetters(address: string, letters: boolean): Promise<Me>
   authorize(input: z.infer<typeof AuthorizeInput>): Promise<Me>
+  /** The first letter as the server will send it, and the brokers the first day's letters go to, in order. */
+  letterPreview(): Promise<LetterPreview>
   approveFirstLetters(): Promise<Me>
   dashboard(): Promise<Dashboard>
   request(ref: string): Promise<RequestDetail>

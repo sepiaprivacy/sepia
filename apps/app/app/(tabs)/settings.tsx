@@ -20,6 +20,7 @@ import { Button, Card, Divider, Field, Loading, Notice } from '../../src/compone
 import { DetailsForm } from '../../src/profile/DetailsForm'
 import { clearOnboarding } from '../../src/onboarding/state'
 import { config, familiesEnabled } from '../../src/lib/config'
+import { noLettersEmailWarning } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
 import { enablePush } from '../../src/lib/push'
 import { useTheme, type SchemePref } from '../../src/theme/ThemeProvider'
@@ -49,6 +50,7 @@ export default function Settings() {
   const [pushState, setPushState] = useState<string | null>(null)
   const [editDetails, setEditDetails] = useState(false)
   const customer = me.data?.customer
+  const noLettersEmail = noLettersEmailWarning(customer, viewingName ?? undefined)
   const paused = customer?.status === 'paused' || dash.data?.agent.status === 'paused'
 
   const toggle = useMutation({
@@ -134,6 +136,11 @@ export default function Settings() {
       </Section>
 
       <Section title="Emails brokers may know">
+        {noLettersEmail ? (
+          <Notice tone="warn" icon="alert-circle-outline">
+            {noLettersEmail}
+          </Notice>
+        ) : null}
         {customer?.knownEmails.map((e) => (
           <View key={e.address} style={{ gap: space.xs }}>
             <Row

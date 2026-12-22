@@ -380,9 +380,18 @@ describe('what the letters say', () => {
     const proof = letter({ kind: 'authorization', profile: hosted, broker, request: sentIn('us-ca'), now: T0 + DAY }).body
     expect(proof).toContain('On 2026-01-04 I signed an authorization that appoints Sepia Privacy as my authorized agent')
     expect(proof).toContain('----- Authorization as signed -----\n\nAUTHORIZATION OF AN AUTHORIZED AGENT')
-    // Without the stored text the letter does not claim to enclose it.
-    const bare = letter({ kind: 'authorization', profile: { ...hosted, agent: { signedAt: T0 - DAY, signedBy: 'Jordan Lee' } }, broker, request: sentIn('us-ca'), now: T0 + DAY }).body
+    // Without the stored text no letter offers a copy or claims to enclose one: only what can be given.
+    const untexted: Profile = { ...hosted, agent: { signedAt: T0 - DAY, signedBy: 'Jordan Lee' } }
+    const bare = letter({ kind: 'authorization', profile: untexted, broker, request: sentIn('us-ca'), now: T0 + DAY }).body
     expect(bare).not.toMatch(/copied in full|as signed/)
+    for (const kind of ['request', 'rerequest'] as const) {
+      const body = letter({ kind, profile: untexted, broker, request: sentIn('us-ca'), now: T0 }).body
+      expect(body, kind).toContain('I signed the authorization on 2026-01-04 and will give you its details if you ask.')
+      expect(body, kind).not.toMatch(/\bcopy\b/)
+    }
+    const guardianOnly: Profile = { ...untexted, legalName: 'Sam Lee', agent: { signedAt: T0 - DAY, signedBy: 'Jordan Lee', guardian: { name: 'Jordan Lee', relationship: 'child' } } }
+    expect(letter({ kind: 'request', profile: guardianOnly, broker, request: sentIn('us-ca'), now: T0 }).body).toContain('I will give you the details of the authorization if you ask.')
+    expect(letter({ kind: 'request', profile: { ...guardianOnly, agent: { ...guardianOnly.agent!, text: 'AUTHORIZATION' } }, broker, request: sentIn('us-ca'), now: T0 }).body).toContain('I will send you a copy of the authorization if you ask.')
     // Self-hosted: the person writes for themselves, and says so.
     expect(letter({ kind: 'request', profile, broker, request: sentIn('us-ca'), now: T0 }).body).not.toMatch(/agent/i)
     expect(letter({ kind: 'authorization', profile, broker, request: sentIn('us-ca'), now: T0 }).body).toContain('No agent acts for me.')

@@ -1,6 +1,7 @@
 // The letters pipeline through the API: which emails go into letters, what becomes of inbound mail, card answers,
 // regulator complaint packets and the operator's sender-domain approval. Needs DATABASE_URL.
 
+import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { ComplaintPacket, Dashboard, InboundMail, Me, RequestDetail, SetAsideMail, Task } from '@sepia/contracts'
 import { transition, type Request } from '@sepia/core'
@@ -15,6 +16,21 @@ import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
 const T0 = Date.now() - 80 * DAY
+
+/** Where the letters pipeline writes cards. People-search cards are answered, and tested, in people-search. */
+const CARD_SOURCES = ['../../../packages/agent/src/effects.ts', '../../../packages/agent/src/runner.ts', '../../../packages/agent/src/tools.ts', '../src/complaints.ts']
+const PEOPLE_SEARCH_ANSWERS = ['I did it']
+
+/** Every answer a card in those files can offer: the string literals in `options: [...]` and `X_OPTIONS = [...]`. */
+function offeredAnswers(): Set<string> {
+  const found = new Set<string>()
+  for (const file of CARD_SOURCES) {
+    const source = readFileSync(new URL(file, import.meta.url), 'utf8')
+    for (const list of source.matchAll(/(?:\boptions:\s*|_OPTIONS\s*=\s*)\[([^\]]*)\]/g)) for (const literal of list[1]!.matchAll(/'([^']+)'/g)) found.add(literal[1]!)
+  }
+  for (const a of PEOPLE_SEARCH_ANSWERS) found.delete(a)
+  return found
+}
 
 describe('the complaint packet, whoever files it', () => {
   const request: Request = { ref: 'req-00000000000000aa', brokerId: 'acme', jurisdiction: 'us-ca', channel: 'email', state: 'complaint_ready', escalation: 2, refusals: 0, sentAt: T0, answered: [], deletionChased: false }
@@ -220,16 +236,19 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
     for (const m of await h.deps.store.unhandledInbound(userId)) await h.deps.store.markHandled(userId, m.id)
   })
 
-  it('has an effect for every answer a card can offer', async () => {
-    const offered = [...UNCLEAR_OPTIONS, ...VOUCH_OPTIONS, 'I submitted it myself', 'I confirmed it', 'I will handle it']
-    for (const [i, option] of offered.entries()) {
-      const { request } = await sent(10 + i)
+  it('has an effect for every answer the code puts on a card', async () => {
+    // Read out of the source, not from a list kept here: a button added to a card without an effect fails this test.
+    const offered = offeredAnswers()
+    expect([...offered].sort()).toEqual(expect.arrayContaining([...UNCLEAR_OPTIONS, ...VOUCH_OPTIONS, ...COMPLAINT_OPTIONS, 'I submitted it myself', 'I will handle it']))
+    // The complaint card's two answers act on a packet: the complaint tests below give each of them by name.
+    const onRequests = [...offered].filter((o) => !COMPLAINT_OPTIONS.includes(o))
+    expect([...offered].filter((o) => COMPLAINT_OPTIONS.includes(o)).sort()).toEqual([...COMPLAINT_OPTIONS].sort())
+    for (const [i, option] of onRequests.entries()) {
+      const { request } = await sent(50 + i)
       const task = { id: `task_${i}`, ref: request.ref, kind: 'unclear_reply', title: 't', body: 'b', options: [option], status: 'done', createdAt: Date.now() } as Task
       expect(await applyTaskAnswer(h.deps, userId, task, option), option).toEqual(expect.any(String))
       expect((await h.deps.store.listEvents(userId, { ref: request.ref })).some((e) => e.actor === 'user' && e.kind === 'request_updated'), option).toBe(true)
     }
-    // The complaint card's answers are exercised below; they are the only other buttons the letters pipeline offers.
-    expect(COMPLAINT_OPTIONS).toEqual(['I filed it', 'Not now'])
   })
 
   describe('complaint packets', () => {

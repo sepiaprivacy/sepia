@@ -3,7 +3,7 @@
 
 import type { BrowserClient, InboundMail, MailDriver, Store, Task } from '@sepia/contracts'
 import { CLOSED, CLOSING_KINDS, DAY, domainOf, linkAllowed, senderAccepted, transition, type Broker, type ReplyKind, type Request, type RequestState } from '@sepia/core'
-import type { BrokerDirectory } from './brokers.ts'
+import { letterQueue, type BrokerDirectory } from './brokers.ts'
 import type { AgentConfig } from './config.ts'
 import { applyTransition, describeOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
 import { AWAITING_MAIL, isPeopleSearchRef, listingIdOfRef, OPT_OUT_DUE, type AgentListing, type PeopleSearchAgentStore } from './people-search.ts'
@@ -178,7 +178,8 @@ export async function computeDue(turn: Turn): Promise<Due> {
   const ps = await peopleSearchDue(turn, inbound)
   // A card about a reply (unclear, or mail that failed the sender check) says nothing about the form: it does not hold it back.
   const waitingOnCustomer = new Set(tasks.filter((t) => t.status === 'open' && t.ref && t.kind !== 'unclear_reply').map((t) => t.ref))
-  const contacted = new Set(requests.map((r) => r.brokerId))
+  // Biggest first (people-search sites, then by delete requests on record), not the order the rows were written.
+  const queue = letterQueue(turn.brokers, requests, turn.profile.jurisdiction)
   const counts: Partial<Record<RequestState, number>> = {}
   for (const r of requests) counts[r.state] = (counts[r.state] ?? 0) + 1
   const sent = sentToday(requests, turn.now)
@@ -193,9 +194,8 @@ export async function computeDue(turn: Turn): Promise<Due> {
     approved,
     sentToday: sent,
     lettersLeftToday: Math.max(0, turn.config.lettersPerDay - sent),
-    notContacted: turn.brokers.emailable(turn.profile.jurisdiction).filter((b) => !contacted.has(b.id)).length,
-    // Biggest first (people-search sites, then by delete requests on record), not the order the rows were written.
-    drafts: requests.filter((r) => r.state === 'draft' && r.channel === 'email').sort((a, b) => turn.brokers.rank(a.brokerId) - turn.brokers.rank(b.brokerId)),
+    notContacted: queue.filter((q) => !q.draft).length,
+    drafts: queue.flatMap((q) => (q.draft ? [q.draft] : [])),
     // Mail already classified (a letter could not be sent then) is finished by code, not read again by a model.
     inbox: inbound.filter((m) => m.authentic && m.ref && !m.classifiedAs && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id)).length,
     forms,

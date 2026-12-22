@@ -2,8 +2,8 @@
 // replies thread and match. Counsel reviews this file before launch.
 //
 // Who speaks. A letter is the person's own request, in the first person. On the hosted service it is sent for them by
-// their authorized agent (Sepia), and the first letter says so once, plainly, and offers the signed authorization;
-// the `authorization` letter produces it when a broker asks. For a child or an adult under care, the guardian who
+// their authorized agent (Sepia), and the first letter says so once, plainly, and offers the signed authorization (a
+// copy when its text is kept, its details otherwise); the `authorization` letter gives that when a broker asks. For a child or an adult under care, the guardian who
 // signed speaks, about the person by name: a letter never pretends a dependent wrote it. Self-hosted, the person
 // sends their own mail and no agent is named.
 //
@@ -79,14 +79,18 @@ function replyLine(p: Profile) {
   return `Please reply to ${p.replyTo}. That address is used only for privacy requests; do not add it to any record about ${voice(p).me}.`
 }
 
-/** Said once, in the first letter of a request: who sends this, and that the signed authorization can be produced. */
+/**
+ * Said once, in the first letter of a request: who sends this, and that the signed authorization can be produced.
+ * A copy is offered only when the signed text is kept with the signature; otherwise its details are (when and how it
+ * was signed), which is what the `authorization` letter can then give.
+ */
 function agentLine(p: Profile): string | null {
   const a = p.agent
   if (!a) return null
   const g = a.guardian
-  if (!g) return `This request is sent for me by ${AGENT_NAME}, my authorized agent, from a mailbox it hosts for me. I signed the authorization on ${isoDay(a.signedAt)} and will send you a copy if you ask.`
+  if (!g) return `This request is sent for me by ${AGENT_NAME}, my authorized agent, from a mailbox it hosts for me. I signed the authorization on ${isoDay(a.signedAt)} and ${a.text ? 'will send you a copy' : 'will give you its details'} if you ask.`
   const standing = g.relationship === 'child' ? `the parent or legal guardian of ${p.legalName}` : `legally authorized to act for ${p.legalName}`
-  return `I am ${g.name}, ${standing}, and I make this request for ${p.legalName}. It is sent through ${AGENT_NAME}, the authorized agent I appointed on ${isoDay(a.signedAt)}, from a mailbox it hosts. I will send you a copy of the authorization if you ask.`
+  return `I am ${g.name}, ${standing}, and I make this request for ${p.legalName}. It is sent through ${AGENT_NAME}, the authorized agent I appointed on ${isoDay(a.signedAt)}, from a mailbox it hosts. I will ${a.text ? 'send you a copy of the authorization' : 'give you the details of the authorization'} if you ask.`
 }
 
 function deadlinePhrase(l: Law) {

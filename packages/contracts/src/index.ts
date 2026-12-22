@@ -50,12 +50,29 @@ export interface Me {
     region: string | null
     country: string | null
     knownEmails: KnownEmail[]
+    /** How many confirmed addresses letters list. 0: brokers get the name and place only, and may not find the person. */
+    lettersEmails: number
     mailbox: string | null
     status: 'onboarding' | 'active' | 'paused'
     onboardingStep: OnboardingStep
     firstLettersApprovedAt: number | null
     authorizedAt: number | null
   } | null
+}
+
+/**
+ * What the person approves before anything is sent: the first letter exactly as it will go out, and who the first
+ * day's letters go to. Built by the code that sends them (the same queue, profile and template), never by the app.
+ */
+export interface LetterPreview {
+  /** Null when there is no broker left to write to by email. */
+  letter: { broker: string; site: string; from: string; to: string; subject: string; body: string } | null
+  /** The brokers the next letters go to, in the order they are sent: at most `perDay`. */
+  first: { id: string; name: string; site: string }[]
+  /** First letters sent per day (LETTERS_PER_DAY). */
+  perDay: number
+  /** Brokers still to be written to by email. */
+  total: number
 }
 
 // ───────────────────────────── API: dashboard ─────────────────────────────
@@ -183,6 +200,7 @@ export const ROUTES = {
   addEmail: 'POST /api/onboarding/emails', // AddEmailInput -> Me (sends a confirmation link)
   confirmEmail: 'GET /api/emails/confirm?token=', // -> redirect to app
   authorize: 'POST /api/onboarding/authorize', // AuthorizeInput -> Me (cloud only; self skips)
+  letterPreview: 'GET /api/onboarding/letter-preview', // -> LetterPreview (the first letter as it will be sent, and who goes first)
   approveFirstLetters: 'POST /api/onboarding/approve', // -> Me (starts the agent)
   dashboard: 'GET /api/dashboard', // -> Dashboard
   request: 'GET /api/requests/:ref', // -> RequestDetail

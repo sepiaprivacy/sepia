@@ -82,7 +82,7 @@ customers fit on one server.
 | `next_steps` | What is due for this customer now | Computed by `core` |
 | `send_letters(count)` | Sends the next first letters, written by code from fixed templates, from the customer's mailbox | The agent never writes legal text; code picks the brokers (people-search sites first, then the most requested) and keeps to `LETTERS_PER_DAY` |
 | `read_inbox` | Unread broker mail for this customer | Only mail that passed the sender check (section 5a); the text is fenced as untrusted data |
-| `record_reply(messageId, kind, quote)` | Says what a reply means | `kind` is one of the fixed list; `quote` must be in the mail; a kind that closes the request needs a whole phrase of the broker's own and a second reading by the stronger model; `core` decides what follows |
+| `record_reply(messageId, kind, quote)` | Says what a reply means | `kind` is one of the fixed list; `quote` must be in the mail; a kind that closes the request needs a whole phrase of the broker's own and a second reading (by `AGENT_MODEL_STRONG`; with one model configured it reads twice); `core` decides what follows |
 | `fill_form(ref)` | Sends the browser service to the broker's form with the allowed values | Values come only from `core.formValues`; no ID uploads |
 | `open_verification_link(ref, url)` | Opens a broker's "confirm your request" link | Only `https` links on the broker's own domains that code kept from its verified mail; a failing link is retried, then confirmed by letter |
 | `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then backoff; phone/account steps become resumable blockers; ID demands are refused through the letters |
@@ -108,15 +108,27 @@ blocked, or needs the customer) by broker and model, so the best model for forms
    - **Silence:** the deadline brings a reminder, then a final notice, then the request goes into a complaint packet
      for the regulator (section 4a).
 5. **A year on (optional):** with `REREQUEST_AFTER_DAYS=365`, brokers that confirmed deletion or never answered are
-   asked again, by code, from the fixed `rerequest` letter. Off by default. Volume: at most one letter per broker per
-   period, counted against `LETTERS_PER_DAY`, so a customer with 680 emailed brokers sends at most 680 more letters
-   a year, 20 a day.
+   asked again, by code, from the fixed `rerequest` letter. Off by default. It is a new round of the same request,
+   so one that stays unanswered is chased like the first: a reminder, and a final notice where a law binds the
+   broker. Volume: one renewed request per broker per period, counted against `LETTERS_PER_DAY`, plus up to two
+   chasers for each one that stays unanswered. For a customer with 680 emailed brokers that is 680 letters a year
+   if every broker answers and about 2,000 in the worst case (none does). [costs.md](costs.md) prices it.
 6. **Dashboard:** progress, every request with its timeline and evidence, the agent's activity feed, and the rare
    "Needs you" card.
 
 ### 4a. How a request ends
 
-`core.transition()` is the only way a request changes, and every state has a way out. Nothing waits forever.
+`core.transition()` is the only way a request changes. Every state has a way out, and code takes it by itself when
+its time is up, with three exceptions that wait on someone:
+
+- **A broker that only has a web form, and the form never submits.** The request stays queued and the form is tried
+  again after 1, 3, 7 and then every 30 days, with no last try. It has no deadline, because nothing was ever sent.
+  The operator's `removals` report lists the broker until the form is fixed.
+- **A complaint packet the person does not file.** The request stays "in your complaint packet". The card comes
+  back every 30 days; only the person can file, so only they can end it ("I filed it", or skip the broker).
+- **A held reply nobody decides about.** The request itself goes on after 14 days (reminders resume), but the reply
+  stays held until the operator approves or rejects its sender domain. `removals senders` lists it, also when the
+  domain is approved and an answer could not be sent yet.
 
 | Ending | When | Shown as |
 |---|---|---|
@@ -146,11 +158,18 @@ On the way there:
   it themselves and taps "I filed it", which closes those requests. Sepia never files in anyone's name. One card per
   regulator, rewritten as brokers join it; "Not now" hides it for 30 days.
 - **Who speaks.** Letters are the person's own requests, sent for them by their authorized agent. The first letter
-  says so once and offers the signed authorization; when a broker asks for proof, the `authorization` letter states
-  when and how it was signed and includes the stored text. For a child or an adult under care the guardian who signed
+  says so once and offers the signed authorization: a copy when its text is stored with the signature
+  (`customers.authorization.text`), its details otherwise. When a broker asks for proof, the `authorization` letter
+  states when and how it was signed, and includes the text when it is stored. For a child or an adult under care the guardian who signed
   speaks, about the person by name. Self-hosted, the person writes for themselves and no agent is named.
-- **Cards.** Every button on every card has an effect (`apps/api/src/answers.ts` lists them). A card about a request
-  is closed when the request closes by itself.
+- **Replies nobody read.** A reply stays in the inbox until a model has recorded what it means. If a turn runs out
+  of steps or budget, or a model fails, it is read again: after an hour, then at growing gaps of up to a day. It
+  becomes a card only when the second reading calls it unclear, or after three days.
+- **Cards.** Every button on every card has an effect (`apps/api/src/answers.ts` lists them, and a test reads the
+  option lists out of the code and tries each one). A card about a request is closed when the request closes by
+  itself.
+- **What is approved is what is sent.** The first letter and the list of brokers on the approval screen come from
+  `GET /api/onboarding/letter-preview`, made by the same queue, profile and template the agent sends from.
 
 ---
 
@@ -176,10 +195,11 @@ Both paths turn mail into the same format and go through the same sender check, 
 |---|---|
 | Signed (SPF or DKIM, aligned with From), on our thread or naming one reference, from a domain accepted for that broker | Verified. The agent reads it |
 | Signed and on our thread, from a domain not seen for that broker (a helpdesk, a parent company) | Provisional. The agent reads it. Anything that would close the request, open a link or move a deadline is held, and the chase pauses for 14 days. The operator approves or rejects the domain once, for every customer (`removals senders`, `removals approve <broker id> <domain>`); approving applies the held replies by code |
-| Signed, from a broker's own domain, no reference (a ticket system's new thread, a web form's acknowledgement) | Belongs to that customer's one open request for that broker. The agent reads it |
+| Signed, from a broker's own domain, no reference | A reply to that customer's one open request for that broker in two cases: the request is with the broker's web form or confirmation link (a form cannot carry our reference), or the subject reads like a privacy desk's ("request", "ticket", a case number). The agent reads it. The broker's newsletters and offers are junk like any other: no model reads them |
 | Names one of the customer's requests but fails the check | Kept under that request, marked "not verified". The agent never sees it. One card asks the customer; "It is genuine" puts it in the agent's inbox on their word |
 | Anything else (ads, newsletters, automatic replies) | Stored so the customer can read it (`GET /api/mailbox`). No card, no notification, no agent run. One line in the activity feed a week |
-| Marked spam or virus by the receiving provider | Dropped, not stored |
+| A virus, by the receiving provider's verdict | Dropped, not stored, whoever sent it |
+| Marked spam by the receiving provider | A hint only. Mail of the first four kinds is kept as above, so a real reply cannot vanish. Junk so marked is dropped, not stored; from a known broker's domain it is kept set aside with the reason `spam`, so the operator's report shows that domain |
 
 The operator's `removals` report lists mail that failed the check by sender domain, never by address.
 
