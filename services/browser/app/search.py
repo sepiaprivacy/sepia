@@ -169,8 +169,10 @@ def decide_search_outcome(report: SearchReport | None, kept: int, *, captcha_on_
 		if report.notes.strip():
 			notes.append(report.notes.strip())
 		if outcome == 'found' and kept == 0:
-			outcome = 'none'
-			notes.append('No listing link on the site itself was reported.')
+			# People were listed, but every link led to a sign-up, a payment page or another site: that is not "nobody
+			# found", and saying so would tell someone they are clean when they are listed.
+			outcome = 'blocked' if report.candidates else 'none'
+			notes.append('People were listed, but none with a link to a listing that can be opened on the site itself.' if report.candidates else 'No listing was reported.')
 		if outcome == 'none' and kept > 0:
 			outcome = 'found'
 	if timed_out:

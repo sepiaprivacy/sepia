@@ -95,6 +95,10 @@ def test_outcomes():
 	found = SearchReport(outcome='found', candidates=[], notes='Two people.')
 	assert decide_search_outcome(found, 2, captcha_on_page=False, timed_out=False, error=None, refused=0)[0] == 'found'
 	assert decide_search_outcome(found, 0, captcha_on_page=False, timed_out=False, error=None, refused=0)[0] == 'none'
+	# People were listed but none can be opened (links to payment or sign-up pages): never reported as "nobody found".
+	listed = SearchReport(outcome='found', candidates=[CandidateReport(listing_url='https://pay.example/checkout', name='Jane Public')])
+	outcome, notes = decide_search_outcome(listed, 0, captcha_on_page=False, timed_out=False, error=None, refused=0)
+	assert outcome == 'blocked' and 'People were listed' in notes
 	assert decide_search_outcome(None, 0, captcha_on_page=True, timed_out=True, error=None, refused=0)[0] == 'captcha_failed'
 	outcome, notes = decide_search_outcome(None, 0, captcha_on_page=False, timed_out=False, error='boom', refused=2)
 	assert outcome == 'failed' and 'Refused 2' in notes and 'boom' in notes
