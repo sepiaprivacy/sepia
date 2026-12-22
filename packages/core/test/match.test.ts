@@ -56,9 +56,9 @@ describe('people-search matching', () => {
 
   it('"Van" and "Le" before the surname may be a middle name or part of the surname: both readings are compared', () => {
     expect(nameParts('Minh Van Nguyen')).toMatchObject({ first: 'minh', middle: ['van'], last: ['nguyen'], typed: { first: 'Minh', last: 'Nguyen', full: 'Minh Van Nguyen' }, alt: { middle: [], last: ['van', 'nguyen'], typed: { last: 'Van Nguyen' } } })
-    expect(nameParts('Dick Van Dyke')).toMatchObject({ middle: [], last: ['van', 'dyke'], typed: { last: 'Van Dyke' }, alt: { middle: ['van'], last: ['dyke'], typed: { last: 'Dyke' } } })
-    expect(nameParts('Dick van Dyke')).toMatchObject({ last: ['van', 'dyke'] })
-    expect(nameParts('Dick van Dyke')!.alt).toBeUndefined()
+    expect(nameParts('Erik Van Dyke')).toMatchObject({ middle: [], last: ['van', 'dyke'], typed: { last: 'Van Dyke' }, alt: { middle: ['van'], last: ['dyke'], typed: { last: 'Dyke' } } })
+    expect(nameParts('Erik van Dyke')).toMatchObject({ last: ['van', 'dyke'] })
+    expect(nameParts('Erik van Dyke')!.alt).toBeUndefined()
     expect(nameParts('minh van nguyen')).toMatchObject({ middle: ['van'], last: ['nguyen'] })
     expect(nameParts('Van Nguyen')).toMatchObject({ first: 'van', last: ['nguyen'] })
     expect(nameReadings('Minh Van Nguyen').map((r) => r.typed.last)).toEqual(['Nguyen', 'Van Nguyen'])
@@ -66,15 +66,15 @@ describe('people-search matching', () => {
     for (const shown of ['Minh Nguyen', 'Minh V Nguyen', 'MINH VAN NGUYEN', 'Nguyen, Minh Van', 'Minh Vannguyen']) expect(nameStrength('Minh Van Nguyen', shown), shown).toBe(2)
     expect(nameStrength('Anna Le Tran', 'Anna Tran')).toBe(2)
     expect(nameStrength('Anna Le Tran', 'Anna L Tran')).toBe(2)
-    expect(nameStrength('Dick Van Dyke', 'Dick Vandyke')).toBe(2)
+    expect(nameStrength('Erik Van Dyke', 'Erik Vandyke')).toBe(2)
     expect(nameStrength('Minh Van Nguyen', 'Minh Tran')).toBe(0)
   })
 
   it('a surname shown without its particles is close, never the exact name', () => {
     expect(nameStrength('Maria de la Cruz', 'Maria Cruz')).toBe(1)
     expect(nameStrength('Maria De La Cruz', 'MARIA DE LA CRUZ')).toBe(2)
-    expect(nameStrength('Robert De Niro', 'Robert Niro')).toBe(1)
-    expect(nameStrength('Robert De Niro', 'Robert D Niro')).toBe(1)
+    expect(nameStrength('Carlo De Luca', 'Carlo Luca')).toBe(1)
+    expect(nameStrength('Carlo De Luca', 'Carlo D Luca')).toBe(1)
     expect(nameStrength('Mary St John', 'Mary Stjohn')).toBe(2)
     expect(nameStrength('Mary St John', 'Mary John')).toBe(1)
     expect(nameStrength('Maria de la Cruz', 'Maria de la Rosa')).toBe(0)

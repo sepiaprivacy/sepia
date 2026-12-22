@@ -70,7 +70,7 @@ export interface SearchVariant {
 /**
  * Every search worth running on one site for this person: the legal name where they live now, then the other names
  * they listed (a maiden name, a nickname) and the cities they used to live in, because brokers mostly hold old
- * addresses and old names. A name whose surname can be read two ways ("Dick Van Dyke": Van Dyke, or Dyke) is searched
+ * addresses and old names. A name whose surname can be read two ways ("Erik Van Dyke": Van Dyke, or Dyke) is searched
  * both ways. A search that would be the same as an earlier one (the site takes no city) is left out. `extra` caps the
  * searches after the first.
  */

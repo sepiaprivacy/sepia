@@ -64,7 +64,7 @@ describe('people-search helpers', () => {
     // A lone "Van" or "Le" before a Vietnamese family name is a middle name: the site is asked for the surname Nguyen.
     expect(splitName('Minh Van Nguyen')).toEqual({ first: 'Minh', last: 'Nguyen' })
     expect(splitName('Anna Le Tran')).toEqual({ first: 'Anna', last: 'Tran' })
-    expect(splitName('Dick Van Dyke')).toEqual({ first: 'Dick', last: 'Van Dyke' })
+    expect(splitName('Erik Van Dyke')).toEqual({ first: 'Erik', last: 'Van Dyke' })
     expect(optOutValues({ legalName: 'Minh Van Nguyen', replyTo: 'm@mail.test' }, SPOKEO_LISTING)).toMatchObject({ firstName: 'Minh', lastName: 'Nguyen', fullName: 'Minh Van Nguyen' })
     expect(searchFor(getSite('spokeo')!, { legalName: 'John Smith Jr.' })).toEqual({ url: 'https://www.spokeo.com/John-Smith', inputs: { fullName: 'John Smith', firstName: 'John', lastName: 'Smith' } })
     expect(optOutValues({ legalName: 'John Smith Jr.', replyTo: 'j@mail.test' }, SPOKEO_LISTING)).toMatchObject({ firstName: 'John', lastName: 'Smith', fullName: 'John Smith Jr.' })

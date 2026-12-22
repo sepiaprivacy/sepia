@@ -89,7 +89,7 @@ const GENERATIONS: Record<string, string> = { jr: 'Jr', junior: 'Jr', sr: 'Sr', 
 /** Words that belong to the surname after them: "de la Cruz", "van der Berg", "St John". */
 const PARTICLES = new Set(['de', 'del', 'della', 'la', 'las', 'los', 'le', 'van', 'von', 'der', 'den', 'di', 'da', 'dos', 'du', 'st', 'mc', 'mac', 'bin', 'al', 'el'])
 /**
- * "Van" and "Le" are also given names. "Minh Van Nguyen" is Minh Nguyen with the middle name Van; "Dick Van Dyke" has
+ * "Van" and "Le" are also given names. "Minh Van Nguyen" is Minh Nguyen with the middle name Van; "Erik Van Dyke" has
  * the surname Van Dyke. Both readings are kept and compared. Which one is typed into a search or a form is decided by
  * the word after it: before one of the most frequent Vietnamese family names it is read as a middle name.
  */
@@ -172,7 +172,7 @@ export function nameParts(full: string): NameParts | null {
   while (n < all.length - 1 && PARTICLES.has(all[all.length - n - 1]!.key)) n++
   const read = (words: number) => partsOf(all.slice(0, all.length - words), all.slice(all.length - words), suffix)
   const particle = all[all.length - 2]!
-  // One particle that is also a given name: two readings. Written small in a name that has capitals ("Dick van Dyke"),
+  // One particle that is also a given name: two readings. Written small in a name that has capitals ("Erik van Dyke"),
   // it is a particle.
   const isLower = (t: Token) => t.raw[0] !== t.raw[0]!.toUpperCase()
   const writtenSmall = isLower(particle) && !all.every(isLower)
@@ -183,7 +183,7 @@ export function nameParts(full: string): NameParts | null {
   return AFTER_A_MIDDLE_NAME.has(all.at(-1)!.key) ? { ...asMiddle, alt: asSurname } : { ...asSurname, alt: asMiddle }
 }
 
-/** Every way the words of a name may be read: one, or two for "Minh Van Nguyen" and "Dick Van Dyke". */
+/** Every way the words of a name may be read: one, or two for "Minh Van Nguyen" and "Erik Van Dyke". */
 export function nameReadings(full: string): Omit<NameParts, 'alt'>[] {
   const p = nameParts(full)
   return p ? (p.alt ? [p, p.alt] : [p]) : []
