@@ -184,6 +184,32 @@ export function familyOf(site: PeopleSearchSite): PeopleSearchSite[] {
   return site.parent ? peopleSearchSites.filter((s) => s.parent === site.parent) : [site]
 }
 
+/**
+ * What the free audit covers, counted from the catalog, so the app and the website can say it without drifting from
+ * the data: how many sites are in the catalog, how many can be searched at all, and which ones the free audit reads
+ * (plain code can read them; no model is used). `auditSources` counts brands that share an owner or a domain once.
+ */
+export function auditFacts(sites: readonly PeopleSearchSite[] = peopleSearchSites): { catalog: number; active: number; searchable: number; auditSites: string[]; auditSources: number; checkedAt: string } {
+  const audit = sites.filter((s) => searchable(s) && s.plainSearch)
+  // Two brands are one source when they share a parent company or a domain (FreePeopleDirectory runs on Spokeo's).
+  const groups: Set<string>[] = []
+  for (const s of audit) {
+    const keys = [...s.domains, ...(s.parent ? [`parent:${s.parent}`] : [])]
+    const hit = groups.filter((g) => keys.some((k) => g.has(k)))
+    const merged = new Set([...keys, ...hit.flatMap((g) => [...g])])
+    for (const g of hit) groups.splice(groups.indexOf(g), 1)
+    groups.push(merged)
+  }
+  return {
+    catalog: sites.length,
+    active: sites.filter((s) => s.active).length,
+    searchable: sites.filter(searchable).length,
+    auditSites: audit.map((s) => s.name),
+    auditSources: groups.length,
+    checkedAt: peopleSearchCheckedAt,
+  }
+}
+
 export interface SearchValues {
   first: string
   last: string

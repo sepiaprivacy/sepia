@@ -95,7 +95,7 @@ export async function allowSearch(deps: Deps, profileId: string): Promise<{ ok: 
     deps.log.warn('people-search name limit reached', { accountId, profileId, names: seen.count, limit })
     return { ok: false, status: 429, error: 'name_limit', message: `This account has already had ${seen.count} different names searched this year. Sepia is for you and your household, not for looking people up. Write to us if this is a mistake.` }
   }
-  await deps.store.recordSearchedName(accountId, profileId, c.legalName)
+  await deps.store.recordSearchedName(accountId, c.legalName)
   return { ok: true }
 }
 

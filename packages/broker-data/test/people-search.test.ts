@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { linkAllowed } from '@sepia/core'
 import {
+  auditFacts,
   familyOf,
   fieldSites,
   fillSearchUrl,
@@ -24,6 +25,30 @@ const TOP_30 = [
   'familytreenow', 'thatsthem', 'nuwber', '411', 'checkpeople', 'advancedbackgroundchecks', 'searchpeoplefree', 'cyberbackgroundchecks', 'radaris', 'peekyou',
   'ussearch', 'peoplelooker', 'zabasearch', 'clustrmaps', 'addresses-com', 'spydialer', 'peoplesearchnow', 'smartbackgroundchecks', 'usphonebook', 'veripages',
 ]
+
+describe('what the free audit covers, from the data', () => {
+  it('counts the sites the audit reads and names them, so copy can quote it', () => {
+    const facts = auditFacts()
+    const audit = peopleSearchSites.filter((s) => searchable(s) && s.plainSearch)
+    expect(facts.auditSites).toEqual(audit.map((s) => s.name))
+    expect(facts.auditSites.length).toBeGreaterThan(0)
+    expect(facts).toMatchObject({ catalog: peopleSearchSites.length, active: peopleSearchSites.filter((s) => s.active).length, searchable: peopleSearchSites.filter(searchable).length })
+    // FreePeopleDirectory runs on Spokeo's domain: one source, not two.
+    expect(facts.auditSources).toBeLessThan(facts.auditSites.length)
+    expect(facts.auditSites.length).toBeLessThan(facts.searchable) // the audit is a part of the catalog, never "every site"
+  })
+
+  it('brands that share an owner or a domain are one source', () => {
+    const site = (id: string, domains: string[], parent: string | null): PeopleSearchSite => ({ ...getSite('spokeo')!, id, name: id, domains, parent, searchUrl: `https://${domains[0]}/`, optOutUrl: 'unknown', plainSearch: true })
+    expect(auditFacts([site('a', ['a.com'], 'Acme'), site('b', ['b.com'], 'Acme'), site('c', ['c.com', 'a.com'], null), site('d', ['d.com'], null)]).auditSources).toBe(2)
+  })
+
+  it('a site may carry its own words for a record that is gone, and they must be real phrases', () => {
+    const base = getSite('spokeo')!
+    expect(() => validateSite({ ...base, goneText: ['This record is not available'] })).not.toThrow()
+    expect(() => validateSite({ ...base, goneText: ['gone'] })).toThrow(/goneText/)
+  })
+})
 
 describe('people-search catalog', () => {
   it('covers the top 30 sites, each valid, ids unique', () => {
