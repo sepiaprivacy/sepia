@@ -16,7 +16,7 @@ from .config import OPENROUTER_BASE_URL, Settings, redact
 from browser_use import Agent, BrowserSession
 
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
-from .evidence import clean, confirmation_sentence, link_expired, page_text, quote_on_page
+from .evidence import clean, confirmation_sentence, link_expired, page_text, quote_in_values, quote_on_page, reads_as_failure
 from .guard import challenge_cleared, challenge_present, GuardedTools, JobBudget
 from .meter import Meter, MeteredOpenRouter, meter_of
 from .models import ID_DEMANDS, JobKind, ListingPage, FillRequest, FillResult, FormOutcome, Missing, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
@@ -72,9 +72,12 @@ class RunFacts:
 	final_url_allowed: bool
 	refused_inputs: int
 	kind: JobKind = 'form'
-	# The final page as code read it, and what it said just before the last button press.
+	# What a person could read on the final page, and the same reading taken just before the last button press. Both
+	# are the visible text only (evidence.page_text), so "new since the press" compares like with like.
 	page_text: str = ''
 	text_before_submit: str = ''
+	# Every value the run was given to type. A "confirmation" that is one of them is our own input coming back.
+	values: tuple[str, ...] = ()
 	has_screenshot: bool = True
 	# A button was pressed after the last typed value: the form may have been sent.
 	submit_pressed: bool = False
@@ -107,6 +110,10 @@ def _confirmed(f: RunFacts, quote: str) -> str:
 		return 'no_confirmation'
 	if not quote_on_page(quote, f.page_text):
 		return 'confirmation_not_on_page'
+	if quote_in_values(quote, f.values):
+		return 'confirmation_is_our_input'
+	if reads_as_failure(quote):
+		return 'confirmation_is_an_error'
 	if f.submit_pressed:
 		# The confirmation must be something the press produced, not text that was on the form all along.
 		return 'confirmation_not_new' if quote_on_page(quote, f.text_before_submit) else ''
@@ -121,7 +128,9 @@ _UNPROVEN: dict[str, str] = {
 	'no_screenshot': 'No screenshot of the final page could be taken.',
 	'human_check_on_page': 'A human check is still on the page.',
 	'no_confirmation': 'The agent reported no confirmation text.',
-	'confirmation_not_on_page': 'The confirmation the agent reported is not on the final page.',
+	'confirmation_not_on_page': 'The confirmation the agent reported is not in the visible text of the final page.',
+	'confirmation_is_our_input': 'The text the agent reported is a value this run typed, not something the site said.',
+	'confirmation_is_an_error': 'The text the agent reported reads as an error message.',
 	'confirmation_not_new': 'The text the agent reported was on the page before anything was pressed.',
 	'page_does_not_confirm': 'The page does not say the request is confirmed.',
 	'submit_not_pressed': 'No button was pressed after the last value was typed.',
@@ -130,8 +139,10 @@ _UNPROVEN: dict[str, str] = {
 
 def decide_outcome(f: RunFacts) -> Decision:
 	"""The outcome, decided by code from what was observed. `submitted` needs evidence: a confirmation quoted word for
-	word from the final page, new since the button press, with a screenshot and no human check left. A run that claims
-	more than it can show is `unconfirmed`: retried later, listed for the operator, never reported as done."""
+	word from the visible text of the final page, new since the button press, with a screenshot and no human check
+	left. A run that claims more than it can show, and may have sent something, is `unconfirmed`: retried later, listed
+	for the operator, never reported as done. A form the agent claims to have sent without pressing a button was not
+	sent: that is `failed`. A confirmation page that says its link is dead is `failed` whatever else it says."""
 	notes: list[str] = []
 	confirmation = ''
 	reason = ''
@@ -140,7 +151,16 @@ def decide_outcome(f: RunFacts) -> Decision:
 		outcome: FormOutcome = f.report.outcome
 		missing = tuple(dict.fromkeys(f.report.missing))
 		quote = f.report.confirmation.strip()
-		if outcome == 'submitted':
+		if outcome == 'submitted' and f.kind == 'confirm' and link_expired(f.page_text):
+			outcome = 'failed'
+			reason = 'link_expired'
+			notes.append('Not counted as confirmed: the page says the link no longer works.')
+		elif outcome == 'submitted' and f.kind == 'form' and not f.submit_pressed:
+			# Code saw every click: with no button pressed after the last value, nothing left the browser.
+			outcome = 'failed'
+			reason = 'submit_not_pressed'
+			notes.append(f'Not submitted: {_UNPROVEN[reason]}')
+		elif outcome == 'submitted':
 			reason = _confirmed(f, quote)
 			if reason:
 				outcome = 'unconfirmed'
@@ -152,7 +172,7 @@ def decide_outcome(f: RunFacts) -> Decision:
 			# A date of birth, a phone number or an unnamed demand is not an identity document.
 			outcome = 'blocked'
 			reason = 'missing_data'
-		elif outcome == 'failed' and link_expired(f.page_text):
+		elif outcome == 'failed' and f.kind == 'confirm' and link_expired(f.page_text):
 			reason = 'link_expired'
 		if outcome in ('blocked', 'needs_id') and not reason:
 			reason = 'id_demanded' if outcome == 'needs_id' else 'missing_data' if missing else 'blocked'
@@ -184,7 +204,7 @@ def decide_outcome(f: RunFacts) -> Decision:
 		reason = 'cost_limit' if f.over_cost else 'timeout' if f.timed_out else 'no_report'
 		notes.append('Agent did not finish.')
 	if f.over_cost:
-		notes.append('Stopped at the cost ceiling for one job.')
+		notes.append('Stopped at the ceiling for one job (model cost or tokens).')
 	if f.timed_out:
 		notes.append('Timed out.')
 	if f.error:
@@ -311,7 +331,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		if not settings.openrouter_api_key:
 			return result('unavailable', 'OPENROUTER_API_KEY is not set on the browser service.', reason='no_model_key')
 		llm = make_llm(model, settings)
-	meter = meter_of(llm, settings.max_cost_usd)
+	meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
 
 	try:
 		domains = allowed_domains(req.url)
@@ -384,7 +404,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		# Evidence first, then teardown: the provider must be closed after a success, an error and a timeout alike.
 		try:
 			if opened and session is not None:
-				text = await page_text(session, deep=True)
+				text = await page_text(session)
 				challenge = await challenge_present(session)
 			final_url, shot, captcha_on_page = await _evidence(session)
 		finally:
@@ -408,6 +428,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			kind=req.kind,
 			page_text=text,
 			text_before_submit=tools.text_before_submit,
+			values=_supplied(req.values),
 			has_screenshot=shot is not None,
 			submit_pressed=tools.submit_pressed,
 			challenge_on_page=challenge,
@@ -418,6 +439,11 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	)
 	notes = d.notes if not meter.last_error or d.outcome == 'submitted' else f'{d.notes} Model: {meter.last_error}.'
 	return result(d.outcome, notes, final_url=final_url, shot=shot, steps=steps, confirmation=d.confirmation, reason=d.reason, missing=d.missing)
+
+
+def _supplied(values: dict[str, str | list[str]]) -> tuple[str, ...]:
+	"""Every string the run was given, flat."""
+	return tuple(v for value in values.values() for v in (value if isinstance(value, list) else [value]) if v.strip())
 
 
 async def _close_provider(provider: BrowserProvider) -> None:
@@ -487,7 +513,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.', reason='no_model_key')
 		llm = make_llm(model, settings)
 	if llm is not None:
-		meter = meter_of(llm, settings.max_cost_usd)
+		meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
 
 	async def over_ceiling() -> bool:
 		return meter.over_ceiling

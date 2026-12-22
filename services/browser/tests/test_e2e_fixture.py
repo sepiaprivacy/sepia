@@ -87,6 +87,68 @@ async def test_a_submit_the_page_never_confirmed_is_unconfirmed(site):
 	assert res.submitPressed is True and res.screenshot is not None
 
 
+class _QuotesWhatItTyped(ScriptedLLM):
+	"""Fills and presses submit, then says "submitted" and offers `quote` as the confirmation."""
+
+	def __init__(self, quote: str):
+		super().__init__(fill={'fullName': VALUES['fullName'], 'email': VALUES['email'], 'requestText': VALUES['requestText']}, on_confirmation='(never shown)')
+		self.quote = quote
+
+	def _decide(self, state: str) -> list[dict]:
+		if self.calls == 1:
+			return super()._decide(state)
+		return self._done('submitted', 'Submitted the form.', self.quote)
+
+
+@pytest.mark.parametrize('quote', [
+	VALUES['fullName'],  # the name it typed, now the value of a field
+	VALUES['email'],
+	'Reference BH-TEST-1',  # a piece of its own request text, sitting in the textarea
+	'Your full legal name',  # a placeholder
+	'Privacy request form for residents',  # an aria-label
+	'Describe what you are asking for',
+])
+async def test_a_form_that_comes_back_unchanged_is_never_confirmed_by_what_was_typed_or_by_attributes(site, quote):
+	req = FillRequest(url=f'{site.base_url}/form-echo', values=VALUES, goal='Submit a deletion request', timeoutSeconds=120)
+
+	res = await run_fill(req, settings(), llm=_QuotesWhatItTyped(quote))
+
+	# The site took the post and showed the form again with the values kept: a failed validation. Nothing a person
+	# could read on the page is new, so nothing the model quotes can make it "submitted".
+	assert len(site.submissions) == 1 and site.submissions[0].fields['fullName'] == VALUES['fullName']
+	assert res.outcome == 'unconfirmed', (res.outcome, res.reason, res.notes)
+	assert res.reason in ('confirmation_not_on_page', 'confirmation_is_our_input') and res.confirmation == ''
+	assert res.submitPressed is True
+
+
+async def test_page_text_reads_another_origins_frame_the_same_way_and_never_its_attributes(site):
+	import tempfile
+
+	from app.evidence import page_text
+	from app.providers import make_provider
+
+	workdir = Path(tempfile.mkdtemp(prefix='sepia-test-'))
+	provider = make_provider(settings())
+	try:
+		session = await provider.open(workdir, ['127.0.0.1', 'localhost'], 60)
+		await asyncio.wait_for(session.start(), timeout=60)
+		await asyncio.wait_for(session.navigate_to(f'{site.base_url}/embeds-frame'), timeout=30)
+		text = ''
+		for _ in range(20):  # the frame loads after the page
+			text = await page_text(session)
+			if 'Vendor says' in text:
+				break
+			await asyncio.sleep(0.25)
+	finally:
+		await provider.close()
+		shutil.rmtree(workdir, ignore_errors=True)
+	# What a person can read, in the page and in the embedded frame from the other site...
+	assert 'Acme Data privacy centre' in text and 'Vendor says your request is in the queue.' in text
+	# ...and nothing they cannot: no placeholder, no typed value, no aria-label, no iframe title.
+	for hidden in ('Vendor placeholder words', 'Vendor typed value', 'Vendor aria words', 'Vendor widget title'):
+		assert hidden not in text
+
+
 async def test_refuses_to_type_values_that_were_not_provided(site):
 	# The "model" tries to invent a date of birth; the guard refuses it. A date of birth is missing data, not an ID
 	# demand, even when the model calls it one.
@@ -195,6 +257,14 @@ async def test_an_expired_confirmation_link_says_so(site):
 	req = FillRequest(url=f'{site.base_url}/confirm-expired?token=old', values={}, goal='Confirm the request.', kind='confirm', timeoutSeconds=60)
 	res = await run_fill(req, settings(), llm=_MustNotBeAsked(fill={}))
 	assert res.outcome == 'failed' and res.reason == 'link_expired'
+
+
+async def test_an_expired_link_with_a_polite_footer_is_still_expired(site):
+	# "Thank you for visiting" and a stray "has been received" under the bad news confirm nothing.
+	req = FillRequest(url=f'{site.base_url}/confirm-expired-thanks?token=old', values={}, goal='Confirm the request.', kind='confirm', timeoutSeconds=60)
+	res = await run_fill(req, settings(), llm=_MustNotBeAsked(fill={}))
+	assert res.outcome == 'failed' and res.reason == 'link_expired' and res.confirmation == ''
+	assert site.visits.count('/confirm-expired-thanks?token=old') == 1
 
 
 class _PressesConfirm(ScriptedLLM):

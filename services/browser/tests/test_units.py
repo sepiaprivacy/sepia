@@ -7,7 +7,7 @@ import pytest
 from app.agent import RunFacts, decide_outcome
 from app.domains import allowed_domains, host_allowed, registrable_domain
 from app.choices import allowed_choices, choice_allowed
-from app.evidence import clean, confirmation_sentence, link_expired, quote_on_page
+from app.evidence import clean, confirmation_sentence, link_expired, quote_in_values, quote_on_page, reads_as_failure
 from app.guard import EXCLUDED_ACTIONS, GuardedTools, keys_are_control_keys
 from app.meter import Meter, usage_cost
 from app.models import FillRequest
@@ -162,7 +162,12 @@ def test_submitted_needs_the_confirmation_on_the_final_page():
 	({'confirmation': 'Your request number is 99'}, 'confirmation_not_on_page'),
 	# Quoting the form's own heading proves nothing: it was there before anything was pressed.
 	({'confirmation': 'Thank you, Jane', 'text_before_submit': THANKS}, 'confirmation_not_new'),
-	({'submit_pressed': False}, 'submit_not_pressed'),
+	# The run's own input coming back (the name it typed, the reference inside its request text) is not a confirmation.
+	({'confirmation': 'Jane Q Public', 'page_text': 'You entered: Jane Q Public', 'values': ('Jane Q Public',)}, 'confirmation_is_our_input'),
+	({'confirmation': 'Reference BH-TEST-1', 'page_text': 'Please delete my data. Reference BH-TEST-1.', 'values': ('Please delete my data. Reference BH-TEST-1.',)}, 'confirmation_is_our_input'),
+	# An error message that appeared after the press is new, and still not a confirmation.
+	({'confirmation': 'Please correct the errors below', 'page_text': 'Please correct the errors below'}, 'confirmation_is_an_error'),
+	({'confirmation': 'Your request could not be submitted', 'page_text': 'Your request could not be submitted'}, 'confirmation_is_an_error'),
 	({'challenge_on_page': True}, 'human_check_on_page'),
 	({'has_screenshot': False}, 'no_screenshot'),
 	({'final_url_allowed': False}, 'off_domain'),
@@ -173,6 +178,15 @@ def test_a_claimed_submit_without_evidence_is_unconfirmed(over, reason):
 	d = decide_outcome(submitted(confirmation, **over))
 	assert d.outcome == 'unconfirmed' and d.reason == reason and d.confirmation == ''
 	assert 'Not counted as submitted' in d.notes
+
+
+def test_a_claimed_submit_with_no_button_pressed_was_not_sent():
+	# Code watched every click. Nothing was pressed after the last value, so the form never left the browser: a plain
+	# failure on the normal ladder, not "may have been sent".
+	for confirmation in ('Reference number: ACME-0001', ''):
+		d = decide_outcome(submitted(confirmation, submit_pressed=False))
+		assert d.outcome == 'failed' and d.reason == 'submit_not_pressed' and d.confirmation == ''
+		assert 'Not submitted' in d.notes
 
 
 def test_a_run_that_ended_after_pressing_submit_may_have_been_sent():
@@ -228,6 +242,55 @@ def test_a_confirmation_link_page_is_judged_by_what_it_says():
 	assert d.outcome == 'unconfirmed' and d.reason == 'page_does_not_confirm'
 	dead = decide_outcome(facts(report=FormReport(outcome='failed', notes='Expired.'), kind='confirm', page_text='This link has expired.'))
 	assert dead.outcome == 'failed' and dead.reason == 'link_expired'
+	# A form page that failed is not an expired link.
+	assert decide_outcome(facts(report=FormReport(outcome='failed', notes='Broke.'), page_text='Something went wrong.')).reason == ''
+
+
+# Pages a confirmation link can land on that do NOT confirm. Each used to end as `submitted` with no model call.
+NOT_CONFIRMATIONS = [
+	'Sorry, this link has expired. Please submit your request again.\nThank you for visiting Example Data.',
+	'Your request has not been confirmed.',
+	'Welcome to Example Data\nVerified by TrustGuard',
+	'To continue, enter your email below and check your email for a new link.',
+	'Something went wrong. Please quote reference number 500-ABC.',
+	'We were unable to confirm your request.',
+	'This link has already been used.\nThank you.',
+	'Thanks for stopping by. Your opt-out could not be processed.',
+]
+
+
+@pytest.mark.parametrize('page', NOT_CONFIRMATIONS)
+def test_code_never_reads_a_confirmation_into_a_page_that_does_not_confirm(page):
+	assert confirmation_sentence(page) == ''
+	# Whatever the model then claims and quotes from such a page, nothing was pressed and the page does not say so.
+	for quote in page.splitlines():
+		r = FormReport(outcome='submitted', notes='Confirmed.', confirmation=quote)
+		d = decide_outcome(facts(report=r, kind='confirm', page_text=page))
+		assert d.outcome in ('failed', 'unconfirmed') and d.confirmation == '', (quote, d)
+
+
+@pytest.mark.parametrize('page', [NOT_CONFIRMATIONS[0], NOT_CONFIRMATIONS[4], NOT_CONFIRMATIONS[6]])
+def test_bad_news_on_a_confirmation_page_wins(page):
+	assert link_expired(page)
+	# Even with a button pressed and a new, word-for-word quote, a dead link is a failed link.
+	r = FormReport(outcome='submitted', notes='Confirmed.', confirmation=page.splitlines()[-1])
+	d = decide_outcome(facts(report=r, kind='confirm', page_text=page, submit_pressed=True, text_before_submit='Confirm your request'))
+	assert d.outcome == 'failed' and d.reason == 'link_expired'
+
+
+@pytest.mark.parametrize('sentence', [
+	'Your request has been confirmed. You can close this window.',
+	'Thank you. Your request is confirmed.',
+	'We have received your request.',
+	'Your opt-out request has been successfully submitted.',
+	'You have been opted out.',
+	'Your email address has been verified.',
+	'Your request has already been confirmed.',
+	'Your record has been removed.',
+])
+def test_sentences_about_the_request_itself_are_confirmations(sentence):
+	assert confirmation_sentence(f'Example Data\n{sentence}\nPrivacy policy') == sentence
+	assert not link_expired(sentence)
 
 
 def test_page_text_reaches_the_customer_without_links_or_numbers():
@@ -237,6 +300,12 @@ def test_page_text_reaches_the_customer_without_links_or_numbers():
 	assert out.startswith('Removal failed.')
 	# A reference number is evidence, not a phone number.
 	assert clean('Reference number: ACME-0001, case REQ-2026-000123') == 'Reference number: ACME-0001, case REQ-2026-000123'
+	# So is a reference made of digits only, when the page calls it one or it is all the page quoted.
+	for kept in ('Reference number: 4815162342', 'Your confirmation number is 20261222001.', 'Request ID #1234567890 was received', '4815162342'):
+		assert clean(kept) == kept
+	# Without those words a bare run of ten digits is treated as a phone number.
+	assert clean('Removal failed, call 8005550199 now') == 'Removal failed, call [number removed] now'
+	assert '555' not in clean('Reference number: 1-800-555-0199')
 	d = decide_outcome(facts(report=FormReport(outcome='blocked', notes=planted, missing=['account'])))
 	assert 'evil' not in d.notes and '555' not in d.notes
 
@@ -244,9 +313,11 @@ def test_page_text_reaches_the_customer_without_links_or_numbers():
 def test_quotes_and_confirmation_words():
 	assert quote_on_page('thank you,  jane', THANKS)
 	assert not quote_on_page('OK', 'OK')  # too short to prove anything
-	assert confirmation_sentence(THANKS).startswith('Thank you, Jane')
+	assert confirmation_sentence(THANKS).startswith('Your privacy request has been received')
 	assert confirmation_sentence('Please confirm your request below') == ''
 	assert link_expired('Sorry, this link has expired.') and not link_expired(THANKS)
+	assert quote_in_values('jane q  public', ['Jane Q Public', 'x@mail.localhost']) and not quote_in_values('Thank you, Jane Q Public', ['Jane Q Public'])
+	assert reads_as_failure('There was an error') and not reads_as_failure('Thank you. You do not need to do anything else.')
 
 
 def test_dropdowns_may_only_be_set_to_the_customers_values_or_to_request_options():
@@ -332,6 +403,19 @@ def test_the_meter_adds_up_cost_from_the_providers_usage():
 	down = Meter()
 	down.failed(RuntimeError('402'))
 	assert down.provider_down and not m.provider_down
+
+
+def test_a_job_with_no_reported_cost_is_still_stopped_by_its_token_ceiling():
+	from app.meter import meter_of
+
+	m = Meter(ceiling_usd=0.5, ceiling_tokens=10_000)
+	m.add(6000, 200, None)
+	assert m.cost_usd is None and not m.over_ceiling  # unknown cost never trips the dollar ceiling
+	m.add(4000, 100, None)
+	assert m.over_ceiling
+	assert not Meter(ceiling_usd=0.5).over_ceiling and meter_of(object(), 0.5, 7).ceiling_tokens == 7
+	# decide_outcome names the stop either way.
+	assert decide_outcome(facts(steps=4, over_cost=True)).reason == 'cost_limit'
 
 
 def test_the_model_client_reads_cost_from_openrouter_and_refuses_data_collection():
