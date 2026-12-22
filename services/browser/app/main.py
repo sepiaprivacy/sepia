@@ -70,12 +70,15 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 
 	@app.post('/fill', response_model=FillResult)
 	async def fill(req: FillRequest) -> FillResult:
-		log.info('fill %s (timeout %ss, model %s)', req.url, req.timeoutSeconds, req.model or settings.model)
+		# A form URL can be a one-time confirmation link (its token is in the address) or name the person: log the
+		# host only, as for searches.
+		host = urlparse(req.url).hostname or '?'
+		log.info('fill %s (timeout %ss, model %s)', host, req.timeoutSeconds, req.model or settings.model)
 		try:
 			res = await queue.submit(req)
 		except QueueFull:
 			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
-		log.info('fill %s -> %s in %.1fs, %d steps', req.url, res.outcome, res.seconds, res.steps)
+		log.info('fill %s -> %s in %.1fs, %d steps', host, res.outcome, res.seconds, res.steps)
 		return res
 
 	@app.post('/search', response_model=SearchResult)

@@ -4,12 +4,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BrowserClient, InboundMail, Me } from '@sepia/contracts'
 import { QUEUES } from '../src/jobs.ts'
+import { createLogger, errorsSince } from '../src/log.ts'
 import { checkOps, createOutboundHold, OutboundPausedError, runOpsCheck, setOutboundPaused, type OpsProbes } from '../src/ops.ts'
 import { runAgentTurn } from '../src/runtime.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const HOUR = 3_600_000
-const healthy: OpsProbes = { diskPercent: async () => 40, fetch: (async () => new Response('ok')) as typeof fetch }
+const healthy: OpsProbes = { diskPercent: async () => 40, fetch: (async () => new Response('ok')) as typeof fetch, errors: () => ({}) }
 const ids = (alerts: { id: string }[]) => alerts.map((a) => a.id).sort()
 const noBrowser: BrowserClient = {
   fill: async () => ({ outcome: 'failed', finalUrl: null, screenshot: null, notes: 'no browser in this test', steps: 0, model: '', seconds: 0 }),
@@ -115,12 +116,42 @@ describe.skipIf(!DATABASE_URL)('the health check', () => {
     expect(ids(await checkOps(h.deps, Date.now(), healthy))).toEqual([]) // two errors are a blip
     await event('agent_error')
     await event('letter_failed')
+    await event('spend_cap')
+    for (let i = 0; i < 4; i++) await event('agent_budget')
+    // A turn that reaches its own limit now and then is normal: four in a day is not worth an email.
+    expect(ids(await checkOps(h.deps, Date.now(), healthy))).toEqual(['ai_failing', 'letters_failing', 'spend_stop'])
     await event('agent_budget')
     const alerts = await checkOps(h.deps, Date.now(), healthy)
-    expect(ids(alerts)).toEqual(['ai_failing', 'letters_failing', 'spend_stop'])
+    expect(ids(alerts)).toEqual(['ai_failing', 'letters_failing', 'spend_stop', 'turn_budget'])
+    expect(alerts.find((a) => a.id === 'spend_stop')!.detail).toMatch(/1 profiles that reached their spend cap/)
     // Counts only: nothing of the events' own text reaches the operator's inbox.
     expect(JSON.stringify(alerts)).not.toMatch(/Bea|Private summary|mail\.localhost/)
     await clearEvents()
+  })
+
+  it('a run of errors in the API log', async () => {
+    const errors = (n: Record<string, number>): OpsProbes => ({ ...healthy, errors: () => n })
+    expect(ids(await checkOps(h.deps, Date.now(), errors({ unhandled: 2 })))).toEqual([])
+    const alerts = await checkOps(h.deps, Date.now(), errors({ unhandled: 2, 'agent turn failed': 4, 'ops alert': 50 }))
+    expect(ids(alerts)).toEqual(['errors_logged'])
+    expect(alerts[0]!.detail).toBe('6 errors in the last hour: "agent turn failed" 4, "unhandled" 2. See the API container\'s log.')
+  })
+
+  it('counts the errors this process logged, for an hour', () => {
+    const log = createLogger({}, 'error')
+    const mark = `test error ${Math.random()}`
+    const realWrite = process.stderr.write.bind(process.stderr)
+    process.stderr.write = (() => true) as typeof process.stderr.write // keep the test output clean
+    try {
+      log.error(mark)
+      log.error(mark)
+      log.warn(mark)
+    } finally {
+      process.stderr.write = realWrite
+    }
+    expect(errorsSince(Date.now() - 60_000)[mark]).toBe(2)
+    expect(errorsSince(Date.now() + 1)[mark]).toBeUndefined()
+    expect(errorsSince(0, Date.now() + 2 * HOUR)[mark]).toBeUndefined()
   })
 
   it('jobs that failed for good, jobs that hang, jobs nobody picks up', async () => {
@@ -251,5 +282,8 @@ describe.skipIf(!DATABASE_URL)('the health check', () => {
     expect(res).toMatchObject({ emailed: false, alerts: [{ id: 'disk_full' }] })
     expect(h.mail.outbox.length).toBe(sent)
     expect(errors).toEqual(['ops alert', 'ops alerts cannot be emailed: OPERATOR_EMAIL is not set'])
+    // The check's own log lines are not counted as new errors, or one alert would raise the next.
+    const own = await checkOps(h.deps, Date.now(), { ...healthy, errors: () => ({ 'ops alert': 40, 'ops alerts cannot be emailed: OPERATOR_EMAIL is not set': 40 }) })
+    expect(ids(own)).toEqual([])
   })
 })
