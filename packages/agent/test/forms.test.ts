@@ -369,6 +369,21 @@ describe('mail that answers a web form', () => {
     expect(s.browser.calls).toHaveLength(1)
   })
 
+  it('a request parked as "sent, never confirmed" comes back when the broker\'s email arrives after all', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'unconfirmed', submitPressed: true }) })
+    await formOnly(s)
+    await fill(s, FORM_ONLY)
+    s.advance(5 * DAY + 1)
+    await fill(s, FORM_ONLY)
+    expect(await s.requestFor('formonly')).toMatchObject({ state: 'stuck', stuckReason: 'form_unconfirmed' })
+    const m = await s.store.deliver(USER, inbound({ from: 'privacy@formonly.com', to: 'jordan.k7x2@mail.test', subject: 'Your request', text: 'We have received your request.', at: s.now() }))
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'acknowledged', quote: 'We have received your request.' }))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    const r = await s.requestFor('formonly')
+    expect(r).toMatchObject({ state: 'acknowledged', channel: 'form', dueAt: s.now() + 45 * DAY })
+    expect(r.stuckReason).toBeUndefined()
+  })
+
   it('a form that was never sent is not made "submitted" by a broker email', async () => {
     const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'captcha_failed' }) })
     const r = await wantsForm(s)

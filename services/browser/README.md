@@ -209,6 +209,8 @@ construction:
 - The model's report is a pydantic `SearchReport`; listing links off the site's domains are dropped. Code, not the
   model, then opens each listing (pausing between them) and takes its screenshot.
 - Logs carry the site's host only, never the search URL or inputs (they hold the person's name).
+- The result carries `costUsd` and tokens like `/fill`. `reason` is set when our side failed and not the site
+  (`no_model_key`, `model_error`, `browser_error`): the caller keeps such a search off the site's failure record.
 
 ```bash
 curl -s localhost:8790/search -H 'content-type: application/json' -d '{
