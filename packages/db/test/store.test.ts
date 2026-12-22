@@ -213,6 +213,10 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(await store.browserOutages('user_outage_other')).toEqual({ outages: 0, lastAt: 0 })
     await store.addFormRun(who, 'req-out1', run('failed'))
     expect((await store.browserOutages(who)).outages).toBe(0)
+    // "Every browser was taken" as the latest outage is marked: a busy hour is waited out for less long.
+    await tick()
+    await store.addFormRun(who, 'req-out1', run('unavailable', 'queue_full'))
+    expect(await store.browserOutages(who)).toMatchObject({ outages: 1, busy: true })
   })
 
   it('adds up what a profile\'s browser runs cost, and counts profiles over the cap for the operator', async () => {

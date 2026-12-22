@@ -214,7 +214,7 @@ export async function afterOutage(turn: Turn, key: string, own = 1, trigger: Age
   const gate = await browserGate(turn)
   if (gate.outages === OUTAGE_ALERT_AFTER)
     await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'browser_outage', ref: null, summary: `Sepia's own browser has not been available for ${OUTAGE_ALERT_AFTER} tries in a row. Nothing was sent to a broker in those tries. It is tried once a day until it works again.`, data: { outages: gate.outages } })
-  const at = outageWakeAt(turn.now, key, Math.max(own, gate.outages))
+  const at = outageWakeAt(turn.now, key, Math.max(own, gate.outages), gate.busy)
   await wakeAt(turn, at, trigger)
   return at
 }

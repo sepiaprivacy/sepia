@@ -52,19 +52,27 @@ export const OUTAGE_ALERT_AFTER = 8
  */
 export const HUNG_REASONS: readonly string[] = ['abandoned', 'timeout_before_start']
 
-/** The wait after `outages` outages in a row. */
-export function outageBackoff(outages: number): number {
-  return OUTAGE_BACKOFF_MS[Math.min(Math.max(1, outages), OUTAGE_BACKOFF_MS.length) - 1]!
+/**
+ * The browser service turned the job away because every browser was taken. That is a busy hour, not a breakdown: it
+ * is waited out for an hour at most, never a day, or a morning rush would push customers back by days.
+ */
+export const BUSY_REASON = 'queue_full'
+const BUSY_MAX_STEPS = 2
+
+/** The wait after `outages` outages in a row. `busy`: the latest one was the service being full, not down. */
+export function outageBackoff(outages: number, busy = false): number {
+  const steps = busy ? Math.min(outages, BUSY_MAX_STEPS) : outages
+  return OUTAGE_BACKOFF_MS[Math.min(Math.max(1, steps), OUTAGE_BACKOFF_MS.length) - 1]!
 }
 
 /**
  * When to wake for another try after an outage: the wait, plus up to fifteen minutes that differ per request. When
  * the browser was simply busy, everyone turned away at the same minute must not come back at the same minute.
  */
-export function outageWakeAt(now: number, key: string, outages = 1): number {
+export function outageWakeAt(now: number, key: string, outages = 1, busy = false): number {
   let h = 0
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0
-  return now + outageBackoff(outages) + (h % OUTAGE_SPREAD_MS)
+  return now + outageBackoff(outages, busy) + (h % OUTAGE_SPREAD_MS)
 }
 
 export interface BrowserOutages {
@@ -72,25 +80,29 @@ export interface BrowserOutages {
   outages: number
   /** When the last of them ended. 0 with none. */
   lastAt: number
+  /** The latest of them was the service being full (`queue_full`), not down. */
+  busy?: boolean
 }
 
 /** While this is in the future no browser job is started for the customer: the service was down a moment ago. */
 export function holdUntil(o: BrowserOutages): number {
-  return o.outages > 0 ? o.lastAt + outageBackoff(o.outages) : 0
+  return o.outages > 0 ? o.lastAt + outageBackoff(o.outages, o.busy) : 0
 }
 
 /** The same count from a list of runs, oldest first (the memory store and tests; the database counts in SQL). */
 export function trailingOutages(runs: readonly { outcome: FormOutcome; at: number; reason?: string | null }[]): BrowserOutages {
   let outages = 0
   let lastAt = 0
+  let busy = false
   for (let i = runs.length - 1; i >= 0; i--) {
     const r = runs[i]!
     if (r.outcome !== 'unavailable') break
     if (HUNG_REASONS.includes(r.reason ?? '')) continue
+    if (outages === 0) busy = r.reason === BUSY_REASON
     outages++
     lastAt = Math.max(lastAt, r.at)
   }
-  return { outages, lastAt }
+  return { outages, lastAt, ...(busy ? { busy } : {}) }
 }
 /** Tries this close together are one round (a second try on the stronger model follows the first at once). */
 const ROUND_GAP_MS = 6 * HOUR
@@ -143,6 +155,7 @@ export function formLadder(attempts: readonly FormAttempt[], ref: string, since 
   let outageAt = 0
   let outages = 0
   let hung = 0
+  let busy = false
   for (const run of attempts) {
     if (run.ref !== ref || !isForm(run) || run.at < since) continue
     let a = run
@@ -151,6 +164,7 @@ export function formLadder(attempts: readonly FormAttempt[], ref: string, since 
       if (hung < 2) {
         outageAt = a.at
         outages++
+        busy = a.reason === BUSY_REASON
         continue
       }
       // The same job hung twice running: that is this form, not our service. It counts like any failed try.
@@ -171,7 +185,7 @@ export function formLadder(attempts: readonly FormAttempt[], ref: string, since 
     }
     lastAt = a.at
   }
-  const outageRetry = outages > 0 ? outageAt + outageBackoff(outages) : 0
+  const outageRetry = outages > 0 ? outageAt + outageBackoff(outages, busy) : 0
   if (!last || rounds === 0) return { rounds: 0, outages, last: null, retryAt: outageRetry || null, stop: null }
   const limit = ANSWERS.includes(last.outcome) ? FORM_MAX_ANSWERED_ROUNDS : FORM_MAX_ROUNDS
   if (rounds >= limit || unconfirmed >= FORM_MAX_UNCONFIRMED) return { rounds, outages, last, retryAt: null, stop: stuckReasonFor(last) }
@@ -208,7 +222,7 @@ export function linkLadder(attempts: readonly FormAttempt[], ref: string, links:
     if (reached || counted.length >= LINK_MAX_TRIES) continue
     let outages = 0
     for (let i = runs.length - 1; i >= 0 && runs[i]!.outcome === 'unavailable'; i--) outages++
-    const waitUntil = lastRun ? lastRun.at + (outages > 0 ? outageBackoff(outages) : LINK_RETRY_MS) : 0
+    const waitUntil = lastRun ? lastRun.at + (outages > 0 ? outageBackoff(outages, lastRun.reason === BUSY_REASON) : LINK_RETRY_MS) : 0
     if (waitUntil <= now) return { next: url, retryAt: null, stop: false }
     retryAt = retryAt === null ? waitUntil : Math.min(retryAt, waitUntil)
   }

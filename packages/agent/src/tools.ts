@@ -243,10 +243,14 @@ const fillForm = removalTool({
   async run({ ref }, turn) {
     const request = await turn.store.getRequest(turn.userId, ref)
     if (!request) return fail(`No request ${ref}.`)
-    const due = await computeDue(turn)
-    if (!due.forms.some((r) => r.ref === ref)) return fail(`${ref} (${request.state}) has no web form due now. Nothing to fill.`, `Skipped a form: ${ref} has none due.`, ref)
     const ctx = effectContext(turn, request)
     if (!ctx) return fail(`Unknown broker for ${ref}.`)
+    const due = await computeDue(turn)
+    if (!due.forms.some((r) => r.ref === ref)) {
+      // Say why when it is ours (our browser is down, or the spend cap), so the model stops asking this turn.
+      const held = gateRefusal(turn, due.gate, `${ctx.broker.name}'s web form`)
+      return held ? fail(held.result, held.summary, ref) : fail(`${ref} (${request.state}) has no web form due now. Nothing to fill.`, `Skipped a form: ${ref} has none due.`, ref)
+    }
     return runForm(turn, request, ctx)
   },
 })

@@ -103,10 +103,13 @@ export interface BrowserGate {
   heldUntil: number
   /** Outages in a row behind the hold. */
   outages: number
+  /** The latest was the browser service being full, not down: waited out for an hour at most. */
+  busy: boolean
   /** This profile reached its spend cap: no browser job starts until its spend is back under it. */
   overBudget: boolean
 }
 
+const NO_OUTAGES: BrowserOutages = { outages: 0, lastAt: 0 }
 const MONTH = 30 * DAY
 const YEAR = 365 * DAY
 
@@ -117,12 +120,12 @@ const YEAR = 365 * DAY
 export async function browserGate(turn: Turn): Promise<BrowserGate> {
   const { spendCapMonthUsd: month, spendCapYearUsd: year } = turn.config
   const [o, spentMonth, spentYear] = await Promise.all([
-    turn.store.browserOutages ? turn.store.browserOutages(turn.userId) : { outages: 0, lastAt: 0 },
+    turn.store.browserOutages ? turn.store.browserOutages(turn.userId) : NO_OUTAGES,
     turn.store.modelSpend && month > 0 ? turn.store.modelSpend(turn.userId, turn.now - MONTH) : 0,
     turn.store.modelSpend && year > 0 ? turn.store.modelSpend(turn.userId, turn.now - YEAR) : 0,
   ])
   const until = holdUntil(o)
-  return { heldUntil: until > turn.now ? until : 0, outages: o.outages, overBudget: (month > 0 && spentMonth >= month) || (year > 0 && spentYear >= year) }
+  return { heldUntil: until > turn.now ? until : 0, outages: o.outages, busy: o.busy === true, overBudget: (month > 0 && spentMonth >= month) || (year > 0 && spentYear >= year) }
 }
 
 /** Why no browser job starts now, for the model and for the activity feed. Null: one may start. */
