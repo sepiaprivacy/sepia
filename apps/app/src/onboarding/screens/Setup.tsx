@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, ScrollView, View } from 'react-native'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AddEmailInput } from '@sepia/contracts'
-import { api, ApiError, queryKeys, type Me } from '../../api'
-import { useSession } from '../../auth/session'
+import { api, ApiError, queryKeys, useAuthorization } from '../../api'
 import { Disclosure } from '../../components/Disclosure'
 import { Button, Checkbox, Field, Notice } from '../../components/ui'
+import { EmailList } from '../../profile/EmailList'
 import { Text } from '../../components/Text'
 import { Sepia } from '../../guide/Sepia'
 import { config } from '../../lib/config'
@@ -14,22 +12,18 @@ import { haptics } from '../../lib/haptics'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { DetailsForm } from '../../profile/DetailsForm'
-import { authorizationText } from '../authorizationText'
-import { Cta, Headline, Lead, SepiaSays, Reveal, Step } from '../components'
+import { Cta, Headline, Lead, SecondaryCta, SepiaSays, Reveal, Step } from '../components'
 import type { OnboardingController } from '../state'
-import { useSubject, useWho } from '../subject'
+import { useWho } from '../subject'
 
-const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).success
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 /**
- * Every address brokers might hold. Your sign-in email is already confirmed (you proved it by registering); every
- * other one gets a confirmation link, and letters list only confirmed ones. A dependent may have none.
+ * Which addresses go into letters. Brokers file people by email, so listing an address helps them find the record,
+ * and it also tells them that address. So every address is a choice, the sign-in email included, and none is
+ * required: a child often has none. Anything but the sign-in email is confirmed by a link first.
  */
 export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
-  const { c } = useTheme()
-  const qc = useQueryClient()
-  const session = useSession()
   const who = useWho(ctl.data.legalName)
   const me = useQuery({
     queryKey: queryKeys.me,
@@ -37,68 +31,21 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
     refetchInterval: (q) => (q.state.data?.customer?.knownEmails.some((e) => !e.verifiedAt) ? 3000 : false),
   })
   const emails = me.data?.customer?.knownEmails ?? []
-  const signInEmail = (me.data?.user?.email ?? session.email ?? '').toLowerCase()
-  const [draft, setDraft] = useState('')
-  const add = useMutation({
-    mutationFn: (address: string) => api.addEmail(address),
-    onSuccess: (next: Me) => {
-      qc.setQueryData(queryKeys.me, next)
-      setDraft('')
-      haptics.success()
-    },
-  })
-  const duplicate = emails.some((e) => e.address === draft.trim().toLowerCase())
-  const canAdd = validEmail(draft) && !duplicate && !add.isPending
-  const canContinue = emails.length > 0 || who.dep
   return (
-    <Step footer={<Cta label={emails.length ? 'Continue' : who.dep ? `${who.first} has no email — continue` : 'Add at least one email'} disabled={!canContinue} onPress={ctl.next} />}>
+    <Step footer={<Cta label={emails.length ? 'Continue' : `Continue without an email`} variant={emails.length ? 'primary' : 'secondary'} onPress={ctl.next} />}>
       <View style={{ gap: space.md }}>
-        <Headline text={who.dep ? `Which emails might brokers know ${who.first} by?` : 'Which emails might brokers know you by?'} highlight="emails" />
+        <Headline text={who.dep ? `Which emails should ${who.first}'s letters list?` : 'Which emails should your letters list?'} highlight="emails" />
         <Lead>
           {who.dep
-            ? `Add any address ${who.first} has used for school, games or sign-ups. Each one gets a confirmation link. If ${who.first} has none, skip this.`
-            : "Add every address you've used for shopping, sign-ups or work. Your sign-in email is already confirmed; others get a confirmation link, so only you can add them."}
+            ? `Brokers file people by email. Listing an address ${who.first} has used helps a broker find the record, and it tells that broker the address. Add only the ones you want in the letters. If ${who.first} has none, carry on.`
+            : 'Brokers file people by email. Listing an address helps a broker find your record, and it tells that broker the address. Add only the ones you want in your letters.'}
         </Lead>
       </View>
-      <View style={{ gap: space.sm }}>
-        {emails.map((e) => {
-          const isSignIn = !who.dep && e.address === signInEmail
-          return (
-            <Reveal key={e.address} delay={0}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
-                <Ionicons name={e.verifiedAt ? 'checkmark-circle' : 'time-outline'} size={22} color={e.verifiedAt ? c.group.removed : c.warn} />
-                <View style={{ flex: 1 }}>
-                  <Text variant="bodyStrong" numberOfLines={1}>
-                    {e.address}
-                  </Text>
-                  <Text variant="caption" tone="muted">
-                    {isSignIn ? 'Your sign-in email · confirmed when you registered' : e.verifiedAt ? 'Confirmed' : 'Confirmation link sent — check that inbox'}
-                  </Text>
-                </View>
-              </View>
-            </Reveal>
-          )
-        })}
-      </View>
-      <View style={{ gap: space.sm }}>
-        <Field
-          label={emails.length ? 'Add another email' : 'Email address'}
-          value={draft}
-          onChangeText={setDraft}
-          onSubmitEditing={() => canAdd && add.mutate(draft.trim())}
-          placeholder="name@example.com"
-          keyboardType="email-address"
-          autoCapitalize="none"
-          autoComplete="email"
-          textContentType="emailAddress"
-          autoCorrect={false}
-          error={duplicate ? 'Already added.' : add.error instanceof Error ? add.error.message : null}
-        />
-        <Disclosure field="emails" />
-        <Button label="Add email" icon="add" variant="secondary" disabled={!canAdd} loading={add.isPending} onPress={() => add.mutate(draft.trim())} style={{ alignSelf: 'flex-start' }} />
-      </View>
+      <EmailList signInOffer={!who.dep} />
       <Text variant="caption" tone="faint">
-        You can carry on while confirmations arrive. Letters only list confirmed addresses.
+        {emails.length
+          ? 'Letters list an address only once it is confirmed. You can add or remove addresses later in Settings.'
+          : `With no address, letters carry ${who.dep ? `${who.first}'s` : 'your'} name and place only. Some brokers will not find a record that way.`}
       </Text>
     </Step>
   )
@@ -119,49 +66,62 @@ export function DetailsScreen({ ctl }: { ctl: OnboardingController }) {
 }
 
 /**
- * Cloud only: the one-page authorization, signed by typing a full legal name. For a dependent the guardian signs on
- * their behalf, with the guardian's own saved legal name (the API rejects anything else).
+ * Cloud only: the one-page authorization, signed by typing a full legal name. The text comes from the API, which
+ * stores the exact words with the signature. For a dependent the guardian signs on their behalf, with the guardian's
+ * own saved legal name (the API rejects anything else).
  */
 export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
   const qc = useQueryClient()
-  const subject = useSubject()
   const who = useWho(ctl.data.legalName)
-  const me = useQuery({ queryKey: queryKeys.me, queryFn: () => api.me() })
-  const legalName = me.data?.customer?.legalName ?? ctl.data.legalName
-  const signer = who.dep ? (subject.guardianName ?? '') : legalName
+  const doc = useAuthorization()
+  const signer = doc.data?.signerName ?? ''
   const [typed, setTyped] = useState('')
   const [agree, setAgree] = useState(false)
   const matches = !!signer && norm(typed) === norm(signer)
   const sign = useMutation({
-    mutationFn: () => api.authorize({ signedName: typed.trim(), agree: true }),
+    mutationFn: () => api.authorize({ signedName: typed.trim(), agree: true, textHash: doc.data!.textHash }),
     onSuccess: (next) => {
       qc.setQueryData(queryKeys.me, next)
+      void qc.invalidateQueries({ queryKey: queryKeys.authorization })
       haptics.success()
       ctl.next()
     },
+    // The text carries today's date and the saved name: if either changed since it was shown, show it again.
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === 'authorization_changed') void doc.refetch()
+    },
   })
-  const signError = sign.error instanceof ApiError && sign.error.status === 409 && who.dep ? `Sign with your own legal name exactly as saved on your profile: ${signer}.` : sign.error instanceof Error ? sign.error.message : null
+  const signError = sign.error instanceof Error ? sign.error.message : null
   return (
-    <Step footer={<Cta label={who.dep ? `Sign for ${who.first}` : 'Sign authorization'} icon="create-outline" disabled={!matches || !agree} loading={sign.isPending} onPress={() => sign.mutate()} />}>
+    <Step footer={<Cta label={who.dep ? `Sign for ${who.first}` : 'Sign authorization'} icon="create-outline" disabled={!matches || !agree || !doc.data} loading={sign.isPending} onPress={() => sign.mutate()} />}>
       <View style={{ gap: space.md }}>
         {who.dep ? <Headline text={`Sign for ${who.first}.`} highlight={`for ${who.first}`} /> : <Headline text="Let your agent act for you." highlight="act for you" />}
         <Lead>
           {who.dep
-            ? `Privacy laws let a parent or guardian name an authorized agent for someone in their care. This page lets Sepia write to brokers in ${who.first}'s name. You sign it with your own legal name.`
-            : 'Privacy laws let you name an authorized agent. This one page is what lets Sepia write to brokers in your name.'}
+            ? `This page lets Sepia write to brokers in ${who.first}'s name. You sign it with your own legal name, and you can withdraw it at any time in Settings.`
+            : 'This one page is what lets Sepia write to brokers in your name. Sepia keeps the exact text you sign, and you can withdraw it at any time in Settings.'}
         </Lead>
       </View>
-      {who.dep && !signer ? (
+      {who.dep && doc.data && !signer ? (
         <Notice tone="warn" icon="alert-circle-outline">
           Finish setting up your own profile first: your saved legal name is what you sign with for {who.first}.
         </Notice>
       ) : null}
+      {doc.error ? (
+        <Notice tone="danger" icon="alert-circle-outline" action={<Button label="Try again" size="sm" variant="secondary" onPress={() => void doc.refetch()} />}>
+          The authorization could not be loaded.
+        </Notice>
+      ) : null}
       <View style={{ borderRadius: radius.lg, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, maxHeight: 320 }}>
         <ScrollView contentContainerStyle={{ padding: space.lg }} nestedScrollEnabled accessibilityLabel="Authorization text">
-          <Text variant="callout" selectable>
-            {authorizationText(legalName, me.data?.customer?.jurisdiction ?? ctl.data.jurisdiction, Date.now(), who.dep ? { name: signer, relationship: subject.relationship } : null)}
-          </Text>
+          {doc.data ? (
+            <Text variant="callout" selectable>
+              {doc.data.text}
+            </Text>
+          ) : (
+            <ActivityIndicator color={c.brand} />
+          )}
         </ScrollView>
       </View>
       <Field
@@ -172,20 +132,23 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
         autoCapitalize="words"
         autoCorrect={false}
         autoComplete="name"
-        error={typed.length > 3 && !matches ? `Type it exactly as: ${signer}` : signError}
-        help={who.dep ? `As saved on your profile: ${signer}` : undefined}
+        error={typed.length > 3 && !matches && signer ? `Type it exactly as: ${signer}` : signError}
+        help={who.dep ? `As saved on your profile: ${signer}` : `This is the name on your letters: ${signer}. If it is misspelled, go back and fix it before you sign.`}
         style={matches ? { fontStyle: 'italic', fontSize: 20 } : undefined}
       />
       <Checkbox checked={agree} onChange={setAgree}>
         <Text>
           {who.dep
-            ? `I am ${who.first}'s parent or legal guardian, or I am legally authorized to act for ${who.first}. I have read this authorization and sign it electronically on ${who.first}'s behalf. I can revoke it at any time.`
-            : 'I have read this authorization and I sign it electronically. I can revoke it at any time.'}
+            ? `I may act for ${who.first}, as this authorization says. I have read it and I sign it electronically on ${who.first}'s behalf.`
+            : 'I have read this authorization and I sign it electronically.'}
         </Text>
       </Checkbox>
     </Step>
   )
 }
+
+/** How long the mailbox screen waits before it says something is wrong and offers a way out. */
+const MAILBOX_PATIENCE_MS = 25_000
 
 /** "Your private privacy address is …" */
 export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
@@ -193,17 +156,42 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
   const me = useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), refetchInterval: (q) => (q.state.data?.customer?.mailbox ? false : 1500) })
   const mailbox = me.data?.customer?.mailbox
+  const step = me.data?.customer?.onboardingStep
+  const [slow, setSlow] = useState(false)
   useEffect(() => {
-    if (mailbox) haptics.success()
+    if (mailbox) return haptics.success()
+    const t = setTimeout(() => setSlow(true), MAILBOX_PATIENCE_MS)
+    return () => clearTimeout(t)
   }, [mailbox])
   if (!mailbox) {
+    // The server creates the mailbox once what comes before it is done. If it says a step is still open, go there
+    // instead of spinning; if it just takes long, say so and leave a way out.
+    const blocked = step === 'profile' ? 'jurisdiction' : step === 'authorize' ? 'authorize' : null
     return (
-      <Step center>
+      <Step
+        center
+        footer={
+          blocked ? (
+            <Cta label={blocked === 'authorize' ? 'Go to the authorization' : 'Go back to your details'} onPress={() => ctl.go(blocked, -1)} />
+          ) : slow ? (
+            <>
+              <Cta label="Try again" icon="refresh" onPress={() => void me.refetch()} />
+              <SecondaryCta label="Go back" onPress={() => ctl.go(ctl.steps.includes('authorize') ? 'authorize' : 'details', -1)} />
+            </>
+          ) : undefined
+        }
+      >
         <View style={{ alignItems: 'center', gap: space.lg }} role="progressbar" accessibilityLabel="Creating the private mailbox">
           <Sepia pose="thinking" size={130} />
-          <ActivityIndicator color={c.brand} />
+          {blocked || slow ? null : <ActivityIndicator color={c.brand} />}
           <Text tone="muted" center>
-            Creating {who.your} private mailbox…
+            {blocked
+              ? blocked === 'authorize'
+                ? `The authorization is not signed yet, so ${who.your} mailbox cannot be created.`
+                : 'A step before this one is not finished yet.'
+              : slow
+                ? `Creating ${who.your} mailbox is taking longer than it should. Nothing is lost. Try again, or go back a step.`
+                : `Creating ${who.your} private mailbox…`}
           </Text>
         </View>
       </Step>
@@ -214,7 +202,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
     <Step center footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
       <View style={{ alignItems: 'center', gap: space.md }}>
         <Sepia pose="envelope" size={150} />
-        <SepiaSays>This is the only address brokers will ever see.</SepiaSays>
+        <SepiaSays>Brokers write back here, not to your inbox.</SepiaSays>
       </View>
       <View style={{ gap: space.md }}>
         <Text variant="headline" tone="muted" center>
@@ -230,8 +218,8 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
         <Reveal delay={500}>
           <Lead>
             {selfMode
-              ? 'Replies come back to this mailbox and your agent reads them, so your everyday inbox stays out of it.'
-              : `Letters go out from it, replies come back to it, and the agent reads them. ${who.dep ? `${who.first}'s` : 'Your'} real inbox never gets added to another list.`}
+              ? 'Replies come back to this mailbox and your agent reads them.'
+              : `Letters go out from it and replies come back to it, so brokers have no reason to write to ${who.dep ? `${who.first}'s` : 'your'} own inbox. The letters themselves list only the email addresses you chose, so brokers can find the records.`}
           </Lead>
         </Reveal>
       </View>

@@ -160,7 +160,7 @@ export async function firstLetters(deps: Deps, profileId: string): Promise<First
   return {
     first: byEmail.slice(0, perDay).map((r) => {
       const b = BROKERS.get(r.brokerId)
-      return { brokerId: r.brokerId, name: b?.name ?? r.brokerId, site: brokerSite(b) }
+      return { brokerId: r.brokerId, name: b?.name ?? r.brokerId, site: brokerSite(b), email: b?.email ?? null }
     }),
     perDay,
     total: queue.length,

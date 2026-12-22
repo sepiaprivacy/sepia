@@ -566,7 +566,7 @@ export interface AuthorizationView {
 /** The first letters as they will really be sent: order, count and the identifiers each letter lists. */
 export interface FirstLetters {
   /** Letters that go by email, in sending order; the first `perDay` go on day one. */
-  first: { brokerId: string; name: string; site: string }[]
+  first: { brokerId: string; name: string; site: string; email: string | null }[]
   perDay: number
   /** Requests queued in all (emailed letters and web forms). */
   total: number

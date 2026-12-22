@@ -8,8 +8,8 @@
 // - other adults in the household are visible only as progress totals.
 
 import { Platform } from 'react-native'
-import { letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, type MarketingConsent, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type RequestDetail, type RequestRow, type Task, type Totals } from '@sepia/contracts'
+import { LAWS, letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
@@ -29,6 +29,11 @@ export const MOCK_INVITE_TOKEN = 'demo-invite-7Kq2xP9mW4rT'
 
 interface ProfileState {
   customer: Customer
+  /** The authorization in force, exactly as signed, and every signature and withdrawal before it. */
+  authorization?: { signedAt: number; signedName: string; text: string } | null
+  authHistory?: AuthorizationView['history']
+  /** Dates of name changes (the API allows a few in 90 days). */
+  nameChanges?: number[]
   taskStatus: Record<string, Task['status']>
   answers: Record<string, string>
   lastRunAt: number | null
@@ -48,6 +53,8 @@ interface MockMember {
   relationship?: 'child' | 'managed_adult'
   totals?: Totals4 | null
   onboardingStep?: HouseholdMember['onboardingStep']
+  /** A dependent removed from the household whose data is still held. */
+  removedAt?: number
 }
 
 interface MockHousehold {
@@ -68,6 +75,12 @@ interface MockState {
   billing?: { plan: 'free' | 'sepia' | 'family'; period: BillingPeriod | null; since: number }
   /** Product updates: the account's consent records, newest last (append-only, like the API). */
   marketing?: { optedIn: boolean; source: 'signup' | 'settings'; at: number; wordingVersion: string | null }[]
+  /** Email about progress and things that need you (on unless turned off). */
+  emailOff?: boolean
+  /** Other devices were signed out from this one. */
+  otherSessionsEnded?: boolean
+  /** A managed adult's private link: who it is for and whether they pressed stop. */
+  viewLink?: { profileId: string; createdAt: number; stoppedAt: number | null }
 }
 
 const demoCustomer = (approvedAt: number, who: { legalName: string; emails: string[]; mailbox: string; city?: string }): Customer => ({
@@ -82,6 +95,7 @@ const demoCustomer = (approvedAt: number, who: { legalName: string; emails: stri
   onboardingStep: 'done',
   firstLettersApprovedAt: approvedAt,
   authorizedAt: needsAuthorization ? approvedAt - HOUR : null,
+  authorizationRevokedAt: null,
 })
 
 const freshCustomer = (patch: Partial<Customer> = {}): Customer => ({
@@ -96,6 +110,7 @@ const freshCustomer = (patch: Partial<Customer> = {}): Customer => ({
   onboardingStep: 'profile',
   firstLettersApprovedAt: null,
   authorizedAt: null,
+  authorizationRevokedAt: null,
   ...patch,
 })
 
@@ -120,6 +135,7 @@ function initialState(): MockState {
           { profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null },
           { profileId: 'prf_5e1f0000000000000000000000000002', name: 'Sam Rivera', role: 'admin', kind: 'adult', status: 'active', inviteEmail: null, totals: { contacted: 212, removed: 131, waiting: 74, needsYou: 2 }, onboardingStep: 'done' },
           { profileId: 'prf_5e1f0000000000000000000000000003', name: null, role: 'member', kind: 'dependent', status: 'active', inviteEmail: null, relationship: 'child' },
+          { profileId: 'prf_5e1f0000000000000000000000000004', name: 'Rosa Rivera', role: 'member', kind: 'dependent', status: 'active', inviteEmail: null, relationship: 'managed_adult' },
         ],
       },
     }
@@ -141,11 +157,9 @@ const save = () => kv.set(KEY, state)
 
 const wait = (ms = 250 + Math.random() * 350) => new Promise((r) => setTimeout(r, ms))
 
-function ensureOwnProfile(email: string | null): ProfileState {
-  const own = (state.profiles[MOCK_ME] ??= profileState(freshCustomer()))
-  // Registration confirms the sign-in email: it is the first known email, already verified.
-  if (email && !own.customer.knownEmails.some((e) => e.address === email)) own.customer.knownEmails.unshift({ address: email, verifiedAt: Date.now() })
-  return own
+/** The sign-in email is not put into letters: the person adds it (one tap, no confirmation link) or leaves it out. */
+function ensureOwnProfile(_email: string | null): ProfileState {
+  return (state.profiles[MOCK_ME] ??= profileState(freshCustomer()))
 }
 
 /** Mock session: called by the auth layer in mock mode. */
@@ -188,21 +202,35 @@ function rng(seed: number) {
 
 const toBroker = (b: BrokerFact): Broker => ({ id: b.id, name: b.name, email: b.email ?? undefined, domains: b.domains, sources: ['ca'], website: b.site ? `https://${b.site}` : undefined })
 
-const LABEL: Record<RequestState, [string, Group]> = {
-  draft: ['Written, not sent', 'queued'],
-  sent: ['Letter sent', 'waiting'],
-  acknowledged: ['Acknowledged', 'waiting'],
-  answered: ['We answered their excuse', 'waiting'],
-  form_needed: ['Filling their form', 'waiting'],
-  verify_needed: ['Confirming the request', 'waiting'],
-  complaint_ready: ['Ready for the regulator', 'stuck'],
-  deleted: ['Deleted', 'removed'],
-  no_record: ['Holds nothing on you', 'removed'],
-  opted_out: ['Opted out', 'removed'],
-  not_a_broker: ['Not a broker', 'off'],
-  bounced: ['Address bounced', 'stuck'],
-  skipped: ['Skipped', 'off'],
+const LABEL: Record<RequestState, [string, Group, RequestStanding]> = {
+  draft: ['Queued', 'queued', 'queued'],
+  sent: ['Request sent', 'waiting', 'waiting'],
+  acknowledged: ['Broker acknowledged', 'waiting', 'waiting'],
+  answered: ['We answered the broker', 'waiting', 'waiting'],
+  form_needed: ['Sepia is filling their web form', 'working', 'with_sepia'],
+  verify_needed: ['Sepia is confirming the request', 'working', 'with_sepia'],
+  complaint_ready: ['Refused or ignored', 'stuck', 'escalated'],
+  deleted: ['Deleted', 'removed', 'deleted'],
+  no_record: ['No data held', 'removed', 'no_record'],
+  opted_out: ['Opted out', 'removed', 'opted_out'],
+  not_a_broker: ['Not a data broker', 'off', 'off'],
+  bounced: ['Could not reach the broker', 'stuck', 'unreachable'],
+  skipped: ['Skipped', 'off', 'off'],
 }
+
+/** What a person can say an unclear reply meant, as the API offers it (apps/api cards.ts), and what each does. */
+const REPLY_OUTCOMES: Record<string, string> = {
+  'They deleted my data': 'The request is closed as deleted.',
+  'They hold nothing on me': 'The request is closed as "no data held". That is not counted as a deletion.',
+  'They refused': 'Sepia answers the refusal once. A second refusal ends in a complaint record you can file.',
+  'They want more information': 'Sepia answers with the details you already gave. It never adds new ones.',
+  'They want an ID document': 'Sepia answers that it will not send one, and asks again.',
+  'They want their web form used': "Sepia fills in the broker's form itself.",
+  'Skip this broker': 'Sepia stops writing to this company.',
+}
+const REPLY_STATE: Record<string, RequestState> = { 'They deleted my data': 'deleted', 'They hold nothing on me': 'no_record', 'They refused': 'answered', 'They want more information': 'answered', 'They want an ID document': 'answered', 'They want their web form used': 'form_needed', 'Skip this broker': 'skipped', 'I submitted it myself': 'sent', 'I filed the complaint': 'complaint_ready' }
+
+const REGULATOR = LAWS['us-ca'].regulator
 
 interface Fixture {
   rows: RequestRow[]
@@ -281,17 +309,19 @@ function buildFixture(customer: Customer): Fixture {
     const sentAt = s.state === 'draft' ? null : approvedAt + s.sentDay * DAY + Math.floor(r() * 6) * HOUR
     let dueAt = sentAt ? sentAt + lawDays * DAY : null
     if (s.overdue && sentAt) dueAt = Date.now() - (2 + Math.floor(r() * 5)) * DAY
-    const [label0, group0] = LABEL[s.state]
+    const [label0, group0, standing0] = LABEL[s.state]
     let label = label0
     let group = group0
-    if (s.task === 'form_blocked' || s.task === 'unclear_reply') {
+    let standing = standing0
+    // An open card about a request is what makes it wait on the person.
+    if (s.task === 'form_blocked' || s.task === 'unclear_reply' || s.state === 'complaint_ready') {
       group = 'needs_you'
-      label = s.task === 'form_blocked' ? 'Form blocked' : 'Reply needs you'
+      standing = 'needs_you'
+      label = `Needs you: ${label0.charAt(0).toLowerCase()}${label0.slice(1)}`
     }
     const overdue = !!(dueAt && dueAt < Date.now() && group === 'waiting')
-    if (overdue) label = 'Past deadline'
     const channel = s.channel ?? 'email'
-    rows.push({ ref, brokerId: b.id, broker: name, site: b.site, state: s.state, label, group, channel, sentAt, dueAt: group === 'removed' || group === 'off' ? null : dueAt, overdue })
+    rows.push({ ref, brokerId: b.id, broker: name, site: b.site, state: s.state, label, group, channel, sentAt, dueAt: group === 'removed' || group === 'off' ? null : dueAt, overdue, standing })
     states.set(ref, s.state)
 
     if (sentAt && channel === 'email') ev(sentAt, 'agent', 'letter_sent', ref, `Sent the deletion letter to ${name}`)
@@ -304,7 +334,7 @@ function buildFixture(customer: Customer): Fixture {
         opted_out: 'opted you out (deletion still asked)',
         acknowledged: 'acknowledged the request',
         answered: 'asked for ID — the agent refused and answered',
-        complaint_ready: 'refused twice — complaint packet ready',
+        complaint_ready: 'refused twice',
         bounced: 'address bounced',
         not_a_broker: 'says it is not a data broker',
       }
@@ -316,29 +346,50 @@ function buildFixture(customer: Customer): Fixture {
     }
     if (s.overdue && dueAt) ev(dueAt + HOUR, 'agent', 'reminder_sent', ref, `${name} missed the legal deadline — reminder sent`)
     if (s.task === 'form_blocked') {
-      ev((sentAt ?? approvedAt) + 2 * DAY, 'agent', 'form_failed', ref, `${name}'s form asked for a phone number — asked you`)
+      ev((sentAt ?? approvedAt) + 2 * DAY, 'agent', 'form_failed', ref, `${name}'s form could not be completed. Asked you.`)
       tasks.push({
         id: `task-form-${ref}`,
         ref,
         kind: 'form_blocked',
-        title: `${name}'s form wants a phone number`,
-        body: `${name} only accepts deletion requests through its web form, and the form will not submit without a phone number. Your privacy address is already filled in. Should the agent give your phone number, or skip ${name} and escalate instead?`,
-        options: ['Use my phone number', `Skip ${name}`, 'Escalate to the regulator'],
+        title: `${name}'s web form needs you`,
+        body: `${name} only takes deletion requests through its web form, and your agent could not complete it. You can submit it yourself, or skip ${name}.`,
+        options: ['I submitted it myself', 'Skip this broker'],
         status: 'open',
         createdAt: (sentAt ?? approvedAt) + 2 * DAY,
+        messageId: null,
+        link: b.site ? { label: `Open ${name}'s page`, url: `https://${b.site}` } : null,
+        outcomes: { 'I submitted it myself': 'Sepia marks the request as sent today and watches for the answer.', 'Skip this broker': 'Sepia stops writing to this company.' },
       })
     }
     if (s.task === 'unclear_reply' && replyAt) {
-      ev(replyAt, 'broker', 'reply', ref, `${name} replied — unclear, asked you`)
+      ev(replyAt, 'broker', 'reply', ref, `${name} replied. Your agent could not tell what it means.`)
       tasks.push({
         id: `task-unclear-${ref}`,
         ref,
         kind: 'unclear_reply',
-        title: `${name}'s reply is unclear`,
-        body: `${name} replied: "Your preferences have been updated." It does not say whether your data was deleted. Should the agent treat it as an opt-out and keep pressing for deletion, or accept it?`,
-        options: ['Keep pressing for deletion', 'Accept as done'],
+        title: `${name} sent a reply that needs you`,
+        body: `${name} replied and your agent could not tell what the reply means. Read it, then say what it says. Sepia does the rest.`,
+        options: Object.keys(REPLY_OUTCOMES),
         status: 'open',
         createdAt: replyAt,
+        messageId: `${ref}-in`,
+        link: null,
+        outcomes: REPLY_OUTCOMES,
+      })
+    }
+    if (s.state === 'complaint_ready' && replyAt) {
+      tasks.push({
+        id: `task-complaint-${ref}`,
+        ref,
+        kind: 'complaint',
+        title: `${name} did not comply`,
+        body: `The broker refused twice. Nothing has been filed. The request page holds every dated letter and reply. If you want to complain, you file it yourself with the ${REGULATOR.name}; Sepia never files in your name.`,
+        options: ['I filed the complaint', 'Not now'],
+        status: 'open',
+        createdAt: replyAt + DAY,
+        messageId: `${ref}-in`,
+        link: { label: `Open the ${REGULATOR.name}'s complaint page`, url: REGULATOR.url },
+        outcomes: { 'I filed the complaint': 'Sepia records on the request that you filed it.', 'Not now': 'Nothing is filed. You can come back to it from the request page.' },
       })
     }
   })
@@ -349,21 +400,19 @@ function buildFixture(customer: Customer): Fixture {
   for (const [day, n] of sentByDay) ev(approvedAt + day * DAY + 9 * HOUR, 'agent', 'batch', null, `Sent ${n} letters from ${customer.mailbox ?? 'your privacy address'}`)
   ev(approvedAt, 'user', 'approved', null, 'You approved the first letters')
 
-  const unverified = customer.knownEmails.find((e) => !e.verifiedAt)
-  if (unverified) {
-    tasks.push({
-      id: 'task-verify-email',
-      ref: null,
-      kind: 'verify_email',
-      title: `Confirm ${unverified.address}`,
-      body: `We sent a confirmation link to ${unverified.address}. Letters only list addresses you have confirmed, so brokers can match every record they hold on you.`,
-      options: [],
-      status: 'open',
-      createdAt: approvedAt,
-    })
-  }
   events.sort((a, b) => b.at - a.at)
   return { rows, events, tasks, states }
+}
+
+/** The fixture's rows after the person's answers: an answered card changes its request as the API would. */
+function rowsOf(p: ProfileState, f: Fixture): RequestRow[] {
+  return f.rows.map((row) => {
+    const task = f.tasks.find((t) => t.ref === row.ref)
+    if (!task || (p.taskStatus[task.id] ?? task.status) === 'open') return row
+    const next = REPLY_STATE[p.answers[task.id] ?? ''] ?? row.state
+    const [label, group, standing] = LABEL[next]
+    return { ...row, state: next, label, group, standing, dueAt: group === 'removed' || group === 'off' ? null : row.dueAt }
+  })
 }
 
 const fixtureCache = new Map<string, Fixture>()
@@ -378,20 +427,24 @@ function fixture(customer: Customer): Fixture {
 }
 
 
-function totalsOf(rows: RequestRow[], openTasks: number): Totals {
+function totalsOf(rows: RequestRow[], _openTasks: number): Totals {
   const count = (g: Group) => rows.filter((r) => r.group === g).length
+  const standing = (x: RequestStanding) => rows.filter((r) => r.standing === x).length
   return {
     brokersKnown: REGISTRY.brokers,
     contacted: rows.filter((r) => r.sentAt).length,
     removed: count('removed'),
     waiting: count('waiting'),
     queued: count('queued'),
-    needsYou: Math.max(count('needs_you'), openTasks),
+    needsYou: count('needs_you'),
     stuck: count('stuck'),
     overdue: rows.filter((r) => r.overdue).length,
     confirmedDeleted: rows.filter((r) => r.state === 'deleted').length,
     noRecord: rows.filter((r) => r.state === 'no_record').length,
     optedOut: rows.filter((r) => r.state === 'opted_out').length,
+    withSepia: standing('with_sepia'),
+    unreachable: standing('unreachable'),
+    escalated: standing('escalated'),
   }
 }
 
@@ -406,6 +459,8 @@ function profileOf(c: Customer): Profile {
     jurisdiction: (c.jurisdiction ?? 'us-other') as JurisdictionId,
   }
 }
+
+const UNCLEAR_REPLY = 'Hello,\n\nYour preferences have been updated. For details see https://privacy.example.com/preferences.\n\nCustomer Care'
 
 const REPLIES: Partial<Record<RequestState, string>> = {
   deleted: 'Hello,\n\nWe have completed your request. The personal information associated with the details you provided has been deleted, and we have instructed our service providers to do the same. We will not sell or share your information.\n\nPrivacy Team',
@@ -455,7 +510,101 @@ function meOf(): Me {
     mode: config.mode,
     user: needsSignIn && state.signedInEmail ? { id: 'u_demo', email: state.signedInEmail, name: own?.legalName ?? null } : null,
     customer: { ...p.customer, knownEmails: p.customer.knownEmails.map((e) => ({ ...e })) },
+    notifications: { email: !state.emailOff },
   }
+}
+
+const tidy = (v: string) => v.trim().replace(/\s+/g, ' ')
+const sameName = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && tidy(a).toLowerCase() === tidy(b).toLowerCase()
+/** A stand-in for the server's sha256: stable for the same text, different for another. */
+const hashOf = (text: string) => {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193) >>> 0
+  return h.toString(16).padStart(8, '0').repeat(8)
+}
+
+/** The authorization as the API writes it (apps/api/src/authorization.ts), so the screens show the real wording. */
+function mockAuthorizationText(legalName: string, jurisdiction: JurisdictionId | null, guardian: { name: string; relationship: 'child' | 'managed_adult' | null } | null): string {
+  const law = LAWS[jurisdiction ?? 'us-other']
+  const person = legalName || '[full legal name]'
+  const g = guardian
+  const role = law.binding ? `as ${g ? `${person}'s` : 'my'} authorized agent under the ${law.name} and other privacy laws that apply` : `on ${g ? `${person}'s` : 'my'} behalf`
+  const purpose = `for the purpose of asking businesses that collect, sell or share personal information (data brokers and people-search sites) to delete ${g ? `${person}'s` : 'my'} personal information and to stop selling or sharing it`
+  const opening = g
+    ? `I, ${g.name}, ${g.relationship === 'managed_adult' ? `am authorized by ${person} to act for them` : `am the parent or legal guardian of ${person}`}, and on ${person}'s behalf I authorize Sepia Privacy to act ${role}, ${purpose}.`
+    : `I, ${person}, authorize Sepia Privacy to act ${role}, ${purpose}.`
+  const whose = g ? `${person}'s` : 'my'
+  const date = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  return [
+    'AUTHORIZATION',
+    '',
+    opening,
+    '',
+    `Sepia Privacy may, in ${whose} name:`,
+    `1. Send deletion and opt-out requests and follow-ups, using fixed letter templates, from a private mailbox it hosts for ${g ? person : 'me'}.`,
+    '2. Receive and read replies sent to that mailbox, and answer them.',
+    '3. Fill in businesses’ request and opt-out forms with the details I have given it.',
+    '4. Confirm requests through verification links the business sends to that mailbox, when the link is on the business’s own website.',
+    '5. Prepare the record of a request that was refused or ignored, so that I can file a complaint with a regulator myself. Sepia Privacy does not file complaints.',
+    '',
+    'Sepia Privacy will not:',
+    `• Send or upload any identity document, or ask ${g ? 'for one' : 'me for one'}.`,
+    `• Use details I have not given it, or use or share ${whose} details for anything else.`,
+    '',
+    `I can see everything that is done in the app, pause it at any time, and withdraw this authorization in Settings. Withdrawing it stops all new work in ${whose} name.`,
+    '',
+    g ? `Signed electronically by ${g.name}, on behalf of ${person}, on ${date}.` : `Signed electronically by ${person} on ${date}.`,
+  ].join('\n')
+}
+
+function authorizationOf(legalName?: string): AuthorizationView {
+  const { id, p } = current()
+  const c = p.customer
+  const dependent = id !== MOCK_ME
+  const guardianName = dependent ? (state.profiles[MOCK_ME]?.customer.legalName ?? null) : null
+  const member = state.household?.members.find((m) => m.profileId === id)
+  const name = tidy(legalName ?? c.legalName ?? '')
+  const text = mockAuthorizationText(name, c.jurisdiction, dependent ? { name: guardianName ?? '[your full legal name]', relationship: member?.relationship ?? null } : null)
+  // A profile from the demo seed was "signed" before this session: show it as signed, with its text.
+  if (c.authorizedAt && !p.authorization) {
+    p.authorization = { signedAt: c.authorizedAt, signedName: guardianName ?? c.legalName ?? '', text: mockAuthorizationText(c.legalName ?? '', c.jurisdiction, dependent ? { name: guardianName ?? '', relationship: member?.relationship ?? null } : null) }
+    p.authHistory = [{ kind: 'signed', at: c.authorizedAt, version: 'demo' }]
+  }
+  return {
+    required: needsAuthorization,
+    version: 'demo',
+    text,
+    textHash: hashOf(text),
+    signerName: dependent ? guardianName : name || null,
+    current: p.authorization ? { signedAt: p.authorization.signedAt, signedName: p.authorization.signedName, version: 'demo', text: p.authorization.text, onBehalfOf: dependent ? c.legalName : null, relationship: dependent ? (member?.relationship ?? null) : null } : null,
+    revokedAt: c.authorizationRevokedAt,
+    history: p.authHistory ?? [],
+  }
+}
+
+/** Sign for the active profile; returns the API's refusals for a wrong name or a text that changed. */
+function signMock(signedName: string, textHash: string | undefined, legalName?: string) {
+  const { p } = current()
+  const view = authorizationOf(legalName)
+  if (!sameName(signedName, view.signerName)) throw new ApiError(400, 'Type the full legal name exactly as shown.')
+  if (textHash && textHash !== view.textHash) throw new ApiError(409, 'The authorization text has changed.', 'authorization_changed')
+  const now = Date.now()
+  p.authHistory = [...(p.authHistory ?? []), ...(p.authorization ? [{ kind: 'superseded' as const, at: now, version: 'demo' }] : []), { kind: 'signed' as const, at: now, version: 'demo' }]
+  p.authorization = { signedAt: now, signedName: tidy(signedName), text: view.text }
+  const c = p.customer
+  if (legalName) c.legalName = tidy(legalName)
+  if (c.authorizationRevokedAt && c.status === 'paused') c.status = c.firstLettersApprovedAt ? 'active' : 'onboarding'
+  c.authorizedAt = now
+  c.authorizationRevokedAt = null
+}
+
+/** Where setup stands, by the API's rule: no email is required, and a finished setup stays finished. */
+function stepOf(c: Customer): Customer['onboardingStep'] {
+  if (!c.legalName || !c.jurisdiction) return 'profile'
+  if (c.firstLettersApprovedAt && c.mailbox) return 'done'
+  if (needsAuthorization && !c.authorizedAt) return 'authorize'
+  if (!c.mailbox) return 'mailbox'
+  return 'approve'
 }
 
 function mailboxFor(legalName: string | null) {
@@ -481,26 +630,30 @@ function householdView(): Household | null {
   if (!h) return null
   const me = myMember()
   const admin = canAdmin(me)
-  const members: HouseholdMember[] = h.members.map((m) => {
-    const isMe = m.profileId === MOCK_ME
-    const own = state.profiles[m.profileId]
-    const dependent = m.kind === 'dependent'
-    const canManage = isMe || (dependent && admin)
-    const name = isMe || dependent ? (own?.customer.legalName ?? m.name) : m.name
-    return {
-      profileId: m.profileId,
-      name: m.status === 'invited' ? null : name,
-      role: m.role,
-      kind: m.kind,
-      status: m.status,
-      inviteEmail: m.status === 'invited' && admin ? m.inviteEmail : null,
-      isMe,
-      canManage,
-      onboardingStep: m.status === 'invited' ? null : isMe || dependent ? (own?.customer.onboardingStep ?? 'profile') : (m.onboardingStep ?? null),
-      totals: m.status === 'invited' ? null : canManage ? totalsFor(m.profileId) : admin ? (m.totals ?? null) : null,
-    }
-  })
-  return { id: h.id, name: h.name, plan: h.plan, seats: h.seats, members }
+  const members: HouseholdMember[] = h.members
+    .filter((m) => !m.removedAt)
+    .map((m) => {
+      const isMe = m.profileId === MOCK_ME
+      const own = state.profiles[m.profileId]
+      const dependent = m.kind === 'dependent'
+      const canManage = isMe || (dependent && admin)
+      const name = isMe || dependent ? (own?.customer.legalName ?? m.name) : m.name
+      return {
+        profileId: m.profileId,
+        // Legal names are for the person, the owner and admins.
+        name: m.status === 'invited' || !(isMe || admin) ? null : name,
+        role: m.role,
+        kind: m.kind,
+        status: m.status,
+        inviteEmail: m.status === 'invited' && admin ? m.inviteEmail : null,
+        isMe,
+        canManage,
+        onboardingStep: m.status === 'invited' ? null : isMe || dependent ? (own?.customer.onboardingStep ?? 'profile') : (m.onboardingStep ?? null),
+        totals: m.status === 'invited' ? null : canManage ? totalsFor(m.profileId) : admin ? (m.totals ?? null) : null,
+      }
+    })
+  const removed = h.members.filter((m) => m.removedAt).map((m) => ({ profileId: m.profileId, name: state.profiles[m.profileId]?.customer.legalName ?? m.name, removedAt: m.removedAt!, deleteAt: m.removedAt! + REMOVED_DEPENDENT_DAYS * DAY }))
+  return { id: h.id, name: h.name, plan: h.plan, seats: h.seats, members, ...(admin ? { removed } : {}) }
 }
 
 function requireHousehold(): MockHousehold {
@@ -517,7 +670,7 @@ function requireAdmin(): MockHousehold {
 }
 
 function requireSeat(h: MockHousehold) {
-  if (h.members.length >= h.seats) throw new ApiError(409, 'Seats full', 'seats_full')
+  if (h.members.filter((m) => !m.removedAt).length >= h.seats) throw new ApiError(409, 'Seats full', 'seats_full')
 }
 
 /** Ids shaped like the API's: `prf_<32 hex>` for profiles, `inv_<32 hex>` for pending invites, `hh_…` households. */
@@ -568,6 +721,24 @@ function mockBillingStatus(): BillingStatus {
   }
 }
 
+/** Pretend the person clicks the confirmation link a few seconds later. */
+function confirmLater(c: Customer, address: string) {
+  setTimeout(() => {
+    const e = c.knownEmails.find((x) => x.address === address)
+    if (e && !e.verifiedAt) {
+      e.verifiedAt = Date.now()
+      void save()
+    }
+  }, 4000 + Math.random() * 4000)
+}
+
+/** The API allows two name changes in 90 days, so an account is not a tool for looking up names. */
+function countNameChange(p: ProfileState) {
+  const recent = (p.nameChanges ?? []).filter((t) => t > Date.now() - 90 * DAY)
+  if (recent.length >= 2) throw new ApiError(429, 'The legal name on this profile was changed several times lately. Write to us and we will help: privacy@sepiaprivacy.com.', 'name_change_limit')
+  p.nameChanges = [...recent, Date.now()]
+}
+
 // ───────────────────────────── the API ─────────────────────────────
 
 export const mockApi: Api = {
@@ -579,53 +750,142 @@ export const mockApi: Api = {
   async saveProfile(input) {
     await load()
     await wait()
-    const c = requireCustomer()
-    Object.assign(c, { legalName: input.legalName, jurisdiction: input.jurisdiction, city: input.city ?? null, region: input.region ?? null, country: input.country ?? null })
-    if (c.onboardingStep === 'profile') c.onboardingStep = 'emails'
+    const { p } = current()
+    const c = p.customer
+    if (c.legalName && !sameName(c.legalName, input.legalName)) {
+      if (c.authorizedAt) throw new ApiError(409, 'The legal name is locked once the authorization is signed.', 'name_locked')
+      countNameChange(p)
+    }
+    Object.assign(c, { legalName: c.authorizedAt && c.legalName ? c.legalName : tidy(input.legalName), jurisdiction: input.jurisdiction, city: input.city ?? null, region: input.region ?? null, country: input.country ?? null })
     if (!needsAuthorization && !c.mailbox) c.mailbox = mailboxFor(c.legalName)
+    c.onboardingStep = stepOf(c)
     await save()
     return meOf()
   },
   async addEmail(address) {
     await load()
     await wait()
-    const c = requireCustomer()
+    const { id, p } = current()
+    const c = p.customer
     const a = address.trim().toLowerCase()
-    if (!c.knownEmails.some((e) => e.address === a)) {
+    const existing = c.knownEmails.find((e) => e.address === a)
+    if (!existing && c.knownEmails.length >= 10) throw new ApiError(400, 'At most 10 addresses', 'too_many_emails')
+    // The sign-in email was proven by signing in: no link. Every other address gets one.
+    if (id === MOCK_ME && a === state.signedInEmail) {
+      if (existing) existing.verifiedAt ??= Date.now()
+      else c.knownEmails.push({ address: a, verifiedAt: Date.now() })
+    } else if (!existing) {
       c.knownEmails.push({ address: a, verifiedAt: null })
-      // Pretend the person clicks the confirmation link a few seconds later.
-      setTimeout(() => {
-        const e = c.knownEmails.find((x) => x.address === a)
-        if (e && !e.verifiedAt) {
-          e.verifiedAt = Date.now()
-          void save()
-        }
-      }, 4000 + Math.random() * 4000)
+      confirmLater(c, a)
     }
     await save()
+    return meOf()
+  },
+  async removeEmail(address) {
+    await load()
+    await wait()
+    const c = requireCustomer()
+    const a = address.trim().toLowerCase()
+    if (!c.knownEmails.some((e) => e.address === a)) throw new ApiError(404, 'That address is not on this profile.', 'not_found')
+    c.knownEmails = c.knownEmails.filter((e) => e.address !== a)
+    await save()
+    return meOf()
+  },
+  async resendEmail(address) {
+    await load()
+    await wait()
+    const c = requireCustomer()
+    const a = address.trim().toLowerCase()
+    if (!c.knownEmails.some((e) => e.address === a)) throw new ApiError(404, 'That address is not on this profile.', 'not_found')
+    confirmLater(c, a)
     return meOf()
   },
   async authorize(input) {
     await load()
     await wait(600)
-    const { id, p } = current()
+    const { p } = current()
     const c = p.customer
-    // A dependent's authorization is signed by the guardian (the signed-in user), on their behalf.
-    const signer = id === MOCK_ME ? c.legalName : state.profiles[MOCK_ME]?.customer.legalName
-    const same = !!signer && input.signedName.trim().replace(/\s+/g, ' ').toLowerCase() === signer.trim().replace(/\s+/g, ' ').toLowerCase()
-    if (!same && id !== MOCK_ME) throw new ApiError(409, "The signature must match the guardian's own saved legal name.", null)
-    if (!same) throw new ApiError(400, 'Type your full legal name exactly as above.')
-    c.authorizedAt = Date.now()
-    c.onboardingStep = 'mailbox'
+    signMock(input.signedName, input.textHash)
+    c.onboardingStep = stepOf(c)
     await save()
+    // The mailbox is created a moment after signing, as on the server.
     setTimeout(() => {
       if (!c.mailbox) {
         c.mailbox = mailboxFor(c.legalName)
-        c.onboardingStep = 'approve'
+        c.onboardingStep = stepOf(c)
         void save()
       }
     }, 1500)
     return meOf()
+  },
+  async authorization() {
+    await load()
+    await wait(150)
+    return authorizationOf()
+  },
+  async previewAuthorization(legalName) {
+    await load()
+    await wait(150)
+    return authorizationOf(legalName)
+  },
+  async revokeAuthorization() {
+    await load()
+    await wait(500)
+    const { p } = current()
+    const c = p.customer
+    if (p.authorization || c.authorizedAt) {
+      authorizationOf()
+      p.authHistory = [...(p.authHistory ?? []), { kind: 'revoked', at: Date.now(), version: 'demo' }]
+      p.authorization = null
+      c.authorizedAt = null
+      c.authorizationRevokedAt = Date.now()
+      c.status = 'paused'
+    }
+    await save()
+    return meOf()
+  },
+  async editProfile(input) {
+    await load()
+    await wait()
+    const c = requireCustomer()
+    if (!c.legalName) throw new ApiError(409, 'Add your legal name first.', 'profile_incomplete')
+    c.jurisdiction = input.jurisdiction
+    if (input.city !== undefined) c.city = input.city?.trim() || null
+    if (input.region !== undefined) c.region = input.region?.trim() || null
+    if (input.country !== undefined) c.country = input.country?.trim() || null
+    await save()
+    return meOf()
+  },
+  async changeName(input) {
+    await load()
+    await wait(600)
+    const { p } = current()
+    const c = p.customer
+    if (c.legalName === tidy(input.legalName)) return meOf()
+    countNameChange(p)
+    if (needsAuthorization && c.authorizedAt && !(input.signedName && input.agree)) throw new ApiError(409, 'A new legal name needs a new signature.', 'name_locked')
+    if (needsAuthorization && input.signedName && input.agree) signMock(input.signedName, input.textHash, input.legalName)
+    else c.legalName = tidy(input.legalName)
+    fixtureCache.clear()
+    await save()
+    return meOf()
+  },
+  async firstLetters() {
+    await load()
+    await wait(200)
+    const c = requireCustomer()
+    const facts = [...FAMOUS_BROKERS, ...MORE_BROKERS].filter((b) => b.email)
+    // The same companies the mock dashboard then shows as sent on day one.
+    return {
+      first: facts.slice(0, 20).map((b) => ({ brokerId: b.id, name: b.display, site: b.site, email: b.email })),
+      perDay: 20,
+      total: 721,
+      byEmail: 682,
+      byForm: 39,
+      emails: c.knownEmails.filter((e) => e.verifiedAt).map((e) => e.address),
+      unconfirmed: c.knownEmails.filter((e) => !e.verifiedAt).map((e) => e.address),
+      removal: mockBillingStatus().removal,
+    }
   },
   async approveFirstLetters() {
     await load()
@@ -633,6 +893,7 @@ export const mockApi: Api = {
     const { p } = current()
     const c = p.customer
     c.mailbox ??= mailboxFor(c.legalName)
+    if (c.authorizationRevokedAt) throw new ApiError(409, 'The authorization was withdrawn.', 'authorization_required')
     c.firstLettersApprovedAt = Date.now()
     c.onboardingStep = 'done'
     c.status = 'active'
@@ -659,17 +920,17 @@ export const mockApi: Api = {
     const f = fixture(c)
     const tasks = [...f.tasks.map((t) => ({ ...t, status: p.taskStatus[t.id] ?? t.status })), ...mockPeopleSearchTasks(c.firstLettersApprovedAt)]
     const open = tasks.filter((t) => t.status === 'open')
-    const doneRefs = new Set(tasks.filter((t) => t.status !== 'open' && t.ref).map((t) => t.ref))
-    const rows = f.rows.map((row) => (doneRefs.has(row.ref) ? { ...row, group: 'waiting' as const, label: 'Agent is on it' } : row))
+    const rows = rowsOf(p, f)
     const answers: ActivityItem[] = Object.entries(p.answers).map(([id, answer], i) => ({ id: `ans${i}`, at: generatedAt - i * 1000, actor: 'user', kind: 'answered', ref: tasks.find((t) => t.id === id)?.ref ?? null, summary: `You answered: ${answer}` }))
     return { generatedAt, totals: totalsOf(rows, open.length), requests: rows, tasks: open, activity: [...answers, ...f.events].slice(0, 80), agent }
   },
   async request(ref) {
     await load()
     await wait(250)
-    const c = requireCustomer()
+    const { p } = current()
+    const c = p.customer
     const f = fixture(c)
-    const row = f.rows.find((x) => x.ref === ref)
+    const row = rowsOf(p, f).find((x) => x.ref === ref)
     if (!row) throw new ApiError(404, 'No such request', 'not_found')
     const fact = [...FAMOUS_BROKERS, ...MORE_BROKERS].find((b) => b.id === row.brokerId)!
     const profile = profileOf(c)
@@ -681,10 +942,12 @@ export const mockApi: Api = {
       messages.push({ id: `${ref}-out`, direction: 'out', at: row.sentAt, from: l.from, to: l.to, subject: l.subject, text: l.body, classifiedAs: null })
     }
     const timeline = f.events.filter((e) => e.ref === ref).sort((a, b) => a.at - b.at)
-    const reply = REPLIES[row.state]
+    const original = f.states.get(ref) ?? row.state
+    const unclear = f.tasks.some((t) => t.ref === ref && t.kind === 'unclear_reply')
+    const reply = unclear ? UNCLEAR_REPLY : REPLIES[original]
     const replyEvent = timeline.find((e) => e.actor === 'broker')
     if (reply && replyEvent) {
-      const kind = row.state === 'answered' ? 'wants_id' : row.state === 'complaint_ready' ? 'refused' : row.state === 'deleted' || row.state === 'no_record' || row.state === 'opted_out' || row.state === 'acknowledged' || row.state === 'not_a_broker' ? row.state : null
+      const kind = unclear ? null : row.state === 'answered' ? 'wants_id' : row.state === 'complaint_ready' ? 'refused' : row.state === 'deleted' || row.state === 'no_record' || row.state === 'opted_out' || row.state === 'acknowledged' || row.state === 'not_a_broker' ? row.state : null
       messages.push({ id: `${ref}-in`, direction: 'in', at: replyEvent.at, from: fact.email ?? `privacy@${fact.site}`, to: profile.replyTo, subject: `Re: ${messages[0]?.subject ?? 'Your privacy request'}`, text: reply, classifiedAs: kind })
       if (row.state === 'answered') {
         const l = letter({ kind: 'refuse_id', profile, broker: toBroker(fact), request: req, now: replyEvent.at + HOUR })
@@ -694,12 +957,14 @@ export const mockApi: Api = {
     const formRuns: RequestDetail['formRuns'] = []
     if (row.channel === 'form' && row.sentAt) {
       if (row.group === 'needs_you') {
-        formRuns.push({ id: `${ref}-f1`, at: row.sentAt + DAY, outcome: 'blocked', screenshotUrl: null, notes: 'The form requires a phone number before it will submit. No value for it was allowed, so the agent stopped and asked you.' })
+        formRuns.push({ id: `${ref}-f1`, at: row.sentAt + DAY, outcome: 'blocked', screenshotUrl: null, notes: 'The form would not submit with the details allowed, so your agent stopped and asked you.' })
       } else {
         formRuns.push({ id: `${ref}-f1`, at: row.sentAt + DAY, outcome: 'submitted', screenshotUrl: MOCK_SCREENSHOT, notes: 'Submitted the deletion and do-not-sell request. The site showed a confirmation page.' })
       }
     }
-    return { request: { ...row, law: law, escalation: row.overdue ? 1 : 0 }, timeline, messages, formRuns }
+    const l = LAWS[law]
+    const tasks = f.tasks.filter((t) => t.ref === ref && (p.taskStatus[t.id] ?? t.status) === 'open')
+    return { request: { ...row, law: l.name, escalation: row.overdue ? 1 : 0, jurisdiction: law, binding: l.binding, regulator: l.regulator }, timeline, messages, formRuns, tasks }
   },
   async resolveTask(id, answer) {
     await load()
@@ -709,11 +974,34 @@ export const mockApi: Api = {
     if (ps) return ps
     const t = fixture(p.customer).tasks.find((x) => x.id === id)
     if (!t) throw new ApiError(404, 'No such task', 'not_found')
+    if (answer && t.options.length && !t.options.includes(answer)) throw new ApiError(400, 'That is not one of the choices on this card.', 'invalid_input')
     p.taskStatus[id] = 'done'
     if (answer) p.answers[id] = answer
     p.workingUntil = Date.now() + 6000
     await save()
     return { ...t, status: 'done' }
+  },
+  async task(id) {
+    await load()
+    await wait(150)
+    const { p } = current()
+    const c = p.customer
+    const all = [...(c.firstLettersApprovedAt ? fixture(c).tasks : []), ...mockPeopleSearchTasks(c.firstLettersApprovedAt)]
+    const t = all.find((x) => x.id === id)
+    if (!t) throw new ApiError(404, 'No such task', 'not_found')
+    return { ...t, status: p.taskStatus[id] ?? t.status }
+  },
+  async messages() {
+    await load()
+    await wait(250)
+    return (await mailboxOf()).map(({ text: _text, links: _links, ...row }) => row)
+  },
+  async message(id) {
+    await load()
+    await wait(150)
+    const m = (await mailboxOf()).find((x) => x.id === id)
+    if (!m) throw new ApiError(404, 'No such message', 'not_found')
+    return m
   },
   async pauseAgent() {
     await load()
@@ -740,6 +1028,32 @@ export const mockApi: Api = {
   },
   async pushToken() {
     await wait(200)
+  },
+  async removePushToken() {
+    await wait(100)
+  },
+  async setNotifications(email) {
+    await load()
+    await wait(200)
+    state.emailOff = !email
+    await save()
+    return meOf()
+  },
+  async sessions() {
+    await load()
+    await wait(200)
+    if (!needsSignIn) return []
+    const here = Platform.OS === 'ios' ? 'Sepia app on iPhone' : Platform.OS === 'android' ? 'Sepia app on Android' : 'This browser'
+    const others = state.otherSessionsEnded ? [] : [{ id: 's2', current: false, createdAt: Date.now() - 9 * DAY, device: 'Safari on iPhone', ipHint: '203.0.113.x' }]
+    return [{ id: 's1', current: true, createdAt: Date.now() - 2 * HOUR, device: here, ipHint: '198.51.100.x' }, ...others]
+  },
+  async signOutEverywhere() {
+    await load()
+    await wait(400)
+    const ended = state.otherSessionsEnded ? 0 : 1
+    state.otherSessionsEnded = true
+    await save()
+    return { ok: true, ended }
   },
 
   // ── households ──
@@ -838,10 +1152,53 @@ export const mockApi: Api = {
       await save()
       return null
     }
-    h.members = h.members.filter((x) => x.profileId !== profileId)
-    if (m.kind === 'dependent') delete state.profiles[profileId]
+    // A removed dependent is kept (paused) until it is restored or deleted, as on the server.
+    if (m.kind === 'dependent') {
+      m.removedAt = Date.now()
+      const own = state.profiles[profileId]
+      if (own) own.customer.status = 'paused'
+    } else h.members = h.members.filter((x) => x.profileId !== profileId)
     await save()
     return householdView()
+  },
+  async restoreDependent(profileId) {
+    await load()
+    await wait()
+    const h = requireAdmin()
+    const m = h.members.find((x) => x.profileId === profileId && x.removedAt)
+    if (!m) throw new ApiError(409, 'Not removed', 'not_removed')
+    requireSeat(h)
+    delete m.removedAt
+    await save()
+    return householdView()!
+  },
+  async shareView(profileId, _email) {
+    await load()
+    await wait(600)
+    const h = requireAdmin()
+    const m = h.members.find((x) => x.profileId === profileId && !x.removedAt)
+    if (!m) throw new ApiError(404, 'No such member', 'not_found')
+    if (m.kind !== 'dependent' || m.relationship !== 'managed_adult') throw new ApiError(409, 'Not a managed adult', 'not_a_managed_adult')
+    state.viewLink = { profileId, createdAt: Date.now(), stoppedAt: null }
+    await save()
+    return { ok: true }
+  },
+  async sharedView(token) {
+    await load()
+    await wait(300)
+    return mockSharedView(token)
+  },
+  async sharedStop(token) {
+    await load()
+    await wait(500)
+    const v = mockSharedView(token)
+    if (state.viewLink && !state.viewLink.stoppedAt) {
+      state.viewLink.stoppedAt = Date.now()
+      const own = state.profiles[state.viewLink.profileId]
+      if (own) own.customer.status = 'paused'
+      await save()
+    }
+    return { ...v, status: 'paused', stoppedAt: state.viewLink?.stoppedAt ?? Date.now() }
   },
   async leaveHousehold() {
     await load()
@@ -888,6 +1245,10 @@ export const mockApi: Api = {
     await wait(900)
     requireUser()
     if (input.confirm !== 'DELETE') throw new ApiError(400, 'Type DELETE to confirm', 'invalid_input')
+    const plan = mockBillingStatus()
+    if (config.mockBilling === 'live' && plan.plan !== 'free' && plan.willRenew && !input.subscriptionAcknowledged) {
+      throw new ApiError(409, 'Your plan is set to renew. Deleting your account does not cancel it: cancel it where you bought it first, or confirm you want to delete anyway.', 'subscription_active', { error: 'subscription_active', managementUrl: plan.managementUrl, source: plan.source, expiresAt: plan.expiresAt })
+    }
     let profiles = 1
     const h = needsSignIn ? state.household : null
     const me = myMember()
@@ -1002,6 +1363,51 @@ function mockMarketingView(): MarketingConsent {
 /** The owner can leave only once everyone else (and every pending invite) is gone; there is no ownership transfer. */
 function leave(h: MockHousehold) {
   const me = myMember()
-  if (me?.role === 'owner' && h.members.some((m) => m.profileId !== MOCK_ME)) throw new ApiError(409, 'Owner cannot leave', 'owner_cannot_leave')
+  if (me?.role === 'owner' && h.members.some((m) => m.profileId !== MOCK_ME && !m.removedAt)) throw new ApiError(409, 'Owner cannot leave', 'owner_cannot_leave')
+  if (me?.role === 'owner' && h.members.some((m) => m.removedAt)) throw new ApiError(409, 'Removed dependents remain', 'removed_dependents_remain')
   state.household = null
+}
+
+/** The active profile's mailbox, built from the same fixture the request pages use. Demo mail only. */
+async function mailboxOf(): Promise<MessageDetail[]> {
+  const { p } = current()
+  const c = p.customer
+  if (!c.firstLettersApprovedAt) return []
+  const f = fixture(c)
+  const out: MessageDetail[] = []
+  for (const row of rowsOf(p, f).filter((r) => r.sentAt).slice(0, 25)) {
+    const d = await mockApi.request(row.ref)
+    for (const m of d.messages) {
+      const text = m.text
+      const row2: MessageRow = { id: m.id, ref: row.ref, broker: row.broker, direction: m.direction, at: m.at, from: m.from, to: m.to, subject: m.subject, preview: text.replace(/\s+/g, ' ').slice(0, 160), verified: m.direction === 'in' ? true : null, classifiedAs: m.classifiedAs }
+      out.push({ ...row2, text, links: text.match(/https:\/\/[^\s<>"')\]]+/g) ?? [] })
+    }
+  }
+  // Mail that matched no request: it failed the sender check, so its links are not trusted.
+  const junk = 'Congratulations! Confirm your details to claim your reward: https://rewards.example.net/claim'
+  out.push({ id: 'mock-unverified', ref: null, broker: null, direction: 'in', at: Date.now() - 3 * DAY, from: 'offers@rewards.example.net', to: c.mailbox ?? '', subject: 'You have been selected', preview: junk.slice(0, 160), verified: false, classifiedAs: null, text: junk, links: ['https://rewards.example.net/claim'] })
+  return out.sort((a, b) => b.at - a.at)
+}
+
+/** What a managed adult sees through their private link. In the demo any token of the right length opens it. */
+function mockSharedView(token: string): SharedView {
+  if (!token || token.length < 32) throw new ApiError(404, 'Invalid link', 'invalid_link')
+  const link = state.viewLink ?? { profileId: 'prf_5e1f0000000000000000000000000004', createdAt: Date.now() - DAY, stoppedAt: null }
+  const own = state.profiles[link.profileId]?.customer
+  const member = state.household?.members.find((m) => m.profileId === link.profileId)
+  const manager = state.profiles[MOCK_ME]?.customer.legalName ?? 'Jordan Rivera'
+  const name = own?.legalName ?? member?.name ?? 'Rosa Rivera'
+  const facts = [...FAMOUS_BROKERS, ...MORE_BROKERS].filter((b) => b.email).slice(0, 9)
+  const sentAt = Date.now() - 9 * DAY
+  const requests = facts.map((b, i) => ({ broker: b.display, label: i === 0 ? 'Deleted' : i === 1 ? 'No data held' : 'Request sent', sentAt }))
+  return {
+    name,
+    managedBy: manager,
+    status: link.stoppedAt ? 'paused' : 'active',
+    authorization: { signedAt: sentAt - HOUR, signedBy: manager, text: mockAuthorizationText(name, 'us-ca', { name: manager, relationship: 'managed_adult' }) },
+    totals: { contacted: requests.length, confirmedDeleted: 1, noRecord: 1, optedOut: 0, waiting: requests.length - 2 },
+    requests,
+    stoppedAt: link.stoppedAt,
+    expiresAt: link.createdAt + VIEW_LINK_DAYS * DAY,
+  }
 }

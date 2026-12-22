@@ -7,8 +7,8 @@ import { setActiveProfile } from '../../src/api/profile'
 import { kv } from '../../src/lib/storage'
 import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { AddEmailInput, MARKETING_CONSENT_WORDING } from '@sepia/contracts'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { MARKETING_CONSENT_WORDING } from '@sepia/contracts'
 import { LAWS } from '@sepia/core'
 import { api, queryKeys, useDashboard, useMarketingConsent, useMe } from '../../src/api'
 import { mockAuth } from '../../src/api/mock'
@@ -16,9 +16,12 @@ import { useSession } from '../../src/auth/session'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
 import { Disclosure, InformationLink } from '../../src/components/Disclosure'
-import { Button, Card, Divider, Field, Loading, Notice } from '../../src/components/ui'
+import { Button, Card, Divider, Loading, Notice } from '../../src/components/ui'
+import { useBilling } from '../../src/billing/useBilling'
+import { EmailList } from '../../src/profile/EmailList'
+import { longDate } from '../../src/lib/format'
 import { DetailsForm } from '../../src/profile/DetailsForm'
-import { clearOnboarding } from '../../src/onboarding/state'
+import { clearAllOnboarding } from '../../src/onboarding/state'
 import { config, familiesEnabled } from '../../src/lib/config'
 import { haptics } from '../../src/lib/haptics'
 import { enablePush } from '../../src/lib/push'
@@ -45,11 +48,13 @@ export default function Settings() {
   const exporter = useExportData()
   const me = useMe()
   const dash = useDashboard()
-  const [newEmail, setNewEmail] = useState('')
+  const billing = useBilling()
   const [pushState, setPushState] = useState<string | null>(null)
   const [editDetails, setEditDetails] = useState(false)
   const customer = me.data?.customer
   const paused = customer?.status === 'paused' || dash.data?.agent.status === 'paused'
+  const revoked = customer?.authorizationRevokedAt != null
+  const hosted = config.mode !== 'self'
 
   const toggle = useMutation({
     mutationFn: (pause: boolean) => (pause ? api.pauseAgent() : api.resumeAgent()),
@@ -59,30 +64,23 @@ export default function Settings() {
     },
   })
   const runNow = useMutation({ mutationFn: () => api.runAgent(), onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.dashboard }) })
-  const addEmail = useMutation({
-    mutationFn: (a: string) => api.addEmail(a),
-    onSuccess: (next) => {
-      qc.setQueryData(queryKeys.me, next)
-      setNewEmail('')
-      haptics.success()
-    },
-  })
 
   if (me.isPending) return <Loading />
   const law = customer?.jurisdiction ? LAWS[customer.jurisdiction] : null
-  const emailOk = AddEmailInput.safeParse({ address: newEmail.trim() }).success
+  const plan = billing.status
 
   return (
     <Screen title="Settings" width="column" top={<ViewingBanner />}>
       <Section title={viewingName ? `${viewingName}'s profile` : 'You'}>
-        <Row icon="person-outline" label={customer?.legalName ?? '—'} detail={[customer?.city, law ? `${law.place} · ${law.short === 'request' ? 'no state privacy law' : law.short}` : null].filter(Boolean).join(' · ') || undefined} />
+        <Row icon="person-outline" label={customer?.legalName ?? 'No name yet'} detail={[customer?.city, law ? `${law.place} · ${law.binding ? law.short : 'no privacy law with a right to deletion'}` : null].filter(Boolean).join(' · ') || undefined} />
+        {customer?.legalName ? <Button label="Edit name or place" size="sm" variant="secondary" icon="create-outline" onPress={() => router.push('/edit-profile')} style={{ alignSelf: 'flex-start' }} /> : null}
         <Disclosure field={['legalName', 'place', 'jurisdiction']} />
         {viewingName ? (
-          <Row icon="shield-checkmark-outline" label={`Managed by you`} detail={`You signed ${viewingName}'s authorization as their guardian.`} />
+          <Row icon="shield-checkmark-outline" label="Managed by you" detail={`You act for ${viewingName} and sign for them.`} />
         ) : session.email ? (
-          <Row icon="log-in-outline" label={session.email} detail="Your sign-in email" />
+          <Row icon="log-in-outline" label={session.email} detail="Your sign-in email. It is in your letters only if you list it below." />
         ) : (
-          <Row icon="laptop-outline" label="This computer" detail={`Running in ${config.mode} mode`} />
+          <Row icon="laptop-outline" label="This computer" detail="You run Sepia yourself. There is no account and no sign-in." />
         )}
       </Section>
 
@@ -90,7 +88,7 @@ export default function Settings() {
         <Section title="Family">
           {household ? (
             <>
-              <Row icon="people-outline" label={household.name} detail={`Sepia Family · ${household.members.filter((m) => m.status === 'active').length} protected${household.members.some((m) => m.status === 'invited') ? ` · ${household.members.filter((m) => m.status === 'invited').length} invited` : ''}`} />
+              <Row icon="people-outline" label={household.name} detail={`${household.members.filter((m) => m.status === 'active').length} protected${household.members.some((m) => m.status === 'invited') ? ` · ${household.members.filter((m) => m.status === 'invited').length} invited` : ''}${household.removed?.length ? ` · ${household.removed.length} removed, data still held` : ''}`} />
               <Button label="Manage family" variant="secondary" size="sm" icon="arrow-forward" onPress={() => router.push('/family')} style={{ alignSelf: 'flex-start' }} />
             </>
           ) : (
@@ -106,14 +104,18 @@ export default function Settings() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
           <Ionicons name={paused ? 'pause-circle-outline' : 'play-circle-outline'} size={24} color={paused ? c.warn : c.group.removed} />
           <View style={{ flex: 1 }}>
-            <Text variant="bodyStrong">{paused ? 'Paused' : 'Working for you'}</Text>
+            <Text variant="bodyStrong">{revoked ? 'Stopped: authorization withdrawn' : paused ? 'Paused' : 'Working'}</Text>
             <Text variant="caption" tone="muted">
-              {paused ? 'No letters, replies or forms until you resume. Legal clocks keep running.' : 'Sends letters, answers replies and chases deadlines.'}
+              {revoked
+                ? 'Nothing is sent or searched until a new authorization is signed.'
+                : paused
+                  ? 'No letters, replies or forms until you resume. Brokers may still answer what was sent.'
+                  : 'Sends letters, reads replies and follows up.'}
             </Text>
           </View>
           <Switch
             value={!paused}
-            disabled={toggle.isPending}
+            disabled={toggle.isPending || revoked}
             onValueChange={(on) => toggle.mutate(!on)}
             accessibilityLabel={paused ? 'Resume agent' : 'Pause agent'}
             trackColor={{ true: c.accent, false: c.lineStrong }}
@@ -122,21 +124,51 @@ export default function Settings() {
             {...(Platform.OS === 'web' ? ({ activeThumbColor: c.bg } as object) : {})}
           />
         </View>
-        {config.mode !== 'cloud' || config.mock ? <Button label="Run a turn now" variant="secondary" size="sm" icon="flash-outline" loading={runNow.isPending} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
+        {toggle.error ? (
+          <Text variant="caption" tone="danger" role="alert">
+            {toggle.error instanceof Error ? toggle.error.message : 'That did not work. Try again.'}
+          </Text>
+        ) : null}
+        {config.mode !== 'cloud' || config.mock ? <Button label="Run a turn now" variant="secondary" size="sm" icon="flash-outline" loading={runNow.isPending} disabled={revoked} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
       </Section>
+
+      {hosted ? (
+        <Section title="Authorization">
+          <Row
+            icon={revoked ? 'hand-left-outline' : 'document-lock-outline'}
+            iconColor={revoked ? c.warn : undefined}
+            label={customer?.authorizedAt ? `Signed ${longDate(customer.authorizedAt)}` : revoked ? `Withdrawn ${longDate(customer!.authorizationRevokedAt!)}` : 'Not signed yet'}
+            detail={
+              customer?.authorizedAt
+                ? `What lets Sepia act in ${viewingName ? `${viewingName}'s` : 'your'} name. Read the exact text you signed, or withdraw it: that stops all new work.`
+                : revoked
+                  ? 'Nothing is sent, submitted or searched. Sign a new one to start again.'
+                  : 'Nothing is sent in your name until it is signed.'
+            }
+          />
+          <Button label={customer?.authorizedAt ? 'Read or withdraw' : 'Read and sign'} size="sm" variant="secondary" icon="arrow-forward" onPress={() => router.push('/authorization')} style={{ alignSelf: 'flex-start' }} />
+        </Section>
+      ) : null}
 
       <Section title="Privacy mailbox">
-        <Row icon="mail-outline" label={customer?.mailbox ?? 'Not created yet'} detail="Letters go out from here and replies come back here. Brokers never see your real inbox." selectable />
+        <Row
+          icon="mail-outline"
+          label={customer?.mailbox ?? 'Not created yet'}
+          detail={
+            customer?.mailbox
+              ? 'Letters go out from here and replies come back here, so brokers have no reason to write to your own inbox. The letters list only the email addresses below.'
+              : 'It is created when you set up removal.'
+          }
+          selectable
+        />
+        {customer?.mailbox ? <Button label="Open the mailbox" size="sm" variant="secondary" icon="mail-open-outline" onPress={() => router.push('/mailbox')} style={{ alignSelf: 'flex-start' }} /> : null}
       </Section>
 
-      <Section title="Emails brokers may know">
-        {customer?.knownEmails.map((e) => (
-          <Row key={e.address} icon={e.verifiedAt ? 'checkmark-circle' : 'time-outline'} iconColor={e.verifiedAt ? c.group.removed : c.warn} label={e.address} detail={e.verifiedAt ? 'Confirmed' : 'Waiting for you to click the confirmation link'} />
-        ))}
-        <Divider />
-        <Field label="Add an email" value={newEmail} onChangeText={setNewEmail} placeholder="name@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" autoCorrect={false} error={addEmail.error instanceof Error ? addEmail.error.message : null} />
-        <Disclosure field="emails" />
-        <Button label="Add and send confirmation" size="sm" variant="secondary" icon="add" disabled={!emailOk} loading={addEmail.isPending} onPress={() => addEmail.mutate(newEmail.trim())} style={{ alignSelf: 'flex-start' }} />
+      <Section title={viewingName ? `Emails in ${viewingName}'s letters` : 'Emails in your letters'}>
+        <Text variant="caption" tone="muted">
+          A letter lists these so a broker can find the record filed under them. Listing an address also tells the broker that address. Remove one and letters sent from then on leave it out.
+        </Text>
+        <EmailList signInOffer={!viewingName} />
       </Section>
 
       <Section title="Details for people-search sites">
@@ -150,20 +182,58 @@ export default function Settings() {
         )}
       </Section>
 
-      <Section title="Notifications">
-        <Row icon="notifications-outline" label={Platform.OS === 'web' ? 'Email alerts' : 'Push notifications'} detail={Platform.OS === 'web' ? 'In the browser we email you when something needs you.' : pushState ?? 'When a broker confirms deletion, or your agent needs you.'} />
-        {Platform.OS !== 'web' ? (
-          <Button
-            label="Turn on notifications"
-            size="sm"
-            variant="secondary"
-            onPress={async () => setPushState((await enablePush()) === 'granted' ? 'On' : 'Blocked — allow them in system Settings')}
-            style={{ alignSelf: 'flex-start' }}
+      {hosted && !viewingName ? (
+        <Section title="Plan">
+          <Row
+            icon="card-outline"
+            label={!plan ? 'Loading…' : plan.mode === 'beta' ? 'Free during the beta' : plan.plan === 'free' ? (plan.coveredBy === 'household' ? 'Covered by your household' : 'Free audit: no plan') : plan.plan === 'family' ? 'Sepia Family' : 'Sepia Privacy'}
+            detail={
+              !plan
+                ? undefined
+                : plan.mode === 'beta'
+                  ? 'Removal is on and nothing is charged.'
+                  : plan.plan === 'free'
+                    ? plan.removal
+                      ? 'Removal is on for you.'
+                      : 'Sepia searches and reports. Letters and opt-outs need a plan.'
+                    : plan.status === 'billing_issue'
+                      ? 'A payment failed. Open Manage plan to fix it.'
+                      : plan.willRenew
+                        ? `Renews ${plan.expiresAt ? longDate(plan.expiresAt) : 'automatically'}.`
+                        : plan.expiresAt
+                          ? `Ends ${longDate(plan.expiresAt)}. It does not renew.`
+                          : 'It does not renew.'
+            }
           />
+          <Button label="Manage plan" size="sm" variant="secondary" icon="arrow-forward" onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />
+        </Section>
+      ) : null}
+
+      <Section title="Notifications">
+        {hosted && !viewingName ? <EmailNotices /> : null}
+        {hosted && viewingName ? <Row icon="mail-outline" label="Email" detail={`What needs you for ${viewingName} is emailed to you, with your own. Change it on your own profile.`} /> : null}
+        {!hosted ? <Row icon="mail-outline" label="No email from Sepia" detail="You run Sepia yourself, so it sends you nothing. Cards that need you appear on the dashboard." /> : null}
+        {Platform.OS !== 'web' ? (
+          <>
+            <Divider />
+            <Row icon="notifications-outline" label="Alerts on this phone" detail={pushState ?? 'A short alert when something needs you. It never shows names, brokers or listings.'} />
+            <Button
+              label="Turn on alerts"
+              size="sm"
+              variant="secondary"
+              onPress={async () => {
+                const r = await enablePush()
+                setPushState(r === 'granted' ? 'On for this phone.' : r === 'failed' ? 'Allowed, but this phone could not be registered. Try again later; email still reaches you.' : 'Blocked. Allow notifications for Sepia in your phone’s settings.')
+              }}
+              style={{ alignSelf: 'flex-start' }}
+            />
+          </>
         ) : null}
       </Section>
 
-      {config.mode !== 'self' && !viewingName ? <ProductUpdates /> : null}
+      {hosted && !viewingName ? <ProductUpdates /> : null}
+
+      {hosted && !viewingName && session.status === 'signedIn' ? <Devices /> : null}
 
       <Section title="Appearance">
         <View style={{ flexDirection: 'row', gap: space.sm }} role="radiogroup" accessibilityLabel="Appearance">
@@ -188,13 +258,13 @@ export default function Settings() {
       </Section>
 
       <Section title={viewingName ? `${viewingName}'s data` : 'Your data'}>
-        <Row icon="document-text-outline" label="What we do with your information" detail="Every piece of information Sepia may ask for, what it is used for and exactly who receives it." />
+        <Row icon="document-text-outline" label="What we do with your information" detail="Every piece of information Sepia may ask for, what it is used for and who receives it." />
         <InformationLink label="Read it" />
         <Divider />
         <Row
           icon="download-outline"
           label={viewingName ? `Everything Sepia holds for ${viewingName}` : 'Everything Sepia holds for you'}
-          detail="One archive: profile, emails, authorization, every request and its history, every letter and reply (as .eml), form runs with screenshots, tasks and activity, plus a README that explains it. Up to 3 times an hour."
+          detail={`One archive with a README: ${viewingName ? 'the' : 'your sign-in and devices, the'} profile, emails, the authorization as signed, every request with its history, every letter and reply, every screenshot, the people-search results, tasks and activity. Up to 3 times an hour.${hosted && !viewingName ? ' We email you each time it is downloaded.' : ''}`}
         />
         <Button
           label={viewingName ? `Download ${viewingName}'s data` : 'Download my data'}
@@ -231,6 +301,11 @@ export default function Settings() {
         />
       </Section>
 
+      <Section title="Help">
+        <Row icon="help-circle-outline" label="Help and contact" detail={hosted ? 'Common questions, a person to write to, and the terms and privacy policy.' : 'Common questions, and where the guide and the code are.'} />
+        <Button label="Open help" size="sm" variant="secondary" icon="arrow-forward" onPress={() => router.push('/help')} style={{ alignSelf: 'flex-start' }} />
+      </Section>
+
       <Section title="Account">
         {viewingName ? <Button label="Back to my own profile" variant="secondary" icon="person-outline" onPress={() => void switchTo(null)} /> : null}
         {session.status === 'signedIn' ? (
@@ -251,8 +326,7 @@ export default function Settings() {
             icon="refresh"
             onPress={async () => {
               await mockAuth.reset()
-              await clearOnboarding()
-              if (activeId) await clearOnboarding(activeId)
+              await clearAllOnboarding()
               await setActiveProfile(null)
               await kv.remove('sepia.hasAccount')
               qc.clear()
@@ -262,9 +336,85 @@ export default function Settings() {
         ) : null}
       </Section>
       <Text variant="caption" tone="faint" center>
-        Sepia · {config.mock ? 'demo data' : config.apiUrl}
+        {/* A customer has no use for a server address. Someone running their own does. */}
+        Sepia Privacy{config.mock ? ' · demo data' : hosted ? '' : ` · ${config.apiUrl}`}
       </Text>
     </Screen>
+  )
+}
+
+/** Email about your own account: what needs you, the first deletion, a weekly summary. On unless turned off. */
+function EmailNotices() {
+  const { c } = useTheme()
+  const qc = useQueryClient()
+  const me = useMe()
+  const set = useMutation({
+    mutationFn: (on: boolean) => api.setNotifications(on),
+    onSuccess: (next) => {
+      qc.setQueryData(queryKeys.me, next)
+      haptics.success()
+    },
+  })
+  const on = set.isPending ? !!set.variables : (me.data?.notifications?.email ?? true)
+  return (
+    <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+        <Ionicons name="mail-outline" size={22} color={c.muted} />
+        <View style={{ flex: 1 }}>
+          <Text variant="bodyStrong">Email about your progress</Text>
+          <Text variant="caption" tone="muted">
+            When something needs you (at most one a day), when the first broker confirms a deletion, and a weekly summary if anything changed. Counts only, never a broker’s reply or a listing.
+          </Text>
+        </View>
+        <Switch
+          value={on}
+          disabled={set.isPending}
+          onValueChange={(v) => set.mutate(v)}
+          accessibilityLabel={on ? 'Turn off email about your progress' : 'Turn on email about your progress'}
+          trackColor={{ true: c.accent, false: c.lineStrong }}
+          thumbColor={c.bg}
+          {...(Platform.OS === 'web' ? ({ activeThumbColor: c.bg } as object) : {})}
+        />
+      </View>
+      <Text variant="caption" tone="faint">
+        Email about the security of your account (a new sign-in, a download of your data) is always sent.
+      </Text>
+      {set.error ? (
+        <Text variant="caption" tone="danger" role="alert">
+          {set.error instanceof Error ? set.error.message : 'Could not save that. Try again.'}
+        </Text>
+      ) : null}
+    </>
+  )
+}
+
+/** Where the account is signed in, and one button to sign every other device out. */
+function Devices() {
+  const qc = useQueryClient()
+  const q = useQuery({ queryKey: queryKeys.sessions, queryFn: () => api.sessions() })
+  const end = useMutation({
+    mutationFn: () => api.signOutEverywhere(),
+    onSuccess: () => {
+      haptics.success()
+      void qc.invalidateQueries({ queryKey: queryKeys.sessions })
+    },
+  })
+  const others = q.data?.filter((x) => !x.current).length ?? 0
+  return (
+    <Section title="Signed-in devices">
+      {q.data?.map((x) => (
+        <Row key={x.id} icon={/iPhone|Android|iPad|phone/i.test(x.device) ? 'phone-portrait-outline' : 'laptop-outline'} label={x.current ? `${x.device} (this one)` : x.device} detail={`Signed in ${longDate(x.createdAt)}${x.ipHint ? ` · from ${x.ipHint}` : ''}`} />
+      ))}
+      {q.error ? (
+        <Text variant="caption" tone="muted">
+          The list could not be loaded.
+        </Text>
+      ) : null}
+      <Text variant="caption" tone="muted">
+        A sign-in from a device not seen before is emailed to you. If you do not recognise one, sign the others out.
+      </Text>
+      <Button label={end.isSuccess && !others ? 'Signed out everywhere else' : 'Sign out everywhere else'} size="sm" variant="secondary" icon="log-out-outline" disabled={!others} loading={end.isPending} onPress={() => end.mutate()} style={{ alignSelf: 'flex-start' }} />
+    </Section>
   )
 }
 

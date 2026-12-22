@@ -12,6 +12,13 @@ export const queryKeys = {
   household: ['household'] as const,
   /** The login's own product-updates choice: per user, kept across profile switches. */
   marketing: ['marketing'] as const,
+  authorization: ['authorization'] as const,
+  firstLetters: ['first-letters'] as const,
+  messages: ['messages'] as const,
+  message: (id: string) => ['message', id] as const,
+  task: (id: string) => ['task', id] as const,
+  /** The login's own devices: per user. */
+  sessions: ['sessions'] as const,
 }
 
 /** Product updates (opt-in email). Signed-in cloud/dev only; never per profile. */
@@ -20,7 +27,7 @@ export function useMarketingConsent(enabled = true) {
 }
 
 /** Query keys that belong to the active profile (cleared when you switch profiles). */
-export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request', 'people-search', 'people-search-hints', 'billing'])
+export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request', 'people-search', 'people-search-hints', 'billing', 'authorization', 'first-letters', 'messages', 'message', 'task'])
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })
@@ -54,4 +61,25 @@ export function useHousehold(enabled = true) {
     // Pending invites turn into members while you watch.
     refetchInterval: (q) => (q.state.data?.members.some((m) => m.status === 'invited') ? 10_000 : false),
   })
+}
+
+/** The authorization for the active profile: the text to sign now and the one in force. Never asked in self mode. */
+export function useAuthorization(enabled = true) {
+  return useQuery({ queryKey: queryKeys.authorization, queryFn: () => api.authorization(), enabled: enabled && config.mode !== 'self' })
+}
+
+export function useFirstLetters(enabled = true) {
+  return useQuery({ queryKey: queryKeys.firstLetters, queryFn: () => api.firstLetters(), enabled })
+}
+
+export function useMessages() {
+  return useQuery({ queryKey: queryKeys.messages, queryFn: () => api.messages(), refetchInterval: config.refreshMs, refetchIntervalInBackground: false })
+}
+
+export function useMessage(id: string) {
+  return useQuery({ queryKey: queryKeys.message(id), queryFn: () => api.message(id), enabled: !!id })
+}
+
+export function useTask(id: string) {
+  return useQuery({ queryKey: queryKeys.task(id), queryFn: () => api.task(id), enabled: !!id })
 }

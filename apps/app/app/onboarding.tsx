@@ -1,17 +1,21 @@
 import { useEffect, useState } from 'react'
+import { Redirect } from 'expo-router'
 import { useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { memory } from '../src/auth/memory'
 import { useSession } from '../src/auth/session'
 import { Loading } from '../src/components/ui'
 import { OnboardingFlow } from '../src/onboarding/Flow'
-import { loadOnboarding, stepForServer, type OnboardingData } from '../src/onboarding/state'
+import { isFinishing, loadOnboarding, reconcile, stepForServer, type OnboardingData } from '../src/onboarding/state'
 import type { Subject } from '../src/onboarding/subject'
 import { useProfile } from '../src/profile/ProfileProvider'
 
 /**
- * Onboarding for the active profile, behind registration. Resume from this device's saved progress (per profile), or
- * from where the server says the profile is. The starting point is decided once per profile.
+ * Onboarding for the active profile, behind registration. Resume from this device's saved progress (kept per account
+ * and per profile), as far as the server agrees with it, or from where the server says the profile is. The starting
+ * point is decided once per profile.
+ *
+ * Someone whose setup is finished has nothing to do here and goes to their dashboard, whatever link brought them.
  */
 export default function OnboardingRoute() {
   const gate = useAuthGate()
@@ -19,7 +23,7 @@ export default function OnboardingRoute() {
   const { activeId, viewing, meMember, household } = useProfile()
   const canAsk = session.status === 'signedIn' || session.status === 'none'
   const me = useMe(canAsk)
-  const [initial, setInitial] = useState<{ for: string | null; data: Partial<OnboardingData> } | null>(null)
+  const [initial, setInitial] = useState<{ for: string | null; data: Partial<OnboardingData>; done: boolean } | null>(null)
   const dependent = !!activeId && viewing?.kind === 'dependent'
   const subject: Subject = {
     kind: dependent ? 'dependent' : 'self',
@@ -29,25 +33,35 @@ export default function OnboardingRoute() {
   }
   const meSettled = !canAsk || !me.isPending || !!me.error
   const ready = !gate && meSettled && (!activeId || household !== undefined)
+  // Whose device memory this is: never shared between two accounts on one browser.
+  const userId = me.data?.user?.id ?? 'local'
 
   useEffect(() => {
     if (!ready || initial?.for === activeId) return
     const kind = dependent ? 'dependent' : 'self'
-    void Promise.all([loadOnboarding(activeId), memory.intent()]).then(([local, intent]) => {
+    void Promise.all([loadOnboarding(userId, activeId), memory.intent()]).then(([saved, intent]) => {
       const customer = me.data?.customer
+      const server = customer?.onboardingStep ?? null
+      const local = reconcile(saved, server, kind)
+      // Finished on the server, and not in the middle of the closing screens on this device: nothing to set up.
+      const done = server === 'done' && !isFinishing(local, kind)
       let start: Partial<OnboardingData> = local ?? {}
-      if (!local && customer && customer.onboardingStep !== 'profile') {
-        start = { step: stepForServer(customer.onboardingStep, kind), legalName: customer.legalName ?? '', jurisdiction: customer.jurisdiction, city: customer.city ?? '' }
+      if (!local && customer && server && server !== 'profile') {
+        start = { step: stepForServer(server, kind), legalName: customer.legalName ?? '', jurisdiction: customer.jurisdiction, city: customer.city ?? '' }
       }
-      if (local?.completed) start = { ...local, completed: false, step: 'welcome' }
-      // A dependent's legal name was given when they were added; the registration intent preselects a plan.
-      if (!start.legalName) start.legalName = (dependent ? viewing?.name : customer?.legalName) ?? ''
+      // Came back to carry on after keeping the audit only: pick up where removal starts.
+      if (local?.completed && local.auditOnly) start = { ...local, completed: false, auditOnly: false, step: 'agent' }
+      // What the server has saved wins over what was typed on this device.
+      if (customer?.legalName) start.legalName = customer.legalName
+      else if (!start.legalName) start.legalName = (dependent ? viewing?.name : null) ?? ''
+      if (customer?.jurisdiction) start.jurisdiction = customer.jurisdiction
       if (!start.plan && intent) start.plan = intent === 'audit' ? 'free' : intent === 'family' ? 'family' : 'sepia'
-      setInitial({ for: activeId, data: start })
+      setInitial({ for: activeId, data: start, done })
     })
-  }, [ready, initial, activeId, dependent, viewing, me.data])
+  }, [ready, initial, activeId, dependent, viewing, me.data, userId])
 
   if (gate) return gate
   if (!initial || initial.for !== activeId) return <Loading />
-  return <OnboardingFlow key={activeId ?? 'self'} initial={initial.data} profileId={activeId} subject={subject} />
+  if (initial.done) return <Redirect href="/home" />
+  return <OnboardingFlow key={`${userId}:${activeId ?? 'self'}`} initial={initial.data} userId={userId} profileId={activeId} subject={subject} />
 }
