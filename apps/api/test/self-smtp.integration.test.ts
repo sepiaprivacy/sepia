@@ -23,6 +23,8 @@ function dockerAvailable(): boolean {
     execFileSync('docker', ['info'], { stdio: 'ignore', timeout: 15_000 })
     return true
   } catch {
+    // Skipping is fine on a laptop without Docker. In CI it would hide that the real mail driver was never tested.
+    if (process.env.CI) throw new Error('Docker is not available in CI: the tests against a real mail server would all be skipped')
     return false
   }
 }

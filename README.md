@@ -86,7 +86,10 @@ scripts/smoke-self.sh                            # the self-host path, start to 
 
 - **Most API and database tests need `DATABASE_URL`** (any Postgres 17 you can create databases on; each test file
   creates and drops its own). Without it those suites are skipped, and `pnpm test` still says green.
-- The mail tests that need a real IMAP server start a GreenMail container, and are skipped without Docker.
+- The mail tests that need a real mail server start a GreenMail or Mailpit container, and are skipped without
+  Docker. With `CI` set, a missing database or a missing Docker fails the run instead.
+- Test files run six at a time, because each holds its own Postgres connections. If several runs share one database
+  and you see `too many clients`, lower it: `pnpm test --maxWorkers=2`.
 - No test calls a model provider, a mail provider or a real broker site. The few that would are marked `live` or
   `llm` and are off unless you turn them on with your own keys.
 - `scripts/smoke-self.sh` needs a checkout without a `.env`. It builds the self-host stack as its own Docker project,
