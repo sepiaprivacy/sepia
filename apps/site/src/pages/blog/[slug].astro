@@ -1,0 +1,68 @@
+---
+import { render } from 'astro:content'
+import Base from '../../layouts/Base.astro'
+import Cta from '../../components/Cta.astro'
+import { brand } from '@sepia/brand'
+import { posts, postDate, isoDay } from '../../lib/blog'
+import { SITE_URL } from '../../lib/site'
+
+export async function getStaticPaths() {
+  return (await posts()).map((post) => ({ params: { slug: post.id }, props: { post } }))
+}
+
+const { post } = Astro.props
+const { title, description, date, updated, draft } = post.data
+const { Content } = await render(post)
+const org = { '@type': 'Organization', name: brand.name, url: SITE_URL }
+const jsonLd = [{
+  '@context': 'https://schema.org',
+  '@type': 'BlogPosting',
+  headline: title,
+  description,
+  datePublished: isoDay(date),
+  dateModified: isoDay(updated ?? date),
+  image: `${SITE_URL}/og/blog-${post.id}.png`,
+  mainEntityOfPage: `${SITE_URL}/blog/${post.id}`,
+  author: org,
+  publisher: org,
+}]
+---
+
+<Base title={title} description={description} og={`blog-${post.id}`} type="article" jsonLd={jsonLd}>
+  <article class="wrap post">
+    <header>
+      <a class="label back" href="/blog">← Blog</a>
+      <h1 class="h1">{title}</h1>
+      <p class="label meta">
+        <time datetime={isoDay(date)}>{postDate(date)}</time>
+        {updated && <> · Updated <time datetime={isoDay(updated)}>{postDate(updated)}</time></>}
+        {draft && ' · Draft'}
+      </p>
+    </header>
+    <div class="prose body"><Content /></div>
+  </article>
+  <Cta />
+</Base>
+
+<style>
+  .post { padding-block: 128px 112px; }
+  .post > * { max-width: 42rem; margin-inline: auto; }
+  .back { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 20px; color: var(--muted); text-decoration: none; }
+  .back:hover { color: var(--ink); text-decoration: underline; }
+  .meta { margin-top: 24px; color: var(--faint); }
+  .body { margin-top: 48px; color: var(--ink); line-height: 1.65; grid-template-columns: minmax(0, 1fr); overflow-wrap: break-word; }
+
+  /* What Markdown can produce beyond the shared .prose rules. */
+  .body :global(h2) { font-size: 1.5rem; line-height: 1.2; }
+  .body :global(h3) { font-size: 1.1875rem; }
+  .body :global(ol) { padding-left: 1.4em; display: grid; gap: 0.4em; }
+  .body :global(blockquote) { padding-left: 20px; border-left: 2px solid var(--sepia); color: var(--muted); }
+  .body :global(img) { border-radius: 6px; }
+  .body :global(hr) { width: 100%; border: 0; border-top: 1px solid var(--line); margin-block: 1em; }
+  .body :global(code) { font-family: var(--f-mono); font-size: 0.875em; }
+  .body :global(:not(pre) > code) { background: var(--paper-2); padding: 2px 5px; border-radius: 3px; }
+  .body :global(pre) { padding: 18px 20px; border-radius: 6px; overflow-x: auto; line-height: 1.6; }
+  .body :global(table) { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.9375rem; }
+  .body :global(th), .body :global(td) { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); }
+  .body :global(iframe) { width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0; border-radius: 6px; }
+</style>

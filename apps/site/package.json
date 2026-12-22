@@ -8,7 +8,8 @@
     "dev": "astro dev --port 4321",
     "build": "astro check && astro build",
     "preview": "astro preview --port 4321",
-    "check": "astro check"
+    "check": "astro check",
+    "post": "node scripts/new-post.mjs"
   },
   "dependencies": {
     "@astrojs/sitemap": "3.7.7",

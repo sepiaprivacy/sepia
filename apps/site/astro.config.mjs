@@ -10,7 +10,6 @@ export default defineConfig({
   server: { port: 4321 },
   devToolbar: { enabled: false },
   prefetch: false,
-  // Legal drafts are noindex until counsel signs off, so they stay out of the sitemap too.
-  integrations: [sitemap({ filter: (page) => !/\/(404|privacy|terms)$/.test(page) })],
+  integrations: [sitemap({ filter: (page) => !/\/404$/.test(page) })],
   image: { responsiveStyles: false },
 })

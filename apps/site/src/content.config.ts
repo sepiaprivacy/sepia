@@ -1,0 +1,20 @@
+// Blog posts: one Markdown file each in src/content/blog. The file name is the URL (my-post.md -> /blog/my-post).
+import { defineCollection } from 'astro:content'
+import { glob } from 'astro/loaders'
+import { z } from 'astro/zod'
+
+const blog = defineCollection({
+  loader: glob({ pattern: '*.md', base: './src/content/blog' }),
+  schema: z.object({
+    title: z.string(),
+    /** One or two sentences: the blog index, search results and link previews. */
+    description: z.string(),
+    date: z.coerce.date(),
+    /** Set when a published post changes in substance. */
+    updated: z.coerce.date().optional(),
+    /** Drafts show in `pnpm dev` and are left out of builds. */
+    draft: z.boolean().default(false),
+  }),
+})
+
+export const collections = { blog }

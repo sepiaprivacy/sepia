@@ -12,6 +12,8 @@ const stars = fetched !== null && fetched >= 10 ? fetched : null
 const ghLabel = `Sepia Privacy on GitHub${stars !== null ? `, ${stars} stars` : ''} (opens in a new tab)`
 
 const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
+// A blog post keeps Blog marked as the current section.
+const current = (href: string) => (path === href ? 'page' : path.startsWith(`${href}/`) ? 'true' : undefined)
 ---
 
 <header class="nav">
@@ -22,7 +24,7 @@ const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
         <span class="nav__word" aria-hidden="true">Sepia</span>
       </a>
       <nav class="nav__links" aria-label="Main">
-        {nav.map((n) => <a href={n.href} aria-current={path === n.href ? 'page' : undefined}>{n.label}</a>)}
+        {nav.map((n) => <a href={n.href} aria-current={current(n.href)}>{n.label}</a>)}
       </nav>
       <span class="nav__sep" aria-hidden="true"></span>
       <a class="nav__gh" href={links.repo} target="_blank" rel="noopener noreferrer" aria-label={ghLabel}>
@@ -35,7 +37,7 @@ const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
         <div class="nav__sheet">
           <nav aria-label="Mobile">
             <a href="/" aria-current={path === '/' ? 'page' : undefined}>Home</a>
-            {nav.map((n) => <a href={n.href} aria-current={path === n.href ? 'page' : undefined}>{n.label}</a>)}
+            {nav.map((n) => <a href={n.href} aria-current={current(n.href)}>{n.label}</a>)}
             <a href={links.signIn}>Sign in</a>
             <a href={links.repo} target="_blank" rel="noopener noreferrer" class="nav__sheet-gh" aria-label={ghLabel}><GitHubMark size={20} />GitHub{stars !== null && <span class="label num">{compact(stars)} stars</span>}</a>
           </nav>
@@ -67,7 +69,7 @@ const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
     height: 36px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: 6px; transition: color 0.2s, background-color 0.2s;
   }
   .nav__links a:hover, .nav__signin:hover, .nav__gh:hover { color: var(--on-ink); }
-  .nav__links a[aria-current='page'] { color: var(--on-ink); background: rgb(241 238 231 / 0.1); }
+  .nav__links a[aria-current] { color: var(--on-ink); background: rgb(241 238 231 / 0.1); }
   .nav__sep { flex: 1; }
   .nav__signin, .nav__gh { display: none; }
   .nav__gh-n { padding: 1px 5px; border-radius: 3px; background: rgb(241 238 231 / 0.1); color: var(--on-ink); font-size: 0.6875rem; }
@@ -88,7 +90,7 @@ const path = Astro.url.pathname.replace(/\.html$/, '').replace(/(.)\/$/, '$1')
   }
   .nav__sheet nav { display: grid; }
   .nav__sheet nav a { font-size: 1.375rem; font-weight: 500; letter-spacing: -0.02em; text-decoration: none; min-height: 48px; display: flex; align-items: center; color: var(--on-ink-muted); border-bottom: 1px solid rgb(241 238 231 / 0.08); }
-  .nav__sheet nav a[aria-current='page'] { color: var(--on-ink); }
+  .nav__sheet nav a[aria-current] { color: var(--on-ink); }
   .nav__sheet-gh { gap: 12px; }
   .nav__sheet-gh .label { margin-left: auto; color: var(--on-ink-faint); }
   .nav__sheet .btn { width: 100%; }

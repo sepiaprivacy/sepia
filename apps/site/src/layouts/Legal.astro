@@ -1,15 +1,16 @@
 ---
-// Privacy policy and terms: DRAFT placeholders for counsel. Marked noindex until counsel signs off.
+// Privacy policy and terms. The shared facts (entity, address, effective date) are in src/lib/legal.ts.
 import Base from './Base.astro'
 import PageHead from '../components/PageHead.astro'
+import { legal } from '../lib/legal'
 
-interface Props { title: string; description: string }
-const { title, description } = Astro.props
+interface Props { title: string; description: string; lede: string }
+const { title, description, lede } = Astro.props
 ---
 
-<Base title={title} og="legal" description={description} noindex>
-  <PageHead label="Legal · draft" shape="page" title={title}>
-    <p class="draft" role="note"><span class="label">Draft for counsel</span>This page is a placeholder outline, not a binding document. It will be replaced by counsel-reviewed text before launch.</p>
+<Base title={title} og="legal" description={description}>
+  <PageHead label="Legal" shape="page" title={title} lede={lede}>
+    {legal.effective && <p class="label eff">Effective {legal.effective}</p>}
   </PageHead>
   <article class="wrap legal">
     <div class="prose"><slot /></div>
@@ -17,8 +18,7 @@ const { title, description } = Astro.props
 </Base>
 
 <style>
-  .draft { margin-top: 28px; padding: 14px 16px; border-radius: 4px; background: var(--paper-2); max-width: 34em; font-size: 0.9375rem; display: grid; gap: 6px; }
-  .draft .label { color: var(--sepia); }
+  .eff { margin-top: 24px; color: var(--faint); }
   .legal { padding-block: 72px 112px; }
   .legal .prose { margin-inline: auto; max-width: 44em; }
 </style>
