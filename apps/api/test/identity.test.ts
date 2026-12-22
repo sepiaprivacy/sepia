@@ -86,7 +86,7 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
 
     // An open question about a listing found under the old name, and one already answered: both still describe it.
     const [found] = await h.deps.store.listListings(me)
-    const answered = (await h.deps.db.$client`select id, body from tasks where user_id = ${me} and kind = 'confirm_listing'`)[0]!
+    const answered = (await h.deps.store.listTasks(me)).find((t) => t.kind === 'confirm_listing')!
     const open = await h.deps.store.addTask(me, { ref: null, kind: 'confirm_listing', title: 'Is this you on Spokeo?', body: 'Spokeo lists Alex Quillfeather, 41 (Columbus, OH).', options: ['Yes, that is me', 'Not me'] })
     const handOff = await h.deps.store.addTask(me, { ref: null, kind: 'form_blocked', title: 'Which Spokeo record is yours?', body: 'Open the site.', options: ['I did it'] })
     await h.deps.store.setListingTask(me, found!.id, handOff)
@@ -98,9 +98,11 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     const ok = await change({ legalName: 'Alex Rivera', signedName: 'alex rivera', agree: true })
     expect(ok.json).toMatchObject({ ok: true, changed: true, openRequests: 1, message: expect.stringMatching(/1 request already sent to brokers under the old name stays open/) })
     // Questions and hand-offs about the old name's listings are closed, and no card still describes one.
-    const cards = await h.deps.db.$client`select id, status, body from tasks where user_id = ${me} and id in ${h.deps.db.$client([answered.id as string, open, handOff])}`
+    // (Read as the app reads them: the table itself holds ciphertext, which would pass this check whatever it hid.)
+    const cards = (await h.deps.store.listTasks(me)).filter((t) => [answered.id, open, handOff].includes(t.id))
+    expect(cards).toHaveLength(3)
     expect(cards.filter((t) => t.status === 'open')).toEqual([])
-    expect(cards.filter((t) => t.id !== handOff).every((t) => !/Quillfeather|Columbus/.test(t.body as string))).toBe(true)
+    expect(cards.filter((t) => t.id !== handOff).every((t) => !/Quillfeather|Columbus/.test(t.body))).toBe(true)
     const after = (await h.deps.store.getCustomer(me))!
     expect(after.legalName).toBe('Alex Rivera')
     expect(after.authorization).toMatchObject({ signedName: 'alex rivera' })

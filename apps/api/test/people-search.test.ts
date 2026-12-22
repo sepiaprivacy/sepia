@@ -9,7 +9,7 @@ import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { getSite } from '@sepia/broker-data/people-search'
 import { handleInbound } from '../src/inbound.ts'
 import { auditSites, runScan, scanSites, scheduleScans, RESCAN_INTERVAL_MS } from '../src/people-search.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, eventsOf, setup, type Harness } from './helpers.ts'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
 const SITE = 'searchpeoplefree'
@@ -245,7 +245,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     const gaveUp = await h.deps.store.getListing(me, a!.id)
     expect(gaveUp).toMatchObject({ status: 'failed', attempts: 3 })
     expect(await h.deps.store.getTask(me, gaveUp!.taskId!)).toMatchObject({ status: 'open', kind: 'form_blocked', title: expect.stringMatching(/yourself/) })
-    const still = await h.deps.db.$client`select data from events where user_id = ${me} and kind = 'ps_still_listed' order by at`
+    const still = await eventsOf(h, me, 'ps_still_listed')
     expect(still.map((e) => (e.data as { gaveUp: boolean }).gaveUp)).toEqual([false, false, true])
     await scan()
     expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'failed', attempts: 3 }) // seen again: nothing more happens
@@ -254,7 +254,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     await h.deps.store.setListingStatus(me, a!.id, 'removed')
     await scan()
     expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'reappeared', attempts: 0, removedAt: null })
-    const feed = await h.deps.db.$client`select summary from events where user_id = ${me} and kind = 'ps_listing_reappeared'`
+    const feed = await eventsOf(h, me, 'ps_listing_reappeared')
     expect(feed.at(-1)!.summary).toMatch(/back after it was removed/)
   })
 

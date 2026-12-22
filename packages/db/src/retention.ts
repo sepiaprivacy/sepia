@@ -57,9 +57,18 @@ export function createRetentionStore(db: Db, cipher: Cipher, now: () => number):
 
     async emptyRejectedListing(userId, id) {
       await db.transaction(async (tx) => {
+        // "Not me" already emptied the details and left keyed digests of the stranger's phones and relatives
+        // (`notMine`: they keep that person's other listings from being taken for the customer's). Those stay.
+        const [row] = await tx.select({ details: peopleSearchListings.details }).from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, id)))
+        let notMine: unknown
+        try {
+          notMine = row ? (JSON.parse(cipher.decrypt(row.details)) as { notMine?: unknown }).notMine : undefined
+        } catch {
+          notMine = undefined
+        }
         const emptied = await tx
           .update(peopleSearchListings)
-          .set({ details: cipher.encrypt(JSON.stringify(EMPTY_LISTING_DETAILS)), listingUrl: cipher.encrypt(''), screenshotKey: null, taskId: null, scrubbedAt: now() })
+          .set({ details: cipher.encrypt(JSON.stringify({ ...EMPTY_LISTING_DETAILS, ...(notMine ? { notMine } : {}) })), listingUrl: cipher.encrypt(''), screenshotKey: null, taskId: null, scrubbedAt: now() })
           .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, id), eq(peopleSearchListings.status, 'rejected')))
           .returning({ id: peopleSearchListings.id })
         if (emptied.length) await tx.delete(peopleSearchOptOuts).where(and(eq(peopleSearchOptOuts.userId, userId), eq(peopleSearchOptOuts.listingId, id)))
