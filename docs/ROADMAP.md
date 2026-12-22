@@ -195,7 +195,8 @@ Guardrails, before anything ships:
 | Sending reputation: bounce and complaint dashboards, per-domain warm-up, more letter domains if needed | next | |
 | Error tracking, uptime checks, a status page | next | |
 | Restore-from-backup drill | next | Backups run nightly; never tested |
-| Model calls, browser time and email written to a ledger | next | For the operator |
+| Model cost per customer tracked and capped | built | Spend ledger, caps of $3 in 30 days and $25 in 12 months, weekly operator report. |
+| Browser time and email in the spend ledger | next | Not in it yet |
 | Independent security review before paid launch | later | |
 | zod 4 migration | later | |
 | A bot GitHub account for automated pushes | later | Keeps personal accounts out of public logs |

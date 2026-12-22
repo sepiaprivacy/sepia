@@ -119,3 +119,4 @@ forms as well, export `OPENROUTER_API_KEY` in that terminal first.
 | Gmail: `Username and Password not accepted` | Use an app password, and make sure 2-Step Verification is on. |
 | Letters sent but no replies picked up | Check `IMAP_*`; some providers need IMAP enabled in their settings. |
 | Forms keep failing | Check `docker compose logs browser`. Try a stronger `BROWSER_MODEL`. The agent puts a "Needs you" card up when a form needs a human. |
+| The feed says the agent "paused the work that uses AI" | A spend cap was reached: by default $3 of model calls in any 30 days and $25 in any 12 months, so a mistake cannot run up your OpenRouter bill. Letters and deadlines continue. To let it spend more, raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` in `.env` (0 turns a cap off) and start Sepia again. What a real run costs is not measured yet: [costs.md](costs.md). |

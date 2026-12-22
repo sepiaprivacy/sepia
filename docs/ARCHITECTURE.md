@@ -50,8 +50,8 @@ local disk in place of S3.
 | **Email** | One mailbox per customer on your mail domain, behind a `MAIL_DRIVER` setting | Mailpit | AWS SES (send and receive) |
 | **Files** | Raw emails, confirmation screenshots, signed authorizations | Local volume | S3 |
 
-**Spending** goes to one server, email through SES,
-plus model calls.
+**Spending:**
+every model call and browser run is written to a spend ledger and capped per customer. [costs.md](costs.md).
 
 ---
 
@@ -101,7 +101,7 @@ blocked, or needs the customer) by broker and model, so the best model for forms
 2. **Authorize:** a one-page signed authorization letting us act for them.
 3. **Mailbox:** `jordan.k7x2@yourbrand-mail.com` is created. Everything with brokers goes through it.
 4. **Agent starts:**
-   - **Day 1 onward:** 20–50 letters a day.
+   - **Day 1 onward:** 20 letters a day (3 on a plan paid by the month, [billing.md](billing.md#pacing)).
    - **Replies:** read and answered as they arrive.
    - **Forms:** filled as brokers ask for them.
    - **Silence:** the deadline brings a reminder, then a final notice, then a complaint packet for the regulator.
