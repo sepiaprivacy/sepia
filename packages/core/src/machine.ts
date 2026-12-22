@@ -16,6 +16,14 @@ export interface Transition {
 }
 
 /**
+ * The broker received this request through its web form and has since let a deadline pass: a reminder or final
+ * notice is what is being sent now, not the first request.
+ */
+export function deliveredByForm(r: Pick<Request, 'channel' | 'sentAt' | 'escalation'>): boolean {
+  return r.channel === 'form' && r.sentAt !== undefined && r.escalation > 0
+}
+
+/**
  * The only way a request changes. Pure: same request and event, same result. Workflows, webhooks and the agent
  * produce events; this decides what they mean and what to do next.
  */
@@ -64,9 +72,19 @@ export function transition(current: Request, event: Event): Transition {
       delete r.dueAt
       effects.push({ type: 'cancel_schedule' })
       break
+    case 'reminder_undelivered':
+      // The first request reached the broker and its clock is running. That our second visit to its form failed is no
+      // reason to let the broker off: back to waiting, same deadline, same step, so the next deadline still escalates.
+      if (!deliveredByForm(r) || r.state !== 'form_needed') break
+      r.state = 'sent'
+      r.retryFrom = event.at + 1 // the next notice gets its own tries; the one that just failed is not one of them
+      schedule(Math.max(r.dueAt ?? 0, event.at))
+      break
     case 'retry':
       // The operator fixed something (an address, the browser): the step that failed is due again.
       if (r.state !== 'stuck') break
+      // A confirmation mail with no link we may open: nothing to try again until that rule changes.
+      if (r.stuckReason === 'verify_link_offsite') break
       r.retryFrom = event.at
       if (r.stuckReason === 'verify_failed') {
         r.state = 'verify_needed'
@@ -99,7 +117,10 @@ export function transition(current: Request, event: Event): Transition {
       } else {
         r.state = 'complaint_ready'
         delete r.dueAt
-        effects.push({ type: 'task', kind: 'complaint', note: `${l.regulator.name}: the broker did not complete the request after a reminder and a final notice.` })
+        // A broker with no email address gets its reminders through its web form, and those visits can fail: say only
+        // what is certain. The dated record of each try is in the request's history.
+        const how = r.channel === 'form' ? 'the broker did not complete the request submitted through its web form. Sepia tried to remind it through the same form.' : 'the broker did not complete the request after a reminder and a final notice.'
+        effects.push({ type: 'task', kind: 'complaint', note: `${l.regulator.name}: ${how}` })
       }
       break
     }
@@ -134,6 +155,10 @@ export function transition(current: Request, event: Event): Transition {
           if (r.state === 'sent') r.state = event.kind === 'acknowledged' ? 'acknowledged' : r.state
           break
         case 'wants_form':
+          // "Use our form" in answer to a form we already sent is usually the broker's automatic reply to that very
+          // form. It may send the form once more; after that the same answer changes nothing, or we would submit, get
+          // the same reply and submit again for ever. The request stays with the broker and its clock keeps running.
+          if (r.channel === 'form' && r.sentAt !== undefined && !answer(event)) break
           r.state = 'form_needed'
           // The address the broker pointed to, when it gave one: its form is opened there first.
           if (event.links?.length) {

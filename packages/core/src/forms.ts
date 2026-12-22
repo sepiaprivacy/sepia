@@ -1,15 +1,24 @@
 // What a broker's web form may be given, and in whose voice. The browser agent chooses fields; it never invents values.
 
 import { law } from './laws.ts'
-import type { Profile, Request } from './types.ts'
+import { LETTER_VOICE } from './letters.ts'
+import type { Broker, Profile, Request, Voice } from './types.ts'
 
 /**
- * Who submits the form. The hosted service acts as the person's authorized agent under the authorization they signed,
- * and says so wherever a form asks. Someone running Sepia for themself signs nothing and submits as the consumer.
+ * Who submits the form when it speaks as an authorized agent: the name the person's signed authorization gives.
  */
 export interface FormAgent {
   /** The agent's name as the signed authorization gives it. */
   name: string
+}
+
+/**
+ * The voice a form for this broker speaks in. One reference, one voice: a broker that can be written to gets letters,
+ * and every letter speaks as the person (`LETTER_VOICE`), so its form does too, whatever the setting says. Only a
+ * broker with no email address, which can never get a letter, takes the configured voice.
+ */
+export function formVoice(setting: Voice, broker: Pick<Broker, 'email'>): Voice {
+  return broker.email ? LETTER_VOICE : setting
 }
 
 export type FormValues = Record<string, string | string[]>

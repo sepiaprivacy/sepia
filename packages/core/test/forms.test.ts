@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DAY, formValues, newRequest, transition, type Event, type Profile, type Request } from '../src/index.ts'
+import { DAY, deliveredByForm, formValues, formVoice, LETTER_VOICE, letter, newRequest, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS, STUCK_FOR_GOOD, STUCK_REASONS, transition, type Event, type Profile, type Request } from '../src/index.ts'
 
 const T0 = Date.UTC(2026, 0, 5)
 const profile: Profile = { legalName: 'Jordan Avery Lee', replyTo: 'jordan.k7x2@mail.example', knownEmails: ['jordan@example.com'], city: 'Oakland', region: 'CA', country: 'US', phone: '+1 510 555 0100', jurisdiction: 'us-ca' }
@@ -46,10 +46,90 @@ describe('a request Sepia could not finish by itself', () => {
     expect(run([{ type: 'sent', at: T0 }, { type: 'retry', at: T0 + DAY }]).r.state).toBe('sent')
   })
 
+  it('a confirmation mail with no link we may open has nothing to retry', () => {
+    const { r } = run([{ type: 'sent', at: T0 }, { type: 'reply', at: T0, kind: 'verify_link' }, { type: 'stuck', at: T0, reason: 'verify_link_offsite' }])
+    const t = transition(r, { type: 'retry', at: T0 + DAY })
+    expect(t.request).toMatchObject({ state: 'stuck', stuckReason: 'verify_link_offsite' })
+    expect(t.effects).toEqual([])
+  })
+
+  it('names the reasons no retry can change', () => {
+    expect([...STUCK_FOR_GOOD].sort()).toEqual(['form_blocked', 'form_needs_detail', 'form_wants_authorization', 'id_demanded', 'verify_link_offsite'])
+    for (const reason of STUCK_FOR_GOOD) expect(STUCK_REASONS).toContain(reason)
+  })
+
   it('still takes the broker\'s answer', () => {
     const { r } = run([{ type: 'stuck', at: T0, reason: 'form_unconfirmed' }, { type: 'reply', at: T0 + DAY, kind: 'deleted' }])
     expect(r.state).toBe('deleted')
     expect(r.stuckReason).toBeUndefined()
+  })
+})
+
+describe('a reminder that has to go through the broker\'s web form', () => {
+  // A broker with no email address: its form took the request, then it let the deadline pass. The reminder is another
+  // visit to the form (the agent puts the request in form_needed for it).
+  const ignored = () => {
+    const sent = run([{ type: 'form_submitted', at: T0 }], newRequest('req-0000abcd', 'formonly', 'us-ca', 'form'))
+    const due = sent.r.dueAt!
+    const reminded = transition(sent.r, { type: 'deadline', at: due })
+    expect(reminded.effects).toContainEqual({ type: 'send', letter: 'reminder' })
+    return { due, waiting: { ...reminded.request, state: 'form_needed' as const } }
+  }
+
+  it('that cannot be delivered does not let the broker off: back to waiting with the same deadline and step', () => {
+    const { due, waiting } = ignored()
+    expect(deliveredByForm(waiting)).toBe(true)
+    const t = transition(waiting, { type: 'reminder_undelivered', at: due + 11 * DAY })
+    expect(t.request).toMatchObject({ state: 'sent', escalation: 1, dueAt: due + REMINDER_GRACE_DAYS * DAY, sentAt: T0, retryFrom: due + 11 * DAY + 1 })
+    expect(t.request.stuckReason).toBeUndefined()
+    // A wake-up for the deadline it kept.
+    expect(t.effects).toEqual([{ type: 'schedule', at: due + REMINDER_GRACE_DAYS * DAY }])
+  })
+
+  it('still ends at the complaint when the final notice cannot be delivered either', () => {
+    const { due, waiting } = ignored()
+    let r = transition(waiting, { type: 'reminder_undelivered', at: due + 11 * DAY }).request
+    const second = transition(r, { type: 'deadline', at: r.dueAt! })
+    expect(second.effects).toContainEqual({ type: 'send', letter: 'final_notice' })
+    r = transition({ ...second.request, state: 'form_needed' }, { type: 'reminder_undelivered', at: r.dueAt! + 11 * DAY }).request
+    // The tries took longer than the grace period: the deadline it kept is already past, and is due at once.
+    expect(r).toMatchObject({ state: 'sent', escalation: 2 })
+    expect(r.dueAt).toBe(second.request.dueAt! + (11 - NOTICE_GRACE_DAYS) * DAY)
+    const last = transition(r, { type: 'deadline', at: r.dueAt! })
+    expect(last.request.state).toBe('complaint_ready')
+    // The note claims only what is certain: nothing about notices the broker never got.
+    const task = last.effects.find((e) => e.type === 'task')!
+    expect(task).toMatchObject({ kind: 'complaint' })
+    expect(JSON.stringify(task)).toContain('submitted through its web form. Sepia tried to remind it through the same form.')
+    expect(JSON.stringify(task)).not.toContain('after a reminder and a final notice')
+  })
+
+  it('is only for a request the broker really received: a first submission that never worked can still be stuck', () => {
+    const never = { ...newRequest('req-0000abcd', 'formonly', 'us-ca', 'form'), state: 'form_needed' as const }
+    expect(deliveredByForm(never)).toBe(false)
+    expect(transition(never, { type: 'reminder_undelivered', at: T0 }).request).toEqual(never)
+    // Delivered and still inside its first response period: nothing was ignored yet.
+    expect(deliveredByForm(run([{ type: 'form_submitted', at: T0 }]).r)).toBe(false)
+  })
+})
+
+describe('"use our form" in answer to a form we already sent', () => {
+  it('sends the form once more, then changes nothing: no loop of submit, auto-reply, submit', () => {
+    const first = run([{ type: 'form_submitted', at: T0 }, { type: 'reply', at: T0 + DAY, kind: 'wants_form' }], newRequest('req-0000abcd', 'acme', 'us-ca', 'form'))
+    expect(first.r.state).toBe('form_needed')
+    expect(first.log).toContain('form')
+    const again = run([{ type: 'form_submitted', at: T0 + 2 * DAY }, { type: 'reply', at: T0 + 3 * DAY, kind: 'wants_form', links: ['https://acme-data.com/dsar'] }], first.r)
+    // The same answer a second time: the request stays with the broker, its clock runs, nothing is queued.
+    expect(again.r).toMatchObject({ state: 'sent', channel: 'form' })
+    expect(again.r.dueAt).toBeDefined()
+    expect(again.r.links).toBeUndefined()
+    expect(again.log).toEqual(['schedule'])
+  })
+
+  it('does not touch a request that was only ever a letter: every "use our form" there means the form is still owed', () => {
+    const { r, log } = run([{ type: 'sent', at: T0 }, { type: 'reply', at: T0 + DAY, kind: 'wants_form' }, { type: 'reply', at: T0 + 2 * DAY, kind: 'wants_form' }])
+    expect(r.state).toBe('form_needed')
+    expect(log.filter((l) => l === 'form')).toHaveLength(2)
   })
 })
 
@@ -85,6 +165,19 @@ describe('addresses the broker gave in its reply', () => {
 
 describe('web form values', () => {
   const request = newRequest('req-0000abcd', 'acme', 'us-ca', 'form')
+
+  it('one reference, one voice: a broker that gets letters hears the person in its form too', () => {
+    // Every letter is in the first person.
+    expect(LETTER_VOICE).toBe('consumer')
+    const mailed = { email: 'privacy@acme-data.com' }
+    expect(letter({ kind: 'request', profile, broker: { id: 'acme', name: 'Acme', domains: [], sources: [], ...mailed }, request, now: T0 }).body).toMatch(/\bI\b|\bmy\b/)
+    // So whatever the setting, the form for a broker that can get a letter speaks as the person.
+    expect(formVoice('agent', mailed)).toBe('consumer')
+    expect(formVoice('consumer', mailed)).toBe('consumer')
+    // Only a broker with no email address, which never gets a letter, takes the configured voice.
+    expect(formVoice('agent', {})).toBe('agent')
+    expect(formVoice('consumer', {})).toBe('consumer')
+  })
 
   it('speaks as the authorized agent when one acts for the person', () => {
     const v = formValues(profile, request, { name: 'Sepia Privacy' })

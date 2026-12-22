@@ -76,14 +76,25 @@ export const CLOSED: ReadonlySet<RequestState> = new Set(['deleted', 'no_record'
 export type StuckReason =
   | 'form_not_found' // no privacy request form at any address we have for the broker
   | 'form_blocked' // the form wants a login, a payment or something else we do not give
+  | 'form_wants_authorization' // the form wants a document proving an agent may act; we upload nothing
   | 'form_needs_detail' // the form requires a date of birth, phone number or address we were not given
   | 'form_failing' // the form kept failing (a human check, site errors)
   | 'form_unconfirmed' // sent more than once with no confirmation we could check
   | 'id_demanded' // the form demands an identity document and the broker has no address to refuse it in writing
   | 'verify_failed' // the broker's confirmation link could not be completed
+  | 'verify_link_offsite' // the confirmation email holds no link on the broker's own domains (a mail service's tracking link)
   | 'no_address' // the broker wants its form used and we have no address for one
 
-export const STUCK_REASONS: readonly StuckReason[] = ['form_not_found', 'form_blocked', 'form_needs_detail', 'form_failing', 'form_unconfirmed', 'id_demanded', 'verify_failed', 'no_address']
+export const STUCK_REASONS: readonly StuckReason[] = ['form_not_found', 'form_blocked', 'form_wants_authorization', 'form_needs_detail', 'form_failing', 'form_unconfirmed', 'id_demanded', 'verify_failed', 'verify_link_offsite', 'no_address']
+
+/**
+ * Stuck reasons no retry can change under today's rules: the form wants something Sepia does not give, or the link is
+ * one Sepia does not open. The person is told so plainly, not that a fix is coming.
+ */
+export const STUCK_FOR_GOOD: ReadonlySet<StuckReason> = new Set(['id_demanded', 'form_needs_detail', 'form_blocked', 'form_wants_authorization', 'verify_link_offsite'])
+
+/** In whose voice a request is made: the person's own, or an authorized agent's on their behalf. */
+export type Voice = 'consumer' | 'agent'
 
 /** The fixed set of things a broker reply can mean. The agent classifies; the code decides what happens. */
 export type ReplyKind =
@@ -152,6 +163,8 @@ export type Event =
   | { type: 'skip'; at: number }
   | { type: 'stuck'; at: number; reason: StuckReason }
   | { type: 'retry'; at: number }
+  /** A reminder or final notice that had to go through the broker's web form could not be delivered. */
+  | { type: 'reminder_undelivered'; at: number }
 
 export type Effect =
   | { type: 'send'; letter: LetterKind }
