@@ -176,7 +176,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(JSON.stringify(row)).not.toMatch(/SECRET|Jordan/)
     expect(row).toMatchObject({ cost_usd: 0.0421, prompt_tokens: 9000, completion_tokens: 300 })
     const mine = (await store.formAttempts(userId)).filter((a) => a.kind === 'confirm')
-    expect(mine).toEqual([{ ref: 'req-0000aaaa', outcome: 'unconfirmed', at: expect.any(Number), kind: 'confirm', startUrl: meta.url, finalUrl: result.finalUrl, submitPressed: true, missing: ['birth_date'] }])
+    expect(mine).toEqual([{ ref: 'req-0000aaaa', outcome: 'unconfirmed', at: expect.any(Number), kind: 'confirm', startUrl: meta.url, finalUrl: result.finalUrl, submitPressed: true, missing: ['birth_date'], reason: 'confirmation_not_on_page' }])
     // A run stored before notes were encrypted still reads back.
     await db.$client`update form_runs set notes = 'plain old note', final_url = 'https://x.example/old' where id = ${id}`
     expect(await store.getFormRun(userId, id)).toMatchObject({ notes: 'plain old note', finalUrl: 'https://x.example/old' })
@@ -188,6 +188,51 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     await store.addOptOutRun(who, 'lst1', { kind: 'opt_out', dryRun: false, result: { outcome: 'submitted', finalUrl: null, screenshot: null, notes: '', steps: 18, model: 'm', seconds: 60, costUsd: 0.12 } })
     expect((await db.$client`select steps, cost_usd from people_search_results where user_id = ${who}`)[0]).toEqual({ steps: 12, cost_usd: 0.061 })
     expect((await db.$client`select steps, cost_usd from people_search_opt_outs where user_id = ${who}`)[0]).toEqual({ steps: 18, cost_usd: 0.12 })
+  })
+
+  it('counts a profile\'s browser outages in a row, across forms and opt-outs, and passes over a job that merely hung', async () => {
+    const who = 'user_outage_test'
+    const run = (outcome: 'failed' | 'unavailable', reason?: string) => ({ outcome, finalUrl: null, screenshot: null, notes: '', steps: 0, model: '', seconds: 1, ...(reason ? { reason } : {}) })
+    const tick = () => new Promise((ok) => setTimeout(ok, 3))
+    expect(await store.browserOutages(who)).toEqual({ outages: 0, lastAt: 0 })
+    await store.addFormRun(who, 'req-out1', run('unavailable', 'model_error'))
+    await tick()
+    await store.addFormRun(who, 'req-out1', run('failed'))
+    await tick()
+    // Since the last run that reached a site: a form, an opt-out, and a job that hung (not our service being down).
+    await store.addFormRun(who, 'req-out2', run('unavailable', 'unreachable'))
+    await tick()
+    await store.addOptOutRun(who, 'lst-out', { kind: 'opt_out', dryRun: false, result: run('unavailable') })
+    await tick()
+    await store.addFormRun(who, 'req-out3', run('unavailable', 'abandoned'))
+    const o = await store.browserOutages(who)
+    expect(o.outages).toBe(2)
+    expect(Date.now() - o.lastAt).toBeLessThan(5000)
+    expect((await store.formAttempts(who)).map((a) => a.reason)).toEqual(['model_error', null, 'unreachable', 'abandoned'])
+    // Another profile's outages are not this one's.
+    expect(await store.browserOutages('user_outage_other')).toEqual({ outages: 0, lastAt: 0 })
+    await store.addFormRun(who, 'req-out1', run('failed'))
+    expect((await store.browserOutages(who)).outages).toBe(0)
+  })
+
+  it('adds up what a profile\'s browser runs cost, and counts profiles over the cap for the operator', async () => {
+    const who = 'user_spend_test'
+    const base = { finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1 }
+    await store.addFormRun(who, 'req-sp1', { ...base, outcome: 'failed', costUsd: 1.25 })
+    await store.addFormRun(who, 'req-sp1', { ...base, outcome: 'failed', costUsd: null })
+    await store.addOptOutRun(who, 'lst-sp', { kind: 'opt_out', dryRun: false, result: { ...base, outcome: 'submitted', costUsd: 0.75 } })
+    await store.addSiteResult(who, 'scan-sp', 'spokeo', { outcome: 'found', candidates: 1, notes: '', finalUrl: null, screenshot: null, steps: 3, costUsd: 1.5 })
+    expect(await store.modelSpend(who, 0)).toBeCloseTo(3.5, 6)
+    expect(await store.modelSpend(who, Date.now() + 1000)).toBe(0)
+    expect(await store.modelSpend('user_spend_nobody', 0)).toBe(0)
+    const before = (await store.removalHealth({ monthUsd: 1000, yearUsd: 1000 })).overCap
+    expect((await store.removalHealth({ monthUsd: 3, yearUsd: 1000 })).overCap).toBe((before ?? 0) + 1)
+    // Asked for without caps, nobody is counted; a cap of 0 is switched off.
+    expect((await store.removalHealth()).overCap).toBeUndefined()
+    expect((await store.removalHealth({ monthUsd: 0, yearUsd: 0 })).overCap).toBe(0)
+    // A long outage is on the report too.
+    await store.addEvent(who, { actor: 'system', kind: 'browser_outage', ref: null, summary: 'x' })
+    expect((await store.removalHealth()).outageAlerts).toBeGreaterThanOrEqual(1)
   })
 
   it('a stuck request keeps its reason and the broker\'s links (encrypted), and is on the operator\'s list with its last run', async () => {

@@ -15,6 +15,7 @@ export {
   type KnownEmailRecord,
   type StoreOptions,
   type RemovalHealth,
+  type SpendCaps,
   type StoredFormRun,
   type StuckRequest,
   type StoredMessage,
