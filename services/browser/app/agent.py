@@ -14,6 +14,7 @@ from typing import Any
 
 from .config import OPENROUTER_BASE_URL, Settings, redact
 from browser_use import Agent, BrowserSession
+from browser_use.llm.openai.chat import ChatOpenAI
 from browser_use.llm.openrouter.chat import ChatOpenRouter
 
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
@@ -98,7 +99,11 @@ def decide_outcome(f: RunFacts) -> tuple[FormOutcome, str]:
 	return outcome, text[:_NOTES_MAX]
 
 
-def make_llm(model: str, settings: Settings) -> ChatOpenRouter:
+def make_llm(model: str, settings: Settings) -> ChatOpenRouter | ChatOpenAI:
+	if settings.model_base_url:
+		# Any OpenAI-compatible server (MODEL_BASE_URL). Local servers such as Ollama take any key, but the client
+		# insists on one; the OpenRouter key is never sent there. A local model answers slowly: allow it more time.
+		return ChatOpenAI(model=model, api_key=settings.model_api_key or 'not-needed', base_url=settings.model_base_url, max_retries=2, timeout=300)
 	return ChatOpenRouter(
 		model=model,
 		api_key=settings.openrouter_api_key,
@@ -155,8 +160,9 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
 		return result('failed', 'The address is not on the public internet.')
 	if llm is None:
-		if not settings.openrouter_api_key:
-			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
+		problem = settings.model_problem(model)
+		if problem:
+			return result('failed', problem)
 		llm = make_llm(model, settings)
 
 	try:
@@ -293,8 +299,9 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
 		return result('failed', 'The address is not on the public internet.')
 	if llm is None and req.useAi:
-		if not settings.openrouter_api_key:
-			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
+		problem = settings.model_problem(model)
+		if problem:
+			return result('failed', problem)
 		llm = make_llm(model, settings)
 
 	workdir = Path(tempfile.mkdtemp(prefix='sepia-search-'))

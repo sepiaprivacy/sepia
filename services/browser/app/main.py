@@ -44,7 +44,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 			settings.headless,
 			settings.concurrency,
 			settings.queue_max,
-			'set' if settings.openrouter_api_key else 'MISSING',
+			'custom endpoint' if settings.model_base_url else 'set' if settings.openrouter_api_key else 'MISSING',
 		)
 		yield
 
@@ -62,7 +62,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 		return {
 			'ok': True,
 			'model': settings.model,
-			'modelKey': bool(settings.openrouter_api_key),
+			'modelKey': settings.model_problem(settings.model) is None,
 			'running': queue.running,
 			'waiting': queue.waiting,
 			'concurrency': queue.concurrency,
