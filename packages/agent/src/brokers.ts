@@ -1,11 +1,14 @@
-import { brokers as registry, type BrokerRecord } from '@sepia/broker-data'
-import type { Broker } from '@sepia/core'
+import { appliesTo, brokers as registry, isLetterBroker, type BrokerRecord } from '@sepia/broker-data'
+import type { Broker, JurisdictionId } from '@sepia/core'
 
 /** The brokers an agent works through. Defaults to the official registries in @sepia/broker-data. */
 export interface BrokerDirectory {
   get(id: string): Broker | undefined
-  /** Brokers a first letter can be emailed to, in the fixed order letters go out. */
-  emailable(): readonly Broker[]
+  /**
+   * Brokers a first letter can be emailed to for a resident of `jurisdiction`, in the fixed order letters go out.
+   * Leaves out brokers that only serve other places and first-party platforms (the person's own accounts).
+   */
+  emailable(jurisdiction: JurisdictionId): readonly Broker[]
   /** How many brokers have no email address (reachable only through a web form). */
   formOnlyCount(): number
 }
@@ -19,11 +22,11 @@ export function letterOrder(a: BrokerRecord, b: BrokerRecord): number {
 
 export function createBrokerDirectory(list: readonly BrokerRecord[] = registry): BrokerDirectory {
   const byId = new Map(list.map((b) => [b.id, b]))
-  const emailable = list.filter((b) => !!b.email).sort(letterOrder)
+  const emailable = list.filter((b) => !!b.email && isLetterBroker(b)).sort(letterOrder)
   const formOnly = list.filter((b) => !b.email).length
   return {
     get: (id) => byId.get(id),
-    emailable: () => emailable,
+    emailable: (jurisdiction) => emailable.filter((b) => appliesTo(b, jurisdiction)),
     formOnlyCount: () => formOnly,
   }
 }

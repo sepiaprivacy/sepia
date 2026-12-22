@@ -25,6 +25,9 @@ export const BROKERS: BrokerRecord[] = [
   b('datacorp', 'DataCorp', 'datacorp.io', 3_000),
   b('bigbroker', 'Big Broker', 'bigbroker.com', 12_000),
   b('smallfry', 'Small Fry', 'smallfry.net', 10),
+  // Never written to for the Californian fixture: an EU-only broker and a platform (the person's own account).
+  b('euonly', 'EU Only Data', 'euonly.eu', 100_000, { only: ['eu'] }),
+  b('bigplatform', 'Big Platform', 'bigplatform.com', 90_000, { kind: 'platform' }),
   { id: 'formonly', name: 'Form Only', website: 'https://formonly.com', domains: ['formonly.com'], sources: ['test'], stats: { deleteRequests: 50_000 } },
 ]
 

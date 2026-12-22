@@ -65,7 +65,7 @@ const sendLetters = tool({
     const queue: Request[] = [
       ...due.drafts,
       ...turn.brokers
-        .emailable()
+        .emailable(turn.profile.jurisdiction)
         .filter((b) => !contacted.has(b.id))
         .map((b) => newRequest(newRef(), b.id, turn.profile.jurisdiction, 'email')),
     ].slice(0, n)

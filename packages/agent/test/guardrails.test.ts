@@ -173,3 +173,15 @@ describe('budgets', () => {
     expect(s.mail.sent).toHaveLength(0)
   })
 })
+
+describe('send_letters targets', () => {
+  it('skips brokers that do not cover the customer and first-party platforms', async () => {
+    const s = setup()
+    s.model.queue(call('send_letters', { count: 4 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const to = s.mail.sent.map((m) => m.to)
+    expect(to).toHaveLength(4)
+    expect(to).not.toContain('privacy@euonly.eu')
+    expect(to).not.toContain('privacy@bigplatform.com')
+  })
+})
