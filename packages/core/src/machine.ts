@@ -60,8 +60,8 @@ export function transition(current: Request, event: Event): Transition {
     return true
   }
   /** Ignored or refused through every step. Where a law binds the broker this goes to the regulator packet. */
-  const giveUp = (reason: 'silence' | 'refused' | 'unreachable', at: number) => {
-    if (!l.binding) return close(reason === 'refused' ? 'refused' : reason === 'unreachable' ? 'bounced' : 'no_answer', at)
+  const giveUp = (reason: 'silence' | 'refused', at: number) => {
+    if (!l.binding) return close(reason === 'refused' ? 'refused' : 'no_answer', at)
     r.state = 'complaint_ready'
     delete r.dueAt
     delete r.verify
@@ -149,7 +149,10 @@ export function transition(current: Request, event: Event): Transition {
         // The web form did not go through by the deadline. Where email still works, the emailed request stands and
         // the chase goes on by letter; where the form was the only channel, there is no way left to reach them.
         if (r.emailDead || !(event.canEmail ?? r.channel === 'email')) {
-          giveUp('unreachable', event.at)
+          // No address that takes mail and a form that never went through: nothing is left to try. That may be our
+          // browser's failure as much as theirs, so it is not a complaint: it closes as unreachable, and the
+          // operator's report lists it to fix.
+          close('bounced', event.at)
           break
         }
         r.state = 'answered'
