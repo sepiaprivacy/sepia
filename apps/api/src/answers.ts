@@ -7,7 +7,7 @@
 //   I confirmed it          the broker's confirmation counts as done
 //   They deleted my data    their reading of an unclear reply: the request closes as deleted
 //   Keep asking them        the request goes on as it was (reminders and the rest still follow)
-//   It is genuine           a message that failed the sender check goes to the agent's inbox, on their word
+//   It is genuine           the message the card was raised for goes to the agent's inbox, on their word
 //   Ignore it               that message stays set aside
 //   I filed it / Not now    the regulator complaint packet (complaints.ts)
 //
@@ -42,9 +42,10 @@ export async function applyTaskAnswer(deps: Deps, userId: string, task: Task, an
 
   if (answer === 'It is genuine') {
     // Their word puts the message in front of the agent. Links in it are still opened only on the broker's own domains.
-    const aside = (await store.setAsideMail(userId)).filter((m) => m.ref === request.ref)
+    // Only what this card was raised for: the messages set aside since it was written. One they chose to ignore on
+    // an earlier card stays ignored.
     let n = 0
-    for (const m of aside) if (await store.vouchForMessage(userId, m.id)) n++
+    for (const id of await store.setAsideFor(userId, request.ref, task.createdAt)) if (await store.vouchForMessage(userId, id)) n++
     return note(n ? `${broker.name}: you said the message is genuine, so your agent will read it` : `${broker.name}: there was no set-aside message left to read`)
   }
   if (answer === 'Ignore it') return note(`${broker.name}: the message stays set aside`)

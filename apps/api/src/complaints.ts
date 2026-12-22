@@ -36,7 +36,7 @@ const reasonOf = (r: Request): keyof typeof REASON => (r.refusals >= 2 ? 'refuse
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 const minute = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 
-interface Entry {
+export interface Entry {
   request: Request
   broker: string
   site: string
@@ -61,21 +61,36 @@ async function entryFor(deps: Deps, userId: string, request: Request): Promise<E
 
 const RECORDED = new Set(['letter_sent', 'letter_delivered', 'letter_soft_bounce', 'letter_bounced', 'letter_failed', 'letter_complaint', 'deadline', 'complaint_ready', 'mail_received', 'agent.send_letters', 'agent.record_reply', 'agent.fill_form'])
 
-/** The packet as one plain-text document. Pure: same entries, same text (apart from `now`). */
-export function packetDocument(input: { jurisdiction: JurisdictionId; legalName: string; mailbox: string | null; viaAgent: boolean; entries: Entry[]; now: number }): string {
+/** Who signed for the person, when it was not the person: the packet then speaks as that guardian, about them by name. */
+export interface PacketGuardian {
+  name: string
+  relationship: 'child' | 'managed_adult'
+}
+
+/**
+ * The packet as one plain-text document. Pure: same entries, same text (apart from `now`). It is written in the voice
+ * of whoever files it: the person, or the guardian who signed for a child or an adult under care. A packet never
+ * speaks as the dependent.
+ */
+export function packetDocument(input: { jurisdiction: JurisdictionId; legalName: string; mailbox: string | null; viaAgent: boolean; guardian?: PacketGuardian | null; entries: Entry[]; now: number }): string {
   const l = law(input.jurisdiction)
-  const { entries } = input
+  const { entries, guardian: g } = input
   const first = Math.min(...entries.map((e) => e.request.sentAt ?? input.now))
   const last = Math.max(...entries.map((e) => e.request.sentAt ?? input.now))
   const n = entries.length
   const asked = first === last ? `On ${day(first)}` : `Between ${day(first)} and ${day(last)}`
   const basis = l.binding ? `, relying on the ${l.name}` : ''
+  const whose = g ? `${input.legalName}'s` : 'my'
+  const whom = g ? input.legalName : 'me'
+  const standing = g ? `I am ${g.name}, ${g.relationship === 'child' ? `the parent or legal guardian of ${input.legalName}` : `legally authorized to act for ${input.legalName}`}. ` : ''
+  const from = input.mailbox ? `, from the address ${input.mailbox}` : ''
+  const sentBy = input.viaAgent ? ` The requests were sent for ${whom} by ${AGENT_NAME}, the authorized agent I appointed${from}.` : input.mailbox ? ` I sent the requests from ${input.mailbox}.` : ''
   const lines: string[] = [
     'COMPLAINT PACKET',
     '',
-    `For: ${l.regulator.name}`,
+    `For: ${l.regulator.name}${l.regulator.descriptive ? ` of the country where ${g ? input.legalName + ' lives' : 'you live'} (the page below lists them)` : ''}`,
     `File it here: ${l.regulator.url}`,
-    `Prepared ${day(input.now)} for ${input.legalName} by ${AGENT_NAME}, from its own records.`,
+    `Prepared ${day(input.now)} for ${g ? `${g.name}, on behalf of ${input.legalName},` : input.legalName} by ${AGENT_NAME}, from its own records.`,
     `You file this yourself. ${AGENT_NAME} does not file complaints in your name.`,
     '',
     'HOW TO USE THIS',
@@ -85,8 +100,8 @@ export function packetDocument(input: { jurisdiction: JurisdictionId; legalName:
     `4. When you have filed, tell ${AGENT_NAME} ("I filed it"). These requests are then marked as filed.`,
     '',
     'SUMMARY',
-    `${asked} I asked the ${n === 1 ? 'company' : `${n} companies`} listed below to delete my personal information and to stop selling or sharing it${basis}.` +
-      (input.viaAgent ? ` The requests were sent for me by my authorized agent, ${AGENT_NAME}${input.mailbox ? `, from the address ${input.mailbox}` : ''}.` : input.mailbox ? ` I sent the requests from ${input.mailbox}.` : '') +
+    `${standing}${asked} I asked the ${n === 1 ? 'company' : `${n} companies`} listed below to delete ${whose} personal information and to stop selling or sharing it${basis}.` +
+      sentBy +
       ` ${n === 1 ? 'It has not completed the request.' : 'None of them has completed the request.'} What each company did is set out below, with every letter and reply in order.`,
     '',
     'COMPANIES',
@@ -106,7 +121,10 @@ export function packetDocument(input: { jurisdiction: JurisdictionId; legalName:
   return lines.join('\n') + '\n'
 }
 
-function cardText(jurisdiction: JurisdictionId, n: number) {
+/** The record itself, without the day it was written out: two documents that differ only there are the same packet. */
+const record = (document: string) => document.replace(/^Prepared \d{4}-\d{2}-\d{2} /m, 'Prepared ')
+
+export function cardText(jurisdiction: JurisdictionId, n: number) {
   const l = law(jurisdiction)
   return {
     title: `${n} ${n === 1 ? 'company' : 'companies'} did not comply: your complaint packet is ready`,
@@ -135,8 +153,10 @@ function oneAtATime<T>(userId: string, work: () => Promise<T>): Promise<T> {
 
 /**
  * Bring a profile's packets in line with its requests: one open packet per regulator holding every request that is
- * `complaint_ready`, its document rebuilt, and one card for it. Called after every agent turn; cheap when nothing is
- * ready. A packet whose requests all resolved by themselves (the broker answered after all) is closed with its card.
+ * `complaint_ready`, and one card for it. The document is written out again on every call, so a reply or delivery
+ * record that arrives for a broker already in the packet is in it; it is saved only when the record changed. Called
+ * after every agent turn; nothing is read when no request is ready. A packet whose requests all resolved by
+ * themselves (the broker answered after all) is closed with its card.
  */
 export function refreshComplaints(deps: Deps, userId: string, now = Date.now()): Promise<void> {
   return oneAtATime(userId, () => refresh(deps, userId, now))
@@ -166,8 +186,11 @@ async function refresh(deps: Deps, userId: string, now: number): Promise<void> {
     const entries = await Promise.all(list.sort((a, b) => (a.sentAt ?? 0) - (b.sentAt ?? 0)).map((r) => entryFor(deps, userId, r)))
     const refs = entries.map((e) => e.request.ref)
     const existing = open.find((p) => p.jurisdiction === jurisdiction)
-    const changed = !existing || existing.refs.join() !== refs.join()
-    const document = changed ? packetDocument({ jurisdiction: jurisdiction as JurisdictionId, legalName: customer.legalName, mailbox: customer.mailbox, viaAgent: !!customer.authorization, entries, now }) : existing.document
+    const a = customer.authorization
+    const guardian = a?.onBehalfOf ? { name: a.signedName, relationship: a.relationship ?? ('managed_adult' as const) } : null
+    const written = packetDocument({ jurisdiction: jurisdiction as JurisdictionId, legalName: customer.legalName, mailbox: customer.mailbox, viaAgent: !!a, guardian, entries, now })
+    const changed = !existing || record(existing.document) !== record(written)
+    const document = changed ? written : existing.document
     // A new packet for a regulator that had one lately waits, so cards about one regulator come at most weekly.
     const lastOther = Math.max(0, ...packets.filter((p) => p.jurisdiction === jurisdiction && p.status !== 'ready').map((p) => p.createdAt))
     const wait = lastOther + CARD_EVERY_DAYS * DAY
@@ -176,7 +199,8 @@ async function refresh(deps: Deps, userId: string, now: number): Promise<void> {
       : { id: `cmp_${randomUUID()}`, userId, jurisdiction, status: 'ready', refs, document, taskId: null, snoozedUntil: wait > now ? wait : null, createdAt: now, updatedAt: now, filedAt: null }
     const text = cardText(jurisdiction as JurisdictionId, refs.length)
     if (packet.taskId && openTasks.has(packet.taskId)) {
-      if (changed) await store.updateTask(userId, packet.taskId, text)
+      // The card names how many companies are in the packet: it is rewritten only when that number changes.
+      if (existing && existing.refs.length !== refs.length) await store.updateTask(userId, packet.taskId, text)
     } else if (!packet.snoozedUntil || packet.snoozedUntil <= now) {
       packet.taskId = await store.addTask(userId, { ref: null, kind: 'complaint', ...text, options: [...COMPLAINT_OPTIONS] })
       packet.snoozedUntil = null
