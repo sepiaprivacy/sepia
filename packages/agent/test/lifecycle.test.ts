@@ -213,16 +213,22 @@ describe('a customer from approval to replies and deadlines', () => {
     expect(await due()).toContain('trying again')
     expect(tried()).toBe(3)
     s.advance(7 * DAY)
-    // The fourth failed round is the last: it goes to the operator's list with the reason, and the customer is told plainly.
+    // The fourth failed round is the last. Acme takes email and has the emailed request, so it is not left on the
+    // operator's list: the fixed letter says the emailed request stands, and the customer is told plainly.
+    const lettersBefore = s.mail.sent.length
     const last = await due()
     expect(tried()).toBe(4)
-    expect(last).toBe("Acme Data's web form kept failing when Sepia tried it. It is on our list to fix. You do not need to do anything.")
-    expect(await s.requestFor('acme')).toMatchObject({ state: 'stuck', stuckReason: 'form_failing' })
-    expect((await s.requestFor('acme')).dueAt).toBeUndefined()
+    expect(last).toMatch(/^Acme Data's web form could not be completed, so your agent went on by email\. Sent letter saying the emailed request stands; next check \d{4}-\d\d-\d\d\.$/)
+    const after = await s.requestFor('acme')
+    expect(after.state).toBe('answered')
+    expect(after.stuckReason).toBeUndefined()
+    expect(after.dueAt).toBeGreaterThan(s.now())
+    expect(s.mail.sent.slice(lettersBefore).map((m) => m.text)).toEqual([expect.stringContaining('made by email, stands')])
     expect(s.store.tasks.filter((t) => t.ref === acme.ref)).toEqual([])
-    // And it stays there: not retried a month later, and no reminder or complaint grows out of our own failure.
-    s.advance(60 * DAY)
+    // The form is not tried again behind the letter.
+    s.advance(DAY)
     expect(await due()).toContain('has none due')
+    expect(tried()).toBe(4)
     expect(tried()).toBe(4)
     expect(s.mail.sent.filter((m) => m.to === 'privacy@acme-data.com' && /Reminder|Final notice/.test(m.subject))).toEqual([])
     expect(s.store.tasks.filter((t) => t.kind === 'complaint' && t.ref === acme.ref)).toEqual([])
@@ -271,9 +277,12 @@ describe('a customer from approval to replies and deadlines', () => {
     expect(undelivered.map((e) => (e.data as { letter: string }).letter)).toEqual(['reminder', 'final_notice'])
     expect(undelivered[0]!.summary).toBe('Could not deliver the reminder to Form Only through its web form. The first request reached them and its deadline still runs.')
     expect(undelivered[0]!.at).toBe(T0 + (45 + 11) * DAY)
-    const complaint = s.store.tasks.find((t) => t.kind === 'complaint' && t.ref === 'req-formonly1')!
-    expect(complaint.body).toContain('did not complete the request submitted through its web form. Sepia tried to remind it through the same form.')
-    expect(complaint.body).not.toContain('after a reminder and a final notice')
+    // It goes into the complaint packet (one card per regulator, written by the API). What is said about it claims
+    // only what is certain: nothing about notices the broker never got.
+    const ready = s.store.events.find((e) => e.kind === 'complaint_ready' && e.ref === 'req-formonly1')!
+    expect(ready.summary).toContain('Form Only did not complete the request submitted through its web form (Sepia tried to remind it through the same form).')
+    expect(ready.summary).not.toContain('after a reminder and a final notice')
+    expect(s.store.tasks.filter((t) => t.ref === 'req-formonly1')).toEqual([])
     expect(s.mail.sent).toEqual([])
   })
 

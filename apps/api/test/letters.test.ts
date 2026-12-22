@@ -239,7 +239,9 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
   it('has an effect for every answer the code puts on a card', async () => {
     // Read out of the source, not from a list kept here: a button added to a card without an effect fails this test.
     const offered = offeredAnswers()
-    expect([...offered].sort()).toEqual(expect.arrayContaining([...UNCLEAR_OPTIONS, ...VOUCH_OPTIONS, ...COMPLAINT_OPTIONS, 'I submitted it myself', 'I will handle it']))
+    // ('I will handle it' is on no card any more: a form that demands an ID is refused by letter or goes to the
+    // operator's list, never to the person. Its effect is kept for cards written before that, and tested above.)
+    expect([...offered].sort()).toEqual(expect.arrayContaining([...UNCLEAR_OPTIONS, ...VOUCH_OPTIONS, ...COMPLAINT_OPTIONS, 'I submitted it myself']))
     // The complaint card's two answers act on a packet: the complaint tests below give each of them by name.
     const onRequests = [...offered].filter((o) => !COMPLAINT_OPTIONS.includes(o))
     expect([...offered].filter((o) => COMPLAINT_OPTIONS.includes(o)).sort()).toEqual([...COMPLAINT_OPTIONS].sort())

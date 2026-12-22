@@ -101,6 +101,9 @@ export function requestForSender(meta: InboundMeta, requests: readonly Request[]
   const aboutARequest = ABOUT_A_REQUEST.test(meta.subject)
   const fits = requests.filter((r) => {
     if (r.state === 'draft' || r.state === 'opted_out' || CLOSED.has(r.state)) return false
+    // Nothing of ours has reached this broker yet (a form is still to be sent): its mail cannot be an answer to it.
+    // A form that may have gone through is matched on its recorded runs instead (the agent's `formRequestFor`).
+    if (r.sentAt === undefined) return false
     if (!(r.channel === 'form' || r.state === 'form_needed' || r.state === 'verify_needed' || aboutARequest)) return false
     return !!brokerFor(r.ref)?.domains.some((d) => domainMatches(sender, d))
   })
