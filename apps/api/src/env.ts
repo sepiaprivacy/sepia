@@ -8,8 +8,18 @@ import { Mode, PORTS } from '@sepia/contracts'
 export interface Env {
   mode: Mode
   port: number
-  /** 127.0.0.1 in self mode (no auth, so never reachable from the network); 0.0.0.0 otherwise. */
+  /**
+   * The interface the API listens on. HOST wins when set. Unset: 127.0.0.1 in self mode (there is no sign-in, so
+   * the default must not be reachable from the network), 0.0.0.0 otherwise. In Docker the image sets HOST=0.0.0.0,
+   * because a container's own loopback cannot be reached through a published port; docker-compose.yml then
+   * publishes that port on the host's 127.0.0.1 only.
+   */
   hostname: string
+  /**
+   * Self mode only, null otherwise: the secret every request must carry (Authorization: Bearer), because self mode
+   * has no sign-in. SELF_API_TOKEN, or generated on first boot and kept next to the data (local-guard.ts).
+   */
+  selfApiToken: string | null
   databaseUrl: string
   publicUrl: string
   appUrl: string
@@ -81,6 +91,10 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
       if ((raw.POSTMARK_WEBHOOK_SECRET ?? '').trim().length < 24) throw new Error('POSTMARK_WEBHOOK_SECRET (24+ characters) is required with MAIL_OUTBOUND_DRIVER=postmark')
     }
   }
+  // A custom model endpoint (MODEL_BASE_URL, e.g. Ollama) knows only its own model names; the defaults are OpenRouter ids.
+  if (raw.MODEL_BASE_URL?.trim() && !raw.AGENT_MODEL?.trim()) {
+    throw new Error('AGENT_MODEL is required with MODEL_BASE_URL: name a model your endpoint serves (for Ollama, one from "ollama list")')
+  }
   const billingMode = raw.BILLING_MODE?.trim() || 'beta'
   if (billingMode !== 'beta' && billingMode !== 'live') throw new Error(`BILLING_MODE must be beta or live (got ${raw.BILLING_MODE})`)
   if (mode === 'cloud' && billingMode === 'live') {
@@ -98,13 +112,14 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
   if (!encryptionKey) {
     // dev: a fixed throwaway key. self: generate one on first boot and keep it next to the data it protects.
-    encryptionKey = mode === 'self' ? selfKey(filesDir) : createHash('sha256').update('sepia-dev-encryption-key').digest('base64')
+    encryptionKey = mode === 'self' ? selfSecret(filesDir, '.encryption-key', 'base64') : createHash('sha256').update('sepia-dev-encryption-key').digest('base64')
   }
 
   return {
     mode,
     port: Number(raw.PORT) || PORTS.api,
-    hostname: mode === 'self' ? '127.0.0.1' : raw.HOST || '0.0.0.0',
+    hostname: raw.HOST?.trim() || (mode === 'self' ? '127.0.0.1' : '0.0.0.0'),
+    selfApiToken: mode === 'self' ? raw.SELF_API_TOKEN?.trim() || selfSecret(filesDir, '.api-token', 'hex') : null,
     databaseUrl: raw.DATABASE_URL || 'postgres://sepia:sepia@localhost:5432/sepia',
     publicUrl: (raw.PUBLIC_URL || `http://localhost:${PORTS.api}`).replace(/\/$/, ''),
     appUrl: (raw.APP_URL || `http://localhost:${PORTS.app}`).replace(/\/$/, ''),
@@ -134,11 +149,12 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   }
 }
 
-function selfKey(filesDir: string): string {
-  const path = join(filesDir, '.encryption-key')
+/** A 32-byte secret kept in a file only the owner can read, created on first use. */
+function selfSecret(filesDir: string, name: string, encoding: 'base64' | 'hex'): string {
+  const path = join(filesDir, name)
   if (existsSync(path)) return readFileSync(path, 'utf8').trim()
   mkdirSync(filesDir, { recursive: true })
-  const key = randomBytes(32).toString('base64')
-  writeFileSync(path, key + '\n', { mode: 0o600 })
-  return key
+  const secret = randomBytes(32).toString(encoding)
+  writeFileSync(path, secret + '\n', { mode: 0o600 })
+  return secret
 }

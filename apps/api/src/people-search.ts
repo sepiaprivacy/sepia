@@ -9,7 +9,7 @@
 // its link → the monthly re-scan checks the listing stays gone and re-submits when it returns.
 
 import { getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { AWAITING_MAIL, handoffTask, NEEDS_LABEL, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchFor, splitName } from '@sepia/agent'
+import { AWAITING_MAIL, handoffTask, modelConfigured, NEEDS_LABEL, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchFor, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
   LISTING_ANSWERS,
@@ -69,7 +69,7 @@ export const auditSites = (): PeopleSearchSite[] => scanSites().filter((s) => s.
 async function scanMayUseAi(deps: Deps, userId: string): Promise<boolean> {
   const setting = deps.env.raw.PEOPLE_SEARCH_AI?.trim().toLowerCase() || 'paid'
   if (setting === 'on') return true
-  if (setting !== 'paid' || !deps.env.raw.OPENROUTER_API_KEY?.trim()) return false
+  if (setting !== 'paid' || !modelConfigured(deps.env.raw)) return false
   return (await removalAccess({ env: { mode: deps.env.mode, billingMode: 'live' }, store: deps.store }, userId)).removal
 }
 

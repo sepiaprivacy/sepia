@@ -31,9 +31,13 @@ function num(value: string | undefined, fallback: number, min: number, max: numb
 }
 
 export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
+  // The defaults are OpenRouter ids. A custom endpoint (MODEL_BASE_URL) knows only its own names, and often has
+  // one model: the second reading of unclear replies then uses AGENT_MODEL too.
+  const custom = !!env.MODEL_BASE_URL?.trim()
+  const model = env.AGENT_MODEL?.trim() || DEFAULT_MODEL
   return {
-    model: env.AGENT_MODEL?.trim() || DEFAULT_MODEL,
-    modelStrong: env.AGENT_MODEL_STRONG?.trim() || DEFAULT_MODEL_STRONG,
+    model,
+    modelStrong: env.AGENT_MODEL_STRONG?.trim() || (custom ? model : DEFAULT_MODEL_STRONG),
     /** Model requests per turn; tool calls per turn are capped at the same number. */
     maxSteps: int(env.AGENT_MAX_STEPS, 30, 1, 200),
     /** Spend per turn, in US dollars, after which the agent stops asking the model. */

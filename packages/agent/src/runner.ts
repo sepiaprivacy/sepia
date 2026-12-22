@@ -8,6 +8,7 @@ import { z } from 'zod/v4'
 import { createBrokerDirectory, type BrokerDirectory } from './brokers.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, describeOutcomes } from './effects.ts'
+import { modelSettings } from './endpoint.ts'
 import { createPiHarness, type AgentHarness, type HarnessResult, type HarnessTool } from './harness.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
 import { ALL_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
@@ -18,7 +19,7 @@ export interface AgentRunnerDeps {
   mail: MailDriver
   browser: BrowserClient
   env: NodeJS.ProcessEnv
-  /** The model loop. Defaults to Pi with OpenRouter. Tests pass a scripted model. */
+  /** The model loop. Defaults to Pi with OpenRouter, or the endpoint in MODEL_BASE_URL. Tests pass a scripted model. */
   harness?: AgentHarness
   /** Defaults to the official broker registries. */
   brokers?: BrokerDirectory
@@ -52,7 +53,7 @@ function describeTrigger(trigger: AgentTrigger): string {
 
 export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
   const config: AgentConfig = readConfig(deps.env)
-  const harness = deps.harness ?? createPiHarness({ apiKey: config.openrouterApiKey })
+  const harness = deps.harness ?? createPiHarness(modelSettings(deps.env))
   const brokers = deps.brokers ?? createBrokerDirectory()
   const clock = deps.now ?? Date.now
   const store = deps.store as AgentStore

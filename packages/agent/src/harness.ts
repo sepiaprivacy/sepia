@@ -6,6 +6,7 @@ import { Agent, type AgentTool, type StreamFn } from '@earendil-works/pi-agent-c
 import { createModels, type Api, type AssistantMessage, type Model, type MutableModels } from '@earendil-works/pi-ai'
 import { openrouterProvider } from '@earendil-works/pi-ai/providers/openrouter'
 import { z } from 'zod/v4'
+import { endpointModel, endpointModels, NO_KEY } from './endpoint.ts'
 
 export interface ToolOutput {
   ok: boolean
@@ -61,8 +62,10 @@ export function toolParameters(schema: z.ZodType): Record<string, unknown> {
 }
 
 export interface PiHarnessOptions {
-  /** OpenRouter key. Required unless `streamFn` is given. */
+  /** OpenRouter key, or the key of the endpoint at `baseUrl`. Required for OpenRouter unless `streamFn` is given. */
   apiKey?: string
+  /** An OpenAI-compatible server to use instead of OpenRouter (MODEL_BASE_URL, endpoint.ts). */
+  baseUrl?: string
   /** Replaces the OpenRouter call (tests use a scripted model here). */
   streamFn?: StreamFn
   /** Maps a model id to a Pi model. Defaults to OpenRouter's catalog. */
@@ -93,15 +96,18 @@ export function openrouterModel(id: string): Model<Api> {
  * the agent gets only `run.tools`. OpenRouter runs in-process through `@earendil-works/pi-ai`.
  */
 export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
-  const resolveModel = options.resolveModel ?? openrouterModel
+  const { baseUrl } = options
+  const resolveModel = options.resolveModel ?? (baseUrl ? (id: string) => endpointModel(baseUrl, id) : openrouterModel)
   const streamFn: StreamFn =
     options.streamFn ??
-    ((model, context, streamOptions) => openrouterModels().streamSimple(model, context, { ...streamOptions, apiKey: options.apiKey }))
+    (baseUrl
+      ? (model, context, streamOptions) => endpointModels(baseUrl).streamSimple(model, context, { ...streamOptions, apiKey: options.apiKey || NO_KEY })
+      : (model, context, streamOptions) => openrouterModels().streamSimple(model, context, { ...streamOptions, apiKey: options.apiKey }))
 
   return {
     name: 'pi',
     async run(run) {
-      if (!options.streamFn && !options.apiKey) {
+      if (!options.streamFn && !options.apiKey && !baseUrl) {
         return { model: run.model, steps: 0, toolCalls: 0, costUsd: 0, stop: 'error', error: 'OPENROUTER_API_KEY is not set', finalText: '' }
       }
       let steps = 0
