@@ -138,6 +138,16 @@ def reads_as_failure(quote: str) -> bool:
 	return bool(_FAILURE.search(quote))
 
 
+# Wider than _CONFIRMED, and only ever applied to the one sentence the model picked as the confirmation, never to
+# every line of a page. Not "thank you" and not a bare "verified": a footer says those on any page.
+_POSITIVE = re.compile(r"\b(?:success|successful|successfully|all set|completed?|confirmed|opted[ -]?out|unsubscribed|removed|deleted|received|submitted|processed)\b", re.I)
+
+
+def reads_as_confirmation(quote: str) -> bool:
+	"""The sentence itself says something was done, with no negation in it."""
+	return bool(_CONFIRMED.search(quote) or _POSITIVE.search(quote)) and not _NEGATED.search(quote)
+
+
 # Text the model wrote after reading an untrusted page is shown to the customer. A hostile page could plant "removal
 # failed, call this number" or a link: addresses, email addresses and phone numbers are taken out before it is stored.
 _URL = re.compile(r'\b(?:https?://|www\.)\S+', re.I)

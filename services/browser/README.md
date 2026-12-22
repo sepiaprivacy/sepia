@@ -194,8 +194,9 @@ Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded 
    went wrong, is `failed` with reason `link_expired`, whatever else it says. Code alone reports `submitted` only
    for a sentence about the request itself ("your request has been confirmed", "we received your request", "you have
    been opted out") with no negation in it; "thank you", "verified by", "check your email" and "reference number"
-   decide nothing. Every other page goes to the model, whose quote is checked the same way. If the page wants a
-   button pressed, the agent continues on the page already open, so a one-time link is never visited twice.
+   decide nothing. Every other page goes to the model: its quote must be on the page, and with no button pressed the
+   quoted sentence must itself say something was done ("Success! You're all set."), with no negation. If the page
+   wants a button pressed, the agent continues on the page already open, so a one-time link is never visited twice.
 8. Text the model wrote after reading the page (`notes`, `confirmation`) has links, email addresses and phone
    numbers removed before it is returned (`app/evidence.py` `clean`): it is shown to the customer. A reference
    number survives: one with letters or dashes always, one made of ten or eleven digits only when the page calls it
