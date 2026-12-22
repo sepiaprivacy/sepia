@@ -45,7 +45,7 @@ describe.skipIf(!DATABASE_URL)('self mode: bounce notices in the mailbox', () =>
     expect((await h.deps.store.getRequest('local', ref))!.state).toBe('form_needed')
     expect(await kinds(ref)).toContain('letter_bounced')
     // It is not a broker reply: nothing is stored as mail, and the agent is not asked to read it.
-    expect((await h.deps.store.listMessages('local', ref)).filter((m) => m.direction === 'in')).toEqual([])
+    expect((await h.deps.store.listMessages('local', { ref })).filter((m) => m.direction === 'in')).toEqual([])
   })
 
   it('a broker with no web form is closed as bounced, and a Postfix-style notice works the same way', async () => {
