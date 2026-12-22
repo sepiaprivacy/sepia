@@ -34,9 +34,9 @@ const LISTING_STATUS: Record<ListingStatus, string> = {
   rejected: 'Not you',
   submitted: 'Opt-out submitted',
   awaiting_email: 'Waiting for the site’s confirmation email',
-  opted_out: 'Removed',
+  opted_out: 'Opt-out done, not re-checked yet',
   removed: 'Gone (checked by a re-scan)',
-  reappeared: 'Back after an opt-out: removing again',
+  reappeared: 'Back after an opt-out: opened again',
   manual: 'Waiting',
   failed: 'Needs you: the opt-out kept failing',
   id_refused: 'Wanted an ID document: refused',
@@ -96,7 +96,7 @@ export default function PeopleSearchScreen() {
                   <Stat label="Found" value={d.totals.found} />
                   <Stat label="Possibly you" value={d.totals.possible} />
                   <Stat label="Not found" value={d.totals.notFound} />
-                  <Stat label="Removed" value={d.totals.optedOut} />
+                  <Stat label="Opt-outs done" value={d.totals.optedOut} />
                 </View>
                 <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
                   <Text variant="caption" tone="muted" style={{ flexShrink: 1 }}>
@@ -139,7 +139,7 @@ export default function PeopleSearchScreen() {
 
               {other.length ? (
                 <View>
-                  <SectionTitle title="Not searched" note="Sites that failed this time (retried daily) or need an account to search." />
+                  <SectionTitle title="Not searched" note="Sites where the search failed this time, or that need an account to search." />
                   <Card padded={false}>
                     {other.map((s, i) => (
                       <SiteLine key={s.siteId} site={s} last={i === other.length - 1} />
@@ -315,7 +315,7 @@ function Details({ focus }: { focus: AddDetail | null }) {
       <View style={{ gap: space.xs }}>
         <Text variant="bodyStrong">{focus ? 'Add what the site requires' : 'Help your agent recognise you'}</Text>
         <Text variant="caption" tone="muted">
-          All optional. Under each one: what it is for and exactly who receives it.
+          All optional. Under each one: what it is for and who receives it.
         </Text>
       </View>
       <DetailsForm key={focus ?? 'all'} focus={focus ?? undefined} onDone={() => setOpen(false)} />
