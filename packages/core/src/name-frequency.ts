@@ -6,10 +6,10 @@
 // Census Bureau's 1990 name files and the Social Security Administration's baby-name counts (all public domain).
 //
 // NOT YET CHECKED AGAINST THE SOURCE FILES: the lists were written by hand from those rankings as remembered, and
-// cover only the most frequent names. A name may sit one band too high or too low. That shifts when Sepia asks "Is
-// this you?" instead of deciding by itself; it can never make a different person a match. Regenerate the lists from
-// the Census and SSA files before relying on a band edge. A name that is not listed counts as uncommon, so the caller
-// also looks at how many people with the name the sites' own result pages showed.
+// cover only the most frequent names. A name may sit one band too high or too low, or be missing. A common name
+// taken for an uncommon one would let a namesake of the same age in the same city count as a sure match, so: the
+// caller also counts the namesakes the sites' own result pages showed, the customer is still asked in `approve`
+// mode, and the lists must be regenerated from the Census and SSA files before `auto` mode is relied on.
 
 const band = (perHundredThousand: number, names: string): [number, string[]] => [perHundredThousand, names.split(/\s+/).filter(Boolean)]
 
