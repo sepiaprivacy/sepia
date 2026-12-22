@@ -9,7 +9,7 @@
 // its link → the monthly re-scan checks the listing stays gone and re-submits when it returns.
 
 import { getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { AWAITING_MAIL, handoffTask, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, searchFor } from '@sepia/agent'
+import { AWAITING_MAIL, handoffTask, NEEDS_LABEL, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, searchFor } from '@sepia/agent'
 import {
   ConfirmListingInput,
   LISTING_ANSWERS,
@@ -26,7 +26,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from '@sepia/contracts'
-import { domainMatches, domainOf, matchListing, type MatchProfile } from '@sepia/core'
+import { domainMatches, domainOf, matchListing, missingBirthDetail, type MatchProfile } from '@sepia/core'
 import { normalizeListingUrl, type ListingRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import type { Vars } from './tenancy.ts'
@@ -95,16 +95,18 @@ async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: M
   if (!c?.legalName) return null
   const hints = await deps.store.getSearchHints(userId)
   const phones = [c.phone, ...(hints.phones ?? [])].filter((p): p is string => !!p)
+  // A full date of birth, when given, stands in for the year.
+  const birthYear = hints.birthYear ?? (hints.birthDate ? Number(hints.birthDate.slice(0, 4)) : null)
   return {
     legalName: c.legalName,
     city: c.city,
     region: c.region,
     phone: c.phone,
-    birthYear: hints.birthYear ?? null,
+    birthYear,
     profile: {
       legalName: c.legalName,
       otherNames: hints.otherNames ?? [],
-      birthYear: hints.birthYear ?? null,
+      birthYear,
       city: c.city,
       region: c.region,
       pastCities: hints.pastCities ?? [],
@@ -302,9 +304,19 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
   }
   if (blocker) {
     await store.setListingStatus(userId, listing.id, 'manual', { needs: blocker, retryAt: null })
-    const taskId = await store.addTask(userId, { ref: null, kind: 'form_blocked', ...handoffTask(blocker, site) })
+    const taskId = await store.addTask(userId, { ref: null, ...handoffTask(blocker, site) })
     await store.setListingTask(userId, listing.id, taskId)
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs ${blocker === 'phone' ? 'a phone call' : 'an account'}, which Sepia cannot do for you yet.`, data: { listingId: listing.id, siteId: site.id, reason: blocker } })
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs ${NEEDS_LABEL[blocker]}, which Sepia cannot do for you yet.`, data: { listingId: listing.id, siteId: site.id, reason: blocker } })
+    return
+  }
+  // The site's opt-out requires a birth year or date the person has not given: one "add it?" task. Not in dry_run,
+  // which never sends anything and so needs nothing.
+  const missing = mode === 'dry_run' ? null : missingBirthDetail(site, await store.getSearchHints(userId))
+  if (missing) {
+    await store.setListingStatus(userId, listing.id, 'manual', { needs: missing, retryAt: null })
+    const taskId = await store.addTask(userId, { ref: null, ...handoffTask(missing, site) })
+    await store.setListingTask(userId, listing.id, taskId)
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_handoff', ref: null, summary: `${site.name} won't remove your listing without ${NEEDS_LABEL[missing]}. Add it and your agent finishes the removal.`, data: { listingId: listing.id, siteId: site.id, reason: missing } })
     return
   }
   await store.setListingStatus(userId, listing.id, 'confirmed', { needs: null })
@@ -392,6 +404,40 @@ export async function applyListingTaskAnswer(deps: Deps, userId: string, taskId:
     await deps.store.addEvent(userId, { actor: 'user', kind: 'ps_listing_user_done', ref: null, summary: `You handled ${site?.name ?? 'a site'}'s opt-out yourself. The next scan checks the listing is gone.`, data: { listingId: listing.id } })
   }
   return true
+}
+
+/**
+ * Save the person's details: a field left out keeps its value, null clears it. A full date of birth sets the year
+ * too. Listings waiting on a birth detail that is now given resume at once (their task closes, the agent wakes).
+ */
+export async function saveHints(deps: Deps, userId: string, input: SearchHintsInput): Promise<SearchHintsInput> {
+  const { store } = deps
+  const merged: Record<string, unknown> = { ...(await store.getSearchHints(userId)) }
+  for (const [k, v] of Object.entries(input)) {
+    if (v === undefined) continue
+    if (v === null) delete merged[k]
+    else merged[k] = v
+  }
+  const next = merged as SearchHintsInput
+  if (next.birthDate) next.birthYear = Number(next.birthDate.slice(0, 4))
+  await store.saveSearchHints(userId, next)
+  await store.addEvent(userId, { actor: 'user', kind: 'ps_hints_saved', ref: null, summary: 'You updated the details that help recognise and remove your listings.' })
+
+  const waiting = (await store.listListings(userId, ['manual'])).filter((l) => l.needs === 'birthYear' || l.needs === 'birthDate')
+  let resumed = 0
+  for (const l of waiting) {
+    const site = getSite(l.siteId)
+    if (!site || missingBirthDetail(site, next)) continue
+    await store.setListingStatus(userId, l.id, 'confirmed', { needs: null, attempts: 0, retryAt: null })
+    if (l.taskId) {
+      const task = await store.getTask(userId, l.taskId)
+      if (task?.status === 'open') await store.resolveTask(userId, task.id, 'Added')
+    }
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: `You added ${NEEDS_LABEL[l.needs!]}. Your agent is asking ${site.name} to remove your listing.`, data: { listingId: l.id, siteId: site.id } })
+    resumed++
+  }
+  if (resumed) await wakeAgentIfDue(deps, userId, await store.peopleSearchMode(userId))
+  return next
 }
 
 /** dry_run: write down exactly what would be submitted, with no browser and no network. */
@@ -541,11 +587,12 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     return c.json(await buildPeopleSearchReport(deps, profileId))
   })
 
+  app.get('/api/people-search/hints', async (c) => c.json(await store.getSearchHints(c.get('profileId'))))
+
   app.post('/api/people-search/hints', async (c) => {
     const profileId = c.get('profileId')
     const hints = await input(c, SearchHintsInput)
-    await store.saveSearchHints(profileId, hints)
-    await store.addEvent(profileId, { actor: 'user', kind: 'ps_hints_saved', ref: null, summary: 'You added details that help recognise your listings.' })
+    await saveHints(deps, profileId, hints)
     return c.json({ ok: true })
   })
 

@@ -1,15 +1,17 @@
 import { useState } from 'react'
 import { Linking, Pressable, View } from 'react-native'
-import { Stack } from 'expo-router'
+import { Stack, useLocalSearchParams } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ListingStatus } from '@sepia/contracts'
+import type { ListingNeeds, ListingStatus } from '@sepia/contracts'
 import { api, queryKeys, usePeopleSearch, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow } from '../src/api'
 import { MOCK_SCREENSHOT } from '../src/api/mock'
 import { ApiImage } from '../src/components/ApiImage'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
-import { Badge, Button, Card, Chip, ErrorState, Field, Loading, Notice, SectionTitle } from '../src/components/ui'
+import { InformationLink } from '../src/components/Disclosure'
+import { Badge, Button, Card, Chip, ErrorState, Loading, Notice, SectionTitle } from '../src/components/ui'
+import { DetailsForm } from '../src/profile/DetailsForm'
 import { haptics } from '../src/lib/haptics'
 import { relative, shortDate } from '../src/lib/format'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
@@ -35,10 +37,21 @@ const LISTING_STATUS: Record<ListingStatus, string> = {
   opted_out: 'Removed',
   removed: 'Gone (checked by a re-scan)',
   reappeared: 'Back after an opt-out: removing again',
-  manual: 'Needs a step Sepia can’t do yet',
+  manual: 'Waiting',
   failed: 'Needs you: the opt-out kept failing',
   id_refused: 'Wanted an ID document: refused',
 }
+
+/** Why a listing waits (status manual). */
+const NEEDS_NOTE: Record<ListingNeeds, string> = {
+  phone: 'needs a phone call, which Sepia can’t make yet',
+  account: 'needs an account, which Sepia can’t create yet',
+  birthYear: 'the site won’t remove it without your birth year',
+  birthDate: 'the site won’t remove it without your date of birth',
+}
+
+type AddDetail = 'birthYear' | 'birthDate'
+const isAddDetail = (v: unknown): v is AddDetail => v === 'birthYear' || v === 'birthDate'
 
 const MODE_NOTE: Record<PeopleSearchReport['mode'], string | null> = {
   dry_run: 'Test mode: your agent searches and takes screenshots, but never submits anything to these sites.',
@@ -48,6 +61,8 @@ const MODE_NOTE: Record<PeopleSearchReport['mode'], string | null> = {
 
 /** The free audit's people-search report: per site, found / possibly / not found, with screenshots and links. */
 export default function PeopleSearchScreen() {
+  const params = useLocalSearchParams<{ add?: string }>()
+  const [adding, setAdding] = useState<AddDetail | null>(isAddDetail(params.add) ? params.add : null)
   const q = usePeopleSearch()
   const qc = useQueryClient()
   const { wide } = useLayout()
@@ -75,6 +90,7 @@ export default function PeopleSearchScreen() {
           {d ? (
             <>
               {MODE_NOTE[d.mode] ? <Notice icon="flask-outline">{MODE_NOTE[d.mode]!}</Notice> : null}
+              {adding ? <Details focus={adding} /> : null}
               <Card style={{ gap: space.lg }}>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.lg }}>
                   <Stat label="Found" value={d.totals.found} />
@@ -104,7 +120,7 @@ export default function PeopleSearchScreen() {
                   <SectionTitle title="Where you are listed" note="Each listing, with a screenshot of the page as we found it." />
                   <View style={{ gap: space.md }}>
                     {found.map((s) => (
-                      <SiteCard key={s.siteId} site={s} />
+                      <SiteCard key={s.siteId} site={s} onAdd={setAdding} />
                     ))}
                   </View>
                 </View>
@@ -132,7 +148,7 @@ export default function PeopleSearchScreen() {
                 </View>
               ) : null}
 
-              <Hints />
+              {adding ? null : <Details focus={null} />}
             </>
           ) : null}
         </Screen>
@@ -170,7 +186,7 @@ function SiteLine({ site, last }: { site: PeopleSearchSiteRow; last: boolean }) 
   )
 }
 
-function SiteCard({ site }: { site: PeopleSearchSiteRow }) {
+function SiteCard({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail) => void }) {
   const st = SITE_STATUS[site.status]
   return (
     <Card style={{ gap: space.md }}>
@@ -182,13 +198,13 @@ function SiteCard({ site }: { site: PeopleSearchSiteRow }) {
         <Chip label={site.domain} icon="globe-outline" />
       </View>
       {site.listings.map((l) => (
-        <Listing key={l.id} site={site} listing={l} />
+        <Listing key={l.id} site={site} listing={l} onAdd={onAdd} />
       ))}
     </Card>
   )
 }
 
-function Listing({ site, listing }: { site: PeopleSearchSiteRow; listing: PeopleSearchListing }) {
+function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing: PeopleSearchListing; onAdd: (d: AddDetail) => void }) {
   const { c } = useTheme()
   const { wide } = useLayout()
   const qc = useQueryClient()
@@ -239,8 +255,11 @@ function Listing({ site, listing }: { site: PeopleSearchSiteRow; listing: People
         </Pressable>
         <Text variant="caption" tone="muted">
           {LISTING_STATUS[listing.status]}
-          {listing.needs ? ` (${listing.needs === 'phone' ? 'a phone call' : 'an account'})` : ''}
+          {listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}
         </Text>
+        {listing.status === 'manual' && isAddDetail(listing.needs) ? (
+          <Button label={listing.needs === 'birthYear' ? 'Add your birth year' : 'Add your date of birth'} size="sm" icon="add" onPress={() => onAdd(listing.needs as AddDetail)} style={{ alignSelf: 'flex-start' }} />
+        ) : null}
         {listing.optOut ? (
           <Text variant="caption" tone="faint">
             {listing.optOut.dryRun ? 'Planned' : 'Tried'} {relative(listing.optOut.at)}: {listing.optOut.notes}
@@ -267,38 +286,24 @@ function Listing({ site, listing }: { site: PeopleSearchSiteRow; listing: People
   )
 }
 
-/** Optional details that make matching sharper (a birth year, never a date; never an ID). */
-function Hints() {
-  const [open, setOpen] = useState(false)
-  const [birthYear, setBirthYear] = useState('')
-  const [pastCities, setPastCities] = useState('')
-  const [relatives, setRelatives] = useState('')
-  const save = useMutation({
-    mutationFn: () =>
-      api.saveSearchHints({
-        birthYear: /^\d{4}$/.test(birthYear.trim()) ? Number(birthYear.trim()) : null,
-        pastCities: pastCities
-          .split(';')
-          .map((p) => p.trim())
-          .filter(Boolean)
-          .map((p) => {
-            const [city, region] = p.split(',').map((x) => x.trim())
-            return { city: city!, ...(region ? { region } : {}) }
-          }),
-        relatives: relatives
-          .split(',')
-          .map((r) => r.trim())
-          .filter((r) => r.length >= 2),
-      }),
-    onSuccess: () => haptics.success(),
-  })
+/**
+ * Optional details that make matching sharper, and the birth details a few sites' opt-outs require. Each field says
+ * what it is used for and who receives it (the field registry). Opens on its own when a task asked for a detail.
+ */
+function Details({ focus }: { focus: AddDetail | null }) {
+  const [open, setOpen] = useState(!!focus)
+  const [shownFor, setShownFor] = useState(focus)
+  if (focus !== shownFor) {
+    setShownFor(focus)
+    if (focus) setOpen(true)
+  }
   if (!open) {
     return (
-      <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-        <View style={{ flex: 1 }}>
+      <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' }}>
+        <View style={{ flex: 1, minWidth: 220 }}>
           <Text variant="bodyStrong">Help your agent recognise you</Text>
           <Text variant="caption" tone="muted">
-            A birth year, places you lived and relatives’ names let it tell you apart from people with the same name, so it asks you less.
+            A birth year, places you lived and relatives’ names tell you apart from people with the same name, so it asks you less. Each one says who gets it.
           </Text>
         </View>
         <Button label="Add details" size="sm" variant="secondary" onPress={() => setOpen(true)} />
@@ -306,20 +311,15 @@ function Hints() {
     )
   }
   return (
-    <Card style={{ gap: space.md }}>
-      <Text variant="bodyStrong">Help your agent recognise you</Text>
-      <Field label="Birth year" value={birthYear} onChangeText={setBirthYear} keyboardType="number-pad" placeholder="1988" maxLength={4} help="Only the year. Never your full date of birth." />
-      <Field label="Places you lived before" value={pastCities} onChangeText={setPastCities} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
-      <Field label="Relatives’ names" value={relatives} onChangeText={setRelatives} placeholder="Riley Example, Sam Example" help="As a people-search site might list them, separated by commas." />
-      <View style={{ flexDirection: 'row', gap: space.sm }}>
-        <Button label={save.isSuccess ? 'Saved' : 'Save'} size="sm" loading={save.isPending} onPress={() => save.mutate()} />
-        <Button label="Close" size="sm" variant="ghost" onPress={() => setOpen(false)} />
-      </View>
-      {save.error ? (
-        <Text variant="caption" tone="danger" role="alert">
-          {save.error instanceof Error ? save.error.message : 'Could not save.'}
+    <Card style={{ gap: space.lg }}>
+      <View style={{ gap: space.xs }}>
+        <Text variant="bodyStrong">{focus ? 'Add what the site requires' : 'Help your agent recognise you'}</Text>
+        <Text variant="caption" tone="muted">
+          All optional. Under each one: what it is for and exactly who receives it.
         </Text>
-      ) : null}
+      </View>
+      <DetailsForm key={focus ?? 'all'} focus={focus ?? undefined} onDone={() => setOpen(false)} />
+      <InformationLink />
     </Card>
   )
 }

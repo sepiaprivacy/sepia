@@ -50,6 +50,9 @@ export interface Api {
   peopleSearch(): Promise<PeopleSearchReport>
   startScan(): Promise<PeopleSearchReport>
   confirmListing(id: string, isMe: boolean): Promise<PeopleSearchReport>
+  /** The details saved so far (birth year or date, past cities, relatives, other names, phones). */
+  searchHints(): Promise<SearchHintsInput>
+  /** Merged on the server: omitted fields keep their value, null clears. */
   saveSearchHints(input: SearchHintsInput): Promise<void>
 }
 

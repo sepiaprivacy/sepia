@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { linkAllowed } from '@sepia/core'
 import {
   familyOf,
+  fieldSites,
   fillSearchUrl,
   getSite,
   optOutAutomatable,
   peopleSearchSites,
   registryBrokerFor,
   searchable,
+  sitesRequiringDetail,
   siteAsBroker,
   siteForHost,
   stateCode,
@@ -15,6 +17,7 @@ import {
   validateSite,
   type PeopleSearchSite,
 } from '../src/people-search.ts'
+import { FIELD_SITES } from '../../../apps/app/src/data/fieldSites.ts'
 
 const TOP_30 = [
   'spokeo', 'whitepages', 'beenverified', 'truthfinder', 'intelius', 'peoplefinders', 'mylife', 'instantcheckmate', 'fastpeoplesearch', 'truepeoplesearch',
@@ -94,5 +97,37 @@ describe('people-search catalog', () => {
     const registry = [{ id: 'spokeo-inc', domains: ['spokeo.com'] }, { id: 'other', domains: ['other.example'] }]
     expect(registryBrokerFor(getSite('spokeo')!, registry)?.id).toBe('spokeo-inc')
     expect(registryBrokerFor(getSite('mylife')!, registry)).toBeUndefined()
+  })
+
+  it('lists what an opt-out form requires, with its source', () => {
+    const mylife = getSite('mylife')!
+    expect(mylife.formRequires).toEqual(['birthYear'])
+    expect(mylife.formRequiresSource).toBe('site')
+    expect(mylife.checkedAt).not.toBeNull()
+    const checkpeople = getSite('checkpeople')!
+    expect(checkpeople.formRequires).toEqual(['birthDate'])
+    expect(checkpeople.formRequiresSource).toBe('big-ass-list')
+    expect(sitesRequiringDetail('birthYear').map((s) => s.id)).toEqual(['mylife'])
+    expect(sitesRequiringDetail('birthDate').map((s) => s.id)).toEqual(['checkpeople'])
+    // Every other site requires nothing more, and the field registry sees the same facts.
+    expect(peopleSearchSites.filter((s) => s.formRequires).map((s) => s.id).sort()).toEqual(['checkpeople', 'mylife'])
+    expect(fieldSites().find((s) => s.name === 'MyLife')?.formRequires).toEqual(['birthYear'])
+  })
+
+  it('rejects a malformed formRequires', () => {
+    const ok = getSite('mylife')!
+    const bad = (patch: Partial<PeopleSearchSite>) => () => validateSite({ ...ok, ...patch })
+    expect(bad({ formRequires: ['ssn' as never] })).toThrow(/formRequires/)
+    expect(bad({ formRequires: [] })).toThrow(/formRequires/)
+    expect(bad({ formRequires: ['birthYear', 'birthDate'] })).toThrow(/birthDate already/)
+    expect(bad({ formRequiresSource: undefined })).toThrow(/formRequiresSource/)
+    expect(bad({ formRequires: undefined })).toThrow(/without formRequires/)
+    expect(bad({ formRequiresSource: 'site', checkedAt: null, source: 'big-ass-list' })).toThrow(/checkedAt/)
+    expect(bad({ formRequiresSource: 'big-ass-list', source: 'site' })).toThrow(/Big-Ass/)
+  })
+
+  it("the app's generated field sites match the catalog (run pnpm --filter @sepia/app gen:brokers after a change)", () => {
+    const expected = fieldSites().filter((s) => s.formRequires?.length || s.searchInputs?.includes('age'))
+    expect(FIELD_SITES).toEqual(expected)
   })
 })

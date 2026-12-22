@@ -1,6 +1,6 @@
 // An in-memory Store for tests and local experiments. It runs the same authenticity check as the real inbound path.
 
-import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, Task } from '@sepia/contracts'
+import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, SearchHintsInput, Task } from '@sepia/contracts'
 import { authenticate, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
 import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
 import type { AgentStore } from '../turn.ts'
@@ -39,6 +39,8 @@ export interface MemoryStore extends AgentStore {
   optOutRuns: { id: string; userId: string; listingId: string; kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }[]
   siteStats: { siteId: string; outcome: string; model: string }[]
   modes: Map<string, PeopleSearchMode>
+  /** People-search details per user (birth year or date, past cities, ...). */
+  hints: Map<string, SearchHintsInput>
   addListing(userId: string, l: Omit<AgentListing, 'id' | 'attempts' | 'retryAt'> & { id?: string; attempts?: number; retryAt?: number | null }): string
   /** Deliver mail tagged as a people-search confirmation for a listing (what the API's inbound path does). */
   deliverPeopleSearch(userId: string, listingId: string, mail: InboundMail): string
@@ -72,6 +74,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     optOutRuns: [],
     siteStats: [],
     modes: new Map(),
+    hints: new Map(),
     addListing(userId, l) {
       const lid = l.id ?? id('lst')
       store.listings.push({ attempts: 0, retryAt: null, ...clone(l), id: lid, userId })
@@ -84,6 +87,9 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     },
     async peopleSearchMode(userId) {
       return store.modes.get(userId) ?? 'dry_run'
+    },
+    async getSearchHints(userId) {
+      return clone(store.hints.get(userId) ?? {})
     },
     async listListings(userId, statuses) {
       return store.listings.filter((l) => l.userId === userId && (!statuses || statuses.includes(l.status))).map(({ userId: _u, ...l }) => clone(l))

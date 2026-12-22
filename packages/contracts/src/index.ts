@@ -3,7 +3,7 @@
 // packages depend on them.
 
 import { z } from 'zod'
-import type { Channel, JurisdictionId, Profile, ReplyKind, Request, RequestState } from '@sepia/core'
+import { validBirthDate, type Channel, type JurisdictionId, type Profile, type ReplyKind, type Request, type RequestState } from '@sepia/core'
 
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
@@ -90,7 +90,7 @@ export interface Totals {
 export interface Task {
   id: string
   ref: string | null
-  kind: 'approve_first_letters' | 'unclear_reply' | 'form_blocked' | 'complaint' | 'question' | 'verify_email' | 'confirm_listing'
+  kind: 'approve_first_letters' | 'unclear_reply' | 'form_blocked' | 'complaint' | 'question' | 'verify_email' | 'confirm_listing' | 'add_detail'
   title: string
   body: string
   /** Choices the person can answer with; empty means acknowledge only. */
@@ -453,8 +453,8 @@ export const LISTING_STATUSES = ['found', 'confirmed', 'rejected', 'submitted', 
  * match); opt-out due. rejected: not them. submitted: opt-out submitted, nothing more expected. awaiting_email:
  * submitted, the site's confirmation email is expected. opted_out: confirmed by link. removed: a re-scan no longer finds
  * it. reappeared: found again after an opt-out (re-submitted, already approved). manual: blocked on a step Sepia cannot
- * do yet, named in `needs` (phone, account); the listing keeps its approval and data so a phone or account driver can
- * resume it. failed: retries used up; handed to the customer. id_refused: the site demanded an ID document; refused
+ * do yet, named in `needs` (phone, account), or waiting for a detail the site's opt-out requires and the person has not
+ * given (birthYear, birthDate); the listing keeps its approval and data so it resumes once that is solved. failed: retries used up; handed to the customer. id_refused: the site demanded an ID document; refused
  * in writing and escalated through the letters where a law applies, otherwise recorded.
  */
 export type ListingStatus = (typeof LISTING_STATUSES)[number]
@@ -463,8 +463,10 @@ export type ListingStatus = (typeof LISTING_STATUSES)[number]
  * A step Sepia cannot do yet. These are resumable blockers, not dead ends: the listing keeps its approval, URL and
  * opt-out evidence, and a future driver (agentic phone/SMS on a per-customer number; managed site accounts in an
  * encrypted vault) picks up listings in `manual` with these `needs` and resumes the opt-out without searching again.
+ * `birthYear` / `birthDate`: the site's opt-out requires it (catalog `formRequires`) and the person has not added it;
+ * saving it resumes the opt-out at once.
  */
-export type ListingNeeds = 'phone' | 'account'
+export type ListingNeeds = 'phone' | 'account' | 'birthYear' | 'birthDate'
 
 export type ScanTrigger = 'manual' | 'scheduled' | 'retry'
 
@@ -512,13 +514,24 @@ export interface PeopleSearchReport {
   sites: PeopleSearchSiteRow[]
 }
 
-/** Optional details that make matching sharper. Never ID numbers or documents; a birth year only, never a date. */
+/**
+ * Optional details that make matching sharper, and the birth details a few sites' opt-outs require. Never ID numbers,
+ * documents or photos. A full date of birth (YYYY-MM-DD) is kept only to give it to a site whose opt-out requires it
+ * (catalog `formRequires`); its year stands in for `birthYear`. On save, a field left out keeps its value and null
+ * clears it.
+ */
 export const SearchHintsInput = z.object({
   birthYear: z.number().int().min(1900).max(2030).nullable().optional(),
-  otherNames: z.array(z.string().min(2).max(120)).max(5).optional(),
-  pastCities: z.array(z.object({ city: z.string().min(1).max(80), region: z.string().max(40).optional() })).max(10).optional(),
-  relatives: z.array(z.string().min(2).max(120)).max(10).optional(),
-  phones: z.array(z.string().min(7).max(40)).max(5).optional(),
+  birthDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+    .refine((s) => validBirthDate(s), 'Not a real date of birth')
+    .nullable()
+    .optional(),
+  otherNames: z.array(z.string().min(2).max(120)).max(5).nullable().optional(),
+  pastCities: z.array(z.object({ city: z.string().min(1).max(80), region: z.string().max(40).optional() })).max(10).nullable().optional(),
+  relatives: z.array(z.string().min(2).max(120)).max(10).nullable().optional(),
+  phones: z.array(z.string().min(7).max(40)).max(5).nullable().optional(),
 })
 export type SearchHintsInput = z.infer<typeof SearchHintsInput>
 
@@ -534,5 +547,6 @@ export const PEOPLE_SEARCH_ROUTES = {
   listingScreenshot: 'GET /api/people-search/listings/:id/screenshot', // -> image/png
   resultsScreenshot: 'GET /api/people-search/sites/:siteId/screenshot', // -> image/png (latest results page)
   optOutScreenshot: 'GET /api/people-search/listings/:id/opt-out/screenshot', // -> image/png (latest opt-out attempt)
-  saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true }
+  hints: 'GET /api/people-search/hints', // -> SearchHintsInput (what was saved)
+  saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true } (merged: omitted fields keep their value)
 } as const

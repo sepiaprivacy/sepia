@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { LAWS, type JurisdictionId, type Law } from '@sepia/core'
+import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { Sepia } from '../../guide/Sepia'
@@ -84,6 +85,7 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
       <View style={{ gap: space.md }}>
         {who.dep ? <Headline text={`Where does ${who.first} live?`} highlight="live" /> : <Headline text="Where do you live?" highlight="live" />}
         <Lead>Your law decides what brokers must do, and how fast.</Lead>
+        <Disclosure field="jurisdiction" />
       </View>
       {law ? (
         <Reveal delay={0} key={law.id}>
@@ -109,7 +111,10 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
         ))}
       </View>
       {selected ? (
-        <Field label="City (optional)" value={ctl.data.city} onChangeText={(city) => ctl.update({ city })} placeholder="Helps brokers find your records" autoComplete="postal-address-locality" textContentType="addressCity" />
+        <View style={{ gap: space.sm }}>
+          <Field label="City (optional)" value={ctl.data.city} onChangeText={(city) => ctl.update({ city })} placeholder="Helps brokers find your records" autoComplete="postal-address-locality" textContentType="addressCity" />
+          <Disclosure field="place" />
+        </View>
       ) : null}
     </Step>
   )

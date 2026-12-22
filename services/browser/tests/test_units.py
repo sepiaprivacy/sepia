@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from app.agent import RunFacts, decide_outcome
 from app.domains import allowed_domains, host_allowed, registrable_domain
 from app.guard import EXCLUDED_ACTIONS, GuardedTools, keys_are_control_keys
 from app.models import FillRequest
-from app.prompt import FormReport, allowed_texts, build_task
+from app.prompt import FormReport, allowed_texts, birth_supplied, build_task
 
 
 @pytest.mark.parametrize('url,expected', [
@@ -61,6 +63,50 @@ def test_task_lists_only_nonempty_values_and_rules():
 	task = build_task(req, 3)
 	assert '"fullName": "Jane"' in task and 'city' not in task and 'otherEmails' not in task
 	assert 'needs_id' in task and 'captcha_failed' in task and 'ONCE' in task
+
+
+def test_date_of_birth_is_needs_id_when_the_run_supplied_none():
+	req = FillRequest(url='https://x.com/f', goal='Delete my data', values={'fullName': 'Jane Public'})
+	task = build_task(req, 3)
+	assert birth_supplied(req.values) == (False, False)
+	assert 'or a date of birth or birth year: stop with outcome needs_id' in task
+	assert 'this run supplied' not in task
+
+
+def test_birth_year_supplied_for_this_run_is_given_not_needs_id():
+	req = FillRequest(url='https://x.com/f', goal='Delete my data', values={'fullName': 'Jane Public', 'birthYear': '1988'})
+	task = build_task(req, 3)
+	assert birth_supplied(req.values) == (True, False)
+	assert 'this run supplied birthYear' in task
+	assert '"birthYear": "1988"' in task
+	# Only the year: a form that insists on the full date is still needs_id.
+	assert 'insists on a full date of birth' in task
+
+
+def test_full_date_supplied_for_this_run_is_given_not_needs_id():
+	values = {'fullName': 'Jane Public', 'dateOfBirth': '03/14/1988', 'dateOfBirthIso': '1988-03-14', 'birthYear': '1988', 'birthMonth': '03', 'birthDay': '14'}
+	task = build_task(FillRequest(url='https://x.com/f', goal='Delete my data', values=values), 3)
+	assert birth_supplied(values) == (True, True)
+	assert 'A date of birth or birth year is NOT one of these here' in task
+	# ID numbers, licenses and photos stay needs_id whatever was supplied.
+	assert "an ID number, SSN, driver's license, passport, a photo/selfie, or an identity document upload: stop with outcome needs_id" in task
+
+
+def _typed(tools: GuardedTools, text: str) -> str | None:
+	return asyncio.run(tools._check_input({'text': text}, None))
+
+
+def test_guard_types_a_birth_year_only_when_this_run_supplied_it():
+	without = GuardedTools({'fullName': 'Jane Public'})
+	assert _typed(without, '1988') is not None
+	assert _typed(without, '03/14/1988') is not None
+	year_only = GuardedTools({'fullName': 'Jane Public', 'birthYear': '1988'})
+	assert _typed(year_only, '1988') is None
+	assert _typed(year_only, '03/14/1988') is not None  # the year was supplied, not the date
+	full = GuardedTools({'fullName': 'Jane Public', 'dateOfBirth': '03/14/1988', 'birthYear': '1988'})
+	assert _typed(full, '03/14/1988') is None
+	assert _typed(full, '1988') is None
+	assert _typed(full, '04/14/1988') is not None
 
 
 def facts(**over) -> RunFacts:

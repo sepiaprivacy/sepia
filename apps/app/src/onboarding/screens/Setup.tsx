@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AddEmailInput } from '@sepia/contracts'
 import { api, ApiError, queryKeys, type Me } from '../../api'
 import { useSession } from '../../auth/session'
+import { Disclosure } from '../../components/Disclosure'
 import { Button, Checkbox, Field, Notice } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { Sepia } from '../../guide/Sepia'
@@ -92,6 +93,7 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
           autoCorrect={false}
           error={duplicate ? 'Already added.' : add.error instanceof Error ? add.error.message : null}
         />
+        <Disclosure field="emails" />
         <Button label="Add email" icon="add" variant="secondary" disabled={!canAdd} loading={add.isPending} onPress={() => add.mutate(draft.trim())} style={{ alignSelf: 'flex-start' }} />
       </View>
       <Text variant="caption" tone="faint">

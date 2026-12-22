@@ -15,6 +15,7 @@ export {
   OPT_OUT_ROUNDS,
   PEOPLE_SEARCH_TURN_NOTE,
   PS_REF_PREFIX,
+  NEEDS_LABEL,
   handoffTask,
   effectiveMode,
   envPeopleSearchMode,

@@ -275,6 +275,16 @@ confirmation, and re-checks monthly.
   gets one task too. **An ID demand is never a hand-off:** it is refused in writing to the site's registry broker
   through the letters' `refuse_id` → reminder → final notice → complaint path where a law applies, and recorded
   otherwise.
+- **Birth details:** a site whose opt-out will not proceed without a birth year or date of birth lists it in the
+  catalog's `formRequires` (with `formRequiresSource`: MyLife `birthYear` from its own form, CheckPeople `birthDate`
+  from the Big-Ass list). The opt-out gets it only for that site, only at that precision (`core.birthValues`: the year
+  alone when the year suffices) and only if the person gave it (encrypted with the people-search details, exported,
+  deleted with the account). Without it the listing waits (`manual`, `needs: birthYear|birthDate`) on one "add it?"
+  task and resumes when it is saved. The browser prompt treats a date-of-birth field as `needs_id` unless the run
+  supplied one; ID numbers, SSNs, licenses, passports, photos and selfies stay `needs_id` and are refused.
+- **What people are told:** `core/src/fields.ts` is the registry of every personal field (label, why, used for, sent
+  to, required, storage). "Sent to" is computed from the catalog. Every app form shows its line and "Why?" from it, and
+  so does the "What we do with your information" screen.
 - **Today's split** (catalog of 2026-12-21): searchable without an account: 8 sites. Opt-out fully automatable: 39
   sites with a known form, plus 5 where the agent starts from the home page. Needs a person for now: Whitepages and
   411.com (phone confirmation). PeekYou no longer runs (its domain was taken over after a Daniel's Law settlement).

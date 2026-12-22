@@ -1,0 +1,80 @@
+// Birth details for people-search opt-outs: a site whose opt-out requires a birth year (MyLife) waits on one "add it?"
+// task until the person adds it, then resumes; details merge on save; the date of birth is encrypted, exported and
+// deleted with the account. No network.
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { Me, PeopleSearchReport, SearchHintsInput, Task } from '@sepia/contracts'
+import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
+import { unzip } from '../src/zip.ts'
+import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+
+const MYLIFE = 'https://www.mylife.com/jordan-testperson/e1234'
+
+describe.skipIf(!DATABASE_URL)('people-search details', () => {
+  let h: Harness
+  let token = ''
+  let me = ''
+
+  beforeAll(async () => {
+    h = await setup('dev')
+    token = await h.signIn('jordan@example.com')
+    me = (await h.call<Me>('GET', '/api/me')).json.user!.id
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+    await h.deps.store.setModeOverride(me, 'approve')
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  const report = async () => (await h.call<PeopleSearchReport>('GET', '/api/people-search')).json
+  const tasks = async () => (await h.call<{ tasks: Task[] }>('GET', '/api/dashboard')).json.tasks
+
+  it('a site that requires a birth year the person has not given becomes one "add it?" task, then resumes when added', async () => {
+    const scanId = await h.deps.store.createScan(me, { trigger: 'manual', mode: 'approve', sitesTotal: 1 })
+    const { listing } = await h.deps.store.upsertListing(me, { siteId: 'mylife', listingUrl: MYLIFE, verdict: 'match', details: { name: 'Jordan Testperson', age: 38, locations: ['Oakland, CA'], relatives: [], phones: [], reasons: ['Name matches.'] }, screenshot: null, scanId, now: Date.now() })
+    await h.call('POST', `/api/people-search/listings/${listing.id}/confirm`, { isMe: true })
+
+    const waiting = (await h.deps.store.getListing(me, listing.id))!
+    expect(waiting).toMatchObject({ status: 'manual', needs: 'birthYear', approved: true })
+    const task = (await tasks()).find((t) => t.kind === 'add_detail')!
+    expect(task.title).toBe('MyLife won’t remove you without your birth year. Add it?')
+    expect(task.body).toMatch(/only that site gets it, and only the year/)
+    expect((await report()).sites.find((s) => s.siteId === 'mylife')?.listings[0]?.needs).toBe('birthYear')
+
+    // Adding something else does not resume it.
+    expect((await h.call('POST', '/api/people-search/hints', { relatives: ['Riley Testperson'] })).status).toBe(200)
+    expect((await h.deps.store.getListing(me, listing.id))!.status).toBe('manual')
+
+    expect((await h.call('POST', '/api/people-search/hints', { birthYear: 1988 })).status).toBe(200)
+    expect(await h.deps.store.getListing(me, listing.id)).toMatchObject({ status: 'confirmed', needs: null })
+    expect((await tasks()).some((t) => t.id === task.id)).toBe(false)
+    await h.waitForTurn((c) => c.trigger.type === 'user' && c.trigger.note === PEOPLE_SEARCH_TURN_NOTE)
+  })
+
+  it('details merge on save: omitted fields keep their value, null clears, a date of birth sets the year', async () => {
+    const get = async () => (await h.call<SearchHintsInput>('GET', '/api/people-search/hints')).json
+    expect(await get()).toEqual({ relatives: ['Riley Testperson'], birthYear: 1988 })
+    await h.call('POST', '/api/people-search/hints', { birthDate: '1987-03-14' })
+    expect(await get()).toEqual({ relatives: ['Riley Testperson'], birthYear: 1987, birthDate: '1987-03-14' })
+    await h.call('POST', '/api/people-search/hints', { relatives: null })
+    expect(await get()).toEqual({ birthYear: 1987, birthDate: '1987-03-14' })
+    expect((await h.call('POST', '/api/people-search/hints', { birthDate: '1987-02-30' })).status).toBe(400)
+    expect((await h.call('POST', '/api/people-search/hints', { birthDate: '03/14/1987' })).status).toBe(400)
+  })
+
+  it('stores the date of birth encrypted, exports it, and deletes it with the account', async () => {
+    const rows = await h.deps.db.$client`select hints from people_search_profiles where user_id = ${me}`
+    expect(rows[0]!.hints).toMatch(/^enc:v1:/)
+    expect(rows[0]!.hints).not.toContain('1987')
+
+    const res = await h.app.request('/api/account/export', { headers: { origin: 'http://localhost:8081', authorization: `Bearer ${token}` } })
+    expect(res.status).toBe(200)
+    const files = await unzip(Buffer.from(await res.arrayBuffer()))
+    const ps = [...files].find(([k]) => k.endsWith('people-search.json'))![1].toString('utf8')
+    expect(JSON.parse(ps).hints).toMatchObject({ birthDate: '1987-03-14', birthYear: 1987 })
+
+    expect((await h.call('DELETE', '/api/account', { confirm: 'DELETE' })).status).toBe(200)
+    const left = await h.deps.db.$client`select count(*)::int as n from people_search_profiles where user_id = ${me}`
+    expect(left[0]!.n).toBe(0)
+  })
+})

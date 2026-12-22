@@ -23,7 +23,7 @@ export const faq = [
   },
   {
     q: 'Will you ask for my ID or Social Security number?',
-    a: 'Never. We don’t collect it and the agent will not send it. When a broker asks for an ID, Sepia answers with a letter explaining that the broker can verify you against the information it already holds, and that an opt-out of sale needs no verification at all in California.',
+    a: 'Never. We don’t collect it and the agent will not send it. When a broker asks for an ID, Sepia answers with a letter explaining that the broker can verify you against the information it already holds, and that an opt-out of sale needs no verification at all in California. Your birth date is different: it’s optional, and Sepia only sends it to a people-search site that won’t remove you without it, and only as much as that site needs (the year alone when the year will do).',
   },
   {
     q: 'What about my family?',

@@ -8,6 +8,7 @@ import { useAuthGate } from '../src/auth/guard'
 import { useConfirm } from '../src/components/Confirm'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
+import { Disclosure } from '../src/components/Disclosure'
 import { Button, Card, Checkbox, Divider, ErrorState, Field, Loading, Notice, Segmented } from '../src/components/ui'
 import { MemberIdentity, TotalsLine } from '../src/family/components'
 import { Sepia } from '../src/guide/Sepia'
@@ -301,6 +302,7 @@ function InviteAdult({ full, onDone }: { full: boolean; onDone: (h: Household) =
         They get an email, create their own account and sign their own authorization. You'll see their totals only.
       </Text>
       <Field label="Their email" value={email} onChangeText={setEmail} placeholder="name@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="off" autoCorrect={false} error={errorText(invite.error)} />
+      <Disclosure field="inviteEmail" />
       <View style={{ gap: 6 }}>
         <Text variant="caption" tone="muted" style={{ fontWeight: '600' }}>
           Role
@@ -352,6 +354,7 @@ function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownPro
       </Text>
       {!ownProfileReady ? <Notice tone="warn" icon="alert-circle-outline">Finish setting up your own profile first. You sign a dependent's authorization with your own saved legal name.</Notice> : null}
       <Field label="Their full legal name" value={legalName} onChangeText={setLegalName} placeholder="e.g. Maya Grace Rivera" autoCapitalize="words" autoCorrect={false} autoComplete="off" maxLength={120} error={errorText(add.error)} />
+      <Disclosure field="legalName" />
       <View style={{ gap: 6 }}>
         <Text variant="caption" tone="muted" style={{ fontWeight: '600' }}>
           Relationship

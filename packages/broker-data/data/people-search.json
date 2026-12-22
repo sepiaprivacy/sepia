@@ -175,7 +175,11 @@
         "https://www.mylife.com/privacy-policy",
         "https://www.mylife.com/robots.txt",
         "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
-      ]
+      ],
+      "formRequires": [
+        "birthYear"
+      ],
+      "formRequiresSource": "site"
     },
     {
       "id": "instantcheckmate",
@@ -355,7 +359,7 @@
       "confirmation": "email_link",
       "needsAccount": false,
       "parent": "CheckPeople, LLC",
-      "notes": "The opt-out is a 'Suppression Center' that first asks only for an email address and sends a verification link; the later steps were not visible without that link. It says it covers people-search sites owned by CheckPeople.com. The privacy-rights page says opt-out works for non-members and takes 5-7 days, with appeals by email to appeals@checkpeople.com. Search template comes from the site's own route table (/name/:firstName-:lastName/in-:stateAbbr/:city); the site's own links use title-case names (e.g. John-Smith/in-NY/New-York). Result list pages are public, but full reports are paid. The opt-out asks for a birth date (Big-Ass list): our browser never types one, so this site is handed to the customer if the form insists.",
+      "notes": "The opt-out is a 'Suppression Center' that first asks only for an email address and sends a verification link; the later steps were not visible without that link. It says it covers people-search sites owned by CheckPeople.com. The privacy-rights page says opt-out works for non-members and takes 5-7 days, with appeals by email to appeals@checkpeople.com. Search template comes from the site's own route table (/name/:firstName-:lastName/in-:stateAbbr/:city); the site's own links use title-case names (e.g. John-Smith/in-NY/New-York). Result list pages are public, but full reports are paid. The opt-out asks for a birth date (Big-Ass list, not yet seen on the site itself, since the later steps need the emailed link): Sepia gives it only if the person added their date of birth, and asks them first otherwise (formRequires).",
       "checkedAt": "2026-12-21",
       "source": "site+big-ass-list",
       "sources": [
@@ -364,7 +368,11 @@
         "https://checkpeople.com/company/privacy-policy",
         "https://checkpeople.com/",
         "https://github.com/yaelwrites/Big-Ass-Data-Broker-Opt-Out-List"
-      ]
+      ],
+      "formRequires": [
+        "birthDate"
+      ],
+      "formRequiresSource": "big-ass-list"
     },
     {
       "id": "advancedbackgroundchecks",

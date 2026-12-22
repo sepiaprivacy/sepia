@@ -47,6 +47,7 @@ const TASK_ICON: Record<Task['kind'], IconName> = {
   question: 'chatbubble-ellipses-outline',
   verify_email: 'mail-unread-outline',
   confirm_listing: 'person-circle-outline',
+  add_detail: 'calendar-outline',
 }
 
 /** A "Needs you" card: the question, and one button per answer. */
@@ -66,6 +67,8 @@ export function TaskCard({ task }: { task: Task }) {
     onError: () => setPicked(null),
   })
   const color = c.group.needs_you
+  // "MyLife won't remove you without your birth year. Add it?": the answer is the detail itself, in the details form.
+  const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
   return (
     <Animated.View exiting={FadeOut.duration(200)} style={{ flexGrow: 1, flexBasis: 300 }}>
       <Card style={{ gap: space.md, height: '100%' }}>
@@ -85,11 +88,12 @@ export function TaskCard({ task }: { task: Task }) {
           {task.body}
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+          {addDetail ? <Button size="sm" icon="add" label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} /> : null}
           {(task.options.length ? task.options : [undefined]).map((opt, i) => (
             <Button
               key={opt ?? 'ack'}
               size="sm"
-              variant={i === 0 ? 'primary' : 'secondary'}
+              variant={i === 0 && !addDetail ? 'primary' : 'secondary'}
               label={opt ?? 'Got it'}
               loading={resolve.isPending && picked === (opt ?? 'ok')}
               disabled={resolve.isPending}

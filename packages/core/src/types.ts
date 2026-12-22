@@ -1,6 +1,13 @@
 import type { JurisdictionId } from './laws.ts'
 
-/** What we know about the person. Only what letters need: never ID numbers, birth dates or documents. */
+/**
+ * What we know about the person. Only what letters need: never ID numbers, documents, photos or a birth date.
+ *
+ * A birth year or date of birth is not part of the profile. It lives with the people-search details (encrypted), is
+ * given only if the person adds it, and is sent only to a people-search site whose opt-out will not proceed without
+ * it (`formRequires` in the catalog), at the precision that site requires: the year alone when the year suffices
+ * (`birthValues` in fields.ts). An ID number, SSN, license, passport, photo or selfie is never collected or sent.
+ */
 export interface Profile {
   legalName: string
   /** The mailbox we host for them; letters are sent from it and brokers reply to it. */
