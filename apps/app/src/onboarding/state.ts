@@ -12,9 +12,8 @@ import { kv } from '../lib/storage'
 export const ALL_STEPS = [
   'welcome', // Hook
   'name',
-  'quizEmailAge', // Confrontation
-  'quizFootprint',
-  'reveal',
+  // No quiz before this: its answers fed nothing, and a question whose answer is thrown away only persuades.
+  'reveal', // What is known: figures from the registry
   'agent', // The plan
   'jurisdiction', // saves the profile to the server
   'emails', // Set up
@@ -44,7 +43,7 @@ export const STEPS: StepId[] = stepsFor('self')
 
 export const PHASES: { label: string; steps: StepId[] }[] = [
   { label: 'Welcome', steps: ['welcome', 'name'] },
-  { label: 'Exposure', steps: ['quizEmailAge', 'quizFootprint', 'reveal'] },
+  { label: 'Exposure', steps: ['reveal'] },
   { label: 'The plan', steps: ['agent', 'jurisdiction'] },
   { label: 'Set up', steps: ['emails', 'details', 'authorize', 'mailbox'] },
   { label: 'First letters', steps: ['letter', 'approve'] },
@@ -58,13 +57,9 @@ export const NO_BACK: ReadonlySet<StepId> = new Set(['welcome', 'mailbox', 'noti
 /** Screens drawn on the dark "deep water" palette (the confrontation). */
 export const NIGHT: ReadonlySet<StepId> = new Set(['reveal', 'agent'])
 
-export type EmailAge = 'none' | 'lt2' | '2to5' | '5to10' | '10plus'
-
 export interface OnboardingData {
   step: StepId
   legalName: string
-  emailAge: EmailAge | null
-  footprint: string[]
   jurisdiction: JurisdictionId | null
   city: string
   notifications: 'granted' | 'denied' | 'skipped' | null
@@ -73,7 +68,7 @@ export interface OnboardingData {
   completed: boolean
 }
 
-export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', emailAge: null, footprint: [], jurisdiction: null, city: '', notifications: null, plan: null, completed: false }
+export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', jurisdiction: null, city: '', notifications: null, plan: null, completed: false }
 
 /** Progress is kept per profile, so a guardian can set up a child halfway and come back to their own. */
 const keyFor = (profileId: string | null) => `sepia.onboarding.v2.${profileId ?? 'self'}`

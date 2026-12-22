@@ -58,7 +58,7 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
         <Lead>
           {who.dep
             ? `Add any address ${who.first} has used for school, games or sign-ups. Each one gets a confirmation link, and every letter shows the confirmed ones to the broker. If ${who.first} has none, skip this.`
-            : 'Add the addresses brokers might know you by. Each one is confirmed before it can go in a letter. Every letter shows the confirmed addresses to the broker, so add only the ones you want brokers to search for.'}
+            : 'Add the addresses brokers might know you by. Each one is confirmed before it can go in a letter. Every letter shows the confirmed addresses to the broker, so add only the ones you want brokers to search for. The address you sign in with is already on the list and goes in every letter.'}
         </Lead>
       </View>
       <View style={{ gap: space.sm }}>
