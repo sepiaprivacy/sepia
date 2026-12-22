@@ -4,7 +4,8 @@
 // A form job is never given up on while the service may still be filling it. The wait covers the service's own queue
 // wait, the job's time limit and its teardown; and if the connection drops anyway, the result is picked up by the
 // job's key (GET /fill/{jobKey}) instead of being thrown away. What the service could not do at all comes back as
-// `unavailable` (our outage), never as the broker's failure.
+// `unavailable` (our outage), never as the broker's failure. A job that ran but whose result is lost or unreadable is
+// `unconfirmed`: the form may have been sent, so it is not sent again at once.
 
 import { type CloudCredentials, FillRequest, FillResult, SearchRequest, SearchResult, type BrowserClient } from '@sepia/contracts'
 import { createCloudCredentials } from './cloud-browser.ts'
@@ -95,7 +96,9 @@ export function createBrowserClient(env: NodeJS.ProcessEnv, options: BrowserClie
       if (res.status === 503) return unavailable(req, 'queue_full', 'The browser service was busy and did not start this job. Nothing was submitted.')
       if (!res.ok) return unavailable(req, 'service_error', `The browser service answered ${res.status}. Nothing was submitted.`)
       const parsed = FillResult.safeParse(await res.json().catch(() => null))
-      if (!parsed.success) throw new Error(`Browser service sent an invalid result: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`)
+      // The job ran and we cannot read what it did. Not an outage (that would send the form again within the hour) and
+      // not a failure: the form may have been sent.
+      if (!parsed.success) return { ...unavailable(req, 'invalid_result', 'The browser service ran this job and its answer could not be read. The form may have been sent.'), outcome: 'unconfirmed', submitPressed: true }
       return parsed.data
     },
   }

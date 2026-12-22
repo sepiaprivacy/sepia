@@ -6,14 +6,16 @@
 //   broker's email gets time to arrive, then the form is tried again, and it is never reported as done.
 // - Nothing is retried forever. The ladder (form-ladder.ts) ends at the operator's list, with the reason and the last
 //   screenshot. The customer is not asked to do Sepia's work.
-// - An outage on our side is `unavailable`: tried again within the hour and never counted against the broker.
+// - An outage on our side is `unavailable`: never counted against the broker, tried again after 15 minutes, then an
+//   hour, four hours and once a day, and while it lasts no other browser job is started for that customer.
 
 import type { FillRequest, FillResult, InboundMail, Task } from '@sepia/contracts'
-import { DAY, formValues, linkAllowed, transition, type Broker, type Profile, type Request, type StuckReason } from '@sepia/core'
-import { applyEffects, describeOutcomes, type EffectContext } from './effects.ts'
-import { addressesWithoutForm, formLadder, linkLadder, outageWakeAt, type FormAttempt } from './form-ladder.ts'
+import type { AgentTrigger } from '@sepia/contracts'
+import { DAY, deliveredByForm, formValues, formVoice, linkAllowed, STUCK_FOR_GOOD, transition, type Broker, type Profile, type Request, type StuckReason } from '@sepia/core'
+import { applyEffects, describeOutcomes, LETTER_LABEL, type EffectContext } from './effects.ts'
+import { addressesWithoutForm, formLadder, linkLadder, OUTAGE_ALERT_AFTER, outageWakeAt, type FormAttempt } from './form-ladder.ts'
 import type { ToolRun } from './tools.ts'
-import { effectContext, iso, type Turn } from './turn.ts'
+import { browserGate, effectContext, gateRefusal, iso, type Turn } from './turn.ts'
 
 export const FORM_GOAL =
   "Submit a request to delete the consumer's personal information and to opt out of its sale or sharing. Type only the values provided; leave other fields empty unless required, and never invent values. Never upload a file or identity document: if the form demands one, stop and report it."
@@ -29,6 +31,7 @@ const CONFIRM_TIMEOUT_S = 120
 const BROWSER_START_WITHIN_MS = 4 * 60_000
 const SOON_MS = 2 * 60_000
 const MAX_LINKS = 3
+const HOUR = 3_600_000
 
 const fail = (result: string, summary = result, ref: string | null = null): ToolRun => ({ ok: false, result, summary, ref })
 
@@ -38,11 +41,15 @@ const URL_LIKE = /\b(?:https?:\/\/|www\.)\S+/gi
 const EMAIL_LIKE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
 const DOMAIN_LIKE = /\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|us|info|biz|app|site|online|xyz|me|ly|link|click|top)\b(?:\/\S*)?/gi
 const PHONE_LIKE = /(?:\+?\d{1,3}[\s.-]?)?(?:\(\d{3}\)\s?|\b\d{3}[\s.-])\d{3}[\s.-]\d{4}\b|\+\d{8,15}\b|\b\d{10,11}\b/g
+// A bare run of ten or eleven digits is a phone number unless the words just before it say it is a reference.
+const REFERENCE_WORD = /(?:reference|ref|confirmation|case|ticket|request|tracking|submission)\s*(?:number|no|num|id|code)?\s*\.?\s*[:#]?\s*(?:is\s*:?\s*)?$/i
 
 /**
  * What the browser model wrote after reading a broker's page is shown to the customer (request detail, export). A
  * hostile page could plant "removal failed, call this number": links, email addresses and phone numbers are taken
- * out. The browser service does the same; this is the second lock, on our side of the wire.
+ * out. The browser service does the same; this is the second lock, on our side of the wire. A reference number
+ * survives: one with letters or dashes always, one of digits only when the page calls it a reference or it is all
+ * that was quoted.
  */
 export function cleanPageText(text: string, limit = 600): string {
   return text
@@ -51,7 +58,7 @@ export function cleanPageText(text: string, limit = 600): string {
     .replace(URL_LIKE, '[link removed]')
     .replace(EMAIL_LIKE, '[address removed]')
     .replace(DOMAIN_LIKE, '[link removed]')
-    .replace(PHONE_LIKE, '[number removed]')
+    .replace(PHONE_LIKE, (found: string, at: number, whole: string) => (/^\d+$/.test(found) && (whole === found || REFERENCE_WORD.test(whole.slice(Math.max(0, at - 40), at))) ? found : '[number removed]'))
     .slice(0, limit)
 }
 
@@ -76,21 +83,39 @@ export function linksIn(mail: { text: string; html?: string }): string[] {
 }
 
 const FORM_LINK = /opt-?out|delet|eras|remov|dsar|dsr|privacy|request|rights|do-?not-?sell|ccpa|gdpr|webform|form/i
-const CONFIRM_LINK = /confirm|verif|validat|activat|token|click|complete/i
+// Only words that say "this confirms". Not "token", "click" or "complete": a cancel link carries a token too.
+const CONFIRM_LINK = /confirm|verif|validat|activat/i
 const NOT_A_STEP = /unsubscribe|preferences|\.(?:png|jpe?g|gif|svg|css|js)(?:[?#]|$)|logo|facebook|twitter|linkedin|instagram/i
+/**
+ * Links that undo or dispute the request ("if you did not make this request, cancel it here"). Never stored and never
+ * opened, whoever picked them: code that works down a list of links must not be able to reach one.
+ */
+const UNDOES = /cancel|deny|decline|reject|withdraw|revoke|not[-_]?me|did[-_]?not|didnt|report|abuse/i
+
+/** The path and query of a link: where its purpose is written. The host is the broker's and says nothing. */
+function pathOf(url: string): string {
+  try {
+    const u = new URL(url)
+    return u.pathname + u.search
+  } catch {
+    return url
+  }
+}
 
 /**
  * The addresses in a verified reply that the next step may open: https, on the broker's own domains (or a privacy
- * vendor's), and in that mail. `chosen` is the model's pick and goes first if it passes the same check. For "use our
- * form" only links that look like a request page are kept; for a confirmation every remaining link is a candidate.
+ * vendor's), and in that mail. `chosen` is the model's pick and goes first if it passes the same checks. For "use our
+ * form" only links that look like a request page are kept. For a confirmation only the model's pick and links whose
+ * path says they confirm are kept: when the first link fails, code opens the next one and presses its button, so
+ * "every other link on the broker's site" is not a list to work down.
  */
 export function pickLinks(mail: Pick<InboundMail, 'text'> & { html?: string }, broker: Broker, kind: 'wants_form' | 'verify_link', chosen?: string): string[] {
-  const allowed = linksIn(mail).filter((u) => u.length <= 2000 && linkAllowed(u, broker))
+  const undoes = (u: string) => kind === 'verify_link' && UNDOES.test(pathOf(u))
+  const allowed = linksIn(mail).filter((u) => u.length <= 2000 && linkAllowed(u, broker) && !undoes(u))
   const first = chosen && allowed.includes(chosen) ? [chosen] : []
   const rest = allowed.filter((u) => u !== chosen && !NOT_A_STEP.test(u))
-  const likely = rest.filter((u) => (kind === 'wants_form' ? FORM_LINK : CONFIRM_LINK).test(u))
-  const others = kind === 'verify_link' ? rest.filter((u) => !likely.includes(u)) : []
-  return [...first, ...likely, ...others].slice(0, MAX_LINKS)
+  const likely = rest.filter((u) => (kind === 'wants_form' ? FORM_LINK : CONFIRM_LINK).test(pathOf(u)))
+  return [...first, ...likely].slice(0, MAX_LINKS)
 }
 
 /**
@@ -113,14 +138,42 @@ export function confirmValues(profile: Pick<Profile, 'replyTo'>, request: Pick<R
 export const STUCK_TEXT: Record<StuckReason, (broker: string) => string> = {
   form_not_found: (b) => `We could not find a privacy request form on ${b}'s website.`,
   form_blocked: (b) => `${b}'s web form asks for something Sepia does not give, such as an account login.`,
-  form_needs_detail: (b) => `${b}'s web form requires a detail Sepia does not have for you, such as a date of birth, a phone number or a street address.`,
+  form_wants_authorization: (b) => `${b}'s web form asks for a document proving that Sepia may act for you. Sepia does not upload documents.`,
+  form_needs_detail: (b) => `${b}'s web form requires a detail Sepia does not give to brokers, such as a date of birth, a phone number or a street address.`,
   form_failing: (b) => `${b}'s web form kept failing when Sepia tried it.`,
-  form_unconfirmed: (b) => `Sepia sent ${b}'s web form, but its website did not confirm it and no email came.`,
+  form_unconfirmed: (b) => `Sepia tried ${b}'s web form and it may have been sent, but its website did not confirm it and no email came.`,
   id_demanded: (b) => `${b}'s web form demands an identity document. Sepia never sends one.`,
   verify_failed: (b) => `${b} asked to confirm the request with a link, and the link could not be completed.`,
+  verify_link_offsite: (b) => `${b} asked to confirm the request with a link that is not on its own website. Sepia only opens links on ${b}'s own website, so the request was not confirmed.`,
   no_address: (b) => `${b} wants its web form used, and Sepia has no address for one.`,
 }
 const ON_OUR_LIST = 'It is on our list to fix. You do not need to do anything.'
+
+/**
+ * What the customer reads for a stuck request. "On our list to fix" only where a fix can come (a form we could not
+ * find or that kept failing). Where the form wants something Sepia does not give, no fix is coming under today's
+ * rules, and the sentence says so.
+ */
+export function stuckSentence(reason: StuckReason, broker: string): string {
+  const tail = STUCK_FOR_GOOD.has(reason) ? `Sepia cannot finish this one by itself. Your data may still be with ${broker}.` : ON_OUR_LIST
+  return `${STUCK_TEXT[reason](broker)} ${tail}`
+}
+
+/**
+ * A reminder or final notice that had to go through the broker's web form could not be delivered. The first request
+ * did reach the broker, so the request is not stuck: it goes back to waiting with its deadline intact, and the next
+ * deadline still escalates. The failed try is written down with its date.
+ */
+async function reminderUndelivered(turn: Turn, ctx: EffectContext, reason: StuckReason, last?: FillResult): Promise<ToolRun> {
+  const { broker, request } = ctx
+  const t = transition(request, { type: 'reminder_undelivered', at: turn.now })
+  await turn.store.saveRequest(turn.userId, t.request)
+  await applyEffects(t.effects, { ...ctx, request: t.request })
+  const what = LETTER_LABEL[request.escalation === 2 ? 'final_notice' : 'reminder']
+  const summary = `Could not deliver the ${what} to ${broker.name} through its web form. The first request reached them and its deadline still runs.`
+  await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'reminder_undelivered', ref: request.ref, summary, data: { letter: request.escalation === 2 ? 'final_notice' : 'reminder', reason, outcome: last?.outcome ?? null, why: last?.reason ?? null } })
+  return fail(`${request.ref} (${broker.name}): the ${what} could not be delivered through the form (${reason}). The request stays with the broker and its deadline still runs. Nothing more to do for it.`, summary, request.ref)
+}
 
 /**
  * Move a request to the operator's list. No customer card, no deadline against the broker. `announce` writes the
@@ -128,10 +181,11 @@ const ON_OUR_LIST = 'It is on our list to fix. You do not need to do anything.'
  */
 export async function markStuck(turn: Turn, ctx: EffectContext, reason: StuckReason, last?: FillResult, announce = false): Promise<ToolRun> {
   const { broker, request } = ctx
+  if (request.state === 'form_needed' && deliveredByForm(request)) return reminderUndelivered(turn, ctx, reason, last)
   const t = transition(request, { type: 'stuck', at: turn.now, reason })
   await turn.store.saveRequest(turn.userId, t.request)
   await applyEffects(t.effects, { ...ctx, request: t.request })
-  const summary = `${STUCK_TEXT[reason](broker.name)} ${ON_OUR_LIST}`
+  const summary = stuckSentence(reason, broker.name)
   if (announce) await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'request_stuck', ref: request.ref, summary, data: { reason, outcome: last?.outcome ?? null, why: last?.reason ?? null } })
   return fail(`${request.ref} (${broker.name}) is on the operator's list: ${reason}${last ? ` (last run: ${last.outcome}${last.reason ? `, ${last.reason}` : ''})` : ''}. Nothing more to do for it.`, summary, request.ref)
 }
@@ -143,9 +197,26 @@ const attemptsOf = async (turn: Turn): Promise<FormAttempt[]> => (turn.store.for
 /** Too late in this turn to start a browser job (see BROWSER_START_WITHIN_MS). */
 const outOfTime = (turn: Turn) => turn.startedAt !== undefined && Date.now() - turn.startedAt > BROWSER_START_WITHIN_MS
 
-async function wakeAt(turn: Turn, at: number) {
-  await turn.store.scheduleWake(turn.userId, at, { type: 'tick' })
+async function wakeAt(turn: Turn, at: number, trigger: AgentTrigger = { type: 'tick' }) {
+  await turn.store.scheduleWake(turn.userId, at, trigger)
   turn.wakes.push(at)
+}
+
+/** "within the hour", "in a few hours", "tomorrow": how long an outage wait is, in words a customer reads. */
+export const waitWords = (ms: number) => (ms <= HOUR ? 'within the hour' : ms < 12 * HOUR ? 'in a few hours' : 'tomorrow')
+
+/**
+ * After a run our own side could not do. The wait grows with every outage in a row (15 minutes, an hour, four hours,
+ * then a day), no other browser job starts for this customer until it has passed, and when it keeps happening the
+ * operator is told once. Returns when the next try is.
+ */
+export async function afterOutage(turn: Turn, key: string, own = 1, trigger: AgentTrigger = { type: 'tick' }): Promise<number> {
+  const gate = await browserGate(turn)
+  if (gate.outages === OUTAGE_ALERT_AFTER)
+    await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'browser_outage', ref: null, summary: `Sepia's own browser has not been available for ${OUTAGE_ALERT_AFTER} tries in a row. Nothing was sent to a broker in those tries. It is tried once a day until it works again.`, data: { outages: gate.outages } })
+  const at = outageWakeAt(turn.now, key, Math.max(own, gate.outages))
+  await wakeAt(turn, at, trigger)
+  return at
 }
 
 async function later(turn: Turn, ref: string, what: string): Promise<ToolRun> {
@@ -163,9 +234,12 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
   const noForm = addressesWithoutForm(before, ref, since)
   const url = addresses.find((u) => !noForm.has(u))
   if (!url) return markStuck(turn, ctx, addresses.length ? 'form_not_found' : 'no_address')
+  const held = gateRefusal(turn, await browserGate(turn), `${broker.name}'s web form`)
+  if (held) return fail(held.result, held.summary, ref)
   if (outOfTime(turn)) return later(turn, ref, `${broker.name}'s web form`)
 
-  const values = formValues(turn.profile, request, turn.config.agentName ? { name: turn.config.agentName } : undefined)
+  // One reference, one voice: a broker that gets letters hears the person in its form too.
+  const values = formValues(turn.profile, request, formVoice(turn.config.voice, broker) === 'agent' ? { name: turn.config.agentName } : undefined)
   let n = before.filter((a) => a.ref === ref).length
   let last: FillResult | null = null
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -189,18 +263,20 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
   }
   if (!last) return fail(`Nothing was tried for ${ref}.`)
 
-  if (last.outcome === 'unavailable') {
-    await wakeAt(turn, outageWakeAt(turn.now, ref))
-    return fail(`Sepia's browser was not available (${last.reason ?? 'outage'}), so ${broker.name}'s form was not tried. This is not the broker's failure and does not count. Code tries again within the hour.`, `Sepia's browser was not available, so ${broker.name}'s web form was not tried. Trying again within the hour.`, ref)
-  }
   const ladder = formLadder(await attemptsOf(turn), ref, since)
+  // An outage of ours (the ladder counts a job that hung twice running as the form's failure, not ours).
+  if (last.outcome === 'unavailable' && ladder.outages > 0) {
+    const at = await afterOutage(turn, ref, ladder.outages)
+    const when = waitWords(at - turn.now)
+    return fail(`Sepia's browser was not available (${last.reason ?? 'outage'}), so ${broker.name}'s form was not tried. This is not the broker's failure and does not count. Code tries again ${when}. Do not call browser tools again in this turn.`, `Sepia's browser was not available, so ${broker.name}'s web form was not tried. Trying again ${when}.`, ref)
+  }
   if (ladder.stop) return markStuck(turn, ctx, ladder.stop, last)
   const retryAt = ladder.retryAt ?? turn.now + DAY
   await wakeAt(turn, retryAt)
   if (last.outcome === 'unconfirmed')
     return fail(
       `${broker.name}'s form may have been sent, but its page did not confirm it (${last.reason ?? 'no evidence'}). It is NOT counted as submitted. Code waits for the broker's email and tries again on ${iso(retryAt)}; nothing more to do now.`,
-      `Sent ${broker.name}'s web form, but its page did not confirm it. Waiting for their email; trying again on ${iso(retryAt)} if none comes.`,
+      `${broker.name}'s web form may have been sent, but its page did not confirm it. Waiting for their email; trying again on ${iso(retryAt)} if none comes.`,
       ref,
     )
   return fail(`Could not submit ${broker.name}'s form (${last.outcome}${last.reason ? `, ${last.reason}` : ''}). Code tries it again on ${iso(retryAt)}; nothing more to do now.`, `Could not submit ${broker.name}'s web form yet; trying again on ${iso(retryAt)}.`, ref)
@@ -226,6 +302,8 @@ async function refuseIdOnForm(turn: Turn, request: Request, ctx: EffectContext, 
 export async function runConfirm(turn: Turn, request: Request, ctx: EffectContext, url: string): Promise<ToolRun> {
   const { broker } = ctx
   const ref = request.ref
+  const held = gateRefusal(turn, await browserGate(turn), `${broker.name}'s confirmation link`)
+  if (held) return fail(held.result, held.summary, ref)
   if (outOfTime(turn)) return later(turn, ref, `${broker.name}'s confirmation link`)
   const before = await attemptsOf(turn)
   const jobKey = `${ref}:confirm:${before.filter((a) => a.ref === ref).length}`
@@ -237,12 +315,12 @@ export async function runConfirm(turn: Turn, request: Request, ctx: EffectContex
     const out = describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request }))
     return { ok: true, result: `Confirmed ${ref} with ${broker.name}. ${out}.`, summary: `Confirmed the request with ${broker.name}.`, ref }
   }
-  if (result.outcome === 'unavailable') {
-    await wakeAt(turn, outageWakeAt(turn.now, ref))
-    return fail(`Sepia's browser was not available, so ${broker.name}'s link was not opened. Code tries again within the hour.`, `Sepia's browser was not available, so ${broker.name}'s confirmation link was not opened. Trying again within the hour.`, ref)
-  }
   const links = (request.links ?? [url]).filter((u) => linkAllowed(u, broker))
   const ladder = linkLadder(await attemptsOf(turn), ref, links, turn.now, request.retryFrom ?? 0)
+  if (result.outcome === 'unavailable' && !ladder.stop) {
+    const when = waitWords((await afterOutage(turn, ref)) - turn.now)
+    return fail(`Sepia's browser was not available, so ${broker.name}'s link was not opened. Code tries again ${when}. Do not call browser tools again in this turn.`, `Sepia's browser was not available, so ${broker.name}'s confirmation link was not opened. Trying again ${when}.`, ref)
+  }
   if (ladder.stop) return markStuck(turn, ctx, 'verify_failed', result)
   await wakeAt(turn, ladder.retryAt ?? turn.now + SOON_MS)
   return fail(`Could not confirm with that link (${result.outcome}${result.reason ? `, ${result.reason}` : ''}). Code tries ${ladder.next ? 'the next link the broker gave' : 'once more later'}; nothing more to do now.`, `Could not confirm the request with ${broker.name} yet; trying again.`, ref)
@@ -256,6 +334,7 @@ export async function runConfirm(turn: Turn, request: Request, ctx: EffectContex
 export async function settleForms(turn: Turn): Promise<void> {
   const [requests, tasks, attempts] = await Promise.all([turn.store.listRequests(turn.userId), turn.store.openTasks ? turn.store.openTasks(turn.userId) : Promise.resolve([] as Task[]), attemptsOf(turn)])
   const waitingOnCustomer = new Set(tasks.filter((t) => t.status === 'open' && t.ref).map((t) => t.ref))
+  let gate = await browserGate(turn)
   for (const r of requests) {
     if (waitingOnCustomer.has(r.ref) || (r.state !== 'form_needed' && r.state !== 'verify_needed')) continue
     const ctx = effectContext(turn, r, false)
@@ -265,11 +344,15 @@ export async function settleForms(turn: Turn): Promise<void> {
       if (ladder.stop) await markStuck(turn, ctx, ladder.stop, undefined, true)
       continue
     }
-    const ladder = linkLadder(attempts, r.ref, (r.links ?? []).filter((u) => linkAllowed(u, ctx.broker)), turn.now, r.retryFrom ?? 0)
-    if (ladder.stop) await markStuck(turn, ctx, 'verify_failed', undefined, true)
+    const links = (r.links ?? []).filter((u) => linkAllowed(u, ctx.broker))
+    const ladder = linkLadder(attempts, r.ref, links, turn.now, r.retryFrom ?? 0)
+    // No link we may open at all is its own reason: the operator can count how many removals wait on that rule.
+    if (ladder.stop) await markStuck(turn, ctx, links.length ? 'verify_failed' : 'verify_link_offsite', undefined, true)
+    else if (gate.heldUntil || gate.overBudget) continue
     else if (ladder.next) {
       const out = await runConfirm(turn, r, ctx, ladder.next)
       await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'verify_link_opened', ref: r.ref, summary: out.summary, data: { ok: out.ok } })
+      gate = await browserGate(turn) // an outage just now holds the links that follow
     }
   }
 }

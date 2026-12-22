@@ -2,15 +2,15 @@
 // change and letter, and returns a short line for the model plus a human-readable summary for the activity feed.
 
 import type { FillResult, ListingNeeds } from '@sepia/contracts'
-import { CLOSED, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
+import { CLOSED, DAY, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { applyEffects, bounceRequest, describeOutcomes, isDeadRecipient, sendLetter } from './effects.ts'
-import { linkLadder, outageWakeAt } from './form-ladder.ts'
-import { fillOnce, linksIn, markStuck, pickLinks, runConfirm, runForm } from './forms.ts'
+import { linkLadder, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
+import { afterOutage, fillOnce, linksIn, markStuck, pickLinks, runConfirm, runForm, waitWords } from './forms.ts'
 import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
-import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, quoteFound, type InboxItem, type Turn } from './turn.ts'
+import { applyReply, browserGate, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, gateRefusal, iso, optOutDue, quoteFound, type InboxItem, type Turn } from './turn.ts'
 
 export { FORM_GOAL, VERIFY_GOAL, linksIn } from './forms.ts'
 
@@ -198,7 +198,15 @@ const recordReply = removalTool({
     // confirmation link can be opened in any later turn. Only https links on the broker's own domains, in this mail.
     const asked = await turn.store.getRequest(turn.userId, item.ref)
     const broker = asked ? turn.brokers.get(asked.brokerId) : undefined
-    const links = broker && (kind === 'wants_form' || kind === 'verify_link') ? pickLinks(item.mail, broker, kind, url) : []
+    let links = broker && (kind === 'wants_form' || kind === 'verify_link') ? pickLinks(item.mail, broker, kind, url) : []
+    // "Use our form at <the address we already tried>" is not a new address: it must not start the tries over, or a
+    // broker's automatic reply could keep one form going for ever.
+    if (kind === 'wants_form' && links.length && turn.store.formAttempts) {
+      const runs = (await turn.store.formAttempts(turn.userId)).filter((a) => a.ref === item.ref && (a.kind ?? 'form') === 'form' && a.at >= (asked?.retryFrom ?? 0))
+      const sinceSubmit = runs.slice(runs.map((a) => a.outcome).lastIndexOf('submitted') + 1)
+      const tried = new Set(sinceSubmit.map((a) => a.startUrl))
+      if (links.every((u) => tried.has(u))) links = []
+    }
     const r = await applyReply(turn, item, kind, quote, links)
     const short = quote.length > 120 ? quote.slice(0, 117) + '…' : quote
     if (kind === 'verify_link' && !links.length) {
@@ -206,7 +214,7 @@ const recordReply = removalTool({
       const stuck = await turn.store.getRequest(turn.userId, r.ref)
       const ctx = stuck ? effectContext(turn, stuck) : null
       if (stuck?.state === 'verify_needed' && ctx) {
-        const out = await markStuck(turn, ctx, 'verify_failed')
+        const out = await markStuck(turn, ctx, 'verify_link_offsite')
         return { ok: true, result: `Recorded verify_link for ${r.ref} (${r.broker}), but the email holds no link on ${r.broker}'s own domains that may be opened. ${out.result}`, summary: `${r.broker} replied: verify link ("${short}"). ${out.summary}`, ref: r.ref }
       }
     }
@@ -265,7 +273,7 @@ const openVerificationLink = removalTool({
     const attempts = turn.store.formAttempts ? await turn.store.formAttempts(turn.userId) : []
     const ladder = linkLadder(attempts, ref, url ? [url] : links, turn.now, request.retryFrom ?? 0)
     if (!ladder.next) {
-      if (linkLadder(attempts, ref, links, turn.now, request.retryFrom ?? 0).stop) return markStuck(turn, ctx, 'verify_failed')
+      if (linkLadder(attempts, ref, links, turn.now, request.retryFrom ?? 0).stop) return markStuck(turn, ctx, links.length ? 'verify_failed' : 'verify_link_offsite')
       if (ladder.retryAt) return fail(`Not yet: code opens that link again at ${new Date(ladder.retryAt).toISOString()}. Nothing more to do now.`, `${broker.name}'s confirmation link is tried again later.`, ref)
       return fail(`That link was already opened; a link is never opened twice. Code handles what is left for ${ref}.`, `Did not open ${broker.name}'s confirmation link a second time.`, ref)
     }
@@ -319,7 +327,7 @@ async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: str
 const peopleSearchOptOut = removalTool({
   name: 'people_search_opt_out',
   description:
-    "Submit a people-search site's own opt-out form for one approved listing. Code supplies the listing URL and the only values the browser may type. Two tries (the second on the stronger browser model); a failed round is retried later with backoff, and only a phone call, an account, an ID demand or used-up retries go to the customer.",
+    "Submit a people-search site's own opt-out form for one approved listing. Code supplies the listing URL and the only values the browser may type. Two tries (the second on the stronger browser model); a failed round is retried later with backoff, and only a phone call, an account or used-up retries go to the customer. A submit the site's page did not confirm waits for the site's email and is tried once more.",
   schema: z.object({ listingId: z.string().min(1).max(80) }),
   async run({ listingId }, turn) {
     const s = turn.store
@@ -330,9 +338,13 @@ const peopleSearchOptOut = removalTool({
     if (!listing) return fail(`No listing ${listingId}.`)
     const site = getSite(listing.siteId)
     if (!site) return fail(`Unknown site ${listing.siteId}.`)
-    if (!OPT_OUT_DUE.includes(listing.status) || !listing.approved)
+    // `awaiting_email` with a retry time: an earlier submit was not confirmed and the site's email never came.
+    const secondTry = listing.status === 'awaiting_email' && listing.retryAt !== null
+    if ((!OPT_OUT_DUE.includes(listing.status) && !secondTry) || !listing.approved)
       return fail(`Listing ${listingId} is ${listing.status}${listing.approved ? '' : ' and not approved'}. Nothing to submit.`, `Refused an opt-out on ${site.name}: that listing is not approved.`)
-    if (listing.retryAt !== null && listing.retryAt > turn.now) return fail(`${site.name}'s opt-out is waiting to retry at ${new Date(listing.retryAt).toISOString()}.`)
+    if (!optOutDue(listing, turn.now)) return fail(`${site.name}'s opt-out is waiting to retry at ${new Date(listing.retryAt ?? turn.now).toISOString()}.`)
+    const held = gateRefusal(turn, await browserGate(turn), `${site.name}'s opt-out`)
+    if (held) return fail(held.result, held.summary)
 
     /** One clear task, one action, linked to the listing (its answer is applied by the API). */
     const handOff = async (reason: ListingNeeds | 'failed', tries = 0) => {
@@ -371,12 +383,10 @@ const peopleSearchOptOut = removalTool({
       const result = await fillOnce(turn, { url, values, goal: OPT_OUT_GOAL, kind: 'form', jobKey, timeoutSeconds: 300, ...(model ? { model } : {}) })
       await s.addOptOutRun(turn.userId, listingId, { kind: 'opt_out', result, dryRun: false })
       if (result.outcome === 'unavailable') {
-        // Our own outage is not the site's failure: no failed round, no hand-off. Tried again within the hour.
-        const retryAt = outageWakeAt(turn.now, listingId)
+        // Our own outage is not the site's failure: no failed round, no hand-off. The wait grows while it lasts.
+        const retryAt = await afterOutage(turn, listingId, 1, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
         await s.setListingStatus(turn.userId, listingId, listing.status, { retryAt })
-        await turn.store.scheduleWake(turn.userId, retryAt, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
-        turn.wakes.push(retryAt)
-        return fail(`Sepia's browser was not available, so ${site.name}'s opt-out was not tried. This does not count against the site. Will retry at ${new Date(retryAt).toISOString()}.`, `Sepia's browser was not available, so ${site.name}'s opt-out was not tried. Trying again within the hour.`)
+        return fail(`Sepia's browser was not available, so ${site.name}'s opt-out was not tried. This does not count against the site. Will retry at ${new Date(retryAt).toISOString()}. Do not call browser tools again in this turn.`, `Sepia's browser was not available, so ${site.name}'s opt-out was not tried. Trying again ${waitWords(retryAt - turn.now)}.`)
       }
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       tries.push(result)
@@ -393,6 +403,29 @@ const peopleSearchOptOut = removalTool({
       }
       // The form may have been sent: it is never sent a second time straight away.
       if (result.outcome === 'unconfirmed' || result.submitPressed) break
+    }
+
+    const lastTry = tries[tries.length - 1]
+    const maybeSent = !!lastTry && (lastTry.outcome === 'unconfirmed' || lastTry.submitPressed === true)
+    // The one more try after an unconfirmed submit did not succeed either (or a site that sends no email was not
+    // confirmed twice). A third copy helps nobody, and the customer cannot tell more than we can: it stops here for the
+    // operator, and the next scan shows whether the listing is gone.
+    if (secondTry || (maybeSent && site.confirmation === 'none' && listing.attempts > 0)) {
+      await s.setListingStatus(turn.userId, listingId, 'failed', { retryAt: null })
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_unconfirmed', ref: null, summary: `${site.name}'s opt-out was tried again and its website still did not confirm it. Sepia stops here. The next scan shows whether your listing is gone.`, data: { listingId, siteId: site.id, final: true, outcomes: tries.map((t) => t.outcome) } })
+      return fail(`${site.name}'s opt-out was not confirmed after the second try (${tries.map((t) => t.outcome).join(', ')}). Stopped: no third copy is sent and the customer is not asked. Nothing more to do for it.`, `${site.name}'s opt-out was not confirmed after a second try. Sepia stops here; the next scan shows whether the listing is gone.`)
+    }
+    if (maybeSent) {
+      // Not a failed round: the opt-out may have gone through. Wait for the site's email (it is matched to this
+      // listing while it waits), and try once more only if none comes.
+      const retryAt = turn.now + UNCONFIRMED_WAIT_DAYS * DAY
+      if (site.confirmation === 'none') await s.setListingStatus(turn.userId, listingId, listing.status, { attempts: listing.attempts + 1, retryAt })
+      else await s.setListingStatus(turn.userId, listingId, 'awaiting_email', { retryAt, needs: null })
+      await turn.store.scheduleWake(turn.userId, retryAt, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
+      turn.wakes.push(retryAt)
+      const next = `${site.confirmation === 'none' ? 'Trying' : 'Waiting for its email, and trying'} once more on ${iso(retryAt)} if nothing shows it worked.`
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_unconfirmed', ref: null, summary: `${site.name}'s opt-out may have been sent, but its page did not confirm it. ${next}`, data: { listingId, siteId: site.id, final: false, reason: lastTry?.reason ?? null } })
+      return fail(`${site.name}'s opt-out may have been sent, but its page did not confirm it (${lastTry?.reason ?? 'no evidence'}). It is NOT counted as submitted and is not sent again now. Code waits for the site's email and tries once more on ${iso(retryAt)}.`, `${site.name}'s opt-out may have been sent, but its page did not confirm it. Waiting; trying once more on ${iso(retryAt)}.`)
     }
 
     // A failed round: back off and try again later (layout changes, CAPTCHAs and timeouts are often passing).
@@ -427,6 +460,8 @@ const openPeopleSearchLink = removalTool({
     if (!AWAITING_MAIL.includes(listing.status)) return fail(`No opt-out is pending on ${site.name} for that listing.`, `Refused a link: no opt-out pending on ${site.name}.`)
     if (!linkAllowed(url, siteAsBroker(site))) return fail(`Refused: that link is not an https link on ${site.name}'s own domains.`, `Refused to open a link that is not on ${site.name}'s domain.`)
     if (!linksIn(item.mail).includes(url)) return fail(`Refused: that exact link is not in message ${messageId}.`, `Refused to open a link that was not in ${site.name}'s email.`)
+    const held = gateRefusal(turn, await browserGate(turn), `${site.name}'s confirmation link`)
+    if (held) return fail(held.result, held.summary)
 
     const hints = site.formRequires ? ((await s.getSearchHints?.(turn.userId)) ?? {}) : {}
     let result: FillResult | null = null
@@ -438,10 +473,8 @@ const openPeopleSearchLink = removalTool({
       await s.addOptOutRun(turn.userId, listing.id, { kind: 'verify', result, dryRun: false })
       if (result.outcome === 'unavailable') {
         // Our outage: the link was not opened and the email is kept for the next run.
-        const retryAt = outageWakeAt(turn.now, listing.id)
-        await turn.store.scheduleWake(turn.userId, retryAt, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
-        turn.wakes.push(retryAt)
-        return fail(`Sepia's browser was not available, so ${site.name}'s link was not opened. Will retry within the hour.`, `Sepia's browser was not available, so ${site.name}'s confirmation link was not opened. Trying again within the hour.`)
+        const retryAt = await afterOutage(turn, listing.id, 1, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
+        return fail(`Sepia's browser was not available, so ${site.name}'s link was not opened. Will retry at ${new Date(retryAt).toISOString()}. Do not call browser tools again in this turn.`, `Sepia's browser was not available, so ${site.name}'s confirmation link was not opened. Trying again ${waitWords(retryAt - turn.now)}.`)
       }
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       // Many confirmation links work once: a link whose page was reached is never opened a second time.
@@ -450,7 +483,7 @@ const openPeopleSearchLink = removalTool({
     await s.markHandled(turn.userId, messageId)
     turn.handled.add(messageId)
     if (result?.outcome === 'submitted') {
-      await s.setListingStatus(turn.userId, listing.id, 'opted_out')
+      await s.setListingStatus(turn.userId, listing.id, 'opted_out', { retryAt: null })
       await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opted_out', ref: null, summary: `Confirmed the removal with ${site.name}. A monthly re-scan checks it stays gone.`, data: { listingId: listing.id, siteId: site.id } })
       return { ok: true, result: `Confirmed the opt-out on ${site.name}.`, summary: `Confirmed the removal with ${site.name}.` }
     }

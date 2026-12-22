@@ -15,6 +15,8 @@ export interface FormAttempt {
   finalUrl?: string | null
   submitPressed?: boolean
   missing?: readonly string[]
+  /** The short fixed word the run ended with (`abandoned`, `model_error`, ...). */
+  reason?: string | null
 }
 
 const HOUR = 3_600_000
@@ -34,18 +36,61 @@ export const FORM_MAX_ANSWERED_ROUNDS = 2
  */
 export const UNCONFIRMED_WAIT_DAYS = 5
 export const FORM_MAX_UNCONFIRMED = 2
-/** Our own outage (browser, model, queue): tried again this soon, and never counted against the broker. */
-export const OUTAGE_RETRY_MS = 15 * 60_000
+/**
+ * Our own outage (browser, model, queue) is never counted against the broker. It is tried again after these waits, by
+ * outages in a row: soon at first, then once a day for as long as it lasts. Each try wakes an agent turn, so an outage
+ * that lasts a week costs seven tries per customer, not seven hundred.
+ */
+export const OUTAGE_BACKOFF_MS = [15 * 60_000, HOUR, 4 * HOUR, DAY] as const
+export const OUTAGE_RETRY_MS = OUTAGE_BACKOFF_MS[0]
 const OUTAGE_SPREAD_MS = 15 * 60_000
+/** This many outages in a row and the operator is told once (an event, counted in the removals report). */
+export const OUTAGE_ALERT_AFTER = 8
+/**
+ * Outages that say nothing about our service as a whole: this one job hung (cut off at the hard cap, or out of time
+ * before the model took a step). Once may be bad luck. Twice in a row for one request, it is that page: a failed round.
+ */
+export const HUNG_REASONS: readonly string[] = ['abandoned', 'timeout_before_start']
+
+/** The wait after `outages` outages in a row. */
+export function outageBackoff(outages: number): number {
+  return OUTAGE_BACKOFF_MS[Math.min(Math.max(1, outages), OUTAGE_BACKOFF_MS.length) - 1]!
+}
 
 /**
- * When to wake for another try after an outage: the wait, plus up to as much again that differs per request. When the
- * browser was simply busy, everyone turned away at the same minute must not come back at the same minute.
+ * When to wake for another try after an outage: the wait, plus up to fifteen minutes that differ per request. When
+ * the browser was simply busy, everyone turned away at the same minute must not come back at the same minute.
  */
-export function outageWakeAt(now: number, key: string): number {
+export function outageWakeAt(now: number, key: string, outages = 1): number {
   let h = 0
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0
-  return now + OUTAGE_RETRY_MS + (h % OUTAGE_SPREAD_MS)
+  return now + outageBackoff(outages) + (h % OUTAGE_SPREAD_MS)
+}
+
+export interface BrowserOutages {
+  /** The customer's latest browser runs in a row that our own side could not run (hung jobs aside). */
+  outages: number
+  /** When the last of them ended. 0 with none. */
+  lastAt: number
+}
+
+/** While this is in the future no browser job is started for the customer: the service was down a moment ago. */
+export function holdUntil(o: BrowserOutages): number {
+  return o.outages > 0 ? o.lastAt + outageBackoff(o.outages) : 0
+}
+
+/** The same count from a list of runs, oldest first (the memory store and tests; the database counts in SQL). */
+export function trailingOutages(runs: readonly { outcome: FormOutcome; at: number; reason?: string | null }[]): BrowserOutages {
+  let outages = 0
+  let lastAt = 0
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const r = runs[i]!
+    if (r.outcome !== 'unavailable') break
+    if (HUNG_REASONS.includes(r.reason ?? '')) continue
+    outages++
+    lastAt = Math.max(lastAt, r.at)
+  }
+  return { outages, lastAt }
 }
 /** Tries this close together are one round (a second try on the stronger model follows the first at once). */
 const ROUND_GAP_MS = 6 * HOUR
@@ -60,6 +105,8 @@ const DETAILS: readonly FormMissing[] = ['birth_date', 'birth_year', 'phone', 's
 export interface FormLadder {
   /** Failed rounds since the form last worked (or since the operator re-queued it). Outages are not rounds. */
   rounds: number
+  /** Outages of ours in a row since the last run that counts. */
+  outages: number
   /** The last run that counts: not an outage. */
   last: FormAttempt | null
   /** When the form may be tried next. Null: now. */
@@ -75,7 +122,12 @@ export function stuckReasonFor(last: Pick<FormAttempt, 'outcome' | 'missing'>): 
   if (last.outcome === 'not_found') return 'form_not_found'
   if (last.outcome === 'unconfirmed') return 'form_unconfirmed'
   if (last.outcome === 'needs_id') return 'id_demanded'
-  if (last.outcome === 'blocked') return (last.missing ?? []).some((m) => (DETAILS as readonly string[]).includes(m)) ? 'form_needs_detail' : 'form_blocked'
+  if (last.outcome === 'blocked') {
+    const missing = last.missing ?? []
+    if (missing.some((m) => (DETAILS as readonly string[]).includes(m))) return 'form_needs_detail'
+    // Counted apart: this is what speaking as an authorized agent costs, since Sepia uploads no document.
+    return missing.includes('authorization_document') ? 'form_wants_authorization' : 'form_blocked'
+  }
   return 'form_failing'
 }
 
@@ -89,12 +141,22 @@ export function formLadder(attempts: readonly FormAttempt[], ref: string, since 
   let last: FormAttempt | null = null
   let lastAt = 0
   let outageAt = 0
-  for (const a of attempts) {
-    if (a.ref !== ref || !isForm(a) || a.at < since) continue
+  let outages = 0
+  let hung = 0
+  for (const run of attempts) {
+    if (run.ref !== ref || !isForm(run) || run.at < since) continue
+    let a = run
     if (a.outcome === 'unavailable') {
-      outageAt = a.at
-      continue
-    }
+      hung = HUNG_REASONS.includes(a.reason ?? '') ? hung + 1 : 0
+      if (hung < 2) {
+        outageAt = a.at
+        outages++
+        continue
+      }
+      // The same job hung twice running: that is this form, not our service. It counts like any failed try.
+      a = { ...a, outcome: 'failed' }
+    } else hung = 0
+    outages = 0
     if (a.outcome === 'submitted' || a.outcome === 'needs_id') {
       // Sent, or answered by a demand that has its own path: whatever follows starts a fresh ladder.
       rounds = 0
@@ -109,12 +171,12 @@ export function formLadder(attempts: readonly FormAttempt[], ref: string, since 
     }
     lastAt = a.at
   }
-  const outageRetry = outageAt > lastAt ? outageAt + OUTAGE_RETRY_MS : 0
-  if (!last || rounds === 0) return { rounds: 0, last: null, retryAt: outageRetry || null, stop: null }
+  const outageRetry = outages > 0 ? outageAt + outageBackoff(outages) : 0
+  if (!last || rounds === 0) return { rounds: 0, outages, last: null, retryAt: outageRetry || null, stop: null }
   const limit = ANSWERS.includes(last.outcome) ? FORM_MAX_ANSWERED_ROUNDS : FORM_MAX_ROUNDS
-  if (rounds >= limit || unconfirmed >= FORM_MAX_UNCONFIRMED) return { rounds, last, retryAt: null, stop: stuckReasonFor(last) }
+  if (rounds >= limit || unconfirmed >= FORM_MAX_UNCONFIRMED) return { rounds, outages, last, retryAt: null, stop: stuckReasonFor(last) }
   const wait = last.outcome === 'unconfirmed' ? UNCONFIRMED_WAIT_DAYS : FORM_RETRY_DAYS[Math.min(rounds, FORM_RETRY_DAYS.length) - 1]!
-  return { rounds, last, retryAt: Math.max(last.at + wait * DAY, outageRetry), stop: null }
+  return { rounds, outages, last, retryAt: Math.max(last.at + wait * DAY, outageRetry), stop: null }
 }
 
 /** Form addresses that already answered "no form here" since `since`: the next try starts somewhere else. */
@@ -139,11 +201,14 @@ export function linkLadder(attempts: readonly FormAttempt[], ref: string, links:
   let retryAt: number | null = null
   for (const url of links) {
     const runs = attempts.filter((a) => a.ref === ref && a.kind === 'confirm' && a.at >= since && a.startUrl === url)
-    const counted = runs.filter((a) => a.outcome !== 'unavailable')
+    // A job that hung twice on this link is this link's failure; any other outage of ours is not a try.
+    const counted = runs.filter((a, i) => a.outcome !== 'unavailable' || (HUNG_REASONS.includes(a.reason ?? '') && runs.slice(0, i).some((b) => b.outcome === 'unavailable' && HUNG_REASONS.includes(b.reason ?? ''))))
     const lastRun = runs[runs.length - 1]
     const reached = counted.some((a) => /^https?:/i.test(a.finalUrl ?? '') && a.outcome !== 'captcha_failed')
     if (reached || counted.length >= LINK_MAX_TRIES) continue
-    const waitUntil = lastRun ? lastRun.at + (lastRun.outcome === 'unavailable' ? OUTAGE_RETRY_MS : LINK_RETRY_MS) : 0
+    let outages = 0
+    for (let i = runs.length - 1; i >= 0 && runs[i]!.outcome === 'unavailable'; i--) outages++
+    const waitUntil = lastRun ? lastRun.at + (outages > 0 ? outageBackoff(outages) : LINK_RETRY_MS) : 0
     if (waitUntil <= now) return { next: url, retryAt: null, stop: false }
     retryAt = retryAt === null ? waitUntil : Math.min(retryAt, waitUntil)
   }

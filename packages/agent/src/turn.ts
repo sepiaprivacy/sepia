@@ -6,7 +6,7 @@ import { CLOSED, DAY, transition, type ReplyKind, type Request, type RequestStat
 import type { BrokerDirectory } from './brokers.ts'
 import type { AgentConfig } from './config.ts'
 import { applyEffects, describeOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
-import { formLadder, linkLadder, type FormAttempt } from './form-ladder.ts'
+import { formLadder, holdUntil, linkLadder, type BrowserOutages, type FormAttempt } from './form-ladder.ts'
 import { AWAITING_MAIL, isPeopleSearchRef, listingIdOfRef, OPT_OUT_DUE, type AgentListing, type PeopleSearchAgentStore } from './people-search.ts'
 import type { PeopleSearchMode } from '@sepia/contracts'
 
@@ -22,6 +22,17 @@ export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
   formAttempts?(userId: string): Promise<FormAttempt[]>
   /** Forms that fail for every customer right now: not tried, so nobody pays to find out again. */
   deadEnds?(at?: number): Promise<{ brokers: ReadonlySet<string> }>
+  /**
+   * This customer's latest browser runs in a row (forms, confirmation links, people-search opt-outs) that our own
+   * side could not run. While they pile up, browser work waits longer and longer (form-ladder.ts `holdUntil`).
+   */
+  browserOutages?(userId: string): Promise<BrowserOutages>
+  /**
+   * Model spend recorded for this profile since `since`, in US dollars. Today that is every browser run (forms,
+   * confirmation links, people-search searches and opt-outs); a ledger that also records the agent's own model calls
+   * adds them here.
+   */
+  modelSpend?(userId: string, since: number): Promise<number>
 }
 
 export interface InboxItem {
@@ -87,6 +98,48 @@ export function effectContext(turn: Turn, request: Request, agentRunning = true)
 
 export const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
+export interface BrowserGate {
+  /** No browser job starts before this time: our own browser or model was down a moment ago. 0: no hold. */
+  heldUntil: number
+  /** Outages in a row behind the hold. */
+  outages: number
+  /** This profile reached its spend cap: no browser job starts until its spend is back under it. */
+  overBudget: boolean
+}
+
+const MONTH = 30 * DAY
+const YEAR = 365 * DAY
+
+/**
+ * May a browser job start for this customer now? Checked by code before every job, and before the model is asked to
+ * do browser work at all: a job that cannot run must not cost an agent turn to find that out again.
+ */
+export async function browserGate(turn: Turn): Promise<BrowserGate> {
+  const { spendCapMonthUsd: month, spendCapYearUsd: year } = turn.config
+  const [o, spentMonth, spentYear] = await Promise.all([
+    turn.store.browserOutages ? turn.store.browserOutages(turn.userId) : { outages: 0, lastAt: 0 },
+    turn.store.modelSpend && month > 0 ? turn.store.modelSpend(turn.userId, turn.now - MONTH) : 0,
+    turn.store.modelSpend && year > 0 ? turn.store.modelSpend(turn.userId, turn.now - YEAR) : 0,
+  ])
+  const until = holdUntil(o)
+  return { heldUntil: until > turn.now ? until : 0, outages: o.outages, overBudget: (month > 0 && spentMonth >= month) || (year > 0 && spentYear >= year) }
+}
+
+/** Why no browser job starts now, for the model and for the activity feed. Null: one may start. */
+export function gateRefusal(turn: Turn, gate: BrowserGate, what: string): { result: string; summary: string } | null {
+  if (gate.overBudget)
+    return {
+      result: `Not started: this profile has reached its spend cap ($${turn.config.spendCapMonthUsd} in 30 days, $${turn.config.spendCapYearUsd} in a year). No browser job runs until its spend is back under the cap. Nothing more to do for ${what}.`,
+      summary: `Held ${what}: this profile reached its spend cap for automated browser work. Letters and deadlines go on.`,
+    }
+  if (gate.heldUntil)
+    return {
+      result: `Not started: Sepia's browser was not available a moment ago (our side, not the site's). Code tries again at ${new Date(gate.heldUntil).toISOString()}. Do not call browser tools again in this turn.`,
+      summary: `Sepia's browser is not available, so ${what} was not tried. Trying again later.`,
+    }
+  return null
+}
+
 function brokerLabel(turn: Turn, r: Request) {
   const b = turn.brokers.get(r.brokerId)
   return b ? b.name : r.brokerId
@@ -112,6 +165,18 @@ export interface Due {
   psMode: PeopleSearchMode
   optOuts: AgentListing[]
   psMail: number
+  /** Why no browser work is listed, when none may start (an outage of ours, or the profile's spend cap). */
+  gate: BrowserGate
+}
+
+/**
+ * An opt-out is due for an approved listing that was never submitted, and for one whose submit the site's page did not
+ * confirm once the wait for the site's email has passed (`awaiting_email` with a `retryAt`: one more try).
+ */
+export function optOutDue(l: Pick<AgentListing, 'status' | 'approved' | 'retryAt'>, now: number): boolean {
+  if (!l.approved) return false
+  if (l.status === 'awaiting_email') return l.retryAt !== null && l.retryAt <= now
+  return OPT_OUT_DUE.includes(l.status) && (l.retryAt === null || l.retryAt <= now)
 }
 
 /** A listing handed to the customer (manual, failed) leaves OPT_OUT_DUE, so it is never retried behind their back. */
@@ -120,7 +185,7 @@ async function peopleSearchDue(turn: Turn, inbound: { id: string; ref: string | 
   if (!s.peopleSearchMode || !s.listListings) return { psMode: 'dry_run' as const, optOuts: [], psMail: 0 }
   const [psMode, listings] = await Promise.all([s.peopleSearchMode(turn.userId), s.listListings(turn.userId, [...OPT_OUT_DUE, ...AWAITING_MAIL])])
   const awaiting = new Set(listings.filter((l) => AWAITING_MAIL.includes(l.status)).map((l) => l.id))
-  const optOuts = psMode === 'dry_run' ? [] : listings.filter((l) => OPT_OUT_DUE.includes(l.status) && l.approved && (l.retryAt === null || l.retryAt <= turn.now))
+  const optOuts = psMode === 'dry_run' ? [] : listings.filter((l) => optOutDue(l, turn.now))
   const psMail = inbound.filter((m) => m.authentic && isPeopleSearchRef(m.ref) && awaiting.has(listingIdOfRef(m.ref)) && !turn.handled.has(m.id)).length
   return { psMode, optOuts, psMail }
 }
@@ -131,14 +196,18 @@ function hasFormUrl(turn: Turn, r: Request): boolean {
 }
 
 export async function computeDue(turn: Turn): Promise<Due> {
-  const [requests, inbound, tasks, attempts, dead] = await Promise.all([
+  const [requests, inbound, tasks, attempts, dead, gate] = await Promise.all([
     turn.store.listRequests(turn.userId),
     turn.store.unhandledInbound(turn.userId),
     turn.store.openTasks ? turn.store.openTasks(turn.userId) : Promise.resolve([] as Task[]),
     turn.store.formAttempts ? turn.store.formAttempts(turn.userId) : Promise.resolve([] as FormAttempt[]),
     turn.store.deadEnds ? turn.store.deadEnds(turn.now) : Promise.resolve({ brokers: new Set<string>() }),
+    browserGate(turn),
   ])
-  const ps = await peopleSearchDue(turn, inbound)
+  // While our own browser is down, or the profile is over its spend cap, no browser step is work for the model.
+  const open = !gate.heldUntil && !gate.overBudget
+  const found = await peopleSearchDue(turn, inbound)
+  const ps = open ? found : { ...found, optOuts: [], psMail: 0 }
   const waitingOnCustomer = new Set(tasks.filter((t) => t.status === 'open' && t.ref).map((t) => t.ref))
   const contacted = new Set(requests.map((r) => r.brokerId))
   const counts: Partial<Record<RequestState, number>> = {}
@@ -149,13 +218,17 @@ export async function computeDue(turn: Turn): Promise<Due> {
   const firstForms = requests.filter((r) => r.state === 'draft' && r.channel === 'form' && hasFormUrl(turn, r))
   // An outage of ours is not a try: it does not use up the day's forms.
   const triedToday = new Set(attempts.filter((a) => a.at >= dayStart(turn.now) && a.outcome !== 'unavailable' && a.kind !== 'confirm').map((a) => a.ref)).size
-  const due = (r: Request) => {
-    const ladder = formLadder(attempts, r.ref, r.retryFrom ?? 0)
-    return !ladder.stop && (ladder.retryAt ?? 0) <= turn.now
-  }
-  const forms = [...requests.filter((r) => r.state === 'form_needed'), ...(approved ? firstForms : [])]
-    .filter((r) => !waitingOnCustomer.has(r.ref) && !dead.brokers.has(r.brokerId) && due(r))
-    .slice(0, Math.max(0, turn.config.formsPerDay - triedToday))
+  const ladders = new Map<string, ReturnType<typeof formLadder>>()
+  const ladderOf = (r: Request) => ladders.get(r.ref) ?? ladders.set(r.ref, formLadder(attempts, r.ref, r.retryFrom ?? 0)).get(r.ref)!
+  const due = (r: Request) => !ladderOf(r).stop && (ladderOf(r).retryAt ?? 0) <= turn.now
+  // A form that last met an outage of ours goes behind the others: if it is that one page that breaks our browser,
+  // it must not keep every other form waiting.
+  const forms = !open
+    ? []
+    : [...requests.filter((r) => r.state === 'form_needed'), ...(approved ? firstForms : [])]
+        .filter((r) => !waitingOnCustomer.has(r.ref) && !dead.brokers.has(r.brokerId) && due(r))
+        .sort((a, b) => ladderOf(a).outages - ladderOf(b).outages)
+        .slice(0, Math.max(0, turn.config.formsPerDay - triedToday))
   // A confirmation link is due when the broker gave one we may open and it has not been opened yet.
   const verify = requests.filter((r) => r.state === 'verify_needed' && !waitingOnCustomer.has(r.ref))
   return {
@@ -168,11 +241,12 @@ export async function computeDue(turn: Turn): Promise<Due> {
     forms,
     formsWaiting: approved ? firstForms.length + requests.filter((r) => r.state === 'form_needed').length : 0,
     verify,
-    links: verify.filter((r) => linkLadder(attempts, r.ref, r.links ?? [], turn.now, r.retryFrom ?? 0).next !== null),
+    links: open ? verify.filter((r) => linkLadder(attempts, r.ref, r.links ?? [], turn.now, r.retryFrom ?? 0).next !== null) : [],
     overdue: requests.filter((r) => !CLOSED.has(r.state) && r.dueAt !== undefined && r.dueAt <= turn.now),
     counts,
     total: requests.length,
     ...ps,
+    gate,
   }
 }
 
@@ -209,6 +283,8 @@ export function describeDue(turn: Turn, due: Due): string {
     lines.push(`People-search opt-outs the customer approved (call people_search_opt_out for each): ${due.optOuts.slice(0, 10).map((l) => `${l.id} (${l.siteId})`).join(', ')}${due.optOuts.length > 10 ? `, and ${due.optOuts.length - 10} more` : ''}.`)
   if (due.psMail) lines.push(`People-search confirmation mail: ${due.psMail}. Call read_inbox, then open_people_search_link for the confirmation link in each.`)
   if (due.psMode === 'dry_run' && turn.store.listListings) lines.push('People-search is in dry-run mode: nothing is submitted to people-search sites.')
+  if (due.gate.overBudget) lines.push('This profile reached its spend cap: no web form, confirmation link or people-search step is started. Do not call those tools.')
+  else if (due.gate.heldUntil) lines.push(`Sepia's own browser was not available a moment ago: web forms, confirmation links and people-search steps wait until ${new Date(due.gate.heldUntil).toISOString()}. Do not call those tools now.`)
   const states = Object.entries(due.counts).map(([s, n]) => `${s} ${n}`).join(', ')
   lines.push(`Requests: ${due.total}${states ? ` (${states})` : ''}. ${due.formsWaiting} web forms still to submit; code decides which are due.`)
   if (!hasWork(due)) lines.push('Nothing is due now. Stop.')
@@ -304,8 +380,10 @@ export async function applyReply(turn: Turn, item: InboxItem, kind: ReplyKind, q
 async function confirmFormByMail(turn: Turn, request: Request, ctx: EffectContext, kind: ReplyKind): Promise<Request> {
   const waiting = request.state === 'form_needed' || (request.state === 'draft' && request.channel === 'form') || (request.state === 'stuck' && request.stuckReason === 'form_unconfirmed')
   if (!waiting || kind === 'wants_form' || kind === 'unclear' || !turn.store.formAttempts) return request
+  // Only a form that code saw being sent: a button was pressed and the page then proved nothing. A run that claimed a
+  // submit with nothing pressed never left the browser, and no email can make it sent.
   const last = formLadder(await turn.store.formAttempts(turn.userId), request.ref, request.retryFrom ?? 0).last
-  if (last?.outcome !== 'unconfirmed' && request.state !== 'stuck') return request
+  if (last?.outcome !== 'unconfirmed' || last.submitPressed !== true) return request
   const t = transition(request, { type: 'form_submitted', at: turn.now })
   await turn.store.saveRequest(turn.userId, t.request)
   await applyEffects(t.effects, { ...ctx, request: t.request })
