@@ -7,7 +7,7 @@ import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { applyEffects, bounceRequest, describeOutcomes, isDeadRecipient, sendLetter } from './effects.ts'
-import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
+import { AWAITING_MAIL, checkPick, handoffTask, identifyFacts, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE, type AgentListing, type PickCheck } from './people-search.ts'
 import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, formRetryAt, iso, quoteFound, type InboxItem, type Turn } from './turn.ts'
 
 export interface ToolRun {
@@ -142,10 +142,21 @@ const readInbox = tool({
         if (turn.only) continue
         const listing = await turn.store.getListing?.(turn.userId, listingIdOfRef(m.ref))
         const site = listing ? getSite(listing.siteId) : undefined
-        if (!listing || !site || !AWAITING_MAIL.includes(listing.status)) continue
+        if (!listing || !site || !AWAITING_MAIL.includes(listing.status)) {
+          // Its listing no longer waits for mail (already confirmed, or handed on). Closed, so it is not read again
+          // on every turn; the activity feed keeps the trace.
+          await closePeopleSearchMail(turn, m.id, site?.name, 'no opt-out is waiting for it', listing)
+          continue
+        }
+        const links = linksIn(m.mail).filter((u) => linkAllowed(u, siteAsBroker(site))).slice(0, 8)
+        if (!links.length) {
+          // Nothing in it may be opened (no https link on the site's own domains). The 48-hour deadline then retries the opt-out.
+          await closePeopleSearchMail(turn, m.id, site.name, "it has no link on the site's own domains", listing)
+          continue
+        }
         const item = { id: m.id, ref: m.ref, mail: m.mail }
         turn.seen.set(m.id, item)
-        psItems.push({ ...item, site: site.name, links: linksIn(m.mail).filter((u) => linkAllowed(u, siteAsBroker(site))).slice(0, 8) })
+        psItems.push({ ...item, site: site.name, links })
         continue
       }
       if (turn.only && !turn.only.has(m.id)) continue
@@ -344,6 +355,34 @@ async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: str
   return `Refused in writing to ${broker.name} (${t.request.ref}): ${out}.`
 }
 
+/** A people-search confirmation email nothing can be done with: marked handled and written down, never left unread. */
+async function closePeopleSearchMail(turn: Turn, messageId: string, siteName: string | undefined, why: string, listing: AgentListing | null | undefined) {
+  await turn.store.markHandled(turn.userId, messageId)
+  turn.handled.add(messageId)
+  await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'ps_mail_closed', ref: null, summary: `Set aside an email from ${siteName ?? 'a people-search site'}: ${why}.`, data: { messageId, listingId: listing?.id ?? null, siteId: listing?.siteId ?? null } })
+}
+
+/**
+ * The run could not show it acted on the approved record: several records fit, or the one it chose is not confirmed as
+ * the listing. Sepia never guesses between people, so the listing stops here and the customer is asked once. A form
+ * that was already submitted is not counted, and its confirmation email is never opened.
+ */
+async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string, pick: Extract<PickCheck, { ok: false }>, submitted: boolean): Promise<ToolRun> {
+  const s = turn.store
+  await s.setListingStatus!(turn.userId, listingId, 'manual', { needs: 'pick', retryAt: null })
+  const taskId = await s.addTask(turn.userId, { ref: null, ...handoffTask('pick', site) })
+  await s.setListingTask!(turn.userId, listingId, taskId)
+  const what = pick.reason === 'ambiguous' ? `more than one record on ${site.name} could be you` : `the record chosen on ${site.name} could not be confirmed as yours`
+  await s.addEvent(turn.userId, {
+    actor: 'agent',
+    kind: 'ps_pick_unconfirmed',
+    ref: null,
+    summary: `Stopped ${site.name}'s opt-out: ${what}.${submitted ? ' The form had been sent; it is not counted, and its confirmation is not opened.' : ' Nothing was sent.'}`,
+    data: { listingId, siteId: site.id, reason: pick.reason, submitted },
+  })
+  return fail(`Stopped: ${pick.detail} Asked the customer; do not retry this listing.`, `Stopped ${site.name}'s opt-out: ${what}. Asked the customer.`)
+}
+
 const peopleSearchOptOut = removalTool({
   name: 'people_search_opt_out',
   description:
@@ -390,19 +429,24 @@ const peopleSearchOptOut = removalTool({
       return fail(`${site.name}'s opt-out requires ${NEEDS_LABEL[missing]}, which the customer has not given. Asked them.`, `${site.name}'s opt-out needs ${NEEDS_LABEL[missing]}; asked the customer.`)
     }
     const values = optOutValues(turn.profile, listing.listingUrl, site, hints)
+    // What the approved listing showed, so the right record is recognised where the form lists several. Never typed.
+    const identify = identifyFacts(listing)
     const url = optOutTarget(site)
     const tries: FillResult[] = []
     for (let attempt = 0; attempt < 2; attempt++) {
       // The second try uses the stronger browser model, as a person would take more care the second time.
       const model = attempt === 1 ? turn.config.browserModelStrong : undefined
-      const result = await fillOnce(turn, { url, values, goal: OPT_OUT_GOAL, timeoutSeconds: 300, ...(model ? { model } : {}) })
+      const result = await fillOnce(turn, { url, values, identify, goal: OPT_OUT_GOAL, timeoutSeconds: 300, ...(model ? { model } : {}) })
       await s.addOptOutRun(turn.userId, listingId, { kind: 'opt_out', result, dryRun: false })
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       tries.push(result)
+      // Code, not the model, decides whether the right record was acted on.
+      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(listing, site, result, turn.now) : null
+      if (pick && !pick.ok) return stopOnPick(turn, site, listingId, pick, result.outcome === 'submitted')
       if (result.outcome === 'submitted') {
         const next = site.confirmation === 'none' ? 'submitted' : 'awaiting_email'
-        await s.setListingStatus(turn.userId, listingId, next, { retryAt: null, needs: null })
-        await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_submitted', ref: null, summary: `Asked ${site.name} to remove your listing.${next === 'awaiting_email' ? ' Waiting for its confirmation email.' : ''}`, data: { listingId, siteId: site.id } })
+        await s.setListingStatus(turn.userId, listingId, next, { retryAt: null, needs: null, submittedAt: turn.now, confirmMailAt: null })
+        await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_submitted', ref: null, summary: `Asked ${site.name} to remove your listing.${next === 'awaiting_email' ? ' Waiting for its confirmation email.' : ' A later scan checks that it is gone.'}`, data: { listingId, siteId: site.id, pick: pick?.ok ? pick.by : null } })
         return { ok: true, result: `Submitted ${site.name}'s opt-out for ${listingId}.${next === 'awaiting_email' ? ' A confirmation email should arrive in the Sepia mailbox.' : ''}`, summary: `Submitted ${site.name}'s opt-out.` }
       }
       if (result.outcome === 'needs_id') {
@@ -450,16 +494,24 @@ const openPeopleSearchLink = removalTool({
     for (let attempt = 0; attempt < 2 && result?.outcome !== 'submitted'; attempt++) {
       const model = attempt === 1 ? turn.config.browserModelStrong : undefined
       // Many sites' links open the real removal form: the same minimal values as the opt-out, never more.
-      result = await fillOnce(turn, { url, values: optOutValues(turn.profile, listing.listingUrl, site, hints), goal: OPT_OUT_CONFIRM_GOAL, timeoutSeconds: 240, ...(model ? { model } : {}) })
+      result = await fillOnce(turn, { url, values: optOutValues(turn.profile, listing.listingUrl, site, hints), identify: identifyFacts(listing), goal: OPT_OUT_CONFIRM_GOAL, timeoutSeconds: 240, ...(model ? { model } : {}) })
       await s.addOptOutRun(turn.userId, listing.id, { kind: 'verify', result, dryRun: false })
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
+      // The page behind the link may be the real removal form with a list to choose from: the same check as the opt-out.
+      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(listing, { needsListingUrl: 'unknown' }, result, turn.now) : null
+      if (pick && !pick.ok) {
+        await s.markHandled(turn.userId, messageId)
+        turn.handled.add(messageId)
+        return stopOnPick(turn, site, listing.id, pick, result.outcome === 'submitted')
+      }
     }
     await s.markHandled(turn.userId, messageId)
     turn.handled.add(messageId)
     if (result?.outcome === 'submitted') {
+      // The site has confirmed the request. Whether the listing is really gone is only known once its page is read again.
       await s.setListingStatus(turn.userId, listing.id, 'opted_out')
-      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opted_out', ref: null, summary: `Confirmed the removal with ${site.name}. A monthly re-scan checks it stays gone.`, data: { listingId: listing.id, siteId: site.id } })
-      return { ok: true, result: `Confirmed the opt-out on ${site.name}.`, summary: `Confirmed the removal with ${site.name}.` }
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opted_out', ref: null, summary: `${site.name} confirmed the removal request. Your agent checks the listing's page to see that it is really gone.`, data: { listingId: listing.id, siteId: site.id } })
+      return { ok: true, result: `Confirmed the opt-out on ${site.name}.`, summary: `${site.name} confirmed the removal request.` }
     }
     const taskId = await turn.store.addTask(turn.userId, { ref: null, kind: 'verify_email', title: `Click ${site.name}'s confirmation link`, body: `${site.name} emailed a confirmation link to your Sepia mailbox and the browser could not open it (${result?.outcome ?? 'failed'}). Open that email and click its link; that finishes the removal.`, options: ['I did it'] })
     await s.setListingTask?.(turn.userId, listing.id, taskId)

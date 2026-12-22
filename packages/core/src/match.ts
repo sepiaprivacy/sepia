@@ -96,8 +96,8 @@ export interface NameParts {
   last: string[]
   /** "Jr", "Sr", "II", "III", "IV", "V", or null. */
   suffix: string | null
-  /** The name as typed, without title or suffix, for search and opt-out forms: { first: "John", last: "Smith-Jones" }. */
-  typed: { first: string; last: string }
+  /** The name as typed, without title or suffix, for search and opt-out forms: { first: "John", last: "Smith-Jones", full: "John A Smith-Jones" }. */
+  typed: { first: string; last: string; full: string }
 }
 
 const bare = (token: string) => unaccent(token).toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '')
@@ -160,7 +160,7 @@ export function nameParts(full: string): NameParts | null {
     middle: given.slice(1).map((t) => t.key.replace(/-/g, '')),
     last,
     suffix,
-    typed: { first: first.raw, last: lastTokens.map((t) => t.raw).join(' ') },
+    typed: { first: first.raw, last: lastTokens.map((t) => t.raw).join(' '), full: [...given, ...lastTokens].map((t) => t.raw).join(' ') },
   }
 }
 

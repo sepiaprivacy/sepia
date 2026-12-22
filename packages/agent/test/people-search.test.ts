@@ -15,11 +15,17 @@ function withListing(s: ReturnType<typeof setup>, over: Partial<Parameters<typeo
 }
 
 describe('people-search helpers', () => {
-  it('mode defaults to dry_run; a typo never turns submitting on; the operator override wins', () => {
+  it('hosted defaults to approve, everywhere else to dry_run; a typo never turns submitting on; auto is the operator\'s, per profile', () => {
     expect(envPeopleSearchMode({})).toBe('dry_run')
-    expect(envPeopleSearchMode({ PEOPLE_SEARCH_MODE: 'AUTO' })).toBe('auto')
-    expect(envPeopleSearchMode({ PEOPLE_SEARCH_MODE: 'autoo' })).toBe('dry_run')
+    expect(envPeopleSearchMode({ MODE: 'self' })).toBe('dry_run')
+    expect(envPeopleSearchMode({ MODE: 'cloud' })).toBe('approve')
+    expect(envPeopleSearchMode({ MODE: 'self', PEOPLE_SEARCH_MODE: 'approve' })).toBe('approve')
+    expect(envPeopleSearchMode({ MODE: 'cloud', PEOPLE_SEARCH_MODE: 'dry_run' })).toBe('dry_run')
+    expect(envPeopleSearchMode({ MODE: 'cloud', PEOPLE_SEARCH_MODE: 'aprove' })).toBe('dry_run')
+    // Never a default for everyone: the environment cannot turn on removal without asking.
+    expect(envPeopleSearchMode({ MODE: 'cloud', PEOPLE_SEARCH_MODE: 'AUTO' })).toBe('approve')
     expect(effectiveMode({ PEOPLE_SEARCH_MODE: 'dry_run' }, 'approve')).toBe('approve')
+    expect(effectiveMode({ MODE: 'cloud' }, 'auto')).toBe('auto')
   })
 
   it('builds a search with only name, city and state (and age only when the site takes it)', () => {
