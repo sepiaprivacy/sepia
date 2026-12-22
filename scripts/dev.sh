@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Start Sepia locally.
-#   scripts/dev.sh           dev mode: Mailpit catches every letter (http://localhost:8025)
-#   scripts/dev.sh --self    self mode: your own mailbox (SMTP/IMAP) and OpenRouter key, web app on :8081
-#   scripts/dev.sh --web     dev mode, and also serve the static web export on :8081
-#   scripts/dev.sh --down    stop everything (data volumes are kept)
-# Checks prerequisites, creates .env from .env.example on first run (generating BETTER_AUTH_SECRET and
-# ENCRYPTION_KEY), builds the images and starts the stack in the background.
+#   scripts/dev.sh                       dev mode: Mailpit catches every letter (http://localhost:8025)
+#   scripts/dev.sh --self                self mode: your own mailbox (SMTP/IMAP) and model, web app on :8081
+#   scripts/dev.sh --self --own-browser  self mode, reading sites with a browser installed on this computer (needs uv)
+#   scripts/dev.sh --web                 dev mode, and also serve the static web export on :8081
+#   scripts/dev.sh --down                stop everything (data volumes are kept)
+# Checks prerequisites, creates .env from .env.example on first run (generating the secrets), builds the images and
+# starts the stack in the background. Safe to run again: after an update it rebuilds what changed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,18 +14,33 @@ cd "$ROOT"
 
 mode=dev
 web=false
+own_browser=false
+own_pidfile=.data/own-browser.pid
+own_log=.data/own-browser.log
+
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+warn() { printf '\033[33mnote:\033[0m %s\n' "$*"; }
+die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+
+# The browser service started by --own-browser runs on this computer, outside Docker; stop it with the stack.
+stop_own_browser() {
+  [ -f "$own_pidfile" ] || return 0
+  local pid
+  pid="$(cat "$own_pidfile")"
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null || true; fi
+  rm -f "$own_pidfile"
+}
+
 for arg in "$@"; do
   case "$arg" in
     --self) mode=self ;;
     --web) web=true ;;
-    --down) docker compose --profile dev --profile self --profile web down; exit 0 ;;
-    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --own-browser) own_browser=true ;;
+    --down) stop_own_browser; docker compose --profile dev --profile self --profile web down; exit 0 ;;
+    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
-
-say() { printf '\033[1m%s\033[0m\n' "$*"; }
-die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # ── prerequisites ─────────────────────────────────────────────────────────────────────────────────
 command -v docker >/dev/null 2>&1 || die "Docker is not installed. Get Docker Desktop (macOS/Windows) or Docker Engine (Linux)."
@@ -51,6 +67,8 @@ set_env() {
   rm -f "$tmp"
 }
 get_env() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
+# from_env KEY — the value this run uses: the shell's, else .env's.
+from_env() { local v="${!1:-}"; [ -n "$v" ] || v="$(get_env "$1")"; printf '%s' "$v"; }
 
 # ── .env ──────────────────────────────────────────────────────────────────────────────────────────
 if [ ! -f .env ]; then
@@ -66,29 +84,97 @@ if [ ! -f .env ]; then
     set_env MAIL_DRIVER smtp
     set_env MAIL_DOMAIN ""
     set_env APP_URL http://localhost:8081
+    # People-search sites: submit an opt-out only for listings you confirmed as yours (docs/self-host.md).
+    set_env PEOPLE_SEARCH_MODE approve
   fi
 fi
 [ -n "$(get_env BETTER_AUTH_SECRET)" ] || set_env BETTER_AUTH_SECRET "$(openssl rand -hex 32)"
 [ -n "$(get_env ENCRYPTION_KEY)" ] || set_env ENCRYPTION_KEY "$(openssl rand -base64 32)"
 
+# After an update .env.example may list settings an older .env does not have. They fall back to their defaults;
+# say so instead of leaving the person to find out.
+new_keys="$(comm -23 <(grep -oE '^[A-Z][A-Z0-9_]+=' .env.example | sort -u) <(grep -oE '^[A-Z][A-Z0-9_]+=' .env | sort -u) | tr -d '=' | tr '\n' ' ')"
+if [ -n "${new_keys// /}" ]; then
+  warn ".env.example has settings your .env does not: ${new_keys}"
+  echo "      They use their defaults. See .env.example for what each does, and CHANGELOG.md for what changed."
+fi
+
 # The flag wins over whatever .env says, for this run (shell env overrides .env in compose).
 if [ "$mode" = self ]; then
   export MODE=self EXPO_PUBLIC_MODE=self MAIL_DRIVER=smtp COMPOSE_PROFILES=self API_BIND=127.0.0.1
+  # Self mode has no sign-in: the API asks for this token on every request and the web app is built with it.
+  [ -n "$(get_env SELF_API_TOKEN)" ] || set_env SELF_API_TOKEN "$(openssl rand -hex 32)"
+  # The browser opens sites it does not control: keep it away from addresses on this computer and network.
+  BROWSER_BLOCK_PRIVATE="$(from_env BROWSER_BLOCK_PRIVATE)"
+  export BROWSER_BLOCK_PRIVATE="${BROWSER_BLOCK_PRIVATE:-true}"
   missing=()
-  for key in OPENROUTER_API_KEY SMTP_HOST SMTP_USER SMTP_PASS IMAP_HOST IMAP_USER IMAP_PASS SELF_MAILBOX; do
+  for key in SMTP_HOST SMTP_USER SMTP_PASS IMAP_HOST IMAP_USER IMAP_PASS SELF_MAILBOX; do
     [ -n "$(get_env "$key")" ] || missing+=("$key")
   done
+  # A model: an OpenRouter key, or your own OpenAI-compatible server (MODEL_BASE_URL) and the model it should use.
+  if [ -n "$(get_env MODEL_BASE_URL)" ]; then
+    [ -n "$(get_env AGENT_MODEL)" ] || missing+=("AGENT_MODEL (a model your MODEL_BASE_URL server has)")
+  else
+    [ -n "$(get_env OPENROUTER_API_KEY)" ] || missing+=("OPENROUTER_API_KEY (or MODEL_BASE_URL for a local model)")
+  fi
   if [ "${#missing[@]}" -gt 0 ]; then
     die "self mode needs these in .env: ${missing[*]}. See docs/self-host.md, then run scripts/dev.sh --self again."
   fi
 else
+  [ "$own_browser" = false ] || die "--own-browser goes with --self."
   export MODE=dev EXPO_PUBLIC_MODE=dev MAIL_DRIVER=mailpit
   if [ "$web" = true ]; then export COMPOSE_PROFILES=dev,web; else export COMPOSE_PROFILES=dev; fi
-  [ -n "$(get_env OPENROUTER_API_KEY)" ] || say "Note: OPENROUTER_API_KEY is empty in .env; the agent and the browser service cannot call models until you set it."
+  [ -n "$(get_env OPENROUTER_API_KEY)$(get_env MODEL_BASE_URL)" ] || say "Note: OPENROUTER_API_KEY is empty in .env; the agent and the browser service cannot call models until you set it (or MODEL_BASE_URL)."
 fi
 
+# ── your own browser (optional) ───────────────────────────────────────────────────────────────────
+# Many people-search sites turn away the browser inside Docker. This starts the same browser service on this
+# computer instead, driving a browser you have installed, in a profile of its own and a visible window.
+start_own_browser() {
+  command -v uv >/dev/null 2>&1 || die "--own-browser needs uv (https://docs.astral.sh/uv/). Install it, then run this again."
+  local port bind docker_os
+  port="$(from_env OWN_BROWSER_PORT)"; port="${port:-8791}"
+  # Docker Desktop (macOS, Windows) reaches this computer's 127.0.0.1 as host.docker.internal. Docker Engine on
+  # Linux reaches it at the bridge address instead, so listen there: containers can connect, the network cannot.
+  bind=127.0.0.1
+  docker_os="$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)"
+  if [ "$(uname -s)" = Linux ] && [ "$docker_os" != "Docker Desktop" ]; then
+    bind="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}' 2>/dev/null || true)"
+    [ -n "$bind" ] || die "Could not find the Docker bridge address. Start the browser service yourself (docs/self-host.md)."
+  fi
+  mkdir -p .data
+  if [ -f "$own_pidfile" ] && kill -0 "$(cat "$own_pidfile")" 2>/dev/null; then
+    say "Your own browser service is already running (pid $(cat "$own_pidfile"))"
+  else
+    say "Starting the browser service on this computer (${bind}:${port})"
+    (cd services/browser && uv sync --quiet) || die "uv sync failed in services/browser."
+    # Only the settings the browser service needs, as in docker-compose.yml. Inside Docker the model server is
+    # host.docker.internal; from here it is this computer.
+    local model_url
+    model_url="$(from_env MODEL_BASE_URL | sed 's/host\.docker\.internal/127.0.0.1/')"
+    (
+      cd services/browser
+      BROWSER_PROVIDER=own BROWSER_BLOCK_PRIVATE="$BROWSER_BLOCK_PRIVATE" \
+        OPENROUTER_API_KEY="$(from_env OPENROUTER_API_KEY)" MODEL_BASE_URL="$model_url" MODEL_API_KEY="$(from_env MODEL_API_KEY)" \
+        BROWSER_MODEL="$(from_env BROWSER_MODEL)" BROWSER_OWN_PROFILE_DIR="$(from_env BROWSER_OWN_PROFILE_DIR)" \
+        BROWSER_EXECUTABLE_PATH="$(from_env BROWSER_EXECUTABLE_PATH)" BROWSER_PERSON_WAIT_SECONDS="$(from_env BROWSER_PERSON_WAIT_SECONDS)" \
+        nohup uv run uvicorn app.main:app --host "$bind" --port "$port" > "$ROOT/$own_log" 2>&1 &
+      echo $! > "$ROOT/$own_pidfile"
+    )
+    for _ in $(seq 1 30); do
+      if curl -fsS "http://${bind}:${port}/health" >/dev/null 2>&1; then own_ok=true; break; fi
+      sleep 1
+    done
+    [ "${own_ok:-false}" = true ] || die "The browser service did not start. See $own_log"
+  fi
+  export COMPOSE_BROWSER_URL="http://host.docker.internal:${port}"
+}
+if [ "$own_browser" = true ]; then start_own_browser; fi
+
 # ── start ─────────────────────────────────────────────────────────────────────────────────────────
-say "Starting Sepia (mode: $MODE, profiles: $COMPOSE_PROFILES)"
+version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json | head -n1)"
+commit="$(git rev-parse --short HEAD 2>/dev/null || true)"
+say "Starting Sepia ${version:-} ${commit:+(${commit}) }(mode: $MODE, profiles: $COMPOSE_PROFILES)"
 # Host ports can be moved in .env (POSTGRES_PORT, API_PORT, BROWSER_PORT, WEB_PORT) if something else uses them.
 for key in POSTGRES_PORT API_PORT BROWSER_PORT WEB_PORT; do
   value="$(get_env "$key")"
@@ -112,10 +198,27 @@ if [ "${ok:-false}" != true ]; then
   die "The API did not answer on http://localhost:${api_port}/api/health. Check: docker compose logs api"
 fi
 
+# self: the API tries your mailbox when it starts. Say now if it does not work, not after a week of silence.
+mailbox=""
+if [ "$MODE" = self ]; then
+  for _ in $(seq 1 20); do
+    status="$(curl -fsS "http://localhost:${api_port}/api/health" 2>/dev/null | grep -o '"mail":{[^}]*}' || true)"
+    case "$status" in
+      *'"ok":true'*) mailbox="working"; break ;;
+      *'"ok":false'*) mailbox="NOT working"; break ;;
+    esac
+    sleep 2
+  done
+fi
+
 echo
 say "Sepia is running"
 echo "  API          http://localhost:${api_port}   (health: /api/health)"
-echo "  Browser svc  http://localhost:${BROWSER_PORT:-8790}/health"
+if [ "$own_browser" = true ]; then
+  echo "  Browser svc  your own browser, on this computer (log: $own_log)"
+else
+  echo "  Browser svc  http://localhost:${BROWSER_PORT:-8790}/health"
+fi
 echo "  Postgres     postgres://sepia:***@localhost:${POSTGRES_PORT:-5432}/sepia"
 if [ "$MODE" = dev ]; then
   echo "  Mailpit      http://localhost:8025   (every letter lands here)"
@@ -125,9 +228,14 @@ if [ "$MODE" = dev ]; then
     echo "  Web app      run: pnpm install && pnpm --filter @sepia/app web   (Expo dev server on :8081)"
   fi
   echo "  Fake a broker reply: scripts/reply.sh <ref> \"We have deleted your data.\""
+  echo "  Website      run: pnpm --filter @sepia/site dev   (the marketing site, http://localhost:4321)"
 else
   echo "  Web app      http://localhost:${web_port}"
+  echo "  Mailbox      ${mailbox:-not checked yet (see the web app)}"
+  if [ "$mailbox" = "NOT working" ]; then
+    warn "Sepia could not log in to your mailbox. The web app shows which setting to check, and so does:"
+    echo "        docker compose logs api | grep 'mailbox problem'"
+  fi
 fi
-echo "  Website      run: pnpm --filter @sepia/site dev   (sepiaprivacy.com locally, http://localhost:4321)"
 echo
 echo "  Logs: docker compose logs -f api browser     Stop: scripts/dev.sh --down"
