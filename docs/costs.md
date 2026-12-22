@@ -56,8 +56,17 @@ carry every month. So:
 - A failed form waits 1, 3 and 7 days per customer, then stops and goes to the operator's list; `FORMS_PER_DAY`
   caps the forms tried in a day. There is one run per try, not two: a second run in the same turn happens only
   after a plain failure and only on `BROWSER_MODEL_STRONG`.
-- One browser job is stopped at `BROWSER_MAX_COST_USD` (default $0.50).
-- A confirmation link that plainly says "confirmed" is read by code: no model call.
+- One browser job is stopped at `BROWSER_MAX_COST_USD` (default $0.50), or at `BROWSER_MAX_TOKENS` when the
+  provider reports no cost.
+- One profile is stopped at `SPEND_CAP_MONTH_USD` (default $3 in 30 days) and `SPEND_CAP_YEAR_USD` (default $25 in
+  365 days): over either, no browser job is started for it until its spend is back under the cap. Counted today:
+  the reported cost of every browser run (forms, confirmation links, people-search searches and opt-outs). The
+  agent's own model calls per turn are capped by `AGENT_MAX_COST_USD` but are not yet stored, so they are not in
+  this sum.
+- An outage of our own browser or model costs one try and one agent turn per customer after 15 minutes, 1 hour,
+  4 hours, and then once a day. Wake-ups that fall inside a wait do not ask the model.
+- A confirmation link whose page says the request itself is confirmed is read by code: no model call. So is one
+  that says the link is dead.
 - `pnpm --filter @sepia/api removals` lists what fails, worst first. Each fix removes a cost and adds a removal.
 
 Not measured yet: the cost of one broker web form with a real customer, and browser time on a paid cloud browser.
