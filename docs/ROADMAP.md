@@ -10,7 +10,7 @@ voice from 30 seconds of video, matching writing style across accounts: all of i
 and now takes a few dollars of compute. The old defense, "make it expensive to find me", has to be rebuilt with an
 agent on the defending side too.
 
-Last revised 2026-12-21.
+Last revised 2026-12-22.
 
 ## Principles
 
@@ -39,14 +39,15 @@ Status labels: **live** (in production), **built** (code and tests exist, not ye
   can be written to for a US resident, 844 overall. Platforms (59) and phone companies (13) are kept for account
   deletion and opt-outs.
 - **Not proven:** nothing has run against real brokers for a real person yet. That is the next milestone.
-- **Blocked:** sign-ups wait on Amazon SES production access (case open).
+- **Blocked:** sign-ups wait on Postmark approving the sending account. Amazon SES declined production access, so
+  Postmark sends and SES only receives. Until launch, the site and app collect a waitlist.
 
 ## Milestones
 
 | Milestone | What it means | Gate |
 | --- | --- | --- |
 | **M0. Proven on the owner** | People-search scan and opt-outs, letters and replies run on the owner's real data | Dry run, then live; fix what real sites break |
-| **M1. Private beta** | Friends and family, free, fully automated | SES approved, waitlist, M0 done, real-device QA |
+| **M1. Private beta** | Friends and family, free, fully automated | Postmark approved, M0 done, real-device QA |
 | **M2. Paid launch** | Public sign-ups and payments | Company formed, terms and letters reviewed by a lawyer, payments and entitlements, letters domain |
 | **M3. Beyond removal** | Exposure audit, quieting official channels, old-account deletion | Phases 2–4 |
 | **M4. Identity protection** | Phone agent, managed accounts, impersonation monitoring, noise | Phases 5–6 |
@@ -74,11 +75,11 @@ Make removal work end to end, prove it, launch.
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Catalog of people-search sites with each one's opt-out steps | building | Top ~30 first, widened with facts from the Big-Ass Data Broker Opt-Out List and each site's own pages |
-| Find your listing: search, screenshots, deterministic matching | building | Most opt-outs need the URL of your listing |
-| Opt-out, confirmation-email click, evidence | building | |
-| Fully automated: search, match, opt-out, confirm, re-scan, all on a schedule | building | Unsure matches are settled with more evidence before asking "Is this you?" |
-| Monthly re-scan and re-removal | building | |
+| Catalog of people-search sites with each one's opt-out steps | built | 47 sites, 8 with a known search address so far; widened with facts from the Big-Ass Data Broker Opt-Out List and each site's own pages |
+| Find your listing: search, screenshots, deterministic matching | built | Most opt-outs need the URL of your listing |
+| Opt-out, confirmation-email click, evidence | built | |
+| Fully automated: search, match, opt-out, confirm, re-scan, all on a schedule | built | Unsure matches are settled with more evidence before asking "Is this you?" |
+| Monthly re-scan and re-removal | built | |
 | Dry run on the owner, then live | next | The M0 gate |
 | Wider catalog: 100+ sites, regional and niche directories | later | |
 
@@ -97,13 +98,15 @@ Make removal work end to end, prove it, launch.
 | --- | --- | --- |
 | Households (Sepia Family): invites, dependents, strict isolation | built | |
 | Data export and account deletion | built | |
-| Free audit report in the app: found / possibly / not found, with screenshots | building | |
-| SES production access | building | Case open with AWS |
-| Waitlist while sign-ups are closed | next | |
+| Free audit report in the app: found / possibly / not found, with screenshots | built | |
+| Sending through Postmark (SES receives replies) | built | Account approval pending |
+| Waitlist while sign-ups are closed | live | |
+| Every personal field says what it is used for and who receives it | live | |
+| Opt-in product emails with one-click unsubscribe | built | On their own stream and domain |
 | Real-device QA, then App Store and Play Store builds | next | Web is verified; native isn't |
 | Push notifications for things that matter (a broker refused, a listing came back) | next | |
-| Payments: Stripe on web, RevenueCat on iOS and Android | next | The seam exists in `apps/app/src/billing` |
-| Plan entitlements enforced by the API | next | Today the plan is recorded, not enforced |
+| Payments on web, iOS and Android through RevenueCat | built | Store products and accounts still to create; everyone is free in beta |
+| Plan entitlements enforced by the API | built | Applies once billing goes live |
 | Separate letters domain (`sepialetters.com`) | next | Protects the main domain's reputation |
 | Household gaps: transfer ownership, relationship field for dependents | next | |
 | California DROP | parked | See below |
