@@ -17,8 +17,10 @@ const PATTERNS: Record<string, RegExp[]> = {
     new RegExp(`\\b(?:process\\.env|env|raw)\\[['"](${NAME})['"]\\]`, 'g'),
     // helpers that take the name as a string: need('X'), required(env, 'X'), envApiKeyAuth(..., ['X'])
     new RegExp(`\\b(?:need|required)\\((?:env, )?['"](${NAME})['"]`, 'g'),
+    // n('RATE_LIMIT_X', fallback) in apps/api/src/limits.ts
+    new RegExp(`\\bn\\(['"](RATE_LIMIT_[A-Z0-9_]+)['"]`, 'g'),
   ],
-  py: [new RegExp(`\\bos\\.getenv\\(\\s*['"](${NAME})['"]`, 'g'), new RegExp(`\\bos\\.environ\\.get\\(\\s*['"](${NAME})['"]`, 'g'), new RegExp(`\\b_(?:bool|int)\\(\\s*['"](${NAME})['"]`, 'g')],
+  py: [new RegExp(`\\bos\\.getenv\\(\\s*['"](${NAME})['"]`, 'g'), new RegExp(`\\bos\\.environ\\.get\\(\\s*['"](${NAME})['"]`, 'g'), new RegExp(`\\b_(?:bool|int|float)\\(\\s*['"](${NAME})['"]`, 'g')],
   yml: [new RegExp(`\\$\\{(${NAME})[:?}-]`, 'g')],
   sh: [new RegExp(`\\b(?:get_env|from_env) (${NAME})\\b`, 'g'), new RegExp(`\\$\\{(${NAME}):-`, 'g'), new RegExp(`\\bfor key in ((?:${NAME} ?)+);`, 'g')],
 }

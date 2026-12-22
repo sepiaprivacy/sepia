@@ -8,7 +8,7 @@ import { TOO_MANY_SIGNUPS } from '../src/auth.ts'
 import { loadEnv } from '../src/env.ts'
 import { MAX_BODY, MAX_WEBHOOK_BODY } from '../src/limits.ts'
 import { runRetention } from '../src/retention.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, setup, type Harness, SELF_TOKEN } from './helpers.ts'
 
 const ORIGIN = 'http://localhost:8081'
 const noBrowser: BrowserClient = {
@@ -283,7 +283,8 @@ describe.skipIf(!DATABASE_URL)('self mode: only this computer may talk to the AP
   })
 
   it('refuses a request addressed to any other host name (DNS rebinding)', async () => {
-    const as = (host: string) => h.app.request('/api/me', { headers: { host } })
+    // With the local token, so that only the Host name decides (local-guard.ts checks the name first).
+    const as = (host: string) => h.app.request('/api/me', { headers: { host, authorization: `Bearer ${SELF_TOKEN}` } })
     expect((await as('attacker.example')).status).toBe(403)
     expect((await as('attacker.example:8787')).status).toBe(403)
     for (const host of ['localhost:8787', '127.0.0.1:8787', 'localhost']) expect((await as(host)).status, host).toBe(200)
@@ -299,7 +300,9 @@ describe.skipIf(!DATABASE_URL)('self mode: only this computer may talk to the AP
     }
     expect((await h.call<Me>('GET', '/api/me')).json.customer?.status).not.toBe('paused')
     // The app itself, on this computer.
-    expect((await h.app.request('/api/me', { headers: { origin: 'http://localhost:8081' } })).status).toBe(200)
+    expect((await h.app.request('/api/me', { headers: { origin: 'http://localhost:8081', authorization: `Bearer ${SELF_TOKEN}` } })).status).toBe(200)
+    // And without the local token even this computer's own pages get nothing.
+    expect((await h.app.request('/api/me', { headers: { origin: 'http://localhost:8081' } })).status).toBe(401)
   })
 })
 

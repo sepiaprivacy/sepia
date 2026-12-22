@@ -121,8 +121,10 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
 
   // A mailbox we only read has no provider webhook to report a dead address: the failure notice arrives as mail
   // (self mode always; any setup without mail events). One that names a letter this mailbox sent is handled like a
-  // provider bounce. It is not a reply, so it is not stored and the agent never reads it.
-  if (!verdict.ok && !deps.mailEvents) {
+  // provider bounce. It is not a reply, so it is not stored and the agent never reads it. A notice is signed by the
+  // mail provider that wrote it and threads on our letter, so the sender check takes it for a reply from an address
+  // not seen for the broker before (provisional): it is looked at here before that is believed.
+  if ((!verdict.ok || provisional) && !deps.mailEvents) {
     const bounced = await bounceNotice(deps, userId, mail, sent)
     if (bounced) return bounced
   }

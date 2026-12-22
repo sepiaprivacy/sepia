@@ -15,15 +15,21 @@ import { BROKERS } from '../src/views.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const ME = 'me@example.com'
-const notice = (name: string) => parseInbound(readFileSync(join(import.meta.dirname, '../../../packages/mail/test/fixtures', name)), { to: ME, auth: 'authentication-results' })
+/** A provider's failure notice from the fixtures. `failed`: the address it says could not be reached (the fixtures name a made-up one). */
+const notice = (name: string, failed?: string) => {
+  const raw = readFileSync(join(import.meta.dirname, '../../../packages/mail/test/fixtures', name), 'utf8')
+  return parseInbound(Buffer.from(failed ? raw.replace(/privacy@(?:gone|closed)-broker\.example/g, failed) : raw), { to: ME, auth: 'authentication-results' })
+}
 
 describe.skipIf(!DATABASE_URL)('self mode: bounce notices in the mailbox', () => {
   let h: Harness
   const sentLetter = async (messageId: string, pick: (hasForm: boolean) => boolean) => {
     const req = (await h.deps.store.listRequests('local')).find((r) => r.channel === 'email' && r.state === 'draft' && pick(brokerHasForm(BROKERS.get(r.brokerId)!)))!
     await h.deps.store.saveRequest('local', transition(req, { type: 'sent', at: Date.now() }).request)
-    await h.deps.store.addMessage('local', { ref: req.ref, direction: 'out', messageId, mail: { from: ME, to: 'privacy@broker.example', subject: 'Deletion request', text: 'Please delete.' } })
-    return req.ref
+    // The letter went to the address the broker is listed at, and that is the address the notice will name.
+    const listed = BROKERS.get(req.brokerId)!.email!
+    await h.deps.store.addMessage('local', { ref: req.ref, direction: 'out', messageId, mail: { from: ME, to: listed, subject: 'Deletion request', text: 'Please delete.' } })
+    return { ref: req.ref, listed }
   }
   const kinds = async (ref: string) => (await h.deps.store.listEvents('local', { ref })).map((e) => e.kind)
 
@@ -38,8 +44,8 @@ describe.skipIf(!DATABASE_URL)('self mode: bounce notices in the mailbox', () =>
   })
 
   it('a failure notice for a letter we sent moves that broker to its web form, without waiting for the deadline', async () => {
-    const ref = await sentLetter('<aaaaaaaaaaaaaaaaaaaaaaaaaa@example.org>', (hasForm) => hasForm)
-    h.mail.inject(await notice('bounce-gmail-style.eml'))
+    const { ref, listed } = await sentLetter('<aaaaaaaaaaaaaaaaaaaaaaaaaa@example.org>', (hasForm) => hasForm)
+    h.mail.inject(await notice('bounce-gmail-style.eml', listed))
     await pollMail(h.deps)
 
     expect((await h.deps.store.getRequest('local', ref))!.state).toBe('form_needed')
@@ -49,13 +55,13 @@ describe.skipIf(!DATABASE_URL)('self mode: bounce notices in the mailbox', () =>
   })
 
   it('a broker with no web form is closed as bounced, and a Postfix-style notice works the same way', async () => {
-    const ref = await sentLetter('<bbbbbbbbbbbbbbbbbbbbbbbbbb@example.org>', (hasForm) => !hasForm)
-    expect(await handleInbound(h.deps, await notice('bounce-postfix-style.eml'))).toEqual({ status: 'bounce', userId: 'local', ref, permanent: true })
+    const { ref, listed } = await sentLetter('<bbbbbbbbbbbbbbbbbbbbbbbbbb@example.org>', (hasForm) => !hasForm)
+    expect(await handleInbound(h.deps, await notice('bounce-postfix-style.eml', listed))).toEqual({ status: 'bounce', userId: 'local', ref, permanent: true })
     expect((await h.deps.store.getRequest('local', ref))!.state).toBe('bounced')
   })
 
   it('a delay notice is written on the timeline and changes nothing else', async () => {
-    const ref = await sentLetter('<cccccccccccccccccccccccccc@example.org>', () => true)
+    const { ref } = await sentLetter('<cccccccccccccccccccccccccc@example.org>', () => true)
     expect(await handleInbound(h.deps, await notice('bounce-delayed.eml'))).toMatchObject({ status: 'bounce', ref, permanent: false })
     expect((await h.deps.store.getRequest('local', ref))!.state).toBe('sent')
     expect(await kinds(ref)).toContain('letter_soft_bounce')

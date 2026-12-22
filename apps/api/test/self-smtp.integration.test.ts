@@ -80,7 +80,7 @@ describe.skipIf(!DATABASE_URL || !dockerAvailable())('self mode with a real mail
 
     const added = await h.call<Me>('POST', '/api/onboarding/emails', { address: OTHER })
     expect(added.status).toBe(200)
-    expect(added.json.customer?.knownEmails).toEqual([{ address: OTHER, verifiedAt: null }])
+    expect(added.json.customer?.knownEmails).toEqual([{ address: OTHER, letters: true, verifiedAt: null }])
 
     // Read the other address's inbox the way a person would: over IMAP.
     const inbox = createMailDriver({ ...mailEnv, SELF_MAILBOX: OTHER, IMAP_USER: OTHER, IMAP_BACKFILL_DAYS: '1', IMAP_STATE_FILE: join(stateDir, 'other.json') })

@@ -95,17 +95,6 @@ export function createApp(deps: Deps) {
     log.info('http', { reqId, method: c.req.method, path, status: c.res.status, ms: Math.round(performance.now() - t0) })
   })
   app.use('*', bodyLimits)
-  if (env.mode === 'self') {
-    // No sign-in here: whoever reaches the API is the local user. So it answers only when it is addressed as this
-    // computer. A web page elsewhere can make the browser send requests to localhost; it cannot make them carry one
-    // of these Host names after a DNS trick, and its Origin is checked below with every other signed-in route.
-    const hosts = new Set(['localhost', '127.0.0.1', '[::1]', new URL(env.publicUrl).hostname, new URL(env.appUrl).hostname])
-    app.use('*', async (c, next) => {
-      const host = (c.req.header('host') ?? '').toLowerCase().replace(/:\d+$/, '')
-      if (host && !hosts.has(host)) return c.json({ error: 'forbidden_host' }, 403)
-      return next()
-    })
-  }
   const appCors = cors({
     origin: (origin) => (allowedOrigin(deps, origin) ? origin : null),
     credentials: true,

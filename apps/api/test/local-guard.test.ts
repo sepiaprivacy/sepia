@@ -91,7 +91,7 @@ describe.skipIf(!DATABASE_URL)('local guard: self mode', () => {
   it('the mailbox Sepia sends from needs no confirmation link; any other address gets one from that mailbox', async () => {
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })
     const me = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'Me@Example.com' })).json
-    expect(me.customer?.knownEmails).toEqual([{ address: 'me@example.com', verifiedAt: expect.any(Number) }])
+    expect(me.customer?.knownEmails).toEqual([{ address: 'me@example.com', letters: true, verifiedAt: expect.any(Number) }])
     expect(h.mail.outbox).toEqual([])
     expect(me.customer?.onboardingStep).toBe('approve')
   })
