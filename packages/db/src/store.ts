@@ -10,7 +10,7 @@ import type { JurisdictionId, Profile, ReplyKind, Request } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
-import { createHouseholdStore, type HouseholdStore } from './households.ts'
+import { createHouseholdStore, seatWorked, type HouseholdStore } from './households.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
 import { billingEvents, brokerStats, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, seatLog, spend, tasks, waitlist } from './schema.ts'
@@ -561,6 +561,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async scheduleWake(userId, at, trigger) {
       if (!options.scheduleWake) throw new Error('scheduleWake: no scheduler injected into createStore')
+      // A turn that outlives its profile must not leave a job behind under the deleted id.
+      await alive(userId)
       await options.scheduleWake(userId, at, trigger)
       const t = now()
       await db
@@ -836,12 +838,11 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         const [cust] = await tx.select({ mailbox: customers.mailbox }).from(customers).where(eq(customers.userId, userId))
         const [login] = opts.login ? await tx.select({ email: user.email }).from(user).where(eq(user.id, userId)) : []
 
-        // The household's seat record (HMACs only) outlives the person: their seat ends now, or is forgotten when no
-        // letter was ever sent for them. A payer's own record goes with the payer. Before the requests are deleted.
+        // The household's seat record (HMACs only) outlives the person: their seat ends now and counts for a year,
+        // unless nothing was done or spent for them (households.ts `endSeat`). A payer's own record goes with the
+        // payer. Asked before the requests are deleted and the spend rows are moved to no one's id.
         const personKey = cipher.digest(userId)
-        const [worked] = await tx.select({ ref: requests.ref }).from(requests).where(and(eq(requests.userId, userId), isNotNull(requests.sentAt))).limit(1)
-        if (worked) await tx.update(seatLog).set({ endedAt: at }).where(and(eq(seatLog.personKey, personKey), isNull(seatLog.endedAt)))
-        else await tx.delete(seatLog).where(and(eq(seatLog.personKey, personKey), isNull(seatLog.endedAt)))
+        await tx.update(seatLog).set({ endedAt: at, worked: await seatWorked(tx, userId) }).where(and(eq(seatLog.personKey, personKey), isNull(seatLog.endedAt)))
         await tx.delete(seatLog).where(eq(seatLog.ownerKey, personKey))
         // What the work cost stays as totals, under no one's id.
         counts.spendKept = (await tx.update(spend).set({ userId: DELETED_PROFILE, ref: null }).where(eq(spend.userId, userId)).returning({ k: spend.id })).length
