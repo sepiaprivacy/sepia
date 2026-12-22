@@ -57,6 +57,13 @@
       "when": 1797967076927,
       "tag": "0007_windy_cargill",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797971533353,
+      "tag": "0008_dapper_roulette",
+      "breakpoints": true
     }
   ]
 }
