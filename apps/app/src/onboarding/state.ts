@@ -147,11 +147,3 @@ export function useOnboardingState(initial: Partial<OnboardingData>, profileId: 
 }
 
 export type OnboardingController = ReturnType<typeof useOnboardingState>
-
-/** A rough, honest estimate of how many registered brokers hold a file on someone, from two quiz answers. */
-export function exposureEstimate(emailAge: EmailAge | null, footprint: string[], registered: number): number {
-  const base = { none: 45, lt2: 70, '2to5': 120, '5to10': 170, '10plus': 220 }[emailAge ?? '2to5']
-  const weights: Record<string, number> = { home: 60, voter: 40, shopping: 45, sweeps: 40, social: 30, moved: 30, car: 35, peopleSearch: 25, school: 30 }
-  const sum = footprint.reduce((n, f) => n + (weights[f] ?? 20), base)
-  return Math.min(Math.round(registered * 0.72), Math.round(sum / 5) * 5)
-}

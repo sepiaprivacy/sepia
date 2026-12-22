@@ -47,9 +47,9 @@ export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
   return (
     <Step footer={<Cta label="Looks good" onPress={ctl.next} />}>
       <View style={{ gap: space.md }}>
-        <Headline text={`Here's ${who.your} first letter, to ${target.display}.`} highlight={target.display} />
+        <Headline text={`Here's what ${who.your} letter to ${target.display} says.`} highlight={target.display} />
         <Lead>
-          It goes out in {who.your} name, from {who.your} privacy address. The wording comes from fixed templates for the law where {who.dep ? `${who.first} lives` : 'you live'} — the AI never improvises legal text.
+          It goes out in {who.your} name, from {who.your} privacy address. The wording comes from fixed templates for where {who.dep ? `${who.first} lives` : 'you live'}. The AI never writes the text.
         </Lead>
       </View>
       <Reveal delay={150}>
@@ -69,7 +69,7 @@ export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
       <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
         <Ionicons name="lock-closed-outline" size={16} color={c.muted} />
         <Text variant="caption" tone="muted" style={{ flex: 1 }}>
-          Letters never include an ID, a birth date or a phone number. Brokers must verify you with what they already hold.
+          Letters never include an ID or a birth date. They list the name, the city and state, and the email addresses confirmed for letters, as shown above.
         </Text>
       </View>
     </Step>
@@ -108,7 +108,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
     <Step
       footer={
         <>
-          <Cta label={`Approve and send ${FIRST_BATCH} letters`} icon="paper-plane" loading={approve.isPending} onPress={() => approve.mutate()} />
+          <Cta label="Approve and start sending" icon="paper-plane" loading={approve.isPending} onPress={() => approve.mutate()} />
           {approve.error ? (
             <Text tone="danger" variant="caption" center role="alert">
               {approve.error instanceof Error ? approve.error.message : 'Could not approve. Try again.'}
@@ -121,16 +121,16 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
         <Sepia pose="neutral" size={96} />
         <View style={{ flex: 1 }}>
           {who.dep ? (
-            <Headline text={`Ready to send ${who.first}'s first ${FIRST_BATCH}?`} highlight={`first ${FIRST_BATCH}`} />
+            <Headline text={`Ready to start ${who.first}'s letters?`} highlight="letters" />
           ) : (
-            <Headline text={`${first ? `${first}, ready` : 'Ready'} to send the first ${FIRST_BATCH}?`} highlight={`first ${FIRST_BATCH}`} />
+            <Headline text={`${first ? `${first}, ready` : 'Ready'} to start sending?`} highlight="start sending" />
           )}
         </View>
       </View>
       <Lead>
-        Your agent starts with the biggest names, then sends 20–50 a day until all {COVERAGE_LABEL} brokers have heard from you.
+        Your agent sends a batch of letters every day until every broker on its list that takes email has one. Sepia has {COVERAGE_LABEL} companies on the list. These are some of them.
       </Lead>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }} accessibilityLabel={`First letters go to ${batch.map((b) => b.display).join(', ')}`}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }} accessibilityLabel={`Some of the companies on the list: ${batch.map((b) => b.display).join(', ')}`}>
         {batch.map((b, i) => (
           <Reveal key={b.id} delay={i * 40}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>

@@ -24,7 +24,8 @@ const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 /**
  * Every address brokers might hold. Your sign-in email is already confirmed (you proved it by registering); every
- * other one gets a confirmation link, and letters list only confirmed ones. A dependent may have none.
+ * other one gets a confirmation link, and letters list only confirmed ones, which the broker then sees: the screen
+ * says so. A dependent may have none.
  */
 export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
@@ -51,13 +52,13 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
   const canAdd = validEmail(draft) && !duplicate && !add.isPending
   const canContinue = emails.length > 0 || who.dep
   return (
-    <Step footer={<Cta label={emails.length ? 'Continue' : who.dep ? `${who.first} has no email — continue` : 'Add at least one email'} disabled={!canContinue} onPress={ctl.next} />}>
+    <Step footer={<Cta label={emails.length ? 'Continue' : who.dep ? `${who.first} has no email. Continue` : 'Add at least one email'} disabled={!canContinue} onPress={ctl.next} />}>
       <View style={{ gap: space.md }}>
         <Headline text={who.dep ? `Which emails might brokers know ${who.first} by?` : 'Which emails might brokers know you by?'} highlight="emails" />
         <Lead>
           {who.dep
-            ? `Add any address ${who.first} has used for school, games or sign-ups. Each one gets a confirmation link. If ${who.first} has none, skip this.`
-            : "Add every address you've used for shopping, sign-ups or work. Your sign-in email is already confirmed; others get a confirmation link, so only you can add them."}
+            ? `Add any address ${who.first} has used for school, games or sign-ups. Each one gets a confirmation link, and every letter shows the confirmed ones to the broker. If ${who.first} has none, skip this.`
+            : 'Add the addresses brokers might know you by. Each one is confirmed before it can go in a letter. Every letter shows the confirmed addresses to the broker, so add only the ones you want brokers to search for.'}
         </Lead>
       </View>
       <View style={{ gap: space.sm }}>
@@ -72,7 +73,7 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
                     {e.address}
                   </Text>
                   <Text variant="caption" tone="muted">
-                    {isSignIn ? 'Your sign-in email · confirmed when you registered' : e.verifiedAt ? 'Confirmed' : 'Confirmation link sent — check that inbox'}
+                    {isSignIn ? 'Your sign-in email · confirmed when you registered' : e.verifiedAt ? 'Confirmed' : 'Confirmation link sent. Check that inbox'}
                   </Text>
                 </View>
               </View>
@@ -148,8 +149,8 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
         {who.dep ? <Headline text={`Sign for ${who.first}.`} highlight={`for ${who.first}`} /> : <Headline text="Let your agent act for you." highlight="act for you" />}
         <Lead>
           {who.dep
-            ? `Privacy laws let a parent or guardian name an authorized agent for someone in their care. This page lets Sepia write to brokers in ${who.first}'s name. You sign it with your own legal name.`
-            : 'Privacy laws let you name an authorized agent. This one page is what lets Sepia write to brokers in your name.'}
+            ? `This page is your permission, as ${who.first}'s parent or guardian, for Sepia to write to brokers in ${who.first}'s name and handle their replies. You sign it with your own legal name.`
+            : 'This one page is your permission for Sepia to write to brokers in your name and handle their replies.'}
         </Lead>
       </View>
       {who.dep && !signer ? (
@@ -214,7 +215,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
     <Step center footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
       <View style={{ alignItems: 'center', gap: space.md }}>
         <Sepia pose="envelope" size={150} />
-        <SepiaSays>This is the only address brokers will ever see.</SepiaSays>
+        <SepiaSays>Brokers are asked to reply here, not to your inbox.</SepiaSays>
       </View>
       <View style={{ gap: space.md }}>
         <Text variant="headline" tone="muted" center>
@@ -230,8 +231,8 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
         <Reveal delay={500}>
           <Lead>
             {selfMode
-              ? 'Replies come back to this mailbox and your agent reads them, so your everyday inbox stays out of it.'
-              : `Letters go out from it, replies come back to it, and the agent reads them. ${who.dep ? `${who.first}'s` : 'Your'} real inbox never gets added to another list.`}
+              ? 'Letters ask brokers to reply to this mailbox, and your agent reads the replies there.'
+              : `Letters go out from it and ask brokers to reply to it, and the agent reads the replies. ${who.dep ? `${who.first}'s` : 'Your'} letters also list the email addresses confirmed for letters, so brokers can find the right records.`}
           </Lead>
         </Reveal>
       </View>

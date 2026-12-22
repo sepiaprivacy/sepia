@@ -138,7 +138,7 @@ export default function Home() {
               <View style={{ flex: 1 }}>
                 <Text variant="bodyStrong">Nothing needs you.</Text>
                 <Text tone="muted" variant="callout">
-                  Your agent is handling everything. We'll notify you if that changes.
+                  Your agent has no questions for you right now. New ones show up here.
                 </Text>
               </View>
             </Card>

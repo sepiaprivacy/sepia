@@ -3,11 +3,13 @@ import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { COMPETITORS, FEATURES, PLANS, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
+import { comparison, FEATURES, HIGHLIGHT_LABEL, LIMITS, PLANS, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
 import { billing, PLAN_RANK, type BillablePlanId, type BillingPeriod, type Plan } from '../src/billing'
 import { sourceHere, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { LogoMark } from '../src/components/Logo'
+import { COVERAGE_LABEL } from '../src/data/brokerFacts'
+import { AUDIT_SITES } from '../src/data/fieldSites'
 import { Badge, Card, Button, Notice, Segmented } from '../src/components/ui'
 import { Text } from '../src/components/Text'
 import { radius, space } from '../src/theme/tokens'
@@ -19,7 +21,8 @@ const PLAN_NAME: Record<BillablePlanId, string> = { free: 'Free audit', sepia: '
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
 /**
- * Public pricing page: the plans, everything each includes, and how Sepia compares. Also the web landing's /pricing.
+ * Public pricing page: the plans, everything each includes, and what Sepia cannot do yet. Also the web landing's
+ * /pricing. The comparison with other services shows only once their figures were checked first-hand (@sepia/brand).
  * Signed in with billing live, it is also where you buy, change, restore and manage your plan, with the store's real
  * prices (useBilling). Otherwise the prices are the published ones from @sepia/brand.
  */
@@ -36,6 +39,7 @@ export default function Pricing() {
   const store = new Map(b.plans.map((p) => [p.id, p]))
   const hasPrices = b.live && b.plans.some((p) => Object.keys(p.prices).length > 0)
   const current = b.status?.plan ?? 'free'
+  const rivals = comparison(COVERAGE_LABEL)
 
   const run = async (key: string, fn: () => Promise<void>) => {
     setBusy(key)
@@ -57,7 +61,7 @@ export default function Pricing() {
         return
       }
       const s = await b.sync()
-      setNote({ tone: 'brand', text: s.plan === id ? `${p?.name ?? PLAN_NAME[id]} is on. Your agent starts removing your data now.` : 'Thanks. Your purchase is being confirmed; this page updates in a moment.' })
+      setNote({ tone: 'brand', text: s.plan === id ? `${p?.name ?? PLAN_NAME[id]} is on. Your agent starts writing to brokers now.` : 'Thanks. Your purchase is being confirmed; this page updates in a moment.' })
     })
 
   const restore = () =>
@@ -81,14 +85,14 @@ export default function Pricing() {
         <View style={{ alignItems: 'center', gap: space.sm }}>
           <LogoMark size={36} />
           <Text variant="display" center>
-            See who’s selling you, free. Sepia takes it from there.
+            Check {AUDIT_SITES.length} people-search sites, free. Then Sepia writes to the brokers.
           </Text>
           <Text variant="body" tone="muted" center style={{ maxWidth: 620 }}>
-            The audit shows every people-search site selling your details, with screenshots. Sepia Privacy then removes them, chases every broker on the legal clock, and keeps you removed.
+            The free audit reads {AUDIT_SITES.length} people-search sites and shows what it finds, with screenshots. Sepia Privacy then writes to every broker on its list that takes email, reads the replies and follows each request to an answer.
           </Text>
         </View>
 
-        {b.signedIn && b.status?.mode === 'beta' ? <Notice icon="gift-outline">Every plan is free while we're in beta, removal included. When paid plans start, we'll ask first, and nothing already done is undone.</Notice> : null}
+        {b.signedIn && b.status?.mode === 'beta' ? <Notice icon="gift-outline">Every plan is free while we're in beta, letters to brokers included. When paid plans start, we'll ask first, and nothing already done is undone.</Notice> : null}
         {b.live && b.signedIn && b.status ? <YourPlan status={b.status} busy={busy} onManage={() => void run('manage', b.manage)} onRestore={() => void restore()} /> : null}
         {note ? <Notice tone={note.tone} icon={note.tone === 'brand' ? 'checkmark-circle-outline' : 'alert-circle-outline'}>{note.text}</Notice> : null}
 
@@ -112,7 +116,7 @@ export default function Pricing() {
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                       {p.highlight ? (
                         <Text variant="micro" color={c.brand}>
-                          MOST POPULAR
+                          {HIGHLIGHT_LABEL.toUpperCase()}
                         </Text>
                       ) : (
                         <View />
@@ -156,13 +160,16 @@ export default function Pricing() {
                 : Platform.OS === 'android'
                   ? 'Payment is charged to your Google account. Subscriptions renew automatically until cancelled in Google Play.'
                   : 'Payment is handled by our billing partner. Subscriptions renew automatically until cancelled; cancel any time from Manage subscription.'}{' '}
-              One plan covers your account on iPhone, Android and the web.
+              One plan covers your account wherever you sign in.
             </Text>
           ) : null}
         </View>
 
         <View style={{ gap: space.md }}>
           <Text variant="title">What each plan includes</Text>
+          <Text variant="caption" tone="faint">
+            “{TESTING}” means built, but not yet proven on real sites.
+          </Text>
           <Card padded={false}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ minWidth: '100%' }}>
               <View style={{ minWidth: 720, flex: 1 }}>
@@ -185,21 +192,34 @@ export default function Pricing() {
         </View>
 
         <View style={{ gap: space.md }}>
-          <Text variant="title">How Sepia Privacy compares</Text>
-          <Card padded={false}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ minWidth: '100%' }}>
-              <View style={{ minWidth: 860, flex: 1 }}>
-                <Row header cells={['Service', 'Price per person / year', 'Coverage', 'Family', 'Rescans', 'Open source']} />
-                {COMPETITORS.map((x, i) => (
-                  <Row key={x.name} strong={i === 0} cells={[x.name, x.price, x.coverage, x.family, x.rescans, x.openSource ? 'Yes' : 'No']} />
-                ))}
-              </View>
-            </ScrollView>
+          <Text variant="title">What Sepia can’t do yet</Text>
+          <Card style={{ gap: space.md }}>
+            {LIMITS.map((l) => (
+              <Text key={l} variant="callout" tone="muted">
+                {l}
+              </Text>
+            ))}
           </Card>
-          <Text variant="caption" tone="faint">
-            Competitor details as reported by independent reviews in December 2026. Plans change, so check each provider's site.
-          </Text>
         </View>
+
+        {rivals.length > 0 ? (
+          <View style={{ gap: space.md }}>
+            <Text variant="title">How Sepia Privacy compares</Text>
+            <Card padded={false}>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ minWidth: '100%' }}>
+                <View style={{ minWidth: 860, flex: 1 }}>
+                  <Row header cells={['Service', 'Price per person / year', 'Coverage', 'Family', 'Rescans', 'Open source']} />
+                  {rivals.map((x, i) => (
+                    <Row key={x.name} strong={i === 0} cells={[x.name, x.price, x.coverage, x.family, x.rescans, x.openSource ? 'Yes' : 'No']} />
+                  ))}
+                </View>
+              </ScrollView>
+            </Card>
+            <Text variant="caption" tone="faint">
+              Read on each provider's own page: {rivals.filter((x) => x.source).map((x) => `${x.name} on ${x.checkedAt}`).join(', ')}. Plans change, so check their site.
+            </Text>
+          </View>
+        ) : null}
       </View>
     </ScrollView>
   )
@@ -226,7 +246,7 @@ function YourPlan({ status: s, busy, onManage, onRestore }: { status: BillingSta
   const paid = s.plan !== 'free'
   const until = s.expiresAt ? day(Math.max(s.expiresAt, s.graceExpiresAt ?? 0)) : null
   let detail: string
-  if (!paid) detail = s.coveredBy === 'household' ? "Covered by your household's Sepia Family plan." : s.status === 'refunded' ? 'Your plan was refunded. The free audit continues.' : s.status === 'expired' ? 'Your plan has ended. The free audit continues; choose a plan to start removal again.' : 'The audit is free. Choose a plan to have Sepia remove what it finds.'
+  if (!paid) detail = s.coveredBy === 'household' ? "Covered by your household's Sepia Family plan." : s.status === 'refunded' ? 'Your plan was refunded. The free audit continues.' : s.status === 'expired' ? 'Your plan has ended. The free audit continues; choose a plan to start the letters again.' : 'The audit is free. Choose a plan to have Sepia write to the brokers on its list.'
   else if (s.status === 'billing_issue') detail = `A payment failed. Update it in ${SOURCE_NAME[s.source ?? 'other']}${until ? `: your plan stays on until ${until}` : ''}.`
   else if (s.status === 'cancelled' || s.status === 'paused' || !s.willRenew) detail = until ? `Ends ${until}. It will not renew.` : 'It will not renew.'
   else detail = `${s.period === 'monthly' ? 'Monthly' : 'Yearly'}${until ? `, renews ${until}` : ''} · billed through ${SOURCE_NAME[s.source ?? 'other']}.`
