@@ -82,12 +82,12 @@ describe('applyEffects', () => {
 describe('pieces', () => {
   it('orders the real registry by delete-request volume, emailable brokers only', () => {
     const dir = createBrokerDirectory(registry)
-    const list = dir.emailable()
+    const list = dir.emailable('us-ca')
     expect(list.length).toBeGreaterThan(100)
-    expect(list.every((b) => !!b.email)).toBe(true)
-    const volumes = list.map((b) => registry.find((r) => r.id === b.id)!.stats.deleteRequests ?? 0)
+    expect(list.every((b) => !!b.email && (b.only === undefined || b.only.includes('us-ca')))).toBe(true)
+    const volumes = list.map((b) => registry.find((r) => r.id === b.id)!.stats?.deleteRequests ?? 0)
     expect([...volumes].sort((a, b) => b - a)).toEqual(volumes)
-    expect(dir.formOnlyCount()).toBe(registry.length - list.length)
+    expect(dir.formOnlyCount()).toBe(registry.filter((b) => !b.email).length)
   })
 
   it('documents every reply kind in SKILL.md', () => {
