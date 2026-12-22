@@ -21,6 +21,13 @@ data "aws_iam_policy_document" "app" {
     resources = ["${aws_s3_bucket.inbound.arn}/*"]
   }
 
+  # Find mail the webhook never delivered (the API was down): what is still in the bucket after an hour and a half.
+  statement {
+    sid       = "ListInboundMail"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.inbound.arn]
+  }
+
   statement {
     sid       = "ReadWriteFiles"
     actions   = ["s3:GetObject", "s3:PutObject"]

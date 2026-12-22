@@ -3,6 +3,7 @@
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { handleInbound } from './inbound.ts'
+import { collectUnhandled } from './inbound-copy.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { runOpsCheck } from './ops.ts'
 import { runRetention } from './retention.ts'
@@ -115,6 +116,8 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
         // A scan whose job is gone would show as "running" for ever. Mark it failed so the report tells the truth.
         const dead = await deps.store.failStaleScans(Date.now() - DEAD_SCAN_MS, QUEUES.scan)
         if (dead) deps.log.error('people-search scans lost their job and were marked failed', { scans: dead })
+        // Mail that arrived while the API was down for longer than Amazon retries (inbound-copy.ts).
+        await collectUnhandled(deps).catch((err) => deps.log.error('collecting unhandled inbound mail failed', { err }))
         await runOpsCheck(deps)
       },
       retention: async () => {
