@@ -173,8 +173,10 @@ export type Event =
    * `provisional`: the mail is signed and names our request, but its sender is not on the broker's accepted domains
    * yet. It may move a request along; it may never close one, open a link or move a deadline (those are held).
    * `links`: for `verify_link`, the https links in the mail that are on the broker's accepted domains.
+   * `replyTo`, `messageId`: the address on the broker's accepted domains this reply should be answered at, and the
+   * reply's Message-ID. The caller checks the address; a provisional reply never sets it.
    */
-  | { type: 'reply'; at: number; kind: ReplyKind; provisional?: boolean; links?: string[] }
+  | { type: 'reply'; at: number; kind: ReplyKind; provisional?: boolean; links?: string[]; replyTo?: string; messageId?: string }
   | { type: 'bounced'; at: number; hasForm: boolean }
   | { type: 'form_submitted'; at: number }
   | { type: 'verified'; at: number }

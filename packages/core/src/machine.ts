@@ -106,6 +106,8 @@ export function transition(current: Request, event: Event): Transition {
     }
     case 'bounced':
       r.emailDead = true
+      delete r.replyTo
+      delete r.replyMessageId
       if (event.hasForm) {
         // From here the web form is the only channel. It gets time to go through before the request is given up.
         r.state = 'form_needed'
@@ -188,6 +190,11 @@ export function transition(current: Request, event: Event): Transition {
         }
         effects.push({ type: 'hold', kind: event.kind })
         break
+      }
+      if (event.replyTo) {
+        // From now on answers go where the broker answered from, into its own thread.
+        r.replyTo = event.replyTo
+        if (event.messageId) r.replyMessageId = event.messageId
       }
       switch (event.kind) {
         case 'deleted':
