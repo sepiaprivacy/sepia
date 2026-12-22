@@ -12,7 +12,7 @@ import { addressOf, createRateLimiter, domainOf, intEnv, outboundDriverOf, requi
 import { createMailpitDriver } from './mailpit.ts'
 import { createPostmarkEvents, createPostmarkSender, type PostmarkConfig } from './postmark.ts'
 import { createSesDriver } from './ses.ts'
-import { createSmtpDriver, defaultStateFile } from './smtp.ts'
+import { checkMailbox, createSmtpDriver, defaultStateFile, type MailProblem, type SmtpConfig } from './smtp.ts'
 import type { DriverDeps, Limiter, MailEventSource } from './types.ts'
 
 function bool(v: string | undefined, fallback: boolean): boolean {
@@ -55,6 +55,37 @@ export function createMailEvents(env: NodeJS.ProcessEnv, deps: DriverDeps = {}):
   return createPostmarkEvents({ webhookSecret: env.POSTMARK_WEBHOOK_SECRET?.trim() || undefined }, deps)
 }
 
+function smtpConfigFrom(env: NodeJS.ProcessEnv): SmtpConfig {
+  const selfMailbox = addressOf(required(env, 'SELF_MAILBOX'))
+  const smtpPort = intEnv(env.SMTP_PORT, 587)
+  const imapPort = intEnv(env.IMAP_PORT, 993)
+  return {
+    smtp: { host: required(env, 'SMTP_HOST'), port: smtpPort, secure: bool(env.SMTP_SECURE, smtpPort === 465), user: env.SMTP_USER || selfMailbox, pass: env.SMTP_PASS },
+    imap: {
+      host: env.IMAP_HOST || required(env, 'SMTP_HOST').replace(/^smtp\./, 'imap.'),
+      port: imapPort,
+      secure: bool(env.IMAP_SECURE, imapPort === 993),
+      user: env.IMAP_USER || env.SMTP_USER || selfMailbox,
+      pass: env.IMAP_PASS || env.SMTP_PASS || '',
+    },
+    selfMailbox,
+    messageIdDomain: env.MAIL_DOMAIN || domainOf(selfMailbox),
+    redirectTo: env.MAIL_REDIRECT_TO?.trim() || undefined,
+    backfillDays: Number(env.IMAP_BACKFILL_DAYS) > 0 ? Number(env.IMAP_BACKFILL_DAYS) : 0,
+    stateFile: env.IMAP_STATE_FILE || defaultStateFile(env.FILES_DIR),
+  }
+}
+
+/**
+ * A one-off login check of the person's own mailbox (MAIL_DRIVER=smtp): SMTP and IMAP, nothing sent or read. Null
+ * for every other driver, which have no settings a person could get wrong this way.
+ */
+export function createMailCheck(env: NodeJS.ProcessEnv): (() => Promise<MailProblem[]>) | null {
+  if ((env.MAIL_DRIVER ?? 'mailpit').trim().toLowerCase() !== 'smtp') return null
+  const cfg = smtpConfigFrom(env)
+  return () => checkMailbox(cfg)
+}
+
 function createInboundDriver(env: NodeJS.ProcessEnv, limiter: Limiter, deps: DriverDeps): MailDriver {
   const driver = (env.MAIL_DRIVER ?? 'mailpit').trim().toLowerCase()
   const redirectTo = env.MAIL_REDIRECT_TO?.trim() || undefined
@@ -72,30 +103,8 @@ function createInboundDriver(env: NodeJS.ProcessEnv, limiter: Limiter, deps: Dri
         limiter,
         deps,
       )
-    case 'smtp': {
-      const selfMailbox = addressOf(required(env, 'SELF_MAILBOX'))
-      const smtpPort = intEnv(env.SMTP_PORT, 587)
-      const imapPort = intEnv(env.IMAP_PORT, 993)
-      return createSmtpDriver(
-        {
-          smtp: { host: required(env, 'SMTP_HOST'), port: smtpPort, secure: bool(env.SMTP_SECURE, smtpPort === 465), user: env.SMTP_USER || selfMailbox, pass: env.SMTP_PASS },
-          imap: {
-            host: env.IMAP_HOST || required(env, 'SMTP_HOST').replace(/^smtp\./, 'imap.'),
-            port: imapPort,
-            secure: bool(env.IMAP_SECURE, imapPort === 993),
-            user: env.IMAP_USER || env.SMTP_USER || selfMailbox,
-            pass: env.IMAP_PASS || env.SMTP_PASS || '',
-          },
-          selfMailbox,
-          messageIdDomain: env.MAIL_DOMAIN || domainOf(selfMailbox),
-          redirectTo,
-          backfillDays: Number(env.IMAP_BACKFILL_DAYS) > 0 ? Number(env.IMAP_BACKFILL_DAYS) : 0,
-          stateFile: env.IMAP_STATE_FILE || defaultStateFile(env.FILES_DIR),
-        },
-        limiter,
-        deps,
-      )
-    }
+    case 'smtp':
+      return createSmtpDriver(smtpConfigFrom(env), limiter, deps)
     case 'ses':
       return createSesDriver(
         {
@@ -122,6 +131,8 @@ export type { DriverDeps, PollStateStore, ImapPollState, MailEvent, MailEventSou
 export { MailSendError, postmarkWebhookAuthorized, type MailSendErrorCode } from './postmark.ts'
 export { WebhookError } from './sns.ts'
 export { parseInbound } from './parse.ts'
+export { parseBounce, type BounceReport } from './bounce.ts'
+export type { MailProblem } from './smtp.ts'
 export { verdictsFromAuthenticationResults, parseAuthenticationResults } from './auth-results.ts'
 export { slug, newMessageId } from './common.ts'
 export { MAILPIT_POLLED_TAG } from './mailpit.ts'

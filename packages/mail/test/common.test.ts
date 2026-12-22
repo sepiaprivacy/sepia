@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { compose, createRateLimiter, messageIdList, normalizeMessageId, slug } from '../src/common.ts'
-import { createMailDriver } from '../src/index.ts'
+import { createMailCheck, createMailDriver } from '../src/index.ts'
+import { describeMailError, isLoopback } from '../src/smtp.ts'
 
 describe('redirect (MAIL_REDIRECT_TO)', () => {
   it('rewrites To, keeps the broker in X-Original-To, and never addresses the broker', async () => {
@@ -88,4 +89,32 @@ describe('createMailDriver', () => {
     expect(await d.provisionMailbox('whatever')).toBe('me@example.org')
     await expect(d.send({ from: 'other@example.org', to: 'x@acme-data.com', subject: 's', text: 't' })).rejects.toThrow(/not one of our mailboxes/)
   })
+})
+
+describe('own mailbox: which hosts are this computer, and what a failed login means', () => {
+  it('only this computer may skip certificate checks', () => {
+    for (const h of ['localhost', '127.0.0.1', '127.0.1.1', '::1', 'host.docker.internal', 'Host.Docker.Internal']) expect(isLoopback(h), h).toBe(true)
+    for (const h of ['smtp.fastmail.com', 'localhost.example.com', '128.0.0.1', '10.0.0.5', 'mail.docker.internal']) expect(isLoopback(h), h).toBe(false)
+  })
+
+  it('names the settings to check for each kind of failure', () => {
+    expect(describeMailError('imap', 'imap.example.org', 993, Object.assign(new Error('Command failed'), { authenticationFailed: true }))).toMatchObject({ side: 'imap', kind: 'auth' })
+    expect(describeMailError('imap', 'imap.example.org', 993, Object.assign(new Error('Command failed'), { authenticationFailed: true })).message).toMatch(/IMAP_USER and IMAP_PASS.*app password.*IMAP is turned on/)
+    expect(describeMailError('smtp', 'smtp.example.org', 465, Object.assign(new Error('Invalid login: 535 5.7.8 Username and Password not accepted'), { code: 'EAUTH', responseCode: 535 }))).toMatchObject({ side: 'smtp', kind: 'auth' })
+    expect(describeMailError('smtp', 'smtp.example.org', 465, Object.assign(new Error('getaddrinfo ENOTFOUND smtp.example.org'), { code: 'EDNS' }))).toMatchObject({ kind: 'connect' })
+    expect(describeMailError('smtp', 'smtp.example.org', 587, Object.assign(new Error('self-signed certificate'), { code: 'ESOCKET' }))).toMatchObject({ kind: 'tls' })
+    expect(describeMailError('smtp', 'smtp.example.org', 465, Object.assign(new Error('C0A1:error:0A00010B:SSL routines:ssl3_get_record:wrong version number'), { code: 'ESOCKET' })).message).toMatch(/SMTP_PORT and SMTP_SECURE/)
+    expect(describeMailError('imap', 'imap.example.org', 993, new Error('something odd'))).toMatchObject({ kind: 'other' })
+  })
+
+  it('has no check for drivers a person cannot misconfigure this way', () => {
+    expect(createMailCheck({ MAIL_DRIVER: 'mailpit' })).toBeNull()
+    expect(createMailCheck({})).toBeNull()
+    expect(createMailCheck({ MAIL_DRIVER: 'smtp', SELF_MAILBOX: 'me@example.org', SMTP_HOST: 'smtp.example.org' })).toBeTypeOf('function')
+  })
+
+  it('reports a mail server that is not there, for both halves, without throwing', async () => {
+    const problems = await createMailCheck({ MAIL_DRIVER: 'smtp', SELF_MAILBOX: 'me@example.org', SMTP_HOST: '127.0.0.1', SMTP_PORT: '1', SMTP_SECURE: 'false', IMAP_HOST: '127.0.0.1', IMAP_PORT: '1', IMAP_SECURE: 'false', IMAP_PASS: 'pw' })!()
+    expect(problems.map((p) => [p.side, p.kind])).toEqual([['smtp', 'connect'], ['imap', 'connect']])
+  }, 60_000)
 })
