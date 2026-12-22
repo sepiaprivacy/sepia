@@ -57,6 +57,10 @@ carry every month. So:
 
 Not measured yet: the cost of one broker web form with a real customer, and browser time on a paid cloud browser.
 
+The yearly renewed request (`REREQUEST_AFTER_DAYS=365`, off by default) is code only: no model call to send it. It
+adds at most one email per broker per year, so up to about 680 emails per customer per year at `LETTERS_PER_DAY` a
+day, plus the replies they bring, each of which costs a model reading like any other reply.
+
 ## How far one server goes
 
 The 2 GB instance runs one Chromium at a time comfortably. The browser is the bottleneck, not mail or the database:
