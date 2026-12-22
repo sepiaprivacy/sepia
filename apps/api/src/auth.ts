@@ -28,7 +28,7 @@ export function createAuth(deps: {
   log: Logger
   onUserCreated: (userId: string) => Promise<unknown>
   /** Every new session (a sign-in on some device). Errors are logged, never thrown: they must not block signing in. */
-  onSessionCreated?: (session: { id: string; userId: string; userAgent?: string | null | undefined }) => Promise<unknown>
+  onSessionCreated?: (session: { id: string; userId: string; userAgent?: string | null | undefined; ipAddress?: string | null | undefined }) => Promise<unknown>
 }) {
   const { env, mail, log } = deps
   const google = env.googleClientId && env.googleClientSecret ? { google: { clientId: env.googleClientId, clientSecret: env.googleClientSecret } } : undefined
@@ -65,7 +65,7 @@ export function createAuth(deps: {
       session: {
         create: {
           after: async (session) => {
-            await deps.onSessionCreated?.({ id: session.id, userId: session.userId, userAgent: session.userAgent }).catch((err) => log.warn('sign-in notice failed', { err }))
+            await deps.onSessionCreated?.({ id: session.id, userId: session.userId, userAgent: session.userAgent, ipAddress: session.ipAddress }).catch((err) => log.warn('sign-in notice failed', { err }))
           },
         },
       },

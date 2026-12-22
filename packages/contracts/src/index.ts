@@ -29,8 +29,11 @@ export const AddEmailInput = z.object({ address: z.string().email() })
 export const AuthorizeInput = z.object({
   signedName: z.string().min(2).max(120),
   agree: z.literal(true),
-  /** sha256 (hex) of the authorization text the person was shown (GET /api/authorization): a signature on other words is refused. */
-  textHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  /**
+   * sha256 (hex) of the authorization text the person was shown (GET /api/authorization). Required: a signature with
+   * no text behind it, or on other words, is refused.
+   */
+  textHash: z.string().regex(/^[0-9a-f]{64}$/),
 })
 
 export const OnboardingStep = z.enum(['profile', 'emails', 'authorize', 'mailbox', 'approve', 'done'])
@@ -165,12 +168,18 @@ export interface RequestDetail {
   }
   /** Open cards about this request, with their choices. */
   tasks?: Task[]
+  /**
+   * What the person can record from this page (POST /api/requests/:ref/answer), each with what follows: an answer a
+   * broker gave them some other way, or a complaint they filed themselves. None of them sends anything.
+   */
+  answers?: Record<string, string>
   timeline: ActivityItem[]
   messages: { id: string; direction: 'out' | 'in'; at: number; from: string; to: string; subject: string; text: string; classifiedAs: ReplyKind | null }[]
   formRuns: { id: string; at: number; outcome: FormOutcome; screenshotUrl: string | null; notes: string }[]
 }
 
 export const ResolveTaskInput = z.object({ answer: z.string().max(2000).optional() })
+export const RequestAnswerInput = z.object({ answer: z.string().min(1).max(200) })
 export const PushTokenInput = z.object({ token: z.string().min(10), platform: z.enum(['ios', 'android', 'web']) })
 export const DevReplyInput = z.object({ ref: z.string(), text: z.string().min(1), from: z.string().email().optional() })
 
@@ -527,13 +536,16 @@ export type EditProfileInput = z.infer<typeof EditProfileInput>
 export const EmailAddressInput = z.object({ address: z.string().trim().max(254).email() })
 
 /** A new legal name, signed for in the same step (cloud and dev). Self mode needs only `legalName`. */
-export const ChangeNameInput = z.object({
-  legalName: z.string().min(2).max(120),
-  signedName: z.string().min(2).max(120).optional(),
-  agree: z.literal(true).optional(),
-  /** sha256 (hex) of the authorization text the person was shown. */
-  textHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-})
+export const ChangeNameInput = z
+  .object({
+    legalName: z.string().min(2).max(120),
+    signedName: z.string().min(2).max(120).optional(),
+    agree: z.literal(true).optional(),
+    /** sha256 (hex) of the authorization text the person was shown (POST /api/authorization/preview). */
+    textHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  })
+  // A signature always names the text it was made on.
+  .refine((v) => !v.signedName || !!v.textHash, { path: ['textHash'], message: 'Required with a signature' })
 export type ChangeNameInput = z.infer<typeof ChangeNameInput>
 
 export const AuthorizationPreviewInput = z.object({ legalName: z.string().min(2).max(120) })
@@ -647,6 +659,7 @@ export const PROFILE_ROUTES = {
   messages: 'GET /api/messages', // -> MessageRow[] (newest first)
   message: 'GET /api/messages/:id', // -> MessageDetail
   task: 'GET /api/tasks/:id', // -> Task (with messageId, link and outcomes)
+  requestAnswer: 'POST /api/requests/:ref/answer', // RequestAnswerInput -> RequestDetail (one of RequestDetail.answers)
   notifications: 'POST /api/notifications', // NotificationsInput -> Me (the login's own choice)
   sessions: 'GET /api/account/sessions', // -> SessionRow[]
   signOutEverywhere: 'POST /api/account/sessions/revoke', // -> { ok: true } (every other device is signed out)

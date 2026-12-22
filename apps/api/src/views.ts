@@ -4,6 +4,7 @@ import { brokers, type BrokerRecord } from '@sepia/broker-data'
 import type { ActivityItem, Dashboard, Group, Me, Mode, OnboardingStep, RequestDetail, RequestRow, RequestStanding, Totals } from '@sepia/contracts'
 import { law, type Request, type RequestState } from '@sepia/core'
 import type { Customer } from '@sepia/db'
+import { requestAnswers } from './answers.ts'
 import { cardContext, presentTask } from './cards.ts'
 import type { Deps } from './wiring.ts'
 
@@ -166,6 +167,7 @@ export async function buildRequestDetail(deps: Deps, userId: string, ref: string
   return {
     request: { ...toRow(r, Date.now(), askedRefs(open)), law: l.name, escalation: r.escalation, jurisdiction: r.jurisdiction, binding: l.binding, regulator: l.regulator },
     tasks: await Promise.all(open.filter((t) => t.ref === ref).map((t) => presentTask(deps, userId, t, ctx))),
+    answers: requestAnswers(r, timeline.some((e) => e.kind === 'complaint_filed')),
     timeline: [...timeline].sort((a: ActivityItem, b: ActivityItem) => a.at - b.at),
     messages: msgs.map((m) => ({ id: m.id, direction: m.direction, at: m.at, from: m.from, to: m.to, subject: m.subject, text: m.text, classifiedAs: m.classifiedAs })),
     formRuns: runs.map((f) => ({

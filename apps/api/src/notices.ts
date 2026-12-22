@@ -2,8 +2,8 @@
 //
 // - Progress (a person can turn these off in Settings): "something needs you" (at most one a day, however many cards
 //   appear), the first confirmed deletion, and a weekly summary when anything changed.
-// - Security (always sent): a sign-in from a device not seen before, a download of the data export, a withdrawn
-//   authorization, a changed legal name. Someone with access to the inbox or an unlocked phone cannot do these quietly.
+// - Security (always sent): a sign-in that is not the same browser on the same network address as a session already
+//   signed in, a download of the data export, a withdrawn authorization, a changed legal name. Someone with access to the inbox or an unlocked phone cannot do these quietly.
 //
 // Every email goes to the login's own sign-in address, from the notify domain, never from a customer mailbox. They
 // carry counts and what to do next, not broker replies, listings or other people's names. A dependent has no login:
@@ -24,7 +24,6 @@ const SUPPORT = 'privacy@sepiaprivacy.com'
 
 type NoticeDeps = Pick<Deps, 'env' | 'store' | 'mail' | 'log'>
 
-const firstName = (legalName: string | null | undefined) => (legalName ?? '').trim().split(/\s+/)[0] ?? ''
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const stamp = (ms: number) => new Date(ms).toUTCString().replace(':00 GMT', ' UTC').replace(' GMT', ' UTC')
 
@@ -84,7 +83,8 @@ async function progressOf(deps: NoticeDeps, profileId: string, own: boolean, now
   const mine = listings.filter((l) => l.status !== 'rejected' && (l.verdict === 'match' || l.approved))
   return {
     profileId,
-    who: own ? 'you' : firstName(customer.legalName) || 'a family member',
+    // Nobody else's name goes into an email. Several dependents are numbered in the summary below.
+    who: own ? 'you' : 'a family member',
     totals: totalsFor(requests.map((r) => toRow(r, now))),
     needsYou: tasks.length,
     listings: { found: mine.length, sent: mine.filter((l) => ['submitted', 'awaiting_email', 'opted_out'].includes(l.status)).length, gone: mine.filter((l) => l.status === 'removed').length },
@@ -138,6 +138,8 @@ export async function sendProgressNotices(deps: NoticeDeps, now = Date.now()): P
         if (one) progress.push(one)
       }
       if (!progress.length) continue
+      const others = progress.filter((p) => p.who !== 'you')
+      if (others.length > 1) others.forEach((p, i) => (p.who = `family member ${i + 1}`))
       const deleted = progress.reduce((n, p) => n + p.totals.confirmedDeleted, 0)
       if (deleted > 0 && !state.firstDeletionAt) {
         await deps.store.setNoticeState(loginId, { firstDeletionAt: now })
@@ -159,8 +161,13 @@ export async function sendProgressNotices(deps: NoticeDeps, now = Date.now()): P
 
 // ───────────── security notices: always sent ─────────────
 
-/** A session was created. Mails the account when the device is not one that is already signed in. */
-export async function noticeSignIn(deps: NoticeDeps, s: { id: string; userId: string; userAgent?: string | null | undefined }, now = Date.now()): Promise<boolean> {
+/**
+ * A session was created. Mails the account unless this is plainly the person's own device signing in again: a live
+ * session with the same browser string from the same network address. The browser string alone proves nothing
+ * (millions of people share each one), so the same browser from another address is mailed, and so is every sign-in
+ * whose address is not known.
+ */
+export async function noticeSignIn(deps: NoticeDeps, s: { id: string; userId: string; userAgent?: string | null | undefined; ipAddress?: string | null | undefined }, now = Date.now()): Promise<boolean> {
   if (deps.env.mode === 'self') return false
   const others = (await deps.store.listSessions(s.userId)).filter((x) => x.id !== s.id)
   // The very first sign-in is the person creating the account.
@@ -170,7 +177,7 @@ export async function noticeSignIn(deps: NoticeDeps, s: { id: string; userId: st
   }
   const device = describeDevice(s.userAgent ?? null)
   await deps.store.addEvent(s.userId, { actor: 'user', kind: 'signed_in', ref: null, summary: `New sign-in: ${device}.` })
-  if (others.some((x) => (x.userAgent ?? '') === (s.userAgent ?? ''))) return false
+  if (s.ipAddress && others.some((x) => (x.userAgent ?? '') === (s.userAgent ?? '') && x.ip === s.ipAddress)) return false
   return send(
     deps,
     s.userId,

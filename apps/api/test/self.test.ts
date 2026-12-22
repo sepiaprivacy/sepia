@@ -62,7 +62,7 @@ describe.skipIf(!DATABASE_URL)('self mode', () => {
     expect((await h.deps.store.getProfile('local'))?.knownEmails).toEqual(['jordan@example.com'])
     expect(me.customer?.onboardingStep).toBe('approve')
     expect(me.customer?.authorizedAt).toBeNull()
-    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })).status).toBe(409)
+    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true, textHash: 'a'.repeat(64) })).status).toBe(409)
 
     const dash = (await h.call<Dashboard>('GET', '/api/dashboard')).json
     expect(dash.totals.queued).toBeGreaterThan(500)

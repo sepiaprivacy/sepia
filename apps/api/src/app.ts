@@ -3,7 +3,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { AddEmailInput, AuthorizeInput, DevReplyInput, PROFILE_HEADER, ProfileInput, PushTokenInput, ResolveTaskInput } from '@sepia/contracts'
+import { AddEmailInput, AuthorizeInput, DevReplyInput, LISTING_ANSWERS, PROFILE_HEADER, ProfileInput, PushTokenInput, RequestAnswerInput, ResolveTaskInput } from '@sepia/contracts'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
@@ -15,12 +15,12 @@ import { handleMailEvent } from './mail-events.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
-import { applyListingTaskAnswer, peopleSearchRoutes } from './people-search.ts'
+import { applyListingTaskAnswer, peopleSearchRoutes, wakeAgentIfDue } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
 import { waitlistRoutes } from './waitlist.ts'
-import { applyTaskAnswer } from './answers.ts'
+import { answerStartsWork, applyRequestAnswer, applyTaskAnswer, workRefusal } from './answers.ts'
 import { advance, approveFirstLetters, OnboardingError } from './onboarding.ts'
-import { AuthorizationError, signAuthorization } from './authorization.ts'
+import { AuthorizationError, signAuthorization, withdrawn, WITHDRAWN } from './authorization.ts'
 import { acceptsAnswer, cardContext, cardRoutes, presentTask } from './cards.ts'
 import { addEmail, profileRoutes, requireAuthorization, saveProfile } from './profile.ts'
 import { sharedViewRoutes } from './shared-view.ts'
@@ -248,6 +248,8 @@ export function createApp(deps: Deps) {
       throw err
     }
     await advance(deps, profileId)
+    // Listings confirmed during the free audit were waiting for this signature.
+    await wakeAgentIfDue(deps, profileId)
     return c.json(await me(c))
   })
 
@@ -286,12 +288,33 @@ export function createApp(deps: Deps) {
     // The card as the person saw it: its choices (cards.ts) and the message it is about.
     const task = await presentTask(deps, profileId, stored, await cardContext(deps, profileId))
     if (!acceptsAnswer(task, answer ?? null) && !stored.options.includes(answer ?? '')) return c.json({ error: 'invalid_input', message: 'That is not one of the choices on this card.' }, 400)
-    const done = (await store.resolveTask(profileId, task.id, answer ?? null))!
+    // Some answers start work in the person's name, here and now, outside an agent turn: a letter to the broker, or
+    // an opt-out for a listing. They are refused while Sepia may not act, and the card stays open. Answers that only
+    // close or record are always taken.
+    if (stored.kind === 'confirm_listing' && answer === LISTING_ANSWERS.yes && withdrawn(deps, await store.getCustomer(profileId))) return c.json(WITHDRAWN, 409)
+    if (await answerStartsWork(deps, profileId, task, answer ?? null)) {
+      const refusal = await workRefusal(deps, profileId)
+      if (refusal) return c.json(refusal, 409)
+    }
+    // Claimed in one statement: the same answer posted twice is applied once. Whoever loses gets the card as it is.
+    const done = await store.resolveTask(profileId, task.id, answer ?? null)
+    if (!done) return c.json((await store.getTask(profileId, stored.id)) ?? stored)
     await store.addEvent(profileId, { actor: 'user', kind: 'task_resolved', ref: task.ref, summary: `You answered: ${task.title}`, data: { taskId: task.id, answer: answer ?? null } })
     // People-search tasks belong to a listing ("Is this you?", a hand-off): applied there. Others: letters' answers.
     if (!(await applyListingTaskAnswer(deps, profileId, done.id, answer ?? null))) await applyTaskAnswer(deps, profileId, task, answer ?? null)
     await deps.jobs.enqueueTurn(profileId, { type: 'task_resolved', taskId: task.id })
     return c.json(done)
+  })
+
+  // From the request page: an answer that reached the person some other way, or a complaint they filed themselves.
+  // Only what views.ts lists in RequestDetail.answers is accepted, and none of it sends anything.
+  app.post('/api/requests/:ref/answer', async (c) => {
+    const profileId = c.get('profileId')
+    const ref = c.req.param('ref')
+    const { answer } = await input(c, RequestAnswerInput)
+    if (!(await store.getRequest(profileId, ref))) return c.json({ error: 'not_found' }, 404)
+    if (!(await applyRequestAnswer(deps, profileId, ref, answer))) return c.json({ error: 'invalid_input', message: 'That cannot be recorded for this request now.' }, 400)
+    return c.json((await buildRequestDetail(deps, profileId, ref))!)
   })
 
   app.post('/api/agent/pause', async (c) => {
@@ -332,7 +355,8 @@ export function createApp(deps: Deps) {
 
   app.post('/api/push-token/remove', async (c) => {
     const { token } = await input(c, PushTokenInput.pick({ token: true }))
-    await store.removePushTokens([token])
+    // Only the caller's own phone: a token is not a secret between accounts on one device.
+    await store.removePushToken(c.get('userId'), token)
     return c.json({ ok: true })
   })
 

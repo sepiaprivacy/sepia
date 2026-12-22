@@ -6,7 +6,7 @@ import { createBrokerDirectory } from '@sepia/agent'
 import { PROFILE_HEADER, type AuthorizationView, type FirstLetters, type Household, type Me, type PeopleSearchReport } from '@sepia/contracts'
 import { transition } from '@sepia/core'
 import { isEncrypted } from '@sepia/db'
-import { AUTHORIZATION_VERSION, authorizationText, sha256 } from '../src/authorization.ts'
+import { AUTHORIZATION_VERSION, authorizationText, sha256, signAuthorization } from '../src/authorization.ts'
 import { EMAIL_CONFIRMATIONS_PER_DAY } from '../src/profile.ts'
 import { runAgentTurn } from '../src/runtime.ts'
 import { agentMayAct } from '../src/wiring.ts'
@@ -83,7 +83,12 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect(view.text).toContain('Sepia Privacy does not file complaints')
     expect(view.text).not.toMatch(/for my approval|captcha/i)
 
-    // A signature on words other than the ones shown is refused.
+    // A signature that does not say which text it was made on is refused: by the route, and by the signing code
+    // itself should any other caller leave the hash out.
+    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })).status).toBe(400)
+    await expect(signAuthorization(h.deps, { userId: jordan, profileId: jordan, signedName: 'Jordan Lee', ip: null, userAgent: null })).rejects.toMatchObject({ code: 'authorization_changed' })
+    expect((await me()).customer?.authorizedAt).toBeNull()
+    // So is a signature on words other than the ones shown.
     const stale = await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true, textHash: 'a'.repeat(64) })
     expect(stale.status).toBe(409)
     expect(stale.json).toMatchObject({ error: 'authorization_changed' })
@@ -128,6 +133,7 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect(preview.signerName).toBe('Jordan Rivera')
     // Signing with the old name, or for a text that names another person, is refused; nothing changes.
     expect((await h.call('POST', '/api/profile/name', { legalName: 'Jordan Rivera', signedName: 'Jordan Lee', agree: true, textHash: preview.textHash })).status).toBe(400)
+    expect((await h.call('POST', '/api/profile/name', { legalName: 'Jordan Rivera', signedName: 'Jordan Rivera', agree: true })).json).toMatchObject({ error: 'invalid_input' })
     expect((await h.call('POST', '/api/profile/name', { legalName: 'Jordan Rivera', signedName: 'Jordan Rivera', agree: true, textHash: (await auth()).textHash })).json).toMatchObject({ error: 'authorization_changed' })
     expect((await me()).customer?.legalName).toBe('Jordan Lee')
 
@@ -171,6 +177,7 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
   it('after a move, letters not sent yet go under the new place’s law; sent ones stay as sent', async () => {
     await h.call('POST', '/api/onboarding/approve')
     const requests = await h.deps.store.listRequests(jordan)
+    const queuedInCa = requests.map((r) => r.brokerId).sort()
     const sent = requests.find((r) => r.channel === 'email')!
     await h.deps.store.saveRequest(jordan, transition(sent, { type: 'sent', at: Date.now() }).request)
 
@@ -185,6 +192,18 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect((await h.deps.store.listEvents(jordan, {})).some((e) => e.kind === 'requests_repointed')).toBe(true)
     // Clearing the city is possible too.
     expect((await h.call<Me>('POST', '/api/profile', { jurisdiction: 'us-tx', city: null })).json.customer?.city).toBeNull()
+
+    // Brokers that only hold data on Californians are off the queue, not closed as if the person had skipped them.
+    const gone = queuedInCa.filter((id) => !after.some((r) => r.brokerId === id))
+    expect(gone.length).toBeGreaterThan(0)
+    expect(after.filter((r) => r.state === 'skipped')).toEqual([])
+    // Moving back queues them again: the same companies as before the first move, under California's law.
+    await h.call('POST', '/api/profile', { jurisdiction: 'us-ca', city: 'Oakland', region: 'CA', country: 'US' })
+    const back = await h.deps.store.listRequests(jordan)
+    expect(back.map((r) => r.brokerId).sort()).toEqual(queuedInCa)
+    expect(back.filter((r) => r.state === 'draft').every((r) => r.jurisdiction === 'us-ca')).toBe(true)
+    expect(back.filter((r) => r.state === 'skipped')).toEqual([])
+    expect(back.find((r) => r.ref === sent.ref)).toMatchObject({ jurisdiction: 'us-ca', state: 'sent' })
   })
 
   it('withdrawing the authorization stops all new work, is recorded, and a new signature starts it again', async () => {

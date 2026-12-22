@@ -15,9 +15,9 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   const customer = await deps.store.getCustomer(userId)
   if (!customer) return deps.log.warn('turn for unknown customer', { userId })
   if (customer.status === 'paused') return deps.log.info('turn skipped: paused', { userId, trigger: trigger.type })
-  // The authorization was withdrawn: nothing is done in the person's name until a new one is signed. Withdrawing also
-  // pauses the profile; this is the second lock, should the status be changed by some other path.
-  if (customer.authorizationRevokedAt != null && !mayAct(deps, customer)) return deps.log.info('turn skipped: authorization withdrawn', { userId, trigger: trigger.type })
+  // No authorization in force (never signed, or withdrawn): nothing is done in the person's name, and no model run
+  // is paid for. Withdrawing also pauses the profile; this is the second lock, should the status change some other way.
+  if (!mayAct(deps, customer)) return deps.log.info('turn skipped: no authorization', { userId, trigger: trigger.type })
   // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still checks).
   const peopleSearch = trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
   if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound' && !peopleSearch) return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })

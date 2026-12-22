@@ -13,15 +13,15 @@
 import { createBrokerDirectory, readConfig } from '@sepia/agent'
 import { brokers, lettersFor } from '@sepia/broker-data'
 import { AuthorizationPreviewInput, ChangeNameInput, EditProfileInput, EmailAddressInput, NotificationsInput, type FirstLetters, type Me, type ProfileInput, type SessionRow } from '@sepia/contracts'
-import { LAWS, law, transition } from '@sepia/core'
+import { LAWS, law } from '@sepia/core'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { AuthorizationError, authorizationView, normName, revokeAuthorization, signAuthorization } from './authorization.ts'
+import { AuthorizationError, authorizationView, normName, revokeAuthorization, signAuthorization, withdrawn, WITHDRAWN } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { noticeAccountChange } from './notices.ts'
 import { describeDevice, ipHint } from './device.ts'
 import { draftsFor, sendEmailConfirmation } from './onboarding.ts'
-import { startScan } from './people-search.ts'
+import { forgetOldName, startScan } from './people-search.ts'
 import type { Vars } from './tenancy.ts'
 import { BROKERS, brokerSite, buildMe } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -51,23 +51,30 @@ async function countNameChange(deps: Deps, profileId: string) {
   }
 }
 
-/** The name on the profile changed: what was found under the old name says nothing about this person. Search again. */
+/**
+ * The name on the profile changed: what was found under the old name says nothing about this person. Listings not
+ * yet submitted go back to unconfirmed (people-search.ts `forgetOldName`), then the search runs again.
+ */
 async function afterNameChange(deps: Deps, profileId: string, signed: boolean) {
   await deps.store.addEvent(profileId, { actor: 'user', kind: 'name_changed', ref: null, summary: signed ? 'You changed the legal name on this profile and signed a new authorization for it.' : 'You changed the legal name on this profile.' })
   // Letters go out under this name from now on: whoever owns the account hears about it, whoever made the change.
   await noticeAccountChange(deps, profileId, 'name_changed')
+  await forgetOldName(deps, profileId)
   await rescan(deps, profileId)
 }
 
 /**
  * Search again under the new name, if this profile was searched before. (The first scan is started by the app as soon
- * as a name and place are saved, through POST /api/people-search/scan; setup does not wait for it.)
+ * as a name and place are saved, through POST /api/people-search/scan; setup does not wait for it.) A scan still
+ * running was started for the old name: it is ended (runScan stops at its next site and keeps nothing) and a new one
+ * is queued behind it. This does not count against the person's one manual scan a day.
  */
 async function rescan(deps: Deps, profileId: string) {
-  const customer = await deps.store.getCustomer(profileId)
-  if (!customer?.legalName || customer.status === 'paused' || customer.authorizationRevokedAt != null) return
   const last = await deps.store.latestScan(profileId)
-  if (!last || last.status === 'running') return
+  if (!last) return
+  if (last.status === 'running') await deps.store.updateScan(profileId, last.id, { status: 'failed', finishedAt: Date.now() })
+  const customer = await deps.store.getCustomer(profileId)
+  if (!customer?.legalName || customer.status === 'paused' || withdrawn(deps, customer)) return
   try {
     await startScan(deps, profileId, 'scheduled')
   } catch (err) {
@@ -97,9 +104,10 @@ export async function saveProfile(deps: Deps, profileId: string, p: ProfileInput
 }
 
 /**
- * After a move: requests not sent yet follow the person. Their law becomes the new place's, brokers that only hold
- * data on people elsewhere are skipped, and brokers that now apply are queued. Sent requests keep the law they were
- * sent under.
+ * After a move: requests not sent yet follow the person. Their law becomes the new place's, never-sent drafts for
+ * brokers that only hold data on people elsewhere are taken off the queue, and brokers that now apply are queued.
+ * The drafts are deleted, not closed as "skipped": a closed request is final and would read as the person's own
+ * choice, and after a move back the broker must be queued again. Sent requests keep the law they were sent under.
  */
 async function repointUnsent(deps: Deps, profileId: string): Promise<void> {
   const { store } = deps
@@ -108,15 +116,7 @@ async function repointUnsent(deps: Deps, profileId: string): Promise<void> {
   const requests = await store.listRequests(profileId)
   if (!requests.length) return // nothing queued yet: the mailbox step queues for the place on file
   const applies = new Set(lettersFor(brokers, customer.jurisdiction).map((b) => b.id))
-  const now = Date.now()
-  let skipped = 0
-  for (const r of requests) {
-    if (r.state !== 'draft' || applies.has(r.brokerId)) continue
-    const t = transition(r, { type: 'skip', at: now })
-    if (t.request === r) continue
-    await store.saveRequest(profileId, t.request)
-    skipped++
-  }
+  const removed = await store.deleteDrafts(profileId, requests.filter((r) => r.state === 'draft' && r.sentAt == null && !applies.has(r.brokerId)).map((r) => r.brokerId))
   const repointed = await store.redraftRequests(profileId, customer.jurisdiction)
   const added = await store.seedRequests(profileId, draftsFor(customer))
   await store.addEvent(profileId, {
@@ -124,7 +124,7 @@ async function repointUnsent(deps: Deps, profileId: string): Promise<void> {
     kind: 'requests_repointed',
     ref: null,
     summary: `You changed where you live. Letters not sent yet now go under ${law(customer.jurisdiction).binding ? `the ${law(customer.jurisdiction).name}` : 'the rules for your new place'}; letters already sent stay as they were.`,
-    data: { repointed, added, skipped },
+    data: { repointed, added, removed },
   })
 }
 
@@ -285,16 +285,17 @@ export function profileRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts: {
   })
 }
 
-/** Routes that start work in a person's name: refused while their authorization is withdrawn (hosted and dev). */
-const STARTS_WORK = [/^\/api\/people-search\/scan$/, /^\/api\/people-search\/listings\/[^/]+\/confirm$/, /^\/api\/onboarding\/approve$/, /^\/api\/agent\/(resume|run)$/]
+/**
+ * Routes that start work in a person's name: refused while their authorization is withdrawn (hosted and dev). Two
+ * more check inside their handler, because only some of their inputs start work: "Yes, that's me" on a listing
+ * (people-search.ts) and a card answer that makes Sepia write to a broker (app.ts, answers.ts `workRefusal`).
+ */
+const STARTS_WORK = [/^\/api\/people-search\/scan$/, /^\/api\/onboarding\/approve$/, /^\/api\/agent\/(resume|run)$/]
 
 export function requireAuthorization(deps: Deps) {
   return async (c: Context<Vars>, next: () => Promise<void>) => {
     if (deps.env.mode === 'self' || c.req.method !== 'POST' || !STARTS_WORK.some((r) => r.test(c.req.path))) return next()
-    const customer = await deps.store.getCustomer(c.get('profileId'))
-    if (customer?.authorizationRevokedAt != null && !customer.authorization) {
-      return c.json({ error: 'authorization_required', message: 'The authorization was withdrawn, so nothing is sent or searched. Sign a new one in Settings to start again.' }, 409)
-    }
+    if (withdrawn(deps, await deps.store.getCustomer(c.get('profileId')))) return c.json(WITHDRAWN, 409)
     return next()
   }
 }
