@@ -11,6 +11,7 @@ ALTER TABLE "form_runs" ADD COLUMN "completion_tokens" integer;--> statement-bre
 ALTER TABLE "form_runs" ADD COLUMN "job_key" text;--> statement-breakpoint
 ALTER TABLE "people_search_opt_outs" ADD COLUMN "steps" integer;--> statement-breakpoint
 ALTER TABLE "people_search_opt_outs" ADD COLUMN "cost_usd" double precision;--> statement-breakpoint
+ALTER TABLE "people_search_results" ADD COLUMN "reason" text;--> statement-breakpoint
 ALTER TABLE "people_search_results" ADD COLUMN "steps" integer;--> statement-breakpoint
 ALTER TABLE "people_search_results" ADD COLUMN "cost_usd" double precision;--> statement-breakpoint
 ALTER TABLE "requests" ADD COLUMN "stuck_reason" text;--> statement-breakpoint
