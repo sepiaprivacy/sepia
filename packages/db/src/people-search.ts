@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm'
 import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput } from '@sepia/contracts'
+import { nameParts } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { brokerStats, dependentAttestations, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks } from './schema.ts'
@@ -59,7 +60,21 @@ export interface ListingDetails {
   relatives: string[]
   phones: string[]
   reasons: string[]
+  /**
+   * Only on a listing the customer said is not them: keyed digests of the phones and relatives it showed. They cannot
+   * be read back; they only let another listing that shows the same phone or relative be recognised (`personKeys`).
+   */
+  notMine?: PersonKeys
 }
+
+/** Keyed digests of phone numbers and of relatives' names (first and last name). */
+export interface PersonKeys {
+  phones: string[]
+  relatives: string[]
+}
+
+/** The sentence left in an "Is this you?" card once it is answered or expires. The listing's details are not kept there. */
+export const ANSWERED_QUESTION_BODY = 'This question is closed. The listing it showed is not kept here.'
 
 export interface ListingRecord extends ListingDetails {
   id: string
@@ -162,20 +177,31 @@ export interface PeopleSearchStore {
   profilesWithScans(): Promise<string[]>
   /**
    * "Not me": the listing is someone else's, so what we hold about them shrinks to what stops us asking again and
-   * stops their other listings being taken for the customer's (their phones and relatives). The name, places,
-   * reasons and screenshots are deleted.
+   * stops their other listings being taken for the customer's: digests of their phones and relatives, which cannot be
+   * read back. The name, age, places, relatives, phones, reasons and screenshots are deleted, and so is the text of
+   * the question that showed them.
    */
   forgetListing(userId: string, id: string): Promise<void>
+  /** Digests of a listing's phones and relatives, to compare with what a "Not me" listing kept. */
+  personKeys(of: { phones?: string[]; relatives?: string[] }): PersonKeys
+  /**
+   * An "Is this you?" card names the person a listing shows, and their age and places. Once it is answered or
+   * expires, that text is replaced by a fixed sentence. Other kinds of task are left alone.
+   */
+  scrubListingQuestion(userId: string, taskId: string): Promise<void>
   /**
    * Deletes "possibly you" listings that were never answered and not seen since `before`, with their screenshots and
-   * their open question: they are other people's records until proven otherwise.
+   * their question: they are other people's records until proven otherwise.
    */
   expireUnanswered(before: number): Promise<number>
   /** Model spend of a profile's scans since a time, in dollars. */
   scanSpend(userId: string, since: number): Promise<number>
   /** The operator's view of how each site fares across all customers since a time. Counts only, no personal data. */
   peopleSearchHealth(since: number): Promise<PeopleSearchHealth>
-  /** Wipes what was found under a name that is being changed: scans, results, listings and opt-out evidence. */
+  /**
+   * Wipes what was found under a name that is being changed: scans, results, listings and opt-out evidence. Questions
+   * and hand-offs about those listings are closed, and "Is this you?" cards lose the details they showed.
+   */
   clearFindings(userId: string): Promise<void>
 
   // Who is being searched (apps/api/src/identity.ts)
@@ -236,6 +262,7 @@ export function createPeopleSearchStore(
       relatives: d.relatives,
       phones: d.phones,
       reasons: d.reasons,
+      ...(d.notMine ? { notMine: d.notMine } : {}),
       verdict: row.verdict,
       status: row.status as ListingStatus,
       approved: row.approvedAt != null,
@@ -269,6 +296,15 @@ export function createPeopleSearchStore(
   async function getModeOverride(userId: string) {
     const [row] = await db.select({ mode: peopleSearchProfiles.mode }).from(peopleSearchProfiles).where(eq(peopleSearchProfiles.userId, userId))
     return row?.mode ?? null
+  }
+  const digits = (phone: string) => phone.replace(/\D/g, '').slice(-10)
+  const personKeys = (of: { phones?: string[]; relatives?: string[] }): PersonKeys => ({
+    phones: (of.phones ?? []).map(digits).filter((d) => d.length === 10).map((d) => cipher.digest(`phone|${d}`)),
+    // First and last name, as the matcher compares relatives: a middle name or initial does not make another person.
+    relatives: (of.relatives ?? []).map((r) => nameParts(r)).filter((p) => !!p).map((p) => cipher.digest(`name|${p.first} ${p.last.join('')}`)),
+  })
+  async function scrubListingQuestion(userId: string, taskId: string) {
+    await db.update(tasks).set({ body: ANSWERED_QUESTION_BODY }).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId), eq(tasks.kind, 'confirm_listing')))
   }
   async function getListing(userId: string, lid: string) {
     const [row] = await db.select().from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
@@ -459,14 +495,21 @@ export function createPeopleSearchStore(
       return rows.map((r) => r.userId)
     },
 
+    personKeys,
+    scrubListingQuestion,
     async forgetListing(userId, lid) {
       const l = await getListing(userId, lid)
       if (!l) return
-      const kept: ListingDetails = { name: '', age: l.age, locations: [], relatives: l.relatives, phones: l.phones, reasons: [] }
+      // Taking back "Not me" and saying it again must not lose the digests: the details are already gone by then.
+      const before = l.notMine ?? { phones: [], relatives: [] }
+      const now_ = personKeys(l)
+      const notMine = { phones: [...new Set([...before.phones, ...now_.phones])], relatives: [...new Set([...before.relatives, ...now_.relatives])] }
+      const kept: ListingDetails = { name: '', age: null, locations: [], relatives: [], phones: [], reasons: [], notMine }
       await db
         .update(peopleSearchListings)
         .set({ details: encJson(kept), screenshotKey: null, updatedAt: now() })
         .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
+      if (l.taskId) await scrubListingQuestion(userId, l.taskId)
       if (/^[A-Za-z0-9_-]+$/.test(userId) && /^[A-Za-z0-9_-]+$/.test(lid)) await files.deletePrefix?.(`screenshots/${userId}/ps/${lid}/`)
     },
     async expireUnanswered(before) {
@@ -476,8 +519,10 @@ export function createPeopleSearchStore(
         .returning({ id: peopleSearchListings.id, userId: peopleSearchListings.userId, taskId: peopleSearchListings.taskId })
       for (const g of gone) {
         if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
-        // Its "Is this you?" question goes with it.
-        if (g.taskId) await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, g.userId), eq(tasks.id, g.taskId), eq(tasks.status, 'open')))
+        // Its "Is this you?" question goes with it, and so does what the question said about the person.
+        if (!g.taskId) continue
+        await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, g.userId), eq(tasks.id, g.taskId), eq(tasks.status, 'open')))
+        await scrubListingQuestion(g.userId, g.taskId)
       }
       return gone.length
     },
@@ -521,7 +566,13 @@ export function createPeopleSearchStore(
     },
     async clearFindings(userId) {
       await db.delete(peopleSearchOptOuts).where(eq(peopleSearchOptOuts.userId, userId))
-      await db.delete(peopleSearchListings).where(eq(peopleSearchListings.userId, userId))
+      const gone = await db.delete(peopleSearchListings).where(eq(peopleSearchListings.userId, userId)).returning({ taskId: peopleSearchListings.taskId })
+      // Open questions and hand-offs about listings that no longer exist are closed, so they cannot be answered.
+      const linked = gone.map((g) => g.taskId).filter((t): t is string => !!t)
+      if (linked.length) await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, userId), inArray(tasks.id, linked), eq(tasks.status, 'open')))
+      // Every "Is this you?" card of this profile, answered or not, described a listing found under the old name.
+      await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, userId), eq(tasks.kind, 'confirm_listing'), eq(tasks.status, 'open')))
+      await db.update(tasks).set({ body: ANSWERED_QUESTION_BODY }).where(and(eq(tasks.userId, userId), eq(tasks.kind, 'confirm_listing')))
       await db.delete(peopleSearchResults).where(eq(peopleSearchResults.userId, userId))
       await db.delete(peopleSearchScans).where(eq(peopleSearchScans.userId, userId))
       if (/^[A-Za-z0-9_-]+$/.test(userId)) await files.deletePrefix?.(`screenshots/${userId}/ps/`)

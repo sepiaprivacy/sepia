@@ -307,9 +307,17 @@ describe('the record an opt-out acts on', () => {
     expect(tasks).toHaveLength(1)
     expect(tasks[0]!.title).toBe('Which BeenVerified record is yours?')
     expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')).toMatchObject({ data: { reason: 'mismatch', submitted: true } })
+    // When the form went out is kept, so the confirmation email is recognised as this listing's and not the next one's.
+    expect(s.store.listings[0]).toMatchObject({ submittedAt: T0, confirmMailAt: null })
     // Its confirmation email will not be opened: the listing does not wait for mail.
     await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.browser.calls).toHaveLength(1)
+    const mid = s.store.deliverPeopleSearch(USER, s.store.listings[0]!.id, inbound({ from: 'no-reply@beenverified.com', to: 'jordan.k7x2@mail.test', subject: 'Confirm', text: 'https://www.beenverified.com/optout/confirm?t=1' }))
+    s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: 'https://www.beenverified.com/optout/confirm?t=1' }))
+    const after = await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
+    expect(after.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    expect(s.browser.calls).toHaveLength(1)
+    expect(await s.store.unhandledInbound(USER)).toEqual([])
   })
 
   it('more than one fitting record: the browser stops, nothing is sent, the customer is asked', async () => {
@@ -438,6 +446,27 @@ describe('people-search confirmation email', () => {
     expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
     expect(s.browser.calls[0]!.identify).toMatchObject({ name: 'Jordan Lee', age: '38' })
     expect(s.store.listings.find((l) => l.id === id)).toMatchObject({ status: 'manual', needs: 'pick' })
+  })
+
+  it('"Not me" after the form was sent: the email is closed and its link is never opened', async () => {
+    const { s, id, mid, good } = awaiting()
+    s.store.listings.find((l) => l.id === id)!.approved = false
+    s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: good }))
+    const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
+    expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    expect(s.browser.calls).toEqual([])
+    expect(await s.store.unhandledInbound(USER)).toEqual([])
+    expect(s.store.events.filter((e) => e.kind === 'ps_mail_closed')).toHaveLength(1)
+
+    // Said between reading the inbox and opening the link: the link tool refuses on its own.
+    const late = awaiting()
+    late.s.model.queue(call('read_inbox'), () => {
+      late.s.store.listings.find((l) => l.id === late.id)!.approved = false
+      return call('open_people_search_link', { messageId: late.mid, url: late.good })
+    })
+    const refused = await late.s.runner.runTurn(USER, { type: 'inbound', messageId: late.mid })
+    expect(refused.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    expect(late.s.browser.calls).toEqual([])
   })
 
   it('a link page that simply confirms counts; one that lists several people, or names one after an email-only form, does not', async () => {
