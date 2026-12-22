@@ -41,9 +41,6 @@ pnpm --filter @sepia/site preview   # serve the build on :4321 (stop with: pnpm 
 (`deploy/Dockerfile.web`) and Caddy serves it at the apex domain, redirecting `www` (`SITE_HOST`, default
 `sepiaprivacy.com`).
 
-`prototype/` holds the first local-only experiments (a Python wrapper and a Vite dashboard). It is not part of the
-product. Its dashboard design carries over into `apps/web`.
-
 ## Legal review before launch
 
 `packages/core/src/laws.ts` and `packages/core/src/letters.ts` contain statements about the law and the letters sent
