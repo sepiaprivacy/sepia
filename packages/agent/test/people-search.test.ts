@@ -239,27 +239,45 @@ describe('people_search_opt_out', () => {
 describe('the record an opt-out acts on', () => {
   const NOW = Date.UTC(2027, 0, 4)
   const mine = { listingUrl: 'https://www.beenverified.com/people/john-smith/p-1', name: 'John Smith', age: 36, locations: ['Columbus, OH', 'Dayton, OH'], relatives: ['Mary Smith'], phones: ['614-555-0100'] }
-  const pickSite = { needsListingUrl: false }
-  const urlSite = { needsListingUrl: true }
-
   it('the browser gets what the listing showed to recognise it, without the phone', () => {
     expect(identifyFacts(mine)).toEqual({ name: 'John Smith', age: '36', places: ['Columbus, OH', 'Dayton, OH'], relatives: ['Mary Smith'] })
     expect(identifyFacts({ name: 'John Smith' })).toEqual({ name: 'John Smith' })
   })
 
-  type Case = [what: string, result: Pick<FillResult, 'picked' | 'fitting'>, site: { needsListingUrl: boolean }, ok: boolean]
+  // `picked` and `fitting` are the model's word. `typedKeys`, `pickedOnPage` and `sameNameShown` are what the browser
+  // service's own code saw. Only the second kind can make a run count.
+  type Seen = Pick<FillResult, 'picked' | 'fitting' | 'typedKeys' | 'pickedOnPage' | 'sameNameShown'>
+  const ownLink = { url: 'https://beenverified.com/people/john-smith/p-1/', name: 'J Smith', age: null, locations: [], relatives: [] }
+  const right = { url: null, name: 'John Smith', age: 36, locations: ['Dayton, OH'], relatives: ['Mary Smith'] }
+  const father = { url: null, name: 'John Smith', age: 71, locations: ['Columbus, OH'], relatives: ['Mary Smith'] }
+  const noLink = ['firstName', 'lastName', 'email']
+  type Case = [what: string, result: Seen, step: 'form' | 'link', ok: boolean, known?: boolean]
   const cases: Case[] = [
-    ['the listing\'s own link', { picked: { url: 'https://beenverified.com/people/john-smith/p-1/', name: 'J Smith', age: null, locations: [], relatives: [] }, fitting: 1 }, pickSite, true],
-    ['the same person by age, places and a relative', { picked: { url: null, name: 'John Smith', age: 36, locations: ['Dayton, OH'], relatives: ['Mary Smith'] }, fitting: 1 }, pickSite, true],
-    ['the father: same name, city, phone and relative, another age', { picked: { url: null, name: 'John Smith', age: 71, locations: ['Columbus, OH'], relatives: ['Mary Smith'] }, fitting: 1 }, pickSite, false],
-    ['a namesake in the same city with no age shown', { picked: { url: null, name: 'John Smith', age: null, locations: ['Columbus, OH'], relatives: [] }, fitting: 1 }, pickSite, false],
-    ['the wife', { picked: { url: null, name: 'Mary Smith', age: 35, locations: ['Columbus, OH'], relatives: ['John Smith'] }, fitting: 1 }, pickSite, false],
-    ['two records fit, even when it chose one that looks right', { picked: { url: null, name: 'John Smith', age: 36, locations: ['Dayton, OH'], relatives: ['Mary Smith'] }, fitting: 2 }, pickSite, false],
-    ['a form that makes you choose, and no word on what was chosen', { picked: null, fitting: 0 }, pickSite, false],
-    ['a form that takes the listing link: nothing to choose', {}, urlSite, true],
+    ['the listing link was typed into the form', { typedKeys: [...noLink, 'listingUrl'], sameNameShown: 1 }, 'form', true],
+    ["the listing's own link, on a page the run saw", { picked: ownLink, pickedOnPage: true, fitting: 1 }, 'form', true],
+    ["the listing's own link, only repeated back by the model", { picked: ownLink, pickedOnPage: false, fitting: 1 }, 'form', false],
+    ["the listing's own link, but two records fitted", { picked: ownLink, pickedOnPage: true, fitting: 2 }, 'form', false],
+    ['the same person by age, places and a relative, on the page', { picked: right, pickedOnPage: true, fitting: 1 }, 'form', true],
+    ['the same person by the facts, but on no page of the run', { picked: right, pickedOnPage: false, fitting: 1 }, 'form', false],
+    ['the father: same name, city, phone and relative, another age', { picked: father, pickedOnPage: true, fitting: 1 }, 'form', false],
+    ['the father reported, though the link was typed too', { picked: father, pickedOnPage: true, typedKeys: ['listingUrl'] }, 'form', false],
+    ['a namesake in the same city with no age shown', { picked: { ...father, age: null, relatives: [] }, pickedOnPage: true, fitting: 1 }, 'form', false],
+    ['the wife', { picked: { url: null, name: 'Mary Smith', age: 35, locations: ['Columbus, OH'], relatives: ['John Smith'] }, pickedOnPage: true, fitting: 1 }, 'form', false],
+    ['two records fit, even when it chose one that looks right', { picked: right, pickedOnPage: true, fitting: 2 }, 'form', false],
+    ['no link typed, a person shown, and no word on what was chosen', { typedKeys: noLink, sameNameShown: 1, picked: null, fitting: 0 }, 'form', false],
+    ['no link typed, a list of namesakes shown, no word', { typedKeys: noLink, sameNameShown: 3 }, 'form', false],
+    ['a form that only takes an email: no page showed anyone of that name', { typedKeys: ['email'], sameNameShown: 0 }, 'form', true],
+    ['a browser service that reports nothing of what it saw', {}, 'form', false],
+    ['a browser service that reports nothing, on a confirmation page', {}, 'link', false, true],
+    // The page behind a confirmation link.
+    ['a confirmation page that names nobody', { typedKeys: [], sameNameShown: 0 }, 'link', true],
+    ['a confirmation page naming the one record the form was told about', { typedKeys: [], sameNameShown: 1 }, 'link', true, true],
+    ['a page naming one person, after a form that never said which record', { typedKeys: ['email'], sameNameShown: 1 }, 'link', false, false],
+    ['a confirmation page that lists two people with the name, no word', { typedKeys: [], sameNameShown: 2 }, 'link', false, true],
+    ['a confirmation page where the record chosen is checked', { picked: right, pickedOnPage: true, fitting: 1, sameNameShown: 2 }, 'link', true, false],
   ]
-  it.each(cases)('%s', (_what, result, site, ok) => {
-    expect(checkPick(mine, site, result, NOW).ok).toBe(ok)
+  it.each(cases)('%s', (_what, result, step, ok, known) => {
+    expect(checkPick({ ...mine, ...(known === undefined ? {} : { recordKnown: known }) }, result, step, NOW).ok).toBe(ok)
   })
 
   function pickSetup(fill: FillScript) {
@@ -323,11 +341,41 @@ describe('the record an opt-out acts on', () => {
     expect((await run(1956)).store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' }) // the record is 36, the customer 71
   })
 
-  it('a form that makes you choose and a run that does not say what it chose does not count', async () => {
-    const { s } = pickSetup(() => ({ outcome: 'submitted' }))
+  it('a run that did not give the form the listing link and does not say what it chose does not count', async () => {
+    const { s } = pickSetup(() => ({ outcome: 'submitted', typedKeys: ['firstName', 'lastName', 'email'] }))
     await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
     expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')).toMatchObject({ data: { reason: 'not_reported' } })
+    expect(s.store.tasks.find((t) => t.kind === 'form_blocked')!.body).toMatch(/could not confirm/)
+  })
+
+  it('the same on a site where nobody has checked how the form works, which is most of them', async () => {
+    const site = getSite('thatsthem')!
+    expect(site.needsListingUrl).toBe('unknown')
+    const s = setup({ fill: () => ({ outcome: 'submitted', typedKeys: ['firstName', 'lastName', 'email'] }) })
+    s.store.modes.set(USER, 'approve')
+    const id = s.store.addListing(USER, { siteId: site.id, status: 'confirmed', approved: true, ...mine, listingUrl: 'https://thatsthem.com/name/John-Smith/1' })
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    const res = await s.runner.runTurn(USER, { type: 'user', note: 'go' })
+    expect(res.toolCalls.find((c) => c.tool === 'people_search_opt_out')?.ok).toBe(false)
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+  })
+
+  it('a link the model only repeats back does not count, on any site', async () => {
+    const { s } = pickSetup(() => ({ outcome: 'submitted', typedKeys: [], picked: { url: mine.listingUrl, name: 'John Smith', age: 36, locations: [], relatives: [] }, pickedOnPage: false, fitting: 1 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+    expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')).toMatchObject({ data: { reason: 'mismatch', submitted: true } })
+  })
+
+  it('what the form was told is remembered: the link typed, or only an email address', async () => {
+    const typed = pickSetup(() => ({ outcome: 'submitted' })).s // the fake types every value, the link too
+    await typed.runner.runTurn(USER, { type: 'tick' })
+    expect(typed.store.listings[0]).toMatchObject({ status: 'awaiting_email', recordKnown: true })
+    expect(typed.store.events.find((e) => e.kind === 'ps_opt_out_submitted')).toMatchObject({ data: { pick: 'typed_url' } })
+    const emailOnly = pickSetup(() => ({ outcome: 'submitted', typedKeys: ['email'], sameNameShown: 0 })).s
+    await emailOnly.runner.runTurn(USER, { type: 'tick' })
+    expect(emailOnly.store.listings[0]).toMatchObject({ status: 'awaiting_email', recordKnown: false })
   })
 })
 
@@ -390,6 +438,21 @@ describe('people-search confirmation email', () => {
     expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
     expect(s.browser.calls[0]!.identify).toMatchObject({ name: 'Jordan Lee', age: '38' })
     expect(s.store.listings.find((l) => l.id === id)).toMatchObject({ status: 'manual', needs: 'pick' })
+  })
+
+  it('a link page that simply confirms counts; one that lists several people, or names one after an email-only form, does not', async () => {
+    const run = async (seen: Partial<FillResult>, recordKnown: boolean) => {
+      const { s, id, mid, good } = awaiting()
+      s.store.listings[0]!.recordKnown = recordKnown
+      s.browser.script = () => ({ outcome: 'submitted', typedKeys: [], ...seen })
+      s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: good }))
+      await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
+      return s.store.listings.find((l) => l.id === id)!
+    }
+    expect(await run({ sameNameShown: 0 }, false)).toMatchObject({ status: 'opted_out' })
+    expect(await run({ sameNameShown: 1 }, true)).toMatchObject({ status: 'opted_out' })
+    expect(await run({ sameNameShown: 1 }, false)).toMatchObject({ status: 'manual', needs: 'pick' })
+    expect(await run({ sameNameShown: 2 }, true)).toMatchObject({ status: 'manual', needs: 'pick' })
   })
 
   it('mail for a listing that no longer waits, or with no link we may open, is closed and written down, not skipped forever', async () => {
