@@ -13,11 +13,12 @@
     "SKILL.md"
   ],
   "dependencies": {
+    "@aws-sdk/client-sts": "3.1191.0",
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
     "@sepia/broker-data": "workspace:*",
     "@sepia/contracts": "workspace:*",
     "@sepia/core": "workspace:*",
-    "@earendil-works/pi-agent-core": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
     "zod": "4.6.7"
   }
 }
