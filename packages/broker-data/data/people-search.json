@@ -367,7 +367,7 @@
         "411.com"
       ],
       "active": true,
-      "searchUrl": "https://www.411.com/search?s_name={name}&s_loc={city}%2C%20{state}",
+      "searchUrl": "https://www.411.com/",
       "searchInputs": [
         "name",
         "city",
