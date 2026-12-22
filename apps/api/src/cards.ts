@@ -1,0 +1,196 @@
+// What a person sees on a "Needs you" card and in their mailbox, so that every card can be dealt with inside the app:
+// the message it is about, a page to open when there is one, choices that do something, and what happens after each.
+//
+// The agent and core write a card's title, text and stored options. This file decides how it is presented: which
+// answers are offered (for an unclear reply, the outcomes a person can judge), which stored message belongs to it,
+// and one plain sentence per answer. Answers are applied by answers.ts (letters) and people-search.ts (listings).
+
+import { isPeopleSearchRef, linksIn, PS_REF_PREFIX } from '@sepia/agent'
+import { getSite } from '@sepia/broker-data/people-search'
+import { LISTING_ANSWERS, type MessageDetail, type MessageRow, type Task } from '@sepia/contracts'
+import { law, type JurisdictionId, type Request } from '@sepia/core'
+import type { StoredMessage } from '@sepia/db'
+import type { Context, Hono } from 'hono'
+import { ANSWERS, REPLY_ANSWERS } from './answers.ts'
+import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
+import type { Vars } from './tenancy.ts'
+import { BROKERS } from './views.ts'
+import type { Deps } from './wiring.ts'
+
+const AGENT_READS = 'Your agent reads your answer on its next run.'
+const httpsOnly = (url: string | null | undefined) => (url && /^https:\/\//i.test(url) ? url : null)
+
+/** Everything `presentTask` needs about a profile, loaded once for a whole dashboard. */
+export interface CardContext {
+  requests: Map<string, Request>
+  mode: string
+  /**
+   * The id of the newest mail that came in for a request (or for a people-search listing's `ps-…` ref). Looked up
+   * per card that needs it, by id only: the dashboard is polled every half minute and must never read the mailbox.
+   */
+  latestInbound(ref: string): Promise<string | null>
+}
+
+export async function cardContext(deps: Deps, profileId: string): Promise<CardContext> {
+  const [requests, mode] = await Promise.all([deps.store.listRequests(profileId), deps.store.peopleSearchMode(profileId)])
+  const found = new Map<string, Promise<string | null>>()
+  const latestInbound = (ref: string) => {
+    if (!found.has(ref)) found.set(ref, deps.store.latestInboundId(profileId, ref))
+    return found.get(ref)!
+  }
+  return { requests: new Map(requests.map((r) => [r.ref, r])), mode, latestInbound }
+}
+
+export async function presentTask(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
+  const request = task.ref ? ctx.requests.get(task.ref) : undefined
+  const broker = request ? BROKERS.get(request.brokerId) : undefined
+  const out: Task = { ...task, messageId: task.messageId ?? null, link: null, outcomes: {} }
+  const say = (o: Record<string, string>) => (out.outcomes = Object.fromEntries(out.options.filter((x) => o[x]).map((x) => [x, o[x]!])))
+
+  // People-search cards belong to a listing, not a request.
+  const listing = task.ref ? null : await deps.store.findListingByTask(profileId, task.id)
+  if (listing) {
+    const site = getSite(listing.siteId)
+    const name = site?.name ?? 'the site'
+    if (task.kind === 'confirm_listing') {
+      out.link = httpsOnly(listing.listingUrl) ? { label: `Open the listing on ${name}`, url: listing.listingUrl } : null
+      say({
+        [LISTING_ANSWERS.yes]: ctx.mode === 'dry_run' ? `Sepia writes down what it would send to ${name}. In test mode nothing is submitted.` : `Sepia asks ${name} to remove this listing and keeps proof.`,
+        [LISTING_ANSWERS.no]: 'Sepia leaves this listing alone and does not ask about it again.',
+      })
+      return out
+    }
+    const optOut = site && site.optOutUrl !== 'unknown' ? httpsOnly(site.optOutUrl) : null
+    if (task.kind === 'verify_email') {
+      out.messageId = await ctx.latestInbound(`${PS_REF_PREFIX}${listing.id}`)
+      say({ [LISTING_ANSWERS.done]: `Sepia records that you confirmed the removal with ${name}. The next scan checks that the listing is gone.` })
+    } else {
+      out.link = optOut ? { label: `Open ${name}'s opt-out page`, url: optOut } : null
+      say({ [LISTING_ANSWERS.done]: `Sepia records that you sent ${name}'s opt-out yourself. The next scan checks that the listing is gone.` })
+    }
+    return out
+  }
+
+  switch (task.kind) {
+    case 'unclear_reply':
+      if (!request || task.options.includes(ANSWERS.genuine)) {
+        // Mail that failed the sender check, set aside. Reading it is safe; its links are not trusted.
+        say({ [ANSWERS.genuine]: 'Your agent reads the message on its next run, on your word. Links in it are still opened only on the company\'s own sites.', [ANSWERS.ignore]: 'Nothing happens. The message stays set aside in your mailbox.' })
+        break
+      }
+      out.messageId ??= await ctx.latestInbound(request.ref)
+      // The stored buttons say little about what the reply meant. Offer the outcomes a person can judge instead.
+      out.options = [...Object.keys(REPLY_ANSWERS), ANSWERS.keepAsking, ANSWERS.skip]
+      out.body = `${broker?.name ?? 'The broker'} replied and your agent could not tell what the reply means. Read it, then say what it says. Sepia does the rest.`
+      say({
+        'They deleted my data': 'The request is closed as deleted.',
+        'They hold nothing on me': 'The request is closed as "no record found". That is not counted as a deletion.',
+        'They refused': 'Sepia answers the refusal once. A second refusal goes into a complaint packet you can file.',
+        'They want more information': 'Sepia answers with the details you already gave. It never adds new ones.',
+        'They want an ID document': 'Sepia answers that it will not send one, and asks again.',
+        'They want their web form used': "Sepia fills in the broker's form itself.",
+        [ANSWERS.keepAsking]: 'Nothing changes. Sepia keeps to the deadline and its reminders.',
+        [ANSWERS.skip]: 'Sepia stops writing to this company.',
+      })
+      break
+    case 'form_blocked': {
+      const url = httpsOnly(broker?.privacyUrl ?? broker?.website)
+      out.link = url ? { label: `Open ${broker!.name}'s page`, url } : null
+      say({
+        [ANSWERS.submitted]: 'Sepia marks the request as sent today and watches for the answer.',
+        [ANSWERS.skip]: 'Sepia stops writing to this company.',
+        [ANSWERS.mine]: 'Sepia stops working on this company and leaves it to you.',
+      })
+      break
+    }
+    case 'verify_email':
+      if (request) out.messageId ??= await ctx.latestInbound(request.ref)
+      say({ [ANSWERS.confirmed]: 'Sepia marks the request as confirmed and keeps watching for the answer.', [ANSWERS.skip]: 'Sepia stops writing to this company.' })
+      break
+    case 'complaint': {
+      // The packet for one regulator (complaints.ts wrote the title and text). Sepia prepares the record; the person
+      // files. Nothing was filed, and the card must not read as if it was.
+      const packet = await deps.store.complaintForTask(profileId, task.id)
+      const regulator = packet ? law(packet.jurisdiction as JurisdictionId).regulator : null
+      const url = httpsOnly(regulator?.url)
+      out.link = url && regulator ? { label: `Open the ${regulator.name}'s complaint page`, url } : null
+      say({ [COMPLAINT_OPTIONS[0]!]: 'Sepia records that you filed it and closes the requests in the packet as "complaint filed".', [COMPLAINT_OPTIONS[1]!]: `Nothing is filed. The packet is kept, and Sepia asks again in ${SNOOZE_DAYS} days.` })
+      break
+    }
+    case 'question':
+      out.outcomes = Object.fromEntries(task.options.map((o) => [o, AGENT_READS]))
+      break
+    case 'approve_first_letters':
+      say({ Approve: 'Your agent starts sending the first letters.' })
+      break
+    default:
+      break
+  }
+  return out
+}
+
+/** Answers `presentTask` offers in place of the stored ones, so the resolve route accepts them. */
+export function acceptsAnswer(task: Task, answer: string | null): boolean {
+  if (answer == null || !task.options.length) return true
+  return task.options.includes(answer)
+}
+
+// ───────────── the mailbox ─────────────
+
+/** Messages one mailbox request lists. */
+export const MAILBOX_PAGE = 500
+
+const preview = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 160)
+
+type Requests = ReadonlyMap<string, Request>
+
+function brokerNameFor(requests: Requests, ref: string | null): string | null {
+  if (!ref) return null
+  if (isPeopleSearchRef(ref)) return 'A people-search site'
+  const r = requests.get(ref)
+  return r ? (BROKERS.get(r.brokerId)?.name ?? null) : null
+}
+
+const toRow = (requests: Requests, m: StoredMessage): MessageRow => ({
+  id: m.id,
+  // A people-search confirmation is not a request: the app has no request page for it.
+  ref: m.ref && !isPeopleSearchRef(m.ref) ? m.ref : null,
+  broker: brokerNameFor(requests, m.ref),
+  direction: m.direction,
+  at: m.at,
+  from: m.from,
+  to: m.to,
+  subject: m.subject,
+  preview: preview(m.text),
+  verified: m.direction === 'in' ? m.authentic === true : null,
+  classifiedAs: m.classifiedAs,
+})
+
+export function cardRoutes(app: Hono<Vars>, deps: Deps) {
+  const { store } = deps
+
+  app.get('/api/tasks/:id', async (c: Context<Vars>) => {
+    const profileId = c.get('profileId')
+    const task = await store.getTask(profileId, c.req.param('id')!)
+    if (!task) return c.json({ error: 'not_found' }, 404)
+    return c.json(await presentTask(deps, profileId, task, await cardContext(deps, profileId)))
+  })
+
+  const requestsOf = async (profileId: string): Promise<Requests> => new Map((await store.listRequests(profileId)).map((r) => [r.ref, r]))
+
+  // The profile's Sepia mailbox, newest first: letters sent, replies, people-search confirmations and mail that
+  // failed the sender check. The newest MAILBOX_PAGE are listed; older mail stays on its request's page.
+  app.get('/api/messages', async (c: Context<Vars>) => {
+    const profileId = c.get('profileId')
+    const [requests, messages] = await Promise.all([requestsOf(profileId), store.listMessages(profileId, { newestFirst: true, limit: MAILBOX_PAGE })])
+    return c.json(messages.map((m) => toRow(requests, m)))
+  })
+
+  app.get('/api/messages/:id', async (c: Context<Vars>) => {
+    const profileId = c.get('profileId')
+    const m = await store.getMessage(profileId, c.req.param('id')!)
+    if (!m) return c.json({ error: 'not_found' }, 404)
+    const detail: MessageDetail = { ...toRow(await requestsOf(profileId), m), text: m.text, links: linksIn({ text: m.text }).slice(0, 20) }
+    return c.json(detail)
+  })
+}

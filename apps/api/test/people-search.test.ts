@@ -9,7 +9,7 @@ import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { getSite } from '@sepia/broker-data/people-search'
 import { handleInbound } from '../src/inbound.ts'
 import { auditSites, runScan, scanSites, scheduleScans, RESCAN_INTERVAL_MS } from '../src/people-search.ts'
-import { DATABASE_URL, eventsOf, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.ts'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
 const SITE = 'searchpeoplefree'
@@ -44,7 +44,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     token = await h.signIn('jordan@example.com')
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
-    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Testperson', agree: true })
+    expect((await h.authorize('Jordan Testperson')).status).toBe(200)
     otherToken = await h.signIn('bob@example.com')
     other = (await h.callAs<Me>(otherToken, 'GET', '/api/me')).json.user!.id
     h.setToken(token)

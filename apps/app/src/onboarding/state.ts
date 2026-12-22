@@ -1,30 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Platform } from 'react-native'
 import type { JurisdictionId } from '@sepia/core'
 import type { OnboardingStep } from '@sepia/contracts'
 import type { PlanId } from '@sepia/brand'
-import { needsAuthorization } from '../lib/config'
+import { config, needsAuthorization } from '../lib/config'
 import { kv } from '../lib/storage'
 
 /**
  * Every screen, in order. Registration happens before onboarding (/register), so there is no account step: the flow
  * runs for an already signed-in person, on the active profile (theirs, or a dependent's).
+ *
+ * Two questions (name, place) lead straight to the free audit with real results. Everything after it sets up removal
+ * and is only walked by someone who wants removal: plan, emails, details, authorization, mailbox, first letters.
  */
 export const ALL_STEPS = [
   'welcome', // Hook
   'name',
-  'quizEmailAge', // Confrontation
-  'quizFootprint',
-  'reveal',
+  'jurisdiction', // saves the profile to the server and starts the audit
+  'audit', // real results as they arrive; "keep the audit only" leaves the flow here
   'agent', // The plan
-  'jurisdiction', // saves the profile to the server
+  'plan', // hosted only, your own profile only
   'emails', // Set up
   'details', // all optional: what tells you apart from people with your name
   'authorize', // cloud only
   'mailbox',
   'letter', // First letters
   'approve',
-  'notifications', // Finish (not for dependents: device and plan belong to the guardian)
-  'plan',
+  'notifications', // Finish (not for dependents: the device belongs to the guardian)
   'launch',
 ] as const
 export type StepId = (typeof ALL_STEPS)[number]
@@ -34,7 +36,9 @@ export type SubjectKind = 'self' | 'dependent'
 export function stepsFor(kind: SubjectKind): StepId[] {
   return ALL_STEPS.filter((s) => {
     if (s === 'authorize') return needsAuthorization
-    if (kind === 'dependent' && (s === 'notifications' || s === 'plan')) return false
+    // Plans are the hosted service's. Running Sepia yourself has none, and a dependent is covered by the guardian's.
+    if (s === 'plan') return kind === 'self' && config.mode !== 'self'
+    if (s === 'notifications') return kind === 'self'
     return true
   })
 }
@@ -43,49 +47,78 @@ export function stepsFor(kind: SubjectKind): StepId[] {
 export const STEPS: StepId[] = stepsFor('self')
 
 export const PHASES: { label: string; steps: StepId[] }[] = [
-  { label: 'Welcome', steps: ['welcome', 'name'] },
-  { label: 'Exposure', steps: ['quizEmailAge', 'quizFootprint', 'reveal'] },
-  { label: 'The plan', steps: ['agent', 'jurisdiction'] },
+  { label: 'Welcome', steps: ['welcome', 'name', 'jurisdiction'] },
+  { label: 'Your audit', steps: ['audit'] },
+  { label: 'Removal', steps: ['agent', 'plan'] },
   { label: 'Set up', steps: ['emails', 'details', 'authorize', 'mailbox'] },
   { label: 'First letters', steps: ['letter', 'approve'] },
-  { label: 'Finish', steps: ['notifications', 'plan', 'launch'] },
+  { label: 'Finish', steps: ['notifications', 'launch'] },
 ]
 export const phaseOf = (s: StepId) => PHASES.find((p) => p.steps.includes(s))?.label ?? ''
 
 /** Steps that would undo server work if you went back past them. */
-export const NO_BACK: ReadonlySet<StepId> = new Set(['welcome', 'mailbox', 'notifications', 'plan', 'launch'])
+export const NO_BACK: ReadonlySet<StepId> = new Set(['welcome', 'mailbox', 'notifications', 'launch'])
 
-/** Screens drawn on the dark "deep water" palette (the confrontation). */
-export const NIGHT: ReadonlySet<StepId> = new Set(['reveal', 'agent'])
-
-export type EmailAge = 'none' | 'lt2' | '2to5' | '5to10' | '10plus'
+/** Screens drawn on the dark "deep water" palette. */
+export const NIGHT: ReadonlySet<StepId> = new Set(['agent'])
 
 export interface OnboardingData {
   step: StepId
   legalName: string
-  emailAge: EmailAge | null
-  footprint: string[]
   jurisdiction: JurisdictionId | null
   city: string
   notifications: 'granted' | 'denied' | 'skipped' | null
   /** The plan chosen on the plan step (free during beta, through the billing seam). */
   plan: Exclude<PlanId, 'self'> | null
+  /** Chose to keep the free audit and not set up removal (for now). The dashboard offers to carry on. */
+  auditOnly: boolean
   completed: boolean
 }
 
-export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', emailAge: null, footprint: [], jurisdiction: null, city: '', notifications: null, plan: null, completed: false }
+export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', jurisdiction: null, city: '', notifications: null, plan: null, auditOnly: false, completed: false }
 
-/** Progress is kept per profile, so a guardian can set up a child halfway and come back to their own. */
-const keyFor = (profileId: string | null) => `sepia.onboarding.v2.${profileId ?? 'self'}`
+/**
+ * Progress is kept per account and per profile: a guardian can set up a child halfway and come back to their own,
+ * and a second person signing in on the same browser never sees the first person's answers.
+ */
+const PREFIX = 'sepia.onboarding.v3.'
+const INDEX = `${PREFIX}index`
+const keyFor = (userId: string, profileId: string | null) => `${PREFIX}${userId}.${profileId ?? 'self'}`
 
-export async function loadOnboarding(profileId: string | null): Promise<OnboardingData | null> {
-  const saved = await kv.get<OnboardingData>(keyFor(profileId))
+async function remember(key: string) {
+  // The keychain cannot be listed, so the keys in use are kept in one small index.
+  const index = (await kv.get<string[]>(INDEX)) ?? []
+  if (!index.includes(key)) await kv.set(INDEX, [...index, key])
+}
+
+export async function loadOnboarding(userId: string, profileId: string | null): Promise<OnboardingData | null> {
+  const saved = await kv.get<OnboardingData>(keyFor(userId, profileId))
   if (!saved) return null
   return { ...EMPTY, ...saved, step: (ALL_STEPS as readonly string[]).includes(saved.step) ? saved.step : 'welcome' }
 }
 
-export async function clearOnboarding(profileId: string | null = null) {
-  await kv.remove(keyFor(profileId))
+export async function clearOnboarding(userId: string, profileId: string | null = null) {
+  await kv.remove(keyFor(userId, profileId))
+}
+
+/** Sign-out and account deletion: nobody's setup answers (a legal name, a city) stay on the device. */
+export async function clearAllOnboarding() {
+  for (const key of (await kv.get<string[]>(INDEX)) ?? []) await kv.remove(key)
+  await kv.remove(INDEX)
+  // Answers saved by earlier versions under keys that were not tied to an account.
+  if (Platform.OS === 'web') {
+    try {
+      const ls = globalThis.localStorage
+      for (let i = (ls?.length ?? 0) - 1; i >= 0; i--) {
+        const k = ls!.key(i)
+        if (k && k.startsWith('sepia.onboarding.')) ls!.removeItem(k)
+      }
+    } catch {
+      // storage unavailable: nothing to clear
+    }
+  } else {
+    await kv.remove('sepia.onboarding.v2.self')
+  }
 }
 
 /** True once the flow is past the server's last step (approve) but the person hasn't tapped through the finish. */
@@ -99,8 +132,9 @@ export function isFinishing(local: OnboardingData | null, kind: SubjectKind): bo
 export function stepForServer(step: OnboardingStep, kind: SubjectKind): StepId {
   const map: Record<OnboardingStep, StepId> = {
     profile: 'welcome',
-    emails: 'emails',
-    authorize: needsAuthorization ? 'authorize' : 'mailbox',
+    // Name and place are saved: the audit and the choice to set up removal come next.
+    emails: 'audit',
+    authorize: 'audit',
     mailbox: 'mailbox',
     approve: 'letter',
     done: kind === 'dependent' ? 'launch' : 'notifications',
@@ -108,8 +142,25 @@ export function stepForServer(step: OnboardingStep, kind: SubjectKind): StepId {
   return map[step]
 }
 
+/** The furthest screen the server's state allows. Saved progress beyond it belongs to another state of the account. */
+const FURTHEST: Record<OnboardingStep, StepId> = { profile: 'jurisdiction', emails: 'authorize', authorize: 'authorize', mailbox: 'mailbox', approve: 'approve', done: 'launch' }
+
+/**
+ * Saved progress is trusted only as far as the server agrees. A saved step beyond what the server has (a profile that
+ * was never saved, an authorization that is not signed) is dropped for the server's own resume point.
+ */
+export function reconcile(local: OnboardingData | null, server: OnboardingStep | null | undefined, kind: SubjectKind): OnboardingData | null {
+  if (!local || !server) return local
+  const steps = stepsFor(kind)
+  const limit = FURTHEST[server] === 'authorize' && !needsAuthorization ? 'mailbox' : FURTHEST[server]
+  if (steps.indexOf(local.step) <= steps.indexOf(limit)) return local
+  // Nothing was saved under this account yet: the answers on the device are not its answers.
+  if (server === 'profile') return null
+  return { ...local, step: stepForServer(server, kind) }
+}
+
 /** Onboarding answers, persisted on every change so the flow resumes after a restart or a profile switch. */
-export function useOnboardingState(initial: Partial<OnboardingData>, profileId: string | null, kind: SubjectKind) {
+export function useOnboardingState(initial: Partial<OnboardingData>, userId: string, profileId: string | null, kind: SubjectKind) {
   const steps = stepsFor(kind)
   const [data, setData] = useState<OnboardingData>(() => {
     const d = { ...EMPTY, ...initial }
@@ -122,8 +173,10 @@ export function useOnboardingState(initial: Partial<OnboardingData>, profileId: 
       first.current = false
       return
     }
-    void kv.set(keyFor(profileId), data)
-  }, [data, profileId])
+    const key = keyFor(userId, profileId)
+    void kv.set(key, data)
+    void remember(key)
+  }, [data, userId, profileId])
   const update = useCallback((patch: Partial<OnboardingData>) => setData((d) => ({ ...d, ...patch })), [])
   const go = useCallback((step: StepId, dir: 1 | -1 = 1) => {
     setDirection(dir)
@@ -147,11 +200,3 @@ export function useOnboardingState(initial: Partial<OnboardingData>, profileId: 
 }
 
 export type OnboardingController = ReturnType<typeof useOnboardingState>
-
-/** A rough, honest estimate of how many registered brokers hold a file on someone, from two quiz answers. */
-export function exposureEstimate(emailAge: EmailAge | null, footprint: string[], registered: number): number {
-  const base = { none: 45, lt2: 70, '2to5': 120, '5to10': 170, '10plus': 220 }[emailAge ?? '2to5']
-  const weights: Record<string, number> = { home: 60, voter: 40, shopping: 45, sweeps: 40, social: 30, moved: 30, car: 35, peopleSearch: 25, school: 30 }
-  const sum = footprint.reduce((n, f) => n + (weights[f] ?? 20), base)
-  return Math.min(Math.round(registered * 0.72), Math.round(sum / 5) * 5)
-}

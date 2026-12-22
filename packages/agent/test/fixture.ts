@@ -33,7 +33,7 @@ export const BROKERS: BrokerRecord[] = [
 
 export const USER = 'u1'
 
-export function setup(opts: { env?: Record<string, string>; approved?: boolean; fill?: FillScript; removal?: () => boolean; held?: () => boolean } = {}) {
+export function setup(opts: { env?: Record<string, string>; approved?: boolean; fill?: FillScript; removal?: () => boolean; held?: () => boolean; active?: () => boolean } = {}) {
   let now = T0
   const clock = () => now
   const brokers = createBrokerDirectory(BROKERS)
@@ -57,7 +57,7 @@ export function setup(opts: { env?: Record<string, string>; approved?: boolean; 
   /** Errors the runner reported without stopping (a ledger write that failed). */
   const logged: { msg: string; fields?: Record<string, unknown> }[] = []
   const log = { error: (msg: string, fields?: Record<string, unknown>) => void logged.push({ msg, ...(fields ? { fields } : {}) }) }
-  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock, log, ...(opts.removal ? { removal: async () => opts.removal!() } : {}), ...(opts.held ? { held: async () => opts.held!() } : {}) })
+  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock, log, ...(opts.removal ? { removal: async () => opts.removal!() } : {}), ...(opts.held ? { held: async () => opts.held!() } : {}), ...(opts.active ? { active: async () => opts.active!() } : {}) })
 
   const requestFor = async (brokerId: string): Promise<Request> => {
     const r = (await store.listRequests(USER)).find((x) => x.brokerId === brokerId)

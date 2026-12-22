@@ -44,20 +44,32 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
   })
 
   it('onboards: profile → emails → authorize → mailbox → approve', async () => {
-    await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })
+    let me = (await h.call<Me>('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })).json
+    // The sign-in email is not put into letters unless the person adds it; then it needs no confirmation link.
+    expect(me.customer?.knownEmails).toEqual([])
+    const mailsBefore = h.mail.outbox.length
+    me = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'Jordan@example.com' })).json
+    expect(me.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: expect.any(Number) }])
+    expect(h.mail.outbox.length).toBe(mailsBefore)
     await h.call('POST', '/api/onboarding/emails', { address: 'jordan.lee@example.org' })
     await h.call('POST', '/api/onboarding/emails', { address: 'old@yahoo.com' })
-    expect((await h.app.request(confirmLink(h.mail, 'jordan.lee@example.org'))).status).toBe(302)
-    expect((await h.app.request('/api/emails/confirm?token=bogus')).headers.get('location')).toBe('http://localhost:8081/onboarding?email=invalid')
+    // The link lands on its own page, never in onboarding (a finished customer adding an address must not restart setup).
+    const confirmed = await h.app.request(confirmLink(h.mail, 'jordan.lee@example.org'))
+    expect(confirmed.status).toBe(302)
+    expect(confirmed.headers.get('location')).toBe('http://localhost:8081/email-confirmed?status=ok')
+    expect((await h.app.request('/api/emails/confirm?token=bogus')).headers.get('location')).toBe('http://localhost:8081/email-confirmed?status=invalid')
 
-    let me = (await h.call<Me>('GET', '/api/me')).json
+    me = (await h.call<Me>('GET', '/api/me')).json
     expect(me.customer?.onboardingStep).toBe('authorize')
     expect(me.customer?.mailbox).toBeNull()
     expect((await h.call('POST', '/api/onboarding/approve')).status).toBe(409)
 
     expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: false })).status).toBe(400)
-    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Someone Else', agree: true })).status).toBe(400)
-    me = (await h.call<Me>('POST', '/api/onboarding/authorize', { signedName: 'jordan  lee', agree: true }, { 'user-agent': 'vitest', 'x-forwarded-for': '203.0.113.9, 10.0.0.1' })).json
+    expect((await h.authorize('Someone Else')).json).toMatchObject({ error: expect.stringMatching(/legal name/) })
+    // A signature that does not say which text it was made on is not a signature.
+    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })).status).toBe(400)
+    expect((await h.deps.store.getCustomer(userId))!.authorization).toBeNull()
+    me = (await h.authorize<Me>('jordan  lee', undefined, { 'user-agent': 'vitest', 'x-forwarded-for': '203.0.113.9, 10.0.0.1' })).json
     expect(me.customer?.authorizedAt).toEqual(expect.any(Number))
     // A random address: nothing of "Jordan Lee" in it, so the database, mail logs and brokers' systems show no name.
     expect(me.customer?.mailbox).toMatch(/^m[0-9a-f]{10}\.[0-9a-f]{4}@mail\.localhost$/)
@@ -97,8 +109,9 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     const expected: Record<RequestState, string> = {
       deleted: 'removed', opted_out: 'removed',
       sent: 'waiting', acknowledged: 'waiting', answered: 'waiting',
-      // Filling a form and opening a confirmation link are Sepia's work: never under "needs you".
-      form_needed: 'waiting', verify_needed: 'waiting',
+      // The agent's own work (a form to fill, a link to open) is not the person's: "needs you" is only for a request
+      // an open card asks about.
+      form_needed: 'working', verify_needed: 'working',
       complaint_ready: 'stuck', bounced: 'stuck', stuck: 'stuck',
       draft: 'queued',
       // Closed without a removal: "no record found" is never counted as removed.
@@ -114,8 +127,17 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect(row.site).toMatch(/\./)
     expect(row.overdue).toBe(true)
     expect(byState.get('acknowledged')!.overdue).toBe(false)
-    expect(dash.totals).toMatchObject({ removed: 2, waiting: 5, needsYou: 0, stuck: 3, overdue: 1, confirmedDeleted: 1, noRecord: 1, optedOut: 1, contacted: states.length - 1, brokersKnown: BROKERS.size })
-    expect(byState.get('no_record')!.label).toBe('No record found')
+    // "No record found" is counted apart from deletions; Sepia's own work apart from what waits on the person.
+    expect(dash.totals).toMatchObject({ removed: 2, waiting: 3, needsYou: 0, withSepia: 2, stuck: 3, unreachable: 2, escalated: 1, overdue: 1, confirmedDeleted: 1, noRecord: 1, optedOut: 1, contacted: states.length - 1, brokersKnown: BROKERS.size })
+    expect(byState.get('no_record')).toMatchObject({ standing: 'no_record', label: 'No record found' })
+    expect(byState.get('bounced')).toMatchObject({ standing: 'unreachable' })
+    // An open card about a request is what makes it "needs you".
+    const formRef = byState.get('form_needed')!.ref
+    const cardId = await h.deps.store.addTask(userId, { ref: formRef, kind: 'form_blocked', title: 'Their web form needs you', body: 'x', options: ['I submitted it myself', 'Skip this broker'] })
+    const again = (await h.call<Dashboard>('GET', '/api/dashboard')).json
+    expect(again.requests.find((r) => r.ref === formRef)).toMatchObject({ group: 'needs_you', standing: 'needs_you' })
+    expect(again.totals).toMatchObject({ needsYou: 1, withSepia: 1 })
+    await h.deps.store.resolveTask(userId, cardId, null, 'dismissed')
     expect(dash.totals.queued).toBe(dash.requests.length - (states.length - 1))
     expect(dash.agent.status).toMatch(/idle|working/)
   })
@@ -188,8 +210,8 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(pushes).toHaveLength(1)
     expect(pushes[0]!.url).toBe('https://exp.host/--/api/v2/push/send')
-    // What leaves for Expo, Apple and Google is the same fixed text for every task: nothing of the task itself.
-    expect(pushes[0]!.body[0]).toEqual({ to: 'ExponentPushToken[xyz123]', title: 'Sepia needs you', body: 'Your agent has a question. Open Sepia to answer.', sound: 'default', data: { taskId, ref: null, kind: 'question' } })
+    // What leaves for Expo, Apple and Google is the same fixed, generic text for every task: nothing of the task itself.
+    expect(pushes[0]!.body[0]).toEqual({ to: 'ExponentPushToken[xyz123]', title: 'Sepia', body: 'Something in your account needs you.', sound: 'default', data: { taskId, ref: null, kind: 'question' } })
     expect(JSON.stringify(pushes[0]!.body)).not.toMatch(/old address|broker asks/i)
 
     const done = (await h.call<Task>('POST', `/api/tasks/${taskId}/resolve`, { answer: 'Yes' })).json

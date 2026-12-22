@@ -31,7 +31,8 @@ account): [billing.md](billing.md). Store product ids: `sepia_yearly`, `sepia_mo
 | Regulator complaint packets | — | ✓ | ✓ | ✓ |
 | Monthly re-scan and re-removal | — | ✓ | ✓ | ✓ |
 | Every letter, reply and screenshot in your dashboard | — | ✓ | ✓ | ✓ |
-| iPhone, Android and web apps | ✓ | ✓ | ✓ | web |
+| Web app, on a phone or a computer | ✓ | ✓ | ✓ | ✓ |
+| iPhone and Android apps (coming soon) | ✓ | ✓ | ✓ | — |
 | People covered | 1 | 1 | up to 4 | you decide |
 
 ## How it compares

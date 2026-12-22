@@ -28,15 +28,15 @@ export type ProfileInput = z.infer<typeof ProfileInput>
 /** `letters: false` keeps the address out of letters to brokers (the sign-in address starts that way). Default true. */
 export const AddEmailInput = z.object({ address: z.string().email(), letters: z.boolean().optional() })
 export const EmailLettersInput = z.object({ address: z.string().email(), letters: z.boolean() })
-export const AuthorizeInput = z.object({ signedName: z.string().min(2).max(120), agree: z.literal(true) })
-/**
- * POST /api/profile/legal-name: change a legal name that is locked (the authorization was signed, or a scan was run,
- * under the old one). The request is the new signature: `signedName` is the new name typed again (for a dependent,
- * the signing adult's own name). -> { ok: true, changed: boolean, openRequests?: number, message?: string }; 429
- * `name_change_limit` (once in 90 days). `openRequests`: letters already sent under the old name, which stay open
- * (`message` says so in a sentence to show the person).
- */
-export const ChangeLegalNameInput = z.object({ legalName: z.string().min(2).max(120), signedName: z.string().min(2).max(120), agree: z.literal(true) })
+export const AuthorizeInput = z.object({
+  signedName: z.string().min(2).max(120),
+  agree: z.literal(true),
+  /**
+   * sha256 (hex) of the authorization text the person was shown (GET /api/authorization). Required: a signature with
+   * no text behind it, or on other words, is refused.
+   */
+  textHash: z.string().regex(/^[0-9a-f]{64}$/),
+})
 
 export const OnboardingStep = z.enum(['profile', 'emails', 'authorize', 'mailbox', 'approve', 'done'])
 export type OnboardingStep = z.infer<typeof OnboardingStep>
@@ -65,7 +65,11 @@ export interface Me {
     onboardingStep: OnboardingStep
     firstLettersApprovedAt: number | null
     authorizedAt: number | null
+    /** Set while the authorization is withdrawn: nothing is sent or submitted until a new one is signed. */
+    authorizationRevokedAt: number | null
   } | null
+  /** The signed-in login's own choice (never a dependent's): email about things that need them and progress. */
+  notifications?: { email: boolean }
 }
 
 /**
@@ -86,7 +90,21 @@ export interface LetterPreview {
 // ───────────────────────────── API: dashboard ─────────────────────────────
 
 /** Where a request sits on the dashboard. */
-export type Group = 'removed' | 'waiting' | 'queued' | 'needs_you' | 'stuck' | 'closed' | 'off'
+/**
+ * `working`: Sepia's own next step (a web form to fill, a confirmation link to open). `needs_you`: an open card asks
+ * the person about it. `stuck`: Sepia could not reach the broker or finish the request, or the broker refused or
+ * ignored every letter. `closed`: ended without a removal (no record found, no answer where no law requires one, a
+ * complaint the person filed).
+ */
+export type Group = 'removed' | 'waiting' | 'queued' | 'working' | 'needs_you' | 'stuck' | 'closed' | 'off'
+
+/**
+ * A finer reading of where a request sits, for honest counts: `deleted` (the broker says so), `no_record` (they say
+ * they found nothing: not a removal), `opted_out`, `waiting`, `with_sepia` (our own next step), `needs_you` (an open
+ * card), `unreachable` (no address that takes mail and no form that works), `escalated` (in a complaint packet),
+ * `closed` (ended without a removal), `queued`, `off`.
+ */
+export type RequestStanding = 'deleted' | 'no_record' | 'opted_out' | 'waiting' | 'with_sepia' | 'needs_you' | 'unreachable' | 'escalated' | 'closed' | 'queued' | 'off'
 
 export interface RequestRow {
   ref: string
@@ -100,20 +118,30 @@ export interface RequestRow {
   sentAt: number | null
   dueAt: number | null
   overdue: boolean
+  standing?: RequestStanding
 }
 
 export interface Totals {
   brokersKnown: number
   contacted: number
+  /** Closed in the person's favour: confirmedDeleted + noRecord + optedOut. "No data held" is not a deletion. */
   removed: number
   waiting: number
   queued: number
+  /** Requests waiting on the person (an open card names them). */
   needsYou: number
+  /** Requests Sepia is stuck on: its own work (a form, a confirmation) or a broker that cannot be reached or refused. */
   stuck: number
   overdue: number
   confirmedDeleted: number
   noRecord: number
   optedOut: number
+  /** Sepia's own next step: a web form to fill or a confirmation link to open. Part of `stuck` on older clients. */
+  withSepia?: number
+  /** No working way to reach the broker (the address bounced and there is no form). */
+  unreachable?: number
+  /** Refused or ignored through every reminder: a complaint to the regulator is the next step. */
+  escalated?: number
 }
 
 export interface Task {
@@ -126,6 +154,12 @@ export interface Task {
   options: string[]
   status: 'open' | 'done' | 'dismissed'
   createdAt: number
+  /** The message this card is about (a broker's reply, a confirmation email), readable at GET /api/messages/:id. */
+  messageId?: string | null
+  /** A page the person may need to open (a site's opt-out page, a broker's form). Always https. */
+  link?: { label: string; url: string } | null
+  /** One plain sentence per choice: what Sepia does when it is picked. Keyed by the option text. */
+  outcomes?: Record<string, string>
 }
 
 export interface ActivityItem {
@@ -147,7 +181,22 @@ export interface Dashboard {
 }
 
 export interface RequestDetail {
-  request: RequestRow & { law: string; escalation: number }
+  request: RequestRow & {
+    law: string
+    escalation: number
+    jurisdiction?: JurisdictionId
+    /** false: no law where the person lives gives a right to delete, so the letter is a request and has no legal deadline. */
+    binding?: boolean
+    /** Where the person can file a complaint themselves. Sepia never files one. */
+    regulator?: { name: string; url: string } | null
+  }
+  /** Open cards about this request, with their choices. */
+  tasks?: Task[]
+  /**
+   * What the person can record from this page (POST /api/requests/:ref/answer), each with what follows: an answer a
+   * broker gave them some other way, or a complaint they filed themselves. None of them sends anything.
+   */
+  answers?: Record<string, string>
   timeline: ActivityItem[]
   messages: {
     id: string
@@ -195,6 +244,7 @@ export interface SetAsideMail {
   /** The request it names, if it names one of theirs. */
   ref: string | null
 }
+export const RequestAnswerInput = z.object({ answer: z.string().min(1).max(200) })
 export const PushTokenInput = z.object({ token: z.string().min(10), platform: z.enum(['ios', 'android', 'web']) })
 export const DevReplyInput = z.object({ ref: z.string(), text: z.string().min(1), from: z.string().email().optional() })
 
@@ -223,7 +273,8 @@ export const ROUTES = {
   pauseAgent: 'POST /api/agent/pause',
   resumeAgent: 'POST /api/agent/resume',
   runAgent: 'POST /api/agent/run', // dev + self: run a turn now
-  pushToken: 'POST /api/push-token', // PushTokenInput
+  pushToken: 'POST /api/push-token', // PushTokenInput (the login's device)
+  removePushToken: 'POST /api/push-token/remove', // { token } (on sign-out)
   inboundSes: 'POST /api/inbound/ses', // SNS notification (cloud)
   devReply: 'POST /api/dev/reply', // DevReplyInput (dev only): inject a broker reply
   health: 'GET /api/health',
@@ -553,6 +604,8 @@ export interface HouseholdMember {
   canManage: boolean
   onboardingStep: OnboardingStep | null
   totals: Pick<Totals, 'contacted' | 'removed' | 'waiting' | 'needsYou'> | null
+  /** A dependent's relationship to the person who manages them (shown only to those who manage them). */
+  relationship?: 'child' | 'managed_adult' | null
 }
 
 export interface Household {
@@ -561,6 +614,11 @@ export interface Household {
   plan: 'free' | 'sepia' | 'family'
   seats: number
   members: HouseholdMember[]
+  /**
+   * Dependents removed from the household whose data is still held (owner and admins only). Each can be restored or
+   * deleted for good; one left alone is deleted automatically at `deleteAt`.
+   */
+  removed?: { profileId: string; name: string | null; removedAt: number; deleteAt: number }[]
 }
 
 export const CreateHouseholdInput = z.object({ name: z.string().min(1).max(80) })
@@ -601,6 +659,11 @@ export const DeleteAccountInput = z.object({
   confirm: z.literal('DELETE'),
   /** Required when you own a household whose other people are all dependents you manage: they are deleted too. */
   deleteDependents: z.boolean().optional(),
+  /**
+   * Required while a paid plan is set to renew: deleting the account does not cancel a subscription bought in the
+   * App Store, Google Play or on the web. The person confirms they know (409 `subscription_active` otherwise).
+   */
+  subscriptionAcknowledged: z.boolean().optional(),
 })
 export type DeleteAccountInput = z.infer<typeof DeleteAccountInput>
 
@@ -629,6 +692,165 @@ export const ACCOUNT_ROUTES = {
   exportData: 'GET /api/account/export', // -> application/zip (Content-Disposition: attachment), acting profile
   deleteAccount: 'DELETE /api/account', // DeleteAccountInput -> AccountDeleted (own account; every session ends)
   purgeDependent: 'DELETE /api/household/members/:profileId?purge=1', // PurgeProfileInput -> Household (owner/admin; dependents only)
+} as const
+
+// ───────────────────────────── Your account: details, emails, authorization, messages, notices ─────────────────────────────
+//
+// All of these act on the request's profile (your own, or a dependent you manage) except `notifications` and
+// `sessions`, which belong to the signed-in login.
+//
+// The legal name is locked once the authorization is signed: `changeName` changes it only together with a new
+// signature on the text for the new name (the old authorization is kept as superseded). City, state and emails can
+// be changed freely. Error codes (409 unless noted): `name_locked`, `authorization_changed` (the text shown is no
+// longer the text that would be stored: fetch it again), `authorization_required`, `name_change_limit` (429),
+// `email_rate_limited` (429), `sign_in_email` (the address belongs to another kind of use), `not_found` (404).
+
+/** Days a dependent removed from a household is kept before being deleted automatically. */
+export const REMOVED_DEPENDENT_DAYS = 30
+
+export const EditProfileInput = z.object({
+  jurisdiction: z.string() as z.ZodType<JurisdictionId>,
+  /** null or empty clears it. */
+  city: z.string().max(80).nullable().optional(),
+  region: z.string().max(80).nullable().optional(),
+  country: z.string().max(80).nullable().optional(),
+})
+export type EditProfileInput = z.infer<typeof EditProfileInput>
+
+export const EmailAddressInput = z.object({ address: z.string().trim().max(254).email() })
+
+/** A new legal name, signed for in the same step (cloud and dev). Self mode needs only `legalName`. */
+export const ChangeNameInput = z
+  .object({
+    legalName: z.string().min(2).max(120),
+    signedName: z.string().min(2).max(120).optional(),
+    agree: z.literal(true).optional(),
+    /** sha256 (hex) of the authorization text the person was shown (POST /api/authorization/preview). */
+    textHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  })
+  // A signature always names the text it was made on.
+  .refine((v) => !v.signedName || !!v.textHash, { path: ['textHash'], message: 'Required with a signature' })
+export type ChangeNameInput = z.infer<typeof ChangeNameInput>
+
+export const AuthorizationPreviewInput = z.object({ legalName: z.string().min(2).max(120) })
+
+export interface SignedAuthorization {
+  signedAt: number
+  signedName: string
+  version: string
+  /** The exact text that was on screen. null only for a signature made before Sepia stored the text. */
+  text: string | null
+  /** Set when a guardian signed for this person. */
+  onBehalfOf: string | null
+  relationship: 'child' | 'managed_adult' | null
+}
+
+export interface AuthorizationView {
+  /** false when you run Sepia yourself: no authorization is needed. */
+  required: boolean
+  version: string
+  /** The text to sign now for this profile, dated today. */
+  text: string
+  /** sha256 (hex) of `text`: send it back when signing, so what is stored is what was shown. */
+  textHash: string
+  /** The name that has to be typed: the person's legal name, or the guardian's own for a dependent. */
+  signerName: string | null
+  current: SignedAuthorization | null
+  revokedAt: number | null
+  /** Every signature and withdrawal, oldest first. */
+  history: { kind: 'signed' | 'revoked' | 'superseded'; at: number; version: string }[]
+}
+
+/** The first letters as they will really be sent: order, count and the identifiers each letter lists. */
+export interface FirstLetters {
+  /** Letters that go by email, in sending order; the first `perDay` go on day one. */
+  first: { brokerId: string; name: string; site: string; email: string | null }[]
+  perDay: number
+  /** Requests queued in all (emailed letters and web forms). */
+  total: number
+  byEmail: number
+  byForm: number
+  /** Confirmed addresses every letter lists. Empty: letters carry the name and place only. */
+  emails: string[]
+  /** Addresses added but not confirmed yet: not in letters until they are. */
+  unconfirmed: string[]
+  /** false: this profile has no plan that sends letters (the free audit). */
+  removal: boolean
+}
+
+export interface MessageRow {
+  id: string
+  /** The request it belongs to; null for mail that matched none (a people-search confirmation, unverified mail). */
+  ref: string | null
+  broker: string | null
+  direction: 'out' | 'in'
+  at: number
+  from: string
+  to: string
+  subject: string
+  preview: string
+  /** Inbound only: it passed the sender check. false: treat its links with care. */
+  verified: boolean | null
+  classifiedAs: ReplyKind | null
+}
+
+export interface MessageDetail extends MessageRow {
+  text: string
+  /** https links found in the text. The app shows them; it never opens one by itself. */
+  links: string[]
+}
+
+export const NotificationsInput = z.object({ email: z.boolean() })
+
+/** A signed-in device, from Better Auth's sessions. */
+export interface SessionRow {
+  id: string
+  current: boolean
+  createdAt: number
+  /** A short description of the browser or phone ("Safari on iPhone"), never the raw user agent. */
+  device: string
+  /** The address it signed in from, shortened ("203.0.113.x"). */
+  ipHint: string | null
+}
+
+/** What a managed adult sees through their private link: what is done in their name, and one way to stop it. */
+export interface SharedView {
+  name: string | null
+  managedBy: string | null
+  status: 'onboarding' | 'active' | 'paused'
+  authorization: { signedAt: number; signedBy: string; text: string | null } | null
+  totals: Pick<Totals, 'contacted' | 'confirmedDeleted' | 'noRecord' | 'optedOut' | 'waiting'>
+  requests: { broker: string; label: string; sentAt: number | null }[]
+  /** Set once the person asked for everything to stop through this link. */
+  stoppedAt: number | null
+  expiresAt: number
+}
+
+export const ShareViewInput = z.object({ email: z.string().trim().max(254).email() })
+export const ShareTokenInput = z.object({ token: z.string().min(32).max(200) })
+/** Days a managed adult's private link works before a new one has to be sent. */
+export const VIEW_LINK_DAYS = 90
+
+export const PROFILE_ROUTES = {
+  editProfile: 'POST /api/profile', // EditProfileInput -> Me (city, state: re-points unsent letters after a move)
+  changeName: 'POST /api/profile/name', // ChangeNameInput -> Me (a new signature with the new name)
+  removeEmail: 'POST /api/emails/remove', // EmailAddressInput -> Me (future letters stop listing it)
+  resendEmail: 'POST /api/emails/resend', // EmailAddressInput -> Me (a fresh confirmation link)
+  authorization: 'GET /api/authorization', // -> AuthorizationView
+  previewAuthorization: 'POST /api/authorization/preview', // AuthorizationPreviewInput -> AuthorizationView (text for a new name)
+  revokeAuthorization: 'POST /api/authorization/revoke', // -> Me (stops all new work; recorded)
+  firstLetters: 'GET /api/onboarding/first-letters', // -> FirstLetters
+  messages: 'GET /api/messages', // -> MessageRow[] (newest first)
+  message: 'GET /api/messages/:id', // -> MessageDetail
+  task: 'GET /api/tasks/:id', // -> Task (with messageId, link and outcomes)
+  requestAnswer: 'POST /api/requests/:ref/answer', // RequestAnswerInput -> RequestDetail (one of RequestDetail.answers)
+  notifications: 'POST /api/notifications', // NotificationsInput -> Me (the login's own choice)
+  sessions: 'GET /api/account/sessions', // -> SessionRow[]
+  signOutEverywhere: 'POST /api/account/sessions/revoke', // -> { ok: true } (every other device is signed out)
+  restoreDependent: 'POST /api/household/members/:profileId/restore', // -> Household (owner/admin)
+  shareView: 'POST /api/household/members/:profileId/share', // ShareViewInput -> { ok: true } (emails a private read-only link)
+  sharedView: 'POST /api/shared', // ShareTokenInput -> SharedView (no sign-in: the token is the key)
+  sharedStop: 'POST /api/shared/stop', // ShareTokenInput -> SharedView (pauses everything done in their name)
 } as const
 
 // ───────────────────────────── People-search: audit scan and opt-outs ─────────────────────────────

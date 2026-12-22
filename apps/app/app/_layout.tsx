@@ -8,10 +8,10 @@ import * as Notifications from 'expo-notifications'
 import * as SplashScreen from 'expo-splash-screen'
 import * as SystemUI from 'expo-system-ui'
 import { QueryProvider } from '../src/api/QueryProvider'
-import { SessionProvider } from '../src/auth/session'
+import { SessionProvider, useSession } from '../src/auth/session'
 import { SignupConsentSync } from '../src/auth/SignupConsentSync'
 import { ConfirmProvider } from '../src/components/Confirm'
-import { configureForegroundNotifications } from '../src/lib/push'
+import { configureForegroundNotifications, refreshPush } from '../src/lib/push'
 import { ProfileProvider } from '../src/profile/ProfileProvider'
 import { useAppFonts } from '../src/theme/fonts'
 import { ThemeProvider, useTheme } from '../src/theme/ThemeProvider'
@@ -22,15 +22,22 @@ void SplashScreen.preventAutoHideAsync().catch(() => {})
 
 function Navigator() {
   const { c } = useTheme()
+  const session = useSession()
+  useEffect(() => {
+    // Signed in: make sure this phone is still registered for alerts (a token can change; a failed try is repeated).
+    if (session.status === 'signedIn') void refreshPush()
+  }, [session.status])
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(c.bg).catch(() => {})
   }, [c.bg])
   useEffect(() => {
     if (Platform.OS === 'web') return
     // Tapping a push about a request opens it.
+    // Tapping an alert opens the card it is about. The alert itself carries ids only, never words about the person.
     const sub = Notifications.addNotificationResponseReceivedListener((res) => {
-      const ref = res.notification.request.content.data?.ref
-      if (typeof ref === 'string') router.push(`/request/${ref}`)
+      const data = res.notification.request.content.data
+      if (typeof data?.taskId === 'string') router.push(`/task/${data.taskId}`)
+      else if (typeof data?.ref === 'string') router.push(`/request/${data.ref}`)
       else router.push('/')
     })
     return () => sub.remove()
@@ -62,6 +69,15 @@ function Navigator() {
         <Stack.Screen name="request/[ref]" options={{ headerShown: true, title: '', headerBackTitle: 'Back' }} />
         <Stack.Screen name="people-search" options={{ headerShown: true, title: 'People-search scan', headerBackTitle: 'Back' }} />
         <Stack.Screen name="your-information" options={{ headerShown: true, title: 'Your information', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="task/[id]" options={{ headerShown: true, title: 'Needs you', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="mailbox" options={{ headerShown: true, title: 'Mailbox', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="message/[id]" options={{ headerShown: true, title: 'Message', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="authorization" options={{ headerShown: true, title: 'Authorization', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="edit-profile" options={{ headerShown: true, title: 'Edit details', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="plan" options={{ animation: 'slide_from_right', title: 'Plan' }} />
+        <Stack.Screen name="help" options={{ headerShown: true, title: 'Help', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="email-confirmed" options={{ animation: 'fade', title: 'Email confirmed' }} />
+        <Stack.Screen name="shared" options={{ animation: 'fade', title: 'Sepia Privacy' }} />
       </Stack>
     </>
   )

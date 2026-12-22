@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Me, PeopleSearchReport, SearchHintsInput, Task } from '@sepia/contracts'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { unzip } from '../src/zip.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, setup, signed, type Harness } from './helpers.ts'
 
 const MYLIFE = 'https://www.mylife.com/jordan-testperson/e1234'
 
@@ -21,7 +21,7 @@ describe.skipIf(!DATABASE_URL)('people-search details', () => {
     me = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
     // Removal is done in the person's name: it needs their signed authorization.
-    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Testperson', agree: true })
+    expect((await h.authorize('Jordan Testperson')).status).toBe(200)
     await h.deps.store.setModeOverride(me, 'approve')
   })
   afterAll(async () => {

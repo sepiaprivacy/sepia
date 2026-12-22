@@ -323,7 +323,10 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   )
 }
 
-/** An inline notice: info (sepia) or warning. */
+/** Plain words, also when written as "text {value} text" (which React hands over as a list of pieces). */
+const isText = (node: ReactNode): boolean => typeof node === 'string' || typeof node === 'number' || (Array.isArray(node) && node.every((x) => x == null || typeof x === 'boolean' || isText(x)))
+
+/** An inline notice: info (sepia) or warning. Text given directly is set in the app's type, never left bare. */
 export function Notice({ children, icon = 'information-circle-outline', tone = 'brand', action }: { children: ReactNode; icon?: IconName; tone?: 'brand' | 'warn' | 'danger'; action?: ReactNode }) {
   const { c } = useTheme()
   const fg = { brand: c.brand, warn: c.warn, danger: c.danger }[tone]
@@ -332,7 +335,7 @@ export function Notice({ children, icon = 'information-circle-outline', tone = '
     <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start', padding: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, backgroundColor: bg }} role={tone === 'danger' ? 'alert' : undefined}>
       <Ionicons name={icon} size={20} color={fg} style={{ marginTop: 2 }} />
       <View style={{ flex: 1, gap: space.sm }}>
-        {typeof children === 'string' ? <Text variant="callout">{children}</Text> : children}
+        {isText(children) ? <Text variant="callout">{children}</Text> : children}
         {action}
       </View>
     </View>

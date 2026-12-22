@@ -19,6 +19,7 @@ import { APIError } from 'better-auth/api'
 import { bearer, magicLink } from 'better-auth/plugins'
 import type { Env } from './env.ts'
 import { forwardedIp, type Limits } from './limits.ts'
+import { describeDevice, ipHint } from './device.ts'
 import type { Logger } from './log.ts'
 
 /** Origins the Expo app uses in development (Metro web, Expo Go). Only trusted outside cloud. */
@@ -33,7 +34,16 @@ export function trustedOrigins(env: Env): string[] {
 }
 
 /** `onUserCreated` gives every new login its own profile (profile id = user id) the moment it signs up. */
-export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logger; limits?: Limits; onUserCreated: (userId: string) => Promise<unknown> }) {
+export function createAuth(deps: {
+  db: Db
+  mail: MailDriver
+  env: Env
+  log: Logger
+  limits?: Limits
+  onUserCreated: (userId: string) => Promise<unknown>
+  /** Every new session (a sign-in on some device). Errors are logged, never thrown: they must not block signing in. */
+  onSessionCreated?: (session: { id: string; userId: string; userAgent?: string | null | undefined; ipAddress?: string | null | undefined }) => Promise<unknown>
+}) {
   const { env, mail, log } = deps
   const google = env.googleClientId && env.googleClientSecret ? { google: { clientId: env.googleClientId, clientSecret: env.googleClientSecret } } : undefined
   // WAITLIST_MODE=on: existing accounts sign in as usual; no new account is created by any method, and an address
@@ -58,8 +68,6 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
     emailAndPassword: { enabled: false },
     account: { encryptOAuthTokens: true },
     databaseHooks: {
-      // Where and on what device someone signed in is not needed for anything, so it is not kept.
-      session: { create: { before: async (session) => ({ data: { ...session, ipAddress: null, userAgent: null } }) } },
       user: {
         create: {
           before: async (user, ctx) => {
@@ -75,6 +83,17 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
           after: async (user) => {
             await deps.onUserCreated(user.id)
             log.info('user registered', { userId: user.id })
+          },
+        },
+      },
+      session: {
+        create: {
+          // Where and on what device someone signed in is kept only as far as the person needs it to recognise their
+          // own devices (the list in Settings, the notice about a new sign-in): "Chrome on Mac" and the network part
+          // of the address. Never the browser's full string, never the full address.
+          before: async (session) => ({ data: { ...session, ipAddress: ipHint(session.ipAddress ?? null), userAgent: session.userAgent ? describeDevice(session.userAgent) : null } }),
+          after: async (session) => {
+            await deps.onSessionCreated?.({ id: session.id, userId: session.userId, userAgent: session.userAgent, ipAddress: session.ipAddress }).catch((err) => log.warn('sign-in notice failed', { err }))
           },
         },
       },

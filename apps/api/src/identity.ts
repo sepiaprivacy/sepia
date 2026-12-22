@@ -1,7 +1,8 @@
 // Whose name may be searched and removed. Sepia never asks for an ID document, so these rules do the tying instead:
 //
-// - A profile is one person. Once it has been searched or its authorization signed, its legal name is locked: a
-//   change needs a new signature, wipes what was found under the old name, and is allowed once in 90 days.
+// - A profile is one person. Once its authorization is signed its legal name is locked: a change needs a new
+//   signature on the text that names the new name (profile.ts, authorization.ts), puts what was found under the old
+//   name back to "not confirmed", searches again, and is allowed only a few times (NAME_CHANGES_PER_90_DAYS).
 // - An account acts for its own holder, and for dependents an adult vouched for. The statement they agreed to is kept
 //   exactly as it was shown, and nothing runs for a dependent without one.
 // - One account may have only a few different names searched in a year, so it cannot be used to look people up.
@@ -9,16 +10,12 @@
 // Self-hosted (MODE=self) is one person on their own machine with their own mailbox: none of this applies there.
 
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { ChangeLegalNameInput } from '@sepia/contracts'
-import { CLOSED } from '@sepia/core'
-import type { AttestationRecord, Authorization, Customer } from '@sepia/db'
+import type { AttestationRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
-import { AUTHORIZATION_VERSION } from './onboarding.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
 const DAY = 86_400_000
-export const NAME_CHANGE_INTERVAL_MS = 90 * DAY
 const NAMES_WINDOW_MS = 365 * DAY
 
 /** PEOPLE_SEARCH_NAMES_PER_YEAR: different names one account may have searched in a year (default 6: a household of four, and two corrections). */
@@ -57,23 +54,10 @@ export async function recordAttestation(deps: Deps, a: { profileId: string; byUs
   return record
 }
 
-/** Is the legal name locked? Yes once the authorization is signed or a scan was run under it. */
-export async function nameLocked(deps: Deps, c: Pick<Customer, 'userId' | 'authorization' | 'legalName'>): Promise<boolean> {
-  if (deps.env.mode === 'self' || !c.legalName) return false
-  return !!c.authorization || (await deps.store.hasScan(c.userId))
-}
-
 export interface Refusal {
   status: 403 | 409 | 429
-  error: 'name_locked' | 'name_change_limit' | 'attestation_required' | 'name_limit' | 'profile_incomplete' | 'authorization_required'
+  error: 'attestation_required' | 'name_limit' | 'profile_incomplete' | 'authorization_required'
   message: string
-}
-
-/** For the profile form: null when this save may go through (the name is unchanged, or not locked yet). */
-export async function refuseNameEdit(deps: Deps, profileId: string, legalName: string): Promise<Refusal | null> {
-  const c = await deps.store.getCustomer(profileId)
-  if (!c?.legalName || sameName(c.legalName, legalName) || !(await nameLocked(deps, c))) return null
-  return { status: 409, error: 'name_locked', message: 'Your legal name is locked because your authorization and your results are tied to it. To change it, sign a new authorization with the new name.' }
 }
 
 /**
@@ -126,50 +110,5 @@ export function identityRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
   app.get('/api/profile/attestation', async (c) => {
     const a = await store.getAttestation(c.get('profileId'))
     return a ? c.json({ relationship: a.relationship, version: a.version, text: a.text, at: a.at }) : c.json({ error: 'not_found' }, 404)
-  })
-
-  /**
-   * Change a locked legal name. The request is the new signature: the old authorization is replaced, everything found
-   * under the old name is deleted, and the next change has to wait 90 days.
-   */
-  app.post('/api/profile/legal-name', async (c) => {
-    const userId = c.get('userId')
-    const profileId = c.get('profileId')
-    const { legalName, signedName } = await input(c, ChangeLegalNameInput)
-    const customer = await store.getCustomer(profileId)
-    if (!customer?.legalName) return c.json({ error: 'profile_incomplete', message: 'Add your legal name first.' }, 409)
-    const next = legalName.trim().replace(/\s+/g, ' ')
-    if (sameName(next, customer.legalName)) return c.json({ ok: true, changed: false })
-    const last = await store.getNameChangedAt(profileId)
-    if (deps.env.mode !== 'self' && last && Date.now() - last < NAME_CHANGE_INTERVAL_MS) {
-      deps.log.warn('legal name change refused: too soon', { profileId })
-      return c.json({ error: 'name_change_limit', message: 'A legal name can be changed once in 90 days. Write to us if you need it sooner.', retryAt: last + NAME_CHANGE_INTERVAL_MS }, 429)
-    }
-    let authorization: Authorization | null = null
-    if (deps.env.mode !== 'self') {
-      const base = { signedName: signedName.trim(), signedAt: Date.now(), ip: clientIp(c), userAgent: c.req.header('user-agent') ?? null, version: AUTHORIZATION_VERSION }
-      if (profileId === userId) {
-        if (!sameName(signedName, next)) return c.json({ error: 'invalid_input', message: 'Sign with the new legal name exactly as you typed it.' }, 400)
-        authorization = base
-      } else {
-        const guardian = await store.getCustomer(userId)
-        if (!guardian?.legalName || !sameName(signedName, guardian.legalName)) return c.json({ error: 'invalid_input', message: 'Sign with your own legal name: you sign on their behalf.' }, 400)
-        const relationship = (await store.membershipOf(profileId))?.relationship
-        authorization = { ...base, onBehalfOf: next, signedByUserId: userId, ...(relationship ? { relationship } : {}) }
-      }
-    }
-    // Self-hosted there is no signature to replace: an authorization that is on file is left as it is, never wiped.
-    const wasSigned = deps.env.mode !== 'self' && !!customer.authorization
-    await store.updateCustomer(profileId, { legalName: next, ...(wasSigned ? { authorization } : {}) })
-    // Listings, screenshots and opt-outs found under the old name are another name's now.
-    await store.clearFindings(profileId)
-    await store.setNameChangedAt(profileId, Date.now())
-    // Letters already with a broker named the old name. They are not withdrawn or rewritten here: they stay open, and
-    // whatever is sent from now on carries the new name. The person is told so, not left to find out.
-    const openRequests = (await store.listRequests(profileId)).filter((r) => r.state !== 'draft' && !CLOSED.has(r.state)).length
-    const letters = openRequests ? ` ${openRequests} request${openRequests === 1 ? '' : 's'} already sent to brokers under the old name stay${openRequests === 1 ? 's' : ''} open. Letters sent from now on carry the new name.` : ''
-    await store.addEvent(profileId, { actor: 'user', kind: 'legal_name_changed', ref: null, summary: `The legal name on this profile was changed${wasSigned ? ' and the authorization signed again' : ''}. Results found under the old name were deleted.${letters}`, data: { byUserId: userId, resigned: wasSigned, openRequests } })
-    deps.log.warn('legal name changed after lock', { profileId, byUserId: userId, openRequests })
-    return c.json({ ok: true, changed: true, openRequests, ...(letters ? { message: letters.trim() } : {}) })
   })
 }

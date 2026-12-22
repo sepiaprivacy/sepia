@@ -110,7 +110,17 @@ export interface Turn {
   overBudget?: () => Promise<boolean>
   /** Set when the profile was deleted while the turn ran: every further tool call stops at once. */
   gone?: boolean
+  /**
+   * Asked before every letter and every form try: may the agent still act for this person? A turn can run for
+   * minutes, and the person may pause it, withdraw their authorization or delete their account meanwhile. Absent: yes.
+   */
+  stillAllowed?: () => Promise<boolean>
 }
+
+/** What a sending tool answers once the person stopped Sepia during the turn. */
+export const STOPPED = 'The customer paused the agent, withdrew their authorization or deleted their account. Nothing was sent or submitted. Stop now.'
+/** True once the person stopped Sepia during this turn: no further letter or form try may start. */
+export const stopped = async (turn: Pick<Turn, 'stillAllowed'>): Promise<boolean> => !!turn.stillAllowed && !(await turn.stillAllowed())
 
 export const dayStart = (ms: number) => ms - (ms % DAY)
 

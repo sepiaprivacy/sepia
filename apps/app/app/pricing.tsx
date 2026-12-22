@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native'
-import { router } from 'expo-router'
+import { Redirect, router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { COMPETITORS, FEATURES, PACE_NOTE, PLANS, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
@@ -10,11 +10,12 @@ import { sourceHere, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { LogoMark } from '../src/components/Logo'
 import { Badge, Card, Button, Notice, Segmented } from '../src/components/ui'
 import { Text } from '../src/components/Text'
+import { REPO_URL } from '../src/lib/links'
 import { radius, space } from '../src/theme/tokens'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
+import { config } from '../src/lib/config'
 import { useWaitlistClosed } from '../src/waitlist'
 
-const REPO_URL = 'https://github.com/sepiaprivacy/sepia'
 const PLAN_NAME: Record<BillablePlanId, string> = { free: 'Free audit', sepia: 'Sepia Privacy', family: 'Sepia Family' }
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
@@ -24,6 +25,12 @@ const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: '
  * prices (useBilling). Otherwise the prices are the published ones from @sepia/brand.
  */
 export default function Pricing() {
+  // Hosted prices are for the hosted service. Someone running Sepia themselves pays nothing and is not shown them.
+  if (config.mode === 'self') return <Redirect href="/plan" />
+  return <HostedPricing />
+}
+
+function HostedPricing() {
   const { c } = useTheme()
   const { wide } = useLayout()
   const insets = useSafeAreaInsets()
@@ -81,10 +88,10 @@ export default function Pricing() {
         <View style={{ alignItems: 'center', gap: space.sm }}>
           <LogoMark size={36} />
           <Text variant="display" center>
-            See who’s selling you, free. Sepia takes it from there.
+            See where you are listed, free. Then have it removed.
           </Text>
           <Text variant="body" tone="muted" center style={{ maxWidth: 620 }}>
-            The audit shows every people-search site selling your details, with screenshots. Sepia Privacy then removes them, chases every broker on the legal clock, and keeps you removed.
+            The free audit searches the people-search sites that can be read without an account and shows a screenshot of each listing it finds. With a plan, Sepia asks those sites and the registered data brokers to delete your data, follows up, and shows you every letter and reply.
           </Text>
         </View>
 
@@ -118,7 +125,7 @@ export default function Pricing() {
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                       {p.highlight ? (
                         <Text variant="micro" color={c.brand}>
-                          MOST POPULAR
+                          REMOVAL
                         </Text>
                       ) : (
                         <View />
@@ -162,7 +169,7 @@ export default function Pricing() {
                 : Platform.OS === 'android'
                   ? 'Payment is charged to your Google account. Subscriptions renew automatically until cancelled in Google Play.'
                   : 'Payment is handled by our billing partner. Subscriptions renew automatically until cancelled; cancel any time from Manage subscription.'}{' '}
-              One plan covers your account on iPhone, Android and the web.
+              One plan covers your account wherever you sign in.
             </Text>
           ) : null}
         </View>

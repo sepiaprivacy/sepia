@@ -2,8 +2,9 @@
 // DeviceNotRegistered are removed.
 //
 // A notification passes through Expo and then Apple or Google, and shows on a lock screen. So it carries no personal
-// data: the same fixed words for every task, plus the task's id, kind and request reference (a random code) so the
-// app can open the right card. What the task says is read in the app, after sign-in.
+// data: the same fixed, generic words for every task (a card's own title and body can name a broker, a listing's city
+// or a relative), plus the task's id, kind and request reference (a random code) so the app can open the right card.
+// What the task says is read in the app, after sign-in.
 //
 // How long a device is notified: until its sign-in signs out (app.ts removes it), until someone else signs in on the
 // same phone (the store hands the device over), until Expo says the app is gone, or until the profile is deleted.
@@ -16,21 +17,33 @@ import type { Logger } from './log.ts'
 
 export const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 /** The whole visible text of every notification. Never the task's own title or body. */
-export const PUSH_TITLE = 'Sepia needs you'
-export const PUSH_BODY = 'Your agent has a question. Open Sepia to answer.'
 const isExpoToken = (t: string) => /^Expo(nent)?PushToken\[.+\]$/.test(t)
 
 export interface Push {
   notifyTask(userId: string, task: Task): Promise<{ sent: number }>
 }
 
-export function createPush(deps: { store: () => AppStore; log: Logger; fetch?: typeof fetch }): Push {
+/** What a push says: nothing about the person, the broker or the listing. It passes through Expo, Apple and Google. */
+export const PUSH_TEXT = { title: 'Sepia', own: 'Something in your account needs you.', other: 'Something needs you for a family member.' } as const
+
+export function createPush(deps: { store: () => AppStore; log: Logger; fetch?: typeof fetch; loginsFor?: (profileId: string) => Promise<string[]> }): Push {
   const doFetch = deps.fetch ?? fetch
   return {
     async notifyTask(userId, task) {
-      const tokens = (await deps.store().listPushTokens(userId)).map((t) => t.token).filter(isExpoToken)
+      const found = new Map<string, boolean>()
+      try {
+        // The phones of whoever answers for this profile: the person, or a dependent's guardians.
+        const logins = (await deps.loginsFor?.(userId)) ?? [userId]
+        for (const id of new Set([userId, ...logins])) for (const t of await deps.store().listPushTokens(id)) if (isExpoToken(t.token)) found.set(t.token, id === userId)
+      } catch (err) {
+        // Called without being awaited when a card is written: it must never throw.
+        deps.log.warn('push skipped: could not read the phones', { taskId: task.id, err })
+        return { sent: 0 }
+      }
+      const tokens = [...found.keys()]
       if (!tokens.length) return { sent: 0 }
-      const messages = tokens.map((to) => ({ to, title: PUSH_TITLE, body: PUSH_BODY, sound: 'default', data: { taskId: task.id, ref: task.ref, kind: task.kind } }))
+      // Ids only in `data`, so a tap can open the right card; the words come from the app after sign-in.
+      const messages = tokens.map((to) => ({ to, title: PUSH_TEXT.title, body: found.get(to) ? PUSH_TEXT.own : PUSH_TEXT.other, sound: 'default', data: { taskId: task.id, ref: task.ref, kind: task.kind } }))
       try {
         const res = await doFetch(EXPO_PUSH_URL, {
           method: 'POST',

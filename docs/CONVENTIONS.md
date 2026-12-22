@@ -101,6 +101,7 @@ that need it.
 | `BROWSER_STEP_COST_USD` | api | Dollars assumed per model step for a browser run that reports no cost (default 0.01). Those ledger rows are marked `estimated` |
 | `AGENT_MAX_COST_USD` / `AGENT_EARLY_STOPS_PER_DAY` | agent | Model dollars for one agent turn (default 0.25); turns cut short in 24 hours before retries wait for the daily check (default 4) |
 | `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls |
+| `NAME_CHANGES_PER_90_DAYS` | api | How often a profile's legal name may be changed in 90 days (default 2). Stops an account being used to look up one name after another |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
 | `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |
 
@@ -135,6 +136,9 @@ that need it.
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser
+- `apps/api`: customer email about their own account (`src/notices.ts`: needs-you, first deletion, weekly summary, new
+  sign-in, export downloaded) goes from `NOTIFY_DOMAIN` through the same `MailDriver`; a daily `account-tick` job sends
+  the summaries, deletes dependents removed 30 days ago and sweeps rows left under deleted profiles
 - `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @sepia/app web` / `ios` / `android`; `expo export -p web` builds the static web app
 
 ## Rules

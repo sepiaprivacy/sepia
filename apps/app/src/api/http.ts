@@ -1,16 +1,19 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type BillingStatus, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, ROUTES, type AccountDeleted, type AuthorizationView, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type MessageDetail, type MessageRow, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type SessionRow, type SharedView, type Task } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
 import { getActiveProfile } from './profile'
 import { ApiError, type Api, type ExportResult } from './types'
 
-const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES } as const
+const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES, ...PROFILE_ROUTES } as const
 type RouteName = keyof typeof ALL_ROUTES
 /** Routes that act on the signed-in user, not the active profile: they never carry X-Sepia-Profile. */
-const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), ...Object.keys(MARKETING_ROUTES), 'deleteAccount', 'purgeDependent'])
+const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), ...Object.keys(MARKETING_ROUTES), 'deleteAccount', 'purgeDependent', 'restoreDependent', 'shareView', 'sharedView', 'sharedStop', 'notifications', 'sessions', 'signOutEverywhere', 'pushToken', 'removePushToken'])
+
+/** What a person sees when the API cannot be reached. A self-hoster is told where it was looked for. */
+const OFFLINE = config.mode === 'cloud' ? "Can't reach Sepia. Check your connection and try again." : `Can't reach your Sepia API at ${config.apiUrl}. Check that it is running.`
 
 /** Split a contracts route ("POST /api/tasks/:id/resolve") and fill its params. */
 function route(name: RouteName, params: Record<string, string> = {}): { method: string; path: string } {
@@ -40,7 +43,7 @@ async function call<T>(name: RouteName, opts: { params?: Record<string, string>;
       body: opts.body === undefined ? (method === 'POST' ? '{}' : undefined) : JSON.stringify(opts.body),
     })
   } catch {
-    throw new ApiError(0, `Can't reach Sepia at ${config.apiUrl}. Check your connection.`)
+    throw new ApiError(0, OFFLINE)
   }
   const text = await res.text()
   const data = text ? safeJson(text) : null
@@ -88,7 +91,7 @@ async function download(path: string, mime: string, fallbackName: string): Promi
     try {
       res = await fetch(url, { headers, credentials: 'include' })
     } catch {
-      throw new ApiError(0, `Can't reach Sepia at ${config.apiUrl}. Check your connection.`)
+      throw new ApiError(0, OFFLINE)
     }
     if (!res.ok) {
       const text = await res.text()
@@ -110,7 +113,7 @@ async function download(path: string, mime: string, fallbackName: string): Promi
     if (status === 429) throw new ApiError(429, 'Too many exports', 'export_rate_limited')
     if (status === 401) throw new ApiError(401, 'Signed out', 'unauthorized')
     if (status === 403) throw new ApiError(403, 'Forbidden', 'profile_forbidden')
-    throw new ApiError(status, status ? `The download failed (${status}). Try again.` : `Can't reach Sepia at ${config.apiUrl}. Check your connection.`)
+    throw new ApiError(status, status ? `The download failed (${status}). Try again.` : OFFLINE)
   }
   const filename = file.name || fallbackName
   return { filename, via: (await shareFile(file, mime, filename)) ? 'share' : 'saved' }
@@ -148,10 +151,27 @@ export const httpApi: Api = {
   dashboard: () => call<Dashboard>('dashboard'),
   request: (ref) => call<RequestDetail>('request', { params: { ref } }),
   resolveTask: (id, answer) => call<Task>('resolveTask', { params: { id }, body: answer === undefined ? {} : { answer } }),
+  requestAnswer: (ref, answer) => call<RequestDetail>('requestAnswer', { params: { ref }, body: { answer } }),
   pauseAgent: () => call<void>('pauseAgent'),
   resumeAgent: () => call<void>('resumeAgent'),
   runAgent: () => call<void>('runAgent'),
   pushToken: (input) => call<void>('pushToken', { body: input }),
+  removePushToken: (token) => call<void>('removePushToken', { body: { token } }),
+
+  editProfile: (input) => call<Me>('editProfile', { body: input }),
+  changeName: (input) => call<Me>('changeName', { body: input }),
+  removeEmail: (address) => call<Me>('removeEmail', { body: { address } }),
+  resendEmail: (address) => call<Me>('resendEmail', { body: { address } }),
+  authorization: () => call<AuthorizationView>('authorization'),
+  previewAuthorization: (legalName) => call<AuthorizationView>('previewAuthorization', { body: { legalName } }),
+  revokeAuthorization: () => call<Me>('revokeAuthorization'),
+  firstLetters: () => call<FirstLetters>('firstLetters'),
+  messages: () => call<MessageRow[]>('messages'),
+  message: (id) => call<MessageDetail>('message', { params: { id } }),
+  task: (id) => call<Task>('task', { params: { id } }),
+  setNotifications: (email) => call<Me>('notifications', { body: { email } }),
+  sessions: () => call<SessionRow[]>('sessions'),
+  signOutEverywhere: () => call<{ ok: true; ended: number }>('signOutEverywhere'),
 
   household: () => call<Household | null>('household'),
   createHousehold: (input) => call<Household>('createHousehold', { body: input }),
@@ -166,6 +186,10 @@ export const httpApi: Api = {
   complaintPacket,
   deleteAccount: (input) => call<AccountDeleted>('deleteAccount', { body: input }),
   purgeDependent: (profileId) => call<Household | null>('purgeDependent', { params: { profileId }, body: { confirm: 'DELETE' } }),
+  restoreDependent: (profileId) => call<Household>('restoreDependent', { params: { profileId } }),
+  shareView: (profileId, email) => call<{ ok: true }>('shareView', { params: { profileId }, body: { email } }),
+  sharedView: (token) => call<SharedView>('sharedView', { body: { token } }),
+  sharedStop: (token) => call<SharedView>('sharedStop', { body: { token } }),
 
   peopleSearch: () => call<PeopleSearchReport>('peopleSearch'),
   startScan: () => call<PeopleSearchReport>('startScan'),

@@ -2,7 +2,7 @@ import { brokers as registry } from '@sepia/broker-data'
 import type { FillRequest } from '@sepia/contracts'
 import { letter, newRequest, REPLY_KINDS, transition } from '@sepia/core'
 import { describe, expect, it, vi } from 'vitest'
-import { applyEffects, applyTransition, createBrokerDirectory, createBrowserClient, readConfig, skill } from '../src/index.ts'
+import { applyEffects, applyTransition, createBrokerDirectory, createBrowserClient, letterQueue, readConfig, skill } from '../src/index.ts'
 import { ALL_TOOLS } from '../src/tools.ts'
 import { toolParameters } from '../src/harness.ts'
 import { brokerText, quoteFound } from '../src/turn.ts'
@@ -176,6 +176,19 @@ describe('pieces', () => {
     }
     // The order drafts are sent in is the same one.
     expect(dir.rank(list[0]!.id)).toBeLessThan(dir.rank(list.at(-1)!.id))
+  })
+
+  it('sends requests queued during setup in the same order: most-requested first, not by id', () => {
+    const dir = createBrokerDirectory(registry)
+    const list = dir.emailable('us-ca')
+    // Queued in id order, as the database returns them.
+    const queued = [...list].sort((a, b) => (a.id < b.id ? -1 : 1)).map((b, i) => newRequest(`req-${i}`, b.id, 'us-ca'))
+    expect(queued.slice(0, 20).map((r) => r.brokerId)).not.toEqual(list.slice(0, 20).map((b) => b.id))
+    // One queue for sending, counting and showing who goes first (brokers.ts `letterQueue`).
+    expect(letterQueue(dir, queued, 'us-ca').map((q) => q.broker.id)).toEqual(list.map((b) => b.id))
+    // A draft for a broker the directory no longer knows is not sent at all, and never jumps the queue.
+    expect(letterQueue(dir, [newRequest('req-x', '000-unknown', 'us-ca'), queued.find((r) => r.brokerId === list[0]!.id)!], 'us-ca')[0]!.broker.id).toBe(list[0]!.id)
+    expect(letterQueue(dir, [newRequest('req-x', '000-unknown', 'us-ca')], 'us-ca').map((q) => q.broker.id)).not.toContain('000-unknown')
   })
 
   it('documents every reply kind in SKILL.md', () => {
