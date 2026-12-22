@@ -52,6 +52,11 @@ const STALE_SCAN_MS = 2 * HOUR
 const STALE_QUEUE_MS = DAY
 /** Stored for a site whose search needs something the profile lacks (a city, say). Not a failure: never retried, never counted against the site. */
 export const NOT_SEARCHABLE = 'not_searchable'
+/**
+ * Stored for a site only a model can read, when the spend cap was reached before its turn came. Not a failure of the
+ * site: it is searched by a retry scan once there is room, or at the next full scan.
+ */
+export const POSTPONED = 'postponed'
 
 /** Waiting for its turn or being worked on. A scan that is only waiting in line is not a failed scan. */
 export const scanInProgress = (scan: { status: string; startedAt: number } | null | undefined, now: number): boolean =>
@@ -220,7 +225,12 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
       continue
     }
     if (now - fullAt > RETRY_WINDOW_MS || (await deps.store.retryScansSince(userId, fullAt)) >= MAX_RETRY_SCANS) continue
-    const failed = (await deps.store.latestSiteResults(userId)).filter((r) => SEARCH_FAILED.has(r.outcome) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && getSite(r.siteId) && searchable(getSite(r.siteId)!))
+    // Without a model (over the cap, or no key) only the sites plain code reads are worth another try.
+    const withModel = await scanMayUseAi(deps, userId)
+    const failed = (await deps.store.latestSiteResults(userId)).filter((r) => {
+      const site = getSite(r.siteId)
+      return (SEARCH_FAILED.has(r.outcome) || r.outcome === POSTPONED) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && !!site && searchable(site) && (withModel || !!site.plainSearch)
+    })
     if (failed.length) {
       await startScan(deps, userId, 'retry', failed.map((r) => r.siteId))
       queued++
@@ -272,6 +282,13 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     if (!job) {
       // Nothing was tried, so nothing failed: no retry tomorrow, no mark against the site for everyone else.
       await store.addSiteResult(userId, scanId, site.id, { outcome: NOT_SEARCHABLE, candidates: 0, notes: 'This site cannot be searched with the details in your profile.', finalUrl: null, screenshot: null })
+      searched++
+      await store.updateScan(userId, scanId, { sitesSearched: searched })
+      return
+    }
+    if (!audit && !site.plainSearch && (await overSpendCap(deps, userId))) {
+      // The cap was reached while this scan ran and only a model can read this site: it waits, it has not failed.
+      await store.addSiteResult(userId, scanId, site.id, { outcome: POSTPONED, candidates: 0, notes: 'Not searched this time.', finalUrl: null, screenshot: null })
       searched++
       await store.updateScan(userId, scanId, { sitesSearched: searched })
       return
@@ -645,7 +662,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       else if (!searchable(site)) status = 'skipped'
       else if (!r && scan?.trigger === 'audit' && !site.plainSearch) status = 'skipped'
       else if (r?.outcome === NOT_SEARCHABLE) status = 'skipped'
-      else if (!r) status = 'pending'
+      else if (!r || r.outcome === POSTPONED) status = 'pending'
       else if (r.outcome === 'found' || r.outcome === 'none') status = 'not_found'
       else status = 'error'
       const note =
@@ -659,7 +676,9 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
               : `The search did not complete (${r!.outcome.replace('_', ' ')}).`
             : status === 'not_found'
               ? 'None of the listings we could read is clearly you. That does not prove you are not listed.'
-              : ''
+              : r?.outcome === POSTPONED
+                ? 'Not scanned this time. It is searched in a later scan.'
+                : ''
       return {
         siteId: site.id,
         name: site.name,
