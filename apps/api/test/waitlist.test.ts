@@ -173,7 +173,7 @@ describe.skipIf(!DATABASE_URL)('waitlist API (sign-ups open: dev)', () => {
 describe.skipIf(!DATABASE_URL)('waitlist mode on: sign-ups closed', () => {
   let h: Harness
   beforeAll(async () => {
-    h = await setup('dev', { env: { WAITLIST_MODE: 'on' } })
+    h = await setup('dev', { env: { WAITLIST_MODE: 'on', WAITLIST_ALLOW: 'team.example.com,tester@example.org' } })
   })
   afterAll(async () => {
     await h?.close()
@@ -197,5 +197,16 @@ describe.skipIf(!DATABASE_URL)('waitlist mode on: sign-ups closed', () => {
     const me = await h.callAs(token, 'GET', '/api/me')
     expect(me.status).toBe(200)
     expect(me.json.user.id).toBe('owner-1')
+  })
+
+  it('an allowed address or domain can still create an account', async () => {
+    for (const email of ['founder@team.example.com', 'tester@example.org']) {
+      const token = await h.signIn(email)
+      const me = await h.callAs(token, 'GET', '/api/me')
+      expect(me.status).toBe(200)
+    }
+    const r = await h.call('POST', '/api/auth/sign-in/magic-link', { email: 'other@example.org', callbackURL: 'http://localhost:8081/' })
+    expect(r.status).toBe(200)
+    expect(h.mail.outbox.filter((m) => m.to === 'other@example.org')).toHaveLength(0)
   })
 })
