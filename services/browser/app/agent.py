@@ -12,7 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from .config import OPENROUTER_BASE_URL, Settings, redact
+from .config import OPENROUTER_BASE_URL, Settings, provider_preferences, redact
 from browser_use import Agent, BrowserSession
 from browser_use.llm.openrouter.chat import ChatOpenRouter
 
@@ -99,11 +99,13 @@ def decide_outcome(f: RunFacts) -> tuple[FormOutcome, str]:
 
 
 def make_llm(model: str, settings: Settings) -> ChatOpenRouter:
+	# The only place a model client is made. Every request carries the provider rules (no data collection, zero
+	# retention, the allow-list), and no header that says which app is calling.
 	return ChatOpenRouter(
 		model=model,
 		api_key=settings.openrouter_api_key,
 		base_url=OPENROUTER_BASE_URL,
-		http_referer='https://github.com/sepia',
+		extra_body={'provider': provider_preferences(settings)},
 		max_retries=3,
 		timeout=90,
 	)

@@ -71,6 +71,9 @@ class Settings:
 	search_fallbacks: tuple[str, ...] = ()
 	cdp_url: str | None = None
 	cdp_headers: dict[str, str] | None = None
+	# Which model providers may serve a request (see provider_preferences below).
+	openrouter_zdr: bool = True
+	openrouter_providers: tuple[str, ...] = ()
 
 	def __post_init__(self) -> None:
 		if self.provider not in PROVIDERS:
@@ -122,6 +125,8 @@ class Settings:
 			search_fallbacks=tuple(n.strip().lower() for n in os.getenv('BROWSER_SEARCH_FALLBACKS', '').split(',') if n.strip()),
 			cdp_url=os.getenv('BROWSER_CDP_URL') or None,
 			cdp_headers=_cdp_headers(os.getenv('BROWSER_CDP_HEADERS')),
+			openrouter_zdr=(os.getenv('OPENROUTER_ZDR') or '').strip().lower() not in ('off', '0', 'false', 'no'),
+			openrouter_providers=tuple(p.strip().lower() for p in os.getenv('OPENROUTER_PROVIDERS', '').split(',') if p.strip()),
 		)
 
 
@@ -136,6 +141,24 @@ def _cdp_headers(raw: str | None) -> dict[str, str] | None:
 	if not isinstance(parsed, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()):
 		raise ValueError('BROWSER_CDP_HEADERS must be a JSON object of header name to value.')
 	return parsed
+
+
+def provider_preferences(settings: Settings) -> dict[str, object]:
+	"""The `provider` object sent with every OpenRouter request. Customer details and page screenshots are in these
+	prompts, so:
+	  data_collection: 'deny'   never a provider that stores prompts beyond the request or may train on them
+	  zdr: True                 only zero-data-retention endpoints (OPENROUTER_ZDR=off drops this one line, for a
+	                            model with no such endpoint; data collection cannot be allowed)
+	  only: [...]               OPENROUTER_PROVIDERS, a comma-separated allow-list of provider slugs
+	When no provider meets them OpenRouter refuses the request and the job fails; it never falls back to a provider
+	outside these rules. The agent harness sends the same object (packages/agent/src/harness.ts).
+	Fields: https://openrouter.ai/docs/guides/routing/provider-selection (read 2026-12-22)."""
+	prefs: dict[str, object] = {'data_collection': 'deny'}
+	if settings.openrouter_zdr:
+		prefs['zdr'] = True
+	if settings.openrouter_providers:
+		prefs['only'] = list(settings.openrouter_providers)
+	return prefs
 
 
 def redact(text: str, settings: Settings | None) -> str:

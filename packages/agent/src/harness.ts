@@ -60,9 +60,36 @@ export function toolParameters(schema: z.ZodType): Record<string, unknown> {
   return json
 }
 
+/**
+ * What every request tells OpenRouter about which model providers may serve it (the `provider` object of the request
+ * body). Customer details, broker replies and page text are in these prompts, so:
+ *   data_collection: 'deny'   never a provider that stores prompts beyond the request or may train on them
+ *   zdr: true                 only zero-data-retention endpoints (OPENROUTER_ZDR=off drops this one line, for a model
+ *                             that has no such endpoint; `data_collection: 'deny'` cannot be switched off)
+ *   only: [...]               OPENROUTER_PROVIDERS, a comma-separated allow-list of provider slugs (`anthropic`,
+ *                             `google-vertex`, ...). Unset: any provider that meets the two rules above.
+ * When no provider meets them OpenRouter refuses the request, so the turn stops with a model error. It never falls
+ * back to a provider outside these rules. The browser service sends the same object (services/browser/app/config.py).
+ * Fields: https://openrouter.ai/docs/guides/routing/provider-selection, and for the Anthropic-style endpoint
+ * https://openrouter.ai/docs/api/api-reference/anthropic-messages/create-a-message (both read 2026-12-22).
+ */
+export interface ProviderPreferences {
+  data_collection: 'deny'
+  zdr?: true
+  only?: string[]
+}
+
+export function providerPreferences(env: NodeJS.ProcessEnv): ProviderPreferences {
+  const only = (env.OPENROUTER_PROVIDERS ?? '').split(',').map((p) => p.trim().toLowerCase()).filter(Boolean)
+  const zdr = !/^(off|0|false|no)$/i.test(env.OPENROUTER_ZDR?.trim() ?? '')
+  return { data_collection: 'deny', ...(zdr ? { zdr: true as const } : {}), ...(only.length ? { only } : {}) }
+}
+
 export interface PiHarnessOptions {
   /** OpenRouter key. Required unless `streamFn` is given. */
   apiKey?: string
+  /** Which providers may serve the requests. Defaults to `providerPreferences(process.env)`; there is no "none". */
+  routing?: ProviderPreferences
   /** Replaces the OpenRouter call (tests use a scripted model here). */
   streamFn?: StreamFn
   /** Maps a model id to a Pi model. Defaults to OpenRouter's catalog. */
@@ -93,10 +120,19 @@ export function openrouterModel(id: string): Model<Api> {
  * the agent gets only `run.tools`. OpenRouter runs in-process through `@earendil-works/pi-ai`.
  */
 export function createPiHarness(options: PiHarnessOptions = {}): AgentHarness {
+  const routing = options.routing ?? providerPreferences(process.env)
   const resolveModel = options.resolveModel ?? openrouterModel
+  // The rules go into the body of every request, just before it is sent. Pi talks to OpenRouter through two
+  // endpoints (chat completions, and the Anthropic-style /v1/messages for Claude models); both take `provider`,
+  // and this hook runs for both, so no model choice can leave it out.
   const streamFn: StreamFn =
     options.streamFn ??
-    ((model, context, streamOptions) => openrouterModels().streamSimple(model, context, { ...streamOptions, apiKey: options.apiKey }))
+    ((model, context, streamOptions) =>
+      openrouterModels().streamSimple(model, context, {
+        ...streamOptions,
+        apiKey: options.apiKey,
+        onPayload: async (payload, m) => ({ ...(((await streamOptions?.onPayload?.(payload, m)) ?? payload) as object), provider: routing }),
+      }))
 
   return {
     name: 'pi',
