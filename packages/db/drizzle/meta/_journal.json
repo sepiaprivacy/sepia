@@ -54,43 +54,8 @@
     {
       "idx": 7,
       "version": "7",
-      "when": 1797973520958,
-      "tag": "0007_interim_security",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1797973728081,
-      "tag": "0008_interim_letters",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "7",
-      "when": 1797974515510,
-      "tag": "0009_interim_forms",
-      "breakpoints": true
-    },
-    {
-      "idx": 10,
-      "version": "7",
-      "when": 1797974973944,
-      "tag": "0010_interim_matching",
-      "breakpoints": true
-    },
-    {
-      "idx": 11,
-      "version": "7",
-      "when": 1797976046942,
-      "tag": "0011_interim_money",
-      "breakpoints": true
-    },
-    {
-      "idx": 12,
-      "version": "7",
-      "when": 1797978216933,
-      "tag": "0012_interim_app",
+      "when": 1797979785247,
+      "tag": "0007_removal_end_to_end",
       "breakpoints": true
     }
   ]
