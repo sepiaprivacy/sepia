@@ -23,7 +23,7 @@ export const customers = pgTable('customers', {
   knownEmails: jsonb('known_emails').$type<{ address: string; verifiedAt: number | null; token?: string }[]>().notNull().default([]),
   mailbox: text('mailbox'),
   status: text('status').$type<'onboarding' | 'active' | 'paused'>().notNull().default('onboarding'),
-  /** signedName (PII). For a dependent, signed by the guardian: onBehalfOf (PII), signedByUserId, relationship. */
+  /** signedName, ip and userAgent (PII). For a dependent, signed by the guardian: onBehalfOf (PII), signedByUserId, relationship. */
   authorization: jsonb('authorization').$type<{
     signedName: string
     signedAt: number
@@ -64,9 +64,9 @@ export const messages = pgTable('messages', {
   direction: text('direction').$type<'out' | 'in'>().notNull(),
   messageId: text('message_id').notNull(),
   inReplyTo: text('in_reply_to'),
-  fromAddr: text('from_addr').notNull(),
-  toAddr: text('to_addr').notNull(),
-  subject: text('subject').notNull(),
+  fromAddr: text('from_addr').notNull(), // PII
+  toAddr: text('to_addr').notNull(), // PII
+  subject: text('subject').notNull(), // PII
   text: text('text').notNull(), // PII
   spf: text('spf'),
   dkim: text('dkim'),
@@ -87,9 +87,9 @@ export const formRuns = pgTable('form_runs', {
   model: text('model').notNull(),
   steps: integer('steps').notNull(),
   seconds: integer('seconds').notNull(),
-  finalUrl: text('final_url'),
+  finalUrl: text('final_url'), // PII (a confirmation link carries a one-time token)
   screenshotKey: text('screenshot_key'),
-  notes: text('notes').notNull(),
+  notes: text('notes').notNull(), // PII (the model's notes may name the person)
   at: ms('at').notNull(),
 }, (t) => [index('form_runs_ref').on(t.ref)])
 
@@ -98,11 +98,11 @@ export const tasks = pgTable('tasks', {
   userId: text('user_id').notNull(),
   ref: text('ref'),
   kind: text('kind').notNull(),
-  title: text('title').notNull(),
-  body: text('body').notNull(),
+  title: text('title').notNull(), // PII ("Is this you?" cards name the listing)
+  body: text('body').notNull(), // PII
   options: jsonb('options').$type<string[]>().notNull().default([]),
   status: text('status').$type<'open' | 'done' | 'dismissed'>().notNull().default('open'),
-  answer: text('answer'),
+  answer: text('answer'), // PII (the customer's own words)
   createdAt: ms('created_at').notNull(),
   resolvedAt: ms('resolved_at'),
 }, (t) => [index('tasks_user_status').on(t.userId, t.status)])
@@ -113,17 +113,34 @@ export const events = pgTable('events', {
   ref: text('ref'),
   actor: text('actor').$type<'agent' | 'system' | 'user' | 'broker'>().notNull(),
   kind: text('kind').notNull(),
-  summary: text('summary').notNull(),
+  summary: text('summary').notNull(), // PII
+  /** PII: the whole value is one encrypted JSON string (tool arguments can quote a broker's reply). */
   data: jsonb('data'),
   at: ms('at').notNull(),
 }, (t) => [index('events_user_at').on(t.userId, t.at)])
 
+/**
+ * A device that gets push notifications for a profile. `session_id` is the sign-in session that registered it: the
+ * device is notified only while that session exists, so signing out (or the session expiring) stops notifications
+ * without the app having to ask. Null only where there are no sessions (self mode).
+ */
 export const pushTokens = pgTable('push_tokens', {
   userId: text('user_id').notNull(),
   token: text('token').notNull(),
   platform: text('platform').notNull(),
+  sessionId: text('session_id'),
   createdAt: ms('created_at').notNull(),
 }, (t) => [primaryKey({ columns: [t.userId, t.token] })])
+
+/**
+ * Operator state, one row per key: the "hold all outgoing letters" switch, heartbeats (last backup, last mail
+ * webhook) and when each alert was last emailed. Nothing personal: times, counts and short reasons only.
+ */
+export const opsState = pgTable('ops_state', {
+  key: text('key').primaryKey(),
+  value: jsonb('value').$type<Record<string, unknown>>().notNull(),
+  updatedAt: ms('updated_at').notNull(),
+})
 
 /** Per broker, how each method fares, so the agent learns where automation works. */
 export const brokerStats = pgTable('broker_stats', {
@@ -251,6 +268,11 @@ export const peopleSearchListings = pgTable('people_search_listings', {
   needs: text('needs'),
   screenshotKey: text('screenshot_key'),
   lastScanId: text('last_scan_id'),
+  /**
+   * Set when a listing the person rejected ("not me") was emptied by the retention job: details, URL and screenshot
+   * are gone, only `listing_key` is left so the same listing is not asked about again (docs/retention.md).
+   */
+  scrubbedAt: ms('scrubbed_at'),
   firstSeenAt: ms('first_seen_at').notNull(),
   lastSeenAt: ms('last_seen_at').notNull(),
   updatedAt: ms('updated_at').notNull(),
