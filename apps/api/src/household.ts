@@ -30,6 +30,7 @@ const ERRORS: Record<string, { status: 400 | 403 | 404 | 409 | 410 | 429; messag
   already_in_household: { status: 409, message: 'You are already in a household. Leave it first.' },
   seats_full: { status: 409, message: 'Every seat in this household is taken.' },
   seat_year_limit: { status: 409, message: 'A household covers its seats plus one replacement in any 12 months, and this one has reached that. A place opens a year after someone left.' },
+  seat_month_limit: { status: 409, message: 'Too many people were added to this household in the last 30 days. You can add someone again when 30 days have passed since the first of them was added.' },
   forbidden: { status: 403, message: 'Only the household owner or an admin can do that.' },
   not_found: { status: 404, message: 'No such member in your household.' },
   already_invited: { status: 409, message: 'That address already has a pending invite.' },

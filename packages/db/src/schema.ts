@@ -304,13 +304,15 @@ export const spend = pgTable('spend', {
  * The permanent record of who a household plan has covered, so seats cannot be rotated to serve more people than the
  * plan is for (households.ts `SEAT_REPLACEMENTS`). Keyed by HMACs of the payer's and the person's profile ids, never
  * the ids, so the rows outlive a removed or deleted member without naming anyone. `ended_at` is set when the person
- * leaves; the row stops counting a year after that.
+ * leaves; the row stops counting a year after that. `worked` is decided at that moment: false when nothing was done
+ * or spent for them, and then the year's count leaves the row out (only the limit on additions per month sees it).
  */
 export const seatLog = pgTable('seat_log', {
   ownerKey: text('owner_key').notNull(),
   personKey: text('person_key').notNull(),
   startedAt: ms('started_at').notNull(),
   endedAt: ms('ended_at'),
+  worked: boolean('worked').notNull().default(true),
 }, (t) => [primaryKey({ columns: [t.ownerKey, t.personKey] })])
 
 // ───────────── Billing: one entitlement per account (docs/billing.md) ─────────────

@@ -147,7 +147,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     await h.deps.db.$client`delete from spend where id = 'spd_test'`
   })
 
-  it('paused: only new mail runs a turn (to be filed); ticks, deadlines and opt-out turns do not', async () => {
+  it('paused is a full stop: no turn runs, not for ticks or deadlines and not for new mail', async () => {
     const p = await signUp(h, 'paused@example.com')
     await send(event(p.id, 'INITIAL_PURCHASE'))
     await h.waitForTurn((c) => c.userId === p.id)
@@ -155,6 +155,20 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     const before = turnsFor(p.id).length
     await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'tick' } })
     await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'deadline', ref: 'req-00000000' } })
+    expect(turnsFor(p.id).length).toBe(before)
+    // New mail is kept, and no model is given it to read until the person resumes.
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'inbound', messageId: 'm1' } })
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'user', note: 'please' } })
+    expect(turnsFor(p.id).length).toBe(before)
+  })
+
+  it('a plan that ended is different: new mail still runs a turn, which only files it', async () => {
+    const p = await signUp(h, 'lapsed-mail@example.com')
+    await send(event(p.id, 'INITIAL_PURCHASE'))
+    await h.waitForTurn((c) => c.userId === p.id)
+    await send(event(p.id, 'EXPIRATION'))
+    const before = turnsFor(p.id).length
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'tick' } })
     expect(turnsFor(p.id).length).toBe(before)
     await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'inbound', messageId: 'm1' } })
     expect(turnsFor(p.id).length).toBe(before + 1)
@@ -223,11 +237,15 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     await expect(store.addEvent(p.id, { actor: 'agent', kind: 'x', ref: null, summary: 'x' })).rejects.toBeInstanceOf(ProfileGoneError)
     await expect(store.addTask(p.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })).rejects.toBeInstanceOf(ProfileGoneError)
     await expect(store.createScan(p.id, { trigger: 'manual', mode: 'dry_run', sitesTotal: 1 })).rejects.toBeInstanceOf(ProfileGoneError)
+    // A turn that was still finishing cannot leave a wake-up behind either.
+    await expect(store.scheduleWake(p.id, Date.now() + 60_000, { type: 'tick' })).rejects.toBeInstanceOf(ProfileGoneError)
     expect(await store.listFormRuns(p.id, 'req-0000dddd')).toEqual([])
 
     await deleteProfileEverywhere(h.deps, p.id, { login: true, kind: 'account' })
-    // Gone for good, and still nothing can be written under the id afterwards.
+    // Gone for good, and still nothing can be written under the id afterwards: no row, and no job waiting to fire.
     await expect(store.addFormRun(p.id, 'req-0000dddd', run)).rejects.toBeInstanceOf(ProfileGoneError)
+    await expect(store.scheduleWake(p.id, Date.now() + 60_000, { type: 'tick' })).rejects.toBeInstanceOf(ProfileGoneError)
+    expect(await h.deps.jobs.forget(p.id)).toMatchObject({ deleted: 0, active: 0 })
     const left = await h.deps.db.$client`select (select count(*) from requests where user_id = ${p.id})::int + (select count(*) from form_runs where user_id = ${p.id})::int + (select count(*) from events where user_id = ${p.id})::int + (select count(*) from spend where user_id = ${p.id})::int as n`
     expect(left[0]!.n).toBe(0)
     // What the work cost is kept as a total, under no one's id and with no reference to the request.
