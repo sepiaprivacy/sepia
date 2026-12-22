@@ -8,7 +8,7 @@ import { call, createFakeBrowser, scriptedModel } from '@sepia/agent/testing'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { handleInbound } from '../src/inbound.ts'
 import { CONFIRMATION_DEADLINE_MS, runScan, scheduleScans, settleWaiting } from '../src/people-search.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, eventsOf, setup, type Harness } from './helpers.ts'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
 const DAY = 86_400_000
@@ -62,9 +62,10 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     expect(kept.notMine).toEqual({ phones: [expect.stringMatching(/^[0-9a-f]{64}$/)], relatives: [expect.stringMatching(/^[0-9a-f]{64}$/)] })
     expect(JSON.stringify(kept)).not.toMatch(/555-0177|6145550177|Zed/)
     // The card that asked about the listing no longer says whom it showed, or where, or why it looked like a match.
-    const cards = await h.deps.db.$client`select body from tasks where user_id = ${me}`
+    // (Read as the app reads them: the table itself holds ciphertext.)
+    const cards = await h.deps.store.listTasks(me)
     expect(cards.length).toBeGreaterThan(0)
-    expect(cards.filter((t) => /Quillfeather|Columbus|Name matches/.test(t.body as string))).toEqual([])
+    expect(cards.filter((t) => /Quillfeather|Columbus|Name matches/.test(t.body))).toEqual([])
     expect((await h.call('GET', new URL(listing.screenshotUrl!).pathname)).status).toBe(404)
     expect((await report()).sites.find((s) => s.siteId === 'spokeo')!.listings).toEqual([])
 
@@ -80,8 +81,8 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     expect(other.verdict).toBe('possible')
     expect(other.reasons.join(' ')).not.toMatch(/another listing of yours/)
     expect((await questions()).map((t) => t.title)).toEqual(['Is this you on US Phone Book?'])
-    const done = await h.deps.db.$client`select data from events where user_id = ${me} and kind = 'ps_scan_done' order by at desc limit 1`
-    expect(done[0]!.data).toMatchObject({ found: 0, possible: 1 })
+    const done = await eventsOf(h, me, 'ps_scan_done')
+    expect(done.at(-1)!.data).toMatchObject({ found: 0, possible: 1 })
   })
 
   it('keeps only the newest results-page screenshot per site: older ones show every namesake and are deleted', async () => {
@@ -117,7 +118,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     expect(left.some((l) => l.verdict === 'match')).toBe(true) // a likely match is not thrown away
     expect((await questions()).length).toBeLessThan(open)
     // The questions that went with them no longer describe anybody.
-    const closed = await h.deps.db.$client`select body from tasks where user_id = ${me} and kind = 'confirm_listing' and status = 'dismissed'`
+    const closed = (await h.deps.store.listTasks(me, 'dismissed')).filter((t) => t.kind === 'confirm_listing')
     expect(closed.length).toBeGreaterThan(0)
     expect(closed.every((t) => t.body === 'This question is closed. The listing it showed is not kept here.')).toBe(true)
   })
@@ -225,7 +226,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       await h.deps.store.setListingStatus(me, ids.A!, 'awaiting_email', { submittedAt: late })
       expect(await settleWaiting(h.deps, me, now)).toBe(1)
       expect(await h.deps.store.getListing(me, ids.A!)).toMatchObject({ status: 'failed', attempts: 2 })
-      const events = await h.deps.db.$client`select data from events where user_id = ${me} and kind = 'ps_confirmation_missing' order by at`
+      const events = await eventsOf(h, me, 'ps_confirmation_missing')
       expect(events.map((e) => (e.data as { gaveUp: boolean }).gaveUp)).toEqual([false, true])
       const health = await h.deps.store.peopleSearchHealth(0)
       expect(health.sites.find((s) => s.siteId === 'spokeo')!.listings).toMatchObject({ failed: 1, awaiting_email: 1 })
@@ -262,7 +263,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       await h.deps.store.setListingStatus(me, ids.C!, 'removed')
       expect((await h.call('POST', `/api/people-search/listings/${ids.A}/confirm`, { isMe: false })).status).toBe(200)
       expect(await h.deps.store.getListing(me, ids.A!)).toMatchObject({ status: 'rejected', approved: false, name: '', locations: [] })
-      const [event] = await h.deps.db.$client`select summary, data from events where user_id = ${me} and kind = 'ps_listing_rejected' order by at desc limit 1`
+      const event = (await eventsOf(h, me, 'ps_listing_rejected')).at(-1)
       expect(event!.summary).toMatch(/Its details and screenshot were deleted\. A removal request had already been sent to Spokeo; Sepia does not confirm it/)
       expect(event!.data).toMatchObject({ afterSending: true })
       // Its confirmation email still comes. It is A's (closed unopened by the agent, which requires the approval), not B's.
@@ -272,7 +273,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       // A listing already proven gone keeps its record: nothing was deleted, and the feed does not say so.
       await h.call('POST', `/api/people-search/listings/${ids.C}/confirm`, { isMe: false })
       expect(await h.deps.store.getListing(me, ids.C!)).toMatchObject({ status: 'removed', approved: false, name: 'Carl Quillfeather' })
-      const [last] = await h.deps.db.$client`select summary from events where user_id = ${me} and kind = 'ps_listing_rejected' order by at desc limit 1`
+      const last = (await eventsOf(h, me, 'ps_listing_rejected')).at(-1)
       expect(last!.summary).toBe('You said a listing on FreePeopleDirectory is not you.')
     })
   })
@@ -327,7 +328,7 @@ describe.skipIf(!DATABASE_URL)('people-search: what the research agent may spend
       expect(scan.costUsd).toBeCloseTo(0.03, 5)
       expect(await h.deps.store.scanSpend(me, 0)).toBeCloseTo(0.03, 5)
       expect(await h.deps.store.scanSpend(me, Date.now() + 1000)).toBe(0)
-      const [event] = await h.deps.db.$client`select data from events where user_id = ${me} and kind = 'ps_research'`
+      const [event] = await eventsOf(h, me, 'ps_research')
       expect(event!.data).toMatchObject({ costUsd: 0.03, budgetUsd: 0.02 })
     } finally {
       await h.close()

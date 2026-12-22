@@ -236,7 +236,7 @@ describe.skipIf(!DATABASE_URL)('the retention run', () => {
   const PNG = Buffer.from('not really a png').toString('base64')
   const details = { name: 'Uma Reyes', age: 63, locations: ['Reno, NV'], relatives: ['Ines Reyes'], phones: ['555-0199'], reasons: ['Same name'] }
 
-  it('empties a "not me" listing after 7 days and deletes results screenshots after 30, files included', async () => {
+  it('"not me" deletes the details and picture at once; after 7 days the link and run records go; results screenshots after 30', async () => {
     const { store } = h.deps
     const scanId = await store.createScan(userId, { trigger: 'manual', mode: 'dry_run', sitesTotal: 1 })
     await store.updateScan(userId, scanId, { status: 'done', finishedAt: Date.now() })
@@ -247,16 +247,21 @@ describe.skipIf(!DATABASE_URL)('the retention run', () => {
     // The customer taps "No, that's not me".
     expect((await h.call('POST', `/api/people-search/listings/${stranger.id}/confirm`, { isMe: false })).status).toBe(200)
     const resultShot = (await store.latestSiteResults(userId))[0]!.screenshotKey!
-    expect(onDisk(stranger.screenshotKey!) && onDisk(mine.screenshotKey!) && onDisk(resultShot)).toBe(true)
-
-    // The same day: nothing goes (a wrong tap can be undone).
-    expect(await runRetention(h.deps, Date.now())).toMatchObject({ rejectedListings: 0, resultScreenshots: 0, files: 0 })
-    expect(onDisk(stranger.screenshotKey!)).toBe(true)
-
-    // Eight days on: the stranger's details and picture are gone; the customer's own listing is untouched.
-    expect(await runRetention(h.deps, Date.now() + 8 * DAY)).toMatchObject({ rejectedListings: 1, resultScreenshots: 0, files: 1 })
+    // What described the stranger goes at once: the details and the picture. Only keyed digests of their phone and
+    // relatives stay, so their other listings are not taken for the customer's.
     expect(onDisk(stranger.screenshotKey!)).toBe(false)
-    expect(await store.getListing(userId, stranger.id)).toMatchObject({ status: 'rejected', name: '', relatives: [], phones: [], locations: [], listingUrl: '', screenshotKey: null })
+    expect(onDisk(mine.screenshotKey!) && onDisk(resultShot)).toBe(true)
+    // (The fixture's seven-digit phone number is too short to be anyone's key; the relative's name is one.)
+    const digests = { phones: [], relatives: [expect.stringMatching(/^[0-9a-f]{64}$/)] }
+    expect(await store.getListing(userId, stranger.id)).toMatchObject({ status: 'rejected', name: '', relatives: [], phones: [], locations: [], screenshotKey: null, notMine: digests })
+
+    // The same day the row still has its link: a wrong tap can be taken back, and the next scan reads the listing again.
+    expect(await runRetention(h.deps, Date.now())).toMatchObject({ rejectedListings: 0, resultScreenshots: 0, files: 0 })
+    expect((await store.getListing(userId, stranger.id))!.listingUrl).toBe('https://www.spokeo.com/Uma-Reyes/Nevada/Reno/p9')
+
+    // Eight days on: the link and the run records go too; the digests stay. The customer's own listing is untouched.
+    expect(await runRetention(h.deps, Date.now() + 8 * DAY)).toMatchObject({ rejectedListings: 1, resultScreenshots: 0, files: 0 })
+    expect(await store.getListing(userId, stranger.id)).toMatchObject({ status: 'rejected', name: '', relatives: [], phones: [], locations: [], listingUrl: '', screenshotKey: null, notMine: digests })
     expect(await store.getListing(userId, mine.id)).toMatchObject({ name: 'Uma Reyes', relatives: ['Ines Reyes'], screenshotKey: mine.screenshotKey })
     expect(onDisk(mine.screenshotKey!)).toBe(true)
     // Nothing about it comes out of the API or the export any more, and it cannot be "confirmed" back to life.

@@ -93,6 +93,16 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
 
 export type Harness = Awaited<ReturnType<typeof setup>>
 
+/**
+ * A profile's events of one kind, oldest first, as the app reads them. An event's summary and data are encrypted at
+ * rest, so a test that reads the table sees ciphertext, and "it does not contain the name" on ciphertext proves nothing.
+ */
+export async function eventsOf(h: Harness, userId: string, kind: string): Promise<{ id: string; summary: string; data: Record<string, unknown> | null }[]> {
+  const rows = await h.deps.db.$client<{ id: string }[]>`select id from events where user_id = ${userId} and kind = ${kind} order by at, id`
+  const summaries = new Map((await h.deps.store.listEvents(userId, { limit: 100_000 })).map((e) => [e.id, e.summary]))
+  return Promise.all(rows.map(async (r) => ({ id: r.id, summary: summaries.get(r.id) ?? '', data: (await h.deps.store.eventData(userId, r.id)) as Record<string, unknown> | null })))
+}
+
 export function confirmLink(mail: StubMailDriver, address: string): string {
   const link = mail.lastTo(address)?.text.match(/https?:\/\/\S+/)?.[0]
   if (!link) throw new Error('no confirmation link for ' + address)
