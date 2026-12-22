@@ -2,6 +2,7 @@
 
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, SearchHintsInput, Task } from '@sepia/contracts'
 import { authenticate, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
+import { formRequestFor } from '../form-mail.ts'
 import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
 import type { AgentStore } from '../turn.ts'
 
@@ -30,7 +31,7 @@ export interface MemoryStore extends AgentStore {
   profiles: Map<string, StoredProfile>
   requests: Map<string, Map<string, Request>>
   messages: StoredMessage[]
-  formRuns: { id: string; userId: string; ref: string; at: number; result: FillResult }[]
+  formRuns: { id: string; userId: string; ref: string; at: number; result: FillResult; url?: string; jobKey?: string }[]
   tasks: (Task & { userId: string })[]
   events: StoredEvent[]
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
@@ -148,8 +149,11 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
         const r = reqs(userId).get(ref)
         return r ? options.brokerFor(r.brokerId) : undefined
       })
+      // As the API's inbound path does: mail that names no letter may still answer a web form we submitted.
+      const form = !auth.ok && auth.reason === 'no_reference' ? formRequestFor(mail, [...reqs(userId).values()], options.brokerFor, await store.formAttempts!(userId)) : null
+      const ref = auth.ok ? auth.ref : (form?.ref ?? null)
       const mid = id('m')
-      store.messages.push({ id: mid, userId, ref: auth.ok ? auth.ref : null, direction: 'in', mail: clone(mail), messageId: mail.messageId, handled: false, authentic: auth.ok, ...(auth.ok ? {} : { reason: auth.reason }) })
+      store.messages.push({ id: mid, userId, ref, direction: 'in', mail: clone(mail), messageId: mail.messageId, handled: false, authentic: ref !== null, ...(auth.ok || form ? {} : { reason: auth.reason }) })
       return mid
     },
     async unhandledInbound(userId) {
@@ -168,13 +172,18 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     async sentMessageIds(userId) {
       return new Map(store.messages.filter((m) => m.userId === userId && m.direction === 'out' && m.ref).map((m) => [m.messageId, m.ref as string]))
     },
-    async addFormRun(userId, ref, result) {
+    async addFormRun(userId, ref, result, run = {}) {
+      // The same attempt recorded twice (two copies of one turn) is one run.
+      const seen = run.jobKey ? store.formRuns.find((f) => f.userId === userId && f.jobKey === run.jobKey) : undefined
+      if (seen) return seen.id
       const fid = id('f')
-      store.formRuns.push({ id: fid, userId, ref, at: clock(), result: clone(result) })
+      store.formRuns.push({ id: fid, userId, ref, at: clock(), result: clone(result), ...run })
       return fid
     },
     async formAttempts(userId) {
-      return store.formRuns.filter((f) => f.userId === userId).map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at }))
+      return store.formRuns
+        .filter((f) => f.userId === userId)
+        .map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at, kind: f.result.kind ?? 'form', startUrl: f.url ?? null, finalUrl: f.result.finalUrl, submitPressed: f.result.submitPressed ?? false, missing: f.result.missing ?? [] }))
     },
     async addTask(userId, t) {
       const tid = id('t')

@@ -29,3 +29,6 @@ export {
 } from './people-search.ts'
 export { researchListings, verifiedFacts, type Researched, type ResearchItem } from './research.ts'
 export { linksIn } from './tools.ts'
+export { cleanPageText, formAddresses, pickLinks, STUCK_TEXT } from './forms.ts'
+export { formLadder, linkLadder, stuckReasonFor, FORM_MAX_ROUNDS, FORM_RETRY_DAYS, OUTAGE_RETRY_MS, outageWakeAt, UNCONFIRMED_WAIT_DAYS, type FormAttempt, type FormLadder } from './form-ladder.ts'
+export { formRequestFor, type FormMailMatch } from './form-mail.ts'

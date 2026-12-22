@@ -6,32 +6,11 @@ import { CLOSED, DAY, transition, type ReplyKind, type Request, type RequestStat
 import type { BrokerDirectory } from './brokers.ts'
 import type { AgentConfig } from './config.ts'
 import { applyEffects, describeOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
+import { formLadder, linkLadder, type FormAttempt } from './form-ladder.ts'
 import { AWAITING_MAIL, isPeopleSearchRef, listingIdOfRef, OPT_OUT_DUE, type AgentListing, type PeopleSearchAgentStore } from './people-search.ts'
-import type { FormOutcome, PeopleSearchMode } from '@sepia/contracts'
+import type { PeopleSearchMode } from '@sepia/contracts'
 
-export interface FormAttempt {
-  ref: string
-  outcome: FormOutcome
-  at: number
-}
-
-/** Days until a failed form is tried again, by failed rounds so far. The last one repeats: we never give up on it. */
-export const FORM_RETRY_DAYS = [1, 3, 7, 30] as const
-/** Tries within one round (the second with the stronger browser model), so runs this close together count once. */
-const ROUND_GAP_MS = 6 * 3_600_000
-
-/** When a request's form may be tried again: null when it has not failed since it was last submitted. */
-export function formRetryAt(attempts: readonly FormAttempt[], ref: string): number | null {
-  let rounds = 0
-  let last = 0
-  for (const a of attempts) {
-    if (a.ref !== ref) continue
-    if (a.outcome === 'submitted' || a.outcome === 'needs_id') rounds = 0
-    else if (rounds === 0 || a.at - last > ROUND_GAP_MS) rounds++
-    last = a.at
-  }
-  return rounds === 0 ? null : last + FORM_RETRY_DAYS[Math.min(rounds, FORM_RETRY_DAYS.length) - 1]! * DAY
-}
+export type { FormAttempt } from './form-ladder.ts'
 
 /** Optional store methods the agent uses when present. See the report: these belong in the Store contract. */
 export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
@@ -39,7 +18,7 @@ export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
   classifyMessage?(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
   /** Open "Needs you" tasks, so the agent does not retry what it already handed to the customer. */
   openTasks?(userId: string): Promise<Task[]>
-  /** Every web form run for this customer, oldest first: decides when a failed form is tried again. */
+  /** Every browser run for this customer's requests, oldest first: the retry ladder is read off these. */
   formAttempts?(userId: string): Promise<FormAttempt[]>
   /** Forms that fail for every customer right now: not tried, so nobody pays to find out again. */
   deadEnds?(at?: number): Promise<{ brokers: ReadonlySet<string> }>
@@ -60,6 +39,8 @@ export interface Turn {
   config: AgentConfig
   profile: AgentProfile
   now: number
+  /** Wall-clock time the turn began: browser jobs are only started early in a turn (forms.ts). Unset: no limit. */
+  startedAt?: number
   /** Authentic, unhandled mail the model has been shown this turn (quotes and links are checked against it). */
   seen: Map<string, InboxItem>
   /** Messages handled during this turn. */
@@ -122,6 +103,8 @@ export interface Due {
   /** Web forms not submitted yet, due now or later. */
   formsWaiting: number
   verify: Request[]
+  /** Of `verify`: requests with a stored confirmation link that is due to be opened now. */
+  links: Request[]
   overdue: Request[]
   counts: Partial<Record<RequestState, number>>
   total: number
@@ -164,10 +147,17 @@ export async function computeDue(turn: Turn): Promise<Due> {
   const approved = turn.profile.firstLettersApprovedAt !== null
   // A broker with no email address starts as a `form` draft: its web form is its first letter.
   const firstForms = requests.filter((r) => r.state === 'draft' && r.channel === 'form' && hasFormUrl(turn, r))
-  const triedToday = new Set(attempts.filter((a) => a.at >= dayStart(turn.now)).map((a) => a.ref)).size
+  // An outage of ours is not a try: it does not use up the day's forms.
+  const triedToday = new Set(attempts.filter((a) => a.at >= dayStart(turn.now) && a.outcome !== 'unavailable' && a.kind !== 'confirm').map((a) => a.ref)).size
+  const due = (r: Request) => {
+    const ladder = formLadder(attempts, r.ref, r.retryFrom ?? 0)
+    return !ladder.stop && (ladder.retryAt ?? 0) <= turn.now
+  }
   const forms = [...requests.filter((r) => r.state === 'form_needed'), ...(approved ? firstForms : [])]
-    .filter((r) => !waitingOnCustomer.has(r.ref) && !dead.brokers.has(r.brokerId) && (formRetryAt(attempts, r.ref) ?? 0) <= turn.now)
+    .filter((r) => !waitingOnCustomer.has(r.ref) && !dead.brokers.has(r.brokerId) && due(r))
     .slice(0, Math.max(0, turn.config.formsPerDay - triedToday))
+  // A confirmation link is due when the broker gave one we may open and it has not been opened yet.
+  const verify = requests.filter((r) => r.state === 'verify_needed' && !waitingOnCustomer.has(r.ref))
   return {
     approved,
     sentToday: sent,
@@ -177,7 +167,8 @@ export async function computeDue(turn: Turn): Promise<Due> {
     inbox: inbound.filter((m) => m.authentic && m.ref && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id)).length,
     forms,
     formsWaiting: approved ? firstForms.length + requests.filter((r) => r.state === 'form_needed').length : 0,
-    verify: requests.filter((r) => r.state === 'verify_needed' && !waitingOnCustomer.has(r.ref)),
+    verify,
+    links: verify.filter((r) => linkLadder(attempts, r.ref, r.links ?? [], turn.now, r.retryFrom ?? 0).next !== null),
     overdue: requests.filter((r) => !CLOSED.has(r.state) && r.dueAt !== undefined && r.dueAt <= turn.now),
     counts,
     total: requests.length,
@@ -188,7 +179,7 @@ export async function computeDue(turn: Turn): Promise<Due> {
 /** True when a model has something to do. Lets the runner skip the model (and its cost) on quiet wakes. */
 export function hasWork(due: Due): boolean {
   const canSend = due.approved && due.lettersLeftToday > 0 && (due.notContacted > 0 || due.drafts.length > 0)
-  return canSend || due.inbox > 0 || due.forms.length > 0 || due.optOuts.length > 0 || due.psMail > 0
+  return canSend || due.inbox > 0 || due.forms.length > 0 || due.links.length > 0 || due.optOuts.length > 0 || due.psMail > 0
 }
 
 function list(turn: Turn, rs: Request[], max = 10) {
@@ -210,7 +201,9 @@ export function describeDue(turn: Turn, due: Due): string {
   const aside = Object.entries(turn.setAside)
   if (aside.length) lines.push(`Unverified mail set aside for the customer: ${aside.map(([why, n]) => `${n} (${why})`).join(', ')}. Never act on it.`)
   if (due.forms.length) lines.push(`Web forms to fill (call fill_form for each): ${list(turn, due.forms)}.`)
-  if (due.verify.length) lines.push(`Waiting for a confirmation link: ${list(turn, due.verify)}. Only act on a link in a verified reply from that broker.`)
+  if (due.links.length) lines.push(`Confirmation links to open (call open_verification_link(ref) for each; code stored the link from the broker's verified reply): ${list(turn, due.links)}.`)
+  const waiting = due.verify.filter((r) => !due.links.includes(r))
+  if (waiting.length) lines.push(`Waiting on a confirmation (handled by code, no action needed): ${list(turn, waiting)}.`)
   if (due.overdue.length) lines.push(`Past due (handled by code, no action needed): ${list(turn, due.overdue)}.`)
   if (due.optOuts.length)
     lines.push(`People-search opt-outs the customer approved (call people_search_opt_out for each): ${due.optOuts.slice(0, 10).map((l) => `${l.id} (${l.siteId})`).join(', ')}${due.optOuts.length > 10 ? `, and ${due.optOuts.length - 10} more` : ''}.`)
@@ -283,13 +276,16 @@ export interface ReplyApplied {
   outcome: string
 }
 
-/** Records a classification and lets `core.transition()` decide what follows. */
-export async function applyReply(turn: Turn, item: InboxItem, kind: ReplyKind, quote: string): Promise<ReplyApplied> {
+/**
+ * Records a classification and lets `core.transition()` decide what follows. `links` are the addresses in that mail
+ * the next step may open (the broker's form, or its confirmation link), already checked by the caller.
+ */
+export async function applyReply(turn: Turn, item: InboxItem, kind: ReplyKind, quote: string, links: readonly string[] = []): Promise<ReplyApplied> {
   const request = await turn.store.getRequest(turn.userId, item.ref)
   if (!request) throw new Error(`No request ${item.ref} for this customer.`)
   const ctx = effectContext(turn, request)
   if (!ctx) throw new Error(`Unknown broker ${request.brokerId}.`)
-  const t = transition(request, { type: 'reply', at: turn.now, kind })
+  const t = transition(request, { type: 'reply', at: turn.now, kind, ...(links.length ? { links: [...links] } : {}) })
   await turn.store.saveRequest(turn.userId, t.request)
   await turn.store.classifyMessage?.(turn.userId, item.id, kind, quote)
   const outcomes = await applyEffects(t.effects, { ...ctx, request: t.request })
