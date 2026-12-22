@@ -4,6 +4,7 @@ dist/
 .test-home/
 *.tsbuildinfo
 .env*
+.data/
 .claude/worktrees/
 !.env.example
 packages/brand/assets/raw/

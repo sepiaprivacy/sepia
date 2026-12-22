@@ -2,6 +2,7 @@
 # Self-host smoke test: the documented path (docs/self-host.md), start to finish, on a throwaway install.
 #   scripts/smoke-self.sh            bring it up, run the checks, take it down again
 #   KEEP=1 scripts/smoke-self.sh     leave it running afterwards, to look around
+#   SMOKE_OWN_BROWSER=1 scripts/smoke-self.sh   also start with --own-browser (needs uv) and check the API reaches it
 #
 # What it proves:
 #   1. `scripts/dev.sh --self` creates .env, stops and names the settings that are missing.
@@ -38,6 +39,7 @@ export COMPOSE_PROJECT_NAME="${SMOKE_PROJECT:-sepia-smoke-$$}"
 export COMPOSE_FILE="docker-compose.yml:scripts/smoke/compose.yml"
 export POSTGRES_PORT="${SMOKE_POSTGRES_PORT:-25432}" API_PORT="${SMOKE_API_PORT:-28787}" BROWSER_PORT="${SMOKE_BROWSER_PORT:-28790}" WEB_PORT="${SMOKE_WEB_PORT:-28081}"
 export SMOKE_IMAP_PORT="${SMOKE_IMAP_PORT:-23143}"
+export OWN_BROWSER_PORT="${SMOKE_OWN_BROWSER_PORT:-28791}"
 API="http://localhost:${API_PORT}"
 WEB="http://localhost:${WEB_PORT}"
 SELF=jordan.privacy@example.org
@@ -53,7 +55,8 @@ cleanup() {
     say "Left running (KEEP=1). Project: $COMPOSE_PROJECT_NAME. Web app: $WEB"
     echo "  Take it down:  COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE docker compose --profile self down -v && rm .env"
   else
-    # Only this run's own project, volumes, images and .env.
+    # Only this run's own project, volumes, images and .env (and the own-browser service, if this run started it).
+    if [ -f .data/own-browser.pid ]; then kill "$(cat .data/own-browser.pid)" 2>/dev/null || true; rm -f .data/own-browser.pid .data/own-browser.log; fi
     docker compose --profile self down -v --remove-orphans >/dev/null 2>&1 || true
     docker image rm sepia-smoke-api:local sepia-smoke-browser:local sepia-smoke-web:local >/dev/null 2>&1 || true
     if [ -f .env ] && grep -qF "$MARK" .env; then rm -f .env; fi
@@ -109,7 +112,12 @@ set_env MODEL_BASE_URL http://127.0.0.1:9/v1; set_env AGENT_MODEL smoke-none
 # Belt and braces: even a letter sent by mistake would go to the throwaway server's own mailbox.
 set_env MAIL_REDIRECT_TO "$SELF"
 set_env PUBLIC_URL "$API"; set_env EXPO_PUBLIC_API_URL "$API"; set_env APP_URL "$WEB"
-scripts/dev.sh --self
+if [ "${SMOKE_OWN_BROWSER:-}" = 1 ]; then
+  [ ! -f .data/own-browser.pid ] || fail "an own-browser service from a real install is recorded in .data/own-browser.pid; stop it first"
+  scripts/dev.sh --self --own-browser
+else
+  scripts/dev.sh --self
+fi
 expect "health answers in self mode" "$(curl -fsS "$API/api/health")" '*"ok":true*"mode":"self"*'
 
 # ── 3. only this computer's own app may use the API ──────────────────────────────────────────────
@@ -172,6 +180,11 @@ expect "the browser service answers" "$(curl -fsS "http://localhost:${BROWSER_PO
 leaked="$(docker compose --profile self exec -T browser env | grep -cE '^(SMTP_PASS|IMAP_PASS|ENCRYPTION_KEY|BETTER_AUTH_SECRET|SELF_API_TOKEN|DATABASE_URL|POSTGRES_PASSWORD)=' || true)"
 [ "$leaked" = 0 ] || fail "the browser container holds $leaked secret(s) it must not have"
 pass "the browser container holds no mailbox, database or encryption secret"
+if [ "${SMOKE_OWN_BROWSER:-}" = 1 ]; then
+  # The API container must reach the browser service that now runs on this computer, outside Docker.
+  reach="$(docker compose --profile self exec -T api node -e "fetch(process.env.BROWSER_URL + '/health').then(async (r) => console.log(process.env.BROWSER_URL, r.status, await r.text())).catch((e) => console.log('unreachable', String(e)))")"
+  expect "the API reaches your own browser service" "$reach" "http://host.docker.internal:${OWN_BROWSER_PORT} 200 *\"ok\":true*"
+fi
 expect "the browser refuses private addresses in self mode" "$(docker compose --profile self exec -T browser env | grep '^BROWSER_BLOCK_PRIVATE=')" 'BROWSER_BLOCK_PRIVATE=true'
 
 echo
