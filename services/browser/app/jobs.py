@@ -27,9 +27,10 @@ SearchRunner = Callable[[SearchRequest], Awaitable[SearchResult]]
 
 # On top of the job's own timeout: browser start-up, evidence and teardown. After this the job is abandoned.
 HARD_CAP_GRACE = 60
-# How long a finished keyed job's result is kept for pickup, and how many are kept (each holds a screenshot).
-RESULT_TTL_SECONDS = 2 * 3600
-RESULTS_MAX = 64
+# How long a finished keyed job's result is kept for pickup, and how many are kept. A caller that lost its connection
+# asks again within minutes; each result holds a screenshot, and this container's memory belongs to Chromium.
+RESULT_TTL_SECONDS = 30 * 60
+RESULTS_MAX = 16
 
 T = TypeVar('T')
 
