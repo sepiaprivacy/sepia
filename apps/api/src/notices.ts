@@ -11,7 +11,7 @@
 // machine, and their mailbox is for broker letters).
 
 import type { Task, Totals } from '@sepia/contracts'
-import { describeDevice } from './profile.ts'
+import { describeDevice } from './device.ts'
 import { toRow, totalsFor } from './views.ts'
 import type { Deps } from './wiring.ts'
 
