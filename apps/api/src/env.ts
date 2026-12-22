@@ -139,9 +139,12 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   if (automations && !postalAddress) throw new Error('MARKETING_AUTOMATIONS=on needs COMPANY_POSTAL_ADDRESS: every marketing email must carry the postal address')
   const waitlistMode = raw.WAITLIST_MODE?.trim().toLowerCase() || (mode === 'cloud' ? 'on' : 'off')
   if (waitlistMode !== 'on' && waitlistMode !== 'off') throw new Error(`WAITLIST_MODE must be on or off (got ${raw.WAITLIST_MODE})`)
+  // Two things must be true before the hosted service opens sign-ups. Both are checked, and one error names every
+  // one that is missing, so the operator fixes them in one go.
+  const blocked: string[] = []
   // Open sign-ups while nothing is charged would give every new account the whole paid service at our cost.
   if (mode === 'cloud' && waitlistMode === 'off' && billingMode === 'beta' && !on(raw.ALLOW_OPEN_BETA)) {
-    throw new Error('WAITLIST_MODE=off with BILLING_MODE=beta opens sign-ups while every account is treated as paid. Set BILLING_MODE=live, keep the waitlist on (WAITLIST_ALLOW lets testers in), or set ALLOW_OPEN_BETA=1 to accept the cost.')
+    blocked.push('WAITLIST_MODE=off with BILLING_MODE=beta opens sign-ups while every account is treated as paid. Set BILLING_MODE=live, keep the waitlist on (WAITLIST_ALLOW lets testers in), or set ALLOW_OPEN_BETA=1 to accept the cost.')
   }
   const billingSandbox = raw.BILLING_SANDBOX?.trim().toLowerCase() || (mode === 'cloud' ? 'off' : 'on')
   if (billingSandbox !== 'on' && billingSandbox !== 'off') throw new Error(`BILLING_SANDBOX must be on or off (got ${raw.BILLING_SANDBOX})`)
@@ -149,8 +152,9 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   // open without a named company (apps/site/src/lib/legal.ts); the API holds the same line, so nobody can sign up
   // under terms that name no company because only one of the two switches was flipped.
   if (mode === 'cloud' && waitlistMode === 'off' && !postalAddress) {
-    throw new Error('WAITLIST_MODE=off opens sign-ups, and that needs COMPANY_POSTAL_ADDRESS: the legal name and postal address of the company that runs this service. Nobody may sign up under terms that name no company')
+    blocked.push('WAITLIST_MODE=off opens sign-ups, and that needs COMPANY_POSTAL_ADDRESS: the legal name and postal address of the company that runs this service. Nobody may sign up under terms that name no company.')
   }
+  if (blocked.length) throw new Error(blocked.join(' '))
   const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
   if (mode !== 'cloud') siteOrigins.push('http://localhost:4321', 'http://127.0.0.1:4321')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET

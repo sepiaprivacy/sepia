@@ -124,7 +124,6 @@ describe('claims the product cannot keep are not made anywhere', () => {
     [/CAPTCHAs? (included|solved)|gets? past the CAPTCHA|solv(es|ing) (the )?CAPTCHA/i, 'no promise to get past a human check'],
     [/every people-search site/i, 'the audit reads a few sites, not every one'],
     [/most (popular|chosen)/i, 'no popularity claim before there are customers'],
-    [/ollama|local model through/i, 'only OpenRouter works'],
     [/only address brokers will ever see|brokers never see your (real )?(inbox|email)|never gets added to another list|no broker gets your everyday address/i, 'letters list the customer’s email addresses'],
     [/every personal field/i, 'not every field is encrypted'],
     [/nobody else ever sees your data/i, 'the AI and mail providers see it'],
@@ -136,11 +135,10 @@ describe('claims the product cannot keep are not made anywhere', () => {
     [/large margin/i, 'the margin is not measured'],
     [/asked again every 90 days|checks again on the next scan/i, 'closed requests are not reopened'],
     [/(and )?then a complaint to the regulator|review and file|file it in your name/i, 'Sepia never files a complaint'],
-    [/never sent anywhere|It never leaves Sepia/i, 'a match can appear on a card and in a notification'],
+    [/never sent anywhere|It never leaves Sepia/i, 'a match can appear on a card in the dashboard'],
     [/usually comply|many brokers comply|often honor/i, 'no compliance rate has been measured'],
     [/brokers must (answer|verify)|may not use it as an excuse|privacy laws let you name|your law decides what brokers must/i, 'no unreviewed statement of what the law requires'],
     [/exactly who receives/i, 'the in-app screen names brokers, sites and AI providers, and points to the policy for the rest'],
-    [/we.ll email you when something needs you|we email you when something needs you/i, 'no such email is sent'],
     [/biggest names/i, 'letters do not go out in that order'],
     [/removes them for you|Remove my listings/i, 'a product email may not promise removal'],
     [/data points for sale/i, 'a count of those that runs down to 0 promises that brokers delete'],
@@ -160,6 +158,26 @@ describe('claims the product cannot keep are not made anywhere', () => {
       }
     }
     expect(hits).toEqual([])
+  })
+
+  it('mentions a local model only while the code can use one, and then calls it experimental', () => {
+    // MODEL_BASE_URL: an OpenAI-compatible server instead of OpenRouter, in the agent and in the browser service.
+    const built = /MODEL_BASE_URL/.test(read('packages/agent/src/endpoint.ts')) && /MODEL_BASE_URL/.test(read('services/browser/app/config.py'))
+    const hits: string[] = []
+    for (const path of COPY) {
+      const text = read(path)
+      if (!/ollama|local model/i.test(text)) continue
+      if (!built) hits.push(`${path}: only OpenRouter works`)
+      else if (!/experimental|not supported/i.test(text)) hits.push(`${path}: a local model is experimental, and the page must say so`)
+    }
+    expect(hits).toEqual([])
+  })
+
+  it('says "we email you when something needs you" only while that email is really sent', () => {
+    const notices = read('apps/api/src/notices.ts')
+    const sent = /export async function noticeTaskCreated/.test(notices) && /onTaskCreated[\s\S]{0,400}noticeTaskCreated\(/.test(read('apps/api/src/wiring.ts'))
+    if (sent) return
+    for (const path of COPY) expect(read(path), path).not.toMatch(/we.ll email you when something needs you|we email you when something needs you/i)
   })
 
   it('does not tell search engines a plan is in stock while nobody can buy', () => {
@@ -237,9 +255,9 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     expect(order.indexOf("'audit'")).toBeGreaterThan(order.indexOf("'jurisdiction'"))
     // And the API lets a scan run without a signature: searching needs none (identity.ts allowSearch), removal does.
     const search = read('apps/api/src/identity.ts')
-    const allowSearch = search.slice(search.indexOf('export async function allowSearch'), search.indexOf('export async function allowRemoval'))
+    const allowSearch = search.slice(search.indexOf('export async function allowSearch'), search.indexOf('/**', search.indexOf('export async function allowSearch')))
     expect(allowSearch.length).toBeGreaterThan(200)
-    expect(allowSearch).not.toMatch(/authorization/)
+    expect(allowSearch).not.toMatch(/\.authorization\b|allowRemoval\(/)
     const home = read('apps/site/src/pages/index.astro')
     expect(home.indexOf("t: 'Audit'")).toBeGreaterThan(0)
     expect(home.indexOf("t: 'Audit'")).toBeLessThan(home.indexOf("t: 'Set up'"))
@@ -318,7 +336,10 @@ describe('the security and privacy pages list the facts', () => {
       expect(() => statSync(join(root, file)), `${line.what}: ${file}`).not.toThrow()
     }
     const plain = notEncrypted.map((l) => l.what).join(' ')
-    for (const must of [/sign-in email/i, /Google/, /IP address/, /mailbox address/, /Needs you/, /activity log/i]) expect(plain).toMatch(must)
+    for (const must of [/sign-in email/i, /Google/, /network part of the IP address/, /mailbox address/]) expect(plain).toMatch(must)
+    // Cards and the activity log are encrypted since the release that encrypts them (store.ts addTask, addEvent).
+    const secret = encrypted.map((l) => l.what).join(' ')
+    for (const must of [/Needs you/, /activity log/i, /from and to addresses/]) expect(secret).toMatch(must)
     // The sign-in tables really are plain columns: if they become encrypted, move the line (and this check).
     expect(read('packages/db/src/auth-schema.ts')).toMatch(/email: text\('email'\)/)
   })
@@ -369,6 +390,8 @@ describe('the security and privacy pages list the facts', () => {
     // A hosted browser from another company is on no list, so the hosted service's example may not turn one on.
     const hosted = envFile('deploy/production.env.example')
     expect(`${hosted.BROWSER_PROVIDER ?? ''} ${hosted.BROWSER_SEARCH_FALLBACKS ?? ''} ${hosted.BROWSER_CDP_URL ?? ''}`).not.toMatch(/cdp|wss?:/)
+    // Nor a model server other than OpenRouter: the page names OpenRouter as the one that gets what the model reads.
+    expect(hosted.MODEL_BASE_URL ?? '').toBe('')
   })
 
   it('makes the never-sell commitment a standing one in the terms and the policy', () => {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { loadEnv } from '../src/env.ts'
 
-const cloud = { MODE: 'cloud', BETTER_AUTH_SECRET: 'x'.repeat(32), ENCRYPTION_KEY: 'k', PUBLIC_URL: 'https://api.example.com', APP_URL: 'https://app.example.com', MAIL_DRIVER: 'ses' }
+// The company is named: opening sign-ups also needs that (waitlist.test.ts), and these tests are about the rest.
+const cloud = { MODE: 'cloud', BETTER_AUTH_SECRET: 'x'.repeat(32), ENCRYPTION_KEY: 'k', PUBLIC_URL: 'https://api.example.com', APP_URL: 'https://app.example.com', MAIL_DRIVER: 'ses', COMPANY_POSTAL_ADDRESS: 'Example Labs LLC, 1 Example Street, Springfield, OH 45501' }
 
 describe('env: Postmark outbound', () => {
   it('cloud with MAIL_OUTBOUND_DRIVER=postmark needs the server token and a webhook secret', () => {

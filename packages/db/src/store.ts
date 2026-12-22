@@ -371,7 +371,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     if (row.sentAt != null) r.sentAt = row.sentAt
     if (row.dueAt != null) r.dueAt = row.dueAt
     if (row.closedAt != null) r.closedAt = row.closedAt
-    if (row.replyTo) r.replyTo = row.replyTo
+    if (row.replyTo) r.replyTo = cipher.decrypt(row.replyTo)
     if (row.replyMessageId) r.replyMessageId = row.replyMessageId
     if (row.extendedUntil != null) r.extendedUntil = row.extendedUntil
     if (row.heldAt != null) r.heldAt = row.heldAt
@@ -397,7 +397,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     sentAt: r.sentAt ?? null,
     dueAt: r.dueAt ?? null,
     closedAt: r.closedAt ?? null,
-    replyTo: r.replyTo ?? null,
+    // The address a broker asked to be answered at: encrypted like the addresses on its mail.
+    replyTo: enc(r.replyTo),
     replyMessageId: r.replyMessageId ?? null,
     extendedUntil: r.extendedUntil ?? null,
     heldAt: r.heldAt ?? null,
@@ -517,7 +518,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         quote: enc(m.quote),
         rawKey,
         replyTo: enc(inbound?.replyTo),
-        attachments: inbound?.attachments?.length ? inbound.attachments : null,
+        // A file name can carry the person's name: encrypted like the mail's subject.
+        attachments: inbound?.attachments?.length ? inbound.attachments.map((a) => cipher.encrypt(a)) : null,
         at: inbound?.receivedAt ?? now(),
       })
       .onConflictDoNothing({ target: [messages.userId, messages.messageId] })
@@ -639,7 +641,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           }
           if (m.inReplyTo) mail.inReplyTo = m.inReplyTo
           if (m.replyTo) mail.replyTo = m.replyTo
-          if (row.attachments?.length) mail.attachments = row.attachments
+          if (row.attachments?.length) mail.attachments = row.attachments.map((a) => cipher.decrypt(a))
           const item: Awaited<ReturnType<Store['unhandledInbound']>>[number] = { id: m.id, ref: m.ref, mail, authentic: m.authentic ?? false }
           if (m.authReason) item.reason = m.authReason
           if (m.authentic && m.authReason === PROVISIONAL) item.provisional = true

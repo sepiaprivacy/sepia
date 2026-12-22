@@ -41,13 +41,14 @@ describe('personal field registry', () => {
   })
 
   it('never says a detail is sent nowhere at all, or that brokers do not see the emails in letters', () => {
-    // A match can put a past city or a relative's name on an "Is this you?" card, and so in a phone notification.
+    // A match can put a past city or a relative's name on an "Is this you?" card in the dashboard. Notifications
+    // and emails about a card carry fixed words only (apps/api/src/push.ts, notices.ts).
     const f = personalFields(SITES)
     const all = PERSONAL_FIELD_IDS.map((id) => [f[id].why, f[id].withoutIt, f[id].storage, disclosureLine(f[id]).sentTo].join(' ')).join(' ')
     expect(all).not.toMatch(/never sent anywhere/i)
     expect(all).not.toMatch(/only (that|those) sites? gets? it[;.]/i)
     expect(f.emails.why).toMatch(/brokers see these addresses/)
-    for (const id of ['pastCities', 'relatives'] as const) expect(f[id].storage).toMatch(/card says what matched.*notification/)
+    for (const id of ['pastCities', 'relatives', 'phones', 'otherNames'] as const) expect(f[id].storage).toMatch(/card in your dashboard says what matched.*notification or an email about the card never shows it/)
   })
 
   it('names the AI providers on every field whose value is put in a model prompt', () => {
@@ -57,6 +58,9 @@ describe('personal field registry', () => {
       fullName: 'legalName', firstName: 'legalName', lastName: 'legalName', otherEmails: 'emails', city: 'place', region: 'place', country: 'jurisdiction',
       email: null, // the Sepia mailbox, not something the person gave
       requestText: 'jurisdiction', // names the law for where they live
+      submitterRole: null, // who submits (the person, their guardian or their agent): a fixed phrase, nothing they typed
+      reference: null, // the request's random reference, so a reply can be matched to it
+      requestSubject: null, // a fixed subject with that reference
     }
     const profile: Profile = { legalName: 'Jordan Kim', replyTo: 'jordan.k7x2@mail.example', knownEmails: ['jordan@example.com'], city: 'Oakland', region: 'CA', country: 'US', jurisdiction: 'us-ca' }
     const f = personalFields(SITES)

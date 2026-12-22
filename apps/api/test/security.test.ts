@@ -256,7 +256,7 @@ describe.skipIf(!DATABASE_URL)('scans: a limit per login in the hosted service',
   beforeAll(async () => {
     h = await setup('cloud', {
       browser: noBrowser,
-      env: { BETTER_AUTH_SECRET: 'x'.repeat(40), ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'), WAITLIST_MODE: 'off', ALLOW_OPEN_BETA: '1', RATE_LIMIT_SCANS_PER_LOGIN: '2', PEOPLE_SEARCH_AI: 'off' },
+      env: { BETTER_AUTH_SECRET: 'x'.repeat(40), ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'), WAITLIST_MODE: 'off', ALLOW_OPEN_BETA: '1', COMPANY_POSTAL_ADDRESS: 'Example Labs LLC, 1 Example Street, Springfield, OH 45501', RATE_LIMIT_SCANS_PER_LOGIN: '2', PEOPLE_SEARCH_AI: 'off' },
     })
   })
   afterAll(async () => {
