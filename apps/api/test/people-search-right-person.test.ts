@@ -77,10 +77,24 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     expect(done[0]!.data).toMatchObject({ found: 0, possible: 1 })
   })
 
+  it('keeps only the newest results-page screenshot per site: older ones show every namesake and are deleted', async () => {
+    browser.searchScript = () => ({ outcome: 'none', screenshot: PNG })
+    await scan(['spokeo'])
+    const [first] = await h.deps.db.$client`select id, screenshot_key from people_search_results where user_id = ${me} and site_id = 'spokeo' and screenshot_key is not null`
+    expect(await h.deps.store.readFile(first!.screenshot_key)).not.toBeNull()
+    await scan(['spokeo'])
+    expect(await h.deps.store.readFile(first!.screenshot_key)).toBeNull()
+    const kept = await h.deps.db.$client`select id from people_search_results where user_id = ${me} and site_id = 'spokeo' and screenshot_key is not null`
+    expect(kept).toHaveLength(1)
+    expect(kept[0]!.id).not.toBe(first!.id)
+    expect((await h.call('GET', `/api/people-search/sites/spokeo/screenshot`)).status).toBe(200)
+  })
+
   it('taking back "Not me" never sends an opt-out on a listing whose details were deleted: the next scan reads it again', async () => {
     const [rejected] = (await h.deps.store.listListings(me)).filter((l) => l.status === 'rejected')
     expect((await h.call('POST', `/api/people-search/listings/${rejected!.id}/confirm`, { isMe: true })).status).toBe(200)
     expect(await h.deps.store.getListing(me, rejected!.id)).toMatchObject({ status: 'found', approved: false, name: '' })
+    browser.searchScript = () => ({ outcome: 'found', candidates: [person(rejected!.listingUrl, { age, locations: ['Columbus, OH'] })] })
     await scan(['spokeo'])
     expect(await h.deps.store.getListing(me, rejected!.id)).toMatchObject({ status: 'found', approved: false, name: 'Carl Quillfeather', verdict: 'match' })
   })
