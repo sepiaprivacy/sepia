@@ -24,6 +24,12 @@ os.environ.setdefault('BROWSER_USE_LOGGING_LEVEL', 'warning')
 OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 DEFAULT_MODEL = 'openai/gpt-6.1-terra'
 
+# Where the browser runs. `local` starts Playwright's Chromium in the container; `agentcore` starts an Amazon
+# Bedrock AgentCore Browser session. Anything else is a configuration error and stops the service at startup.
+PROVIDERS = ('local', 'agentcore')
+DEFAULT_AGENTCORE_BROWSER_ID = 'aws.browser.v1'
+DEFAULT_AGENTCORE_REGION = 'us-east-1'
+
 
 def _bool(name: str, default: bool) -> bool:
 	raw = os.getenv(name)
@@ -49,6 +55,13 @@ class Settings:
 	coordinate_clicks: bool
 	captcha_attempts: int
 	block_private: bool = False
+	provider: str = 'local'
+	agentcore_browser_id: str = DEFAULT_AGENTCORE_BROWSER_ID
+	agentcore_region: str = DEFAULT_AGENTCORE_REGION
+
+	def __post_init__(self) -> None:
+		if self.provider not in PROVIDERS:
+			raise ValueError(f'BROWSER_PROVIDER must be one of {PROVIDERS}, not {self.provider!r}')
 
 	@classmethod
 	def from_env(cls) -> Settings:
@@ -63,4 +76,7 @@ class Settings:
 			coordinate_clicks=_bool('BROWSER_COORDINATE_CLICKS', True),
 			captcha_attempts=max(1, _int('BROWSER_CAPTCHA_ATTEMPTS', 3)),
 			block_private=_bool('BROWSER_BLOCK_PRIVATE', False),
+			provider=(os.getenv('BROWSER_PROVIDER') or 'local').strip().lower(),
+			agentcore_browser_id=os.getenv('AGENTCORE_BROWSER_ID') or DEFAULT_AGENTCORE_BROWSER_ID,
+			agentcore_region=os.getenv('AGENTCORE_REGION') or DEFAULT_AGENTCORE_REGION,
 		)
