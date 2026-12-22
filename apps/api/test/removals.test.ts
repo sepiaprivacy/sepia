@@ -5,6 +5,7 @@ it('lists what is stuck, worst first, and leaves out what works', () => {
   const b = (brokerId: string, states: Record<string, number>, forms = {}, mail = {}) => ({ brokerId, states, forms, mail, lastFormAt: null })
   const text = removalReport({ brokers: [b('fine', { deleted: 3 }), b('a', { form_needed: 1, sent: 1 }, { failed: 2 }), b('worst', { form_needed: 4 }, { captcha_failed: 8 })], sites: [{ siteId: 'ok', submitted: 1, failed: 0, captcha: 0 }, { siteId: 'hard', submitted: 0, failed: 1, captcha: 2 }] }, new Map([['worst', 'Worst Broker']]))
   expect(text).toMatch(/^3 of 9 requests finished/)
+  expect(text).toContain('Web form runs cost $0.00 so far.')
   expect(text.indexOf('Worst Broker')).toBeLessThan(text.indexOf('  a '))
   expect(text).toContain('human check 2')
   expect(text).not.toMatch(/fine|\bok\b/)

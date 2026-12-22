@@ -2,7 +2,7 @@
 
 import { brokers, type BrokerRecord } from '@sepia/broker-data'
 import type { ActivityItem, Dashboard, Group, Me, Mode, OnboardingStep, RequestDetail, RequestRow, Totals } from '@sepia/contracts'
-import { law, type Request, type RequestState } from '@sepia/core'
+import { law, type Request, type RequestState, type StuckReason } from '@sepia/core'
 import type { Customer } from '@sepia/db'
 import type { Deps } from './wiring.ts'
 
@@ -13,8 +13,10 @@ export const STATES: Record<RequestState, { group: Group; label: string }> = {
   sent: { group: 'waiting', label: 'Request sent' },
   acknowledged: { group: 'waiting', label: 'Broker acknowledged' },
   answered: { group: 'waiting', label: 'We answered the broker' },
-  form_needed: { group: 'needs_you', label: 'Needs a web form' },
-  verify_needed: { group: 'needs_you', label: 'Needs a confirmation' },
+  // Sepia's own work, not the customer's: nothing here is theirs to do.
+  form_needed: { group: 'waiting', label: 'Filling their web form' },
+  verify_needed: { group: 'waiting', label: 'Confirming the request' },
+  stuck: { group: 'stuck', label: 'On our list to fix' },
   complaint_ready: { group: 'stuck', label: 'Ready for a complaint' },
   bounced: { group: 'stuck', label: 'Could not reach the broker' },
   deleted: { group: 'removed', label: 'Deleted' },
@@ -22,6 +24,18 @@ export const STATES: Record<RequestState, { group: Group; label: string }> = {
   opted_out: { group: 'removed', label: 'Opted out' },
   skipped: { group: 'off', label: 'Skipped' },
   not_a_broker: { group: 'off', label: 'Not a data broker' },
+}
+
+/** What a stuck request says on the dashboard: the plain reason. It is on the operator's list, not the customer's. */
+export const STUCK_LABEL: Record<StuckReason, string> = {
+  form_not_found: 'No web form found on their site yet',
+  form_blocked: 'Their web form asks for something we do not give',
+  form_needs_detail: 'Their web form requires a detail we do not have',
+  form_failing: 'Their web form keeps failing',
+  form_unconfirmed: 'Web form sent, not confirmed by them',
+  id_demanded: 'Their web form demands an ID document',
+  verify_failed: 'Their confirmation link did not work',
+  no_address: 'No address for their web form',
 }
 
 export function brokerSite(b: BrokerRecord | undefined): string {
@@ -38,7 +52,10 @@ export function brokerSite(b: BrokerRecord | undefined): string {
 
 export function toRow(r: Request, now: number): RequestRow {
   const b = BROKERS.get(r.brokerId)
-  const { group, label } = STATES[r.state] ?? { group: 'off' as const, label: r.state }
+  const { group, label: stateLabel } = STATES[r.state] ?? { group: 'off' as const, label: r.state }
+  const label = r.state === 'stuck' && r.stuckReason ? (STUCK_LABEL[r.stuckReason] ?? stateLabel) : stateLabel
+  // A deadline is the broker's to meet. While we are still filling its form or confirming, it is not late.
+  const ours = r.state === 'form_needed' || r.state === 'verify_needed'
   return {
     ref: r.ref,
     brokerId: r.brokerId,
@@ -50,7 +67,7 @@ export function toRow(r: Request, now: number): RequestRow {
     channel: r.channel,
     sentAt: r.sentAt ?? null,
     dueAt: r.dueAt ?? null,
-    overdue: group === 'waiting' && r.dueAt != null && r.dueAt < now,
+    overdue: group === 'waiting' && !ours && r.dueAt != null && r.dueAt < now,
   }
 }
 
