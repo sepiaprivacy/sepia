@@ -44,20 +44,6 @@ data "aws_iam_policy_document" "app" {
     resources = ["${aws_s3_bucket.files.arn}/files/*"]
   }
 
-  # Amazon's cloud browser (people-search sites and web forms). The API mints short-lived credentials limited to these
-  # three actions for the browser container, which never holds a key of its own (packages/agent/src/cloud-browser.ts).
-  statement {
-    sid       = "CloudBrowser"
-    actions   = ["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:StopBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream"]
-    resources = ["arn:aws:bedrock-agentcore:${var.region}:aws:browser/aws.browser.v1"]
-  }
-
-  statement {
-    sid       = "CloudBrowserCredentials"
-    actions   = ["sts:GetFederationToken"]
-    resources = ["arn:aws:sts::${data.aws_caller_identity.current.account_id}:federated-user/sepia-browser"]
-  }
-
   statement {
     sid       = "NoBackups"
     effect    = "Deny"
@@ -74,6 +60,28 @@ resource "aws_iam_user_policy" "app" {
   name   = "${var.name}-app"
   user   = aws_iam_user.app.name
   policy = data.aws_iam_policy_document.app.json
+}
+
+data "aws_iam_policy_document" "cloud_browser" {
+  # Amazon's cloud browser (people-search sites and web forms). The API mints short-lived credentials limited to these
+  # three actions for the browser container, which never holds a key of its own (packages/agent/src/cloud-browser.ts).
+  statement {
+    sid       = "CloudBrowser"
+    actions   = ["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:StopBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream"]
+    resources = ["arn:aws:bedrock-agentcore:${var.region}:aws:browser/aws.browser.v1"]
+  }
+
+  statement {
+    sid       = "CloudBrowserCredentials"
+    actions   = ["sts:GetFederationToken"]
+    resources = ["arn:aws:sts::${data.aws_caller_identity.current.account_id}:federated-user/sepia-browser"]
+  }
+}
+
+resource "aws_iam_user_policy" "cloud_browser" {
+  name   = "${var.name}-cloud-browser"
+  user   = aws_iam_user.app.name
+  policy = data.aws_iam_policy_document.cloud_browser.json
 }
 
 resource "aws_iam_access_key" "app" {
