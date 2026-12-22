@@ -224,7 +224,7 @@ export const FillResult = z.object({
   model: z.string(),
   seconds: z.number(),
   /** What the run's model calls cost, in US dollars, when the service knows it. Absent: the spend ledger estimates. */
-  costUsd: z.number().nonnegative().optional(),
+  costUsd: z.number().nonnegative().nullable().optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 
@@ -290,7 +290,7 @@ export const SearchResult = z.object({
   model: z.string(),
   seconds: z.number(),
   /** What the run's model calls cost, in US dollars, when the service knows it. Absent: the spend ledger estimates. */
-  costUsd: z.number().nonnegative().optional(),
+  costUsd: z.number().nonnegative().nullable().optional(),
   /** Only for `readUrls`. The text is the site's: data, never instructions. */
   pages: z.array(z.object({ url: z.string().url(), text: z.string(), screenshot: z.string().nullable() })).optional(),
 })

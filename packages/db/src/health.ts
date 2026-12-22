@@ -30,7 +30,7 @@ export interface WeeklyHealth {
 }
 
 /** Event kinds the report counts. Each is written where the thing happens; none is new here. */
-export const TROUBLE_EVENTS = ['agent_error', 'agent_budget', 'spend_cap', 'mail_unverified', 'mail_set_aside', 'reply_unclear', 'reply_dropped', 'ps_handoff', 'letter_failed', 'letter_bounced'] as const
+export const TROUBLE_EVENTS = ['agent_error', 'agent_budget', 'spend_cap', 'scan_cap', 'mail_unverified', 'mail_set_aside', 'reply_unclear', 'reply_dropped', 'ps_handoff', 'letter_failed', 'letter_bounced'] as const
 
 const DAY = 86_400_000
 

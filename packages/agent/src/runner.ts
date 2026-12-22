@@ -2,9 +2,10 @@
 // on hold, passed deadlines), let the model work through what is due with our tools, take a second reading of unclear
 // replies with a stronger model, then schedule the next wake-up.
 //
-// Three things can narrow a turn:
-// - On hold (the person paused the agent, or no plan covers removal): requests keep their state, replies are still
-//   filed by the cheap model, nothing is sent. See `fileReply` in turn.ts.
+// Four things can narrow a turn:
+// - Paused by the person: a full stop. Nothing runs, no model reads their mail; it waits unread until they resume.
+// - On hold (no plan covers removal): requests keep their state, replies are still filed by the cheap model, nothing
+//   is sent. See `fileReply` in turn.ts.
 // - Over a spend cap (budget.ts): no model and no browser; letters from templates and deadlines still go out.
 // - The profile was deleted while the turn ran: every further tool call stops.
 
@@ -19,7 +20,7 @@ import { createPiHarness, type AgentHarness, type HarnessResult, type HarnessRun
 import { isPeopleSearchRef } from './people-search.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
 import { ALL_TOOLS, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
-import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, type AgentStore, type Turn } from './turn.ts'
+import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, ledger, type AgentStore, type Turn } from './turn.ts'
 
 /** What the customer's plan allows right now, as the API's billing check sees it. */
 export interface PlanStanding {
@@ -47,6 +48,8 @@ export interface AgentRunnerDeps {
   removal?: (userId: string) => Promise<boolean>
   /** The same check with how the plan is paid, which sets the pace. Wins over `removal` when both are given. */
   plan?: (userId: string) => Promise<PlanStanding>
+  /** Where errors that must not stop a turn are reported (a ledger write that failed). Defaults to stderr. */
+  log?: { error(msg: string, fields?: Record<string, unknown>): void }
 }
 
 const HOUR = 3_600_000
@@ -156,7 +159,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
   /** One model run, and its cost into the spend ledger. */
   async function modelRun(turn: Turn, run: HarnessRun): Promise<HarnessResult> {
     const res = await harness.run(run)
-    if (res.steps > 0 || res.costUsd > 0) await store.addSpend?.(turn.userId, { kind: 'turn', model: res.model, usd: res.costUsd, outcome: res.stop, steps: res.steps })
+    if (res.steps > 0 || res.costUsd > 0) await ledger(turn, () => store.addSpend?.(turn.userId, { kind: 'turn', model: res.model, usd: res.costUsd, outcome: res.stop, steps: res.steps }))
     return res
   }
 
@@ -221,11 +224,14 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const profile = await store.getProfile(userId)
       if (!profile) throw new Error(`No customer ${userId}`)
       const toolCalls: AgentTurnResult['toolCalls'] = []
+      // Paused by the person: a full stop. No model reads their mail and nothing is filed, asked or sent. New mail
+      // stays unread; the first turn after they resume reads it before any reminder goes out (`runDeadlines`).
+      if (profile.paused) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
       const now = clock()
 
       const plan: PlanStanding = deps.plan ? await deps.plan(userId) : { removal: deps.removal ? await deps.removal(userId) : true, period: null }
-      const hold = profile.paused ? 'paused' : plan.removal ? null : 'no_plan'
-      const removal = hold === null
+      // On hold: no plan covers removal (the free audit, or a plan that ended).
+      const removal = plan.removal
       const budget = () => checkBudget(store, config.caps, userId, clock())
       const turn: Turn = {
         userId,
@@ -246,7 +252,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         wakes: [],
         asked: 0,
         removal,
-        ...(hold ? { hold } : {}),
+        logError: (msg, err) => (deps.log ?? { error: (m: string, f?: Record<string, unknown>) => console.error(m, f) }).error(msg, { err }),
         overBudget: async () => (await budget()).stop !== null,
       }
 
@@ -254,18 +260,18 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       await setAsideUnreadable(turn)
       const spent = await budget()
       const ai = spent.stop === null
-      if (!ai) await noteBudgetStop(store, userId, spent, now)
+      if (!ai) await noteBudgetStop(store, userId, spent, now, { sending: removal })
 
       // On hold: requests keep their state and nothing is sent. No reminders, final notices or complaints (they are
       // letters), no forms, no opt-outs. What brokers answer is still filed, by the cheap model only, so the person
       // sees the outcome of what was already sent; deadlines and approved opt-outs are due again when work resumes.
-      if (hold) {
+      if (!removal) {
         const waiting = (await computeDue(turn)).inbox
         if (!waiting || !ai) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
         const res = await modelRun(turn, {
           model: config.model,
           system: systemPrompt(),
-          prompt: `New mail arrived. This customer's agent is on hold (${hold === 'paused' ? 'they paused it' : 'no plan covers removal'}), so nothing may be sent. ${waiting} verified broker ${waiting === 1 ? 'reply is' : 'replies are'} waiting: call read_inbox, then record_reply for each, then stop. Code files them and acts when work resumes.`,
+          prompt: `New mail arrived. This customer's agent is on hold (no plan covers removal), so nothing may be sent. ${waiting} verified broker ${waiting === 1 ? 'reply is' : 'replies are'} waiting: call read_inbox, then record_reply for each, then stop. Code files them and acts when work resumes.`,
           tools: wrap(HOLD_TOOLS, turn, toolCalls),
           maxSteps: Math.min(config.maxSteps, 4 + 2 * waiting),
           maxToolCalls: Math.min(config.maxSteps, 4 + 2 * waiting),

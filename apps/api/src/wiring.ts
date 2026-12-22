@@ -80,7 +80,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const removal = async (profileId: string) => (await plan(profileId)).removal
   const agent: AgentRunner = overrides.agent
     ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan })
-    : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan })
+    : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, log: log.child({ component: 'agent' }) })
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
   const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })

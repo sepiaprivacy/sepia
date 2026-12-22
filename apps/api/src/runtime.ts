@@ -31,11 +31,13 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   if (!customer) return deps.log.warn('turn for unknown customer', { userId })
   // Being deleted: nothing runs for this profile any more.
   if (customer.status === 'deleting') return deps.log.info('turn skipped: deleting', { trigger: trigger.type })
-  // On hold (the person paused the agent, or no plan covers removal with BILLING_MODE=live): requests keep their
-  // state and nothing is sent. Only new mail still runs a turn, and that turn only files it: unverified mail is set
-  // aside for the person, a broker's answer is recorded (the agent refuses every step that sends).
-  const onHold = customer.status === 'paused' ? 'paused' : (await removalAccess(deps, userId)).removal ? null : 'no plan'
-  if (onHold && trigger.type !== 'inbound') return deps.log.info(`turn skipped: ${onHold}`, { userId, trigger: trigger.type })
+  // Paused by the person: a full stop, as the app and the site say. Nothing runs and no model reads their mail; it
+  // waits unread, and the turn that resuming queues reads it before any reminder goes out.
+  if (customer.status === 'paused') return deps.log.info('turn skipped: paused', { userId, trigger: trigger.type })
+  // On hold (no plan covers removal with BILLING_MODE=live): requests keep their state and nothing is sent. Only new
+  // mail still runs a turn, and that turn only files it: unverified mail is set aside for the person, a broker's
+  // answer is recorded (the agent refuses every step that sends).
+  if (trigger.type !== 'inbound' && !(await removalAccess(deps, userId)).removal) return deps.log.info('turn skipped: no plan', { userId, trigger: trigger.type })
   // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still checks).
   const peopleSearch = trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
   if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound' && !peopleSearch) return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })
