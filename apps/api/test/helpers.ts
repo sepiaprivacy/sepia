@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { BrowserClient, Mode } from '@sepia/contracts'
+import type { BrowserClient, MailDriver, Mode } from '@sepia/contracts'
 import type { MarketingSender } from '@sepia/mail'
 import { createTestDatabase } from '@sepia/db/testing'
 import { createApp } from '../src/app.ts'
@@ -11,21 +11,23 @@ import { StubAgentRunner, StubMailDriver } from '../src/stubs.ts'
 import { createDeps } from '../src/wiring.ts'
 
 export const DATABASE_URL = process.env.DATABASE_URL
+/** self mode: the secret every request carries (local-guard.ts). `call` sends it; pass your own headers to test without. */
+export const SELF_TOKEN = 'test-local-token-0123456789abcdef'
 
-export async function setup(mode: Mode, opts: { env?: Record<string, string>; fetch?: typeof fetch; browser?: BrowserClient; marketingMail?: MarketingSender | null } = {}) {
+export async function setup(mode: Mode, opts: { env?: Record<string, string>; fetch?: typeof fetch; browser?: BrowserClient; marketingMail?: MarketingSender | null; realMail?: MailDriver } = {}) {
   const db = await createTestDatabase(DATABASE_URL!)
   const filesDir = await mkdtemp(join(tmpdir(), 'bh-api-'))
   const selfMailbox = 'me@example.com'
   const mail = new StubMailDriver({ domain: 'mail.localhost', selfMailbox: mode === 'self' ? selfMailbox : null })
   let agent!: StubAgentRunner
   const deps = createDeps(
-    { MODE: mode, DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, ...opts.env },
-    { mail, agent: ({ store }) => (agent = new StubAgentRunner({ store })), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}) },
+    { MODE: mode, DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, SELF_API_TOKEN: SELF_TOKEN, ...opts.env },
+    { mail: opts.realMail ?? mail, agent: ({ store }) => (agent = new StubAgentRunner({ store })), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}) },
   )
   await startRuntime(deps, { schedules: false })
   const app = createApp(deps)
 
-  let token: string | null = null
+  let token: string | null = mode === 'self' ? SELF_TOKEN : null
   async function call<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; json: T; res: Response }> {
     return callAs<T>(token, method, path, body, headers)
   }
