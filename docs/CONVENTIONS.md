@@ -66,6 +66,7 @@
 | `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3, 7 and then every 30 days; `pnpm --filter @sepia/api removals` lists what is failing |
 | `LETTERS_PER_DAY_MONTHLY` / `FORMS_PER_DAY_MONTHLY` | agent | The same two for a plan paid by the month (default 3 and 1; never above the yearly pace). docs/billing.md "Pacing" |
 | `SPEND_CAP_MONTH_USD` / `SPEND_CAP_YEAR_USD` | agent, api | Model dollars per profile in any 30 days / 365 days (default 3 / 25; 0 = off). Over a cap no model call or browser run starts for that profile; letters and deadlines continue. docs/costs.md "Caps" |
+| `SPEND_CAP_SCAN_SHARE` | agent, api | The part of the month's and the year's cap that people-search scans may use (default 0.5; 0 to 1). The rest is only for reading replies, web forms and opt-outs, so one scan cannot use the whole month. docs/costs.md "Scans have a share" |
 | `SPEND_CAP_GLOBAL_DAY_USD` | agent, api | Model dollars for every profile together per UTC day (default 20; 0 = off). Over it all AI work waits for tomorrow and the API logs an error |
 | `BROWSER_STEP_COST_USD` | api | Dollars assumed per model step for a browser run that reports no cost (default 0.01). Those ledger rows are marked `estimated` |
 | `AGENT_MAX_COST_USD` / `AGENT_EARLY_STOPS_PER_DAY` | agent | Model dollars for one agent turn (default 0.25); turns cut short in 24 hours before retries wait for the daily check (default 4) |
@@ -76,10 +77,12 @@
 ## Package entry points (names the integration relies on)
 
 - `@sepia/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
-- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean>; plan?: (profileId: string) => Promise<{ removal: boolean; period: 'monthly' | 'yearly' | null }> }): AgentRunner`
+- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean>; plan?: (profileId: string) => Promise<{ removal: boolean; period: 'monthly' | 'yearly' | null }>; log?: { error(msg: string, fields?: Record<string, unknown>): void } }): AgentRunner`
   (`removal`: the API's billing check; without a plan every tool that sends refuses and replies are only filed.
-  `plan`: the same with how the plan is paid, which sets the pace; it wins when both are given. docs/billing.md)
-  and `export function checkBudget(store, caps, profileId, now)` (the spend caps, docs/costs.md)
+  `plan`: the same with how the plan is paid, which sets the pace; it wins when both are given. docs/billing.md
+  `log`: where an error that must not stop a turn is reported, such as a spend-ledger write that failed.)
+  and `export function checkBudget(store, caps, profileId, now)` (the spend caps, docs/costs.md) and
+  `checkScanBudget(...)` (the same, with the scans' share of each cap)
   and `export function createBrowserClient(env: NodeJS.ProcessEnv): BrowserClient`
   and `export function applyEffects(...)` (deterministic executor of `core` transition effects)
 - `@sepia/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`

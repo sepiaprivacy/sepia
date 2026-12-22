@@ -80,6 +80,7 @@ These are in the code today and make the numbers above worse. The caps bound the
 | `SPEND_CAP_MONTH_USD` | 3 | Model dollars per profile in any 30 days |
 | `SPEND_CAP_YEAR_USD` | 25 | Model dollars per profile in any 365 days |
 | `SPEND_CAP_GLOBAL_DAY_USD` | 20 | Model dollars for every profile together in one UTC day |
+| `SPEND_CAP_SCAN_SHARE` | 0.5 | The part of the month's and the year's cap that people-search scans may use (0 to 1) |
 | `BROWSER_STEP_COST_USD` | 0.01 | Assumed dollars per model step, for a browser run that reports no cost |
 | `AGENT_MAX_COST_USD` | 0.25 | Model dollars for one agent turn |
 | `AGENT_EARLY_STOPS_PER_DAY` | 4 | Turns cut short in 24 hours before retries wait for the daily check |
@@ -96,6 +97,35 @@ Over a profile's cap:
   and are searched once there is room.
 - The person sees one line a day in their activity feed saying the AI part is waiting and what continues.
 - The profile is listed in the weekly report under "Stopped by a spend cap now".
+
+### Scans have a share, removal has the rest
+
+Removal comes first. A full scan is about 40 model searches in an hour, and it starts the day a plan is approved.
+Counted against the same pool as everything else, one scan could use the whole month and leave nothing to read what
+brokers answer, open a confirmation link or fill a form.
+
+So scans (each search, and the research that tells namesakes apart) may use only `SPEND_CAP_SCAN_SHARE` of each cap:
+by default $1.50 in any 30 days and $12.50 in any 365 days. Agent turns, web forms and opt-outs can use the whole
+cap. Scans can never take the other half.
+
+At the scans' share:
+
+- The scan in progress stops calling a model. Sites plain code can read are still read. The rest are marked as
+  waiting ("Not scanned this time").
+- Nothing else stops. The person gets one feed line a day (`scan_cap`) saying scans wait and that replies, forms
+  and opt-outs are not affected. The weekly report counts these lines.
+- Sites are searched in an order per profile, not in catalog order: first the sites where a listing is open or an
+  opt-out was sent (the scan is how Sepia sees it is gone), then the sites whose last real search is oldest. So a
+  capped scan leaves out different sites each time, and every site gets its turn.
+- A site that waited is searched by a retry scan as soon as there is room (at most 3 retry scans per full scan),
+  or at the front of the next full scan.
+
+What this means with the numbers we have (**assumed**, from the one measurement of $0.06 a model search): a scan
+that needs a model on all 40 sites costs $2.40, so at the default share it searches about 25 of them and the other
+15 the month after. A person is fully re-checked about every two months, not every month, until the code reader
+handles more sites or the share or the cap is raised. Sites with a known listing are always in the first 25. With
+the step estimate (`BROWSER_STEP_COST_USD`, used while a run reports no cost) a search counts for more and a scan
+covers fewer sites. Site and app copy does not promise that every site is searched every month.
 
 Over the daily stop for the whole service, the same happens for everyone until the next UTC day, and the API logs
 one error. Raise it as customers grow: $20 a day is about 200 customers at the monthly cap.
@@ -120,7 +150,7 @@ Model spend only. Email, browser time, files and fixed costs are on top.
 A family of four that reaches the cap on every profile costs two thirds of its yearly price in model calls alone,
 and four fifths of a monthly payment. Whether real customers come near the cap is **not measured**. If they do,
 Family is the plan that does not carry itself. The seat rule ([billing.md](billing.md#family-seats)) stops one plan
-from serving more than its seats plus one replacement in a year.
+from serving more than its seats plus one replacement in a year, and a scan that used a model counts as serving.
 
 ### What is left of a sale after payment fees
 
@@ -177,8 +207,9 @@ Work is spread so that money received and work delivered stay together. Details 
 - A failed site search is retried at most 3 times in the 4 days after the full scan it failed in.
 - A site that cannot be searched with the profile's details (no city on file) is not tried and not counted as a
   failure.
-- Free accounts get the audit by plain code, with no model. They are not re-scanned on a schedule: a fresh audit
-  runs when the person opens it a month or more later, or asks (once a day at most on the hosted service).
+- Free accounts get the audit by plain code, with no model. With `BILLING_MODE=live` they are not re-scanned on a
+  schedule: a fresh audit runs when the person opens it a month or more later, or asks (once a day at most on the
+  hosted service). In the beta every account counts as having removal and keeps the monthly code-only re-scan.
 - The model is skipped on a wake-up with nothing to do.
 - A reply with nothing to read (an attachment only) goes to the customer by code instead of to a model on every
   wake-up.

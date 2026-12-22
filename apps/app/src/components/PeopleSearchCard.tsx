@@ -21,7 +21,7 @@ export function PeopleSearchCard() {
     : !d.scan
       ? 'Your agent will search the top people-search sites for you.'
       : d.totals.found + d.totals.possible === 0
-        ? `Not found on ${d.totals.notFound} sites.${d.nextScanAt ? ' Re-checked every month.' : ''}`
+        ? `Not found on ${d.totals.notFound} sites.${d.nextScanAt ? ' A new scan runs every month.' : ''}`
         : `Found on ${d.totals.found} site${d.totals.found === 1 ? '' : 's'}${d.totals.possible ? `, maybe on ${d.totals.possible} more` : ''}. Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt)}.`
   return (
     <Pressable

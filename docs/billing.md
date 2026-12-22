@@ -46,12 +46,13 @@ entitlement still comes from RevenueCat.
 Where it is enforced (`apps/api/src/billing.ts` `removalAccess`, the one check):
 
 - the job runner skips agent turns (ticks, deadlines, opt-out turns) for profiles without removal; a turn for new
-  mail still runs, and only files it (see [When a plan ends or the agent is paused](#when-a-plan-ends-or-the-agent-is-paused));
+  mail still runs, and only files it (see [When a plan ends, and when the agent is paused](#when-a-plan-ends-and-when-the-agent-is-paused));
 - inside the agent, every tool that sends (`send_letters`, `fill_form`, `open_verification_link`,
   `people_search_opt_out`, `open_people_search_link`) refuses without a plan, and a turn sends no reminders or final
   notices (`packages/agent/src/tools.ts` `removalTool`, `runner.ts`);
 - people-search does not wake the agent for opt-outs without a plan, and does not re-scan a free account on a
-  schedule.
+  schedule. (This needs `BILLING_MODE=live`. In the beta every account counts as having removal, so every account
+  keeps the monthly re-scan, by plain code only unless a plan was bought.)
 
 In `self` mode everything is always on (self-hosting is free). Tests: `apps/api/test/billing.test.ts`,
 `apps/api/test/billing-state.test.ts`, `apps/api/test/money.test.ts`, `apps/api/test/seats.test.ts`,
@@ -91,24 +92,35 @@ people in a year.
 - The count comes from a permanent record (`seat_log`), not from who is in the household today. Removing someone
   does not give their place back; it opens again a year after they left.
 - The record is kept under the payer (the owner), so leaving and starting a new household changes nothing.
-- A person only counts once work was done for them: a letter, a form or an opt-out was sent. Someone added by
-  mistake and removed before that costs nothing.
+- A person only counts for the year once work was done for them: a letter, a form or an opt-out was sent, or any
+  model money was spent (a people-search scan that used a model is work, and the dearest kind). Someone added by
+  mistake and removed before that does not use up the replacement.
+- Whatever was done, a payer may add at most seats plus one other people in any 30 days (`seat_month_limit`, 409).
+  Without it, adding and removing people before any work was free and unlimited. The record keeps a person removed
+  before any work, marked as not served.
 - The record holds keyed hashes of profile ids, never the ids or names. It survives a member's deletion and names
   no one. It goes when the owner's account is deleted.
 - An invited adult is counted when they accept. Over the limit the answer is `seat_year_limit` (409).
 
 Why: each member gets the full service, and seats used to count only current members. An owner could add a person,
-let their letters go out, remove them and add the next, with no limit on how many people one plan served in a year.
+let their letters go out or their scan run, remove them and add the next, with no limit on how many people one plan
+served in a year. A scan in progress asks again before every search whether a plan still covers the person, so a
+member removed mid-scan costs no further search.
 
-Code: `packages/db/src/households.ts` (`SEAT_REPLACEMENTS`, `logSeat`, `endSeat`).
+Code: `packages/db/src/households.ts` (`SEAT_REPLACEMENTS`, `SEAT_ADD_WINDOW_MS`, `seatWorked`, `logSeat`, `endSeat`).
 
 Not solved: the same person removed and added again as a new profile counts twice. A person is recognised by their
 profile, because Sepia collects no identity documents.
 
-## When a plan ends or the agent is paused
+## When a plan ends, and when the agent is paused
 
-Both put the agent **on hold**. The rule is the same for a plan that expired, a refund, a family member whose owner
-downgraded, an account that was never paid once billing is live, and a person who pressed Pause.
+**Pause is a full stop.** A person who presses Pause has no agent turn at all: nothing is sent, and no model reads
+their mail. New mail is kept unread. When they resume, the first turn reads it before any deadline runs, so a broker
+that answered during the pause is never sent a reminder saying it did not respond. The app and the site say "One tap
+stops the agent"; this is what makes it true.
+
+**A plan that ended puts the agent on hold.** The rule is the same for a plan that expired, a refund, a family member
+whose owner downgraded, and an account that was never paid once billing is live.
 
 - **Requests keep their state.** Nothing is undone and nothing is closed.
 - **Nothing new is sent.** No letters, reminders, final notices, forms, opt-outs or confirmation links.
@@ -126,6 +138,10 @@ downgraded, an account that was never paid once billing is live, and a person wh
 
 Resuming a paused agent queues an ordinary check: the model runs only if something is due. On the hosted service
 a profile can resume 5 times a day.
+
+Why the two differ: someone whose plan ended did not ask for anything to stop, and seeing "they deleted your data"
+is the result of work they paid for. Someone who pressed Pause asked for the agent to stop, and each reply a model
+reads goes to the model provider.
 
 Code: `apps/api/src/runtime.ts` (`runAgentTurn`), `packages/agent/src/runner.ts` (`applyFiled`, `runDeadlines`),
 `packages/agent/src/turn.ts` (`fileReply`).
