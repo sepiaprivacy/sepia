@@ -86,6 +86,14 @@ describe('people-search catalog', () => {
     }
   })
 
+  it('every active site can be searched, or says why not', () => {
+    const cannot = peopleSearchSites.filter((s) => s.active && !searchable(s))
+    expect(cannot.map((s) => s.id).sort()).toEqual(['clustrmaps', 'nuwber', 'unpan'])
+    for (const s of cannot) expect(s.noSearch, s.id).toMatch(/\.$/)
+    const { noSearch: _, ...silent } = getSite('nuwber')!
+    expect(() => validateSite(silent)).toThrow(/noSearch/)
+  })
+
   it('never automates phone-confirmed, account-only or inactive opt-outs', () => {
     expect(optOutAutomatable(getSite('whitepages')!)).toBe(false)
     expect(optOutAutomatable(getSite('peekyou')!)).toBe(false)

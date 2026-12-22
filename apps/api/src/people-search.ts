@@ -519,9 +519,11 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       else status = 'error'
       const note =
         status === 'skipped'
-          ? 'This site cannot be searched without an account, so it is not scanned yet.'
+          ? `Not scanned. ${site.noSearch ?? 'It cannot be searched without an account.'}`
           : status === 'error'
-            ? `The search did not complete (${r!.outcome.replace('_', ' ')}).`
+            ? r!.outcome === 'blocked'
+              ? 'The site would not show results: it blocked the search or asked for payment.'
+              : `The search did not complete (${r!.outcome.replace('_', ' ')}).`
             : status === 'not_found'
               ? 'Nothing found that looks like you.'
               : ''

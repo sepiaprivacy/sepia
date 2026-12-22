@@ -5,8 +5,19 @@ import type { FieldSite } from '@sepia/core'
 
 export const FIELD_SITES: FieldSite[] = [
  {
+  "name": "PeopleFinders",
+  "searchInputs": [
+   "name",
+   "city",
+   "state",
+   "age"
+  ]
+ },
+ {
   "name": "MyLife",
-  "searchInputs": [],
+  "searchInputs": [
+   "name"
+  ],
   "formRequires": [
    "birthYear"
   ]
