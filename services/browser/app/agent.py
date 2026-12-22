@@ -17,11 +17,11 @@ from browser_use import Agent, BrowserSession
 from browser_use.llm.openrouter.chat import ChatOpenRouter
 
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
-from .guard import GuardedTools
+from .guard import GuardedTools, JobBudget
 from .models import FillRequest, FillResult, FormOutcome, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
-from .prompt import SYSTEM_EXTENSION, FormReport, build_task
+from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
-from .search import SEARCH_SYSTEM_EXTENSION, SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search
+from .search import SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
 
 log = logging.getLogger('sepia.browser.agent')
 
@@ -107,10 +107,37 @@ def make_llm(model: str, settings: Settings) -> ChatOpenRouter:
 	)
 
 
+async def _run_with_budget(coro: Any, budget: JobBudget) -> None:
+	"""Await `coro` and cancel it when the job's own budget runs out. Time the person waits is not counted."""
+	task = asyncio.ensure_future(coro)
+	try:
+		while True:
+			if task.done():
+				return task.result()
+			remaining = budget.remaining()
+			if remaining <= 0:
+				# A person is passing a human check: the clock is stopped until wait_for_person returns.
+				if budget.person_waiting:
+					await asyncio.sleep(0.1)
+					continue
+				raise TimeoutError
+			done, _ = await asyncio.wait({task}, timeout=remaining)
+			if task in done:
+				return task.result()
+	finally:
+		if not task.done():
+			task.cancel()
+			try:
+				await task
+			except (asyncio.CancelledError, Exception):
+				pass
+
+
 async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None) -> FillResult:
 	"""Run one job end to end. Never raises: every failure becomes a FillResult."""
 	started = time.monotonic()
 	model = req.model or settings.model
+	own_mode = settings.provider == 'own'
 
 	def result(outcome: FormOutcome, notes: str, *, final_url: str | None = None, shot: str | None = None, steps: int = 0) -> FillResult:
 		return FillResult(
@@ -139,7 +166,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	provider = make_provider(settings)
 	session: BrowserSession | None = None
 	agent: Agent | None = None
-	tools = GuardedTools(req.values)
+	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds)
 	timed_out = False
 	error: str | None = None
 	final_url: str | None = None
@@ -151,13 +178,13 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		await _block_file_chooser(session)
 
 		agent = Agent(
-			task=build_task(req, settings.captcha_attempts),
+			task=build_task(req, settings.captcha_attempts, own_mode),
 			llm=llm,
 			browser_session=session,
 			tools=tools,
 			use_vision=True,
 			use_judge=False,
-			extend_system_message=SYSTEM_EXTENSION,
+			extend_system_message=system_extension(own_mode),
 			initial_actions=[{'navigate': {'url': req.url, 'new_tab': False}}],
 			directly_open_url=False,
 			max_failures=3,
@@ -170,9 +197,10 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		)
 		agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
 
-		budget = max(10, req.timeoutSeconds - _EVIDENCE_RESERVE)
+		budget = JobBudget(max(10, req.timeoutSeconds - _EVIDENCE_RESERVE))
+		tools.set_budget(budget)
 		try:
-			await asyncio.wait_for(agent.run(max_steps=settings.max_steps), timeout=budget)
+			await _run_with_budget(agent.run(max_steps=settings.max_steps), budget)
 		except TimeoutError:
 			timed_out = True
 	except Exception as e:  # browser failed to start, model provider down, ...
@@ -219,6 +247,7 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 	but the search inputs; never leaves the site's domains; never visits opt-out, account or payment pages."""
 	started = time.monotonic()
 	model = req.model or settings.model
+	own_mode = settings.provider == 'own'
 
 	def result(outcome: SearchOutcome, notes: str, *, candidates: list[SearchCandidate] | None = None, final_url: str | None = None, shot: str | None = None, steps: int = 0) -> SearchResult:
 		return SearchResult(outcome=outcome, candidates=candidates or [], finalUrl=final_url, screenshot=shot, notes=notes[:_NOTES_MAX], steps=steps, model=model, seconds=round(time.monotonic() - started, 1))
@@ -238,7 +267,7 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 	provider = make_provider(settings)
 	session: BrowserSession | None = None
 	agent: Agent | None = None
-	tools = GuardedTools(req.inputs.as_values(), output_model=SearchReport, url_guard=forbidden_for_search)
+	tools = GuardedTools(req.inputs.as_values(), output_model=SearchReport, url_guard=forbidden_for_search, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds)
 	timed_out = False
 	error: str | None = None
 	final_url: str | None = None
@@ -253,13 +282,13 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 			await asyncio.wait_for(session.start(), timeout=60)
 			await _block_file_chooser(session)
 			agent = Agent(
-				task=build_search_task(req, settings.captcha_attempts),
+				task=build_search_task(req, settings.captcha_attempts, own_mode),
 				llm=llm,
 				browser_session=session,
 				tools=tools,
 				use_vision=True,
 				use_judge=False,
-				extend_system_message=SEARCH_SYSTEM_EXTENSION,
+				extend_system_message=search_system_extension(own_mode),
 				initial_actions=[{'navigate': {'url': req.url, 'new_tab': False}}],
 				directly_open_url=False,
 				max_failures=3,
@@ -272,9 +301,10 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 			)
 			agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
 			# Half the budget for searching; the rest is for the listing screenshots.
-			budget = max(10, int((deadline - time.monotonic()) * 0.6))
+			budget = JobBudget(max(10, int((deadline - time.monotonic()) * 0.6)))
+			tools.set_budget(budget)
 			try:
-				await asyncio.wait_for(agent.run(max_steps=min(settings.max_steps, 25)), timeout=budget)
+				await _run_with_budget(agent.run(max_steps=min(settings.max_steps, 25)), budget)
 			except TimeoutError:
 				timed_out = True
 		except Exception as e:

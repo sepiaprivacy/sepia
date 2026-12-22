@@ -19,6 +19,33 @@ uv run uvicorn app.main:app --port 8790
 
 Watch the browser work (macOS): `BROWSER_HEADLESS=false BROWSER_USE_LOGGING_LEVEL=info uv run uvicorn app.main:app --port 8790`.
 
+## Run it in your own browser
+
+`BROWSER_PROVIDER=own` starts a browser already installed on this computer, in a **visible** window, so the person is
+there to pass a human check. It is not Playwright's Chromium and it is not the person's normal browser profile.
+
+```bash
+cd services/browser
+export BROWSER_PROVIDER=own
+export BROWSER_OWN_PROFILE_DIR=~/.sepia/browser-profile   # default; kept between jobs
+# optional: export BROWSER_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+uv run uvicorn app.main:app --port 8790
+```
+
+- **Which browser:** `BROWSER_EXECUTABLE_PATH` when set; otherwise the first installed of BrowserOS neo, BrowserOS,
+  Google Chrome, Brave, Microsoft Edge, looking in the usual macOS, Windows and Linux locations. If none is found the
+  job fails with a clear message naming `BROWSER_EXECUTABLE_PATH`.
+- **Its own profile:** `BROWSER_OWN_PROFILE_DIR` (default `~/.sepia/browser-profile`) is Sepia's profile, never the
+  person's. Sepia never sees their logins, tabs or history. The profile is kept between jobs; one job at a time uses
+  it (a lock serializes the jobs).
+- **Human checks:** the agent never clicks or types into a CAPTCHA in this mode. It calls the `wait_for_person` tool,
+  which raises the window, sends a desktop notification where one is easy (macOS `osascript`, Linux `notify-send`) and
+  waits up to `BROWSER_PERSON_WAIT_SECONDS` (default 180) for the person to pass it. The wait does not count against
+  the job's own time budget. If the check is still there when the wait ends, the job stops with `captcha_failed`. A
+  hidden widget or a reCAPTCHA badge alone is not a check.
+- **No disguise:** no stealth plugins, no changed user agent, no spoofed fingerprint, no proxy. All the other safety
+  rules (allowed domains, typing guard, downloads off, no extensions, private-address check) still apply.
+
 ```bash
 curl -s localhost:8790/health
 curl -s localhost:8790/fill -H 'content-type: application/json' -d '{
@@ -66,7 +93,9 @@ always headless, healthcheck on `/health`. In compose give the service `shm_size
 | `BROWSER_MAX_STEPS` | `40` | Agent steps per job. The job's `timeoutSeconds` also applies. |
 | `BROWSER_CAPTCHA_ATTEMPTS` | `3` | How many tries the agent gets at a CAPTCHA before `captcha_failed`. |
 | `BROWSER_COORDINATE_CLICKS` | `true` | Let the model click by screen coordinates (needed for image-grid challenges). |
-| `BROWSER_EXECUTABLE_PATH` | Playwright's Chromium | Set in Docker to the bundled Chromium. |
+| `BROWSER_EXECUTABLE_PATH` | Playwright's Chromium | Set in Docker to the bundled Chromium. With `own`, it picks the browser instead of discovery. |
+| `BROWSER_OWN_PROFILE_DIR` | `~/.sepia/browser-profile` | `own` only: Sepia's own profile folder, kept between jobs. Never the person's normal profile. |
+| `BROWSER_PERSON_WAIT_SECONDS` | `180` | `own` only: how long `wait_for_person` waits for the person to pass a human check (minimum 10). |
 | `BROWSER_USE_LOGGING_LEVEL` | `warning` | `info` logs every step, **including the typed personal data**. Local debugging only. |
 
 Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded extensions are disabled.
