@@ -301,4 +301,24 @@ describe.skipIf(!DATABASE_URL)('inbound webhook: the original is deleted once th
     expect((await post(mail(mailbox, '<c3@x>'))).json).toMatchObject({ stored: 1 })
     expect(removed).toHaveLength(3)
   })
+
+  it('a notification Amazon sends twice is answered, not retried for an hour', async () => {
+    const parse = h.deps.mail.parseWebhook!
+    // What the mail driver throws when it goes to read an original that the first delivery already deleted.
+    h.deps.mail.parseWebhook = async () => {
+      throw Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey' })
+    }
+    try {
+      const res = await h.callAs(null, 'POST', '/api/inbound/ses', { Type: 'Notification' })
+      expect(res.status).toBe(200)
+      expect(res.json).toEqual({ ok: true, received: 0, stored: 0 })
+      // Any other failure to read still answers 500, so Amazon tries again.
+      h.deps.mail.parseWebhook = async () => {
+        throw Object.assign(new Error('Access Denied'), { name: 'AccessDenied' })
+      }
+      expect((await h.callAs(null, 'POST', '/api/inbound/ses', { Type: 'Notification' })).status).toBe(500)
+    } finally {
+      h.deps.mail.parseWebhook = parse
+    }
+  })
 })

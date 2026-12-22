@@ -39,7 +39,7 @@ The retention job runs every day at 07:20 UTC (`pnpm --filter @sepia/api ops ret
 | The same, when the API never handled the message (it was down for more than an hour) | 7 days (`inbound_retention_days`) | Deleted by the bucket rule. |
 | A sign-in link that was not used | 15 minutes, then removed by the next daily run | The row held the email address and a hash of the link. |
 | A sign-in session | until sign-out or expiry (7 days without use) | Removed; push notifications to the device it registered stop at once. |
-| Finished background jobs (they hold a profile id and what woke the agent, no content) | about a week (pg-boss default) | Removed by the job queue. |
+| Finished background jobs (they hold a profile id and what woke the agent, no content) | one week when they completed, two when they failed (pg-boss defaults) | Removed by the job queue. |
 
 ## What deletion cannot reach at once
 

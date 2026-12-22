@@ -58,10 +58,10 @@ What it creates:
 | `aws_sesv2_email_identity` | Your mail domain, with Easy DKIM (2048-bit) and a custom MAIL FROM `bounce.<mail_domain>`. |
 | `aws_sesv2_configuration_set` | Every letter goes through it. Bounces, complaints, rejects and deliveries are published to SNS. Bounced and complained addresses are suppressed. |
 | Receipt rule set (active) + catch-all rule | Any mail to `*@<mail_domain>` is spam/virus scanned, stored in the inbound bucket under `inbound/`, and announced on the inbound SNS topic. |
-| S3 `sepia-inbound-<account>` | Raw inbound mail. Private, SSE-S3 encrypted, TLS only, deleted after 90 days. Only SES (from your rule set) can write. |
+| S3 `sepia-inbound-<account>` | Raw inbound mail as SES receives it. Private, SSE-S3 encrypted, TLS only. The API deletes each message once it has handled it and holds its own encrypted copy; anything it never handled is deleted after 7 days. Only SES (from your rule set) can write. |
 | S3 `sepia-files-<account>` | App files (`S3_BUCKET`) and nightly database backups under `backups/` (deleted after 30 days). Private, encrypted, versioned. |
 | SNS `sepia-ses-inbound`, `sepia-ses-events` | Push inbound mail and sending events to the API. |
-| IAM user `sepia-app` | Send through the identity and configuration set, read inbound mail, read and write app files. Explicitly denied the backups. |
+| IAM user `sepia-app` | Send through the identity and configuration set, read and then delete inbound mail, read and write app files. Explicitly denied the backups. |
 | IAM user `sepia-backup` | Write under `backups/` only. |
 
 > **Only one SES receipt rule set can be active per region.** If the account already receives mail with SES in this

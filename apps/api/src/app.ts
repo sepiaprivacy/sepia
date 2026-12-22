@@ -168,9 +168,17 @@ export function createApp(deps: Deps) {
     try {
       mails = await deps.mail.parseWebhook(body, headers)
     } catch (err) {
-      if (!(err instanceof WebhookError)) throw err
-      log.warn('inbound webhook rejected', { reqId: c.get('reqId'), status: err.status })
-      return c.json({ error: 'rejected' }, err.status as 400)
+      if (err instanceof WebhookError) {
+        log.warn('inbound webhook rejected', { reqId: c.get('reqId'), status: err.status })
+        return c.json({ error: 'rejected' }, err.status)
+      }
+      // Amazon now and then delivers a notification twice. The original of a message we handled is deleted (below),
+      // so the repeat finds nothing to read. That is not a failure: answering 500 would have Amazon retry for an hour.
+      if (deps.inboundCopies && (err as { name?: string } | null)?.name === 'NoSuchKey') {
+        log.info('inbound notification repeated: its mail was already handled', { reqId: c.get('reqId') })
+        return c.json({ ok: true, received: 0, stored: 0 })
+      }
+      throw err
     }
     await store.touchHeartbeat(HEARTBEAT.inbound)
     let stored = 0
