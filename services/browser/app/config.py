@@ -71,6 +71,17 @@ class Settings:
 	search_fallbacks: tuple[str, ...] = ()
 	cdp_url: str | None = None
 	cdp_headers: dict[str, str] | None = None
+	# MODEL_BASE_URL: an OpenAI-compatible server to use instead of OpenRouter (Ollama, LM Studio, llama.cpp, ...), so a
+	# self-hoster can keep page images and typed values on their own computer. MODEL_API_KEY only if it wants a key.
+	model_base_url: str | None = None
+	model_api_key: str | None = None
+
+	def model_problem(self, model: str) -> str | None:
+		"""Why a job that needs the model cannot run, in words the person can act on; None when it can."""
+		if self.model_base_url:
+			# The default model id is an OpenRouter id; another server knows only its own names.
+			return None if model else 'BROWSER_MODEL is not set: with MODEL_BASE_URL, name a vision model your endpoint serves.'
+		return None if self.openrouter_api_key else 'OPENROUTER_API_KEY is not set on the browser service.'
 
 	def __post_init__(self) -> None:
 		if self.provider not in PROVIDERS:
@@ -82,6 +93,8 @@ class Settings:
 			raise ValueError('BROWSER_CDP_HEADERS must map header names to string values.')
 		if 'cdp' in (self.provider, *self.search_fallbacks):
 			self._check_cdp_url()
+		if self.model_base_url is not None and urlparse(self.model_base_url).scheme not in ('http', 'https'):
+			raise ValueError('MODEL_BASE_URL must be a full address such as http://localhost:11434/v1')
 
 	def _check_cdp_url(self) -> None:
 		"""A `cdp` address must be a secure websocket; `ws://` is allowed only for a browser on this machine. The
@@ -103,9 +116,12 @@ class Settings:
 
 	@classmethod
 	def from_env(cls) -> Settings:
+		model_base_url = (os.getenv('MODEL_BASE_URL') or '').strip().rstrip('/') or None
 		return cls(
 			openrouter_api_key=os.getenv('OPENROUTER_API_KEY') or None,
-			model=os.getenv('BROWSER_MODEL') or DEFAULT_MODEL,
+			model=os.getenv('BROWSER_MODEL') or ('' if model_base_url else DEFAULT_MODEL),
+			model_base_url=model_base_url,
+			model_api_key=os.getenv('MODEL_API_KEY') or None,
 			headless=_bool('BROWSER_HEADLESS', True),
 			concurrency=max(1, _int('BROWSER_CONCURRENCY', 2)),
 			queue_max=max(0, _int('BROWSER_QUEUE_MAX', 20)),
