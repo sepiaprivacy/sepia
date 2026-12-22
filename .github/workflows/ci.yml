@@ -1,0 +1,118 @@
+# The checks every change must pass before it can reach production: type check, every unit test (against a real
+# Postgres), the browser service's tests, the compose and shell checks, and a backup-and-restore drill.
+# Runs on every pull request and on every push to a branch. A push to main runs it too, as the first job of
+# deploy.yml (which calls this file), so nothing is built or deployed unless it passes.
+# To make it binding, protect main in the repository settings and require these jobs (docs/deploy.md).
+name: ci
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    name: type check and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      # A throwaway database for this job only. The tests create and drop their own databases inside it.
+      postgres:
+        image: postgres:17.5-alpine
+        env:
+          POSTGRES_USER: sepia
+          POSTGRES_PASSWORD: sepia
+          POSTGRES_DB: sepia
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U sepia -d sepia"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://sepia:sepia@localhost:5432/sepia
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22.16.0 # the version in Dockerfile.api
+
+      - name: pnpm (the version in package.json)
+        run: npm install -g "$(node -p "require('./package.json').packageManager")"
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Type check (packages and the API)
+        run: pnpm -s typecheck
+
+      - name: Type check (the app)
+        run: pnpm --filter @sepia/app exec tsc --noEmit
+
+      # Without DATABASE_URL most suites skip themselves, so make sure it is there before trusting a green run.
+      # Four files at a time keeps the suite inside Postgres's 100 connections; the longer per-test limit is for the
+      # runner being slower than a laptop, nothing else.
+      - name: Unit tests
+        run: |
+          test -n "$DATABASE_URL"
+          pnpm -s vitest run --maxWorkers=4 --testTimeout=30000
+
+  browser:
+    name: browser service tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: services/browser
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: uv (the version in services/browser/Dockerfile)
+        run: pipx install uv==0.7.3
+
+      - run: uv sync --frozen
+
+      - name: Chromium, for the tests that drive a real browser against the local fixture site
+        run: uv run playwright install --with-deps chromium
+
+      # Ubuntu 24.04 does not let an ordinary user create the namespaces Chromium's sandbox needs.
+      - name: Let Chromium's sandbox start on this runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # "not llm": nothing here calls a model or a real website.
+      - name: Tests
+        run: uv run python -m pytest -q -m "not llm"
+
+  infra:
+    name: compose, shell scripts and the backup drill
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh deploy/*.sh deploy/backup/*.sh
+
+      - name: Compose files keep secrets away from the browser and require the backup passphrase
+        run: scripts/check-compose.sh
+
+      # Dump a database the way the nightly job does, restore it into a second one, compare every table.
+      - name: Backup and restore drill
+        run: |
+          docker network create drill
+          docker run --detach --name drill-pg --network drill -e POSTGRES_USER=sepia -e POSTGRES_PASSWORD=sepia -e POSTGRES_DB=sepia postgres:17.5-alpine
+          for i in $(seq 1 30); do docker exec drill-pg pg_isready -q -U sepia -d sepia && break; sleep 1; done
+          cat packages/db/drizzle/0*.sql | docker exec -i drill-pg psql -q -v ON_ERROR_STOP=1 -U sepia -d sepia
+          docker exec drill-pg psql -q -v ON_ERROR_STOP=1 -U sepia -d sepia -c "insert into customers (user_id, created_at) select 'u' || g, 1 from generate_series(1, 200) g"
+          docker build --quiet --tag sepia-backup:ci deploy/backup
+          docker run --rm --network drill -e PGHOST=drill-pg -e PGUSER=sepia -e PGPASSWORD=sepia -e PGDATABASE=sepia sepia-backup:ci drill

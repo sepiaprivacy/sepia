@@ -14,6 +14,17 @@ export function createDb(url: string, options: { max?: number } = {}) {
 
 export type Db = ReturnType<typeof createDb>
 
+/**
+ * One connection of its own, never recycled, for a session-level advisory lock that is held for as long as some
+ * work runs (apps/api runtime.ts). Deliberately not taken from the pool: a pooled connection is retired after 30
+ * to 60 minutes, and a connection handed out by `reserve()` that has dropped crashes the process on its next query
+ * (postgres.js writes to a socket that is gone). This one reconnects on its next query instead, as a new session,
+ * which the lock's owner notices. Close it with `.end()`: that ends the session and frees the lock.
+ */
+export function createPinnedConnection(url: string) {
+  return postgres(url, { max: 1, max_lifetime: 0, idle_timeout: 0, fetch_types: false, onnotice: () => {} })
+}
+
 /** The folder drizzle-kit writes migrations to (committed). */
 export const migrationsFolder = fileURLToPath(new URL('../drizzle', import.meta.url))
 

@@ -1,0 +1,69 @@
+# What Sepia keeps, and for how long
+
+This page lists every place personal data is stored and when it goes. The periods here are what the code does:
+`apps/api/src/retention.ts` (the daily job), `apps/api/src/account.ts` (account deletion), `apps/api/src/inbound-copy.ts`
+(inbound mail), `infra/tofu` (bucket rules) and `deploy/backup` (backups). Change the code and this page together,
+and the privacy policy with them.
+
+## Kept while the account exists
+
+Deleted when the person deletes their account, or a guardian deletes a dependent (`deleteProfileEverywhere`).
+
+"Encrypted: yes" is true for everything written by the current release. Cards, activity lines, form runs, message
+sender and recipient and the authorization's IP address and browser were stored readable by earlier releases. Those
+older rows are encrypted by running `pnpm --filter @sepia/api ops encrypt-existing` once after deploying (docs/deploy.md,
+"After deploying a release that encrypts more"). Until it has run they are readable in the database, and they stay
+readable in backups taken before it ran until those backups expire (30 days).
+
+| What | Where | Encrypted with `ENCRYPTION_KEY` |
+|---|---|---|
+| Legal name, city, state, phone, confirmed email addresses, optional matching details | `customers`, `people_search_profiles` | yes |
+| The signed authorization: name, time, version, IP address and browser | `customers.authorization` | yes (time and version are readable) |
+| Letters and replies: sender, recipient, subject, text | `messages` | yes |
+| A copy of each reply as it arrived (headers and body, read as UTF-8 text: a message in another encoding may not be exact to the byte) | file store, `raw/<profile>/` | yes |
+| "Needs you" cards: title, text, the answer | `tasks` | yes |
+| The activity feed: each line and the data kept with it | `events` | yes (the kind of event and its time are readable) |
+| Web form runs: notes, the final address, the screenshot | `form_runs`, file store | yes (outcome, model and timing are readable) |
+| Listings that are the person's, opt-out runs and their screenshots | `people_search_*`, file store | yes |
+| The request list: which broker, which state, dates | `requests` | no (no personal content) |
+| The Sepia mailbox address | `customers.mailbox` | no. New mailboxes get a random address with no name in it. Mailboxes made before that keep theirs. |
+| Sign-in email, and name and picture from Google sign-in | `user` (Better Auth) | no: sign-in looks the address up |
+| Google sign-in tokens | `account` | yes (with `BETTER_AUTH_SECRET`) |
+
+Not stored at all: identity documents, passwords, where or on what device someone signed in.
+
+## Deleted on a schedule
+
+The retention job runs every day at 07:20 UTC (`pnpm --filter @sepia/api ops retention` runs it by hand).
+
+| What | Kept for | Then |
+|---|---|---|
+| A listing the person said is **not them** (it describes a stranger): name, age, places, relatives, phones, address of the page, screenshot | 7 days after the answer, so a wrong tap can be undone (`RETENTION_REJECTED_LISTING_DAYS`) | Emptied. Only a keyed hash of the page address stays, so a later scan recognises the page and does not ask again. A later scan stores nothing about it either. |
+| Screenshots of search **results pages** (they show everyone with a similar name) | 30 days (`RETENTION_RESULTS_SCREENSHOT_DAYS`) | Deleted. That the site was searched, and the outcome, stay. |
+| An older screenshot of the person's own listing | until the next scan takes a new one | Replaced: one screenshot per listing. |
+| Amazon's original of an inbound email (SES writes it to its own bucket before the API sees it) | until the API has handled the message, usually seconds | Deleted by the API. Mail for a deleted account or for an address nobody has is deleted the same way and never stored. |
+| The same, when the API was down as the message arrived | until the API is back: every 10 minutes it collects what Amazon stopped trying to deliver (older than 90 minutes) and stores it under its own key | Deleted by the API. Such a message reaches the customer as mail that could not be verified, unless `INBOUND_TRUST_STORED_VERDICTS` is on. |
+| The same, when the message cannot be read or handled at all | 7 days (`inbound_retention_days`) | Deleted by the bucket rule. |
+| A sign-in link that was not used | 15 minutes, then removed by the next daily run | The row held the email address and a hash of the link. |
+| A sign-in session | until sign-out or expiry (7 days without use) | Removed. |
+| The push notification address of a phone (an Expo token, with the profile and the sign-in that registered it) | until that sign-in signs out, someone else signs in on the phone, Expo reports the app gone, or the account is deleted | Removed. A session that only ran out does not remove it: cards that need an answer often come weeks after the app was last opened, and the notification says nothing but "Sepia needs you". |
+| A turn held back by the hold switch (a profile id and what woke the agent, no content) | until the hold is cleared | Queued again and removed. |
+| Finished background jobs (they hold a profile id and what woke the agent, no content) | one week when they completed, two when they failed (pg-boss defaults) | Removed by the job queue. |
+
+## What deletion cannot reach at once
+
+| What | Kept for | Why |
+|---|---|---|
+| Nightly database backups | 30 days (`backup_retention_days`) | A backup is one encrypted file and is not edited. Deleted data leaves the backups when they expire. If a backup is restored, deletions made after it are redone (`ops redo-deletions`, docs/deploy.md), for people with and without a Sepia mailbox. This needs the list of deletions from the database being replaced: if that database is lost, they cannot be redone. |
+| The tombstone of a deleted mailbox | 365 days | A keyed hash, never the address. It lets the API drop late broker mail for that address and never hand the address to someone else. |
+| A keyed hash of the deleted profile's id | 365 days, in the deletion log | It cannot be turned back into the id. It is how a restored backup is cleaned of that person again, mailbox or not. Deletions made before this was added left only the mailbox tombstone. |
+| The deletion log | no limit | One row per deletion: time, kind and row counts. No name or address, and no id (the keyed hash above is emptied after 365 days). |
+| Container logs | 5 files of 10 MB per container | Ids, counts and outcomes only. No names, addresses or message text. |
+| What brokers, the mail provider, the model provider and the app stores hold | their own periods | Outside Sepia's systems. Requests to model providers ask for no data collection and zero retention (`OPENROUTER_ZDR`, docs/CONVENTIONS.md). |
+
+## Not limited yet
+
+- A **possible** listing the person never answered stays, with its details and screenshot, until they answer or
+  delete the account. It may describe a stranger. Deciding when an unanswered question lapses is a product decision
+  that has not been made.
+- The marketing waitlist keeps an email address until the person signs up or asks to be removed.

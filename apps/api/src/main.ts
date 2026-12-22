@@ -14,6 +14,12 @@ if (env.mode !== 'cloud') {
   // Local modes migrate on boot; cloud runs `pnpm --filter @sepia/api migrate` as a deploy step.
   await runMigrations(env.databaseUrl)
 }
+// Said at every start, at error level, because the alternative is finding out from a customer.
+if (env.mode === 'cloud' && !env.operatorEmail) log.error('OPERATOR_EMAIL is not set: nobody is emailed when the service breaks')
+if (env.mode === 'self' && !['127.0.0.1', 'localhost', '::1'].includes(env.hostname)) {
+  // There is no sign-in in self mode. Inside Docker this is right (compose publishes the port on 127.0.0.1 only).
+  log.warn('self mode is listening beyond this computer; make sure the port is published on 127.0.0.1 only', { hostname: env.hostname })
+}
 await ensureLocalUser(deps)
 await startRuntime(deps)
 

@@ -98,11 +98,33 @@ services:
     image: sepia-browser:local
     restart: unless-stopped
     init: true
-    env_file:
-      - path: .env
-        required: false
+    # This container opens people-search and broker pages, which may be hostile. So it gets only the settings it
+    # reads, by name, and never the whole .env: in self mode that file holds the password of your own mailbox and the
+    # encryption key. A name without a value is taken from .env or the shell, and left unset when it is in neither.
+    # (.github/workflows/ci.yml runs scripts/check-compose.sh, which fails if a secret reaches this container.)
     environment:
-      MODE: ${MODE:-dev}
+      - MODE=${MODE:-dev}
+      - OPENROUTER_API_KEY
+      - OPENROUTER_ZDR
+      - OPENROUTER_PROVIDERS
+      - BROWSER_MODEL
+      - BROWSER_HEADLESS
+      - BROWSER_CONCURRENCY
+      - BROWSER_QUEUE_MAX
+      - BROWSER_MAX_STEPS
+      - BROWSER_COORDINATE_CLICKS
+      - BROWSER_CAPTCHA_ATTEMPTS
+      - BROWSER_BLOCK_PRIVATE
+      - BROWSER_PROVIDER
+      - BROWSER_SEARCH_FALLBACKS
+      - AGENTCORE_BROWSER_ID
+      - AGENTCORE_REGION
+      - BROWSER_CDP_URL
+      - BROWSER_CDP_HEADERS
+      - BROWSER_PERSON_WAIT_SECONDS
+      - BROWSER_USE_LOGGING_LEVEL
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     shm_size: "1gb" # Chromium needs more than Docker's 64 MB default
     ports:
       - "127.0.0.1:${BROWSER_PORT:-8790}:8790"

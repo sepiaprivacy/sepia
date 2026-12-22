@@ -20,8 +20,10 @@
 {$API_HOST} {
 	import security_headers
 	encode zstd gzip
+	# Nothing the API accepts is large: its own limits are 256 KB (1 MB for webhooks; apps/api/src/limits.ts). This is
+	# the outer wall, so an oversized request is refused here and never reaches the API's memory.
 	request_body {
-		max_size 25MB
+		max_size 2MB
 	}
 	reverse_proxy api:8787
 }

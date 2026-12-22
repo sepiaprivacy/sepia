@@ -99,7 +99,8 @@ blocked, or needs the customer) by broker and model, so the best model for forms
 
 1. **Sign up:** magic link. Profile: legal name, every email brokers may know (each confirmed by a link), and state.
 2. **Authorize:** a one-page signed authorization letting us act for them.
-3. **Mailbox:** `jordan.k7x2@yourbrand-mail.com` is created. Everything with brokers goes through it.
+3. **Mailbox:** a random address such as `m4c9e1a07b2.k7x2@yourbrand-mail.com` is created, with nothing of the
+   person's name in it. Everything with brokers goes through it.
 4. **Agent starts:**
    - **Day 1 onward:** 20–50 letters a day.
    - **Replies:** read and answered as they arrive.
@@ -116,7 +117,7 @@ blocked, or needs the customer) by broker and model, so the best model for forms
 | | Local (`MAIL_DRIVER=mailpit`) | Cloud (`MAIL_DRIVER=ses`) |
 |---|---|---|
 | Sending | Caught by Mailpit and viewable at `localhost:8025`; never reaches a broker | SES, from the customer's address |
-| Receiving | Reply in Mailpit, or `pnpm reply <ref> "<text>"` | SES receive rule stores the mail in S3 and notifies the app's `/inbound` endpoint |
+| Receiving | Reply in Mailpit, or `pnpm reply <ref> "<text>"` | SES receive rule stores the mail in S3 and notifies the app's `/inbound` endpoint. Amazon retries a failed notification for about an hour; what is still in the bucket after that (the API was down) is collected by the API itself and, by default, shown to the customer as unverified mail. Once handled, Amazon's copy is deleted |
 | Safety | — | `MAIL_REDIRECT_TO=you@…` on staging sends every letter to you instead |
 
 Sending and receiving are configured apart: `MAIL_OUTBOUND_DRIVER=postmark` sends through Postmark's HTTP API while
@@ -145,7 +146,8 @@ dependents, suppressed or deleted accounts, and an operator CLI. [marketing.md](
 - **Local:** `docker compose up`.
 - **Cloud:**
   - **The server:** a Lightsail instance with Docker.
-  - **Deploying:** `git pull && docker compose up -d`, or a GitHub Action that does it on every push to `main`.
+  - **Deploying:** a GitHub Action on every push to `main`: the checks run first (type check, unit tests, browser
+    service tests, a restore drill), then the images are built and the server restarted.
   - **Secrets:** an `.env` file on the server.
 - **One-time AWS resources:** SES domain, receive rule, S3 bucket and an IAM user. They are a checklist in
   `docs/aws-setup.md`, and can become a small OpenTofu file later.
@@ -236,13 +238,49 @@ dependents, the household and the account are deleted. A member or admin is just
 
 - **Database backups.** The nightly `pg_dump` in `s3://<files bucket>/backups/` is kept for 30 days
   (`backup_retention_days`) and is not edited: deleted data leaves backups when they expire, 30 days after deletion
-  at most. If a backup is ever restored, re-run deletions recorded after the backup's date (the deletion log has
-  times, not ids, so keep a list of deleted ids outside the database for that window if restores become routine).
-- **The SES inbound bucket.** Raw inbound mail is written there by SES and expires after 90 days
-  (`inbound_retention_days`); the app keeps no key to it per message, so deletion does not remove it early.
+  at most. Dumps are encrypted with `BACKUP_PASSPHRASE` before they leave the server. If a backup is restored,
+  everyone who deleted their data after it was taken is deleted again, with or without a Sepia mailbox, from the
+  keyed hashes of deleted profile ids and mailboxes kept by the database being replaced (`ops tombstones`, then
+  `ops redo-deletions`; [deploy.md](deploy.md) "Restore a backup"). If that database is lost, they cannot be.
+- **The SES inbound bucket** is no longer one of these. SES writes the original of each inbound message there
+  before the API sees it; the API deletes it as soon as it has handled the message (stored under its own key, or
+  dropped because the mailbox belongs to a deleted account or to nobody). Mail that arrived while the API was down
+  is collected from the bucket when it is back. Only what cannot be handled at all stays, for 7 days
+  (`inbound_retention_days`). `apps/api/src/inbound-copy.ts`, [retention.md](retention.md).
 - **Brokers and regulators** keep their own records of the requests we sent.
 - **Encryption:** PII uses one global key (`ENCRYPTION_KEY`), not per-profile keys, so there is no crypto-shredding.
   Deletion is row and file deletion. Per-profile keys would let deletion make backup copies unreadable at once.
+
+Every retention period, and what is and is not encrypted, is in [retention.md](retention.md).
+
+## 6d-2. Running it: sessions, limits, alerts and the hold switch
+
+- **Sessions.** A session is accepted only as the cookie value signed with `BETTER_AUTH_SECRET`; a token read from the
+  session table does not sign anyone in, and sign-in link tokens are stored hashed. Where or on what device someone
+  signed in is not kept. `apps/api/src/auth.ts`, tests in `apps/api/test/security.test.ts`.
+- **Limits.** Every request body is capped (256 KB; 1 MB for webhooks). Sign-in links, sign-ups, confirmation emails
+  and scans are rate limited. Signed-in routes answer only the app's own pages. `apps/api/src/limits.ts`.
+- **Long jobs.** Turns and scans keep a heartbeat instead of a short time limit: a turn that runs for an hour is not
+  started a second time, and a job whose worker died is retried within about a minute. A database lock per customer
+  (and per scan) backs this up. The lock is checked every 30 seconds: if its connection dropped, the turn is told to
+  stop before its next step, and the retry cannot start beside it in the same process. `apps/api/src/jobs.ts`,
+  `runtime.ts`.
+- **Alerts.** Every 10 minutes the API checks the job queue, the model, spend, its own error log, the mail webhooks,
+  the nightly backup, the browser service and the disk, and emails `OPERATOR_EMAIL` when something is wrong.
+  `apps/api/src/ops.ts`. It cannot report that the server itself is down: that needs a monitor outside it.
+- **The hold switch.** `pnpm --filter @sepia/api ops hold-letters on` (or `OUTBOUND_PAUSED=1`) stops every outgoing
+  letter, every new web form and every new agent turn at once, and a running turn before its next step, while
+  inbound mail is still received and stored. A refused letter is not recorded as failed: the request goes back, and
+  the turns that were skipped are queued again when the hold is cleared. A form already being filled still
+  finishes. [deploy.md](deploy.md).
+- **Push notifications** carry the same fixed words for every task and no personal data. A device is notified until
+  its sign-in signs out, someone else signs in on the same phone, or the account is deleted. A session that only ran
+  out does not end them: the card a customer must answer often comes weeks after they last opened the app, and the
+  notification is the only way they hear of it. The app registers the device again on every launch and sign-in.
+  `apps/api/src/push.ts`, `apps/app/src/lib/push.ts`.
+- **AI providers.** Every request to OpenRouter, from the agent and from the browser service, carries
+  `data_collection: deny`, zero data retention, and the `OPENROUTER_PROVIDERS` allow-list. If no provider meets the
+  rules the request fails. `packages/agent/src/harness.ts`, `services/browser/app/config.py`.
 
 ---
 
@@ -335,5 +373,6 @@ sepia/
 - A signed authorization from every customer. Registration as an authorized agent where required, such as the
   California Secretary of State.
 - A privacy policy and terms of service. Customer data export and deletion exist (section 6d); the privacy policy must
-  say what they cannot reach: backups for up to 30 days, raw inbound mail at SES for up to 90.
+  say what they cannot reach: backups for up to 30 days. Raw inbound mail at SES is now deleted once handled (7 days
+  at most), so the policy's "up to 90 days" can come down.
 - Healthy SES reputation: warm up gradually and keep an eye on bounces.

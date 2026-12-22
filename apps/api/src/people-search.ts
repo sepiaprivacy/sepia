@@ -436,6 +436,8 @@ export async function answerListing(deps: Deps, userId: string, listingId: strin
   if (!listing) return null
   const site = getSite(listing.siteId)
   if (!site) return null
+  // A rejected listing that retention has emptied (docs/retention.md) is only a hash now: there is nothing to confirm.
+  if (!listing.listingUrl) return null
   if (listing.taskId) {
     const task = await store.getTask(userId, listing.taskId)
     if (task?.status === 'open') await store.resolveTask(userId, task.id, isMe ? LISTING_ANSWERS.yes : LISTING_ANSWERS.no)

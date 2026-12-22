@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { mockAuth } from '../api/mock'
 import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
+import { registerPushIfGranted } from '../lib/push'
 import { authCallbackURL, authClient, clearLocalAuth } from './client'
 import { memory } from './memory'
 
@@ -54,6 +55,9 @@ function useHasAccount(signedIn: boolean): [boolean | undefined, (v: boolean) =>
 
 function NoSignIn({ children }: { children: ReactNode }) {
   const qc = useQueryClient()
+  useEffect(() => {
+    void registerPushIfGranted()
+  }, [])
   const value = useMemo<Session>(
     () => ({
       status: 'none',
@@ -139,6 +143,8 @@ function LiveSession({ children }: { children: ReactNode }) {
   useEffect(() => {
     // A new session (magic link return) changes what /api/me says.
     void qc.invalidateQueries()
+    // On every launch with a session and after every sign-in: this device belongs to this sign-in now (lib/push.ts).
+    if (email) void registerPushIfGranted()
   }, [email, qc])
   const value = useMemo<Session>(
     () => ({
