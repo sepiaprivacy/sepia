@@ -218,7 +218,10 @@ describe('what a reply may close', () => {
     expect((await s.runner.runTurn(USER, { type: 'tick' })).nextWakeAt).toBe(s.now() + 10 * HOUR)
     s.advance(2 * DAY)
     idle()
-    expect((await s.runner.runTurn(USER, { type: 'tick' })).nextWakeAt).toBe(s.now() + DAY)
+    // Older than a day: read again within a day at most (here tomorrow's letter run comes first), never hourly.
+    const third = (await s.runner.runTurn(USER, { type: 'tick' })).nextWakeAt!
+    expect(third).toBeGreaterThan(s.now() + 10 * HOUR)
+    expect(third).toBeLessThanOrEqual(s.now() + DAY)
     expect(s.store.tasks).toEqual([])
     s.advance(DAY)
     idle()
