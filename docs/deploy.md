@@ -197,8 +197,12 @@ repository. While the waitlist is on they may be empty, and both pages then carr
 yet. Once `PUBLIC_WAITLIST=false`, the site build fails with a message naming the missing variable: nobody signs up
 under terms that name no company.
 
-**Open sign-ups:** set the three legal variables above, set `WAITLIST_MODE=off` in `/opt/sepia/.env` and the
-repository variable `PUBLIC_WAITLIST=false`, then redeploy (push to `main`, or re-run the deploy workflow, so the site is rebuilt; `./deploy.sh` alone restarts the
+The API holds the same line on its side, because `WAITLIST_MODE` is the switch that really creates accounts: in cloud
+mode it refuses to start with `WAITLIST_MODE=off` until `COMPANY_POSTAL_ADDRESS` (the company's legal name and postal
+address) is set in `/opt/sepia/.env`.
+
+**Open sign-ups:** set the three legal variables above and `COMPANY_POSTAL_ADDRESS`, set `WAITLIST_MODE=off` in
+`/opt/sepia/.env` and the repository variable `PUBLIC_WAITLIST=false`, then redeploy (push to `main`, or re-run the deploy workflow, so the site is rebuilt; `./deploy.sh` alone restarts the
 API with the new `.env`). Invite links or an operator override that let one person past the waitlist are not built
 yet; until then, the owner tests with an account that already exists.
 

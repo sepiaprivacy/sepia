@@ -40,7 +40,10 @@ export interface Env {
     /** POSTMARK_BROADCAST_STREAM: webhook events from this stream are marketing events. */
     broadcastStream: string
   }
-  /** Waitlist (docs/deploy.md "Waitlist"). on: no new accounts, POST /api/waitlist collects emails. WAITLIST_MODE; on in cloud, off elsewhere. */
+  /**
+   * Waitlist (docs/deploy.md "Waitlist"). on: no new accounts, POST /api/waitlist collects emails. WAITLIST_MODE; on in
+   * cloud, off elsewhere. In cloud, off is refused at startup until COMPANY_POSTAL_ADDRESS names the company.
+   */
   waitlistMode: 'on' | 'off'
   /** WAITLIST_ALLOW: emails or domains that may still create an account while the waitlist is on (the team, testers). */
   waitlistAllow: string[]
@@ -93,6 +96,12 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   if (automations && !postalAddress) throw new Error('MARKETING_AUTOMATIONS=on needs COMPANY_POSTAL_ADDRESS: every marketing email must carry the postal address')
   const waitlistMode = raw.WAITLIST_MODE?.trim().toLowerCase() || (mode === 'cloud' ? 'on' : 'off')
   if (waitlistMode !== 'on' && waitlistMode !== 'off') throw new Error(`WAITLIST_MODE must be on or off (got ${raw.WAITLIST_MODE})`)
+  // This switch, not the site's PUBLIC_WAITLIST, is what really lets people create accounts. The site build refuses to
+  // open without a named company (apps/site/src/lib/legal.ts); the API holds the same line, so nobody can sign up
+  // under terms that name no company because only one of the two switches was flipped.
+  if (mode === 'cloud' && waitlistMode === 'off' && !postalAddress) {
+    throw new Error('WAITLIST_MODE=off opens sign-ups, and that needs COMPANY_POSTAL_ADDRESS: the legal name and postal address of the company that runs this service. Nobody may sign up under terms that name no company')
+  }
   const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
   if (mode !== 'cloud') siteOrigins.push('http://localhost:4321', 'http://127.0.0.1:4321')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
