@@ -18,9 +18,12 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
   const selfMailbox = 'me@example.com'
   const mail = new StubMailDriver({ domain: 'mail.localhost', selfMailbox: mode === 'self' ? selfMailbox : null })
   let agent!: StubAgentRunner
+  /** What wiring hands the agent runner (the billing checks among it), for tests of that hand-over. */
+  let agentDeps!: Parameters<NonNullable<Parameters<typeof createDeps>[1]>['agent'] & {}>[0]
   const deps = createDeps(
-    { MODE: mode, DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, ...opts.env },
-    { mail, agent: ({ store }) => (agent = new StubAgentRunner({ store })), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}) },
+    // BROWSER_STEP_COST_USD=0: the fake browser's steps are not model steps, so they cost nothing unless a test says so.
+    { MODE: mode, DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, BROWSER_STEP_COST_USD: '0', ...opts.env },
+    { mail, agent: (d) => ((agentDeps = d), (agent = new StubAgentRunner({ store: d.store }))), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}) },
   )
   await startRuntime(deps, { schedules: false })
   const app = createApp(deps)
@@ -77,6 +80,9 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
     mail,
     get agent() {
       return agent
+    },
+    get agentDeps() {
+      return agentDeps
     },
     call,
     callAs,
