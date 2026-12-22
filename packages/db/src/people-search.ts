@@ -177,9 +177,11 @@ export interface PeopleSearchStore {
   setNameChangedAt(userId: string, at: number): Promise<void>
   hasScan(userId: string): Promise<boolean>
   /** Notes that an account had a name searched. `name` is hashed here; only the hash is stored. */
-  recordSearchedName(accountId: string, profileId: string, name: string): Promise<void>
+  recordSearchedName(accountId: string, name: string): Promise<void>
   /** How many different names an account has had searched since a time, and whether this name is one of them. */
   searchedNames(accountId: string, since: number, name: string): Promise<{ count: number; known: boolean }>
+  /** Drops ledger entries not searched since `before` (the limit counts one year). */
+  forgetOldNames(before: number): Promise<number>
   saveAttestation(a: AttestationRecord): Promise<void>
   getAttestation(profileId: string): Promise<AttestationRecord | null>
   /** Delete every people-search row of a profile (files go with screenshots/<id>/). Returns counts. */
@@ -521,17 +523,20 @@ export function createPeopleSearchStore(
       const [row] = await db.select({ id: peopleSearchScans.id }).from(peopleSearchScans).where(eq(peopleSearchScans.userId, userId)).limit(1)
       return !!row
     },
-    async recordSearchedName(accountId, profileId, name) {
+    async recordSearchedName(accountId, name) {
       const t = now()
       await db
         .insert(peopleSearchNames)
-        .values({ accountId, nameKey: cipher.digest(nameKey(name)), profileId, firstAt: t, lastAt: t })
-        .onConflictDoUpdate({ target: [peopleSearchNames.accountId, peopleSearchNames.nameKey], set: { lastAt: t, profileId } })
+        .values({ accountId, nameKey: cipher.digest(nameKey(name)), firstAt: t, lastAt: t })
+        .onConflictDoUpdate({ target: [peopleSearchNames.accountId, peopleSearchNames.nameKey], set: { lastAt: t } })
     },
     async searchedNames(accountId, since, name) {
       const rows = await db.select({ key: peopleSearchNames.nameKey }).from(peopleSearchNames).where(and(eq(peopleSearchNames.accountId, accountId), gte(peopleSearchNames.lastAt, since)))
       const key = cipher.digest(nameKey(name))
       return { count: rows.length, known: rows.some((r) => r.key === key) }
+    },
+    async forgetOldNames(before) {
+      return (await db.delete(peopleSearchNames).where(lt(peopleSearchNames.lastAt, before)).returning({ k: peopleSearchNames.nameKey })).length
     },
     async saveAttestation(a) {
       const row = { profileId: a.profileId, byUserId: a.byUserId, relationship: a.relationship, version: a.version, text: a.text, ip: a.ip, at: a.at }
@@ -551,8 +556,11 @@ export function createPeopleSearchStore(
         peopleSearchListings: await n(peopleSearchListings),
         peopleSearchOptOuts: await n(peopleSearchOptOuts),
         peopleSearchProfiles: (await tx.delete(peopleSearchProfiles).where(eq(peopleSearchProfiles.userId, userId)).returning({ k: peopleSearchProfiles.userId })).length,
-        // Who this account had searched, and the statement made for this profile if it is a dependent.
-        peopleSearchNames: (await tx.delete(peopleSearchNames).where(sql`${peopleSearchNames.accountId} = ${userId} or ${peopleSearchNames.profileId} = ${userId}`).returning({ k: peopleSearchNames.nameKey })).length,
+        // The names this account had searched go with the account. Deleting a dependent does not take its entry off
+        // the account that vouched for it: otherwise one seat could be used to look up person after person. What stays
+        // is a keyed hash of the name, for a year (forgetOldNames).
+        peopleSearchNames: (await tx.delete(peopleSearchNames).where(eq(peopleSearchNames.accountId, userId)).returning({ k: peopleSearchNames.nameKey })).length,
+        // The statement made for this profile, if it is a dependent.
         dependentAttestations: (await tx.delete(dependentAttestations).where(eq(dependentAttestations.profileId, userId)).returning({ k: dependentAttestations.profileId })).length,
       }
     },

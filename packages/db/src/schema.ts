@@ -207,12 +207,12 @@ export const peopleSearchProfiles = pgTable('people_search_profiles', {
 
 /**
  * Which names an account has had searched, so one login cannot look up a different person every day. Keyed by the
- * account (the login; for a dependent, the adult who vouched for them). Only an HMAC of the normalized name is kept.
+ * account (the login; for a dependent, the adult who vouched for them). Only an HMAC of the normalized name is kept,
+ * and no profile id: deleting a dependent leaves nothing here that points to them, yet the name still counts.
  */
 export const peopleSearchNames = pgTable('people_search_names', {
   accountId: text('account_id').notNull(),
   nameKey: text('name_key').notNull(),
-  profileId: text('profile_id').notNull(),
   firstAt: ms('first_at').notNull(),
   lastAt: ms('last_at').notNull(),
 }, (t) => [primaryKey({ columns: [t.accountId, t.nameKey] })])

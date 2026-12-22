@@ -192,9 +192,10 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
   for (const userId of ids) {
     const customer = await deps.store.getCustomer(userId)
     if (!customer?.legalName || customer.status === 'paused') continue
+    // Deadlines do not wait for a scan: an opt-out whose confirmation email never came is settled every day.
+    await settleWaiting(deps, userId, now)
     const last = await deps.store.latestScan(userId)
     if (last?.status === 'running' && now - last.startedAt < STALE_SCAN_MS) continue
-    await settleWaiting(deps, userId, now)
     if (!last || now - (await lastFullScanAt(deps, userId, last)) >= RESCAN_INTERVAL_MS) {
       if (await startScan(deps, userId, 'scheduled')) queued++
       continue
@@ -209,6 +210,7 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
     if (failed.length && (await startScan(deps, userId, 'retry', failed.map((r) => r.siteId)))) queued++
   }
   const expired = await deps.store.expireUnanswered(now - UNANSWERED_KEEP_MS)
+  await deps.store.forgetOldNames(now - 366 * DAY)
   if (expired) deps.log.info('unanswered possible listings deleted', { expired })
   return queued
 }
