@@ -101,9 +101,15 @@ blocked, or needs the customer) by broker and model, so the best model for forms
    Email addresses are a choice: each one listed in letters is confirmed by a link (the sign-in address needs none),
    any can be removed, and none is required.
 2. **Authorize:** a one-page authorization, written by the API (`apps/api/src/authorization.ts`) and stored exactly as
-   signed. It can be withdrawn in Settings: that pauses the agent, deletes queued work and refuses every route that
-   would start work until a new one is signed. The legal name is locked once signed and changes only with a new
-   signature on the text for the new name.
+   signed. A signature carries the hash of the text that was on screen; one without it, or on other words, is
+   refused. Before it is signed nothing is done in the person's name: no agent turn runs, and "that's me" on an audit
+   listing is recorded and waits. It can be withdrawn in Settings: that pauses the agent, deletes queued work and
+   refuses everything that would start work until a new one is signed. That includes a card answer that would make
+   Sepia write to a broker (`apps/api/src/answers.ts` `workRefusal`: the same locks as an agent turn, so also while
+   paused and without a plan). Answers that only close or record are always taken. The legal name is locked once
+   signed and changes only with a new signature on the text for the new name. After a name change, listings found
+   under the old name that have no opt-out out are no longer treated as the person's, a scan still running is ended,
+   and the search runs again and asks again.
 3. **Mailbox:** `jordan.k7x2@yourbrand-mail.com` is created. Everything with brokers goes through it.
 4. **Agent starts:**
    - **Day 1 onward:** 20–50 letters a day.
@@ -258,8 +264,9 @@ dependents, the household and the account are deleted. A member or admin is just
 **What deletion cannot reach, stated honestly:**
 
 - **Work in flight.** A web form the browser is filling at the very moment of deletion is not cancelled: it may still
-  be submitted. No new step starts, and what the job writes is swept. Cancelling a running browser job needs a cancel
-  call the browser service does not have yet.
+  be submitted. Nothing new starts after it: the agent asks "may I still act?" before every letter, every reminder
+  and every form try (`packages/agent` `stopped`), not once per turn. What the job writes is swept. Cancelling a
+  running browser job needs a cancel call the browser service does not have yet.
 - **Database backups.** The nightly `pg_dump` in `s3://<files bucket>/backups/` is kept for 30 days
   (`backup_retention_days`) and is not edited: deleted data leaves backups when they expire, 30 days after deletion
   at most. If a backup is ever restored, re-run deletions recorded after the backup's date (the deletion log has
