@@ -3,7 +3,7 @@
 A service, hosted or run yourself, that asks data brokers to delete people's personal data. Each customer has an AI
 agent that works for them continuously. It sends the requests from a mailbox we host for them, reads and answers the
 replies, tries broker web forms in its own browser (in testing; a site's human check can stop a form), tracks
-deadlines and marks a request that is still refused as ready for a complaint, which the customer files. The customer
+deadlines and puts a request that is still refused into a complaint packet, which the customer files. The customer
 watches it on a dashboard. What is proven and what is not: ROADMAP.md.
 
 Design goals: **agent-first**, **cheap** (about $12/month for the server), **runs the same locally and in the cloud**, and
@@ -20,8 +20,8 @@ Design goals: **agent-first**, **cheap** (about $12/month for the server), **run
  │  ┌────────────────────────────────────────────────┐     ┌──────────────────────────────────┐    │
  │  │ API + dashboard (Hono + React)                 │     │ Browser Use agent                │    │
  │  │ Auth (Better Auth, magic link)                 │     │ + Playwright Chromium            │    │
- │  │ Scheduler (pg-boss: jobs + timers in Postgres) │     │ fills forms, solves CAPTCHAs,    │    │
- │  │ Agent runner: Pi harness ─ tools ─────────────────▶ │ submits, screenshots             │    │
+ │  │ Scheduler (pg-boss: jobs + timers in Postgres) │     │ fills forms, stops at a human    │    │
+ │  │ Agent runner: Pi harness ─ tools ─────────────────▶ │ check it cannot pass, screenshots│    │
  │  │   core (letters, laws, state machine) ✅       │     └──────────────────────────────────┘    │
  │  │   mail (send / inbound)                        │                                             │
  │  │   db (customer record)                         │     postgres                                │
@@ -268,7 +268,7 @@ dependents, suppressed or deleted accounts, and an operator CLI. [marketing.md](
 | Onboarding | Seed script | First-run setup wizard (the same screens, no account or authorization) | Sign up, profile, confirm emails, sign authorization, mailbox created, (payment later) |
 | Email | Mailpit (fake) | **Their own mailbox over SMTP and IMAP.** Ideally a new address made just for this (Gmail, Fastmail or iCloud with an app password). Failure notices in that mailbox are read as bounces. | SES mailbox on our mail domain |
 | AI | Our OpenRouter key | **Their** OpenRouter key, or any OpenAI-compatible server through `MODEL_BASE_URL` (Ollama and the like; experimental) | Our OpenRouter key |
-| Browser | Local Chromium | Local Chromium on their home connection, which triggers fewer CAPTCHAs than a server does | Chromium on the server |
+| Browser | Local Chromium | Local Chromium on their home connection | Chromium on the server |
 | Cost to us | — | Nothing | ~$12/mo plus usage ([costs.md](costs.md)) |
 
 The agent, the tools, `core` and the dashboard are identical in all three modes. Only the adapters for login, email
@@ -377,8 +377,10 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
 ## 6d-2. Running it: sessions, limits, alerts and the hold switch
 
 - **Sessions.** A session is accepted only as the cookie value signed with `BETTER_AUTH_SECRET`; a token read from the
-  session table does not sign anyone in, and sign-in link tokens are stored hashed. Where or on what device someone
-  signed in is not kept. `apps/api/src/auth.ts`, tests in `apps/api/test/security.test.ts`.
+  session table does not sign anyone in, and sign-in link tokens are stored hashed. Of where and on what device
+  someone signed in, only a device label ("Chrome on Mac") and the network part of the address are kept, so the
+  person can recognise their own devices in Settings and in a new sign-in notice; never the browser's own string or
+  the full address. `apps/api/src/auth.ts`, tests in `apps/api/test/security.test.ts`.
 - **Limits.** Every request body is capped (256 KB; 1 MB for webhooks). Sign-in links, sign-ups, confirmation emails
   and scans are rate limited. Signed-in routes answer only the app's own pages. `apps/api/src/limits.ts`.
 - **Long jobs.** Turns and scans keep a heartbeat instead of a short time limit: a turn that runs for an hour is not
@@ -430,9 +432,11 @@ confirmation, and re-checks monthly.
   that must never come out as a sure match (parent and child, spouse, twins, Jr/Sr, common and married names) are a
   table in `packages/core/test/match.test.ts`.
 - **Who may be searched** (`apps/api/src/identity.ts`): the account holder, and dependents an adult vouched for (the
-  statement is stored as shown). The legal name locks once signed or searched; changing it takes a new signature,
-  deletes what was found under the old name, and is allowed once in 90 days. One account may have six different names
-  searched in a year. Removal needs a signature that names the profile as it is now. None of this applies in `self`.
+  statement is stored as shown, encrypted). The legal name locks once the authorization is signed; changing it takes
+  a new signature on the text for the new name (`apps/api/src/profile.ts`), puts what was found under the old name
+  back to "not confirmed", searches again, and is allowed twice in 90 days (`NAME_CHANGES_PER_90_DAYS`). One account
+  may have six different names searched in a year. "That's me" before anything is signed is kept and waits; removal
+  needs a signature that names the profile as it is now. None of this applies in `self`.
 - **Scan job** (`apps/api/src/people-search.ts`, pg-boss `people-search-scan`, one scan per customer at a time, two
   sites at a time): searches every searchable site under the legal name, then under the other names and past cities
   the person listed (capped, only where the first search got an answer, and by plain code only: an extra search
@@ -536,7 +540,7 @@ sepia/
 |---|---|---|
 | 1 ✅ | Core and broker list | — |
 | 2 | Docker Compose, Postgres schema, mail adapters with Mailpit, Pi agent turn with tools, one test customer end to end locally | OpenRouter key |
-| 3 | Browser service: Browser Use and Chromium. Measure form and CAPTCHA success across models on real broker forms | OpenRouter key |
+| 3 | Browser service: Browser Use and Chromium. Measure, on real broker forms and across models, how often a form goes through and how often a human check stops it | OpenRouter key |
 | 4 | Dashboard and auth: signup, authorization, progress, activity feed, "Needs you" | — |
 | 5 | Cloud: Lightsail and SES, staging with redirected mail, then production | AWS account, mail domain |
 | 6 | Complaint packets, yearly re-requests, billing | Stripe (later) |

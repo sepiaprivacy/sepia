@@ -164,7 +164,7 @@ only about unclear ones. It is never read from `.env` (written there, it means `
 matching get your listings right, switch it on for your profile:
 
 ```sh
-pnpm --filter @sepia/api people-search mode <your profile id> auto
+pnpm --filter @sepia/api people-search mode local auto
 ```
 
 ### Use your own browser (recommended)

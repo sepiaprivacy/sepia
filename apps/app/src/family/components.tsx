@@ -8,7 +8,7 @@ import { space } from '../theme/tokens'
 
 export const ROLE_LABEL: Record<HouseholdRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 
-/** "131 closed · 74 waiting · 2 need them" (totals are all anyone sees of another adult). "Closed" is deletions, opt-outs and "no data held" together. */
+/** "131 removed · 74 waiting · 2 need them" (totals are all anyone sees of another adult). "Removed" is what brokers say they deleted or opted out; "no record found" is not in it. */
 export function TotalsLine({ totals, who }: { totals: NonNullable<HouseholdMember['totals']>; who: 'you' | 'them' }) {
   const { c } = useTheme()
   if (!totals.contacted) {
@@ -19,13 +19,13 @@ export function TotalsLine({ totals, who }: { totals: NonNullable<HouseholdMembe
     )
   }
   const items: [number, string, string?][] = [
-    [totals.removed, 'closed', c.group.removed],
+    [totals.removed, 'removed', c.group.removed],
     [totals.waiting, 'waiting'],
     [totals.contacted, 'contacted'],
   ]
   return (
     <View style={{ gap: 6 }}>
-      <View style={{ height: 6, borderRadius: 6, backgroundColor: c.sunken, overflow: 'hidden', flexDirection: 'row' }} accessibilityLabel={`${totals.removed} of ${totals.contacted} requests closed`}>
+      <View style={{ height: 6, borderRadius: 6, backgroundColor: c.sunken, overflow: 'hidden', flexDirection: 'row' }} accessibilityLabel={`${totals.removed} of ${totals.contacted} brokers say they deleted the data or opted out`}>
         <View style={{ flex: totals.removed, backgroundColor: c.group.removed }} />
         <View style={{ flex: totals.waiting, backgroundColor: c.group.waiting, opacity: 0.55 }} />
         <View style={{ flex: Math.max(0, totals.contacted - totals.removed - totals.waiting) }} />
