@@ -120,6 +120,27 @@ describe('on hold', () => {
     expect(s.store.messages.find((m) => m.id === id)).toMatchObject({ classifiedAs: 'acknowledged', handled: true })
   })
 
+  it('a confirmation link that arrived on hold is opened when work resumes', async () => {
+    let paid = true
+    const s = await started({ removal: () => paid })
+    paid = false
+    const link = 'https://acme-data.com/confirm?t=abc'
+    const id = await s.replyFrom('acme', `Please click the link below to confirm your request.\n${link}`)
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'verify_link', quote: 'Please click the link below to confirm your request.' }), say('Filed.'))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    expect(s.browser.calls).toHaveLength(0) // nothing is opened on hold
+    expect((await s.requestFor('acme')).state).toBe('sent')
+
+    paid = true
+    const acme = await s.requestFor('acme')
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'verify_link', quote: 'Please click the link below to confirm your request.' }), call('open_verification_link', { ref: acme.ref, url: link }), say('Done.'))
+    const res = await s.runner.runTurn(USER, { type: 'tick' })
+    expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['read_inbox', true], ['record_reply', true], ['open_verification_link', true]])
+    expect(s.browser.calls.map((c) => c.url)).toEqual([link])
+    expect((await s.requestFor('acme')).state).toBe('sent')
+    expect(s.store.messages.find((m) => m.id === id)!.handled).toBe(true)
+  })
+
   it('on hold and over the spend cap, mail waits and no model runs', async () => {
     let paid = true
     const s = await started({ removal: () => paid })
