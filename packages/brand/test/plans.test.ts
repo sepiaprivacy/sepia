@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparison, COMPETITORS, FEATURES, HIGHLIGHT_LABEL, isSoon, LIMITS, phoneAppsSoon, PLANS, TESTING, type Competitor } from '../src/index.ts'
+import { comparison, COMPETITORS, FEATURES, HIGHLIGHT_LABEL, isSoon, LIMITS, optOutsSoon, phoneAppsSoon, PLANS, TESTING, type Competitor } from '../src/index.ts'
 
 const copy = [...FEATURES.map((f) => f.label), ...PLANS.flatMap((p) => [p.tagline, p.cta]), ...LIMITS, HIGHLIGHT_LABEL]
 
@@ -9,6 +9,8 @@ describe('the plan table says only what the product does', () => {
       expect(line, line).not.toMatch(/CAPTCHAs? included|every people-search|most (popular|chosen)|keeps? (it|you) removed|registered[- ]broker report/i)
       // A plan can say what Sepia does (asks, writes, follows up), never that the data is gone.
       expect(line, line).not.toMatch(/\bremoves (it|them|everything)\b|\bguarantee/i)
+      // A broker may never answer: Sepia follows up, it cannot promise an answer.
+      expect(line, line).not.toMatch(/to an answer|until (it is|they are) answered/i)
     }
   })
 
@@ -28,6 +30,14 @@ describe('the plan table says only what the product does', () => {
       for (const id of ['sepia', 'family', 'self'] as const) expect(row!.plans[id]).toBe(TESTING)
       expect(row!.plans.free).toBe(false)
     }
+  })
+
+  it('marks both opt-out rows soon together, and says so in the limits, until the hosted service submits them', () => {
+    const rows = FEATURES.filter((f) => /opt-out/i.test(f.label))
+    expect(rows.map((f) => f.soon === true)).toEqual([optOutsSoon(), optOutsSoon()])
+    expect(LIMITS.some((l) => /does not send people-search opt-outs yet/.test(l))).toBe(optOutsSoon())
+    // Either way the buyer learns that some opt-outs cannot be finished.
+    expect(LIMITS.join(' ')).toMatch(/phone call, a text message or an account/)
   })
 
   it('says there are no phone apps for as long as that row is marked soon', () => {
@@ -60,7 +70,7 @@ describe('the comparison with other services', () => {
     const table = comparison(brokers, rows)
     expect(table.map((r) => r.name)).toEqual(['Sepia Privacy', 'Checked'])
     expect(table[0]).toMatchObject({ price: '$69', family: '$149 for 4', openSource: true })
-    expect(table[0]!.coverage).toBe(`Letters to ${brokers} companies; people-search opt-outs ${TESTING}`)
+    expect(table[0]!.coverage).toBe(`Letters to ${brokers} companies; people-search opt-outs ${optOutsSoon() ? 'coming soon' : TESTING}`)
     expect(table[0]!.rescans).toMatch(/people-search sites only/)
   })
 })

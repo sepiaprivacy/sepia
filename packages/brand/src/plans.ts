@@ -27,7 +27,7 @@ export const HIGHLIGHT_LABEL = 'Removal included'
 
 export const PLANS: PlanInfo[] = [
   { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'Check the people-search sites Sepia can read for listings about you.', people: 'You', cta: 'Run my free audit' },
-  { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'or $8/month', tagline: 'Sepia writes to the brokers on its list and follows each request to an answer.', people: 'You', cta: 'Start removal', highlight: true },
+  { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'or $8/month', tagline: 'Sepia writes to the brokers on its list and follows up on each request.', people: 'You', cta: 'Start removal', highlight: true },
   { id: 'family', name: 'Sepia Family', price: '$149/year', priceNote: 'or $15/month', tagline: 'Everything in Sepia Privacy, for your household.', people: 'Up to 4 people', cta: 'Cover my family' },
   { id: 'self', name: 'Self-hosted', price: 'Free', priceNote: 'open source', tagline: 'Run the whole thing yourself. Your machine, your keys.', people: 'You', cta: 'Get the code' },
 ]
@@ -51,7 +51,9 @@ const paid = (v: Cell = true): Record<PlanId, Cell> => ({ free: false, sepia: v,
 
 export const FEATURES: Feature[] = [
   { group: 'See it', label: 'Audit of the people-search sites Sepia can read with plain code', plans: all(true) },
-  { group: 'See it', label: 'A screenshot of each results page, and of up to 3 listings per site', plans: all(true) },
+  // Only the listing screenshots are shown to the customer. The results-page screenshot is saved, and no screen or
+  // export shows it yet, so the row does not offer it.
+  { group: 'See it', label: 'A screenshot of up to 3 listings per site that may be you', plans: all(true) },
   { group: 'See it', label: 'Every site named in your report, including the ones not scanned', plans: all(true) },
   { group: 'See it', label: 'Search of the other people-search sites in the catalog', plans: paid(TESTING) },
   { group: 'See it', label: 'Data breach check for your emails', plans: all(true), soon: true },
@@ -61,11 +63,13 @@ export const FEATURES: Feature[] = [
   { group: 'Remove it', label: 'Never asks for an ID document, and never sends one', plans: all(true) },
   { group: 'Remove it', label: 'A private Sepia mailbox for broker replies', plans: { free: false, sepia: true, family: true, self: 'your own mailbox' } },
   { group: 'Remove it', label: 'Web forms for brokers that take no email', plans: paid(TESTING) },
-  { group: 'Remove it', label: 'People-search opt-outs, after you confirm a listing is you', plans: paid(TESTING) },
+  // Built, and off on the hosted service: PEOPLE_SEARCH_MODE defaults to dry_run, which submits nothing. The two
+  // opt-out rows lose `soon` in the commit that makes `approve` the hosted default (a test in apps/site holds this).
+  { group: 'Remove it', label: 'People-search opt-outs, after you confirm a listing is you', plans: paid(TESTING), soon: true },
 
   { group: 'Follow through', label: 'Deadlines tracked, with a reminder and a final notice, where a privacy law sets one', plans: paid() },
   { group: 'Follow through', label: 'Monthly re-check of people-search sites', plans: paid() },
-  { group: 'Follow through', label: 'A listing that comes back after an opt-out is opened again', plans: paid(TESTING) },
+  { group: 'Follow through', label: 'A listing that comes back after an opt-out is opened again', plans: paid(TESTING), soon: true },
   // Today a refused request is only marked "ready for a complaint". The packet (dated letters, delivery records,
   // replies, the regulator's filing link) is not built. Sepia never files: the customer does.
   { group: 'Follow through', label: 'Complaint packet for the regulator, ready for you to file', plans: paid(), soon: true },
@@ -82,6 +86,8 @@ export const FEATURES: Feature[] = [
 export const isSoon = (label: RegExp): boolean => FEATURES.some((f) => f.soon === true && label.test(f.label))
 /** The complaint packet is not built yet (see the row above). */
 export const packetSoon = (): boolean => isSoon(/complaint packet/i)
+/** The hosted service does not submit people-search opt-outs yet (see the row above). */
+export const optOutsSoon = (): boolean => isSoon(/^People-search opt-outs/)
 /** The store apps are not out yet. */
 export const phoneAppsSoon = (): boolean => isSoon(/iPhone and Android/i)
 
@@ -91,7 +97,9 @@ export const LIMITS: string[] = [
   'It cannot promise to get through a site’s human check (CAPTCHA). When a check stops a form, the attempt is recorded and tried again later.',
   'It does not file regulator complaints. You file them yourself.',
   'It does not ask a broker again once that broker has answered. Only people-search sites are re-checked each month.',
-  'It cannot finish an opt-out that needs a phone call, a text message or an account on the site.',
+  optOutsSoon()
+    ? 'It does not send people-search opt-outs yet. It finds the listings and shows them to you. It will not be able to finish an opt-out that needs a phone call, a text message or an account on the site.'
+    : 'It cannot finish an opt-out that needs a phone call, a text message or an account on the site.',
 ]
 // A limit that goes away with its row: listed only while the row is still `soon`.
 if (phoneAppsSoon()) LIMITS.push('There are no iPhone or Android apps yet. The web app works in a phone browser.')
@@ -139,7 +147,7 @@ export function comparison(brokers: string, rows: readonly Competitor[] = COMPET
   const sepia: Competitor = {
     name: 'Sepia Privacy',
     price: single.price.replace('/year', ''),
-    coverage: `Letters to ${brokers} companies; people-search opt-outs ${TESTING}`,
+    coverage: `Letters to ${brokers} companies; people-search opt-outs ${optOutsSoon() ? 'coming soon' : TESTING}`,
     family: `${family.price.replace('/year', '')} for 4`,
     openSource: true,
     rescans: 'Monthly, people-search sites only',
