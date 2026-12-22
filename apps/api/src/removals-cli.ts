@@ -11,6 +11,7 @@
 // `retry` needs the API running: its worker runs the agent turns this queues.
 
 import { writeFile } from 'node:fs/promises'
+import { readConfig } from '@sepia/agent'
 import { brokers } from '@sepia/broker-data'
 import { closeDb, createCipher, createDb, createStore } from '@sepia/db'
 import { loadDotEnv, loadEnv } from './env.ts'
@@ -47,7 +48,11 @@ try {
     const n = await requeueStuck(store, (userId) => jobs.enqueueTurn(userId, { type: 'tick' }), target!, names)
     await jobs.stop()
     console.log(n ? `re-queued ${n} request${n === 1 ? '' : 's'}; the running API picks them up` : `nothing stuck matches ${target}`)
-  } else console.log(removalReport(await store.removalHealth(), names, command === 'all'))
+  } else {
+    const config = readConfig(env.raw)
+    const caps = { monthUsd: config.spendCapMonthUsd, yearUsd: config.spendCapYearUsd }
+    console.log(removalReport(await store.removalHealth(caps), names, command === 'all', caps))
+  }
 } catch (err) {
   console.error(err instanceof Error ? err.message : err)
   process.exitCode = 1

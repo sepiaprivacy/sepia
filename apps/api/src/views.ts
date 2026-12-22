@@ -16,7 +16,7 @@ export const STATES: Record<RequestState, { group: Group; label: string }> = {
   // Sepia's own work, not the customer's: nothing here is theirs to do.
   form_needed: { group: 'waiting', label: 'Filling their web form' },
   verify_needed: { group: 'waiting', label: 'Confirming the request' },
-  stuck: { group: 'stuck', label: 'On our list to fix' },
+  stuck: { group: 'stuck', label: 'We could not finish this one' },
   complaint_ready: { group: 'stuck', label: 'Ready for a complaint' },
   bounced: { group: 'stuck', label: 'Could not reach the broker' },
   deleted: { group: 'removed', label: 'Deleted' },
@@ -30,11 +30,13 @@ export const STATES: Record<RequestState, { group: Group; label: string }> = {
 export const STUCK_LABEL: Record<StuckReason, string> = {
   form_not_found: 'No web form found on their site yet',
   form_blocked: 'Their web form asks for something we do not give',
-  form_needs_detail: 'Their web form requires a detail we do not have',
+  form_wants_authorization: 'Their web form asks for a document we do not upload',
+  form_needs_detail: 'Their web form requires a detail we do not give',
   form_failing: 'Their web form keeps failing',
-  form_unconfirmed: 'Web form sent, not confirmed by them',
+  form_unconfirmed: 'Web form may have been sent, not confirmed by them',
   id_demanded: 'Their web form demands an ID document',
   verify_failed: 'Their confirmation link did not work',
+  verify_link_offsite: 'Their confirmation link is not on their own site',
   no_address: 'No address for their web form',
 }
 
