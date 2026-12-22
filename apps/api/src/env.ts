@@ -33,6 +33,13 @@ export interface Env {
   billingMode: 'beta' | 'live'
   revenuecatSecretKey: string | null
   revenuecatWebhookAuth: string | null
+  /**
+   * BILLING_SANDBOX: do test purchases (a store's sandbox, Stripe test mode) count as a plan? `off` in cloud unless
+   * set (a test purchase never unlocks the production service), `on` elsewhere.
+   */
+  billingSandbox: boolean
+  /** BILLING_SANDBOX_ALLOW: emails or domains whose test purchases count even when it is off (the App Review account, the team). */
+  billingSandboxAllow: string[]
   /** Opt-in product email (docs/marketing.md). */
   marketing: {
     /** COMPANY_POSTAL_ADDRESS: printed in every marketing email (CAN-SPAM). Empty: nothing is sent. */
@@ -68,6 +75,15 @@ export interface Env {
 /** Load the repo-root `.env` (docs/CONVENTIONS.md) if present. Variables already set win. */
 export function loadDotEnv(path = resolve(import.meta.dirname, '../../../.env')): void {
   if (existsSync(path)) process.loadEnvFile(path)
+}
+
+const on = (v: string | undefined) => /^(on|1|true|yes)$/i.test(v?.trim() ?? '')
+/** A comma-separated list of emails or domains (`@example.com` and `example.com` both mean the domain). */
+const list = (v: string | undefined) => (v ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean)
+/** Is this address on such a list? */
+export const listed = (email: string, allow: readonly string[]): boolean => {
+  const e = email.trim().toLowerCase()
+  return allow.some((a) => (a.includes('@') ? a === e : e.endsWith(`@${a}`)))
 }
 
 const DEV_SECRET ='sepia-dev-only-secret-change-me-0000000000'
@@ -110,6 +126,12 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   if (automations && !postalAddress) throw new Error('MARKETING_AUTOMATIONS=on needs COMPANY_POSTAL_ADDRESS: every marketing email must carry the postal address')
   const waitlistMode = raw.WAITLIST_MODE?.trim().toLowerCase() || (mode === 'cloud' ? 'on' : 'off')
   if (waitlistMode !== 'on' && waitlistMode !== 'off') throw new Error(`WAITLIST_MODE must be on or off (got ${raw.WAITLIST_MODE})`)
+  // Open sign-ups while nothing is charged would give every new account the whole paid service at our cost.
+  if (mode === 'cloud' && waitlistMode === 'off' && billingMode === 'beta' && !on(raw.ALLOW_OPEN_BETA)) {
+    throw new Error('WAITLIST_MODE=off with BILLING_MODE=beta opens sign-ups while every account is treated as paid. Set BILLING_MODE=live, keep the waitlist on (WAITLIST_ALLOW lets testers in), or set ALLOW_OPEN_BETA=1 to accept the cost.')
+  }
+  const billingSandbox = raw.BILLING_SANDBOX?.trim().toLowerCase() || (mode === 'cloud' ? 'off' : 'on')
+  if (billingSandbox !== 'on' && billingSandbox !== 'off') throw new Error(`BILLING_SANDBOX must be on or off (got ${raw.BILLING_SANDBOX})`)
   const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
   if (mode !== 'cloud') siteOrigins.push('http://localhost:4321', 'http://127.0.0.1:4321')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
@@ -138,6 +160,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     billingMode: billingMode as Env['billingMode'],
     revenuecatSecretKey: raw.REVENUECAT_SECRET_KEY?.trim() || null,
     revenuecatWebhookAuth: raw.REVENUECAT_WEBHOOK_AUTH?.trim() || null,
+    billingSandbox: billingSandbox === 'on',
+    billingSandboxAllow: list(raw.BILLING_SANDBOX_ALLOW),
     marketing: {
       postalAddress,
       automations,
@@ -145,7 +169,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
       broadcastStream: raw.POSTMARK_BROADCAST_STREAM?.trim() || 'product-updates',
     },
     waitlistMode: waitlistMode as Env['waitlistMode'],
-    waitlistAllow: (raw.WAITLIST_ALLOW ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean),
+    waitlistAllow: list(raw.WAITLIST_ALLOW),
     siteOrigins,
     operatorEmail: raw.OPERATOR_EMAIL?.trim() || null,
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),

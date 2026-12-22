@@ -1,5 +1,5 @@
 ---
-import { brand, COMPETITORS, FEATURES, PLANS, type Cell } from '@sepia/brand'
+import { brand, COMPETITORS, FEATURES, PACE_NOTE, PLANS, type Cell } from '@sepia/brand'
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import PlanGrid from '../components/PlanGrid.astro'
@@ -37,7 +37,7 @@ const jsonLd = [{
       <div class="notes">
         <div>
           <h3 class="label label--lg">Yearly or monthly</h3>
-          <p>{paidPlans.map((p) => `${p.name} is ${p.price}, or ${monthly(p)} billed monthly`).join('. ')}. Yearly is cheaper because removal is a yearly job: brokers buy fresh copies of your data, and the monthly re-scans are what keep you off the market.</p>
+          <p>{paidPlans.map((p) => `${p.name} is ${p.price}, or ${monthly(p)} billed monthly`).join('. ')}. Yearly is cheaper because removal is a yearly job: brokers buy fresh copies of your data, and the monthly re-scans are what keep you off the market. {PACE_NOTE}</p>
         </div>
         <div>
           <h3 class="label label--lg">Sepia Family</h3>
@@ -45,7 +45,7 @@ const jsonLd = [{
         </div>
         <div>
           <h3 class="label label--lg">Self-hosted is really free</h3>
-          <p>Same agent, same letters, on your own computer with your own mailbox and AI key. You pay your model provider directly, usually a few dollars in the first month. <a href="/self-host">How to run it</a></p>
+          <p>Same agent, same letters, on your own computer with your own mailbox and AI key. You pay your model provider directly. By default Sepia stops at $3 of model calls in any 30 days, and you can raise that limit. <a href="/self-host">How to run it</a></p>
         </div>
       </div>
     </div>

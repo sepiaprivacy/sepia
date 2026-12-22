@@ -8,6 +8,7 @@ import { brokers, lettersFor, type BrokerRecord } from '@sepia/broker-data'
 import type { LetterPreview } from '@sepia/contracts'
 import { letter, newRef, newRequest, type Request } from '@sepia/core'
 import type { Customer } from '@sepia/db'
+import { removalAccess } from './billing.ts'
 import { startScan } from './people-search.ts'
 import { BROKERS, brokerSite, onboardingStep } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -64,7 +65,7 @@ export async function advance(deps: Deps, userId: string): Promise<Customer> {
       ref: null,
       kind: 'approve_first_letters',
       title: 'Approve your first letters',
-      body: `Your agent is ready to write to ${seeded} data brokers from ${mailbox}, ${readConfig(deps.env.raw).lettersPerDay} a day. Approve to start.`,
+      body: `Your agent is ready to write to ${seeded} data brokers from ${mailbox}, a batch every day. Approve to start.`,
       options: ['Approve'],
     })
   }
@@ -81,7 +82,9 @@ const DIRECTORY = createBrokerDirectory()
  * the approval screen is the letter that goes out, word for word.
  */
 export async function letterPreview(deps: Deps, userId: string): Promise<LetterPreview> {
-  const perDay = readConfig(deps.env.raw).lettersPerDay
+  // The pace of the plan in effect: a plan paid by the month sends fewer first letters a day (docs/billing.md).
+  const config = readConfig(deps.env.raw)
+  const perDay = (await removalAccess(deps, userId)).period === 'monthly' ? config.lettersPerDayMonthly : config.lettersPerDay
   const [profile, requests] = await Promise.all([deps.store.getProfile(userId), deps.store.listRequests(userId)])
   if (!profile) return { letter: null, first: [], perDay, total: 0 }
   const queue = letterQueue(DIRECTORY, requests, profile.jurisdiction)

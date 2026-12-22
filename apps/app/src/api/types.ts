@@ -116,7 +116,7 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   owner_must_transfer_or_remove: '',
   dependents_need_confirmation: '',
   scan_running: 'A scan is already running. It takes a few minutes.',
-  scan_rate_limited: 'You can start a scan once a day. Your agent also re-scans every month on its own.',
+  scan_rate_limited: 'You can start a scan once a day.',
   profile_incomplete: 'Add your legal name, city and state first, so we know who to look for.',
   billing_unavailable: "We couldn't reach the billing service. Your purchase is safe; try again in a minute.",
 }

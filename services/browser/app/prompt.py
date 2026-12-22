@@ -199,7 +199,7 @@ Allowed values (the ONLY text you may type into the page; keys describe what eac
    checks that it is on the page, and a submit without it is not counted. If the page shows an error after
    submitting, report it with outcome failed or blocked; do not resubmit.
 
-Finish with the done action: outcome, notes (short), confirmation, captcha, missing.
+Finish with the done action: outcome, notes (short), confirmation, captcha, missing{', picked, fitting' if req.identify else ''}.
 """.strip()
 
 
@@ -216,7 +216,7 @@ the link again and do not navigate away.
 Allowed values (the ONLY text you may type into the page; keys describe what each value is):
 {_render_values(req.values)}
 
-How to do it:
+{_identify_section(req.identify)}How to do it:
 1. Read the page. If it already says the request is confirmed, verified or received, finish with outcome submitted
    and copy that sentence into confirmation, word for word.
 2. If it shows a button that confirms the request ("Confirm", "Verify", "Yes, this is my request", "Remove", "Opt

@@ -201,7 +201,8 @@ Guardrails, before anything ships:
 | Tests and type check before every deploy | built | `.github/workflows/ci.yml`; protecting `main` is a GitHub setting |
 | Key rotation: re-encrypt rows and files under a new `ENCRYPTION_KEY` | next | Without it a leaked key cannot be replaced |
 | Collect inbound mail that arrived while the API was down | built | Amazon retries for about an hour; after that the API reads what is left in the inbound bucket itself (`apps/api/src/inbound-copy.ts`). Such mail is unverified unless `INBOUND_TRUST_STORED_VERDICTS=1`, which waits for a check against a real SES object |
-| Cost per customer per month (models, browser time, email) tracked | next | Keeps $69/year honest |
+| Model cost per customer tracked and capped | built | Spend ledger, caps of $3 in 30 days and $25 in 12 months, weekly operator report. Nothing measured on a real customer yet: [costs.md](costs.md) |
+| Browser time and email cost per customer tracked | next | Not in the ledger yet |
 | Independent security review before paid launch | later | |
 | zod 4 migration | later | |
 | A bot GitHub account for automated pushes | later | Keeps personal accounts out of public logs |

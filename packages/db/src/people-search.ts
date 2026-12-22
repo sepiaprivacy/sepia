@@ -3,7 +3,7 @@
 // agent's tools. Every query filters by the profile id. PII is encrypted; listing URLs are found by an HMAC.
 
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm'
 import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput } from '@sepia/contracts'
 import { nameParts } from '@sepia/core'
 import type { Db } from './client.ts'
@@ -24,7 +24,7 @@ export interface ScanRecord {
   id: string
   trigger: ScanTrigger
   mode: PeopleSearchMode
-  status: 'running' | 'done' | 'failed'
+  status: 'queued' | 'running' | 'done' | 'failed'
   sitesTotal: number
   sitesSearched: number
   /** Model spend of the scan, in dollars. */
@@ -158,13 +158,17 @@ export interface PeopleSearchStore {
   /** Operator only (scripts/people-search-mode.ts): never exposed through the API. */
   setModeOverride(userId: string, mode: PeopleSearchMode | null): Promise<void>
   createScan(userId: string, s: { trigger: ScanRecord['trigger']; mode: PeopleSearchMode; sitesTotal: number }): Promise<string>
-  updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'finishedAt' | 'costUsd'>>): Promise<void>
+  updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'startedAt' | 'finishedAt' | 'costUsd'>>): Promise<void>
   latestScan(userId: string): Promise<ScanRecord | null>
   /** Start of the newest scan that searched every site (manual or scheduled, not a retry). */
   latestFullScanAt(userId: string): Promise<number | null>
+  /** Retry scans queued since a time (the retries a full scan has had). */
+  retryScansSince(userId: string, since: number): Promise<number>
   addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null; steps?: number; costUsd?: number | null; reason?: string; queries?: SiteQuery[] }): Promise<string>
   /** The newest result per site. */
   latestSiteResults(userId: string): Promise<SiteResultRecord[]>
+  /** When each site was last really searched for this profile. Results with one of `notSearched` outcomes do not count. */
+  lastSearchedAt(userId: string, notSearched: readonly string[]): Promise<Map<string, number>>
   /** Insert or refresh a listing (by profile, site and URL). Returns the record and what it was before. */
   upsertListing(
     userId: string,
@@ -243,6 +247,8 @@ export function createPeopleSearchStore(
   files: { put(key: string, data: Uint8Array): Promise<string | null>; delete?(key: string): Promise<void>; deletePrefix?(prefix: string): Promise<number> },
   now: () => number,
   defaultMode: PeopleSearchMode,
+  /** Throws when the profile is being deleted or is gone: a scan still running then stores nothing more. */
+  alive: (userId: string) => Promise<void> = async () => {},
 ): PeopleSearchStore {
   const encJson = (v: unknown) => cipher.encrypt(JSON.stringify(v))
   const decJson = <T>(v: string): T => JSON.parse(cipher.decrypt(v)) as T
@@ -388,6 +394,7 @@ export function createPeopleSearchStore(
       return row ? toListing(row) : null
     },
     async upsertListing(userId, l) {
+      await alive(userId)
       const listingKey = cipher.digest(`${l.siteId}|${normalizeListingUrl(l.listingUrl)}`)
       const [existing] = await db
         .select()
@@ -435,8 +442,9 @@ export function createPeopleSearchStore(
     },
 
     async createScan(userId, s) {
+      await alive(userId)
       const scanId = id('scan')
-      await db.insert(peopleSearchScans).values({ id: scanId, userId, trigger: s.trigger, mode: s.mode, status: 'running', sitesTotal: s.sitesTotal, startedAt: now() })
+      await db.insert(peopleSearchScans).values({ id: scanId, userId, trigger: s.trigger, mode: s.mode, status: 'queued', sitesTotal: s.sitesTotal, startedAt: now() })
       return scanId
     },
     async updateScan(userId, scanId, { costUsd, ...rest }) {
@@ -457,7 +465,15 @@ export function createPeopleSearchStore(
         .limit(1)
       return row?.at ?? null
     },
+    async retryScansSince(userId, since) {
+      const [row] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(peopleSearchScans)
+        .where(and(eq(peopleSearchScans.userId, userId), eq(peopleSearchScans.trigger, 'retry'), sql`${peopleSearchScans.startedAt} >= ${since}`))
+      return row?.n ?? 0
+    },
     async addSiteResult(userId, scanId, siteId, r) {
+      await alive(userId)
       const rid = id('psr')
       // A results page shows every namesake, so only the newest one per site is kept: the folder is emptied first.
       const safe = /^[A-Za-z0-9_-]+$/.test(userId) && /^[a-z0-9-]+$/.test(siteId)
@@ -477,8 +493,17 @@ export function createPeopleSearchStore(
         .orderBy(peopleSearchResults.siteId, desc(peopleSearchResults.at))
       return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), queries: r.queries ? decJson<SiteQuery[]>(r.queries) : [], screenshotKey: r.screenshotKey, at: r.at }))
     },
+    async lastSearchedAt(userId, notSearched) {
+      const rows = await db
+        .select({ siteId: peopleSearchResults.siteId, at: sql<string>`max(${peopleSearchResults.at})` })
+        .from(peopleSearchResults)
+        .where(and(eq(peopleSearchResults.userId, userId), notInArray(peopleSearchResults.outcome, [...notSearched])))
+        .groupBy(peopleSearchResults.siteId)
+      return new Map(rows.map((r) => [r.siteId, Number(r.at)]))
+    },
 
     async addOptOutRun(userId, listingId, run) {
+      await alive(userId)
       const rid = id('pso')
       const screenshotKey = await shot(userId, rid, run.result.screenshot)
       await db.insert(peopleSearchOptOuts).values({
@@ -505,7 +530,7 @@ export function createPeopleSearchStore(
     },
 
     async profilesWithScans() {
-      const rows = await db.selectDistinct({ userId: peopleSearchScans.userId }).from(peopleSearchScans).where(sql`${peopleSearchScans.status} <> 'running'`)
+      const rows = await db.selectDistinct({ userId: peopleSearchScans.userId }).from(peopleSearchScans).where(sql`${peopleSearchScans.status} not in ('queued', 'running')`)
       return rows.map((r) => r.userId)
     },
 

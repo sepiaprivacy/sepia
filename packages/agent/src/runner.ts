@@ -1,24 +1,41 @@
-// One agent turn: load the customer, do the deterministic work (set unverified mail aside, finish answers that could
-// not be sent, passed deadlines, yearly renewed requests), let the model work through what is due with our tools, give
-// unclear and closing replies a second reading (by the stronger model when one is configured), then schedule the next
-// wake-up.
+// One agent turn: load the customer, do the deterministic work (set unverified mail aside, finish replies that were
+// recorded but not yet acted on, passed deadlines, stored confirmation links, yearly renewed requests), let the model
+// work through what is due with our tools, give unclear and closing replies a second reading (by the stronger model
+// when one is configured), then schedule the next wake-up.
 //
 // No reply is ever stuck, and none is handed to the person because a run was cut short. A reply becomes a card only
 // when the second reading called it unclear, or when no model has managed to record it for three days. Until then it
 // stays in the inbox and is read again, less and less often.
+//
+// Five things can narrow or stop a turn:
+// - Paused by the person: a full stop. Nothing runs, no model reads their mail; it waits unread until they resume.
+// - On hold (no plan covers removal): requests keep their state, replies are still read and filed, nothing is sent.
+//   See `fileReply` in turn.ts.
+// - Over a spend cap (budget.ts): no model and no browser; letters from templates and deadlines still go out.
+// - The operator's hold on outgoing work, or the caller's abort (`TurnHalted`): the turn stops before its next step.
+// - The profile was deleted while the turn ran: every further tool call stops.
 
 import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, MailDriver, Store } from '@sepia/contracts'
 import { CLOSED, DAY, letterRecipient, transition } from '@sepia/core'
 import { z } from 'zod/v4'
 import { createBrokerDirectory, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
+import { checkBudget, noteBudgetStop } from './budget.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, applyTransition, describeOutcomes, isHeld, sendLetter, VOUCH_OPTIONS } from './effects.ts'
 import { settleForms } from './forms.ts'
+import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessRun, type HarnessTool } from './harness.ts'
 import { isPeopleSearchRef } from './people-search.ts'
-import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessTool } from './harness.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
-import { ALL_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
-import { applyReply, computeDue, dayStart, describeDue, effectContext, hasWork, sentToday, type AgentStore, type Turn } from './turn.ts'
+import { ALL_TOOLS, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
+import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, ledger, sentToday, type AgentStore, type Turn } from './turn.ts'
+
+/** What the customer's plan allows right now, as the API's billing check sees it. */
+export interface PlanStanding {
+  /** The plan includes removal: letters, web forms, opt-outs. */
+  removal: boolean
+  /** How the plan is paid. A monthly plan works at the monthly pace (config.ts); null (no bought plan) is the yearly pace. */
+  period: 'monthly' | 'yearly' | null
+}
 
 export interface AgentRunnerDeps {
   store: Store
@@ -33,9 +50,13 @@ export interface AgentRunnerDeps {
   now?: () => number
   /**
    * Does this profile's plan include removal? The API passes its billing check (apps/api/src/billing.ts). Absent:
-   * always (self-hosted, tests). Without it a turn only sets unverified mail aside, and every removal tool refuses.
+   * always (self-hosted, tests). Without it a turn only files what brokers answer, and every tool that sends refuses.
    */
   removal?: (userId: string) => Promise<boolean>
+  /** The same check with how the plan is paid, which sets the pace. Wins over `removal` when both are given. */
+  plan?: (userId: string) => Promise<PlanStanding>
+  /** Where errors that must not stop a turn are reported (a ledger write that failed). Defaults to stderr. */
+  log?: { error(msg: string, fields?: Record<string, unknown>): void }
   /**
    * Is outgoing work on hold right now (the operator's switch, apps/api/src/ops.ts)? Asked before every step that
    * changes a request or sends something. Absent: never.
@@ -104,6 +125,11 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       async execute(raw: unknown): Promise<{ ok: boolean; result: string }> {
         // No tool runs once the turn must stop (the harness asks too; this holds for any harness).
         if (await guard.halted()) return stop
+        // The person deleted their account while this turn ran: stop here, start nothing, record nothing.
+        if (turn.gone || !(await store.getProfile(turn.userId))) {
+          turn.gone = true
+          return { ok: false, result: 'This customer no longer exists. Stop now.' }
+        }
         const parsed = d.schema.safeParse(raw ?? {})
         let out: ToolRun
         if (!parsed.success) {
@@ -176,18 +202,66 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
     await store.addEvent(turn.userId, { actor: 'system', kind: 'mail_digest', ref: null, summary: 'Mail to your Sepia address that is not a reply from a broker your agent wrote to is set aside. Your agent does not act on it and you are not notified.', data: { count: junk } })
   }
 
-  /** Replies already classified whose answer letter could not be sent then: code finishes them, no model. */
+  /**
+   * Replies that were recorded but not acted on are finished first, by code and before any deadline: the letter or
+   * form the answer calls for. There are two ways a reply gets here. Its answer letter could not be sent then; or it
+   * was filed while the agent was on hold (no plan), when nothing may be sent. Either way the broker has answered,
+   * and is never told it did not. No model reads the message again.
+   */
   async function finishClassified(turn: Turn) {
     for (const m of await store.unhandledInbound(turn.userId)) {
       if (!m.authentic || !m.ref || !m.classifiedAs || isPeopleSearchRef(m.ref)) continue
       try {
         const r = await applyReply(turn, { id: m.id, ref: m.ref, mail: m.mail, ...(m.provisional ? { provisional: true } : {}) }, m.classifiedAs, m.quote ?? '')
-        if (r.applied) await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_applied', ref: r.ref, summary: `${r.broker}: the answer that could not be sent earlier has gone. ${r.outcome.charAt(0).toUpperCase() + r.outcome.slice(1)}.` })
+        if (r.applied) await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_applied', ref: r.ref, summary: `${r.broker} had replied (${m.classifiedAs.replace(/_/g, ' ')}), and your agent has now acted on it. Request is now ${r.to.replace(/_/g, ' ')}.${r.outcome ? ' ' + r.outcome.charAt(0).toUpperCase() + r.outcome.slice(1) + '.' : ''}` })
       } catch (err) {
         // The operator's hold refused the answer letter: the reply stays unhandled and is finished after the hold.
         if (isHeld(err)) throw err
-        // The request or its broker is gone: nothing to answer.
+        // Its request or broker is gone (the list was refreshed): nothing to act on, and nothing to read again.
         await store.markHandled(turn.userId, m.id)
+        await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_dropped', ref: m.ref, summary: 'A reply filed earlier could not be matched to a request any more.', data: { error: err instanceof Error ? err.message : String(err) } })
+      }
+    }
+  }
+
+  /** One model run, and its cost into the spend ledger (also when the turn is stopped right after it). */
+  async function modelRun(turn: Turn, run: HarnessRun): Promise<HarnessResult> {
+    const res = await harness.run(run)
+    if (res.steps > 0 || res.costUsd > 0) await ledger(turn, () => store.addSpend?.(turn.userId, { kind: 'turn', model: res.model, usd: res.costUsd, outcome: res.stop, steps: res.steps }))
+    return res
+  }
+
+  /**
+   * When to try again after a turn was cut short (model error, step or cost limit): 1, 2, 4 hours and so on, and after
+   * `earlyStopsPerDay` in 24 hours not at all. The daily check is then the next try, so a stuck customer costs a few
+   * turns a day, not twenty-four.
+   */
+  async function retryAfterEarlyStop(turn: Turn): Promise<number | null> {
+    if (!store.countEvents) return turn.now + HOUR
+    const since = turn.now - DAY
+    const stops = (await store.countEvents(turn.userId, 'agent_error', since)) + (await store.countEvents(turn.userId, 'agent_budget', since))
+    if (stops >= config.earlyStopsPerDay) return null
+    return turn.now + HOUR * 2 ** Math.max(0, stops - 1)
+  }
+
+  /**
+   * A verified reply with no text of its own (an empty body, an attachment only, nothing but our letter quoted back)
+   * gives a model nothing to quote, so it could never be recorded: it would be read again on every wake, at a cost
+   * each time, while its request stood still. Code hands it to the customer now (on hold: files it as unclear).
+   */
+  async function setAsideUnreadable(turn: Turn) {
+    for (const m of await store.unhandledInbound(turn.userId)) {
+      if (!m.authentic || !m.ref || m.classifiedAs || isPeopleSearchRef(m.ref) || brokerText(m.mail.text).length >= 3) continue
+      const item = { id: m.id, ref: m.ref, mail: m.mail, ...(m.provisional ? { provisional: true } : {}) }
+      try {
+        if (!turn.removal) await fileReply(turn, item, 'unclear', '')
+        else {
+          const r = await applyReply(turn, item, 'unclear', '')
+          await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_unclear', ref: r.ref, summary: `${r.broker} sent a reply with no text to read (it may be an attachment); asked the customer.` })
+        }
+      } catch (err) {
+        if (isHeld(err)) throw err
+        await store.markHandled(turn.userId, m.id) // its request is gone: nothing to act on
       }
     }
   }
@@ -197,8 +271,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
    * is recorded only when its letter has gone, so a failed send is tried again and never counted as sent.
    */
   async function runDeadlines(turn: Turn, guard: Guard) {
+    // A broker whose reply is waiting to be read has answered: no reminder tells it that it did not.
+    const answered = new Set((await store.unhandledInbound(turn.userId)).filter((m) => m.authentic && m.ref).map((m) => m.ref))
     for (const r of await store.listRequests(turn.userId)) {
-      if (CLOSED.has(r.state)) continue
+      if (CLOSED.has(r.state) || answered.has(r.ref)) continue
       const linkExpired = r.state === 'verify_needed' && (!r.verify || r.verify.until <= turn.now)
       if (!linkExpired && (r.dueAt === undefined || r.dueAt > turn.now)) continue
       const ctx = effectContext(turn, r, false)
@@ -263,8 +339,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const profile = await store.getProfile(userId)
       if (!profile) throw new Error(`No customer ${userId}`)
       const toolCalls: AgentTurnResult['toolCalls'] = []
-      const now = clock()
+      // Paused by the person: a full stop. No model reads their mail and nothing is filed, asked or sent. New mail
+      // stays unread; the first turn after they resume reads it before any reminder goes out (`runDeadlines`).
       if (profile.paused) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
+      const now = clock()
       const guard: Guard = {
         stopped: null,
         async halted() {
@@ -278,7 +356,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       }
       await guard.check()
 
-      const removal = deps.removal ? await deps.removal(userId) : true
+      const plan: PlanStanding = deps.plan ? await deps.plan(userId) : { removal: deps.removal ? await deps.removal(userId) : true, period: null }
+      // On hold: no plan covers removal (the free audit, or a plan that ended).
+      const removal = plan.removal
+      const budget = () => checkBudget(store, config.caps, userId, clock())
       const turn: Turn = {
         userId,
         store,
@@ -286,7 +367,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         browser: deps.browser,
         // Sender domains the operator approved count as the broker's own, for mail and for links.
         brokers: withApprovedDomains(brokers, (await store.approvedDomains?.()) ?? new Map()),
-        config,
+        // A plan paid by the month works at the monthly pace (docs/billing.md, "Pacing").
+        config: plan.period === 'monthly' ? { ...config, lettersPerDay: config.lettersPerDayMonthly, formsPerDay: config.formsPerDayMonthly } : config,
         profile,
         now,
         startedAt: Date.now(),
@@ -294,26 +376,34 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         handled: new Set(),
         deferred: new Set(),
         setAside: {},
+        // Also on hold: a reply that closes a request is read twice there too, before it is filed as closing.
         escalate: new Set(),
         only: null,
         wakes: [],
         asked: 0,
         removal,
+        logError: (msg, err) => (deps.log ?? { error: (m: string, f?: Record<string, unknown>) => console.error(m, f) }).error(msg, { err }),
+        overBudget: async () => (await budget()).stop !== null,
       }
 
       await setAsideUnverified(turn)
-      // No plan: no reminders, final notices or complaints (they are letters) and no model run. Nothing is lost:
-      // deadlines and approved opt-outs are still due when a plan starts (the API wakes the agent then).
-      if (!removal) {
-        await store.addEvent(userId, { actor: 'system', kind: 'agent_no_plan', ref: null, summary: 'Your agent did not send anything: removal needs a paid plan.' })
-        return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
+      await setAsideUnreadable(turn)
+      const spent = await budget()
+      const ai = spent.stop === null
+      if (!ai) await noteBudgetStop(store, userId, spent, now, { sending: removal })
+
+      // On hold (no plan covers removal): requests keep their state and nothing is sent. No reminders, final notices
+      // or complaints (they are letters), no forms, no opt-outs. What brokers answer is still read and filed, so the
+      // person sees the outcome of what was already sent; deadlines and approved opt-outs are due again when work
+      // resumes.
+      if (removal) {
+        await finishClassified(turn)
+        await runDeadlines(turn, guard)
+        // Stored confirmation links are opened, and used-up form and link ladders are ended, by code (forms.ts).
+        await guard.check()
+        await settleForms(turn)
+        await runRerequests(turn, guard)
       }
-      await finishClassified(turn)
-      await runDeadlines(turn, guard)
-      // Stored confirmation links are opened, and used-up form and link ladders are ended, by code (forms.ts).
-      await guard.check()
-      await settleForms(turn)
-      await runRerequests(turn, guard)
 
       const models: string[] = []
       let costUsd: number | null = null
@@ -323,15 +413,16 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // An answer to a question the agent asked reaches the model, in the customer's own words.
       const task = trigger.type === 'task_resolved' ? await store.taskAnswer?.(userId, trigger.taskId) : null
       const answered = task?.kind === 'question' && task.answer ? { title: task.title, answer: task.answer } : null
-      if (hasWork(due) || userNote || answered) {
+      /** The first reading: one run of the default model with the given tools. */
+      const read = async (prompt: string, tools: readonly ToolDef[], steps: number) => {
         await guard.check()
-        const res = await harness.run({
+        const res = await modelRun(turn, {
           model: config.model,
           system: systemPrompt(),
-          prompt: `${describeTrigger(trigger, answered)}\n\nWhat is due now (the same as next_steps):\n${describeDue(turn, due)}`,
-          tools: wrap(ALL_TOOLS, turn, toolCalls, guard),
-          maxSteps: config.maxSteps,
-          maxToolCalls: config.maxSteps,
+          prompt,
+          tools: wrap(tools, turn, toolCalls, guard),
+          maxSteps: steps,
+          maxToolCalls: steps,
           maxCostUsd: config.maxCostUsd,
           onRejected: rejected(turn, toolCalls),
           halt: async () => (await guard.halted()) !== null,
@@ -342,6 +433,22 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         stoppedEarly = res.stop !== 'done'
         await noteStop(turn, res)
       }
+      if (!ai) {
+        // Over the spend cap: no model, no browser. First letters need neither (code picks the brokers and writes
+        // them), so they still go out; replies, forms and opt-outs wait for room under the cap.
+        const letters = removal && due.approved ? Math.min(due.lettersLeftToday, due.notContacted + due.drafts.length) : 0
+        if (letters > 0) await wrap(ALL_TOOLS.filter((t) => t.name === 'send_letters'), turn, toolCalls, guard)[0]!.execute({ count: letters })
+        await guard.check()
+      } else if (!removal) {
+        if (due.inbox)
+          await read(
+            `New mail arrived. This customer's agent is on hold (no plan covers removal), so nothing may be sent. ${due.inbox} verified broker ${due.inbox === 1 ? 'reply is' : 'replies are'} waiting: call read_inbox, then record_reply for each, then stop. Code files them and acts when work resumes.`,
+            HOLD_TOOLS,
+            Math.min(config.maxSteps, 4 + 2 * due.inbox),
+          )
+      } else if (hasWork(due) || userNote || answered) {
+        await read(`${describeTrigger(trigger, answered)}\n\nWhat is due now (the same as next_steps):\n${describeDue(turn, due)}`, ALL_TOOLS, config.maxSteps)
+      }
 
       // Second reading: replies called unclear, replies that would close a request, and any reply the first reading
       // was shown and did not record. By the stronger model when one is configured; with one model it reads twice,
@@ -350,18 +457,18 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       if (turn.escalate) for (const m of waiting()) turn.escalate.add(m.id)
       const unclear = [...(turn.escalate ?? [])].filter((id) => !turn.handled.has(id))
       if (unclear.length) {
-        const budget = config.maxCostUsd - (costUsd ?? 0)
-        if (budget > 0) {
+        const left = config.maxCostUsd - (costUsd ?? 0)
+        if (left > 0 && !(await turn.overBudget!())) {
           turn.escalate = null
           turn.only = new Set(unclear)
-          const res = await harness.run({
+          const res = await modelRun(turn, {
             model: config.modelStrong,
             system: strongSystemPrompt(),
             prompt: `Read these ${unclear.length} repl${unclear.length === 1 ? 'y' : 'ies'} again: ${unclear.join(', ')}. Call read_inbox to see them.`,
             tools: wrap(STRONG_TOOLS, turn, toolCalls, guard),
             maxSteps: Math.min(config.maxSteps, 4 + 3 * unclear.length),
             maxToolCalls: Math.min(config.maxSteps, 4 + 3 * unclear.length),
-            maxCostUsd: budget,
+            maxCostUsd: left,
             onRejected: rejected(turn, toolCalls),
             halt: async () => (await guard.halted()) !== null,
           })
@@ -371,6 +478,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
           await noteStop(turn, res)
         }
       }
+      // On hold that is all: no card, no deadline, no wake-up. A reply nobody recorded stays unread until the next
+      // mail arrives or work resumes.
+      if (!removal) return { userId, trigger, toolCalls, model: models.join(' + '), costUsd, nextWakeAt: null }
+
       // What is still unrecorded was judged by no model: the reading ran out of steps or budget, a model failed, or
       // it did not get to it. That is not the person's work. The reply stays in the inbox and is read again: after
       // an hour, then at growing gaps (its age, a day at most). Never stuck: after three days it goes to the person
@@ -392,11 +503,15 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         }
       }
 
-      // Next wake-up, whichever comes first: soon if the model was cut short, when an unrecorded reply is due to be
-      // read again, tomorrow morning if first letters remain.
+      // A reply read this turn may leave its request past due (an acknowledgement, then nothing): the deadline runs now.
+      await runDeadlines(turn, guard)
+
+      // Next wake-up, whichever comes first: soon if the model was cut short (backing off), when an unrecorded reply
+      // is due to be read again, tomorrow morning if first letters remain.
       const after = await computeDue(turn)
       const soon: number[] = []
-      if (stoppedEarly) soon.push(now + HOUR)
+      const retry = stoppedEarly ? await retryAfterEarlyStop(turn) : null
+      if (retry !== null) soon.push(retry)
       if (readAgainAt !== null) soon.push(readAgainAt)
       if (after.approved && after.notContacted + after.drafts.length + after.forms.length + after.formsWaiting > 0) soon.push(dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR)
       const followUp = soon.length ? Math.min(...soon) : null

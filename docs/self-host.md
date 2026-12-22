@@ -31,9 +31,12 @@ Use an **app password**, never your main password. The app only needs this one m
 
 ## 2. An AI model
 
-- **OpenRouter (recommended):** create a key at <https://openrouter.ai/keys> and add a few dollars of credit. A
-  typical first month for one person costs a few dollars of model calls. Leave `AGENT_MODEL`, `AGENT_MODEL_STRONG`
-  and `BROWSER_MODEL` empty to use the defaults.
+- **OpenRouter (recommended):** create a key at <https://openrouter.ai/keys> and add a few dollars of credit. What
+  a real run costs is not measured yet ([costs.md](costs.md)). By default Sepia stops at $3 of model calls in any
+  30 days and $25 in any 12 months; raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` to let it spend more.
+  People-search scans may use half of each (`SPEND_CAP_SCAN_SHARE`), so a scan cannot use up what reading replies
+  and filling forms need; a scan that stops there searches the sites it left out first next time.
+  Leave `AGENT_MODEL`, `AGENT_MODEL_STRONG` and `BROWSER_MODEL` empty to use the defaults.
 - **Local model through Ollama:** run Ollama on the same computer. Containers reach it at
   `http://host.docker.internal:11434`. Form filling needs a capable vision model, so expect a lower success rate on
   broker forms than with OpenRouter's larger models.
@@ -142,3 +145,4 @@ forms as well, export `OPENROUTER_API_KEY` in that terminal first.
 | Gmail: `Username and Password not accepted` | Use an app password, and make sure 2-Step Verification is on. |
 | Letters sent but no replies picked up | Check `IMAP_*`; some providers need IMAP enabled in their settings. |
 | Forms keep failing | Check `docker compose logs browser`. Try a stronger `BROWSER_MODEL`. A form that keeps failing stops after a few rounds; `pnpm --filter @sepia/api removals stuck` lists it with the reason. |
+| The feed says the agent "paused the work that uses AI" | A spend cap was reached: by default $3 of model calls in any 30 days and $25 in any 12 months, so a mistake cannot run up your OpenRouter bill. Letters and deadlines continue. To let it spend more, raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` in `.env` (0 turns a cap off) and start Sepia again. What a real run costs is not measured yet: [costs.md](costs.md). |

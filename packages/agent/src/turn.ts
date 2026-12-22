@@ -13,8 +13,27 @@ import type { PeopleSearchMode } from '@sepia/contracts'
 
 export type { FormAttempt } from './form-ladder.ts'
 
+/** What the ledger takes for one model run or browser run (packages/db/src/spend.ts). */
+export interface SpendEntry {
+  kind: 'turn' | 'form' | 'scan' | 'research' | 'opt_out'
+  model: string
+  usd: number
+  estimated?: boolean
+  ref?: string | null
+  target?: string | null
+  outcome?: string | null
+  steps?: number
+}
+
 /** Optional store methods the agent uses when present. See the report: these belong in the Store contract. */
 export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
+  /** The spend ledger: what a model run cost, what a browser run cost, and the sums the caps are checked against. */
+  addSpend?(userId: string, e: SpendEntry): Promise<void>
+  addBrowserSpend?(userId: string, kind: SpendEntry['kind'], run: { outcome: string; model: string; steps: number; costUsd?: number | null | undefined }, extra?: { ref?: string | null; target?: string | null }): Promise<number>
+  spentSince?(userId: string, since: number, kinds?: readonly string[]): Promise<number>
+  spentByAllSince?(since: number): Promise<number>
+  /** Events of one kind for a profile since a time (how often a turn was cut short today). */
+  countEvents?(userId: string, kind: string, since: number): Promise<number>
   /** Save what an inbound message was classified as (and the quote that justifies it). */
   classifyMessage?(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
   /** Open "Needs you" tasks, so the agent does not retry what it already handed to the customer. */
@@ -40,12 +59,6 @@ export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
    * side could not run. While they pile up, browser work waits longer and longer (form-ladder.ts `holdUntil`).
    */
   browserOutages?(userId: string): Promise<BrowserOutages>
-  /**
-   * Model spend recorded for this profile since `since`, in US dollars. Today that is every browser run (forms,
-   * confirmation links, people-search searches and opt-outs); a ledger that also records the agent's own model calls
-   * adds them here.
-   */
-  modelSpend?(userId: string, since: number): Promise<number>
 }
 
 export interface InboxItem {
@@ -86,13 +99,32 @@ export interface Turn {
   wakes: number[]
   asked: number
   /**
-   * The customer's plan includes removal (letters, web forms, people-search opt-outs). False without a paid plan when
-   * the API enforces billing: every removal tool then refuses (tools.ts `removalTool`).
+   * New work may be sent: letters, web forms, people-search opt-outs. False while the agent is on hold (no plan covers
+   * removal): every tool that sends refuses (tools.ts `removalTool`), and `record_reply` only files what brokers
+   * answer. A paused profile never gets this far: the runner starts no turn for it.
    */
   removal: boolean
+  /** Reports an error that must not stop the turn (see `ledger`). */
+  logError?: (msg: string, err: unknown) => void
+  /** True when this profile, or the whole service today, is over its spend cap: no browser run is started. */
+  overBudget?: () => Promise<boolean>
+  /** Set when the profile was deleted while the turn ran: every further tool call stops at once. */
+  gone?: boolean
 }
 
 export const dayStart = (ms: number) => ms - (ms % DAY)
+
+/**
+ * A write to the spend ledger. Bookkeeping must never undo a removal step: when it fails, the browser run or model run
+ * it describes has already happened, so the failure is reported and the turn records the run and moves on.
+ */
+export async function ledger(turn: Pick<Turn, 'logError'>, write: () => Promise<unknown> | undefined): Promise<void> {
+  try {
+    await write()
+  } catch (err) {
+    turn.logError?.('spend not recorded', err)
+  }
+}
 
 /** First contacts made today (letters and form submissions), against LETTERS_PER_DAY. */
 export function sentToday(requests: readonly Request[], now: number): number {
@@ -126,35 +158,29 @@ export interface BrowserGate {
   outages: number
   /** The latest was the browser service being full, not down: waited out for an hour at most. */
   busy: boolean
-  /** This profile reached its spend cap: no browser job starts until its spend is back under it. */
+  /** The spend cap for AI work is reached (this profile's, or the whole service's for today): no browser job starts. */
   overBudget: boolean
 }
 
 const NO_OUTAGES: BrowserOutages = { outages: 0, lastAt: 0 }
-const MONTH = 30 * DAY
-const YEAR = 365 * DAY
 
 /**
  * May a browser job start for this customer now? Checked by code before every job, and before the model is asked to
- * do browser work at all: a job that cannot run must not cost an agent turn to find that out again.
+ * do browser work at all: a job that cannot run must not cost an agent turn to find that out again. The spend cap is
+ * the one rule for all AI work (budget.ts, read through `turn.overBudget`); the outage wait is the browser's own.
  */
 export async function browserGate(turn: Turn): Promise<BrowserGate> {
-  const { spendCapMonthUsd: month, spendCapYearUsd: year } = turn.config
-  const [o, spentMonth, spentYear] = await Promise.all([
-    turn.store.browserOutages ? turn.store.browserOutages(turn.userId) : NO_OUTAGES,
-    turn.store.modelSpend && month > 0 ? turn.store.modelSpend(turn.userId, turn.now - MONTH) : 0,
-    turn.store.modelSpend && year > 0 ? turn.store.modelSpend(turn.userId, turn.now - YEAR) : 0,
-  ])
+  const [o, overBudget] = await Promise.all([turn.store.browserOutages ? turn.store.browserOutages(turn.userId) : NO_OUTAGES, turn.overBudget ? turn.overBudget() : false])
   const until = holdUntil(o)
-  return { heldUntil: until > turn.now ? until : 0, outages: o.outages, busy: o.busy === true, overBudget: (month > 0 && spentMonth >= month) || (year > 0 && spentYear >= year) }
+  return { heldUntil: until > turn.now ? until : 0, outages: o.outages, busy: o.busy === true, overBudget }
 }
 
 /** Why no browser job starts now, for the model and for the activity feed. Null: one may start. */
-export function gateRefusal(turn: Turn, gate: BrowserGate, what: string): { result: string; summary: string } | null {
+export function gateRefusal(_turn: Turn, gate: BrowserGate, what: string): { result: string; summary: string } | null {
   if (gate.overBudget)
     return {
-      result: `Not started: this profile has reached its spend cap ($${turn.config.spendCapMonthUsd} in 30 days, $${turn.config.spendCapYearUsd} in a year). No browser job runs until its spend is back under the cap. Nothing more to do for ${what}.`,
-      summary: `Held ${what}: this profile reached its spend cap for automated browser work. Letters and deadlines go on.`,
+      result: `Not started: the spend cap for AI work is reached. No browser job runs until there is room under it again. Nothing more to do for ${what}.`,
+      summary: `Held ${what}: the spend cap for AI work is reached. Letters and deadlines go on.`,
     }
   if (gate.heldUntil)
     return {
@@ -215,6 +241,9 @@ async function peopleSearchDue(turn: Turn, inbound: { id: string; ref: string | 
   return { psMode, optOuts, psMail }
 }
 
+/** On hold, a reply that was already classified waits for its answer: it is not read again until work resumes. */
+export const filedOnHold = (turn: Pick<Turn, 'removal'>, m: { classifiedAs?: ReplyKind }): boolean => !turn.removal && !!m.classifiedAs
+
 function hasFormUrl(turn: Turn, r: Request): boolean {
   const b = turn.brokers.get(r.brokerId)
   return !!(b?.privacyUrl ?? b?.website)
@@ -265,7 +294,7 @@ export async function computeDue(turn: Turn): Promise<Due> {
     notContacted: queue.filter((q) => !q.draft).length,
     drafts: queue.flatMap((q) => (q.draft ? [q.draft] : [])),
     // Mail already classified (a letter could not be sent then) is finished by code, not read again by a model.
-    inbox: inbound.filter((m) => m.authentic && m.ref && !m.classifiedAs && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id)).length,
+    inbox: inbound.filter((m) => m.authentic && m.ref && !m.classifiedAs && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id) && !filedOnHold(turn, m)).length,
     forms,
     formsWaiting: approved ? firstForms.length + requests.filter((r) => r.state === 'form_needed').length : 0,
     verify,
@@ -311,7 +340,7 @@ export function describeDue(turn: Turn, due: Due): string {
     lines.push(`People-search opt-outs the customer approved (call people_search_opt_out for each): ${due.optOuts.slice(0, 10).map((l) => `${l.id} (${l.siteId})`).join(', ')}${due.optOuts.length > 10 ? `, and ${due.optOuts.length - 10} more` : ''}.`)
   if (due.psMail) lines.push(`People-search confirmation mail: ${due.psMail}. Call read_inbox, then open_people_search_link for the confirmation link in each.`)
   if (due.psMode === 'dry_run' && turn.store.listListings) lines.push('People-search is in dry-run mode: nothing is submitted to people-search sites.')
-  if (due.gate.overBudget) lines.push('This profile reached its spend cap: no web form, confirmation link or people-search step is started. Do not call those tools.')
+  if (due.gate.overBudget) lines.push('The spend cap for AI work is reached: no web form, confirmation link or people-search step is started. Do not call those tools.')
   else if (due.gate.heldUntil) lines.push(`Sepia's own browser was not available a moment ago: web forms, confirmation links and people-search steps wait until ${new Date(due.gate.heldUntil).toISOString()}. Do not call those tools now.`)
   const states = Object.entries(due.counts).map(([s, n]) => `${s} ${n}`).join(', ')
   lines.push(`Requests: ${due.total}${states ? ` (${states})` : ''}. ${due.formsWaiting} web forms still to submit; code decides which are due.`)
@@ -514,4 +543,31 @@ async function confirmFormByMail(turn: Turn, request: Request, ctx: EffectContex
   await applyEffects(t.effects, { ...ctx, request: t.request })
   await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'form_confirmed_by_mail', ref: request.ref, summary: `${ctx.broker.name}'s email shows they received the web form. It now counts as submitted.` })
   return t.request
+}
+
+/**
+ * On hold (no plan): the reply is filed and nothing is sent. An answer that closes the request, or changes
+ * nothing, is recorded now. One that calls for a letter, a form, a link or the customer is kept with its
+ * classification and acted on by code the moment work resumes, before any deadline runs, so a broker that answered is
+ * never told it did not.
+ */
+export async function fileReply(turn: Turn, item: InboxItem, kind: ReplyKind, quote: string): Promise<ReplyApplied & { waiting: boolean }> {
+  const request = await turn.store.getRequest(turn.userId, item.ref)
+  if (!request) throw new Error(`No request ${item.ref} for this customer.`)
+  const ctx = effectContext(turn, request, false)
+  if (!ctx) throw new Error(`Unknown broker ${request.brokerId}.`)
+  // A reply from a sender not approved for this broker yet can close nothing, on hold as at any other time: it is
+  // recorded and held for the operator, which sends nothing (`applyReply` stops at the hold).
+  const provisional = !!item.provisional && !senderAccepted(item.mail.from, ctx.broker)
+  const t = transition(request, { type: 'reply', at: turn.now, kind, ...(provisional ? { provisional: true } : {}) })
+  if (t.effects.some((e) => e.type === 'hold')) return { ...(await applyReply(turn, item, kind, quote)), waiting: false }
+  const quiet = t.effects.every((e) => e.type === 'schedule' || e.type === 'cancel_schedule')
+  await turn.store.classifyMessage?.(turn.userId, item.id, kind, quote)
+  turn.handled.add(item.id)
+  const filed = { ref: request.ref, broker: ctx.broker.name, from: request.state, held: false }
+  if (!quiet) return { ...filed, to: request.state, outcome: '', applied: false, waiting: true }
+  await turn.store.saveRequest(turn.userId, t.request)
+  const outcomes = await applyEffects(t.effects, { ...ctx, request: t.request })
+  await turn.store.markHandled(turn.userId, item.id)
+  return { ...filed, to: t.request.state, outcome: describeOutcomes(outcomes), applied: true, waiting: false }
 }

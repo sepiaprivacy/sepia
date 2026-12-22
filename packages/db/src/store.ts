@@ -10,11 +10,13 @@ import type { JurisdictionId, Profile, ReplyKind, Request, StuckReason } from '@
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
-import { createHouseholdStore, type HouseholdStore } from './households.ts'
+import { createHouseholdStore, seatWorked, type HouseholdStore } from './households.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
 import { createLettersStore, senderDomain, type LettersStore } from './letters.ts'
-import { billingEvents, brokerStats, complaints, customers, deletionLog, entitlements, events, formRuns, heldTurns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
+import { billingEvents, brokerStats, complaints, customers, deletionLog, entitlements, events, formRuns, heldTurns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, seatLog, spend, tasks, waitlist } from './schema.ts'
+import { createSpendStore, DELETED_PROFILE, type SpendStore } from './spend.ts'
+import { createHealthStore, type HealthStore } from './health.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
 import { createOpsStore, type OpsStore } from './ops.ts'
 import { createRetentionStore, type RetentionStore } from './retention.ts'
@@ -45,6 +47,18 @@ export interface StoreOptions {
   now?: () => number
   /** PEOPLE_SEARCH_MODE: the default when a profile has no operator override. Defaults to dry_run. */
   peopleSearchMode?: PeopleSearchMode
+  /** BROWSER_STEP_COST_USD: dollars per model step, for a browser run that reports no cost of its own. Default 0.01. */
+  browserStepUsd?: number
+}
+
+/**
+ * A write for a profile that is being deleted or is already gone. Work that was running when the person deleted their
+ * account ends here: nothing new is stored under the id.
+ */
+export class ProfileGoneError extends Error {
+  constructor() {
+    super('This profile is being deleted or no longer exists; nothing was stored.')
+  }
 }
 
 export interface KnownEmailRecord {
@@ -79,7 +93,7 @@ export interface Customer {
   phone: string | null
   knownEmails: KnownEmailRecord[]
   mailbox: string | null
-  status: 'onboarding' | 'active' | 'paused'
+  status: 'onboarding' | 'active' | 'paused' | 'deleting'
   authorization: Authorization | null
   firstLettersApprovedAt: number | null
   lastAgentRunAt: number | null
@@ -139,7 +153,7 @@ export interface RemovalHealth {
   sites: { siteId: string; submitted: number; failed: number; captcha: number }[]
   /** Times in the last 14 days a profile's browser work failed many tries in a row because our own side was down. */
   outageAlerts?: number
-  /** Profiles over their spend cap right now (asked for with `caps`): no browser work runs for them. */
+  /** Profiles over their spend cap right now (asked for with `caps`, counted from the spend ledger): their AI work waits. */
   overCap?: number
 }
 
@@ -181,7 +195,7 @@ export interface StuckRequest {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -215,8 +229,6 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
    * could not run. A job that merely hung (`abandoned`, `timeout_before_start`) is passed over: that is one page.
    */
   browserOutages(userId: string): Promise<{ outages: number; lastAt: number; busy?: boolean }>
-  /** Model spend recorded for this profile since `since` (US dollars): every browser run that reported a cost. */
-  modelSpend(userId: string, since: number): Promise<number>
   /** The operator's stuck list: every request in state `stuck`, oldest first, with its last run. */
   stuckRequests(): Promise<StuckRequest[]>
   /** How removal is going per broker, over all customers: counts and failures only, nobody's details. */
@@ -449,11 +461,18 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     return row ? toCustomer(row) : null
   }
 
+  /** Refuses a write for a profile that is being deleted or is gone (see ProfileGoneError). */
+  async function alive(userId: string): Promise<void> {
+    const [row] = await db.select({ status: customers.status }).from(customers).where(eq(customers.userId, userId))
+    if (!row || row.status === 'deleting') throw new ProfileGoneError()
+  }
+
   async function insertMessage(
     userId: string,
     m: { ref: string | null; direction: 'out' | 'in'; mail: OutboundMail | InboundMail; messageId: string; classifiedAs?: ReplyKind; quote?: string },
     extra: { authentic?: boolean; reason?: string } = {},
   ): Promise<{ id: string; duplicate: boolean }> {
+    await alive(userId)
     const inbound = 'receivedAt' in m.mail ? (m.mail as InboundMail) : null
     const msgId = id('msg')
     const rawKey = inbound?.raw ? await putFile(`raw/${userId}/${msgId}.eml`, Buffer.from(inbound.raw, 'utf8')) : null
@@ -493,7 +512,11 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     if (options.files) await options.files.delete(key)
   }
 
-  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile, delete: deleteFile, deletePrefix: async (prefix) => (options.files ? options.files.deletePrefix(prefix) : 0) }, now, options.peopleSearchMode ?? 'dry_run')
+  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile, delete: deleteFile, deletePrefix: async (prefix) => (options.files ? options.files.deletePrefix(prefix) : 0) }, now, options.peopleSearchMode ?? 'dry_run', alive)
+  const spendStore = createSpendStore(db, now, {
+    stepUsd: options.browserStepUsd ?? 0.01,
+    owner: (userId) => alive(userId).then(() => userId, () => DELETED_PROFILE),
+  })
   const marketing = createMarketingStore(db, cipher, now)
   const waitlistStore = createWaitlistStore(db, cipher, now)
   const letters = createLettersStore(db, cipher, now)
@@ -509,12 +532,14 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...createRetentionStore(db, cipher, now),
     ...createBackfillStore(db, cipher),
     ...letters,
+    ...spendStore,
+    ...createHealthStore(db, now),
 
     // ───────────── contracts Store ─────────────
 
     async getProfile(userId) {
       const c = await getCustomer(userId)
-      if (!c || !c.legalName || !c.jurisdiction) return null
+      if (!c || !c.legalName || !c.jurisdiction || c.status === 'deleting') return null
       const profile: Profile & { userId: string; firstLettersApprovedAt: number | null; paused: boolean } = {
         userId,
         legalName: c.legalName,
@@ -552,6 +577,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async saveRequest(userId, request) {
+      await alive(userId)
       const values = requestValues(userId, request)
       const { ref: _ref, userId: _user, ...set } = values
       const rows = await db
@@ -640,6 +666,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async addFormRun(userId, ref, result, run = {}) {
+      await alive(userId)
       const runId = id('form')
       // The same attempt stored twice (two copies of one turn got the same result) is one run.
       if (run.jobKey) {
@@ -678,6 +705,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async addTask(userId, t, opts) {
+      await alive(userId)
       const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: cipher.encrypt(t.title), body: cipher.encrypt(t.body), options: t.options, status: 'open' as const, createdAt: now() }
       await db.insert(tasks).values(row)
       if (options.onTaskCreated && !opts?.quiet) {
@@ -691,11 +719,14 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async addEvent(userId, e) {
+      await alive(userId)
       await db.insert(events).values({ id: id('evt'), userId, ref: e.ref, actor: e.actor, kind: e.kind, summary: cipher.encrypt(e.summary), data: sealData(e.data), at: now() })
     },
 
     async scheduleWake(userId, at, trigger) {
       if (!options.scheduleWake) throw new Error('scheduleWake: no scheduler injected into createStore')
+      // A turn that outlives its profile must not leave a job behind under the deleted id.
+      await alive(userId)
       await options.scheduleWake(userId, at, trigger)
       const t = now()
       await db
@@ -738,7 +769,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if ('country' in patch) set.country = patch.country ?? null
       if ('phone' in patch) set.phone = enc(patch.phone)
       if ('mailbox' in patch) set.mailbox = patch.mailbox ? patch.mailbox.toLowerCase() : null
-      if (patch.status) set.status = patch.status
+      // Deleting is final: nothing (a pause, an approval arriving late) puts the profile back to work.
+      if (patch.status) set.status = sql`case when ${customers.status} = 'deleting' then 'deleting' else ${patch.status} end` as unknown as Customer['status']
       if ('authorization' in patch)
         set.authorization = patch.authorization
           ? {
@@ -891,14 +923,6 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return { outages, lastAt, ...(busy ? { busy } : {}) }
     },
 
-    async modelSpend(userId, since) {
-      const [row] = await db.execute<{ usd: string | number | null }>(sql`
-        select (select coalesce(sum(cost_usd), 0) from form_runs where user_id = ${userId} and at >= ${since})
-             + (select coalesce(sum(cost_usd), 0) from people_search_opt_outs where user_id = ${userId} and at >= ${since})
-             + (select coalesce(sum(cost_usd), 0) from people_search_results where user_id = ${userId} and at >= ${since}) as usd`)
-      return Number(row?.usd ?? 0)
-    },
-
     async stuckRequests() {
       const rows = await db.select().from(requests).where(eq(requests.state, 'stuck')).orderBy(asc(requests.updatedAt))
       return Promise.all(rows.map(async (r) => {
@@ -921,7 +945,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         // about the broker's form. A demand for ID is an answer, not a failure. Confirmation links are not forms.
         db.execute<{ key: string }>(dead(sql`select r.broker_id as key, f.outcome in ('submitted', 'needs_id') as ok, f.at from form_runs f join requests r on r.ref = f.ref and r.user_id = f.user_id where f.model <> '' and f.outcome <> 'unavailable' and f.kind = 'form'`)),
         // A search our own side could not run (service unreachable, model down) says nothing about the site either.
-        db.execute<{ key: string }>(dead(sql`select p.site_id as key, p.outcome in ('found', 'none') as ok, p.at from people_search_results p left join people_search_scans s on s.id = p.scan_id where (p.outcome in ('found', 'none') or s.trigger is distinct from 'audit') and p.reason is null`)),
+        // Nor does a site that could not be searched with one person's details (no city on file), or that waited
+        // because of a spend cap: it was never tried at all.
+        db.execute<{ key: string }>(dead(sql`select p.site_id as key, p.outcome in ('found', 'none') as ok, p.at from people_search_results p left join people_search_scans s on s.id = p.scan_id where p.outcome not in ('not_searchable', 'postponed') and (p.outcome in ('found', 'none') or s.trigger is distinct from 'audit') and p.reason is null`)),
       ])
       return { brokers: new Set([...forms].map((r) => r.key)), sites: new Set([...sites].map((r) => r.key)) }
     },
@@ -930,13 +956,12 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       const n = sql<number>`count(*)::int`
       const day = 86_400_000
       const [alerts] = await db.execute<{ n: number }>(sql`select count(*)::int as n from events where kind = 'browser_outage' and at >= ${now() - 14 * day}`)
+      // Counted from the spend ledger, the one record the caps are checked against (spend.ts, agent budget.ts).
       const [over] = caps
         ? await db.execute<{ n: number }>(sql`
-            with spend as (
-              select user_id, cost_usd, at from form_runs where cost_usd is not null
-              union all select user_id, cost_usd, at from people_search_opt_outs where cost_usd is not null
-              union all select user_id, cost_usd, at from people_search_results where cost_usd is not null),
-            totals as (select user_id, coalesce(sum(cost_usd) filter (where at >= ${now() - 30 * day}), 0) as m, coalesce(sum(cost_usd) filter (where at >= ${now() - 365 * day}), 0) as y from spend group by user_id)
+            with totals as (
+              select user_id, coalesce(sum(micro_usd) filter (where at >= ${now() - 30 * day}), 0) / 1e6 as m, coalesce(sum(micro_usd) filter (where at >= ${now() - 365 * day}), 0) / 1e6 as y
+              from spend where user_id <> ${DELETED_PROFILE} group by user_id)
             select count(*)::int as n from totals where (${caps.monthUsd}::float8 > 0 and m >= ${caps.monthUsd}::float8) or (${caps.yearUsd}::float8 > 0 and y >= ${caps.yearUsd}::float8)`)
         : [undefined]
       const [states, forms, mail, sites, unverified, stuck] = await Promise.all([
@@ -1099,6 +1124,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         )
           .map((r) => r.id)
           .filter((other) => other !== userId)
+
+        // The household's seat record (HMACs only) outlives the person: their seat ends now and counts for a year,
+        // unless nothing was done or spent for them (households.ts `endSeat`). A payer's own record goes with the
+        // payer. Asked before the requests are deleted and the spend rows are moved to no one's id.
+        const personKey = cipher.digest(userId)
+        await tx.update(seatLog).set({ endedAt: at, worked: await seatWorked(tx, userId) }).where(and(eq(seatLog.personKey, personKey), isNull(seatLog.endedAt)))
+        await tx.delete(seatLog).where(eq(seatLog.ownerKey, personKey))
+        // What the work cost stays as totals, under no one's id.
+        counts.spendKept = (await tx.update(spend).set({ userId: DELETED_PROFILE, ref: null }).where(eq(spend.userId, userId)).returning({ k: spend.id })).length
 
         counts.requests = (await tx.delete(requests).where(eq(requests.userId, userId)).returning({ k: requests.ref })).length
         counts.messages = (await tx.delete(messages).where(eq(messages.userId, userId)).returning({ k: messages.id })).length

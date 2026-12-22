@@ -4,7 +4,9 @@
 // Export acts on the request's profile (tenancy.ts: your own, or a dependent you manage). Deletion of an account acts
 // on the signed-in login's own profile only. Both go through `deleteProfileEverywhere`, the one deletion routine:
 //
-//   1. pause the profile, so no new agent turn starts
+//   1. mark the profile `deleting`: no agent turn or scan starts for it, one that is running stops at its next step,
+//      and the store refuses every write under its id (ProfileGoneError), so work that was running when the person
+//      pressed delete leaves nothing behind
 //   2. delete its pg-boss jobs (queued, scheduled wake-ups, finished); wait for a running turn to end
 //   3. delete its files (raw mail, screenshots) for good, every S3 version included
 //   4. one transaction: every row keyed by the profile, its household membership, the login (sessions and accounts
@@ -21,6 +23,7 @@ import { DeleteAccountInput, EXPORTS_PER_HOUR, type AccountDeleted } from '@sepi
 import { law, type JurisdictionId } from '@sepia/core'
 import type { DeletionCounts, StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
+import { subscriptionNotice } from './billing.ts'
 import type { Vars } from './tenancy.ts'
 import { marketingExport } from './marketing.ts'
 import { BROKERS, toRow } from './views.ts'
@@ -40,16 +43,17 @@ export const backupRetentionDays = (deps: Deps) => Number(deps.env.raw.BACKUP_RE
 export async function deleteProfileEverywhere(deps: Deps, profileId: string, opts: { login: boolean; kind: 'account' | 'dependent' }): Promise<DeletionCounts> {
   const { store, jobs, log } = deps
   const customer = await store.getCustomer(profileId)
-  if (customer && customer.status !== 'paused') await store.updateCustomer(profileId, { status: 'paused' })
+  if (customer && customer.status !== 'deleting') await store.updateCustomer(profileId, { status: 'deleting' })
 
-  // A turn that is already running checked "paused" before it started; give it time to finish before deleting.
+  // Running work is cancelled first: a turn or scan checks before each step and stops. Give it time to notice. A
+  // browser run already on a page cannot be recalled (up to five minutes); whatever it returns is not stored.
   let jobsDeleted = 0
   const until = Date.now() + 30_000
   for (;;) {
     const r = await jobs.forget(profileId)
     jobsDeleted += r.deleted
     if (!r.active || Date.now() > until) {
-      if (r.active) log.warn('deleting while an agent turn is still running', { kind: opts.kind })
+      if (r.active) log.warn('deleting while a job is still finishing its last step; nothing it writes is stored', { kind: opts.kind })
       break
     }
     await new Promise((res) => setTimeout(res, 250))
@@ -385,13 +389,30 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
       householdToDelete = membership.householdId
     }
 
+    // A subscription that is still renewing is not cancelled by this, and only the person can cancel it. Read it now,
+    // while the plan and the address are still on file; they are told in the answer and by email.
+    const subscription = env.mode === 'self' ? null : subscriptionNotice(await store.getEntitlement(userId), Date.now())
+    const login = subscription ? await store.getUser(userId) : null
+
     for (const d of dependents) await deleteProfileEverywhere(deps, d, { login: false, kind: 'dependent' })
     if (householdToDelete) await store.deleteHousehold(householdToDelete)
     // A member or admin is simply removed from their household (deleteProfile drops the membership row).
     await deleteProfileEverywhere(deps, userId, { login: true, kind: 'account' })
     if (env.mode === 'self') hooks.onLocalUserDeleted()
 
-    const out: AccountDeleted = { deleted: true, profiles: 1 + dependents.length, at: Date.now(), backupRetentionDays: backupRetentionDays(deps) }
+    if (subscription && login?.email) {
+      // The last email this address gets from us. The address was only held in memory for this.
+      await deps.mail
+        .send({
+          from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
+          to: login.email,
+          subject: 'Your Sepia account is deleted. Your subscription still needs cancelling',
+          text: `Your Sepia account and its data are deleted.\n\n${subscription.message}\n\nWe no longer hold your details, so we cannot cancel it for you and will not write to you again.`,
+        })
+        .catch((err) => deps.log.warn('subscription notice not sent', { err }))
+    }
+
+    const out: AccountDeleted = { deleted: true, profiles: 1 + dependents.length, at: Date.now(), backupRetentionDays: backupRetentionDays(deps), ...(subscription ? { subscription } : {}) }
     return c.json(out)
   })
 }

@@ -7,7 +7,7 @@ import { and, eq, gte, isNull, ne, or, sql, count, gt, inArray } from 'drizzle-o
 import { alias } from 'drizzle-orm/pg-core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { events, householdMembers, households } from './schema.ts'
+import { events, householdMembers, households, peopleSearchOptOuts, requests, seatLog, spend } from './schema.ts'
 
 export type Plan = 'free' | 'sepia' | 'family'
 export type Role = 'owner' | 'admin' | 'member'
@@ -35,7 +35,37 @@ export interface MemberRecord {
   createdAt: number
 }
 
-export type HouseholdErrorCode = 'already_in_household' | 'seats_full' | 'invalid_invite' | 'invite_expired' | 'no_household'
+export type HouseholdErrorCode = 'already_in_household' | 'seats_full' | 'seat_year_limit' | 'seat_month_limit' | 'invalid_invite' | 'invite_expired' | 'no_household'
+
+/**
+ * A household covers its seats plus this many replacements in any 12 months, counted from `seat_log`, not from who is
+ * in it today. Without it one plan could serve an unlimited number of people in turn: add someone, let their letters
+ * go out or their scan run, remove them, add the next.
+ */
+export const SEAT_REPLACEMENTS = 1
+const SEAT_YEAR_MS = 365 * 86_400_000
+/**
+ * Whatever was or was not done for them, a payer may add no more than seats plus SEAT_REPLACEMENTS other people in
+ * this long. Someone removed before any work does not use up the year's replacement (a mistake is free), so without
+ * this limit adding and removing people in a loop would be free too, and work already started for a removed person
+ * (a scan that is running) is not counted yet at the moment they leave.
+ */
+export const SEAT_ADD_WINDOW_MS = 30 * 86_400_000
+
+type Reader = Pick<Db, 'select'>
+
+/**
+ * Has the plan done anything for this person? A letter sent, a real opt-out, or any money spent on a model for them
+ * (a scan is neither a letter nor an opt-out, and it is the dearest thing a plan does). Ask before their rows go.
+ */
+export async function seatWorked(tx: Reader, profileId: string): Promise<boolean> {
+  const [letter] = await tx.select({ k: requests.ref }).from(requests).where(and(eq(requests.userId, profileId), sql`${requests.sentAt} is not null`)).limit(1)
+  if (letter) return true
+  const [optOut] = await tx.select({ k: peopleSearchOptOuts.id }).from(peopleSearchOptOuts).where(and(eq(peopleSearchOptOuts.userId, profileId), eq(peopleSearchOptOuts.dryRun, false))).limit(1)
+  if (optOut) return true
+  const [spent] = await tx.select({ k: spend.id }).from(spend).where(eq(spend.userId, profileId)).limit(1)
+  return !!spent
+}
 
 export class HouseholdError extends Error {
   constructor(readonly code: HouseholdErrorCode) {
@@ -105,6 +135,62 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
         ),
       )
     if ((used?.n ?? 0) >= h.seats) throw new HouseholdError('seats_full')
+    return h.seats
+  }
+
+  /** The key the seat record is kept under: the payer (the owner), so leaving and starting a new household changes nothing. */
+  async function payerKey(tx: Tx | Db, householdId: string): Promise<string | null> {
+    const [owner] = await tx.select({ id: householdMembers.profileId }).from(householdMembers).where(and(eq(householdMembers.householdId, householdId), eq(householdMembers.role, 'owner')))
+    return owner ? cipher.digest(owner.id) : null
+  }
+
+  /** A seat that is open again (someone who left and came back) is the same person: one row, no end date. */
+  const openSeat = (tx: Tx, ownerKey: string, personKey: string, startedAt: number) =>
+    tx.insert(seatLog).values({ ownerKey, personKey, startedAt, endedAt: null }).onConflictDoUpdate({ target: [seatLog.ownerKey, seatLog.personKey], set: { endedAt: null, worked: true } })
+
+  /**
+   * Record that the plan now covers `profileId`, or refuse: seats plus SEAT_REPLACEMENTS different people in any 12
+   * months (someone who left before anything was done for them is not one of them), and never more than that many
+   * other people added in SEAT_ADD_WINDOW_MS, whatever was done. Call with the household row locked. Members from
+   * before the record existed are written to it first.
+   */
+  async function logSeat(tx: Tx, householdId: string, seats: number, profileId: string) {
+    const ownerKey = await payerKey(tx, householdId)
+    if (!ownerKey) return
+    const open = (personKey: string, startedAt: number) => openSeat(tx, ownerKey, personKey, startedAt)
+    const current = await tx
+      .select({ id: householdMembers.profileId, at: householdMembers.createdAt })
+      .from(householdMembers)
+      .where(and(eq(householdMembers.householdId, householdId), eq(householdMembers.status, 'active'), isNull(householdMembers.removedAt)))
+    for (const m of current) await open(cipher.digest(m.id), m.at)
+    const personKey = cipher.digest(profileId)
+    const others = and(eq(seatLog.ownerKey, ownerKey), ne(seatLog.personKey, personKey))
+    const [year] = await tx
+      .select({ n: count() })
+      .from(seatLog)
+      .where(and(others, or(isNull(seatLog.endedAt), and(seatLog.worked, gt(seatLog.endedAt, now() - SEAT_YEAR_MS)))))
+    if ((year?.n ?? 0) >= seats + SEAT_REPLACEMENTS) throw new HouseholdError('seat_year_limit')
+    // The payer's own row is not an addition.
+    const [added] = await tx
+      .select({ n: count() })
+      .from(seatLog)
+      .where(and(others, ne(seatLog.personKey, ownerKey), gt(seatLog.startedAt, now() - SEAT_ADD_WINDOW_MS)))
+    if ((added?.n ?? 0) >= seats + SEAT_REPLACEMENTS) throw new HouseholdError('seat_month_limit')
+    await open(personKey, now())
+  }
+
+  /**
+   * Someone leaves: their seat ends, and stops counting a year from now. If nothing was done or spent for them (no
+   * letter, no form, no opt-out, no model call) the year's count leaves them out at once: a mistake costs no
+   * replacement. The row is kept either way, for the limit on how many people may be added in a month.
+   */
+  async function endSeat(tx: Tx | Db, householdId: string, profileId: string) {
+    const ownerKey = await payerKey(tx, householdId)
+    if (!ownerKey) return
+    await tx
+      .update(seatLog)
+      .set({ endedAt: now(), worked: await seatWorked(tx, profileId) })
+      .where(and(eq(seatLog.ownerKey, ownerKey), eq(seatLog.personKey, cipher.digest(profileId)), isNull(seatLog.endedAt)))
   }
 
   const isUniqueViolation = (err: unknown) => (err as { code?: string })?.code === '23505' || (err as { cause?: { code?: string } })?.cause?.code === '23505'
@@ -176,6 +262,9 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
         await db.transaction(async (tx) => {
           await tx.insert(households).values(record)
           await tx.insert(householdMembers).values({ profileId: h.ownerProfileId, householdId: record.id, role: 'owner', kind: 'adult', status: 'active', createdAt: record.createdAt })
+          // The payer is always covered by their own plan; the limit is on who else they add.
+          const ownerKey = cipher.digest(h.ownerProfileId)
+          await openSeat(tx, ownerKey, ownerKey, record.createdAt)
         })
       } catch (err) {
         if (isUniqueViolation(err)) throw new HouseholdError('already_in_household')
@@ -206,7 +295,7 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
 
     async addDependent(d) {
       await db.transaction(async (tx) => {
-        await takeSeat(tx, d.householdId)
+        await logSeat(tx, d.householdId, await takeSeat(tx, d.householdId), d.profileId)
         await tx.insert(householdMembers).values({
           profileId: d.profileId,
           householdId: d.householdId,
@@ -231,6 +320,10 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
           if (row.inviteExpiresAt == null || row.inviteExpiresAt < now()) throw new HouseholdError('invite_expired')
           const [already] = await tx.select({ id: householdMembers.profileId }).from(householdMembers).where(eq(householdMembers.profileId, profileId))
           if (already) throw new HouseholdError('already_in_household')
+          // The invite held the seat; who takes it is only known now.
+          const [h] = await tx.select({ seats: households.seats }).from(households).where(eq(households.id, row.householdId)).for('update')
+          if (!h) throw new HouseholdError('no_household')
+          await logSeat(tx, row.householdId, h.seats, profileId)
           await tx
             .update(householdMembers)
             .set({ profileId, status: 'active', inviteEmail: null, inviteTokenHash: null, inviteExpiresAt: null })
@@ -244,6 +337,7 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
     },
 
     async deleteMember(householdId, profileId) {
+      await endSeat(db, householdId, profileId)
       const rows = await db
         .delete(householdMembers)
         .where(and(eq(householdMembers.householdId, householdId), eq(householdMembers.profileId, profileId)))
@@ -252,6 +346,7 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
     },
 
     async markDependentRemoved(householdId, profileId) {
+      await endSeat(db, householdId, profileId)
       const rows = await db
         .update(householdMembers)
         .set({ removedAt: now() })
@@ -261,6 +356,9 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
     },
 
     async deleteHousehold(hid) {
+      // Whoever is still in it (the owner, when they leave alone) stops being covered.
+      const ownerKey = await payerKey(db, hid)
+      if (ownerKey) for (const m of await db.select({ id: householdMembers.profileId }).from(householdMembers).where(and(eq(householdMembers.householdId, hid), eq(householdMembers.status, 'active')))) await endSeat(db, hid, m.id)
       await db.delete(households).where(eq(households.id, hid))
     },
 

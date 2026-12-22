@@ -11,7 +11,7 @@ import { applyEffects, applyTransition, bounceRequest, describeOutcomes, isDeadR
 import { linkLadder, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
 import { afterOutage, fillOnce, linksIn, markStuck, pickLinks, runConfirm, runForm, waitWords } from './forms.ts'
 import { AWAITING_MAIL, checkPick, handoffTask, identifyFacts, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE, type AgentListing, type PickCheck } from './people-search.ts'
-import { applyReply, browserGate, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, gateRefusal, iso, optOutDue, quoteProblem, type InboxItem, type Turn } from './turn.ts'
+import { applyReply, browserGate, computeDue, describeDue, effectContext, filedOnHold, fileReply, formatInbox, formatPeopleSearchMail, gateRefusal, iso, optOutDue, quoteProblem, type InboxItem, type Turn } from './turn.ts'
 
 export { FORM_GOAL, VERIFY_GOAL, linksIn } from './forms.ts'
 
@@ -34,13 +34,25 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
 const tool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef => t as unknown as ToolDef
 
 export const NO_PLAN = 'Removal is not in this customer\'s plan (the free audit). Nothing was sent or submitted.'
+export const OVER_BUDGET = 'The spend cap for AI work is reached. No browser run was started; code tries again when there is room. Move on.'
 
 /**
- * A tool that removes data (sends a letter, submits a form, opts out, or records a reply whose answer is a letter).
- * Without a plan that includes removal it refuses before doing anything: billing is enforced here, not only in the UI.
+ * A tool that sends something (a letter, a form, an opt-out). On hold it refuses before doing anything: without a plan
+ * that includes removal, nothing is sent (billing is enforced here, not only in the UI). A paused profile has no turn.
  */
 const removalTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
-  tool({ ...t, run: (args, turn) => (turn.removal ? t.run(args, turn) : Promise.resolve(fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`))) })
+  tool({
+    ...t,
+    run: (args, turn) =>
+      turn.removal ? t.run(args, turn) : Promise.resolve(fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`)),
+  })
+
+/**
+ * A removal tool that runs the browser's model, the expensive part. Refused when the profile, or the whole service
+ * today, is over its spend cap, before anything is recorded: a run that never started is not a failed try.
+ */
+const browserTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
+  removalTool({ ...t, run: async (args, turn) => ((await turn.overBudget?.()) ? fail(OVER_BUDGET, `Held ${t.name.replace(/_/g, ' ')}: the spend cap for AI work is reached.`) : t.run(args, turn)) })
 
 const fail = (result: string, summary = result, ref: string | null = null): ToolRun => ({ ok: false, result, summary, ref })
 
@@ -136,8 +148,10 @@ const readInbox = tool({
         unverified += 1
         continue
       }
+      // On hold: replies already filed wait for their answer, and no confirmation link is opened.
+      if (filedOnHold(turn, m)) continue
       if (isPeopleSearchRef(m.ref)) {
-        if (turn.only) continue
+        if (turn.only || !turn.removal) continue
         const listing = await turn.store.getListing?.(turn.userId, listingIdOfRef(m.ref))
         const site = listing ? getSite(listing.siteId) : undefined
         if (!listing || !site || !AWAITING_MAIL.includes(listing.status) || !listing.approved) {
@@ -181,7 +195,7 @@ const readInbox = tool({
 
 // ───────────────────────────── record_reply ─────────────────────────────
 
-const recordReply = removalTool({
+const recordReply = tool({
   name: 'record_reply',
   description:
     'Say what a broker reply means. kind must be one of the fixed reply kinds; quote must be copied word for word from the email and show why ("unclear" needs no quote). A kind that closes the request (deleted, no_record, not_a_broker) needs a whole phrase of the broker\'s own. Code then decides the next step (answer letters, forms, closing the request).',
@@ -206,6 +220,14 @@ const recordReply = removalTool({
     if (CLOSING_KINDS.has(kind) && turn.escalate) {
       turn.escalate.add(messageId)
       return { ok: true, result: `"${kind}" closes the request, so message ${messageId} is read a second time before anything changes. Move on.`, summary: `A reply on ${item.ref} looks like "${kind.replace(/_/g, ' ')}"; it is read a second time before the request is closed.`, ref: item.ref }
+    }
+    if (!turn.removal) {
+      // On hold: file what the broker said. Whatever it calls for is done by code when work resumes.
+      const f = await fileReply(turn, item, kind, quote)
+      const cut = quote.length > 120 ? quote.slice(0, 117) + '…' : quote
+      const told = `${f.broker} replied: ${kind.replace(/_/g, ' ')}${cut ? ` ("${cut}")` : ''}.`
+      if (f.waiting) return { ok: true, result: `Filed ${kind} for ${f.ref} (${f.broker}). Nothing is sent while the agent is on hold; code acts on it when work resumes.`, summary: `${told} Filed. Your agent acts on it when it is working again.`, ref: f.ref }
+      return { ok: true, result: `Recorded ${kind} for ${f.ref} (${f.broker}): ${f.from} → ${f.to}.`, summary: `${told} Request is now ${f.to.replace(/_/g, ' ')}.`, ref: f.ref }
     }
     // The address the broker pointed to is kept with the request: its form is opened there first, and its
     // confirmation link can be opened in any later turn. Only https links on the broker's own domains, in this mail.
@@ -242,7 +264,7 @@ const recordReply = removalTool({
 
 // ───────────────────────────── fill_form ─────────────────────────────
 
-const fillForm = removalTool({
+const fillForm = browserTool({
   name: 'fill_form',
   description:
     "Have the browser service submit the broker's own web form for a request that next_steps lists under web forms. Code picks the address and supplies the only values it may type, checks the confirmation itself, tries a failed form again on a later day, and stops after a few rounds.",
@@ -264,7 +286,7 @@ const fillForm = removalTool({
 
 // ───────────────────────────── open_verification_link ─────────────────────────────
 
-const openVerificationLink = removalTool({
+const openVerificationLink = browserTool({
   name: 'open_verification_link',
   description:
     "Open the confirmation link a broker sent for a request in verify_needed. Code stored the links it may open when the reply was recorded (https, on the broker's own domains, from that verified email); leave url out to open the best one. Each link is opened once. When no link works, code confirms the request by letter instead.",
@@ -374,7 +396,7 @@ async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string,
   return fail(`Stopped: ${pick.detail} Asked the customer; do not retry this listing.`, `Stopped ${site.name}'s opt-out: ${what}. Asked the customer.`)
 }
 
-const peopleSearchOptOut = removalTool({
+const peopleSearchOptOut = browserTool({
   name: 'people_search_opt_out',
   description:
     "Submit a people-search site's own opt-out form for one approved listing. Code supplies the listing URL and the only values the browser may type. Two tries (the second on the stronger browser model); a failed round is retried later with backoff, and only a phone call, an account or used-up retries go to the customer. A submit the site's page did not confirm waits for the site's email and is tried once more.",
@@ -433,7 +455,7 @@ const peopleSearchOptOut = removalTool({
       // The second try uses the stronger browser model, as a person would take more care the second time.
       const model = attempt === 1 ? turn.config.browserModelStrong : undefined
       const jobKey = `${listingId}:opt:${listing.attempts}:${attempt}:${Math.floor(turn.now / 60_000)}`
-      const result = await fillOnce(turn, { url, values, identify, goal: OPT_OUT_GOAL, kind: 'form', jobKey, timeoutSeconds: 300, ...(model ? { model } : {}) })
+      const result = await fillOnce(turn, { url, values, identify, goal: OPT_OUT_GOAL, kind: 'form', jobKey, timeoutSeconds: 300, ...(model ? { model } : {}) }, { kind: 'opt_out', ref: listingId, target: `ps:${site.id}` })
       await s.addOptOutRun(turn.userId, listingId, { kind: 'opt_out', result, dryRun: false })
       if (result.outcome === 'unavailable') {
         // Our own outage is not the site's failure: no failed round, no hand-off. The wait grows while it lasts.
@@ -504,7 +526,7 @@ const peopleSearchOptOut = removalTool({
   },
 })
 
-const openPeopleSearchLink = removalTool({
+const openPeopleSearchLink = browserTool({
   name: 'open_people_search_link',
   description:
     "Open the confirmation link in a people-search site's verified email, for an opt-out we submitted on that site, and finish the removal there. Only https links on that site's own domains that appear in that email are allowed. The browser may type only the same values as the opt-out.",
@@ -533,7 +555,7 @@ const openPeopleSearchLink = removalTool({
       const model = attempt === 1 ? turn.config.browserModelStrong : undefined
       const jobKey = `${listing.id}:confirm:${attempt}:${Math.floor(turn.now / 60_000)}`
       // Many sites' links open the real removal form: the same minimal values as the opt-out, never more.
-      result = await fillOnce(turn, { url, values: optOutValues(turn.profile, listing.listingUrl, site, hints), identify: identifyFacts(listing), goal: OPT_OUT_CONFIRM_GOAL, kind: 'confirm', jobKey, timeoutSeconds: 240, ...(model ? { model } : {}) })
+      result = await fillOnce(turn, { url, values: optOutValues(turn.profile, listing.listingUrl, site, hints), identify: identifyFacts(listing), goal: OPT_OUT_CONFIRM_GOAL, kind: 'confirm', jobKey, timeoutSeconds: 240, ...(model ? { model } : {}) }, { kind: 'opt_out', ref: listing.id, target: `ps:${site.id}` })
       await s.addOptOutRun(turn.userId, listing.id, { kind: 'verify', result, dryRun: false })
       if (result.outcome === 'unavailable') {
         // Our outage: the link was not opened and the email is kept for the next run.
@@ -607,6 +629,10 @@ const scheduleWake = tool({
 export const ALL_TOOLS: readonly ToolDef[] = [nextSteps, sendLetters, readInbox, recordReply, fillForm, openVerificationLink, peopleSearchOptOut, openPeopleSearchLink, askCustomer, scheduleWake]
 /** The second-opinion pass reads and classifies; it does not send first letters or plan the schedule. */
 export const STRONG_TOOLS: readonly ToolDef[] = [readInbox, recordReply, fillForm, openVerificationLink, askCustomer]
+/** On hold (no plan) the agent only files what brokers answer. */
+export const HOLD_TOOLS: readonly ToolDef[] = [readInbox, recordReply]
 export const TOOL_NAMES = ALL_TOOLS.map((t) => t.name)
-/** The tools that remove data, refused without a plan that includes removal. */
-export const REMOVAL_TOOL_NAMES = ['send_letters', 'record_reply', 'fill_form', 'open_verification_link', 'people_search_opt_out', 'open_people_search_link'] as const
+/** The tools that send something, refused on hold: without a plan that includes removal. */
+export const REMOVAL_TOOL_NAMES = ['send_letters', 'fill_form', 'open_verification_link', 'people_search_opt_out', 'open_people_search_link'] as const
+/** The tools that run the browser's model, refused over the spend cap. */
+export const BROWSER_TOOL_NAMES = ['fill_form', 'open_verification_link', 'people_search_opt_out', 'open_people_search_link'] as const
