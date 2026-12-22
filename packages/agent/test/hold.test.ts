@@ -132,3 +132,34 @@ describe('on hold', () => {
     expect(s.store.messages.find((m) => m.id === id)!.handled).toBe(false)
   })
 })
+
+describe('a reply with nothing to read', () => {
+  it('goes to the customer by code: no model is asked, now or on later wakes', async () => {
+    const s = await started()
+    const id = await s.replyFrom('acme', '> On Jan 4 you wrote:\n> Delete my data\n')
+    const asked = s.model.requests.length
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    expect(s.model.requests.length).toBe(asked)
+    expect(s.store.messages.find((m) => m.id === id)).toMatchObject({ handled: true, classifiedAs: 'unclear' })
+    expect(s.store.tasks.filter((t) => t.kind === 'unclear_reply')).toHaveLength(1)
+    expect(s.store.events.at(-1)!.summary).toContain('no text to read')
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.model.requests.length).toBe(asked)
+  })
+
+  it('on hold it is filed without asking anyone, and handed over when work resumes', async () => {
+    let paid = true
+    const s = await started({ removal: () => paid })
+    paid = false
+    const id = await s.replyFrom('acme', '')
+    const asked = s.model.requests.length
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    expect(s.model.requests.length).toBe(asked)
+    expect(s.store.tasks).toHaveLength(0)
+    paid = true
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.tasks.filter((t) => t.kind === 'unclear_reply')).toHaveLength(1)
+    expect(s.store.messages.find((m) => m.id === id)!.handled).toBe(true)
+  })
+})

@@ -19,7 +19,7 @@ import { createPiHarness, type AgentHarness, type HarnessResult, type HarnessRun
 import { isPeopleSearchRef } from './people-search.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
 import { ALL_TOOLS, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
-import { applyReply, computeDue, dayStart, describeDue, effectContext, hasWork, type AgentStore, type Turn } from './turn.ts'
+import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, type AgentStore, type Turn } from './turn.ts'
 
 /** What the customer's plan allows right now, as the API's billing check sees it. */
 export interface PlanStanding {
@@ -172,6 +172,27 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
     return turn.now + HOUR * 2 ** Math.max(0, stops - 1)
   }
 
+  /**
+   * A verified reply with no text of its own (an empty body, an attachment only, nothing but our letter quoted back)
+   * gives a model nothing to quote, so it could never be filed: it would be read again on every wake for ever, at a
+   * cost each time, while its request stood still. Code hands it to the customer now (on hold: files it as unclear).
+   */
+  async function setAsideUnreadable(turn: Turn) {
+    for (const m of await store.unhandledInbound(turn.userId)) {
+      if (!m.authentic || !m.ref || isPeopleSearchRef(m.ref) || filedOnHold(turn, m) || brokerText(m.mail.text).length >= 3) continue
+      const item = { id: m.id, ref: m.ref, mail: m.mail }
+      try {
+        if (!turn.removal) await fileReply(turn, item, 'unclear', '')
+        else {
+          const r = await applyReply(turn, item, 'unclear', '')
+          await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_unclear', ref: r.ref, summary: `${r.broker} sent a reply with no text to read (it may be an attachment); asked the customer.` })
+        }
+      } catch {
+        await store.markHandled(turn.userId, m.id) // its request is gone: nothing to act on
+      }
+    }
+  }
+
   /** Passed deadlines: reminders, final notices and complaints come from `core`, not from the model. */
   async function runDeadlines(turn: Turn) {
     // A broker whose reply is waiting to be read has answered: no reminder tells it that it did not.
@@ -229,6 +250,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       }
 
       await setAsideUnverified(turn)
+      await setAsideUnreadable(turn)
       const spent = await budget()
       const ai = spent.stop === null
       if (!ai) await noteBudgetStop(store, userId, spent, now)
