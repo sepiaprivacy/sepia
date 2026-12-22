@@ -100,6 +100,7 @@ export interface PeopleSearchStore {
   createScan(userId: string, s: { trigger: ScanRecord['trigger']; mode: PeopleSearchMode; sitesTotal: number }): Promise<string>
   updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'finishedAt'>>): Promise<void>
   latestScan(userId: string): Promise<ScanRecord | null>
+  getScan(userId: string, id: string): Promise<ScanRecord | null>
   /** Start of the newest scan that searched every site (manual or scheduled, not a retry). */
   latestFullScanAt(userId: string): Promise<number | null>
   addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null }): Promise<string>
@@ -111,6 +112,11 @@ export interface PeopleSearchStore {
     l: { siteId: string; listingUrl: string; verdict: Exclude<MatchVerdict, 'no'>; details: ListingDetails; screenshot: string | null; scanId: string; now: number },
   ): Promise<{ listing: ListingRecord; created: boolean; previous: ListingStatus | null }>
   approveListing(userId: string, id: string, approved: boolean): Promise<void>
+  /**
+   * Put a listing back to "found, not confirmed, nobody asked": no approval, no card, no retry, a `possible` verdict
+   * and `reasons` in place of the old ones. Its opt-out history stays.
+   */
+  reopenListing(userId: string, id: string, reasons: string[]): Promise<void>
   findListingByTask(userId: string, taskId: string): Promise<ListingRecord | null>
   listOptOutRuns(userId: string, listingId?: string): Promise<OptOutRecord[]>
   /** Profiles with at least one finished scan (the monthly re-scan wakes these). */
@@ -256,6 +262,15 @@ export function createPeopleSearchStore(
         .set({ approvedAt: approved ? now() : null, updatedAt: now() })
         .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     },
+    async reopenListing(userId, lid, reasons) {
+      const [row] = await db.select({ details: peopleSearchListings.details }).from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
+      if (!row) return
+      const details = encJson({ ...decJson<ListingDetails>(row.details), reasons })
+      await db
+        .update(peopleSearchListings)
+        .set({ status: 'found', verdict: 'possible', approvedAt: null, taskId: null, attempts: 0, retryAt: null, needs: null, details, updatedAt: now() })
+        .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
+    },
     async setListingTask(userId, lid, taskId) {
       await db.update(peopleSearchListings).set({ taskId, updatedAt: now() }).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     },
@@ -308,6 +323,10 @@ export function createPeopleSearchStore(
     },
     async latestScan(userId) {
       const [row] = await db.select().from(peopleSearchScans).where(eq(peopleSearchScans.userId, userId)).orderBy(desc(peopleSearchScans.startedAt)).limit(1)
+      return row ? toScan(row) : null
+    },
+    async getScan(userId, scanId) {
+      const [row] = await db.select().from(peopleSearchScans).where(and(eq(peopleSearchScans.userId, userId), eq(peopleSearchScans.id, scanId)))
       return row ? toScan(row) : null
     },
     async latestFullScanAt(userId) {
