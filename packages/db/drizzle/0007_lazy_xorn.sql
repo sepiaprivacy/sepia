@@ -11,7 +11,6 @@ CREATE TABLE "dependent_attestations" (
 CREATE TABLE "people_search_names" (
 	"account_id" text NOT NULL,
 	"name_key" text NOT NULL,
-	"profile_id" text NOT NULL,
 	"first_at" bigint NOT NULL,
 	"last_at" bigint NOT NULL,
 	CONSTRAINT "people_search_names_account_id_name_key_pk" PRIMARY KEY("account_id","name_key")
