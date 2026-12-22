@@ -13,6 +13,7 @@ import { accountRoutes } from './account.ts'
 import { billingRoutes, billingWebhookRoute } from './billing.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
+import { localGuard } from './local-guard.ts'
 import { handleMailEvent } from './mail-events.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
@@ -61,6 +62,8 @@ export function allowedOrigin(deps: Deps, origin: string): boolean {
   if (!origin) return false
   if (origin === deps.env.appUrl) return true
   if (deps.env.mode === 'cloud') return false
+  // self: this computer only. There is no sign-in, so a page served by another device on the network is not the app.
+  if (deps.env.mode === 'self') return /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):(8081|19000|19006)$/.test(origin)
   return EXPO_DEV_ORIGINS.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+):(8081|19000|19006)$/.test(origin)
 }
 
@@ -94,6 +97,8 @@ export function createApp(deps: Deps) {
   const waitlistOrigin = (origin: string) => env.siteOrigins.includes(origin) || allowedOrigin(deps, origin)
   const waitlistCors = cors({ origin: (origin) => (waitlistOrigin(origin) ? origin : null), allowHeaders: ['Content-Type'], allowMethods: ['GET', 'POST', 'OPTIONS'], maxAge: 600 })
   app.use('/api/*', (c, next) => (c.req.path === '/api/waitlist' || c.req.path.startsWith('/api/waitlist/') ? waitlistCors(c, next) : appCors(c, next)))
+  // self mode has no sign-in: only this computer's own app, carrying the local token, gets past here (local-guard.ts).
+  app.use('/api/*', localGuard(env, (origin) => allowedOrigin(deps, origin)))
   app.onError((err, c) => {
     if (err instanceof HTTPException) return err.getResponse()
     if (err instanceof OnboardingError) return c.json({ error: err.message }, err.status)
