@@ -23,9 +23,15 @@ export {
   listingIdOfRef,
   optOutValues,
   searchFor,
+  searchVariants,
   splitName,
+  checkPick,
+  identifyFacts,
   type AgentListing,
+  type ListingFacts,
   type PeopleSearchAgentStore,
+  type PickCheck,
+  type SearchVariant,
 } from './people-search.ts'
 export { researchListings, verifiedFacts, type Researched, type ResearchItem } from './research.ts'
 export { linksIn } from './tools.ts'
