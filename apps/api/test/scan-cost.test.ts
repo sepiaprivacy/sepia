@@ -1,0 +1,194 @@
+// What people-search scans cost, and what stops them costing more: every search that used a model goes into the spend
+// ledger, the caps turn a scan into a code-only one, failed sites are retried a few times and then left, free accounts
+// are not searched for on a schedule, and a scan that is only waiting in line is not shown as failed. No network.
+
+import { afterEach, describe, expect, it } from 'vitest'
+import type { Me, PeopleSearchReport, SearchCandidate } from '@sepia/contracts'
+import { call, createFakeBrowser, scriptedModel, type FakeBrowser } from '@sepia/agent/testing'
+import { MAX_RETRY_SCANS, NOT_SEARCHABLE, RESCAN_INTERVAL_MS, rescanOnVisit, scanSites, scheduleScans, startScan } from '../src/people-search.ts'
+import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+
+const DAY = 86_400_000
+const HOUR = 3_600_000
+const BAD = 'searchpeoplefree'
+const onBad = (url: string) => url.startsWith('https://www.searchpeoplefree.com/')
+const cand = (slug: string, over: Partial<SearchCandidate>): SearchCandidate => ({ listingUrl: `https://www.searchpeoplefree.com/find/${slug}`, name: 'Jordan Testperson', age: null, locations: [], relatives: [], phones: [], screenshot: null, ...over })
+
+// Each test runs whole scans (43 sites, each a few database writes): give them room on a busy machine.
+describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
+  let h: Harness
+  let me = ''
+  afterEach(async () => {
+    await h?.close()
+  })
+
+  async function start(browser: FakeBrowser, env: Record<string, string> = {}, profile: Record<string, string> = { city: 'Oakland', region: 'CA' }) {
+    h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', PEOPLE_SEARCH_CONCURRENCY: '1', ...env } })
+    h.setToken(await h.signIn('jordan@example.com'))
+    me = (await h.call<Me>('GET', '/api/me')).json.user!.id
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', ...profile })
+    await h.deps.store.updateCustomer(me, { status: 'active', firstLettersApprovedAt: Date.now() })
+  }
+  const report = async () => (await h.call<PeopleSearchReport>('GET', '/api/people-search')).json
+  const drain = async () => {
+    for (let i = 0; i < 100; i++) {
+      await h.deps.jobs.drain('people-search-scan')
+      const s = await h.deps.store.latestScan(me)
+      if (s && s.status !== 'queued' && s.status !== 'running') return s
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    throw new Error('scan did not finish')
+  }
+  const spend = () => h.deps.db.$client<{ kind: string; model: string; micro_usd: string; estimated: boolean; target: string | null; ref: string | null; outcome: string | null }[]>`select kind, model, micro_usd, estimated, target, ref, outcome from spend where user_id = ${me} order by at`
+
+  it('a paid scan puts each model search in the ledger, with the site and the scan', async () => {
+    const browser = createFakeBrowser(undefined, (req) => (onBad(req.url) ? { outcome: 'found', candidates: [cand('jordan-testperson-oakland', { age: 38, locations: ['Oakland, CA'] })], costUsd: 0.06, model: 'vision', steps: 14 } : { outcome: 'none', model: '', steps: 0 }))
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    const scanId = await startScan(h.deps, me, 'manual')
+    await drain()
+    const rows = await spend()
+    // One row: the site a model searched. Sites read by plain code cost no model money and get no row.
+    expect(rows).toEqual([{ kind: 'scan', model: 'vision', micro_usd: '60000', estimated: false, target: `ps:${BAD}`, ref: scanId, outcome: 'found' }])
+    expect(await h.deps.store.spentSince(me, 0)).toBeCloseTo(0.06, 6)
+  })
+
+  it('a search that reports no cost is estimated from its steps and marked as an estimate', async () => {
+    const browser = createFakeBrowser(undefined, (req) => (onBad(req.url) ? { outcome: 'none', model: 'vision', steps: 10 } : { outcome: 'none', model: '', steps: 0 }))
+    await start(browser, { PEOPLE_SEARCH_AI: 'on', BROWSER_STEP_COST_USD: '0.02' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    expect(await spend()).toMatchObject([{ kind: 'scan', micro_usd: '200000', estimated: true }])
+  })
+
+  it('once the cap is reached mid-scan, the rest of the sites are read by code only', async () => {
+    const browser = createFakeBrowser(undefined, () => ({ outcome: 'none', costUsd: 0.06, model: 'vision', steps: 9 }))
+    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '0.1' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    const withModel = browser.searches.filter((s) => s.useAi !== false)
+    expect(withModel).toHaveLength(2) // 6 cents, 12 cents: over 10
+    expect(browser.searches).toHaveLength(scanSites().length)
+    expect(browser.searches.slice(2).every((s) => s.useAi === false)).toBe(true)
+    // The person is told once, and the next scan starts as a code-only one.
+    const events = await h.deps.store.listEvents(me, { limit: 200 })
+    expect(events.filter((e) => e.kind === 'spend_cap')).toHaveLength(1)
+    await startScan(h.deps, me, 'manual')
+    expect((await drain()).trigger).toBe('audit')
+  })
+
+  it('the free audit never calls a model, even when listings are unclear', async () => {
+    // Spokeo is one of the sites plain code reads. Two namesakes elsewhere in the state: unclear.
+    const spokeo = (slug: string, city: string): SearchCandidate => ({ ...cand(slug, { locations: [`${city}, CA`] }), listingUrl: `https://www.spokeo.com/Jordan-Testperson/California/${slug}` })
+    const browser = createFakeBrowser(undefined, (req) => (req.url.startsWith('https://www.spokeo.com/') ? { outcome: 'found', steps: 0, candidates: [spokeo('p1', 'Fresno'), spokeo('p2', 'Chico')] } : { outcome: 'none', steps: 0 })) // code read them: no model steps
+    await start(browser, { OPENROUTER_API_KEY: 'x' }) // beta: nobody has bought a plan, so this is the free audit
+    const model = scriptedModel()
+    model.queue(call('open_listings', { ids: ['L1'] }))
+    h.deps.harness = model.harness
+    await startScan(h.deps, me, 'manual')
+    expect((await drain()).trigger).toBe('audit')
+    expect((await h.deps.store.listListings(me)).some((l) => l.verdict === 'possible')).toBe(true)
+    expect(model.requests).toHaveLength(0)
+    expect(await spend()).toEqual([])
+  })
+
+  it('listing research on a paid scan is in the ledger as research', async () => {
+    const browser = createFakeBrowser(undefined, (req) => (onBad(req.url) ? { outcome: 'found', model: '', steps: 0, candidates: [cand('a', { locations: ['Fresno, CA'] })] } : { outcome: 'none', model: '', steps: 0 }))
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    const model = scriptedModel()
+    model.queue({ text: 'done', costUsd: 0.004 })
+    h.deps.harness = model.harness
+    const scanId = await startScan(h.deps, me, 'manual')
+    await drain()
+    expect(await spend()).toMatchObject([{ kind: 'research', micro_usd: '4000', ref: scanId }])
+  })
+
+  it('a failed site is retried a few times after the full scan, then left until the next one', async () => {
+    const browser = createFakeBrowser(undefined, (req) => (onBad(req.url) ? { outcome: 'failed' } : { outcome: 'none' }))
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    const now = Date.now()
+    let retries = 0
+    // Four daily ticks inside the window: the old rule would retry on each of them.
+    for (const at of [1 * DAY, 2 * DAY, 3 * DAY, 3.9 * DAY]) {
+      const queued = await scheduleScans(h.deps, now + at)
+      retries += queued
+      if (queued) expect((await drain()).trigger).toBe('retry')
+    }
+    expect(retries).toBe(MAX_RETRY_SCANS)
+    expect(MAX_RETRY_SCANS).toBe(3)
+  })
+
+  it('the retry window is counted from the full scan and ends', async () => {
+    const browser = createFakeBrowser(undefined, (req) => (onBad(req.url) ? { outcome: 'failed' } : { outcome: 'none' }))
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    expect(await scheduleScans(h.deps, Date.now() + 5 * DAY)).toBe(0)
+  })
+
+  it('a site that cannot be searched with the profile is not a failure: no retry, no mark against the site, and the report says why', async () => {
+    const browser = createFakeBrowser(undefined, () => ({ outcome: 'none' }))
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' }, {}) // no city or state on file
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    const results = await h.deps.store.latestSiteResults(me)
+    const skipped = results.filter((r) => r.outcome === NOT_SEARCHABLE)
+    expect(skipped.length).toBeGreaterThan(0)
+    expect(results.every((r) => r.outcome === 'none' || r.outcome === NOT_SEARCHABLE)).toBe(true)
+    expect(browser.searches).toHaveLength(scanSites().length - skipped.length)
+    const row = (await report()).sites.find((s) => s.siteId === skipped[0]!.siteId)!
+    expect(row).toMatchObject({ status: 'skipped' })
+    expect(row.note).toContain('needs a detail your profile does not have')
+    expect(await scheduleScans(h.deps, Date.now() + DAY)).toBe(0)
+    // Even four in a row for one person say nothing about the site.
+    for (let i = 0; i < 4; i++) await h.deps.store.addSiteResult(me, `scan${i}`, 'some-site', { outcome: NOT_SEARCHABLE, candidates: 0, notes: '', finalUrl: null, screenshot: null })
+    expect([...(await h.deps.store.deadEnds()).sites]).toEqual([])
+  })
+
+  it('a free account is not re-scanned on a schedule; it is when the person comes back a month later', async () => {
+    const browser = createFakeBrowser(undefined, () => ({ outcome: 'none' }))
+    await start(browser, { BILLING_MODE: 'live', REVENUECAT_WEBHOOK_AUTH: 'Bearer x' })
+    await startScan(h.deps, me, 'manual')
+    expect((await drain()).trigger).toBe('audit')
+    const later = Date.now() + RESCAN_INTERVAL_MS + HOUR
+    expect(await scheduleScans(h.deps, later)).toBe(0)
+    // Back within the month: nothing. Back after it: one fresh audit, and only one.
+    expect(await rescanOnVisit(h.deps, me, Date.now() + 29 * DAY)).toBe(false)
+    expect(await rescanOnVisit(h.deps, me, later)).toBe(true)
+    expect(await rescanOnVisit(h.deps, me)).toBe(false) // it is queued: opening the page again starts nothing
+    expect((await drain()).trigger).toBe('audit')
+  })
+
+  it('a plan that includes removal keeps its monthly re-scan', async () => {
+    const browser = createFakeBrowser(undefined, () => ({ outcome: 'none' }))
+    await start(browser) // beta: everyone has removal
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    const later = Date.now() + RESCAN_INTERVAL_MS + HOUR
+    expect(await rescanOnVisit(h.deps, me, later)).toBe(false) // the daily tick does it
+    expect(await scheduleScans(h.deps, later)).toBe(1)
+  })
+
+  it('a scan waiting in line is shown as running, never as failed; one that ran too long is failed', async () => {
+    const browser = createFakeBrowser(undefined, () => ({ outcome: 'none' }))
+    await start(browser)
+    const scanId = await startScan(h.deps, me, 'manual')
+    expect((await h.deps.store.latestScan(me))!.status).toBe('queued')
+    expect((await report()).scan).toMatchObject({ id: scanId, status: 'running' })
+    // Three hours in the queue behind other people's scans.
+    await h.deps.store.updateScan(me, scanId, { startedAt: Date.now() - 3 * HOUR })
+    expect((await report()).scan).toMatchObject({ status: 'running' })
+    expect((await h.call('POST', '/api/people-search/scan')).status).toBe(409)
+    expect(await scheduleScans(h.deps)).toBe(0)
+    // The job begins: the clock starts again from here.
+    const done = await drain()
+    expect(done.status).toBe('done')
+    expect(done.startedAt).toBeGreaterThan(Date.now() - HOUR)
+    // A scan that really ran for three hours is dead.
+    await h.deps.store.updateScan(me, scanId, { startedAt: Date.now() - 5 * HOUR })
+    const stuck = await h.deps.store.createScan(me, { trigger: 'manual', mode: 'dry_run', sitesTotal: 1 })
+    await h.deps.store.updateScan(me, stuck, { status: 'running', startedAt: Date.now() - 3 * HOUR })
+    expect((await report()).scan).toMatchObject({ id: stuck, status: 'failed' })
+  })
+})

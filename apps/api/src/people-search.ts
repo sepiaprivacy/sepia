@@ -9,7 +9,7 @@
 // its link → the monthly re-scan checks the listing stays gone and re-submits when it returns.
 
 import { getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { AWAITING_MAIL, handoffTask, NEEDS_LABEL, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchFor, splitName } from '@sepia/agent'
+import { AWAITING_MAIL, checkBudget, handoffTask, NEEDS_LABEL, noteBudgetStop, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchFor, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
   LISTING_ANSWERS,
@@ -27,7 +27,7 @@ import {
   type SearchResult,
 } from '@sepia/contracts'
 import { domainMatches, domainOf, matchListing, missingBirthDetail, nameStrength, normalizeText, parsePlace, type MatchProfile, type MatchResult } from '@sepia/core'
-import { normalizeListingUrl, type ListingRecord } from '@sepia/db'
+import { normalizeListingUrl, ProfileGoneError, type ListingRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { removalAccess } from './billing.ts'
 import type { Vars } from './tenancy.ts'
@@ -39,10 +39,23 @@ const DAY = 24 * HOUR
 export const MANUAL_SCAN_INTERVAL_MS = DAY
 /** Scheduled re-scan interval: every customer is searched again monthly, and re-removed when a listing returns. */
 export const RESCAN_INTERVAL_MS = 30 * DAY
-/** Sites whose search failed are retried daily (stronger model) for this long after the failure. */
+/**
+ * Sites whose search failed are retried daily (stronger model), at most this many times and only this long after the
+ * full scan they failed in. Counted from the full scan, not from the last try: every retry writes a fresh result, so
+ * a window measured from the newest result never closes.
+ */
 const RETRY_WINDOW_MS = 4 * DAY
-/** A scan still "running" after this is treated as dead (the job expired). */
+export const MAX_RETRY_SCANS = 3
+/** A scan still "running" after this is treated as dead (the job expired). Counted from when the job began. */
 const STALE_SCAN_MS = 2 * HOUR
+/** A scan may wait this long for its turn in the queue (one runs at a time) before it is treated as lost. */
+const STALE_QUEUE_MS = DAY
+/** Stored for a site whose search needs something the profile lacks (a city, say). Not a failure: never retried, never counted against the site. */
+export const NOT_SEARCHABLE = 'not_searchable'
+
+/** Waiting for its turn or being worked on. A scan that is only waiting in line is not a failed scan. */
+export const scanInProgress = (scan: { status: string; startedAt: number } | null | undefined, now: number): boolean =>
+  !!scan && ((scan.status === 'queued' && now - scan.startedAt < STALE_QUEUE_MS) || (scan.status === 'running' && now - scan.startedAt < STALE_SCAN_MS))
 /** Statuses a re-scan checks: an opt-out was sent, so the listing should disappear. */
 const OPTED: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_out']
 const SEARCH_FAILED = new Set(['failed', 'captcha_failed'])
@@ -62,15 +75,25 @@ export const scanSites = (): PeopleSearchSite[] => peopleSearchSites.filter(sear
 /** Sites the free audit searches: plain code reads them, so a free account costs no model calls. */
 export const auditSites = (): PeopleSearchSite[] => scanSites().filter((s) => s.plainSearch)
 
+/** Is this profile, or the whole service today, over its spend cap? Then nothing that calls a model is started. */
+async function overSpendCap(deps: Deps, userId: string, now = Date.now()): Promise<boolean> {
+  const budget = await checkBudget(deps.store, readConfig(deps.env.raw).caps, userId, now)
+  if (budget.stop) await noteBudgetStop(deps.store, userId, budget, now)
+  return budget.stop !== null
+}
+
 /**
  * May a scan for this profile use a model? PEOPLE_SEARCH_AI: `paid` (default: only for a plan that was bought, also
- * during the beta; self-hosted with a key counts), `on` (everyone) or `off` (nobody).
+ * during the beta; self-hosted with a key counts), `on` (everyone) or `off` (nobody). Never over the spend cap: the
+ * scan then reads what plain code can, like the free audit, and the full scan follows when there is room.
  */
 async function scanMayUseAi(deps: Deps, userId: string): Promise<boolean> {
   const setting = deps.env.raw.PEOPLE_SEARCH_AI?.trim().toLowerCase() || 'paid'
-  if (setting === 'on') return true
-  if (setting !== 'paid' || !deps.env.raw.OPENROUTER_API_KEY?.trim()) return false
-  return (await removalAccess({ env: { mode: deps.env.mode, billingMode: 'live' }, store: deps.store }, userId)).removal
+  if (setting !== 'on') {
+    if (setting !== 'paid' || !deps.env.raw.OPENROUTER_API_KEY?.trim()) return false
+    if (!(await removalAccess({ env: { ...deps.env, billingMode: 'live' }, store: deps.store }, userId)).removal) return false
+  }
+  return !(await overSpendCap(deps, userId))
 }
 
 const num = (v: string | undefined, fallback: number, min: number, max: number) => {
@@ -94,21 +117,27 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 const failedResult = (notes: string): SearchResult => ({ outcome: 'failed', candidates: [], finalUrl: null, screenshot: null, notes, steps: 0, model: '', seconds: 0 })
 
-/** One browser search, retried once after a pause on the stronger model when it failed (CAPTCHA, timeout, layout). */
-async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRequest): Promise<SearchResult> {
+/**
+ * One browser search, retried once after a pause on the stronger model when it failed (CAPTCHA, timeout, layout).
+ * The spend cap is checked before each try that may use a model, and what each try cost goes into the ledger.
+ */
+async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRequest, meter: { userId: string; scanId: string }): Promise<SearchResult> {
   const search = deps.browser.search?.bind(deps.browser)
   if (!search) return failedResult('The browser service cannot search.')
   let res: SearchResult = failedResult('not searched')
   for (let attempt = 0; attempt < (req.useAi === false ? 1 : 2); attempt++) {
     if (attempt === 1) await sleep(retryDelay(deps))
-    const model = attempt === 1 ? strongModel(deps) : undefined
+    // The cap was reached while this scan ran: the rest is read by plain code only.
+    const useAi = req.useAi !== false && !(await overSpendCap(deps, meter.userId))
+    const model = attempt === 1 && useAi ? strongModel(deps) : undefined
     try {
-      res = await search({ ...req, ...(model ? { model } : {}) })
+      res = await search({ ...req, ...(useAi ? {} : { useAi: false }), ...(model ? { model } : {}) })
     } catch (err) {
       res = failedResult(err instanceof Error ? err.message.slice(0, 300) : 'search failed')
     }
-    if (req.useAi !== false) await deps.store.recordSiteStat(site.id, SEARCH_FAILED.has(res.outcome) ? 'search_failed' : 'searched', res.model).catch(() => {})
-    if (!SEARCH_FAILED.has(res.outcome)) break
+    await deps.store.addBrowserSpend(meter.userId, 'scan', res, { ref: meter.scanId, target: `ps:${site.id}` }).catch((err) => deps.log.error('spend not recorded', { err }))
+    if (useAi) await deps.store.recordSiteStat(site.id, SEARCH_FAILED.has(res.outcome) ? 'search_failed' : 'searched', res.model).catch(() => {})
+    if (!SEARCH_FAILED.has(res.outcome) || !useAi) break
   }
   return res
 }
@@ -140,7 +169,7 @@ async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: M
   }
 }
 
-/** Queue a scan. Creates the scan row now so the report shows it running at once. */
+/** Queue a scan. Creates the scan row now (`queued`) so the report shows it at once; `runScan` marks it running. */
 export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger, siteIds?: string[]): Promise<string> {
   const mode = await deps.store.peopleSearchMode(userId)
   const audit = trigger === 'audit' || !(await scanMayUseAi(deps, userId))
@@ -161,7 +190,11 @@ export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger
 
 /**
  * The daily people-search tick, per customer, like the letters' tick: the first scan, the monthly re-scan, and a daily
- * retry (stronger model) of sites whose search failed in the last few days. Nobody has to press anything.
+ * retry (stronger model) of sites whose search failed, a few times after each full scan. Nobody has to press anything.
+ *
+ * The monthly re-scan and the retries are for profiles whose plan includes removal: it is how Sepia checks a listing
+ * stays gone. A free account is not searched for on a schedule for ever: it gets a fresh audit when the person comes
+ * back to it (`rescanOnVisit`) or asks for one.
  */
 export async function scheduleScans(deps: Deps, now = Date.now()): Promise<number> {
   const ids = new Set([...(await deps.store.listActiveUserIds()), ...(await deps.store.profilesWithScans())])
@@ -171,8 +204,10 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
     const customer = await deps.store.getCustomer(userId)
     if (!customer?.legalName || customer.status === 'paused') continue
     const last = await deps.store.latestScan(userId)
-    if (last?.status === 'running' && now - last.startedAt < STALE_SCAN_MS) continue
-    if (!last || now - (await lastFullScanAt(deps, userId, last)) >= RESCAN_INTERVAL_MS) {
+    if (scanInProgress(last, now)) continue
+    if (last && !(await removalAccess(deps, userId)).removal) continue
+    const fullAt = last ? await lastFullScanAt(deps, userId, last) : 0
+    if (!last || now - fullAt >= RESCAN_INTERVAL_MS) {
       await startScan(deps, userId, 'scheduled')
       queued++
       continue
@@ -184,7 +219,8 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
       queued++
       continue
     }
-    const failed = (await deps.store.latestSiteResults(userId)).filter((r) => SEARCH_FAILED.has(r.outcome) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && now - r.at <= RETRY_WINDOW_MS && getSite(r.siteId) && searchable(getSite(r.siteId)!))
+    if (now - fullAt > RETRY_WINDOW_MS || (await deps.store.retryScansSince(userId, fullAt)) >= MAX_RETRY_SCANS) continue
+    const failed = (await deps.store.latestSiteResults(userId)).filter((r) => SEARCH_FAILED.has(r.outcome) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && getSite(r.siteId) && searchable(getSite(r.siteId)!))
     if (failed.length) {
       await startScan(deps, userId, 'retry', failed.map((r) => r.siteId))
       queued++
@@ -198,15 +234,31 @@ async function lastFullScanAt(deps: Deps, userId: string, latest: { trigger: Sca
   return (await deps.store.latestFullScanAt(userId)) ?? 0
 }
 
+/**
+ * A free account opened its audit and the last one is a month old or more: run it again. This is the only way a free
+ * account is re-scanned without asking, so someone who never comes back is not looked up again.
+ */
+export async function rescanOnVisit(deps: Deps, userId: string, now = Date.now()): Promise<boolean> {
+  const last = await deps.store.latestScan(userId)
+  if (!last || scanInProgress(last, now) || now - (await lastFullScanAt(deps, userId, last)) < RESCAN_INTERVAL_MS) return false
+  if ((await removalAccess(deps, userId)).removal) return false // the daily tick does these
+  const customer = await deps.store.getCustomer(userId)
+  if (!customer?.legalName || customer.status !== 'active') return false
+  await startScan(deps, userId, 'scheduled')
+  return true
+}
+
 /** The scan job: search every site (a few at a time), match, settle possibles, store, act, and check earlier opt-outs held. */
 export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: ScanJob): Promise<void> {
   const { store, log } = deps
   const who = await matchProfileFor(deps, userId)
   const customer = await store.getCustomer(userId)
-  if (!who || !customer || customer.status === 'paused') {
+  if (!who || !customer || customer.status === 'paused' || customer.status === 'deleting') {
     await store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now() })
     return
   }
+  // Out of the queue: "running too long" is counted from here, not from when it was queued.
+  await store.updateScan(userId, scanId, { status: 'running', startedAt: Date.now() })
   const mode = await store.peopleSearchMode(userId)
   const sites = siteIds ? scanSites().filter((s) => siteIds.includes(s.id)) : scanSites()
   let searched = 0
@@ -217,15 +269,20 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   /** Read one site's results. Nothing is decided yet: the other sites help tell namesakes apart. */
   async function gather(site: PeopleSearchSite) {
     const job = searchFor(site, { legalName: who!.legalName, ...(who!.city ? { city: who!.city } : {}), ...(who!.region ? { region: who!.region } : {}), ...(who!.phone ? { phone: who!.phone } : {}) }, { birthYear: who!.birthYear })
-    const res = job
-      ? await searchWithRetry(deps, site, { url: job.url, domains: site.domains, inputs: job.inputs, maxCandidates: MAX_LISTINGS, maxScreenshots: 3, timeoutSeconds: audit ? 120 : 240, ...(audit ? { useAi: false } : {}) })
-      : failedResult('This site cannot be searched with the details in your profile.')
+    if (!job) {
+      // Nothing was tried, so nothing failed: no retry tomorrow, no mark against the site for everyone else.
+      await store.addSiteResult(userId, scanId, site.id, { outcome: NOT_SEARCHABLE, candidates: 0, notes: 'This site cannot be searched with the details in your profile.', finalUrl: null, screenshot: null })
+      searched++
+      await store.updateScan(userId, scanId, { sitesSearched: searched })
+      return
+    }
+    const res = await searchWithRetry(deps, site, { url: job.url, domains: site.domains, inputs: job.inputs, maxCandidates: MAX_LISTINGS, maxScreenshots: 3, timeoutSeconds: audit ? 120 : 240, ...(audit ? { useAi: false } : {}) }, { userId, scanId })
     const commonName = isCommonName(who!.profile, res.candidates)
     for (const c of res.candidates) gathered.push({ id: `L${gathered.length + 1}`, site, commonName, listing: c, match: matchListing(who!.profile, c, { now, commonName }) })
     if (res.outcome !== 'found' && res.outcome !== 'none') counts.errors++
     const plausible = gathered.filter((g) => g.site.id === site.id && g.match.verdict !== 'no').length
     await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: plausible, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot })
-    if (res.outcome === 'found' || res.outcome === 'none') await checkGone(site, new Set(res.candidates.map((c) => normalizeListingUrl(c.listingUrl))), job?.inputs)
+    if (res.outcome === 'found' || res.outcome === 'none') await checkGone(site, new Set(res.candidates.map((c) => normalizeListingUrl(c.listingUrl))), job.inputs)
     searched++
     await store.updateScan(userId, scanId, { sitesSearched: searched })
   }
@@ -268,7 +325,8 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   async function research() {
     const unclear = gathered.filter((g) => g.match.verdict === 'possible').sort((a, b) => b.match.score - a.match.score)
     const maxCostUsd = researchBudget(deps)
-    if (!unclear.length || !deps.harness || maxCostUsd <= 0) return
+    // The free audit never calls a model, and neither does a profile over its spend cap.
+    if (audit || !unclear.length || !deps.harness || maxCostUsd <= 0 || (await overSpendCap(deps, userId))) return
     const { first, last } = splitName(who!.legalName)
     const out = await researchListings({
       browser: deps.browser,
@@ -279,6 +337,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
       inputs: { fullName: who!.legalName, firstName: first, lastName: last },
       items: unclear,
     })
+    await store.addSpend(userId, { kind: 'research', model: readConfig(deps.env.raw).model, usd: out.costUsd, ref: scanId }).catch((err) => log.error('spend not recorded', { err }))
     for (const g of unclear) {
       const r = out.results.get(g.id)
       if (r) g.listing = r.listing
@@ -315,9 +374,13 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     await Promise.all(
       Array.from({ length: Math.min(concurrency(deps), queue.length) }, async () => {
         for (let site = queue.shift(); site; site = queue.shift()) {
+          // The person deleted their account while the scan ran: search nothing more for them.
+          const status = (await store.getCustomer(userId))?.status
+          if (!status || status === 'deleting') throw new ProfileGoneError()
           try {
             await gather(site)
           } catch (err) {
+            if (err instanceof ProfileGoneError) throw err
             counts.errors++
             log.error('people-search site failed', { userId, siteId: site.id, err })
           }
@@ -330,6 +393,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     await store.updateScan(userId, scanId, { status: 'done', finishedAt: Date.now(), sitesSearched: searched })
   } catch (err) {
     await store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now() })
+    if (err instanceof ProfileGoneError) return log.info('people-search scan ended: profile deleted', { sites: searched })
     throw err
   }
   const parts = [`${counts.found} likely listing${counts.found === 1 ? '' : 's'}`, `${counts.possible} possible`]
@@ -580,12 +644,15 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       else if (mine.length) status = 'possible'
       else if (!searchable(site)) status = 'skipped'
       else if (!r && scan?.trigger === 'audit' && !site.plainSearch) status = 'skipped'
+      else if (r?.outcome === NOT_SEARCHABLE) status = 'skipped'
       else if (!r) status = 'pending'
       else if (r.outcome === 'found' || r.outcome === 'none') status = 'not_found'
       else status = 'error'
       const note =
         status === 'skipped'
-          ? `Not scanned. ${searchable(site) ? 'It is not part of the free audit.' : site.noSearch ?? 'It cannot be searched without an account.'}`
+          ? r?.outcome === NOT_SEARCHABLE
+            ? 'Not scanned. Its search needs a detail your profile does not have, such as your city and state.'
+            : `Not scanned. ${searchable(site) ? 'It is not part of the free audit.' : site.noSearch ?? 'It cannot be searched without an account.'}`
           : status === 'error'
             ? r!.outcome === 'blocked'
               ? 'The site would not show results: it blocked the search or asked for payment.'
@@ -609,12 +676,13 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
   const order: Record<PeopleSearchSiteRow['status'], number> = { found: 0, possible: 1, error: 2, pending: 3, not_found: 4, skipped: 5 }
   sites.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name))
 
-  const stale = scan?.status === 'running' && Date.now() - scan.startedAt > STALE_SCAN_MS
+  // A scan waiting in line reads as running, never as failed: the app has no word for "queued" yet.
+  const status = !scan ? null : scan.status === 'done' || scan.status === 'failed' ? scan.status : scanInProgress(scan, Date.now()) ? 'running' : 'failed'
   const fullAt = scan ? await lastFullScanAt(deps, userId, scan) : null
   return {
     mode,
     nextScanAt: fullAt ? fullAt + RESCAN_INTERVAL_MS : null,
-    scan: scan ? { id: scan.id, status: stale ? 'failed' : scan.status, trigger: scan.trigger, startedAt: scan.startedAt, finishedAt: scan.finishedAt, sitesSearched: scan.sitesSearched, sitesTotal: scan.sitesTotal } : null,
+    scan: scan && status ? { id: scan.id, status, trigger: scan.trigger, startedAt: scan.startedAt, finishedAt: scan.finishedAt, sitesSearched: scan.sitesSearched, sitesTotal: scan.sitesTotal } : null,
     totals: {
       sites: sites.filter((s) => s.status !== 'skipped').length,
       found: sites.filter((s) => s.status === 'found').length,
@@ -638,14 +706,17 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     return c.body(new Uint8Array(data), 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=3600' })
   }
 
-  app.get('/api/people-search', async (c) => c.json(await buildPeopleSearchReport(deps, c.get('profileId'))))
+  app.get('/api/people-search', async (c) => {
+    await rescanOnVisit(deps, c.get('profileId')).catch((err) => deps.log.error('re-scan on visit failed', { err }))
+    return c.json(await buildPeopleSearchReport(deps, c.get('profileId')))
+  })
 
   app.post('/api/people-search/scan', async (c) => {
     const profileId = c.get('profileId')
     const customer = await store.getCustomer(profileId)
     if (!customer?.legalName) return c.json({ error: 'profile_incomplete', message: 'Add your legal name (and city and state) first.' }, 409)
     const last = await store.latestScan(profileId)
-    if (last?.status === 'running' && Date.now() - last.startedAt < STALE_SCAN_MS) return c.json({ error: 'scan_running', message: 'A scan is already running.' }, 409)
+    if (scanInProgress(last, Date.now())) return c.json({ error: 'scan_running', message: 'A scan is already running.' }, 409)
     if (deps.env.mode === 'cloud' && last && Date.now() - last.startedAt < MANUAL_SCAN_INTERVAL_MS) return c.json({ error: 'scan_rate_limited', message: 'You can scan once a day.' }, 429)
     await startScan(deps, profileId, 'manual')
     return c.json(await buildPeopleSearchReport(deps, profileId))
