@@ -81,6 +81,7 @@ services:
       # The api reads the same value (from .env) to know how long a job may wait here before it is turned away.
       BROWSER_QUEUE_WAIT_SECONDS: ${BROWSER_QUEUE_WAIT_SECONDS:-120}
       BROWSER_MAX_COST_USD: ${BROWSER_MAX_COST_USD:-0.5}
+      BROWSER_MAX_TOKENS: ${BROWSER_MAX_TOKENS:-1000000}
       BROWSER_DATA_COLLECTION: ${BROWSER_DATA_COLLECTION:-deny}
       BROWSER_PROVIDER: ${BROWSER_PROVIDER:-local}
       BROWSER_SEARCH_FALLBACKS: ${BROWSER_SEARCH_FALLBACKS:-}

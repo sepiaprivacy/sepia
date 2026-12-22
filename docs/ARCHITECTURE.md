@@ -83,9 +83,9 @@ customers fit on one server.
 | `write_and_send_letter(broker, kind)` | Writes the letter from fixed templates and sends it from the customer's mailbox | The agent never writes legal text itself |
 | `read_inbox` | Unread broker mail for this customer | Only mail that passed the anti-spoofing check |
 | `record_reply(ref, kind, quote)` | Says what a reply means | `kind` must be one of the fixed list, `quote` must appear in the mail, and `core` decides what follows |
-| `fill_form(ref)` | Sends the browser service to the broker's form (the address the broker gave first) with the allowed values | Values come only from `core.formValues`; no ID uploads; "submitted" only with a confirmation code found on the final page and a screenshot, otherwise `unconfirmed`; a few rounds, then the operator's list |
-| `open_verification_link(ref)` | Confirms a broker's "verify your request" email | Only `https` links on the broker's own domains, stored when the reply was recorded; each opened once; code opens it if the model does not |
-| `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then backoff; phone/account steps become resumable blockers; ID demands are refused through the letters |
+| `fill_form(ref)` | Sends the browser service to the broker's form (the address the broker gave first) with the allowed values | Values come only from `core.formValues`; no ID uploads; "submitted" only with a confirmation found in the visible text of the final page, new since the button press, and a screenshot; otherwise `unconfirmed` (or `failed` when no button was pressed); a few rounds, then the operator's list |
+| `open_verification_link(ref)` | Confirms a broker's "verify your request" email | Only `https` links on the broker's own domains, stored when the reply was recorded (the model's pick and links whose path says "confirm"; never a cancel or "not me" link); each opened once; code opens it if the model does not |
+| `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then backoff; a submit the page did not confirm waits five days for the site's email and is tried once more; phone/account steps become resumable blockers; ID demands are refused through the letters |
 | `open_people_search_link(message, url)` | Opens the confirmation link in a people-search site's email and finishes the removal | Only `https` links on that site's own domains, only in mail tagged to a pending opt-out on that site |
 | `ask_customer(question)` | Puts a card in the customer's "Needs you" queue | Used for decisions only. A form or link that does not work is never the customer's job |
 | `schedule(when, why)` | Wakes the agent later | — |
@@ -93,8 +93,14 @@ customers fit on one server.
 Each browser run records its outcome, the reason, the model, the steps and what it cost. The browser service
 decides the outcome in code from what it observed, not from the model's word (`services/browser/README.md`). A form
 is tried again after 1, 3 and 7 days; then the request becomes `stuck` with a plain reason and waits on the
-operator's list (`removals stuck`), with no deadline running against the broker and no card for the customer. An
-outage on our side (`unavailable`) is tried again within the hour and never counted against the broker. A form has no
+operator's list (`removals stuck`), with no deadline running against the broker and no card for the customer. The
+exception is a reminder or final notice that has to go through the form of a broker with no email address: when
+that cannot be delivered, the request goes back to waiting with its deadline intact (the first request did reach
+the broker), so it still ends at the complaint. An outage on our side (`unavailable`) is never counted against the
+broker. It is tried again after 15 minutes, an hour, four hours and then once a day, no other browser job starts
+for that customer meanwhile, and after eight in a row the operator's report says so. A profile over its spend cap
+(`SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD`) gets no browser jobs until it is back under it. A form speaks in the
+same voice as the letters for that reference (`core.formVoice`). A form has no
 letter to thread a reply on, so mail that answers one is matched by the reference typed into the form, or by the
 sender's own domain plus a form this customer sent that broker (`packages/agent/src/form-mail.ts`). The model that
 works best per broker is not chosen from this data yet.

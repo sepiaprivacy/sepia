@@ -46,9 +46,12 @@
 | `BROWSER_MODEL_STRONG` | agent, api | Browser model for the second try at a failed form or search. Unset: a broker form gets no second try in the same turn (the same model would fail the same way); people-search uses the service's `BROWSER_MODEL` |
 | `BROWSER_DATA_COLLECTION` | browser | `deny` (default): prompts and page screenshots only go to model providers that do not store or train on them; a model with no such provider ends every job as `unavailable`. `allow`: any provider |
 | `BROWSER_MAX_COST_USD` | browser | Model spend one browser job may reach before it is stopped (default 0.5; 0 = no ceiling) |
+| `BROWSER_MAX_TOKENS` | browser | Prompt plus completion tokens one browser job may use before it is stopped (default 1000000; 0 = no ceiling). The stop that still works when the provider reports no cost |
+| `SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD` | agent, api | Model spend one profile may reach in 30 days (default 3) and in 365 days (default 25); 0 = no cap. Over either, no browser job is started for that profile until its spend is back under it; letters and deadlines go on. Counted today: every browser run's reported cost. `removals` shows how many profiles are over |
 | `BROWSER_CONCURRENCY`, `BROWSER_QUEUE_MAX` | browser | Jobs that run at once (default 2; each is one Chromium) and that may wait (default 20) |
 | `BROWSER_QUEUE_WAIT_SECONDS` | browser, agent | How long a job may wait for a free browser before it is turned away unstarted with 503 (default 120). The agent's client waits this long, plus the job's time limit, plus 90 s |
-| `AUTHORIZED_AGENT_NAME` | agent | Who submits web forms for the customer, as their signed authorization names it (default `Sepia Privacy`). Ignored with `MODE=self`: the person submits as the consumer |
+| `REQUEST_VOICE` | agent | In whose voice a web form speaks. `consumer` (default): as the person, like every letter. `agent`: as their authorized agent, and only for a broker with no email address, which never gets a letter (one reference, one voice: `core.formVoice`). Always `consumer` with `MODE=self` |
+| `AUTHORIZED_AGENT_NAME` | agent | The agent's name as the signed authorization gives it (default `Sepia Privacy`). Used only with `REQUEST_VOICE=agent` |
 | `PEOPLE_SEARCH_MODE` | api, agent | `dry_run` (default: search and screenshot, never submit) \| `approve` (submit only listings the customer confirmed) \| `auto` (the product: everything unattended). Anything else is `dry_run`. Per-profile override: `pnpm --filter @sepia/api people-search mode <email> <mode>` |
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
@@ -65,7 +68,7 @@
 | `PUBLIC_API_URL` | site (build) | API the waitlist form posts to (default `https://api.sepiaprivacy.com`; `http://localhost:8787` in `astro dev`) |
 | `EXPO_PUBLIC_WAITLIST` | app | `true`: /register shows the waitlist without asking the API (otherwise `GET /api/waitlist/status` decides) |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
-| `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3 and 7 days, then goes to the operator's list (`pnpm --filter @sepia/api removals stuck`). "No form here" and "wants something we do not give" stop after two rounds. Our own outages are not counted |
+| `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3 and 7 days, then goes to the operator's list (`pnpm --filter @sepia/api removals stuck`). "No form here" and "wants something we do not give" stop after two rounds. Our own outages are not counted: they are tried again after 15 minutes, 1 hour, 4 hours and then once a day, and meanwhile no other browser job starts for that customer |
 | `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
 | `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |
