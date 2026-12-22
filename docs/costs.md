@@ -64,7 +64,8 @@ carry every month. So:
   agent's own model calls per turn are capped by `AGENT_MAX_COST_USD` but are not yet stored, so they are not in
   this sum.
 - An outage of our own browser or model costs one try and one agent turn per customer after 15 minutes, 1 hour,
-  4 hours, and then once a day. Wake-ups that fall inside a wait do not ask the model.
+  4 hours, and then once a day (a browser service that was only full is waited out for an hour at most). Wake-ups
+  that fall inside a wait do not ask the model.
 - A confirmation link whose page says the request itself is confirmed is read by code: no model call. So is one
   that says the link is dead.
 - `pnpm --filter @sepia/api removals` lists what fails, worst first. Each fix removes a cost and adds a removal.

@@ -183,7 +183,7 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
    * This profile's latest browser runs in a row (forms, confirmation links, people-search opt-outs) that our own side
    * could not run. A job that merely hung (`abandoned`, `timeout_before_start`) is passed over: that is one page.
    */
-  browserOutages(userId: string): Promise<{ outages: number; lastAt: number }>
+  browserOutages(userId: string): Promise<{ outages: number; lastAt: number; busy?: boolean }>
   /** Model spend recorded for this profile since `since` (US dollars): every browser run that reported a cost. */
   modelSpend(userId: string, since: number): Promise<number>
   /** The operator's stuck list: every request in state `stuck`, oldest first, with its last run. */
@@ -758,13 +758,16 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         order by at desc limit 50`)
       let outages = 0
       let lastAt = 0
+      let busy = false
       for (const r of rows) {
         if (r.outcome !== 'unavailable') break
         if (r.reason === 'abandoned' || r.reason === 'timeout_before_start') continue
+        // The latest outage being "every browser was taken" is a busy hour, not a breakdown (form-ladder.ts).
+        if (outages === 0) busy = r.reason === 'queue_full'
         outages++
         lastAt = Math.max(lastAt, Number(r.at))
       }
-      return { outages, lastAt }
+      return { outages, lastAt, ...(busy ? { busy } : {}) }
     },
 
     async modelSpend(userId, since) {
