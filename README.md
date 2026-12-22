@@ -8,7 +8,7 @@ A hosted service that gets people's personal data deleted from data brokers, end
 | Phase | What | State |
 |---|---|---|
 | P0 | `packages/core`: law table, letters, request state machine, inbound authenticity checks | ✅ built and tested |
-| P0 | `packages/broker-data`: broker list built from the official California registry (Oregon and Texas from manual exports) | ✅ 603 brokers |
+| P0 | `packages/broker-data`: broker list built from the official California registry (Oregon and Texas from manual exports), merged with the f-ck_data_brokers dataset | ✅ 1,009 companies: 844 brokers we write to (721 for a US resident), 72 platforms and phone companies |
 | P1 | Mail loop: per-user alias, sending, receiving, reply reader | next |
 | P2 | `apps/web`: auth, onboarding, dashboard, durable workflows | |
 | P3 | Browser forms, CAPTCHA, verification links | |
@@ -20,7 +20,8 @@ A hosted service that gets people's personal data deleted from data brokers, end
 pnpm install
 pnpm test            # vitest
 pnpm typecheck
-pnpm sync:brokers    # refresh packages/broker-data/data/brokers.json from the registries
+pnpm sync:brokers    # refresh packages/broker-data/data/registry.json from the registries, then merge into brokers.json
+pnpm --filter @sepia/broker-data import   # redo only the merge with the vendored f-ck_data_brokers files
 ```
 
 ### Marketing site
@@ -52,6 +53,9 @@ section number.
 ## License
 
 MIT, see [LICENSE](LICENSE). Use it, fork it, host it.
+
+The broker list includes data from [f-ck_data_brokers](https://github.com/gary23w/f-ck_data_brokers) (MIT, copyright
+the fuck_data_brokers contributors), vendored with its license in `packages/broker-data/data/vendor/f-ck_data_brokers`.
 
 The name "Sepia Privacy" and the Sepia mascot artwork are not covered by the license: please use your own name and
 art if you run your own copy, so people can tell the services apart.

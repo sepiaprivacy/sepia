@@ -74,7 +74,7 @@ export interface Competitor {
  * CrabClear). Prices and coverage change: check each vendor's own page before publishing.
  */
 export const COMPETITORS: Competitor[] = [
-  { name: 'Sepia Privacy', price: '$69', coverage: '600+ registered brokers + people-search sites', family: '$149 for 4', openSource: true, rescans: 'Monthly' },
+  { name: 'Sepia Privacy', price: '$69', coverage: '700+ data brokers + people-search sites', family: '$149 for 4', openSource: true, rescans: 'Monthly' },
   { name: 'EasyOptOuts', price: '$20', coverage: '~200 people-search sites', family: 'No family plan', openSource: false, rescans: '3 times a year' },
   { name: 'Optery', price: '$39 (Core) / $149 (Extended)', coverage: 'Varies by tier', family: 'Add-on', openSource: false, rescans: 'Varies by tier' },
   { name: 'Incogni', price: '$96', coverage: 'Hundreds of brokers', family: 'From $192', openSource: false, rescans: 'Ongoing' },

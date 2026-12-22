@@ -1,6 +1,6 @@
 // Home page FAQ. Plain text answers so they can also go into FAQPage JSON-LD. Legal statements here need counsel review.
 import { LAWS } from '@sepia/core'
-import { registry } from './registry'
+import { coverage } from './registry'
 
 const states = Object.values(LAWS).filter((l) => l.region === 'US' && l.binding).length
 
@@ -15,7 +15,7 @@ export const faq = [
   },
   {
     q: 'Why not just do it myself?',
-    a: `You can, and the free self-hosted version gives you the same tools. Done by hand it means ${registry.brokers} registered brokers, each with its own email or web form, a 45-day clock on every one, replies that ask for your driver’s license or say “we could not find you”, and re-checking every few months because listings come back. Sepia does that work every day and keeps the receipts.`,
+    a: `You can, and the free self-hosted version gives you the same tools. Done by hand it means ${coverage.label} data brokers, each with its own email or web form, a 45-day clock on every one, replies that ask for your driver’s license or say “we could not find you”, and re-checking every few months because listings come back. Sepia does that work every day and keeps the receipts.`,
   },
   {
     q: 'Will brokers email my real inbox?',

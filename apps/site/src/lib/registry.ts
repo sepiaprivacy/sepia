@@ -1,12 +1,12 @@
-// Headline numbers from California's data broker registry (packages/broker-data/data/brokers.json), computed at build
+// Headline numbers from California's data broker registry (packages/broker-data/data/registry.json), computed at build
 // time so the site always matches the data the product sends letters from. Brokers report each year how many deletion
 // requests they received, how many they denied, and the median days they took to answer.
 
-import { brokers, syncedAt } from '@sepia/broker-data'
+import { coverage as counts, registry as listed, syncedAt } from '@sepia/broker-data'
 
 const n = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
-const rows = brokers.map((b) => ({
+const rows = listed.map((b) => ({
   name: b.name,
   requests: n(b.stats?.deleteRequests),
   denied: n(b.stats?.deleteDenied),
@@ -40,6 +40,20 @@ export const registry = {
     .sort((a, b) => b.rate - a.rate || b.requests - a.requests)
     .slice(0, 5),
   slowest: [...reporting].sort((a, b) => b.medianDays - a.medianDays)[0]!,
+}
+
+/** "700+": rounded down to the hundred (to the fifty below 1,000), so the copy never claims more than we write to. */
+const atLeast = (x: number) => `${(Math.floor(x / (x >= 1000 ? 100 : 50)) * (x >= 1000 ? 100 : 50)).toLocaleString('en-US')}+`
+
+/**
+ * Every company Sepia writes to, not only California's registry: the registries plus the f-ck_data_brokers dataset.
+ * `us` is what a US resident's agent writes to (some brokers hold data on EU or UK residents only); copy uses it.
+ */
+export const coverage = {
+  total: counts.total,
+  us: counts.us,
+  byKind: counts.byKind,
+  label: atLeast(counts.us),
 }
 
 /** One decimal, rounded down, so 99.97% never reads as 100%. */

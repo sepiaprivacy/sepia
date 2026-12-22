@@ -72,7 +72,7 @@ export function normalizeUrl(value?: string): string | undefined {
 
 /** "Acme Data, LLC" and "ACME DATA LLC" are the same company. */
 export function nameKey(name: string) {
-  return name.toLowerCase().replace(/\b(inc|llc|l\.l\.c|ltd|corp|corporation|co|company|lp|llp|plc|gmbh)\b\.?/g, '').replace(/[^a-z0-9]+/g, '')
+  return name.toLowerCase().replace(/\b(inc|incorporated|llc|l\.l\.c|ltd|limited|corp|corporation|co|company|lp|llp|plc|gmbh)\b\.?/g, '').replace(/[^a-z0-9]+/g, '')
 }
 
 export function slug(name: string) {

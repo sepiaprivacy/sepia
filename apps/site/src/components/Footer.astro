@@ -2,7 +2,7 @@
 import Mark from './Mark.astro'
 import GitHubMark from './GitHubMark.astro'
 import { links, nav } from '../lib/site'
-import { registry } from '../lib/registry'
+import { coverage } from '../lib/registry'
 
 const year = new Date().getUTCFullYear()
 ---
@@ -12,7 +12,7 @@ const year = new Date().getUTCFullYear()
     <div class="ftr__top">
       <div class="ftr__brand">
         <a class="ftr__home" href="/" aria-label="Sepia Privacy, home"><Mark size={30} /><span class="ftr__word">Sepia Privacy</span></a>
-        <p class="ftr__note">Nothing needs you right now.<span>Sepia is keeping an eye on {registry.brokers} brokers.</span></p>
+        <p class="ftr__note">Nothing needs you right now.<span>Sepia is keeping an eye on {coverage.label} brokers.</span></p>
       </div>
       <nav class="ftr__cols" aria-label="Footer">
         <div>
