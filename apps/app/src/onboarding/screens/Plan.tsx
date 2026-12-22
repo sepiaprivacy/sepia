@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { PACE } from '@sepia/brand'
 import { LAWS, type JurisdictionId, type Law } from '@sepia/core'
 import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
@@ -13,7 +14,7 @@ import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
 const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
-  { icon: 'mail-outline', title: 'Letters', body: 'Sends a legal deletion letter to every broker, 20–50 a day, from a private address we host for you.' },
+  { icon: 'mail-outline', title: 'Letters', body: `Sends a legal deletion letter to every broker, ${PACE.yearly.lettersPerDay} a day on a yearly plan and ${PACE.monthly.lettersPerDay} a day on a monthly plan, from a private address we host for you.` },
   { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads every answer, pushes back on excuses, and never sends a broker your ID.' },
   { icon: 'browsers-outline', title: 'Forms', body: "Fills in brokers' web forms itself, CAPTCHAs included, and keeps a screenshot as proof." },
   { icon: 'alarm-outline', title: 'Deadlines', body: 'Chases every legal deadline with reminders and final notices, then prepares a regulator complaint.' },

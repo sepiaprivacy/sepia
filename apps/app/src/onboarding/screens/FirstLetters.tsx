@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { PACE } from '@sepia/brand'
 import { letter, newRequest, type Broker, type JurisdictionId } from '@sepia/core'
 import { api, queryKeys } from '../../api'
 import { Text } from '../../components/Text'
@@ -128,7 +129,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
         </View>
       </View>
       <Lead>
-        Your agent starts with the biggest names, then sends 20–50 a day until all {COVERAGE_LABEL} brokers have heard from you.
+        Your agent starts with the biggest names, then sends {PACE.yearly.lettersPerDay} a day on a yearly plan ({PACE.monthly.lettersPerDay} a day on a monthly plan) until all {COVERAGE_LABEL} brokers have heard from you.
       </Lead>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }} accessibilityLabel={`First letters go to ${batch.map((b) => b.display).join(', ')}`}>
         {batch.map((b, i) => (

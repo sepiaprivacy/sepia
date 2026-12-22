@@ -681,7 +681,8 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
   const fullAt = scan ? await lastFullScanAt(deps, userId, scan) : null
   return {
     mode,
-    nextScanAt: fullAt ? fullAt + RESCAN_INTERVAL_MS : null,
+    // Only a profile with removal is re-scanned on a schedule; a free account has no next date to show.
+    nextScanAt: fullAt && (await removalAccess(deps, userId)).removal ? fullAt + RESCAN_INTERVAL_MS : null,
     scan: scan && status ? { id: scan.id, status, trigger: scan.trigger, startedAt: scan.startedAt, finishedAt: scan.finishedAt, sitesSearched: scan.sitesSearched, sitesTotal: scan.sitesTotal } : null,
     totals: {
       sites: sites.filter((s) => s.status !== 'skipped').length,

@@ -3,6 +3,7 @@ import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import Sheet from '../components/Sheet.astro'
 import Cta from '../components/Cta.astro'
+import { PACE } from '@sepia/brand'
 import { LAWS, REMINDER_GRACE_DAYS, NOTICE_GRACE_DAYS } from '@sepia/core'
 import { registry } from '../lib/registry'
 import { profile, reminderLetter, sentLabel, REF, timeline } from '../lib/sample'
@@ -88,7 +89,7 @@ const toc = [
         <h2 class="s__h">The letters</h2>
         <div class="prose">
           <p>Each letter is written under the law where you live, cites it, states the deadline and carries a reference like <span class="ref">{REF}</span> in the subject, so every reply files itself against the right request. Where your state has no privacy law yet, the letter is a firm request rather than a demand, and brokers that honor every US resident usually comply.</p>
-          <p>Letters go out a few dozen a day, so the first week covers most of the registry.</p>
+          <p>Letters go out {PACE.yearly.lettersPerDay} a day on a yearly plan, biggest brokers first, so the first five weeks cover the registry. A monthly plan sends {PACE.monthly.lettersPerDay} a day.</p>
         </div>
         <div class="laws">
           <p class="label laws__h">The laws Sepia writes under · {usStates.length} US states + {abroad.length} more</p>
