@@ -10,6 +10,7 @@
 
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { ChangeLegalNameInput } from '@sepia/contracts'
+import { CLOSED } from '@sepia/core'
 import type { AttestationRecord, Authorization, Customer } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { AUTHORIZATION_VERSION } from './onboarding.ts'
@@ -157,13 +158,18 @@ export function identityRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
         authorization = { ...base, onBehalfOf: next, signedByUserId: userId, ...(relationship ? { relationship } : {}) }
       }
     }
-    const wasSigned = !!customer.authorization
+    // Self-hosted there is no signature to replace: an authorization that is on file is left as it is, never wiped.
+    const wasSigned = deps.env.mode !== 'self' && !!customer.authorization
     await store.updateCustomer(profileId, { legalName: next, ...(wasSigned ? { authorization } : {}) })
     // Listings, screenshots and opt-outs found under the old name are another name's now.
     await store.clearFindings(profileId)
     await store.setNameChangedAt(profileId, Date.now())
-    await store.addEvent(profileId, { actor: 'user', kind: 'legal_name_changed', ref: null, summary: `The legal name on this profile was changed${wasSigned ? ' and the authorization signed again' : ''}. Results found under the old name were deleted.`, data: { byUserId: userId, resigned: wasSigned } })
-    deps.log.warn('legal name changed after lock', { profileId, byUserId: userId })
-    return c.json({ ok: true, changed: true })
+    // Letters already with a broker named the old name. They are not withdrawn or rewritten here: they stay open, and
+    // whatever is sent from now on carries the new name. The person is told so, not left to find out.
+    const openRequests = (await store.listRequests(profileId)).filter((r) => r.state !== 'draft' && !CLOSED.has(r.state)).length
+    const letters = openRequests ? ` ${openRequests} request${openRequests === 1 ? '' : 's'} already sent to brokers under the old name stay${openRequests === 1 ? 's' : ''} open. Letters sent from now on carry the new name.` : ''
+    await store.addEvent(profileId, { actor: 'user', kind: 'legal_name_changed', ref: null, summary: `The legal name on this profile was changed${wasSigned ? ' and the authorization signed again' : ''}. Results found under the old name were deleted.${letters}`, data: { byUserId: userId, resigned: wasSigned, openRequests } })
+    deps.log.warn('legal name changed after lock', { profileId, byUserId: userId, openRequests })
+    return c.json({ ok: true, changed: true, openRequests, ...(letters ? { message: letters.trim() } : {}) })
   })
 }

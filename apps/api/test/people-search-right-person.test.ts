@@ -51,13 +51,20 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     await scan(['spokeo'])
     const [asked] = await questions()
     expect(asked!.title).toBe('Found you on Spokeo?')
+    expect(asked!.body).toMatch(/Spokeo lists Carl Quillfeather.*Columbus, OH/)
     const listing = (await report()).sites.find((s) => s.siteId === 'spokeo')!.listings[0]!
     expect((await h.app.request(new URL(listing.screenshotUrl!).pathname, { headers: { authorization: `Bearer ${(await h.signIn('carl@example.com'))}` } })).status).toBe(200)
 
     expect((await h.call('POST', `/api/people-search/listings/${listing.id}/confirm`, { isMe: false })).status).toBe(200)
     const kept = (await h.deps.store.getListing(me, listing.id))!
-    expect(kept).toMatchObject({ status: 'rejected', approved: false, name: '', locations: [], reasons: [], screenshotKey: null })
-    expect(kept.phones).toEqual(['(614) 555-0177']) // only what keeps the cousin's other listings from being taken for the customer's
+    expect(kept).toMatchObject({ status: 'rejected', approved: false, name: '', age: null, locations: [], relatives: [], phones: [], reasons: [], screenshotKey: null })
+    // Only what keeps the cousin's other listings from being taken for the customer's, and that only as digests.
+    expect(kept.notMine).toEqual({ phones: [expect.stringMatching(/^[0-9a-f]{64}$/)], relatives: [expect.stringMatching(/^[0-9a-f]{64}$/)] })
+    expect(JSON.stringify(kept)).not.toMatch(/555-0177|6145550177|Zed/)
+    // The card that asked about the listing no longer says whom it showed, or where, or why it looked like a match.
+    const cards = await h.deps.db.$client`select body from tasks where user_id = ${me}`
+    expect(cards.length).toBeGreaterThan(0)
+    expect(cards.filter((t) => /Quillfeather|Columbus|Name matches/.test(t.body as string))).toEqual([])
     expect((await h.call('GET', new URL(listing.screenshotUrl!).pathname)).status).toBe(404)
     expect((await report()).sites.find((s) => s.siteId === 'spokeo')!.listings).toEqual([])
 
@@ -109,6 +116,10 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     expect(left.some((l) => l.verdict === 'possible' && l.status === 'found')).toBe(false)
     expect(left.some((l) => l.verdict === 'match')).toBe(true) // a likely match is not thrown away
     expect((await questions()).length).toBeLessThan(open)
+    // The questions that went with them no longer describe anybody.
+    const closed = await h.deps.db.$client`select body from tasks where user_id = ${me} and kind = 'confirm_listing' and status = 'dismissed'`
+    expect(closed.length).toBeGreaterThan(0)
+    expect(closed.every((t) => t.body === 'This question is closed. The listing it showed is not kept here.')).toBe(true)
   })
 
   it('searches the other names and old cities the person listed, where the first search got an answer, and says what it searched', async () => {
@@ -124,8 +135,10 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     await scan(['usphonebook', 'searchpeoplefree', 'beenverified'])
     const on = (host: string) => browser.searches.filter((s) => s.url.includes(host)).map((s) => [s.inputs.fullName, s.inputs.city])
     expect(on('usphonebook.com')).toEqual([['Carl Quillfeather', 'Columbus'], ['Carl Maidenname', 'Columbus'], ['Carl Quillfeather', 'Dayton']])
-    // A site only the model can read costs money per search: one extra there.
-    expect(browser.searches.filter((s) => s.url.includes('searchpeoplefree.com')).map((s) => s.url)).toEqual(['https://www.searchpeoplefree.com/find/carl-quillfeather/oh/columbus', 'https://www.searchpeoplefree.com/find/carl-maidenname/oh/columbus'])
+    // This is a paid scan. Only the first search of a site may fall back on the model: the extra ones are plain code.
+    expect(browser.searches.filter((s) => s.url.includes('usphonebook.com')).map((s) => s.useAi)).toEqual([undefined, false, false])
+    // A site only the model can read costs money per search: no extra there unless the operator turns it on.
+    expect(browser.searches.filter((s) => s.url.includes('searchpeoplefree.com')).map((s) => s.url)).toEqual(['https://www.searchpeoplefree.com/find/carl-quillfeather/oh/columbus'])
     // A site that turned the first search away is not asked again under other names.
     expect(on('beenverified.com')).toEqual([['Carl Quillfeather', undefined]])
     const r = await report()
@@ -220,6 +233,47 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { submittedAt: late, confirmMailAt: null })
       await scheduleScans(h.deps, now)
       expect((await h.deps.store.getListing(me, ids.B!))!.status).toBe('confirmed')
+    })
+
+    const ref = (r: Awaited<ReturnType<typeof handleInbound>>) => (r.status === 'stored' ? r.ref : null)
+
+    it('the email of an opt-out that was stopped after its form went out is not given to the next listing on that site', async () => {
+      const now = Date.now()
+      // A's form was sent, then the record it acted on could not be confirmed. B was sent after it and waits.
+      await h.deps.store.setListingStatus(me, ids.A!, 'manual', { needs: 'pick', submittedAt: now - 3000, confirmMailAt: null })
+      await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { submittedAt: now - 2000, confirmMailAt: null })
+      // C is on a brand that shares the mail domain, sent last.
+      await h.deps.store.setListingStatus(me, ids.C!, 'awaiting_email', { submittedAt: now - 1000, confirmMailAt: null })
+      const got = [await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=7')), await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=8')), await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=9'))]
+      // The first email is A's. Tied to B it would have confirmed A's unchecked removal and marked B confirmed.
+      expect(got.map(ref)).toEqual([`ps-${ids.A}`, `ps-${ids.B}`, `ps-${ids.C}`])
+      expect(await h.deps.store.getListing(me, ids.A!)).toMatchObject({ status: 'manual', needs: 'pick' }) // it only receives; the agent closes it unopened
+      // A week on, a stopped opt-out no longer holds a place in the queue.
+      await h.deps.store.setListingStatus(me, ids.A!, 'manual', { needs: 'pick', submittedAt: now - 8 * DAY, confirmMailAt: null })
+      await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { confirmMailAt: null })
+      expect(ref(await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=10')))).toBe(`ps-${ids.B}`)
+    })
+
+    it('"Not me" after the form was sent: the listing is forgotten, the feed says what was already sent, and its email is not another listing\'s', async () => {
+      const now = Date.now()
+      await h.deps.store.approveListing(me, ids.A!, true)
+      await h.deps.store.setListingStatus(me, ids.A!, 'awaiting_email', { needs: null, submittedAt: now - 3000, confirmMailAt: null })
+      await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { submittedAt: now - 2000, confirmMailAt: null })
+      await h.deps.store.setListingStatus(me, ids.C!, 'removed')
+      expect((await h.call('POST', `/api/people-search/listings/${ids.A}/confirm`, { isMe: false })).status).toBe(200)
+      expect(await h.deps.store.getListing(me, ids.A!)).toMatchObject({ status: 'rejected', approved: false, name: '', locations: [] })
+      const [event] = await h.deps.db.$client`select summary, data from events where user_id = ${me} and kind = 'ps_listing_rejected' order by at desc limit 1`
+      expect(event!.summary).toMatch(/Its details and screenshot were deleted\. A removal request had already been sent to Spokeo; Sepia does not confirm it/)
+      expect(event!.data).toMatchObject({ afterSending: true })
+      // Its confirmation email still comes. It is A's (closed unopened by the agent, which requires the approval), not B's.
+      expect(ref(await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=11')))).toBe(`ps-${ids.A}`)
+      expect((await h.deps.store.getListing(me, ids.B!))!.confirmMailAt).toBeNull()
+
+      // A listing already proven gone keeps its record: nothing was deleted, and the feed does not say so.
+      await h.call('POST', `/api/people-search/listings/${ids.C}/confirm`, { isMe: false })
+      expect(await h.deps.store.getListing(me, ids.C!)).toMatchObject({ status: 'removed', approved: false, name: 'Carl Quillfeather' })
+      const [last] = await h.deps.db.$client`select summary from events where user_id = ${me} and kind = 'ps_listing_rejected' order by at desc limit 1`
+      expect(last!.summary).toBe('You said a listing on FreePeopleDirectory is not you.')
     })
   })
 })

@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PROFILE_HEADER, type Household, type Me, type PeopleSearchReport } from '@sepia/contracts'
 import { createFakeBrowser } from '@sepia/agent/testing'
+import { transition } from '@sepia/core'
 import { allowRemoval, allowSearch, ATTESTATION_TEXT, NAME_CHANGE_INTERVAL_MS, namesPerYear } from '../src/identity.ts'
 import { startScan } from '../src/people-search.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
@@ -83,9 +84,23 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     expect(wrong.status).toBe(400) // the signature must be the new name
     expect((await h.deps.store.listListings(me)).length).toBe(1)
 
+    // An open question about a listing found under the old name, and one already answered: both still describe it.
+    const [found] = await h.deps.store.listListings(me)
+    const answered = (await h.deps.db.$client`select id, body from tasks where user_id = ${me} and kind = 'confirm_listing'`)[0]!
+    const open = await h.deps.store.addTask(me, { ref: null, kind: 'confirm_listing', title: 'Is this you on Spokeo?', body: 'Spokeo lists Alex Quillfeather, 41 (Columbus, OH).', options: ['Yes, that is me', 'Not me'] })
+    const handOff = await h.deps.store.addTask(me, { ref: null, kind: 'form_blocked', title: 'Which Spokeo record is yours?', body: 'Open the site.', options: ['I did it'] })
+    await h.deps.store.setListingTask(me, found!.id, handOff)
+    // A letter already with a broker under the old name.
+    const draft = (await h.deps.store.listRequests(me)).find((r) => r.state === 'draft' && r.channel === 'email')!
+    await h.deps.store.saveRequest(me, transition(draft, { type: 'sent', at: Date.now() }).request)
+
     const before = (await h.deps.store.getCustomer(me))!.authorization!
     const ok = await change({ legalName: 'Alex Rivera', signedName: 'alex rivera', agree: true })
-    expect(ok.json).toEqual({ ok: true, changed: true })
+    expect(ok.json).toMatchObject({ ok: true, changed: true, openRequests: 1, message: expect.stringMatching(/1 request already sent to brokers under the old name stays open/) })
+    // Questions and hand-offs about the old name's listings are closed, and no card still describes one.
+    const cards = await h.deps.db.$client`select id, status, body from tasks where user_id = ${me} and id in ${h.deps.db.$client([answered.id as string, open, handOff])}`
+    expect(cards.filter((t) => t.status === 'open')).toEqual([])
+    expect(cards.filter((t) => t.id !== handOff).every((t) => !/Quillfeather|Columbus/.test(t.body as string))).toBe(true)
     const after = (await h.deps.store.getCustomer(me))!
     expect(after.legalName).toBe('Alex Rivera')
     expect(after.authorization).toMatchObject({ signedName: 'alex rivera' })
@@ -102,7 +117,7 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     expect((await h.deps.store.getCustomer(me))!.legalName).toBe('Alex Rivera')
     // Ninety days on it is allowed again.
     await h.deps.store.setNameChangedAt(me, Date.now() - NAME_CHANGE_INTERVAL_MS - 1000)
-    expect((await change({ legalName: 'Alex Quillfeather', signedName: 'Alex Quillfeather', agree: true })).json).toEqual({ ok: true, changed: true })
+    expect((await change({ legalName: 'Alex Quillfeather', signedName: 'Alex Quillfeather', agree: true })).json).toMatchObject({ ok: true, changed: true })
     expect((await change({ legalName: 'Alex Quillfeather', signedName: 'Alex Quillfeather', agree: true })).json).toEqual({ ok: true, changed: false })
   })
 
@@ -185,6 +200,11 @@ describe.skipIf(!DATABASE_URL)('identity: self-hosted', () => {
       expect((await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan T. Person', jurisdiction: 'us-ca' })).status).toBe(200)
       expect((await allowSearch(h.deps, me)).ok).toBe(true)
       expect((await allowRemoval(h.deps, me)).ok).toBe(true)
+      // An authorization on file (kept from a hosted account, say) is not wiped by the name-change route.
+      const signed = { signedName: 'Jordan T. Person', signedAt: 1, ip: null, userAgent: null, version: 'v1' }
+      await h.deps.store.updateCustomer(me, { authorization: signed })
+      expect((await h.call('POST', '/api/profile/legal-name', { legalName: 'Jordan Person', signedName: 'Jordan Person', agree: true })).json).toMatchObject({ ok: true, changed: true })
+      expect(await h.deps.store.getCustomer(me)).toMatchObject({ legalName: 'Jordan Person', authorization: signed })
     } finally {
       await h.close()
     }

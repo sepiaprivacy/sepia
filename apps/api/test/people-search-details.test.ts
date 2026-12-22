@@ -64,6 +64,47 @@ describe.skipIf(!DATABASE_URL)('people-search details', () => {
     expect((await h.call('POST', '/api/people-search/hints', { birthDate: '03/14/1987' })).status).toBe(400)
   })
 
+  it('an opt-out stopped because the record could not be confirmed is tried again only when a telling detail is added, and not for ever', async () => {
+    const scanId = await h.deps.store.createScan(me, { trigger: 'manual', mode: 'approve', sitesTotal: 1 })
+    const { listing } = await h.deps.store.upsertListing(me, { siteId: 'spokeo', listingUrl: 'https://www.spokeo.com/Jordan-Testperson/p77', verdict: 'match', details: { name: 'Jordan Testperson', age: 38, locations: ['Oakland, CA'], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId, now: Date.now() })
+    await h.deps.store.approveListing(me, listing.id, true)
+    const stop = async (attempts: number) => {
+      await h.deps.store.setListingStatus(me, listing.id, 'manual', { needs: 'pick', attempts, submittedAt: Date.now() })
+      const taskId = await h.deps.store.addTask(me, { ref: null, kind: 'form_blocked', title: 'Which Spokeo record is yours?', body: 'x', options: ['I did it'] })
+      await h.deps.store.setListingTask(me, listing.id, taskId)
+      return taskId
+    }
+    const save = (body: SearchHintsInput) => h.call('POST', '/api/people-search/hints', body)
+    const now = async () => (await h.deps.store.getListing(me, listing.id))!
+    const taskId = await stop(0)
+
+    // Saving something that tells no two records apart, or saving the same details again, sends nothing.
+    await save({ phones: ['510-555-0100'] })
+    await save({ otherNames: ['Jordan Example'] })
+    await save({ birthDate: '1987-03-14' }) // already on file
+    await save({})
+    expect(await now()).toMatchObject({ status: 'manual', needs: 'pick', attempts: 0 })
+    expect((await tasks()).some((t) => t.id === taskId)).toBe(true)
+
+    // A relative is new: one more try, counted as a round.
+    await save({ relatives: ['Riley Testperson'] })
+    expect(await now()).toMatchObject({ status: 'confirmed', needs: null, attempts: 1 })
+    expect((await tasks()).some((t) => t.id === taskId)).toBe(false)
+    // The same relative saved again while it waits or after it stopped again changes nothing.
+    await stop(1)
+    await save({ relatives: ['Riley Testperson'] })
+    expect(await now()).toMatchObject({ status: 'manual', needs: 'pick', attempts: 1 })
+    // A past city is new: the second retry. Then a third detail: the rounds are used up, and it ends as failed.
+    await save({ pastCities: [{ city: 'Fresno', region: 'CA' }] })
+    expect(await now()).toMatchObject({ status: 'confirmed', attempts: 2 })
+    await stop(2)
+    await save({ relatives: ['Riley Testperson', 'Sam Testperson'] })
+    expect(await now()).toMatchObject({ status: 'failed', needs: null, attempts: 3 })
+    expect((await tasks()).filter((t) => t.title === 'Remove your Spokeo listing yourself')).toHaveLength(1)
+    await save({ relatives: null, pastCities: null, phones: null, otherNames: null })
+    await h.deps.db.$client`delete from people_search_listings where id = ${listing.id}`
+  })
+
   it('stores the date of birth encrypted, exports it, and deletes it with the account', async () => {
     const rows = await h.deps.db.$client`select hints from people_search_profiles where user_id = ${me}`
     expect(rows[0]!.hints).toMatch(/^enc:v1:/)

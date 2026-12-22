@@ -30,7 +30,9 @@ export const AuthorizeInput = z.object({ signedName: z.string().min(2).max(120),
 /**
  * POST /api/profile/legal-name: change a legal name that is locked (the authorization was signed, or a scan was run,
  * under the old one). The request is the new signature: `signedName` is the new name typed again (for a dependent,
- * the signing adult's own name). -> { ok: true, changed: boolean }; 429 `name_change_limit` (once in 90 days).
+ * the signing adult's own name). -> { ok: true, changed: boolean, openRequests?: number, message?: string }; 429
+ * `name_change_limit` (once in 90 days). `openRequests`: letters already sent under the old name, which stay open
+ * (`message` says so in a sentence to show the person).
  */
 export const ChangeLegalNameInput = z.object({ legalName: z.string().min(2).max(120), signedName: z.string().min(2).max(120), agree: z.literal(true) })
 

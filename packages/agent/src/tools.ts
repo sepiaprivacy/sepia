@@ -142,9 +142,9 @@ const readInbox = tool({
         if (turn.only) continue
         const listing = await turn.store.getListing?.(turn.userId, listingIdOfRef(m.ref))
         const site = listing ? getSite(listing.siteId) : undefined
-        if (!listing || !site || !AWAITING_MAIL.includes(listing.status)) {
-          // Its listing no longer waits for mail (already confirmed, or handed on). Closed, so it is not read again
-          // on every turn; the activity feed keeps the trace.
+        if (!listing || !site || !AWAITING_MAIL.includes(listing.status) || !listing.approved) {
+          // Its listing no longer waits for mail (already confirmed, handed on, stopped, or the customer said it is
+          // not them). Closed, so it is not read again on every turn; the activity feed keeps the trace.
           await closePeopleSearchMail(turn, m.id, site?.name, 'no opt-out is waiting for it', listing)
           continue
         }
@@ -375,11 +375,12 @@ function knownAs(listing: AgentListing, details: SearchHintsInput, now: number):
 /**
  * The run could not show it acted on the approved record: several records fit, or the one it chose is not confirmed as
  * the listing. Sepia never guesses between people, so the listing stops here and the customer is asked once. A form
- * that was already submitted is not counted, and its confirmation email is never opened.
+ * that was already submitted is not counted, and its confirmation email is never opened: the time it was sent is
+ * kept, so that email is still recognised as this listing's (and closed) and is not taken for another listing's.
  */
 async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string, pick: Extract<PickCheck, { ok: false }>, submitted: boolean): Promise<ToolRun> {
   const s = turn.store
-  await s.setListingStatus!(turn.userId, listingId, 'manual', { needs: 'pick', retryAt: null })
+  await s.setListingStatus!(turn.userId, listingId, 'manual', { needs: 'pick', retryAt: null, ...(submitted ? { submittedAt: turn.now, confirmMailAt: null } : {}) })
   const taskId = await s.addTask(turn.userId, { ref: null, ...handoffTask('pick', site) })
   await s.setListingTask!(turn.userId, listingId, taskId)
   const what = { ambiguous: `more than one record on ${site.name} could be you`, mismatch: `the record chosen on ${site.name} could not be confirmed as yours`, not_reported: `nothing shows which record ${site.name}'s form acted on` }[pick.reason]
@@ -498,6 +499,8 @@ const openPeopleSearchLink = removalTool({
     const site = listing ? getSite(listing.siteId) : undefined
     if (!listing || !site) return fail('That email is not about a listing of this customer.')
     if (!AWAITING_MAIL.includes(listing.status)) return fail(`No opt-out is pending on ${site.name} for that listing.`, `Refused a link: no opt-out pending on ${site.name}.`)
+    // The customer may have said "Not me" since the form was sent: their word stops the removal at any step.
+    if (!listing.approved) return fail(`That listing on ${site.name} is not approved for removal.`, `Refused a link: the listing on ${site.name} is not approved.`)
     if (!linkAllowed(url, siteAsBroker(site))) return fail(`Refused: that link is not an https link on ${site.name}'s own domains.`, `Refused to open a link that is not on ${site.name}'s domain.`)
     if (!linksIn(item.mail).includes(url)) return fail(`Refused: that exact link is not in message ${messageId}.`, `Refused to open a link that was not in ${site.name}'s email.`)
 

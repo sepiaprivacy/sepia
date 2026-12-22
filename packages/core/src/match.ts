@@ -300,6 +300,11 @@ export interface MatchOptions {
    * name-frequency list. The caller may add what the sites' result pages showed (many people with the name).
    */
   commonName?: boolean
+  /**
+   * This listing shares a phone or a relative with a listing the customer said is not them. For a caller that keeps
+   * those only as digests and so compares them itself, in place of `MatchProfile.notMine`.
+   */
+  sharesNotMine?: boolean
 }
 
 export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: MatchOptions = {}): MatchResult {
@@ -442,7 +447,7 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
   }
 
   // Shares a phone or a relative with a listing the customer said is not them: likely that same other person again.
-  const notMine = !ageFits && !email && (has(profile.notMine?.phones, c.phones, samePhone) || has(profile.notMine?.relatives, c.relatives, samePerson))
+  const notMine = !ageFits && !email && (opts.sharesNotMine || has(profile.notMine?.phones, c.phones, samePhone) || has(profile.notMine?.relatives, c.relatives, samePerson))
 
   const personal = ageFits || email || sameSuffix
   if (contradiction) {
