@@ -3,7 +3,7 @@ import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { COMPETITORS, FEATURES, PLANS, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
+import { COMPETITORS, FEATURES, PACE_NOTE, PLANS, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
 import { billing, PLAN_RANK, type BillablePlanId, type BillingPeriod, type Plan } from '../src/billing'
 import { sourceHere, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
@@ -98,6 +98,12 @@ export default function Pricing() {
               <Segmented label="Billing period" value={period} onChange={setPeriod} options={[{ id: 'yearly', label: 'Yearly' }, { id: 'monthly', label: 'Monthly' }]} />
               {period === 'yearly' ? <Badge label="Best value" tone="brand" /> : null}
             </View>
+          ) : null}
+          {/* A monthly plan works at a slower pace: said before anyone pays for one. */}
+          {hasPrices && period === 'monthly' ? (
+            <Text variant="caption" tone="muted" center={wide}>
+              {PACE_NOTE}
+            </Text>
           ) : null}
           <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.md }}>
             {PLANS.map((p) => {

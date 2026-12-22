@@ -1,4 +1,5 @@
 // Home page FAQ. Plain text answers so they can also go into FAQPage JSON-LD. Legal statements here need counsel review.
+import { PACE } from '@sepia/brand'
 import { LAWS } from '@sepia/core'
 import { coverage } from './registry'
 
@@ -31,7 +32,7 @@ export const faq = [
   },
   {
     q: 'How long does it take?',
-    a: 'Letters start going out the day you authorize, a few dozen a day. Most brokers answer within their legal deadline, usually 45 days in the US. Some confirm in days; the stubborn ones get a reminder, a final notice, and then a complaint to the regulator. People-search listings are re-scanned every month and re-removed if they come back.',
+    a: `Letters start going out the day you authorize: ${PACE.yearly.lettersPerDay} a day on a yearly plan, ${PACE.monthly.lettersPerDay} a day on a monthly plan. Most brokers answer within their legal deadline, usually 45 days in the US. Some confirm in days; the stubborn ones get a reminder, a final notice, and then a complaint to the regulator. People-search listings are re-scanned every month and re-removed if they come back.`,
   },
   {
     q: 'Can I see what the agent is doing?',

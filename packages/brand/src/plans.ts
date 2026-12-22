@@ -22,6 +22,14 @@ export const PLANS: PlanInfo[] = [
   { id: 'self', name: 'Self-hosted', price: 'Free', priceNote: 'open source', tagline: 'Run the whole thing yourself. Your machine, your keys.', people: 'You', cta: 'Get the code' },
 ]
 
+/**
+ * How fast the first letters and web forms go out, by how the plan is paid (docs/billing.md, "Pacing"). A monthly plan
+ * works at a slower pace, so anyone choosing it is told before they pay. These mirror the agent's defaults
+ * (packages/agent/src/config.ts); apps/api/test/pace-copy.test.ts fails if the two drift apart.
+ */
+export const PACE = { yearly: { lettersPerDay: 20, formsPerDay: 5 }, monthly: { lettersPerDay: 3, formsPerDay: 1 } } as const
+export const PACE_NOTE = `A yearly plan sends ${PACE.yearly.lettersPerDay} first letters a day and reaches every broker in about five weeks. A monthly plan sends ${PACE.monthly.lettersPerDay} a day, biggest brokers first, and reaches them all in about eight months.`
+
 /** true = included, false = not included, string = included with a note. */
 export type Cell = boolean | string
 
