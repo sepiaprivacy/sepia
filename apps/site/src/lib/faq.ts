@@ -4,8 +4,8 @@
 // here states what a law requires as a fact: until counsel signs the law table (lib/legal.ts COUNSEL_REVIEWED) the
 // answers say what the letters ask for and that the citations are unreviewed.
 import { LAWS, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS } from '@sepia/core'
-import { packetSoon, phoneAppsSoon } from '@sepia/brand'
-import { audit, LETTERS_PER_DAY, LISTING_SHOTS, weeksToWriteAll } from './audit'
+import { LIMITS, optOutsSoon, packetSoon } from '@sepia/brand'
+import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from './audit'
 import { COUNSEL_REVIEWED } from './legal'
 import { coverage } from './registry'
 
@@ -31,11 +31,11 @@ export const faq = [
   },
   {
     q: 'Will brokers see my real email address?',
-    a: 'Yes, the ones on your profile that are confirmed for letters. Brokers match records by email, so each letter lists those addresses next to your name and city. You see a letter with your own details before anything is sent. What Sepia keeps away from brokers is the conversation: letters go out from a private Sepia mailbox, they ask the broker to reply there, and they tell the broker not to add that mailbox to any record. Sepia never connects to your own inbox.',
+    a: `Yes, the ones on your profile that are confirmed for letters.${SIGN_IN_EMAIL_IN_LETTERS ? ' This includes the address you sign in with: it is added and confirmed when you sign in, and today it cannot be left out.' : ''} Brokers match records by email, so each letter lists those addresses next to your name and city. You see a letter with your own details before anything is sent. What Sepia keeps away from brokers is the conversation: letters go out from a private Sepia mailbox, they ask the broker to reply there, and they tell the broker not to add that mailbox to any record. Sepia never connects to your own inbox.`,
   },
   {
     q: 'Will you ask for my ID or Social Security number?',
-    a: 'No. Sepia does not collect either and the agent will not send one. When a broker asks for an ID, Sepia answers with a fixed letter that refuses and asks the broker to verify you against what it already holds. Your birth date is different: it is optional, and it is used only for a people-search site whose opt-out form requires it, at the precision that site needs (the year alone when the year will do). The AI model that fills that form sees it too.',
+    a: `No. Sepia does not collect either and the agent will not send one. When a broker asks for an ID, Sepia answers with a fixed letter that refuses and asks the broker to verify you against what it already holds. Your birth date is different: it is optional. It helps tell you apart from people with your name, and it goes to a people-search site only when that site’s search or opt-out form calls for it, at the precision the site needs (the year alone when the year will do). The AI model that fills that form sees it too.${optOutsSoon() ? ' The hosted service does not send those opt-outs yet.' : ''}`,
   },
   {
     q: 'What about my family?',
@@ -47,11 +47,12 @@ export const faq = [
   },
   {
     q: 'What does the free audit check?',
-    a: `It reads ${audit.count} people-search sites with plain code: ${audit.list}. You get a screenshot of each results page and of up to ${LISTING_SHOTS} listings per site that may be you. Your report also names the other ${audit.notScanned} sites in Sepia’s catalog and says they were not scanned. A clean result does not prove you are not listed anywhere.`,
+    a: `It runs at the end of setup, after you sign the authorization. It reads ${audit.count} people-search sites with plain code: ${audit.list}. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you.${AUDIT_MAY_USE_AI ? ' If a listing is unclear, an AI model may open it to tell people with your name apart.' : ''} Your report also names the other ${audit.notScanned} sites in Sepia’s catalog and says they were not scanned. A clean result does not prove you are not listed anywhere.`,
   },
   {
     q: 'What can’t Sepia do yet?',
-    a: `It cannot promise that a broker deletes you: brokers can refuse, stay silent or collect your data again. Web forms and people-search opt-outs are built and in testing, so they may fail on a site, and a human check (CAPTCHA) can stop a form. It does not file regulator complaints. It does not ask a broker again after that broker has answered.${phoneAppsSoon() ? ' There are no iPhone or Android apps yet.' : ''} The pricing page lists every feature and marks what is in testing or coming soon.`,
+    // The same list the pricing page, the walkthrough and the app print (a test holds every surface to it).
+    a: `${LIMITS.join(' ')} Web forms are built and in testing, so they may fail on a site. The pricing page lists every feature and marks what is in testing or coming soon.`,
   },
   {
     q: 'Can I see what the agent is doing?',

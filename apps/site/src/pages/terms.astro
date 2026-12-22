@@ -1,6 +1,6 @@
 ---
 import Legal from '../layouts/Legal.astro'
-import { packetSoon, phoneAppsSoon, TESTING } from '@sepia/brand'
+import { optOutsSoon, packetSoon, phoneAppsSoon, TESTING } from '@sepia/brand'
 import { legal, operator } from '../lib/legal'
 import { links } from '../lib/site'
 const mail = `mailto:${legal.email}`
@@ -10,7 +10,7 @@ const mail = `mailto:${legal.email}`
   <p>These terms are an agreement between you and {operator} (“Sepia”, “we”, “us”). They cover sepiaprivacy.com, the Sepia apps and the hosted service. By creating an account or using the service, you agree to them. If you do not agree, please do not use the service. Our <a href="/privacy">privacy policy</a> explains how we handle personal information.</p>
 
   <h2>1. What Sepia does</h2>
-  <p>Sepia looks for your information on people-search sites and, depending on your plan, asks data brokers and people-search sites to delete it or stop selling it. It sends letters, reads replies and follows up. Filling in web forms and people-search opt-outs are {TESTING}: our <a href="/pricing">pricing page</a> marks every feature that is in testing or not built yet, and that page is part of the description of the service. When a broker still refuses, Sepia marks the request ready for a complaint{packetSoon() ? '' : ' and prepares a packet of the correspondence'}; you file any complaint yourself, and Sepia never files one in your name. Much of the work is done by automated software, including AI.</p>
+  <p>Sepia looks for your information on people-search sites and, depending on your plan, asks data brokers and people-search sites to delete it or stop selling it. It sends letters, reads replies and follows up. Filling in web forms is {TESTING}{optOutsSoon() ? ', and the hosted service does not send people-search opt-outs yet' : ', and so are people-search opt-outs'}: our <a href="/pricing">pricing page</a> marks every feature that is in testing or not built yet, and that page is part of the description of the service. When a broker still refuses, Sepia marks the request ready for a complaint{packetSoon() ? '' : ' and prepares a packet of the correspondence'}; you file any complaint yourself, and Sepia never files one in your name. Much of the work is done by automated software, including AI.</p>
 
   <h2>2. What we can’t promise</h2>
   <ul>

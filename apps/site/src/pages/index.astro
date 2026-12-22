@@ -44,16 +44,18 @@ const jsonLd = [
   },
 ]
 
+// In the order the product runs them: the first scan starts at the end of setup, once the authorization is signed and
+// the start approved (apps/api/src/onboarding.ts approveFirstLetters). A test holds this order to that code.
 const steps = [
   {
-    n: '001', t: 'Audit',
-    b: `A free check of the ${audit.count} people-search sites Sepia can read today: ${audit.list}. You get a screenshot of each results page and of up to ${LISTING_SHOTS} listings per site that may be you. The other ${audit.notScanned} sites in the catalog are named in your report as not scanned.`,
-    m: '$0 · no card',
+    n: '001', t: 'Set up',
+    b: 'You give your name, your state, your city if you like, and the email addresses brokers might know. Then you sign one page that lets Sepia send requests in your name, and approve the start. Never an ID, never a Social Security number.',
+    m: 'One page · pause any time',
   },
   {
-    n: '002', t: 'Authorize',
-    b: 'Sign one page that lets Sepia send requests in your name. You give your name, your state, your city if you like, and the email addresses brokers might know. Never an ID, never a Social Security number.',
-    m: 'One page · pause any time',
+    n: '002', t: 'Audit',
+    b: `When setup is done, Sepia runs a free check of the ${audit.count} people-search sites it can read today: ${audit.list}. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you. The other ${audit.notScanned} sites in the catalog are named in your report as not scanned.`,
+    m: '$0 · no card',
   },
   {
     n: '003', t: 'Sepia writes',
@@ -74,7 +76,7 @@ const finalDay = timeline[timeline.length - 1]!
 const subject = firstLetter.subject
 ---
 
-<Base tagline="Stop being sold by data brokers" description={`Data brokers sell your name, address and phone number. Check ${audit.count} people-search sites with a free audit, then let Sepia Privacy write to the brokers on its list and follow each request to an answer.`} jsonLd={jsonLd}>
+<Base tagline="Stop being sold by data brokers" description={`Data brokers sell your name, address and phone number. Check ${audit.count} people-search sites with a free audit, then let Sepia Privacy write to the brokers on its list and follow up on each request.`} jsonLd={jsonLd}>
   <!-- Hero: the data globe, the ink, and the paper disc that opens onto the registry. -->
   <section class="hero" data-hero aria-labelledby="hero-h">
     <div class="hero__stage" data-stage>
@@ -94,14 +96,14 @@ const subject = firstLetter.subject
         <div class="hero__pin" data-pin>
           <canvas data-art></canvas>
           <div class="hud hud--b">
-            <div class="hud__bl hud--narrow"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
+            <div class="hud__bl hud--narrow"><p class="label">Letters left to send</p><p class="hud__count num" data-points={coverage.email}>{fmt(coverage.email)}</p></div>
             <p class="label hud__br"><span class="dot"></span><span data-status>For sale</span></p>
-            <p class="hud__clean" data-clean>Every broker asked.</p>
+            <p class="hud__clean" data-clean>Every letter sent.</p>
           </div>
         </div>
         <div class="hud hud--a">
           <p class="label hud__tl">An illustration of what<br />brokers trade about a person</p>
-          <div class="hud__bl hud--wide"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
+          <div class="hud__bl hud--wide"><p class="label">Letters left to send</p><p class="hud__count num" data-points={coverage.email}>{fmt(coverage.email)}</p></div>
         </div>
       </div>
 
@@ -142,11 +144,11 @@ const subject = firstLetter.subject
 
   <!-- Scene 2: four steps over a field of legal vocabulary; the field draws each step. -->
   <section id="how" class="steps ink" data-steps aria-labelledby="steps-h">
-    <div class="steps__bg" aria-hidden="true"><canvas data-art data-shapes="lens,page,envelope,ring"></canvas></div>
+    <div class="steps__bg" aria-hidden="true"><canvas data-art data-shapes="page,lens,envelope,ring"></canvas></div>
     <div class="wrap steps__in">
       <div class="steps__head">
         <h2 id="steps-h" class="h2">A few minutes from you.<br />Then it’s Sepia’s job.</h2>
-        <p class="lede">You do the first two steps. After that the agent works through the list every day, about {weeksToWriteAll} weeks for the first letters, and asks you when a decision is yours.</p>
+        <p class="lede">You do the first step. After that the agent works through the list every day, about {weeksToWriteAll} weeks for the first letters, and asks you when a decision is yours.</p>
       </div>
       <ol class="steps__list">
         {steps.map((s, i) => (

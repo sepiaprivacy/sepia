@@ -4,6 +4,7 @@
 // (nothing from the rows marked "in testing" or "soon" in @sepia/brand FEATURES). The activity log ticks while it's on
 // screen (src/scripts/scenes.ts).
 import Mark from './Mark.astro'
+import { optOutsSoon } from '@sepia/brand'
 import { coverage } from '../lib/registry'
 import { audit } from '../lib/audit'
 import { REF, broker } from '../lib/sample'
@@ -53,7 +54,7 @@ const feed = [
       <div class="card card--needs">
         <p class="label needs__l"><span class="dot"></span>Needs you · 1</p>
         <p class="needs__t">Is this you on Fabrikam People Search?</p>
-        <p class="needs__b">Fabrikam People Search lists Jordan Kim, 41 (Oakland, CA). Name matches. Lists your city. If it is you, we ask Fabrikam People Search to remove it.</p>
+        <p class="needs__b">Fabrikam People Search lists Jordan Kim, 41 (Oakland, CA). Name matches. Lists your city. {optOutsSoon() ? 'Your answer tells Sepia which listings are yours.' : 'If it is you, we ask Fabrikam People Search to remove it.'}</p>
         <div class="needs__acts"><span class="b b--ink">Yes, that’s me</span><span class="b">Not me</span></div>
       </div>
     </div>
