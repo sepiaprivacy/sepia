@@ -3,8 +3,10 @@ export * as authSchema from './auth-schema.ts'
 export { normalizeListingUrl, type ListingDetails, type ListingRecord, type OptOutRecord, type PeopleSearchStore, type ScanRecord, type SearchHints, type SiteResultRecord } from './people-search.ts'
 export { createDb, closeDb, runMigrations, migrationsFolder, fullSchema, type Db } from './client.ts'
 export { createCipher, plaintextCipher, isEncrypted, parseKey, type Cipher } from './crypto.ts'
+export { type ComplaintRecord, type HeldMessage, type LettersStore, type SenderDomainRecord } from './letters.ts'
 export {
   createStore,
+  PROVISIONAL,
   referencesFromRaw,
   type AppStore,
   type Authorization,

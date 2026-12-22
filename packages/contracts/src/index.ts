@@ -25,7 +25,9 @@ export const ProfileInput = z.object({
 })
 export type ProfileInput = z.infer<typeof ProfileInput>
 
-export const AddEmailInput = z.object({ address: z.string().email() })
+/** `letters: false` keeps the address out of letters to brokers (the sign-in address starts that way). Default true. */
+export const AddEmailInput = z.object({ address: z.string().email(), letters: z.boolean().optional() })
+export const EmailLettersInput = z.object({ address: z.string().email(), letters: z.boolean() })
 export const AuthorizeInput = z.object({ signedName: z.string().min(2).max(120), agree: z.literal(true) })
 
 export const OnboardingStep = z.enum(['profile', 'emails', 'authorize', 'mailbox', 'approve', 'done'])
@@ -34,6 +36,8 @@ export type OnboardingStep = z.infer<typeof OnboardingStep>
 export interface KnownEmail {
   address: string
   verifiedAt: number | null
+  /** True when letters to brokers list this address. False: it is kept for sign-in only and no broker is told it. */
+  letters?: boolean
 }
 
 export interface Me {
@@ -57,7 +61,7 @@ export interface Me {
 // ───────────────────────────── API: dashboard ─────────────────────────────
 
 /** Where a request sits on the dashboard. */
-export type Group = 'removed' | 'waiting' | 'queued' | 'needs_you' | 'stuck' | 'off'
+export type Group = 'removed' | 'waiting' | 'queued' | 'needs_you' | 'stuck' | 'closed' | 'off'
 
 export interface RequestRow {
   ref: string
@@ -120,11 +124,52 @@ export interface Dashboard {
 export interface RequestDetail {
   request: RequestRow & { law: string; escalation: number }
   timeline: ActivityItem[]
-  messages: { id: string; direction: 'out' | 'in'; at: number; from: string; to: string; subject: string; text: string; classifiedAs: ReplyKind | null }[]
+  messages: {
+    id: string
+    direction: 'out' | 'in'
+    at: number
+    from: string
+    to: string
+    subject: string
+    text: string
+    classifiedAs: ReplyKind | null
+    /** The broker's own words that the classification rests on. */
+    quote?: string | null
+    /** Inbound only. True: it did not pass the sender check, and the agent did not act on it. */
+    unverified?: boolean
+    /** Inbound only. True: read, but its outcome waits until Sepia has checked the address it came from. */
+    held?: boolean
+  }[]
   formRuns: { id: string; at: number; outcome: FormOutcome; screenshotUrl: string | null; notes: string }[]
 }
 
 export const ResolveTaskInput = z.object({ answer: z.string().max(2000).optional() })
+
+/** One complaint packet: everything a regulator needs about the brokers that did not comply. The person files it. */
+export interface ComplaintPacket {
+  id: string
+  regulator: string
+  /** Where the person files it. */
+  filingUrl: string
+  status: 'ready' | 'filed' | 'resolved'
+  brokers: { ref: string; broker: string; reason: string }[]
+  createdAt: number
+  updatedAt: number
+  filedAt: number | null
+}
+
+/** Mail to the person's Sepia address that is not a verified broker reply. Shown so they can read it; never acted on. */
+export interface SetAsideMail {
+  id: string
+  at: number
+  from: string
+  subject: string
+  text: string
+  /** Why it was set aside. */
+  reason: string
+  /** The request it names, if it names one of theirs. */
+  ref: string | null
+}
 export const PushTokenInput = z.object({ token: z.string().min(10), platform: z.enum(['ios', 'android', 'web']) })
 export const DevReplyInput = z.object({ ref: z.string(), text: z.string().min(1), from: z.string().email().optional() })
 
@@ -142,6 +187,13 @@ export const ROUTES = {
   dashboard: 'GET /api/dashboard', // -> Dashboard
   request: 'GET /api/requests/:ref', // -> RequestDetail
   resolveTask: 'POST /api/tasks/:id/resolve', // ResolveTaskInput -> Task
+  emailLetters: 'POST /api/onboarding/emails/letters', // EmailLettersInput -> Me (is this address listed in letters?)
+  complaints: 'GET /api/complaints', // -> { packets: ComplaintPacket[] }
+  complaintDocument: 'GET /api/complaints/:id/document', // -> text/plain (attachment): the packet to file
+  taskPacket: 'GET /api/tasks/:id/packet', // -> the same document, for the complaint card that offers it
+  complaintFiled: 'POST /api/complaints/:id/filed', // -> ComplaintPacket (closes its requests)
+  mailbox: 'GET /api/mailbox', // -> { messages: SetAsideMail[] }
+  mailGenuine: 'POST /api/mailbox/:id/genuine', // -> { ok } (the person vouches for a message that names one of their requests)
   pauseAgent: 'POST /api/agent/pause',
   resumeAgent: 'POST /api/agent/resume',
   runAgent: 'POST /api/agent/run', // dev + self: run a turn now
@@ -177,6 +229,12 @@ export interface InboundMail {
   receivedAt: number
   /** Raw RFC 822 source, kept as evidence. */
   raw: string
+  /** The Reply-To address, when the sender set one (a ticket system's per-case address). */
+  replyTo?: string
+  /** File names of attachments. The files themselves are never opened by the agent. */
+  attachments?: string[]
+  /** The receiving provider judged it spam or a virus. It is dropped, never stored. */
+  spam?: boolean
 }
 
 export interface MailDriver {
@@ -323,13 +381,18 @@ export interface Store {
   getRequest(userId: string, ref: string): Promise<Request | null>
   saveRequest(userId: string, request: Request): Promise<void>
   addMessage(userId: string, m: { ref: string | null; direction: 'out' | 'in'; mail: OutboundMail | InboundMail; messageId: string; classifiedAs?: ReplyKind; quote?: string }): Promise<string>
-  /** Inbound mail not yet handled by the agent, already passed through the authenticity check (`ref` set) or not (`ref` null). */
-  unhandledInbound(userId: string): Promise<{ id: string; ref: string | null; mail: InboundMail; authentic: boolean; reason?: string }[]>
+  /**
+   * Inbound mail not yet handled by the agent, with the verdict of the authenticity check. `authentic` false: it never
+   * reaches the model (`ref` may still name the request it claims to be about). `provisional`: signed and on our thread
+   * but from a sender not approved for that broker yet. `classifiedAs`: already read; code applies it without a model.
+   */
+  unhandledInbound(userId: string): Promise<{ id: string; ref: string | null; mail: InboundMail; authentic: boolean; reason?: string; provisional?: boolean; classifiedAs?: ReplyKind; quote?: string }[]>
   markHandled(userId: string, messageId: string): Promise<void>
   /** Message-IDs of letters we sent, mapped to their request ref (for thread matching). */
   sentMessageIds(userId: string): Promise<Map<string, string>>
   addFormRun(userId: string, ref: string, result: FillResult): Promise<string>
-  addTask(userId: string, t: Omit<Task, 'id' | 'status' | 'createdAt'>): Promise<string>
+  /** `quiet`: no notification is sent for it. */
+  addTask(userId: string, t: Omit<Task, 'id' | 'status' | 'createdAt'>, opts?: { quiet?: boolean }): Promise<string>
   addEvent(userId: string, e: Omit<ActivityItem, 'id' | 'at'> & { data?: unknown }): Promise<void>
   /** Schedule a future agent wake-up (deadline timers, follow-ups). */
   scheduleWake(userId: string, at: number, trigger: AgentTrigger): Promise<void>

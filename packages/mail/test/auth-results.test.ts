@@ -134,4 +134,35 @@ describe('parseInbound', () => {
     expect(m.html).toContain('<b>there</b>')
     expect(m.messageId).toMatch(/^<sha256-[0-9a-f]{32}@missing-message-id>$/)
   })
+
+  it('keeps the Reply-To address and names attachments without opening them', async () => {
+    const raw = [
+      'From: Acme Support <noreply@acme-data.com>',
+      'Reply-To: Case 771 <case-771@tickets.acme-data.com>',
+      'To: x@mail.example',
+      'Subject: Your request',
+      'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="b1"',
+      '',
+      '--b1',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Please see the attached letter.',
+      '--b1',
+      'Content-Type: application/pdf; name="response.pdf"',
+      'Content-Disposition: attachment; filename="response.pdf"',
+      'Content-Transfer-Encoding: base64',
+      '',
+      'JVBERi0xLjQK',
+      '--b1--',
+      '',
+    ].join('\r\n')
+    const m = await parseInbound(raw, { auth: { spf: 'pass', dkim: 'pass' } })
+    expect(m).toMatchObject({ from: 'noreply@acme-data.com', replyTo: 'case-771@tickets.acme-data.com', attachments: ['response.pdf'] })
+    expect(m.text.trim()).toBe('Please see the attached letter.')
+    // A Reply-To that only repeats From, or no attachment, adds nothing.
+    const plain = await parseInbound(['From: a@acme-data.com', 'Reply-To: a@acme-data.com', 'To: x@mail.example', 'Subject: hi', '', 'Hello'].join('\r\n'), { auth: { spf: 'none', dkim: 'none' } })
+    expect(plain.replyTo).toBeUndefined()
+    expect(plain.attachments).toBeUndefined()
+  })
 })
