@@ -38,7 +38,9 @@ export function formRequestFor(
   if (mail.spf === 'fail' || mail.dkim === 'fail' || (mail.spf !== 'pass' && mail.dkim !== 'pass')) return null
   const sender = domainOf(mail.from)
   if (!sender) return null
-  const sent = (r: Request) => (r.channel === 'form' && r.sentAt !== undefined) || attempts.some((a) => a.ref === r.ref && (a.outcome === 'submitted' || a.outcome === 'unconfirmed' || a.submitPressed === true))
+  // A form counts as sent only when a button press was recorded (or its result was lost after it ran). A run that
+  // ended `unconfirmed` with nothing pressed never left the browser: mail from that broker is not about it.
+  const sent = (r: Request) => (r.channel === 'form' && r.sentAt !== undefined) || attempts.some((a) => a.ref === r.ref && (a.outcome === 'submitted' || a.submitPressed === true))
   const pending = requests.filter((r) => !CLOSED.has(r.state) && sent(r))
   if (!pending.length) return null
   const vendor = PRIVACY_VENDORS.find((d) => domainMatches(sender, d))

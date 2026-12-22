@@ -515,10 +515,13 @@ export const LISTING_STATUSES = ['found', 'confirmed', 'rejected', 'submitted', 
 /**
  * found: matched, waiting for a decision ("Is this you?"). confirmed: approved (by the customer, or auto for a sure
  * match); opt-out due. rejected: not them. submitted: opt-out submitted, nothing more expected. awaiting_email:
- * submitted, the site's confirmation email is expected. opted_out: confirmed by link. removed: a re-scan no longer finds
+ * submitted, the site's confirmation email is expected (with a retry time: the site's page did not confirm the submit,
+ * and it is tried once more then if no email came). opted_out: confirmed by link. removed: a re-scan no longer finds
  * it. reappeared: found again after an opt-out (re-submitted, already approved). manual: blocked on a step Sepia cannot
  * do yet, named in `needs` (phone, account), or waiting for a detail the site's opt-out requires and the person has not
- * given (birthYear, birthDate); the listing keeps its approval and data so it resumes once that is solved. failed: retries used up; handed to the customer. id_refused: the site demanded an ID document; refused
+ * given (birthYear, birthDate); the listing keeps its approval and data so it resumes once that is solved. failed: retries
+ * used up; handed to the customer, except when the opt-out may have been sent and was never confirmed (no card: the
+ * customer knows no more than we do, and the next scan shows whether the listing is gone). id_refused: the site demanded an ID document; refused
  * in writing and escalated through the letters where a law applies, otherwise recorded.
  */
 export type ListingStatus = (typeof LISTING_STATUSES)[number]

@@ -94,5 +94,7 @@ kind to avoid `unclear`.
 Rarely. Use `ask_customer` only for a decision only they can make, for example whether to keep going with a broker
 that demands something we never provide. Code already asks them about unclear replies and complaints, so do not
 ask about those. A web form or a confirmation link that does not work is never the customer's job: code tries it a
-few times and then puts it on the operator's list with the reason. Do not ask the customer to fill a form, open an
+few times and then puts it on the operator's list with the reason. When a browser tool says Sepia's own browser
+was not available, or that the profile reached its spend cap, do not call any browser tool again in this turn: code
+tries again later. Do not ask the customer to fill a form, open an
 email or click a link. Write plainly and briefly, offer short answer options, and never include links.

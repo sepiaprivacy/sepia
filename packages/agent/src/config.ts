@@ -1,6 +1,8 @@
 // Settings the agent reads from the environment. Everything has a safe default so a missing variable never
 // makes the agent spend more or write more letters than intended.
 
+import type { Voice } from '@sepia/core'
+
 /** Cheap default: strong tool calling at a low price. */
 export const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5'
 /** Used only to take a second look at replies the cheap model could not classify. */
@@ -23,10 +25,20 @@ export interface AgentConfig {
   /** BROWSER_QUEUE_WAIT_SECONDS: how long the browser service lets a job wait for a browser (the same setting it reads). */
   browserQueueWaitSeconds: number
   /**
-   * AUTHORIZED_AGENT_NAME: who submits web forms for the customer, as their signed authorization names it. Undefined
-   * with MODE=self: someone running Sepia for themself signed nothing and submits as the consumer.
+   * SPEND_CAP_MONTH_USD and SPEND_CAP_YEAR_USD: model spend one profile may reach in 30 days and in 365 days. Over
+   * either, no browser job is started for that profile (letters and deadlines, which are code, go on) until spend
+   * falls back under the cap. 0 = no cap.
    */
-  agentName: string | undefined
+  spendCapMonthUsd: number
+  spendCapYearUsd: number
+  /**
+   * REQUEST_VOICE: in whose voice a web form speaks. `consumer` (default): as the person, like every letter. `agent`:
+   * as their authorized agent, and only for a broker that has no email address and so never gets a letter
+   * (core `formVoice`). Always `consumer` with MODE=self: someone running Sepia for themself signed nothing.
+   */
+  voice: Voice
+  /** AUTHORIZED_AGENT_NAME: the agent's name as the signed authorization gives it. Used only with the agent voice. */
+  agentName: string
   openrouterApiKey: string | undefined
 }
 
@@ -53,7 +65,10 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
     browserUrl: (env.BROWSER_URL?.trim() || 'http://localhost:8790').replace(/\/+$/, ''),
     browserModelStrong: env.BROWSER_MODEL_STRONG?.trim() || undefined,
     browserQueueWaitSeconds: int(env.BROWSER_QUEUE_WAIT_SECONDS, 120, 0, 3600),
-    agentName: env.MODE?.trim().toLowerCase() === 'self' ? undefined : env.AUTHORIZED_AGENT_NAME?.trim() || 'Sepia Privacy',
+    spendCapMonthUsd: num(env.SPEND_CAP_MONTH_USD, 3, 0, 10_000),
+    spendCapYearUsd: num(env.SPEND_CAP_YEAR_USD, 25, 0, 100_000),
+    voice: env.MODE?.trim().toLowerCase() !== 'self' && env.REQUEST_VOICE?.trim().toLowerCase() === 'agent' ? 'agent' : 'consumer',
+    agentName: env.AUTHORIZED_AGENT_NAME?.trim() || 'Sepia Privacy',
     openrouterApiKey: env.OPENROUTER_API_KEY?.trim() || undefined,
   }
 }

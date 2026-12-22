@@ -2,6 +2,7 @@
 
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, SearchHintsInput, Task } from '@sepia/contracts'
 import { authenticate, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
+import { trailingOutages } from '../form-ladder.ts'
 import { formRequestFor } from '../form-mail.ts'
 import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
 import type { AgentStore } from '../turn.ts'
@@ -37,7 +38,7 @@ export interface MemoryStore extends AgentStore {
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
   /** People-search: listings per user, opt-out runs, and the mode per user (default dry_run). */
   listings: (AgentListing & { userId: string; taskId?: string | null; needs?: ListingNeeds | null })[]
-  optOutRuns: { id: string; userId: string; listingId: string; kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }[]
+  optOutRuns: { id: string; userId: string; listingId: string; at: number; kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }[]
   siteStats: { siteId: string; outcome: string; model: string }[]
   modes: Map<string, PeopleSearchMode>
   /** People-search details per user (birth year or date, past cities, ...). */
@@ -118,7 +119,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     },
     async addOptOutRun(userId, listingId, run) {
       const rid = id('o')
-      store.optOutRuns.push({ id: rid, userId, listingId, ...clone(run) })
+      store.optOutRuns.push({ id: rid, userId, listingId, at: clock(), ...clone(run) })
       return rid
     },
     setProfile(p) {
@@ -183,7 +184,15 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     async formAttempts(userId) {
       return store.formRuns
         .filter((f) => f.userId === userId)
-        .map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at, kind: f.result.kind ?? 'form', startUrl: f.url ?? null, finalUrl: f.result.finalUrl, submitPressed: f.result.submitPressed ?? false, missing: f.result.missing ?? [] }))
+        .map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at, kind: f.result.kind ?? 'form', startUrl: f.url ?? null, finalUrl: f.result.finalUrl, submitPressed: f.result.submitPressed ?? false, missing: f.result.missing ?? [], reason: f.result.reason ?? null }))
+    },
+    async browserOutages(userId) {
+      const runs = [...store.formRuns.filter((f) => f.userId === userId).map((f) => ({ outcome: f.result.outcome, reason: f.result.reason ?? null, at: f.at })), ...store.optOutRuns.filter((o) => o.userId === userId && !o.dryRun).map((o) => ({ outcome: o.result.outcome, reason: null, at: o.at }))]
+      return trailingOutages(runs.sort((a, b) => a.at - b.at))
+    },
+    async modelSpend(userId, since) {
+      const costs = [...store.formRuns.filter((f) => f.userId === userId && f.at >= since), ...store.optOutRuns.filter((o) => o.userId === userId && o.at >= since)].map((r) => r.result.costUsd ?? 0)
+      return costs.reduce((a, b) => a + b, 0)
     },
     async addTask(userId, t) {
       const tid = id('t')

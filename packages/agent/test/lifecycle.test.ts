@@ -112,9 +112,11 @@ describe('a customer from approval to replies and deadlines', () => {
     // wants_form → the browser filled the broker's form with core's values only → submitted, clock restarted.
     expect(s.browser.calls).toHaveLength(1)
     const formReq = { ...acme, state: 'form_needed' as const }
-    // The hosted service submits as the customer's authorized agent, with one job key per attempt.
-    expect(s.browser.calls[0]).toEqual({ url: 'https://acme-data.com/privacy-request', values: formValues(profile, formReq, { name: 'Sepia Privacy' }), goal: FORM_GOAL, kind: 'form', jobKey: `${acme.ref}:form:0`, timeoutSeconds: 300 })
-    expect(s.browser.calls[0]!.values).toMatchObject({ submitterRole: 'authorized agent', reference: acme.ref })
+    // Acme got a first-person letter, so its form speaks as the person too: one reference, one voice. One job key
+    // per attempt.
+    expect(s.browser.calls[0]).toEqual({ url: 'https://acme-data.com/privacy-request', values: formValues(profile, formReq), goal: FORM_GOAL, kind: 'form', jobKey: `${acme.ref}:form:0`, timeoutSeconds: 300 })
+    expect(s.browser.calls[0]!.values).toMatchObject({ submitterRole: 'the consumer (myself)', reference: acme.ref })
+    expect(String(s.browser.calls[0]!.values.requestText)).toContain('about me')
     const ac = await s.requestFor('acme')
     expect(ac).toMatchObject({ state: 'sent', channel: 'form', dueAt: T0 + 46 * DAY })
     expect(s.store.formRuns).toHaveLength(1)
@@ -223,6 +225,53 @@ describe('a customer from approval to replies and deadlines', () => {
     expect(await s.requestFor('formonly')).toMatchObject({ state: 'sent', escalation: 1 })
     expect(s.mail.sent).toEqual([])
     expect(s.store.events.filter((e) => e.kind === 'letter_failed')).toEqual([])
+  })
+
+  it('a form-only broker that took the request and then ignored it still reaches the complaint when our reminders cannot get through its form', async () => {
+    // The first visit works; every later visit to the form fails.
+    let visits = 0
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => (visits++ === 0 ? { outcome: 'submitted' } : { outcome: 'failed', reason: 'no_report' }) })
+    await s.store.saveRequest(USER, newRequest('req-formonly1', 'formonly', 'us-ca', 'form'))
+    s.model.always((view) => (view.lastResults.length ? say('Done.') : call('fill_form', { ref: 'req-formonly1' })))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(await s.requestFor('formonly')).toMatchObject({ state: 'sent', channel: 'form', sentAt: T0, dueAt: T0 + 45 * DAY })
+
+    // Follow every wake-up the agent sets for itself, as the job queue does.
+    const states = new Set<string>()
+    for (let i = 0; i < 80 && (await s.requestFor('formonly')).state !== 'complaint_ready'; i++) {
+      s.advance(Math.min(...s.store.wakes.map((w) => w.at).filter((at) => at > s.now())) - s.now())
+      await s.runner.runTurn(USER, { type: 'tick' })
+      states.add((await s.requestFor('formonly')).state)
+    }
+    const r = await s.requestFor('formonly')
+    expect(r).toMatchObject({ state: 'complaint_ready', escalation: 2, sentAt: T0 })
+    // It was never taken off the path: "stuck" would have dropped the deadline and hidden that the request was delivered.
+    expect(states.has('stuck')).toBe(false)
+    // One delivery, then four tries at the reminder and four at the final notice, each on its own ladder.
+    expect(s.browser.calls).toHaveLength(9)
+    // The record the complaint packet is built from says what happened, with dates: both notices were tried, neither got through.
+    const undelivered = s.store.events.filter((e) => e.kind === 'reminder_undelivered')
+    expect(undelivered.map((e) => (e.data as { letter: string }).letter)).toEqual(['reminder', 'final_notice'])
+    expect(undelivered[0]!.summary).toBe('Could not deliver the reminder to Form Only through its web form. The first request reached them and its deadline still runs.')
+    expect(undelivered[0]!.at).toBe(T0 + (45 + 11) * DAY)
+    const complaint = s.store.tasks.find((t) => t.kind === 'complaint' && t.ref === 'req-formonly1')!
+    expect(complaint.body).toContain('did not complete the request submitted through its web form. Sepia tried to remind it through the same form.')
+    expect(complaint.body).not.toContain('after a reminder and a final notice')
+    expect(s.mail.sent).toEqual([])
+  })
+
+  it('a form whose first submission never worked is still stuck, not waiting on the broker', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'failed' }) })
+    await s.store.saveRequest(USER, newRequest('req-formonly1', 'formonly', 'us-ca', 'form'))
+    s.model.always((view) => (view.lastResults.length ? say('Done.') : call('fill_form', { ref: 'req-formonly1' })))
+    for (const wait of [0, DAY, 3 * DAY, 7 * DAY]) {
+      s.advance(wait)
+      await s.runner.runTurn(USER, { type: 'tick' })
+    }
+    const r = await s.requestFor('formonly')
+    expect(r).toMatchObject({ state: 'stuck', stuckReason: 'form_failing' })
+    expect(r.dueAt).toBeUndefined()
+    expect(s.store.events.some((e) => e.kind === 'reminder_undelivered')).toBe(false)
   })
 
   it('submits no first form before the customer approves, and keeps to FORMS_PER_DAY', async () => {

@@ -26,9 +26,12 @@ describe('createBrowserClient', () => {
     expect(seen!.init.signal).toBeInstanceOf(AbortSignal)
   })
 
-  it('rejects an invalid result', async () => {
-    const bad = (async () => new Response(JSON.stringify({ outcome: 'great' }), { status: 200 })) as unknown as typeof fetch
-    await expect(createBrowserClient({}, { fetch: bad }).fill(fillReq)).rejects.toThrow(/invalid result/)
+  it('an answer it cannot read is unconfirmed, not an outage: the job ran and the form may have been sent', async () => {
+    for (const body of [JSON.stringify({ outcome: 'great' }), 'not json at all']) {
+      const bad = (async () => new Response(body, { status: 200 })) as unknown as typeof fetch
+      // Never thrown (that became "unavailable", and the form was sent again within the hour).
+      expect(await createBrowserClient({}, { fetch: bad }).fill(fillReq)).toMatchObject({ outcome: 'unconfirmed', reason: 'invalid_result', submitPressed: true })
+    }
   })
 
   it('reports our own outages as unavailable: nothing ran, nothing counts against the broker', async () => {
