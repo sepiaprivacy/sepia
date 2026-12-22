@@ -14,7 +14,6 @@ packages/brand/assets/candidates
 .env.*
 infra
 scripts
-prototype
 docs
 services
 deploy/*

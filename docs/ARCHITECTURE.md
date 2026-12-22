@@ -301,7 +301,6 @@ sepia/
   apps/web               API, dashboard, auth, scheduler
   docker-compose.yml     app, browser, postgres, mailpit
   docs/
-  prototype/             earlier experiments, not shipped
 ```
 
 ---
