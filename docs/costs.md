@@ -57,6 +57,10 @@ carry every month. So:
 
 Not measured yet: the cost of one broker web form with a real customer, and browser time on a paid cloud browser.
 
+A reply that would close a request (deleted, no record found, not a broker) is read twice: the stronger model
+confirms it before anything is closed. That is one extra strong-model reading per closing reply, by design: a wrong
+"deleted" ends the chase for good. Replies set aside as junk cost no model call and no agent run.
+
 The yearly renewed request (`REREQUEST_AFTER_DAYS=365`, off by default) is code only: no model call to send it. It
 adds at most one email per broker per year, so up to about 680 emails per customer per year at `LETTERS_PER_DAY` a
 day, plus the replies they bring, each of which costs a model reading like any other reply.
