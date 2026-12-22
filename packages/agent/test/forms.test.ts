@@ -443,12 +443,13 @@ describe('the spend cap per profile', () => {
     // Two runs, $3.20 in two days: over $3 in 30 days.
     expect(s.browser.calls).toHaveLength(2)
     s.advance(3 * DAY)
-    s.model.queue(calls(['fill_form', { ref: FORM_ONLY }], ['send_letters', { count: 1 }]))
+    const asked = s.model.requests.length
     const held = await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.browser.calls).toHaveLength(2)
-    expect(s.model.requests.at(-2)!.prompt).toContain('This profile reached its spend cap')
-    expect(s.model.requests.at(-2)!.prompt).not.toContain('Web forms to fill')
-    // Code-only work continues: the letter went out.
+    // Over the cap no model is asked anything at all, so none is asked for browser work.
+    expect(s.model.requests.length).toBe(asked)
+    expect(s.store.events.filter((e) => e.kind === 'spend_cap')).toHaveLength(1)
+    // Code-only work continues: the letter went out, sent by code.
     expect(held.toolCalls.find((c) => c.tool === 'send_letters')).toMatchObject({ ok: true })
     expect(await s.requestFor('formonly')).toMatchObject({ state: 'draft' })
     // A month on the spend has aged out of the window and the form is due again.
@@ -465,7 +466,7 @@ describe('the spend cap per profile', () => {
       const s = setup({ env: { LETTERS_PER_DAY: '0', ...env }, fill: () => ({ outcome: 'submitted' }) })
       await formOnly(s)
       // $2 a month for a year: never over $3 in 30 days, $24 over the year, then one more month.
-      for (let m = 0; m < 13; m++) await s.store.addFormRun(USER, 'req-old', { outcome: 'failed', finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1, costUsd: 2 }, { jobKey: `old:${m}` }).then(() => s.advance(28 * DAY))
+      for (let m = 0; m < 13; m++) await s.store.addSpend!(USER, { kind: 'form', model: 'm', usd: 2, ref: 'req-old' }).then(() => s.advance(28 * DAY))
       await fill(s, FORM_ONLY)
       return s.browser.calls.length
     }

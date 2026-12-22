@@ -186,6 +186,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
 
   it('stores what a people-search search and opt-out cost', async () => {
     const who = 'user_cost_test'
+    await store.ensureCustomer(who)
     await store.addSiteResult(who, 'scan1', 'spokeo', { outcome: 'found', candidates: 1, notes: '', finalUrl: null, screenshot: null, steps: 12, costUsd: 0.061 })
     await store.addOptOutRun(who, 'lst1', { kind: 'opt_out', dryRun: false, result: { outcome: 'submitted', finalUrl: null, screenshot: null, notes: '', steps: 18, model: 'm', seconds: 60, costUsd: 0.12 } })
     expect((await db.$client`select steps, cost_usd from people_search_results where user_id = ${who}`)[0]).toEqual({ steps: 12, cost_usd: 0.061 })
@@ -194,6 +195,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
 
   it('counts a profile\'s browser outages in a row, across forms and opt-outs, and passes over a job that merely hung', async () => {
     const who = 'user_outage_test'
+    await store.ensureCustomer(who)
     const run = (outcome: 'failed' | 'unavailable', reason?: string) => ({ outcome, finalUrl: null, screenshot: null, notes: '', steps: 0, model: '', seconds: 1, ...(reason ? { reason } : {}) })
     const tick = () => new Promise((ok) => setTimeout(ok, 3))
     expect(await store.browserOutages(who)).toEqual({ outages: 0, lastAt: 0 })
@@ -223,6 +225,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
 
   it('counts profiles over the cap for the operator from the spend ledger, the one record the caps go by', async () => {
     const who = 'user_spend_test'
+    await store.ensureCustomer(who)
     const base = { finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1 }
     // What a run cost is kept with the run for the per-broker report. It is not what the caps are counted from:
     await store.addFormRun(who, 'req-sp1', { ...base, outcome: 'failed', costUsd: 100 })
@@ -246,6 +249,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
 
   it('a stuck request keeps its reason and the broker\'s links (encrypted), and is on the operator\'s list with its last run', async () => {
     const who = 'user_stuck_test'
+    await store.ensureCustomer(who)
     const asked = transition(transition(newRequest('req-0000ssss', 'stuck-broker', 'us-ca'), { type: 'sent', at: 1000 }).request, { type: 'reply', at: 2000, kind: 'verify_link', links: ['https://stuck-broker.example/confirm?t=SECRET'] }).request
     await store.saveRequest(who, asked)
     expect(await store.getRequest(who, asked.ref)).toMatchObject({ state: 'verify_needed', links: ['https://stuck-broker.example/confirm?t=SECRET'], retryFrom: 2000 })

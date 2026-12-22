@@ -97,7 +97,7 @@ export function createRetentionStore(db: Db, cipher: Cipher, now: () => number):
       const rows = await db
         .update(peopleSearchScans)
         .set({ status: 'failed', finishedAt: now() })
-        .where(and(eq(peopleSearchScans.status, 'running'), lt(peopleSearchScans.startedAt, before), noJob))
+        .where(and(inArray(peopleSearchScans.status, ['queued', 'running']), lt(peopleSearchScans.startedAt, before), noJob))
         .returning({ id: peopleSearchScans.id })
       return rows.length
     },
