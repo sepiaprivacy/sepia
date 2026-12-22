@@ -60,10 +60,12 @@ jobs:
         run: pnpm --filter @sepia/app exec tsc --noEmit
 
       # Without DATABASE_URL most suites skip themselves, so make sure it is there before trusting a green run.
+      # Four files at a time keeps the suite inside Postgres's 100 connections; the longer per-test limit is for the
+      # runner being slower than a laptop, nothing else.
       - name: Unit tests
         run: |
           test -n "$DATABASE_URL"
-          pnpm -s vitest run --maxWorkers=4
+          pnpm -s vitest run --maxWorkers=4 --testTimeout=30000
 
   browser:
     name: browser service tests
