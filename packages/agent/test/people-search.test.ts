@@ -268,6 +268,8 @@ describe('the record an opt-out acts on', () => {
     ['no link typed, a list of namesakes shown, no word', { typedKeys: noLink, sameNameShown: 3 }, 'form', false],
     ['a form that only takes an email: no page showed anyone of that name', { typedKeys: ['email'], sameNameShown: 0 }, 'form', true],
     ['a browser service that reports nothing of what it saw', {}, 'form', false],
+    ['a run where a page could not be read: unknown is not "nobody shown"', { typedKeys: ['email'], sameNameShown: null }, 'form', false],
+    ['the same on a confirmation page', { typedKeys: [], sameNameShown: null }, 'link', false, true],
     ['a browser service that reports nothing, on a confirmation page', {}, 'link', false, true],
     // The page behind a confirmation link.
     ['a confirmation page that names nobody', { typedKeys: [], sameNameShown: 0 }, 'link', true],

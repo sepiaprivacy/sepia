@@ -49,7 +49,7 @@ const NEEDS_NOTE: Record<ListingNeeds, string> = {
   account: 'needs an account, which Sepia can’t create yet',
   birthYear: 'the site won’t remove it without your birth year',
   birthDate: 'the site won’t remove it without your date of birth',
-  pick: 'the site shows more than one record that could be you, and Sepia will not guess',
+  pick: 'Sepia could not confirm which record on the site is yours, and it will not guess',
 }
 
 type AddDetail = 'birthYear' | 'birthDate'

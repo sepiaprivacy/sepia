@@ -45,7 +45,8 @@
 | `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose) |
 | `BROWSER_MODEL_STRONG` | agent, api | Browser model for the second try at a failed form, search or confirmation link (people-search). Unset: the service's `BROWSER_MODEL` |
 | `PEOPLE_SEARCH_MODE` | api, agent | `approve` (the customer confirms "that's me", then Sepia submits the opt-out) \| `dry_run` (search and screenshot, never submit). Unset: `approve` when `MODE=cloud`, `dry_run` in `dev` and `self`. A value that is not recognised is `dry_run`. `auto` (sure matches removed without asking) is never a default: here it reads as `approve`, and the operator sets it for one profile with `pnpm --filter @sepia/api people-search mode <email> auto` |
-| `PEOPLE_SEARCH_EXTRA_SEARCHES` | api | Searches per site beyond the first, for the other names and past cities the person listed (default 3, 0 = off). Sites only the model can read get at most 1 |
+| `PEOPLE_SEARCH_EXTRA_SEARCHES` | api | Searches per site beyond the first, for the other names and past cities the person listed (default 3, 0 = off). Plain code only: they never call the model |
+| `PEOPLE_SEARCH_EXTRA_AI_SEARCHES` | api | The same on sites only the model can read (default 0, at most 2). Each is a paid model run on every scan, and no per-profile cap covers searches yet |
 | `PEOPLE_SEARCH_NAMES_PER_YEAR` | api | Different names one account may have searched in a year, its own and its dependents' (default 6). Not applied in `self` |
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |

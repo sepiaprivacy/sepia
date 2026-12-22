@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from urllib.parse import urljoin
 
 from .models import PickedRecord
 
@@ -61,8 +62,9 @@ def picked_on_page(picked: PickedRecord, pages: list[PageSeen]) -> bool:
 	if picked.age is not None:
 		details.append(str(picked.age))
 	details = [d for d in details if d]
-	link = url_key(picked.url) if picked.url else None
 	for page in pages:
+		# The model may report the link as the page wrote it ("/person/1"): read it against the page's own address.
+		link = url_key(urljoin(page.url, picked.url.strip())) if picked.url and picked.url.strip() else None
 		if link and link not in page.hrefs and link != url_key(page.url):
 			continue
 		text = f' {_norm(page.text)} '

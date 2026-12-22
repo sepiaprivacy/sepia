@@ -236,7 +236,8 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	out = result(outcome, notes, final_url=final_url, shot=shot, steps=steps)
 	# What code saw, whatever the model says: the values that were typed, and what the pages printed.
 	out.typedKeys = sorted(tools.typed_keys)
-	if req.identify:
+	# Only when every page of the run was read: a page nobody saw may have been the one with the list of people.
+	if req.identify and tools.pages and not tools.pages_missed:
 		out.sameNameShown = same_name_shown(str(req.identify.get('name', '')), tools.pages)
 	# Which record the run chose, as it reported it, and whether a page of the run printed such a record. The caller
 	# checks it against the listing that was approved.
