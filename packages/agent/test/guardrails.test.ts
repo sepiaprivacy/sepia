@@ -40,7 +40,7 @@ describe('record_reply quotes', () => {
     expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'acknowledged', dueAt: big.dueAt })
     expect(s.store.messages.find((x) => x.id === m)).toMatchObject({ classifiedAs: 'acknowledged', quote: 'We will respond within 45 days.' })
     // The rejected attempt is in the feed too.
-    expect(s.store.events.some((e) => e.kind === 'agent.record_reply' && e.summary.includes('quote was not in the email'))).toBe(true)
+    expect(s.store.events.some((e) => e.kind === 'agent.record_reply' && e.summary.includes('quote did not hold up'))).toBe(true)
   })
 
   it('rejects unknown kinds, unknown message ids and messages the model was never shown', async () => {
@@ -55,8 +55,17 @@ describe('record_reply quotes', () => {
     )
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
     expect(res.toolCalls.map((c) => c.ok)).toEqual([false, true, false, false])
-    expect((await s.requestFor('bigbroker')).state).toBe('sent')
+    // Nothing was recorded, so nothing changed, and nobody is handed a reply no model judged: it stays in the inbox
+    // and is read again. When the second reading calls it unclear, the customer gets one card.
+    expect(res.model).toBe('cheap + strong')
+    const big = await s.requestFor('bigbroker')
+    expect(big.state).toBe('sent')
     expect((await s.store.unhandledInbound(USER)).map((x) => x.id)).toEqual([m])
+    expect(s.store.tasks).toEqual([])
+    s.model.queue(call('read_inbox'), say('Nothing I can record.'), call('read_inbox'), call('record_reply', { messageId: m, kind: 'unclear' }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(await s.store.unhandledInbound(USER)).toEqual([])
+    expect(s.store.tasks.filter((t) => t.ref === big.ref)).toMatchObject([{ kind: 'unclear_reply', options: ['They deleted my data', 'Keep asking them', 'Skip this broker'] }])
   })
 })
 

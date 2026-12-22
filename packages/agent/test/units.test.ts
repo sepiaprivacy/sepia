@@ -2,7 +2,7 @@ import { brokers as registry } from '@sepia/broker-data'
 import type { FillRequest } from '@sepia/contracts'
 import { letter, newRequest, REPLY_KINDS, transition } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
-import { applyEffects, createBrokerDirectory, createBrowserClient, readConfig, skill } from '../src/index.ts'
+import { applyEffects, applyTransition, createBrokerDirectory, createBrowserClient, readConfig, skill } from '../src/index.ts'
 import { ALL_TOOLS } from '../src/tools.ts'
 import { toolParameters } from '../src/harness.ts'
 import { brokerText, quoteFound } from '../src/turn.ts'
@@ -50,7 +50,7 @@ describe('applyEffects', () => {
     await store.saveRequest(USER, sent.request)
     await store.addMessage(USER, { ref: sent.request.ref, direction: 'out', mail: { from: profile.replyTo, to: broker.email!, subject: 'x', text: 'x' }, messageId: '<first@x>' })
 
-    // Twice refused: a complaint task; once wants_id: a letter from core; a deadline: a wake-up.
+    // Twice refused: into the complaint packet (no card per broker); once wants_id: a letter from core; a deadline: a wake-up.
     const wantsId = transition(sent.request, { type: 'reply', at: T0 + DAY, kind: 'wants_id' })
     const ctx = { userId: USER, store, mail, profile, broker, request: wantsId.request, now: T0 + DAY }
     const out = await applyEffects(wantsId.effects, ctx)
@@ -64,7 +64,8 @@ describe('applyEffects', () => {
     const r1 = transition(sent.request, { type: 'reply', at: T0, kind: 'refused' })
     const r2 = transition(r1.request, { type: 'reply', at: T0, kind: 'refused' })
     await applyEffects(r2.effects, { ...ctx, request: r2.request })
-    expect(store.tasks).toMatchObject([{ kind: 'complaint', ref: 'req-0000abcd', status: 'open' }])
+    expect(store.tasks).toEqual([])
+    expect(store.events.at(-1)).toMatchObject({ kind: 'complaint_ready', ref: 'req-0000abcd', summary: 'Acme Data refused twice. It goes into your complaint packet for the California Privacy Protection Agency.' })
 
     // A form effect outside a model run wakes the agent to fill it.
     const form = transition(sent.request, { type: 'reply', at: T0, kind: 'wants_form' })
@@ -80,14 +81,52 @@ describe('applyEffects', () => {
   })
 })
 
+describe('applyTransition', () => {
+  it('records a step only when its letter has gone, and tries again after a failed send', async () => {
+    const brokers = createBrokerDirectory(BROKERS)
+    const store = createMemoryStore({ brokerFor: (id) => brokers.get(id) })
+    const mail = createFakeMail()
+    const profile = await setup().profile()
+    const broker = brokers.get('acme')!
+    const sent = transition(newRequest('req-0000abcd', 'acme', 'us-ca'), { type: 'sent', at: T0 }).request
+    await store.saveRequest(USER, sent)
+    const ctx = { userId: USER, store, mail, profile, broker, request: sent, now: T0 + 45 * DAY }
+    const due = transition(sent, { type: 'deadline', at: T0 + 45 * DAY })
+
+    const send = mail.send
+    mail.send = async () => {
+      throw new Error('provider is down')
+    }
+    const failed = await applyTransition(ctx, due)
+    expect(failed).toMatchObject({ applied: false, request: sent })
+    // Nothing moved: no reminder is on record, and the deadline is still due.
+    expect(await store.getRequest(USER, sent.ref)).toEqual(sent)
+    expect(store.events.at(-1)).toMatchObject({ kind: 'letter_failed' })
+    expect(store.wakes.at(-1)).toEqual({ userId: USER, at: T0 + 45 * DAY + 3_600_000, trigger: { type: 'deadline', ref: sent.ref } })
+
+    mail.send = send
+    const ok = await applyTransition(ctx, due)
+    expect(ok.applied).toBe(true)
+    expect(await store.getRequest(USER, sent.ref)).toMatchObject({ escalation: 1, dueAt: T0 + 60 * DAY })
+    expect(mail.sent).toHaveLength(1)
+  })
+})
+
 describe('pieces', () => {
-  it('orders the real registry by delete-request volume, emailable brokers only', () => {
+  it('orders the real registry biggest first: people-search sites, then by delete-request volume, emailable only', () => {
     const dir = createBrokerDirectory(registry)
     const list = dir.emailable('us-ca')
     expect(list.length).toBeGreaterThan(100)
     expect(list.every((b) => !!b.email && (b.only === undefined || b.only.includes('us-ca')))).toBe(true)
-    const volumes = list.map((b) => registry.find((r) => r.id === b.id)!.stats?.deleteRequests ?? 0)
-    expect([...volumes].sort((a, b) => b - a)).toEqual(volumes)
+    const kinds = list.map((b) => (b.kind === 'people_search' ? 0 : 1))
+    expect([...kinds].sort((a, b) => a - b)).toEqual(kinds)
+    expect(kinds[0]).toBe(0)
+    for (const group of [0, 1]) {
+      const volumes = list.filter((b) => (b.kind === 'people_search' ? 0 : 1) === group).map((b) => registry.find((r) => r.id === b.id)!.stats?.deleteRequests ?? 0)
+      expect([...volumes].sort((a, b) => b - a)).toEqual(volumes)
+    }
+    // The order drafts are sent in is the same one.
+    expect(dir.rank(list[0]!.id)).toBeLessThan(dir.rank(list.at(-1)!.id))
   })
 
   it('documents every reply kind in SKILL.md', () => {
@@ -97,7 +136,7 @@ describe('pieces', () => {
 
   it('gives every tool a JSON schema a model can use', () => {
     for (const t of ALL_TOOLS) expect(toolParameters(t.schema)).toMatchObject({ type: 'object' })
-    expect(toolParameters(ALL_TOOLS.find((t) => t.name === 'record_reply')!.schema)).toMatchObject({ required: ['messageId', 'kind', 'quote'] })
+    expect(toolParameters(ALL_TOOLS.find((t) => t.name === 'record_reply')!.schema)).toMatchObject({ required: ['messageId', 'kind'] })
   })
 
   it('matches quotes word for word, ignoring whitespace and curly quotes', () => {

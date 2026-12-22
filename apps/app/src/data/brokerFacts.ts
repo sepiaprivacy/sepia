@@ -22,7 +22,10 @@ export const REGISTRY = {"syncedAt":"2026-12-21T13:15:14.214Z","brokers":603,"de
 /** Companies letters can go to for a US resident, rounded down (packages/broker-data coverage). */
 export const COVERAGE_LABEL = "700+"
 
-/** Well-known brokers, in the order the agent writes to them first. */
+/**
+ * Well-known brokers, for the registry facts on the sign-up screens and for demo data. This is not the order letters
+ * go out in: the server decides that and reports it (GET /api/onboarding/letter-preview).
+ */
 export const FAMOUS_BROKERS: BrokerFact[] = [
  {
   "id": "acxiom-llc",

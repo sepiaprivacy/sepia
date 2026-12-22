@@ -1,7 +1,7 @@
 // An in-memory Store for tests and local experiments. It runs the same authenticity check as the real inbound path.
 
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, SearchHintsInput, Task } from '@sepia/contracts'
-import { authenticate, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
+import { authenticate, refsIn, requestForSender, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
 import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
 import type { AgentStore } from '../turn.ts'
 
@@ -19,6 +19,10 @@ export interface StoredMessage {
   handled: boolean
   authentic: boolean
   reason?: string
+  /** Signed and on our thread, from a sender not approved for the broker yet. */
+  provisional?: boolean
+  /** Classified but not applied until the sender's domain is approved. */
+  held?: boolean
 }
 
 export interface StoredEvent extends ActivityItem {
@@ -31,7 +35,10 @@ export interface MemoryStore extends AgentStore {
   requests: Map<string, Map<string, Request>>
   messages: StoredMessage[]
   formRuns: { id: string; userId: string; ref: string; at: number; result: FillResult }[]
-  tasks: (Task & { userId: string })[]
+  tasks: (Task & { userId: string; answer?: string | null; quiet?: boolean })[]
+  /** Sender domains seen that are not on a broker's list, and the ones the operator approved. */
+  senderDomains: { brokerId: string; domain: string; seen: 'mail' | 'link' }[]
+  approved: Map<string, string[]>
   events: StoredEvent[]
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
   /** People-search: listings per user, opt-out runs, and the mode per user (default dry_run). */
@@ -68,6 +75,8 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     messages: [],
     formRuns: [],
     tasks: [],
+    senderDomains: [],
+    approved: new Map(),
     events: [],
     wakes: [],
     listings: [],
@@ -142,20 +151,62 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
       store.messages.push({ id: mid, userId, ref: m.ref, direction: m.direction, mail: clone(m.mail), messageId: m.messageId, classifiedAs: m.classifiedAs, quote: m.quote, handled: m.direction === 'out', authentic: m.direction === 'out' || m.ref !== null })
       return mid
     },
+    // The same decisions as the API's inbound path (apps/api/src/inbound.ts), without people-search.
     async deliver(userId, mail) {
       const sent = await store.sentMessageIds(userId)
-      const auth = authenticate(mail, sent, (ref) => {
+      const brokerOf = (ref: string) => {
         const r = reqs(userId).get(ref)
-        return r ? options.brokerFor(r.brokerId) : undefined
-      })
+        const b = r ? options.brokerFor(r.brokerId) : undefined
+        return b ? { ...b, domains: [...b.domains, ...(store.approved.get(b.id) ?? [])] } : undefined
+      }
+      let auth = authenticate(mail, sent, brokerOf)
+      // Signed mail from a broker's own domain with no reference may belong to the one open request for that broker.
+      const bySender = !auth.ok && auth.reason === 'no_reference' ? requestForSender(mail, [...reqs(userId).values()], brokerOf) : undefined
+      if (bySender) auth = { ok: true, ref: bySender, via: 'thread' }
       const mid = id('m')
-      store.messages.push({ id: mid, userId, ref: auth.ok ? auth.ref : null, direction: 'in', mail: clone(mail), messageId: mail.messageId, handled: false, authentic: auth.ok, ...(auth.ok ? {} : { reason: auth.reason }) })
+      // Mail that fails the check but names one of the customer's own requests keeps that reference, so they can read it there.
+      const named = auth.ok ? [] : refsIn(mail.subject).filter((r) => reqs(userId).has(r))
+      const ref = auth.ok ? auth.ref : named.length === 1 ? named[0]! : null
+      if (auth.ok && auth.provisional) store.senderDomains.push({ brokerId: reqs(userId).get(auth.ref)!.brokerId, domain: auth.senderDomain, seen: 'mail' })
+      store.messages.push({ id: mid, userId, ref, direction: 'in', mail: clone(mail), messageId: mail.messageId, handled: false, authentic: auth.ok, ...(auth.ok ? (auth.provisional ? { provisional: true } : {}) : { reason: auth.reason }) })
       return mid
     },
     async unhandledInbound(userId) {
       return store.messages
         .filter((m) => m.userId === userId && m.direction === 'in' && !m.handled)
-        .map((m) => ({ id: m.id, ref: m.ref, mail: clone(m.mail as InboundMail), authentic: m.authentic, ...(m.reason ? { reason: m.reason } : {}) }))
+        .map((m) => ({
+          id: m.id,
+          ref: m.ref,
+          mail: clone(m.mail as InboundMail),
+          authentic: m.authentic,
+          ...(m.reason ? { reason: m.reason } : {}),
+          ...(m.provisional ? { provisional: true } : {}),
+          ...(m.classifiedAs ? { classifiedAs: m.classifiedAs, quote: m.quote ?? '' } : {}),
+        }))
+    },
+    async approvedDomains() {
+      return new Map(store.approved)
+    },
+    async noteSenderDomain(brokerId, domain, seen) {
+      store.senderDomains.push({ brokerId, domain, seen })
+    },
+    async holdMessage(userId, messageId, kind, quote) {
+      const m = store.messages.find((x) => x.userId === userId && x.id === messageId)
+      if (m) Object.assign(m, { classifiedAs: kind, quote, held: true, handled: true })
+    },
+    async resolveTask(userId, taskId, answer, status = 'done') {
+      const t = store.tasks.find((x) => x.userId === userId && x.id === taskId)
+      if (t) Object.assign(t, { status, answer })
+    },
+    async taskAnswer(userId, taskId) {
+      const t = store.tasks.find((x) => x.userId === userId && x.id === taskId)
+      if (!t) return null
+      const { userId: _u, quiet: _q, ...task } = t
+      return { ...clone(task), answer: t.answer ?? null }
+    },
+    async eventStats(userId, kind, since = 0) {
+      const all = store.events.filter((e) => e.userId === userId && e.kind === kind)
+      return { count: all.filter((e) => e.at >= since).length, lastAt: all.length ? Math.max(...all.map((e) => e.at)) : null }
     },
     async markHandled(userId, messageId) {
       const m = store.messages.find((x) => x.userId === userId && x.id === messageId)
@@ -176,13 +227,13 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     async formAttempts(userId) {
       return store.formRuns.filter((f) => f.userId === userId).map((f) => ({ ref: f.ref, outcome: f.result.outcome, at: f.at }))
     },
-    async addTask(userId, t) {
+    async addTask(userId, t, opts) {
       const tid = id('t')
-      store.tasks.push({ ...clone(t), id: tid, userId, status: 'open', createdAt: clock() })
+      store.tasks.push({ ...clone(t), id: tid, userId, status: 'open', createdAt: clock(), ...(opts?.quiet ? { quiet: true } : {}) })
       return tid
     },
     async openTasks(userId) {
-      return store.tasks.filter((t) => t.userId === userId && t.status === 'open').map(({ userId: _u, ...t }) => clone(t))
+      return store.tasks.filter((t) => t.userId === userId && t.status === 'open').map(({ userId: _u, answer: _a, quiet: _q, ...t }) => clone(t))
     },
     async addEvent(userId, e) {
       store.events.push({ ...clone(e), id: id('e'), at: clock(), userId })

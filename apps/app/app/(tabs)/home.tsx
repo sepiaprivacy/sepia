@@ -75,25 +75,25 @@ export default function Home() {
                   {d.totals.removed}
                 </Text>
                 <Text tone="muted">of {d.totals.contacted} brokers contacted</Text>
+                {/* The two lines add up to the number above. "No record found" is the broker's word, not a removal, so it is not here: it has its own group, Closed. */}
                 <View style={{ marginTop: space.sm, gap: 2 }}>
                   <Text variant="caption" tone="muted">
                     <Text variant="caption" style={{ fontWeight: '700' }}>
                       {d.totals.confirmedDeleted}
                     </Text>{' '}
-                    confirmed deleted
-                  </Text>
-                  <Text variant="caption" tone="muted">
-                    <Text variant="caption" style={{ fontWeight: '700' }}>
-                      {d.totals.noRecord}
-                    </Text>{' '}
-                    hold nothing on you
+                    say they deleted your data
                   </Text>
                   <Text variant="caption" tone="muted">
                     <Text variant="caption" style={{ fontWeight: '700' }}>
                       {d.totals.optedOut}
                     </Text>{' '}
-                    opted out
+                    opted you out
                   </Text>
+                  {d.totals.noRecord ? (
+                    <Text variant="caption" tone="faint" style={{ marginTop: space.xs }}>
+                      Not counted: {d.totals.noRecord} said they found no record of you.
+                    </Text>
+                  ) : null}
                 </View>
               </View>
             </Card>

@@ -159,6 +159,9 @@ export function createSesDriver(cfg: SesConfig, limiter: Limiter, deps: DriverDe
       receivedAt: Number.isFinite(receivedAt) ? receivedAt : (deps.now ?? Date.now)(),
       auth: (parsed, fromDomain) => sesVerdicts(n, parsed, fromDomain),
     })
+    // SES scans inbound mail. The API drops a virus always, and spam unless it is a reply the sender check accepts.
+    if (mapStatus(n.receipt.spamVerdict) === 'fail') mail.spam = true
+    if (mapStatus(n.receipt.virusVerdict) === 'fail') mail.virus = true
     return [mail]
   }
 

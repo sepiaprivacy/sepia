@@ -10,6 +10,7 @@ import { Button, Checkbox, Field, Notice } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { Sepia } from '../../guide/Sepia'
 import { config } from '../../lib/config'
+import { noLettersEmailWarning } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
@@ -47,9 +48,16 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
       haptics.success()
     },
   })
+  // Which addresses letters list. The sign-in address is not one of them unless the person puts it in.
+  const inLetters = useMutation({
+    mutationFn: (v: { address: string; letters: boolean }) => api.setEmailLetters(v.address, v.letters),
+    onSuccess: (next: Me) => qc.setQueryData(queryKeys.me, next),
+  })
   const duplicate = emails.some((e) => e.address === draft.trim().toLowerCase())
   const canAdd = validEmail(draft) && !duplicate && !add.isPending
   const canContinue = emails.length > 0 || who.dep
+  // The sign-in address alone is enough to go on, but it is not in letters: say what that means for being found.
+  const noEmail = noLettersEmailWarning(me.data?.customer, who.dep ? who.first : undefined)
   return (
     <Step footer={<Cta label={emails.length ? 'Continue' : who.dep ? `${who.first} has no email — continue` : 'Add at least one email'} disabled={!canContinue} onPress={ctl.next} />}>
       <View style={{ gap: space.md }}>
@@ -57,7 +65,7 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
         <Lead>
           {who.dep
             ? `Add any address ${who.first} has used for school, games or sign-ups. Each one gets a confirmation link. If ${who.first} has none, skip this.`
-            : "Add every address you've used for shopping, sign-ups or work. Your sign-in email is already confirmed; others get a confirmation link, so only you can add them."}
+            : "Add every address you've used for shopping, sign-ups or work. Each one gets a confirmation link, so only you can add them. Your sign-in email is confirmed already, and it stays out of letters unless you put it in."}
         </Lead>
       </View>
       <View style={{ gap: space.sm }}>
@@ -72,9 +80,17 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
                     {e.address}
                   </Text>
                   <Text variant="caption" tone="muted">
-                    {isSignIn ? 'Your sign-in email · confirmed when you registered' : e.verifiedAt ? 'Confirmed' : 'Confirmation link sent — check that inbox'}
+                    {isSignIn ? 'Your sign-in email' : e.verifiedAt ? 'Confirmed' : 'Confirmation link sent. Check that inbox.'}
+                    {e.letters === false ? ' · not in letters, so no broker is told it' : ' · listed in letters'}
                   </Text>
                 </View>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  label={e.letters === false ? 'Put in letters' : 'Leave out'}
+                  loading={inLetters.isPending && inLetters.variables?.address === e.address}
+                  onPress={() => inLetters.mutate({ address: e.address, letters: e.letters === false })}
+                />
               </View>
             </Reveal>
           )
@@ -97,6 +113,11 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
         <Disclosure field="emails" />
         <Button label="Add email" icon="add" variant="secondary" disabled={!canAdd} loading={add.isPending} onPress={() => add.mutate(draft.trim())} style={{ alignSelf: 'flex-start' }} />
       </View>
+      {noEmail ? (
+        <Notice tone="warn" icon="alert-circle-outline">
+          {noEmail}
+        </Notice>
+      ) : null}
       <Text variant="caption" tone="faint">
         You can carry on while confirmations arrive. Letters only list confirmed addresses.
       </Text>

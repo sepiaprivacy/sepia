@@ -3,7 +3,10 @@
 
 /** Cheap default: strong tool calling at a low price. */
 export const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5'
-/** Used only to take a second look at replies the cheap model could not classify. */
+/**
+ * Gives the second reading to replies the first reading called unclear or read as closing the request. Set it to the
+ * same id as the default to have one model read those twice.
+ */
 export const DEFAULT_MODEL_STRONG = 'anthropic/claude-sonnet-5.5'
 
 export interface AgentConfig {
@@ -14,6 +17,11 @@ export interface AgentConfig {
   lettersPerDay: number
   /** FORMS_PER_DAY: broker web forms tried per customer per day, first contacts and retries together. */
   formsPerDay: number
+  /**
+   * REREQUEST_AFTER_DAYS: ask a broker again this many days after it confirmed deletion or the request closed with no
+   * answer. 0 (the default) is off. 365 is the yearly renewed request.
+   */
+  rerequestAfterDays: number
   browserUrl: string
   /** BROWSER_MODEL_STRONG: the browser model for the second try at a form that failed. Unset: the service's default. */
   browserModelStrong: string | undefined
@@ -40,6 +48,7 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
     maxCostUsd: num(env.AGENT_MAX_COST_USD, 0.25, 0, 50),
     lettersPerDay: int(env.LETTERS_PER_DAY, 20, 0, 500),
     formsPerDay: int(env.FORMS_PER_DAY, 5, 0, 100),
+    rerequestAfterDays: int(env.REREQUEST_AFTER_DAYS, 0, 0, 3650),
     browserUrl: (env.BROWSER_URL?.trim() || 'http://localhost:8790').replace(/\/+$/, ''),
     browserModelStrong: env.BROWSER_MODEL_STRONG?.trim() || undefined,
     openrouterApiKey: env.OPENROUTER_API_KEY?.trim() || undefined,

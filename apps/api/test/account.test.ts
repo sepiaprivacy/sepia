@@ -122,7 +122,8 @@ describe.skipIf(!DATABASE_URL)('your data: export and deletion', () => {
       expect(names, f).toContain(f)
 
     expect(JSON.parse(files.get('profile.json')!.toString())).toMatchObject({ legalName: 'Alice Lee', city: 'Oakland', phone: '+1 510 555 0100', sepiaMailbox: mailbox[id.alice!], kind: 'own profile' })
-    expect(JSON.parse(files.get('emails.json')!.toString())).toEqual([{ address: 'alice@example.com', confirmedAt: expect.any(String) }])
+    // The sign-in address is on file, and the export says no broker was told it.
+    expect(JSON.parse(files.get('emails.json')!.toString())).toEqual([{ address: 'alice@example.com', confirmedAt: expect.any(String), listedInLetters: false }])
     expect(JSON.parse(files.get('authorization.json')!.toString())).toMatchObject({ signedName: 'Alice Lee', version: expect.any(String) })
     expect(files.get('README.txt')!.toString()).toContain('What is in this archive')
 

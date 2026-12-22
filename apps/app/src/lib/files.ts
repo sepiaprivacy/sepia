@@ -33,7 +33,7 @@ export function exportsDir(): Directory {
 /** Native: open the share sheet for a saved file. Returns false when sharing is not available on this device. */
 export async function shareFile(file: File, mimeType: string, title: string): Promise<boolean> {
   if (!(await Sharing.isAvailableAsync())) return false
-  await Sharing.shareAsync(file.uri, { mimeType, dialogTitle: title, UTI: mimeType === 'application/zip' ? 'public.zip-archive' : 'public.json' })
+  await Sharing.shareAsync(file.uri, { mimeType, dialogTitle: title, UTI: mimeType === 'application/zip' ? 'public.zip-archive' : mimeType === 'text/plain' ? 'public.plain-text' : 'public.json' })
   return true
 }
 

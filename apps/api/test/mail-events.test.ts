@@ -12,7 +12,7 @@ const auth = { authorization: `Basic ${Buffer.from(`postmark:${SECRET}`).toStrin
 
 describe.skipIf(!DATABASE_URL)('postmark webhooks', () => {
   let h: Harness
-  const who: Record<string, { userId: string; mailbox: string; ref: string; messageId: string }> = {}
+  const who: Record<string, { userId: string; mailbox: string; ref: string; messageId: string; listed: string }> = {}
 
   beforeAll(async () => {
     h = await setup('dev', { env: { MAIL_OUTBOUND_DRIVER: 'postmark', POSTMARK_WEBHOOK_SECRET: SECRET } })
@@ -26,8 +26,9 @@ describe.skipIf(!DATABASE_URL)('postmark webhooks', () => {
       const req = (await h.deps.store.listRequests(userId)).find((r) => r.channel === 'email')!
       await h.deps.store.saveRequest(userId, transition(req, { type: 'sent', at: Date.now() }).request)
       const messageId = `<${name}-letter@${c.mailbox!.split('@')[1]}>`
-      await h.deps.store.addMessage(userId, { ref: req.ref, direction: 'out', messageId, mail: { from: c.mailbox!, to: 'privacy@broker.example', subject: 'Deletion request', text: 'Please delete.' } })
-      who[name] = { userId, mailbox: c.mailbox!, ref: req.ref, messageId }
+      const listed = BROKERS.get(req.brokerId)!.email!
+      await h.deps.store.addMessage(userId, { ref: req.ref, direction: 'out', messageId, mail: { from: c.mailbox!, to: listed, subject: 'Deletion request', text: 'Please delete.' } })
+      who[name] = { userId, mailbox: c.mailbox!, ref: req.ref, messageId, listed }
       h.setToken(null)
     }
   })
@@ -76,6 +77,16 @@ describe.skipIf(!DATABASE_URL)('postmark webhooks', () => {
     expect((await h.deps.store.getRequest(b.userId, b.ref))!.state).toBe('sent')
   })
 
+  it('a spam report is recorded, and the operator sees it per broker', async () => {
+    const b = who.bob!
+    const res = await post({ RecordType: 'SpamComplaint', MessageStream: 'broker-letters', Email: 'privacy@broker.example', From: b.mailbox, BouncedAt: new Date().toISOString(), Metadata: { sepia_message_id: b.messageId, sepia_from: b.mailbox } })
+    expect(res.json.outcomes).toEqual(['recorded'])
+    const request = (await h.deps.store.getRequest(b.userId, b.ref))!
+    expect(request.state).toBe('sent')
+    const health = await h.deps.store.removalHealth()
+    expect(health.brokers.find((x) => x.brokerId === request.brokerId)!.mail).toEqual({ letter_complaint: 1 })
+  })
+
   it('a soft bounce is recorded only', async () => {
     const a = who.alice!
     expect((await post(bounce(a.mailbox, a.messageId, { Type: 'SoftBounce', TypeCode: 4096, Inactive: false }))).json.outcomes).toEqual(['recorded'])
@@ -84,13 +95,18 @@ describe.skipIf(!DATABASE_URL)('postmark webhooks', () => {
 
   it("a hard bounce marks the broker's address dead: web form next, or closed as bounced", async () => {
     const a = who.alice!
-    const res = await post(bounce(a.mailbox, a.messageId))
+    // A bounce of some other address (one the broker once answered from, say) says nothing about the listed one.
+    expect((await post(bounce(a.mailbox, a.messageId))).json.outcomes).toEqual(['bounced'])
+    expect(await h.deps.store.getRequest(a.userId, a.ref)).toMatchObject({ state: 'sent' })
+    expect((await h.deps.store.getRequest(a.userId, a.ref))!.emailDead).toBeUndefined()
+    const res = await post(bounce(a.mailbox, a.messageId, { Email: a.listed }))
     expect(res.status).toBe(200)
     expect(res.json.outcomes).toEqual(['bounced'])
     const request = (await h.deps.store.getRequest(a.userId, a.ref))!
     expect(request.state).toBe(brokerHasForm(BROKERS.get(request.brokerId)!) ? 'form_needed' : 'bounced')
+    expect(request.emailDead).toBe(true)
     // Postmark retries webhooks: the same bounce again changes nothing more.
-    expect((await post(bounce(a.mailbox, a.messageId))).json.outcomes).toEqual(['bounced'])
+    expect((await post(bounce(a.mailbox, a.messageId, { Email: a.listed }))).json.outcomes).toEqual(['bounced'])
     expect((await h.deps.store.getRequest(a.userId, a.ref))!.state).toBe(request.state)
     // Bob's request is untouched.
     expect((await h.deps.store.getRequest(who.bob!.userId, who.bob!.ref))!.state).toBe('sent')

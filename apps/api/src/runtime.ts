@@ -3,6 +3,7 @@
 import { PEOPLE_SEARCH_TURN_NOTE, TurnHalted } from '@sepia/agent'
 import { createPinnedConnection } from '@sepia/db'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
+import { refreshComplaints } from './complaints.ts'
 import { handleInbound } from './inbound.ts'
 import { collectUnhandled } from './inbound-copy.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
@@ -108,6 +109,8 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
     try {
       const result = await deps.agent.runTurn(userId, trigger, { signal })
       if (result.nextWakeAt) await deps.store.setAgentRun(userId, { nextRunAt: result.nextWakeAt })
+      // Requests that reached the end of the line go into one complaint packet per regulator, with one card.
+      await refreshComplaints(deps, userId).catch((err) => deps.log.error('complaint packet refresh failed', { userId, err }))
       deps.log.info('agent turn done', {
         userId,
         trigger: trigger.type,

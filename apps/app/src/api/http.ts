@@ -1,6 +1,6 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type BillingStatus, type MarketingConsent, type Dashboard, type Household, type Me, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type BillingStatus, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type Task } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
@@ -64,9 +64,17 @@ const exportFallbackName = () => `sepia-export-${new Date().toISOString().slice(
  * download straight to a file with the session cookie and profile header, then open the share sheet.
  */
 async function exportData(): Promise<ExportResult> {
-  const { path } = route('exportData')
+  return download(route('exportData').path, 'application/zip', exportFallbackName())
+}
+
+/** The complaint packet a card offers (GET /api/tasks/:id/packet): a text file the person files with the regulator. */
+async function complaintPacket(taskId: string): Promise<ExportResult> {
+  return download(route('taskPacket', { id: taskId }).path, 'text/plain', `sepia-complaint-packet-${new Date().toISOString().slice(0, 10)}.txt`)
+}
+
+async function download(path: string, mime: string, fallbackName: string): Promise<ExportResult> {
   const url = config.apiUrl + path
-  const headers: Record<string, string> = { accept: 'application/zip' }
+  const headers: Record<string, string> = { accept: mime }
   const profile = getActiveProfile()
   if (profile) headers[PROFILE_HEADER] = profile
 
@@ -81,7 +89,7 @@ async function exportData(): Promise<ExportResult> {
       const text = await res.text()
       throw errorFrom(res, text ? safeJson(text) : null)
     }
-    const filename = filenameFromDisposition(res.headers.get('content-disposition'), exportFallbackName())
+    const filename = filenameFromDisposition(res.headers.get('content-disposition'), fallbackName)
     downloadBlob(await res.blob(), filename)
     return { filename, via: 'download' }
   }
@@ -97,10 +105,10 @@ async function exportData(): Promise<ExportResult> {
     if (status === 429) throw new ApiError(429, 'Too many exports', 'export_rate_limited')
     if (status === 401) throw new ApiError(401, 'Signed out', 'unauthorized')
     if (status === 403) throw new ApiError(403, 'Forbidden', 'profile_forbidden')
-    throw new ApiError(status, status ? `The export failed (${status}). Try again.` : `Can't reach Sepia at ${config.apiUrl}. Check your connection.`)
+    throw new ApiError(status, status ? `The download failed (${status}). Try again.` : `Can't reach Sepia at ${config.apiUrl}. Check your connection.`)
   }
-  const filename = file.name || exportFallbackName()
-  return { filename, via: (await shareFile(file, 'application/zip', filename)) ? 'share' : 'saved' }
+  const filename = file.name || fallbackName
+  return { filename, via: (await shareFile(file, mime, filename)) ? 'share' : 'saved' }
 }
 
 /**
@@ -128,7 +136,9 @@ export const httpApi: Api = {
   me: () => call<Me>('me'),
   saveProfile: (input) => call<Me>('profile', { body: input }),
   addEmail: (address) => call<Me>('addEmail', { body: { address } }),
+  setEmailLetters: (address, letters) => call<Me>('emailLetters', { body: { address, letters } }),
   authorize: (input) => call<Me>('authorize', { body: input }),
+  letterPreview: () => call<LetterPreview>('letterPreview'),
   approveFirstLetters: () => call<Me>('approveFirstLetters'),
   dashboard: () => call<Dashboard>('dashboard'),
   request: (ref) => call<RequestDetail>('request', { params: { ref } }),
@@ -148,6 +158,7 @@ export const httpApi: Api = {
   leaveHousehold: () => call<null>('leave'),
 
   exportData,
+  complaintPacket,
   deleteAccount: (input) => call<AccountDeleted>('deleteAccount', { body: input }),
   purgeDependent: (profileId) => call<Household | null>('purgeDependent', { params: { profileId }, body: { confirm: 'DELETE' } }),
 
