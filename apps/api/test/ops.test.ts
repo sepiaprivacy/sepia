@@ -30,12 +30,16 @@ async function onboard(h: Harness, name: string) {
 describe.skipIf(!DATABASE_URL)('hold outgoing letters', () => {
   let h: Harness
   let who: { userId: string; mailbox: string }
+  // Mail that names one of the customer's requests: it is kept for the agent and starts a turn. (Mail that names
+  // none is junk: set aside on arrival, no turn, so the hold has nothing to do with it.)
+  let subject: string
   const letter = () => ({ from: `Ada Lee <${who.mailbox}>`, to: 'privacy@broker.example', subject: 'Deletion request', text: 'Please delete my data.' })
 
   beforeAll(async () => {
     h = await setup('dev')
     who = await onboard(h, 'ada')
     await h.waitForTurn((t) => t.userId === who.userId)
+    subject = `Re: Your privacy request [${(await h.deps.store.listRequests(who.userId))[0]!.ref}]`
   })
   afterAll(async () => {
     await h?.close()
@@ -60,7 +64,7 @@ describe.skipIf(!DATABASE_URL)('hold outgoing letters', () => {
     expect(h.mail.lastTo('someone@example.com')).toBeTruthy()
 
     // Inbound keeps working: a reply that arrives now is checked and stored, waiting for the first turn afterwards.
-    const mail: InboundMail = { to: who.mailbox, from: 'privacy@broker.example', subject: 'Re: your request', text: 'We deleted it.', messageId: '<held-1@broker.example>', references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: '' }
+    const mail: InboundMail = { to: who.mailbox, from: 'privacy@broker.example', subject, text: 'We deleted it.', messageId: '<held-1@broker.example>', references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: '' }
     expect((await h.callAs(null, 'POST', '/api/inbound/ses', { mails: [mail] })).json).toMatchObject({ stored: 1 })
     expect((await h.deps.store.unhandledInbound(who.userId)).map((m) => m.mail.messageId)).toContain('<held-1@broker.example>')
     await h.deps.jobs.drain(QUEUES.turn)
@@ -87,7 +91,7 @@ describe.skipIf(!DATABASE_URL)('hold outgoing letters', () => {
     await h.deps.jobs.drain(QUEUES.turn)
     await h.deps.store.takeHeldTurns() // what the cases above left
     await setOutboundPaused(h.deps, true, 'incident')
-    const mail: InboundMail = { to: who.mailbox, from: 'privacy@broker.example', subject: 'Re: your request', text: 'Please confirm.', messageId: '<held-2@broker.example>', references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: '' }
+    const mail: InboundMail = { to: who.mailbox, from: 'privacy@broker.example', subject, text: 'Please confirm.', messageId: '<held-2@broker.example>', references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: '' }
     expect((await h.callAs(null, 'POST', '/api/inbound/ses', { mails: [mail] })).json).toMatchObject({ stored: 1 })
     const stored = (await h.deps.store.unhandledInbound(who.userId)).find((m) => m.mail.messageId === '<held-2@broker.example>')!
     // The turn the mail queued is consumed by the queue without running. Who was skipped, and why, is remembered.
