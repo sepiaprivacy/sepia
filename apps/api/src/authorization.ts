@@ -3,7 +3,7 @@
 // The text is produced here, on the server, and the exact words that were on screen are stored with every signature
 // (customers.authorization for the one in force, authorization_records for the history), so "what did this person
 // authorize, and when" can always be answered. The app shows `authorizationText()` through GET /api/authorization and
-// sends back the hash of what it showed; a signature on any other text is refused.
+// sends back the hash of what it showed; a signature without that hash, or on any other text, is refused.
 //
 // Counsel must review this text before launch, like packages/core's letters. Bump AUTHORIZATION_VERSION with every
 // change to the wording.
@@ -125,8 +125,9 @@ export async function signAuthorization(
   if (normName(p.signedName) !== normName(a.signerName)) {
     throw new AuthorizationError('name_mismatch', dependent ? 'Sign with your own legal name: you sign on their behalf' : 'Sign with your legal name as it appears on your profile', 400)
   }
-  // What is stored must be what was shown. The text carries the day it is signed, so a page left open overnight is refused too.
-  if (p.textHash && p.textHash !== a.textHash) throw new AuthorizationError('authorization_changed', 'The authorization text has changed since it was shown. Read it again, then sign.')
+  // What is stored must be what was shown: a signature that names no text, or other text, is refused. The text
+  // carries the day it is signed, so a page left open overnight is refused too.
+  if (!p.textHash || p.textHash !== a.textHash) throw new AuthorizationError('authorization_changed', 'The authorization text has changed since it was shown. Read it again, then sign.')
 
   const base = { signedName: p.signedName.trim(), signedAt: now, ip: p.ip, userAgent: p.userAgent, version: AUTHORIZATION_VERSION, text: a.text, textHash: a.textHash }
   const authorization: Authorization = dependent
@@ -192,3 +193,11 @@ export async function revokeAuthorization(deps: Deps, userId: string, profileId:
 export function mayAct(deps: Pick<Deps, 'env'>, customer: Pick<Customer, 'authorization'> | null): boolean {
   return !!customer && (deps.env.mode === 'self' || !!customer.authorization)
 }
+
+/** True while an authorization that was signed is withdrawn and no new one is in force (hosted and dev). */
+export function withdrawn(deps: Pick<Deps, 'env'>, customer: Pick<Customer, 'authorization' | 'authorizationRevokedAt'> | null): boolean {
+  return deps.env.mode !== 'self' && !!customer && customer.authorizationRevokedAt != null && !customer.authorization
+}
+
+/** What every route answers (409) when it would start work while the authorization is withdrawn. */
+export const WITHDRAWN = { error: 'authorization_required', message: 'The authorization was withdrawn, so nothing is sent or searched. Sign a new one in Settings to start again.' } as const

@@ -65,8 +65,11 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect((await h.call('POST', '/api/onboarding/approve')).status).toBe(409)
 
     expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: false })).status).toBe(400)
-    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Someone Else', agree: true })).status).toBe(400)
-    me = (await h.call<Me>('POST', '/api/onboarding/authorize', { signedName: 'jordan  lee', agree: true }, { 'user-agent': 'vitest', 'x-forwarded-for': '203.0.113.9, 10.0.0.1' })).json
+    expect((await h.authorize('Someone Else')).json).toMatchObject({ error: expect.stringMatching(/legal name/) })
+    // A signature that does not say which text it was made on is not a signature.
+    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })).status).toBe(400)
+    expect((await h.deps.store.getCustomer(userId))!.authorization).toBeNull()
+    me = (await h.authorize<Me>('jordan  lee', undefined, { 'user-agent': 'vitest', 'x-forwarded-for': '203.0.113.9, 10.0.0.1' })).json
     expect(me.customer?.authorizedAt).toEqual(expect.any(Number))
     expect(me.customer?.mailbox).toMatch(/^jordan\.lee\.[0-9a-f]{4}@mail\.localhost$/)
     expect(me.customer?.onboardingStep).toBe('approve')

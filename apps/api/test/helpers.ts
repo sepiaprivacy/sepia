@@ -59,6 +59,12 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
     return t
   }
 
+  /** Sign the authorization the way the app does: read the text, then send back the hash of what was shown. */
+  async function authorize<T = any>(signedName: string, as: string | null = token, headers: Record<string, string> = {}) {
+    const view = await callAs<{ textHash: string }>(as, 'GET', '/api/authorization', undefined, headers)
+    return callAs<T>(as, 'POST', '/api/onboarding/authorize', { signedName, agree: true, textHash: view.json.textHash }, headers)
+  }
+
   /** Make the turn queue run now and wait until the stub agent has seen a matching turn. */
   async function waitForTurn(match: (t: StubAgentRunner['calls'][number]) => boolean, timeoutMs = 10_000) {
     const until = Date.now() + timeoutMs
@@ -81,6 +87,7 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
     call,
     callAs,
     signIn,
+    authorize,
     setToken: (t: string | null) => (token = t),
     waitForTurn,
     async close() {
@@ -92,6 +99,12 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
 }
 
 export type Harness = Awaited<ReturnType<typeof setup>>
+
+/**
+ * An authorization in force, for tests that are not about signing and set a profile up straight in the store. Without
+ * one no agent turn runs for a hosted profile (runtime.ts).
+ */
+export const signed = (signedName: string) => ({ authorization: { signedName, signedAt: Date.now(), ip: null, userAgent: null, version: 'test' } })
 
 export function confirmLink(mail: StubMailDriver, address: string): string {
   const link = mail.lastTo(address)?.text.match(/https?:\/\/\S+/)?.[0]

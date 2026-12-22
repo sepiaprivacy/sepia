@@ -48,7 +48,7 @@ describe.skipIf(!DATABASE_URL)('your data: export and deletion', () => {
       // The sign-in email goes into letters only because the person adds it.
       await h.callAs(token, 'POST', '/api/onboarding/emails', { address: `${legalName.split(' ')[0]!.toLowerCase()}@example.com` })
     }
-    const me = (await h.callAs<Me>(token, 'POST', '/api/onboarding/authorize', { signedName, agree: true }, headers)).json
+    const me = (await h.authorize<Me>(signedName, token, headers)).json
     expect(me.customer?.onboardingStep).toBe('approve')
     await h.callAs(token, 'POST', '/api/onboarding/approve', undefined, headers)
     const c = (await h.deps.store.getCustomer(profileId))!
@@ -309,7 +309,7 @@ describe.skipIf(!DATABASE_URL)('your data: export and deletion', () => {
     try {
       await signUp('frank')
       await h.callAs(t.frank!, 'POST', '/api/onboarding/profile', { legalName: 'Frank Ode', jurisdiction: 'us-ca' })
-      const me = (await h.callAs<Me>(t.frank!, 'POST', '/api/onboarding/authorize', { signedName: 'Frank Ode', agree: true })).json
+      const me = (await h.authorize<Me>('Frank Ode', t.frank!)).json
       expect(calls).toBe(2)
       expect(me.customer?.mailbox).toBeTruthy()
       expect(me.customer?.mailbox).not.toBe(dead)

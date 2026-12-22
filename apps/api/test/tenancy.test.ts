@@ -35,7 +35,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
   /** Profile + authorization: lands on the 'approve' step with a mailbox and seeded requests. */
   async function onboardSelf(name: string, legalName: string) {
     await h.callAs(t[name]!, 'POST', '/api/onboarding/profile', { legalName, jurisdiction: 'us-ca' })
-    const me = (await h.callAs<Me>(t[name]!, 'POST', '/api/onboarding/authorize', { signedName: legalName, agree: true })).json
+    const me = (await h.authorize<Me>(legalName, t[name]!)).json
     expect(me.customer?.onboardingStep).toBe('approve')
   }
 
@@ -146,8 +146,8 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     expect(me.customer?.knownEmails).toEqual([])
 
     // The guardian signs with their own legal name, on Sam's behalf.
-    expect((await h.callAs(t.alice!, 'POST', '/api/onboarding/authorize', { signedName: 'Sam Lee', agree: true }, S)).status).toBe(400)
-    me = (await h.callAs<Me>(t.alice!, 'POST', '/api/onboarding/authorize', { signedName: 'Alice Lee', agree: true }, S)).json
+    expect((await h.authorize('Sam Lee', t.alice!, S)).status).toBe(400)
+    me = (await h.authorize<Me>('Alice Lee', t.alice!, S)).json
     expect(me.customer).toMatchObject({ onboardingStep: 'approve', authorizedAt: expect.any(Number), mailbox: expect.stringMatching(/^sam\.lee\.[0-9a-f]{4}@mail\.localhost$/) })
     expect((await h.deps.store.getCustomer(id.sam))!.authorization).toMatchObject({ signedName: 'Alice Lee', onBehalfOf: 'Sam Lee', signedByUserId: id.alice, relationship: 'child' })
     const [raw] = await h.deps.db.$client`select "authorization" from customers where user_id = ${id.sam}`

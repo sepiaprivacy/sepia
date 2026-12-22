@@ -29,6 +29,7 @@ import {
 import { domainMatches, domainOf, matchListing, missingBirthDetail, nameStrength, normalizeText, parsePlace, type MatchProfile, type MatchResult } from '@sepia/core'
 import { normalizeListingUrl, type ListingRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
+import { mayAct, normName, withdrawn, WITHDRAWN } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
@@ -46,6 +47,9 @@ const STALE_SCAN_MS = 2 * HOUR
 /** Statuses a re-scan checks: an opt-out was sent, so the listing should disappear. */
 const OPTED: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_out']
 const SEARCH_FAILED = new Set(['failed', 'captcha_failed'])
+/** Found or confirmed, but no opt-out is out for it: what a name change puts back to "is this you?". */
+const NOT_SUBMITTED: readonly ListingStatus[] = ['found', 'confirmed', 'reappeared', 'manual', 'failed']
+const OLD_NAME_REASON = 'Found under the name this profile had before.'
 
 export interface ScanJob {
   userId: string
@@ -201,12 +205,21 @@ async function lastFullScanAt(deps: Deps, userId: string, latest: { trigger: Sca
 /** The scan job: search every site (a few at a time), match, settle possibles, store, act, and check earlier opt-outs held. */
 export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: ScanJob): Promise<void> {
   const { store, log } = deps
+  // Ended before it began (the name changed while it was queued): the scan queued behind it does the work.
+  if ((await store.getScan(userId, scanId))?.status !== 'running') return
   const who = await matchProfileFor(deps, userId)
   const customer = await store.getCustomer(userId)
   if (!who || !customer || customer.status === 'paused') {
     await store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now() })
     return
   }
+  /**
+   * Asked before every site and before anything is kept: is this scan still wanted? Not when it was ended (a name
+   * change does that, profile.ts) or when the name on the profile is no longer the one it searches for.
+   */
+  const superseded = async () => (await store.getScan(userId, scanId))?.status !== 'running' || normName((await store.getCustomer(userId))?.legalName ?? '') !== normName(who.legalName)
+  // Listings put back to "found" by a name change are asked about again when this name finds them too.
+  const renamed = (await store.countEvents(userId, 'name_changed', 0)) > 0
   const mode = await store.peopleSearchMode(userId)
   const sites = siteIds ? scanSites().filter((s) => siteIds.includes(s.id)) : scanSites()
   let searched = 0
@@ -303,9 +316,10 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
         now,
       })
       counts[match.verdict === 'match' ? 'found' : 'possible']++
+      const fresh = up.created || (renamed && up.listing.status === 'found' && !up.listing.approved && !up.listing.taskId)
       const ask = match.verdict === 'match' || questions > 0
-      if (up.created && match.verdict === 'possible') questions--
-      await onListingSeen(deps, userId, site, up.listing, up.created && ask, up.previous, mode)
+      if (fresh && match.verdict === 'possible') questions--
+      await onListingSeen(deps, userId, site, up.listing, fresh && ask, up.previous, mode)
       if (up.previous && OPTED.includes(up.previous)) counts.reappeared++
     }
   }
@@ -315,6 +329,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     await Promise.all(
       Array.from({ length: Math.min(concurrency(deps), queue.length) }, async () => {
         for (let site = queue.shift(); site; site = queue.shift()) {
+          if (await superseded()) return
           try {
             await gather(site)
           } catch (err) {
@@ -324,6 +339,12 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
         }
       }),
     )
+    // Results read for a name the profile no longer has are thrown away: nothing is judged, stored or asked.
+    if (await superseded()) {
+      await store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now() })
+      log.info('people-search scan stopped: superseded', { userId, scanId, sites: searched })
+      return
+    }
     await judge()
     await research().catch((err) => log.error('listing research failed', { userId, scanId, err }))
     await keep()
@@ -386,8 +407,7 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
     return
   }
   await store.setListingStatus(userId, listing.id, 'confirmed', { needs: null })
-  const next =
-    mode === 'dry_run' ? ' Dry run: the opt-out was planned, not submitted.' : (await removalAccess(deps, userId)).removal ? ' Your agent is asking them to remove it.' : ' Your agent removes it once you choose a paid plan.'
+  const next = mode === 'dry_run' ? ' Dry run: the opt-out was planned, not submitted.' : ` ${await whatFollows(deps, userId)}`
   await store.addEvent(userId, {
     actor: by === 'user' ? 'user' : 'system',
     kind: by === 'user' ? 'ps_listing_confirmed' : 'ps_listing_auto_approved',
@@ -398,15 +418,30 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
   if (mode === 'dry_run') await recordDryRunPlan(deps, userId, listing, site)
 }
 
+/**
+ * What the feed says after a listing is approved. Only what is true right now: nothing is asked of a site before the
+ * authorization is signed, or without a plan that includes removal.
+ */
+async function whatFollows(deps: Deps, userId: string): Promise<string> {
+  if (!mayAct(deps, await deps.store.getCustomer(userId))) return 'Your agent removes it once you sign the authorization.'
+  return (await removalAccess(deps, userId)).removal ? 'Your agent is asking them to remove it.' : 'Your agent removes it once you choose a paid plan.'
+}
+
 /** A listing seen in a scan: approve a sure match (auto), ask about the rest, or re-open an opt-out that came back. */
 async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite, listing: ListingRecord, created: boolean, previous: ListingStatus | null, mode: PeopleSearchMode) {
   const { store } = deps
-  if (previous && OPTED.includes(previous)) {
+  if (previous && OPTED.includes(previous) && listing.approved) {
     // Back after an opt-out. Already approved, so it is re-submitted (never in dry_run).
     await store.setListingStatus(userId, listing.id, 'reappeared', { attempts: 0, retryAt: null })
     await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_reappeared', ref: null, summary: `Your listing on ${site.name} is back after an opt-out.${mode === 'dry_run' ? '' : ' Your agent is removing it again.'}`, data: { listingId: listing.id, siteId: site.id } })
     if (siteNeeds(site)) await approveForRemoval(deps, userId, listing, site, mode, 'auto')
     return
+  }
+  if (previous && OPTED.includes(previous)) {
+    // Back, but it was approved under a name the profile no longer has (forgetOldName): asked again, never re-sent.
+    await store.setListingStatus(userId, listing.id, 'found', { attempts: 0, retryAt: null })
+    listing = { ...listing, status: 'found' }
+    created = true
   }
   if (!created) return
   if (mode === 'auto' && listing.verdict === 'match') return approveForRemoval(deps, userId, listing, site, mode, 'auto')
@@ -421,8 +456,15 @@ async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite,
   await store.setListingTask(userId, listing.id, taskId)
 }
 
-async function wakeAgentIfDue(deps: Deps, userId: string, mode: PeopleSearchMode) {
+/**
+ * Start an agent turn for approved listings whose opt-out is due. Called after a scan, after "that's me", and when
+ * the authorization is signed (the audit runs before the signature, so confirmed listings may be waiting for it).
+ */
+export async function wakeAgentIfDue(deps: Deps, userId: string, mode?: PeopleSearchMode) {
+  mode ??= await deps.store.peopleSearchMode(userId)
   if (mode === 'dry_run') return
+  // Nothing is submitted in a person's name before they sign: no turn is started (or paid for) until then.
+  if (!mayAct(deps, await deps.store.getCustomer(userId))) return
   // Opt-outs are removal: a paid plan's (the audit itself is free). Approved listings wait for the plan to start.
   if (!(await removalAccess(deps, userId)).removal) return
   const due = (await deps.store.listListings(userId, OPT_OUT_DUE)).filter((l) => l.approved)
@@ -454,6 +496,27 @@ export async function answerListing(deps: Deps, userId: string, listingId: strin
   await approveForRemoval(deps, userId, listing, site, mode, 'user')
   await wakeAgentIfDue(deps, userId, mode)
   return store.getListing(userId, listingId)
+}
+
+/**
+ * The legal name on the profile changed. Every listing found under the old name that has no opt-out out goes back
+ * to "found, not confirmed": its approval is dropped (auto mode approves sure matches without asking), its open card
+ * is closed, and it is shown as a possible match until the person says "that's me" again or the new scan settles it.
+ * Listings already submitted or removed keep their status and proof: that happened, and it is the record of it. Only
+ * their standing approval is dropped, so one that comes back is asked about again instead of being sent again, and
+ * its phones and relatives no longer count as "known to be theirs" when the new name is matched.
+ */
+export async function forgetOldName(deps: Deps, userId: string): Promise<number> {
+  const { store } = deps
+  const all = await store.listListings(userId)
+  const stale = all.filter((l) => NOT_SUBMITTED.includes(l.status))
+  for (const l of stale) {
+    if (l.taskId) await store.resolveTask(userId, l.taskId, null, 'dismissed')
+    await store.reopenListing(userId, l.id, [OLD_NAME_REASON])
+  }
+  for (const l of all) if (l.approved && !NOT_SUBMITTED.includes(l.status)) await store.approveListing(userId, l.id, false)
+  if (stale.length) await store.addEvent(userId, { actor: 'system', kind: 'ps_listings_reset', ref: null, summary: `The name changed, so ${stale.length} listing${stale.length === 1 ? '' : 's'} found under the old name ${stale.length === 1 ? 'is' : 'are'} no longer treated as yours. Sepia searches again and asks you about what it finds.`, data: { listings: stale.length } })
+  return stale.length
 }
 
 /**
@@ -502,7 +565,7 @@ export async function saveHints(deps: Deps, userId: string, input: SearchHintsIn
       const task = await store.getTask(userId, l.taskId)
       if (task?.status === 'open') await store.resolveTask(userId, task.id, 'Added')
     }
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: `You added ${NEEDS_LABEL[l.needs!]}. Your agent is asking ${site.name} to remove your listing.`, data: { listingId: l.id, siteId: site.id } })
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: `You added ${NEEDS_LABEL[l.needs!]} for your listing on ${site.name}. ${await whatFollows(deps, userId)}`, data: { listingId: l.id, siteId: site.id } })
     resumed++
   }
   if (resumed) await wakeAgentIfDue(deps, userId, await store.peopleSearchMode(userId))
@@ -654,6 +717,8 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
   app.post('/api/people-search/listings/:id/confirm', async (c) => {
     const profileId = c.get('profileId')
     const { isMe } = await input(c, ConfirmListingInput)
+    // "That's me" asks for a removal. "Not me" stops one, and is always accepted.
+    if (isMe && withdrawn(deps, await store.getCustomer(profileId))) return c.json(WITHDRAWN, 409)
     const done = await answerListing(deps, profileId, c.req.param('id'), isMe)
     if (!done) return c.json({ error: 'not_found' }, 404)
     return c.json(await buildPeopleSearchReport(deps, profileId))

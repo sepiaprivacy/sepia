@@ -22,17 +22,23 @@ const httpsOnly = (url: string | null | undefined) => (url && /^https:\/\//i.tes
 /** Everything `presentTask` needs about a profile, loaded once for a whole dashboard. */
 export interface CardContext {
   requests: Map<string, Request>
-  messages: StoredMessage[]
   mode: string
+  /**
+   * The id of the newest mail that came in for a request (or for a people-search listing's `ps-…` ref). Looked up
+   * per card that needs it, by id only: the dashboard is polled every half minute and must never read the mailbox.
+   */
+  latestInbound(ref: string): Promise<string | null>
 }
 
 export async function cardContext(deps: Deps, profileId: string): Promise<CardContext> {
-  const [requests, messages, mode] = await Promise.all([deps.store.listRequests(profileId), deps.store.listMessages(profileId, { limit: 5000 }), deps.store.peopleSearchMode(profileId)])
-  return { requests: new Map(requests.map((r) => [r.ref, r])), messages, mode }
+  const [requests, mode] = await Promise.all([deps.store.listRequests(profileId), deps.store.peopleSearchMode(profileId)])
+  const found = new Map<string, Promise<string | null>>()
+  const latestInbound = (ref: string) => {
+    if (!found.has(ref)) found.set(ref, deps.store.latestInboundId(profileId, ref))
+    return found.get(ref)!
+  }
+  return { requests: new Map(requests.map((r) => [r.ref, r])), mode, latestInbound }
 }
-
-/** The newest stored mail of a request (or of a people-search listing's `ps-…` ref) that came in. */
-const latestInbound = (ctx: CardContext, ref: string) => [...ctx.messages].reverse().find((m) => m.ref === ref && m.direction === 'in')
 
 export async function presentTask(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
   const request = task.ref ? ctx.requests.get(task.ref) : undefined
@@ -55,7 +61,7 @@ export async function presentTask(deps: Deps, profileId: string, task: Task, ctx
     }
     const optOut = site && site.optOutUrl !== 'unknown' ? httpsOnly(site.optOutUrl) : null
     if (task.kind === 'verify_email') {
-      out.messageId = latestInbound(ctx, `${PS_REF_PREFIX}${listing.id}`)?.id ?? null
+      out.messageId = await ctx.latestInbound(`${PS_REF_PREFIX}${listing.id}`)
       say({ [LISTING_ANSWERS.done]: `Sepia records that you confirmed the removal with ${name}. The next scan checks that the listing is gone.` })
     } else {
       out.link = optOut ? { label: `Open ${name}'s opt-out page`, url: optOut } : null
@@ -71,7 +77,7 @@ export async function presentTask(deps: Deps, profileId: string, task: Task, ctx
         say({ 'It is genuine': AGENT_READS, 'Ignore it': 'Nothing happens. The message stays in your mailbox.' })
         break
       }
-      out.messageId ??= latestInbound(ctx, request.ref)?.id ?? null
+      out.messageId ??= await ctx.latestInbound(request.ref)
       // The stored buttons say nothing about what the reply meant. Offer the outcomes a person can judge instead.
       out.options = [...Object.keys(REPLY_ANSWERS), ANSWERS.skip]
       out.body = `${broker?.name ?? 'The broker'} replied and your agent could not tell what the reply means. Read it, then say what it says. Sepia does the rest.`
@@ -96,7 +102,7 @@ export async function presentTask(deps: Deps, profileId: string, task: Task, ctx
       break
     }
     case 'verify_email':
-      if (request) out.messageId ??= latestInbound(ctx, request.ref)?.id ?? null
+      if (request) out.messageId ??= await ctx.latestInbound(request.ref)
       say({ [ANSWERS.confirmed]: 'Sepia marks the request as confirmed and keeps watching for the answer.', [ANSWERS.skip]: 'Sepia stops writing to this company.' })
       break
     case 'complaint': {
@@ -131,20 +137,25 @@ export function acceptsAnswer(task: Task, answer: string | null): boolean {
 
 // ───────────── the mailbox ─────────────
 
+/** Messages one mailbox request lists. */
+export const MAILBOX_PAGE = 500
+
 const preview = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 160)
 
-function brokerNameFor(ctx: CardContext, ref: string | null): string | null {
+type Requests = ReadonlyMap<string, Request>
+
+function brokerNameFor(requests: Requests, ref: string | null): string | null {
   if (!ref) return null
   if (isPeopleSearchRef(ref)) return 'A people-search site'
-  const r = ctx.requests.get(ref)
+  const r = requests.get(ref)
   return r ? (BROKERS.get(r.brokerId)?.name ?? null) : null
 }
 
-const toRow = (ctx: CardContext, m: StoredMessage): MessageRow => ({
+const toRow = (requests: Requests, m: StoredMessage): MessageRow => ({
   id: m.id,
   // A people-search confirmation is not a request: the app has no request page for it.
   ref: m.ref && !isPeopleSearchRef(m.ref) ? m.ref : null,
-  broker: brokerNameFor(ctx, m.ref),
+  broker: brokerNameFor(requests, m.ref),
   direction: m.direction,
   at: m.at,
   from: m.from,
@@ -165,18 +176,21 @@ export function cardRoutes(app: Hono<Vars>, deps: Deps) {
     return c.json(await presentTask(deps, profileId, task, await cardContext(deps, profileId)))
   })
 
-  // Everything in the profile's Sepia mailbox, newest first: letters sent, replies, people-search confirmations and
-  // mail that failed the sender check.
+  const requestsOf = async (profileId: string): Promise<Requests> => new Map((await store.listRequests(profileId)).map((r) => [r.ref, r]))
+
+  // The profile's Sepia mailbox, newest first: letters sent, replies, people-search confirmations and mail that
+  // failed the sender check. The newest MAILBOX_PAGE are listed; older mail stays on its request's page.
   app.get('/api/messages', async (c: Context<Vars>) => {
-    const ctx = await cardContext(deps, c.get('profileId'))
-    return c.json([...ctx.messages].reverse().slice(0, 500).map((m) => toRow(ctx, m)))
+    const profileId = c.get('profileId')
+    const [requests, messages] = await Promise.all([requestsOf(profileId), store.listMessages(profileId, { newestFirst: true, limit: MAILBOX_PAGE })])
+    return c.json(messages.map((m) => toRow(requests, m)))
   })
 
   app.get('/api/messages/:id', async (c: Context<Vars>) => {
-    const ctx = await cardContext(deps, c.get('profileId'))
-    const m = ctx.messages.find((x) => x.id === c.req.param('id'))
+    const profileId = c.get('profileId')
+    const m = await store.getMessage(profileId, c.req.param('id')!)
     if (!m) return c.json({ error: 'not_found' }, 404)
-    const detail: MessageDetail = { ...toRow(ctx, m), text: m.text, links: linksIn({ text: m.text }).slice(0, 20) }
+    const detail: MessageDetail = { ...toRow(await requestsOf(profileId), m), text: m.text, links: linksIn({ text: m.text }).slice(0, 20) }
     return c.json(detail)
   })
 }

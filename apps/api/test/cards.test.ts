@@ -1,9 +1,10 @@
 // "Needs you" cards a person can actually deal with: the message a card is about, choices that change the request,
 // what happens after each, and the mailbox. Plus the notices that tell a person something happened. No network.
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { PROFILE_HEADER, type Dashboard, type Household, type Me, type MessageDetail, type MessageRow, type RequestDetail, type SessionRow, type Task } from '@sepia/contracts'
-import { transition, type Request } from '@sepia/core'
+import { newRequest, transition, type Request } from '@sepia/core'
+import { MAILBOX_PAGE } from '../src/cards.ts'
 import { noticeTaskCreated, sendProgressNotices } from '../src/notices.ts'
 import { describeDevice, ipHint } from '../src/device.ts'
 import { PUSH_TEXT } from '../src/push.ts'
@@ -40,7 +41,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     token = await h.signIn('jordan@example.com')
     jordan = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca' })
-    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })
+    await h.authorize('Jordan Lee')
     await h.call('POST', '/api/onboarding/approve')
   })
   afterAll(async () => {
@@ -104,6 +105,46 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect((await h.deps.store.listEvents(jordan, { ref: request.ref })).map((e) => e.kind)).toContain('complaint_filed')
   })
 
+  it('the request page records an answer that came some other way, and a complaint filed after "Not now"; neither sends anything', async () => {
+    const letters = () => h.mail.outbox.filter((m) => m.to !== 'jordan@example.com').length
+    const before = letters()
+    const detail = async (ref: string) => (await h.call<RequestDetail>('GET', `/api/requests/${ref}`)).json
+    const record = (ref: string, answer: string) => h.call<RequestDetail>('POST', `/api/requests/${ref}/answer`, { answer })
+
+    // Sent and waiting: the broker phoned, or wrote to the person's own inbox.
+    const { request } = await sentWithReply('We will get back to you.')
+    const card = await h.deps.store.addTask(jordan, { ref: request.ref, kind: 'unclear_reply', title: 'x', body: 'y', options: ['I dealt with it', 'Skip this broker'] })
+    expect(Object.keys((await detail(request.ref)).answers ?? {})).toEqual(['They deleted my data', 'They hold nothing on me'])
+    // Only what the page offers: an answer that would make Sepia write a letter is not one of them.
+    expect((await record(request.ref, 'They refused')).status).toBe(400)
+    expect((await record('req-nope0000', 'They deleted my data')).status).toBe(404)
+    const closed = await record(request.ref, 'They hold nothing on me')
+    expect(closed.status).toBe(200)
+    expect(closed.json.request).toMatchObject({ state: 'no_record', standing: 'no_record' })
+    expect(closed.json.answers).toEqual({})
+    expect(closed.json.timeline.some((e) => e.kind === 'request_updated' && /they hold nothing on you/.test(e.summary))).toBe(true)
+    // The card that still asked about it is gone with it.
+    expect((await h.deps.store.getTask(jordan, card))?.status).toBe('dismissed')
+    // A queued request has nothing to record yet.
+    const queued = (await h.deps.store.listRequests(jordan)).find((r) => r.state === 'draft')!
+    expect((await detail(queued.ref)).answers).toEqual({})
+    expect((await record(queued.ref, 'They deleted my data')).status).toBe(400)
+
+    // Refused twice. The person puts the card aside, files later, and says so on the request page.
+    const refused = (await sentWithReply('We decline.')).request
+    await h.deps.store.saveRequest(jordan, { ...(await h.deps.store.getRequest(jordan, refused.ref))!, state: 'complaint_ready' })
+    const complaint = await h.deps.store.addTask(jordan, { ref: refused.ref, kind: 'complaint', title: 'Broker did not comply: a complaint is ready', body: 'California Privacy Protection Agency: the broker refused twice.', options: ['File the complaint', 'Not now'] })
+    expect((await h.call<Task>('POST', `/api/tasks/${complaint}/resolve`, { answer: 'Not now' })).json.status).toBe('done')
+    expect((await detail(refused.ref)).answers).toHaveProperty('I filed the complaint')
+    const filed = await record(refused.ref, 'I filed the complaint')
+    expect(filed.status).toBe(200)
+    expect(filed.json.timeline.map((e) => e.kind)).toContain('complaint_filed')
+    // Recorded once; a late deletion by the broker can still be recorded.
+    expect(Object.keys(filed.json.answers ?? {})).toEqual(['They deleted my data', 'They hold nothing on me'])
+    expect((await record(refused.ref, 'I filed the complaint')).status).toBe(400)
+    expect(letters()).toBe(before)
+  })
+
   it('a blocked web form: the card links the broker’s page, and "I submitted it myself" marks the request sent', async () => {
     const draft = (await h.deps.store.listRequests(jordan)).find((r) => r.state === 'draft' && r.channel === 'email')!
     await h.deps.store.saveRequest(jordan, { ...draft, state: 'form_needed' })
@@ -146,6 +187,35 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect((await h.callAs(other, 'GET', `/api/messages/${junk.id}`)).status).toBe(404)
     expect((await h.callAs<MessageRow[]>(other, 'GET', '/api/messages')).json).toEqual([])
     h.setToken(token)
+  })
+
+  it('a long mailbox still shows today’s mail first, and the dashboard never reads the mailbox', async () => {
+    const eve = await h.signIn('long@example.com')
+    const id = (await h.callAs<Me>(eve, 'GET', '/api/me')).json.user!.id
+    h.setToken(token)
+    const add = (n: number) => h.deps.store.addMessage(id, { ref: null, direction: 'out', messageId: `<bulk-${n}@mail.localhost>`, mail: { from: 'long@mail.localhost', to: 'privacy@broker.example', subject: `Letter ${n}`, text: `Body ${n}` } })
+    const oldest = await add(0)
+    for (let n = 1; n <= MAILBOX_PAGE; n += 50) await Promise.all(Array.from({ length: 50 }, (_, i) => add(n + i)))
+    await new Promise((r) => setTimeout(r, 5))
+    const newest = await add(MAILBOX_PAGE + 1)
+
+    const list = (await h.callAs<MessageRow[]>(eve, 'GET', '/api/messages')).json
+    expect(list).toHaveLength(MAILBOX_PAGE)
+    expect(list[0]).toMatchObject({ id: newest, subject: `Letter ${MAILBOX_PAGE + 1}` })
+    // Older mail is not listed here, but is still read by its id (from its request's page).
+    expect(list.some((m) => m.id === oldest)).toBe(false)
+    expect((await h.callAs<MessageDetail>(eve, 'GET', `/api/messages/${oldest}`)).json).toMatchObject({ id: oldest, text: 'Body 0' })
+
+    // The dashboard is polled every half minute: it looks up the one reply a card is about by id, nothing more.
+    const { request, messageId } = await sentWithReply('Noted.')
+    const taskId = await h.deps.store.addTask(jordan, { ref: request.ref, kind: 'unclear_reply', title: 'x', body: 'y', options: ['I dealt with it', 'Skip this broker'] })
+    const reads = [vi.spyOn(h.deps.store, 'listMessages'), vi.spyOn(h.deps.store, 'getMessage')]
+    expect((await dash()).tasks.find((t) => t.id === taskId)?.messageId).toBe(messageId)
+    for (const spy of reads) {
+      expect(spy).not.toHaveBeenCalled()
+      spy.mockRestore()
+    }
+    await h.call('POST', `/api/tasks/${taskId}/resolve`, { answer: 'Skip this broker' })
   })
 
   it('the activity feed leaves out the agent’s own budget and guard-rail notes', async () => {
@@ -208,14 +278,19 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     const digest = () => mailTo('jordan@example.com', /progress this week/)
     const milestone = () => mailTo('jordan@example.com', /confirmed it deleted/)
     const now = Date.now()
+    // A child with requests of their own is part of the guardian's summary, without their name.
+    const maya = (await h.call<Household>('GET', '/api/household')).json.members.find((m) => m.kind === 'dependent')!.profileId
+    await h.deps.store.seedRequests(maya, [newRequest('req-00maya01', (await h.deps.store.listRequests(jordan))[0]!.brokerId, 'us-ca')])
     const first = await sendProgressNotices(h.deps, now)
     expect(first).toEqual({ milestones: 1, digests: 1 })
     expect(milestone()).toHaveLength(1)
     const text = digest().at(-1)!.text
     expect(text).toContain('For you:')
+    expect(text).toContain('For a family member:')
+    expect(text).not.toMatch(/Maya/)
     expect(text).toMatch(/Confirmed deleted: 1/)
-    expect(text).toMatch(/Said they hold no data: 1/)
-    expect(text).toMatch(/Could not be reached or refused: 1/)
+    expect(text).toMatch(/Said they hold no data: 2/)
+    expect(text).toMatch(/Could not be reached or refused: 2/)
     expect(text).toMatch(/Needs you: \d+ thing/)
     // The summary names no broker and quotes no reply.
     expect(text).not.toMatch(/broker\.example|Ticket 4471|We decline/)
@@ -250,14 +325,21 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     // The same browser signing in again while its session is alive: no mail.
     await h.signIn('jordan@example.com')
     expect(signIns().length).toBe(before)
-    // Another device.
-    const sent = await h.callAs(null, 'POST', '/api/auth/sign-in/magic-link', { email: 'jordan@example.com', callbackURL: 'http://localhost:8081/' })
-    expect(sent.status).toBe(200)
-    const link = h.mail.lastTo('jordan@example.com')!.text.match(/https?:\/\/\S+/)![0]
-    const res = await h.app.request(link, { headers: { origin: 'http://localhost:8081', 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X) AppleWebKit/605.1.15 Version/20.0 Mobile Safari/604.1' } })
-    const phone = res.headers.get('set-auth-token')!
-    await new Promise((r) => setTimeout(r, 100))
+    /** A sign-in from some device: its browser string (none: the same as the sessions above) and its address. */
+    const signInFrom = async (headers: Record<string, string>) => {
+      const sent = await h.callAs(null, 'POST', '/api/auth/sign-in/magic-link', { email: 'jordan@example.com', callbackURL: 'http://localhost:8081/' })
+      expect(sent.status).toBe(200)
+      const link = h.mail.lastTo('jordan@example.com')!.text.match(/https?:\/\/\S+/)![0]
+      const res = await h.app.request(link, { headers: { origin: 'http://localhost:8081', ...headers } })
+      await new Promise((r) => setTimeout(r, 100))
+      return res.headers.get('set-auth-token')!
+    }
+    // The same browser string from another address is somebody else's computer (millions share each string): mailed.
+    await signInFrom({ 'x-forwarded-for': '198.51.100.7' })
     expect(signIns().length).toBe(before + 1)
+    // Another device.
+    const phone = await signInFrom({ 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 20_0 like Mac OS X) AppleWebKit/605.1.15 Version/20.0 Mobile Safari/604.1' })
+    expect(signIns().length).toBe(before + 2)
     expect(signIns().at(-1)!.text).toMatch(/Safari on iPhone/)
     expect(signIns().at(-1)!.text).toMatch(/Sign out everywhere else/)
     // A brand-new account's first sign-in is not "new device" mail.

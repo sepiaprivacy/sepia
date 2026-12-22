@@ -57,7 +57,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     token = await h.signIn('alice@example.com')
     alice = (await h.call<Me>('GET', '/api/me')).json.user!.id
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Alice Lee', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
-    await h.call('POST', '/api/onboarding/authorize', { signedName: 'Alice Lee', agree: true })
+    await h.authorize('Alice Lee')
     await h.call('POST', '/api/onboarding/approve')
     await h.call('POST', '/api/household', { name: 'The Lees' })
     let hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true })).json
@@ -66,7 +66,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     rosa = hh.members.find((m) => m.kind === 'dependent' && m.profileId !== maya)!.profileId
     for (const [id, name] of [[maya, 'Maya Lee'], [rosa, 'Rosa Lee']] as const) {
       await h.call('POST', '/api/onboarding/profile', { legalName: name, jurisdiction: 'us-ca' }, as(id))
-      await h.call('POST', '/api/onboarding/authorize', { signedName: 'Alice Lee', agree: true }, as(id))
+      await h.authorize('Alice Lee', undefined, as(id))
       await h.call('POST', '/api/onboarding/approve', undefined, as(id))
     }
   })
@@ -207,7 +207,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     const t2 = await h.signIn('bob@example.com')
     const bob = (await h.callAs<Me>(t2, 'GET', '/api/me')).json.user!.id
     await h.callAs(t2, 'POST', '/api/onboarding/profile', { legalName: 'Bob Stone', jurisdiction: 'us-ca' })
-    await h.callAs(t2, 'POST', '/api/onboarding/authorize', { signedName: 'Bob Stone', agree: true })
+    await h.authorize('Bob Stone', t2)
     const request = (await h.deps.store.listRequests(bob))[0]!
     expect((await h.callAs(t2, 'DELETE', '/api/account', { confirm: 'DELETE' })).status).toBe(200)
     expect(await h.deps.store.getCustomer(bob)).toBeNull()
