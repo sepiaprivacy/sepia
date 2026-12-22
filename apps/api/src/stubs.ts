@@ -19,6 +19,9 @@ export class StubMailDriver implements MailDriver {
   ) {}
 
   async send(mail: OutboundMail) {
+    // Like the real own-mailbox driver (packages/mail/src/smtp.ts): in self mode it sends as that mailbox only.
+    const sender = (mail.from.match(/<([^<>]+)>\s*$/)?.[1] ?? mail.from).trim().toLowerCase()
+    if (this.opts.selfMailbox && sender !== this.opts.selfMailbox.toLowerCase()) throw new Error(`mail: refusing to send from ${sender}, which is not one of our mailboxes`)
     const messageId = `<stub-${randomUUID()}@${this.opts.domain}>`
     this.outbox.push({ ...mail, messageId, at: Date.now() })
     // Stub only: print the body so magic links / confirmation links can be clicked from the console in dev.
