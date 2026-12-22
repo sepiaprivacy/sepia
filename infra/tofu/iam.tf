@@ -13,9 +13,11 @@ data "aws_iam_policy_document" "app" {
     ]
   }
 
+  # Read each inbound message once, then delete it: the API keeps its own copy, encrypted with its own key
+  # (apps/api/src/inbound-copy.ts). The bucket is not versioned, so the delete is final.
   statement {
-    sid       = "ReadInboundMail"
-    actions   = ["s3:GetObject"]
+    sid       = "ReadThenDeleteInboundMail"
+    actions   = ["s3:GetObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.inbound.arn}/*"]
   }
 

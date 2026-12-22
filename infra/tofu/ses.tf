@@ -136,6 +136,22 @@ resource "aws_sns_topic_subscription" "inbound_api" {
   endpoint_auto_confirms          = false
   raw_message_delivery            = false
   confirmation_timeout_in_minutes = 5
+
+  # The default gives up after three tries in about a minute, so a broker's reply that arrives during a restart or a
+  # failed deploy would never reach the API. Keep trying for close to an hour (the most SNS allows for HTTPS): a few
+  # quick tries, then with growing pauses. A message that still fails stays in the inbound bucket for
+  # inbound_retention_days, and the API's health check reports that no inbound mail is arriving.
+  delivery_policy = jsonencode({
+    healthyRetryPolicy = {
+      minDelayTarget     = 20
+      maxDelayTarget     = 300
+      numRetries         = 15
+      numNoDelayRetries  = 0
+      numMinDelayRetries = 3
+      numMaxDelayRetries = 8
+      backoffFunction    = "exponential"
+    }
+  })
 }
 
 resource "aws_sns_topic_subscription" "events_api" {
