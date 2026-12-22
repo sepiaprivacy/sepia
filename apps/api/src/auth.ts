@@ -26,7 +26,12 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
   const google = env.googleClientId && env.googleClientSecret ? { google: { clientId: env.googleClientId, clientSecret: env.googleClientSecret } } : undefined
   // WAITLIST_MODE=on: existing accounts sign in as usual; no new account is created by any method, and an address
   // without an account gets no sign-in email (the response is the same, so it reveals nothing). waitlist.ts.
+  // WAITLIST_ALLOW lists the addresses or domains that may still sign up while it is on.
   const closed = env.waitlistMode === 'on'
+  const allowed = (email: string) => {
+    const e = email.trim().toLowerCase()
+    return env.waitlistAllow.some((a) => (a.includes('@') ? a === e : e.endsWith(`@${a}`)))
+  }
   const hasAccount = async (email: string) => {
     const [row] = await deps.db.select({ id: authSchema.user.id }).from(authSchema.user).where(eq(authSchema.user.email, email.trim().toLowerCase()))
     return !!row
@@ -42,7 +47,7 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
     databaseHooks: {
       user: {
         create: {
-          before: async () => (closed ? false : undefined),
+          before: async (user) => (closed && !allowed(user.email) ? false : undefined),
           after: async (user) => {
             await deps.onUserCreated(user.id)
             log.info('user registered', { userId: user.id })
@@ -54,9 +59,9 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
     plugins: [
       magicLink({
         expiresIn: 15 * 60,
-        disableSignUp: closed,
+        disableSignUp: closed && env.waitlistAllow.length === 0,
         sendMagicLink: async ({ email, url }) => {
-          if (closed && !(await hasAccount(email))) {
+          if (closed && !allowed(email) && !(await hasAccount(email))) {
             log.info('magic link not sent: waitlist mode and no account')
             return
           }

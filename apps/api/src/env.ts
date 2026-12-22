@@ -42,6 +42,8 @@ export interface Env {
   }
   /** Waitlist (docs/deploy.md "Waitlist"). on: no new accounts, POST /api/waitlist collects emails. WAITLIST_MODE; on in cloud, off elsewhere. */
   waitlistMode: 'on' | 'off'
+  /** WAITLIST_ALLOW: emails or domains that may still create an account while the waitlist is on (the team, testers). */
+  waitlistAllow: string[]
   /** Marketing site origins allowed to call /api/waitlist (SITE_ORIGIN, comma-separated; plus localhost outside cloud). */
   siteOrigins: string[]
   /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
@@ -126,6 +128,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
       broadcastStream: raw.POSTMARK_BROADCAST_STREAM?.trim() || 'product-updates',
     },
     waitlistMode: waitlistMode as Env['waitlistMode'],
+    waitlistAllow: (raw.WAITLIST_ALLOW ?? '').split(',').map((x) => x.trim().toLowerCase().replace(/^@/, '')).filter(Boolean),
     siteOrigins,
     raw,
   }
