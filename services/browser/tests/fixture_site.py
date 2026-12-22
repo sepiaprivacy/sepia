@@ -138,6 +138,12 @@ def start_fixture_site(host: str = '127.0.0.1', port: int = 0) -> FixtureSite:
 
 		def do_GET(self) -> None:  # noqa: N802
 			site.visits.append(self.path)
+			# A removed listing on a site that sends you back to its search page instead of saying so.
+			if self.path == '/person/removed-and-redirected':
+				self.send_response(302)
+				self.send_header('location', '/people')
+				self.end_headers()
+				return
 			page = PAGES.get(self.path.split('?')[0])
 			if page is None:
 				self._send(404, '<h1>Not found</h1>')

@@ -32,7 +32,7 @@ import { normalizeListingUrl, type ListingRecord, type SiteQuery } from '@sepia/
 import type { Context, Hono } from 'hono'
 import { removalAccess } from './billing.ts'
 import { allowRemoval, allowSearch } from './identity.ts'
-import { listingPageState, pagesShowManyNamesakes } from './people-search-proof.ts'
+import { listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
@@ -315,7 +315,9 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     const res = await deps.browser.search({ url: waiting[0]!.listingUrl, domains: site.domains, inputs, maxCandidates: 1, timeoutSeconds: 200, readUrls: waiting.map((l) => l.listingUrl), useAi: false }).catch(() => null)
     for (const l of waiting) {
       const page = res?.pages?.find((p) => normalizeListingUrl(p.url) === normalizeListingUrl(l.listingUrl))
-      if (!page || listingPageState(page.text, [...names, l.name], site) !== 'gone') continue
+      // A page that ended on another address (the home page, a search page) is not the listing's page any more.
+      const moved = !page?.finalUrl || !samePage(page.finalUrl, l.listingUrl)
+      if (!page || listingPageState(page.text, [...names, l.name], site, moved) !== 'gone') continue
       await store.setListingStatus(userId, l.id, 'removed')
       counts.removed++
       await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone: its page no longer shows you.`, data: { listingId: l.id, siteId: site.id } })

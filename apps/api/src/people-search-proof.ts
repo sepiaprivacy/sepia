@@ -3,31 +3,69 @@
 // failed to show the person (a block page, an error, a redirect to the home page, a page that had not loaded).
 
 import type { SearchCandidate } from '@sepia/contracts'
-import { nameParts, nameStrength, normalizeText, parsePlace, type MatchProfile } from '@sepia/core'
+import { nameReadings, nameStrength, normalizeText, parsePlace, surnameCore, type MatchProfile } from '@sepia/core'
 
 /** A page that turned the browser away or broke says nothing about the listing. Matched on normalized text. */
-const BLOCKED = /\b(access denied|forbidden|too many requests|rate limit|unusual traffic|verify you are (a )?human|are you a robot|captcha|just a moment|checking your browser|enable javascript|temporarily unavailable|service unavailable|bad gateway|gateway time ?out|internal server error|something went wrong|try again later|sign in to|log in to)\b/
+const BLOCKED = /\b(access denied|forbidden|blocked|unable to access|request(ed url)? was rejected|support id|too many requests|rate limit|unusual traffic|verify you are (a )?human|are you a robot|captcha|just a moment|checking your browser|enable javascript|temporarily unavailable|service unavailable|bad gateway|gateway time ?out|internal server error|something went wrong|try again later|sign in to|log in to)\b/
 
-/** How sites say a record is not there any more. A site's own wording can be added in the catalog (`goneText`). */
-const GONE = /\b(404|page not found|not found|no longer available|no longer exists|has been removed|was removed|been deleted|record (is )?(unavailable|not available)|no records? found|could ?n t find|could not find|does ?n t exist|does not exist)\b/
+/**
+ * How sites commonly say a record is not there any more. Each phrase names the page or the record: a bare "404" is
+ * also an area code and a house number, and "not found" or "was removed" stand in search hints, footers and FAQs.
+ * Matched on normalized text (no punctuation, so "couldn't" is "couldn t").
+ */
+const THING = '(page|record|listing|profile|report|person)'
+const GONE = new RegExp(
+  '\\b(' +
+    [
+      'error 404',
+      '404 error',
+      '404 (page )?not found',
+      'page (was )?not found',
+      'page (can ?not|can t|could not|couldn t) be found',
+      `(this|that|the) ${THING} (is )?no longer (available|exists?)`,
+      `this ${THING} (has been|was) (removed|deleted)`,
+      `${THING} you (requested|are looking for) (has been|was) (removed|deleted)`,
+      `${THING} (is )?(unavailable|not available)`,
+      'no records? found',
+      `(could ?n t|could not) find (that|this|the) ${THING}`,
+      `${THING} (does ?n t|does not) exist`,
+    ].join('|') +
+    ')\\b',
+)
+/**
+ * The common phrases only count on a page that says little else. A home page, a search page or a half-loaded listing
+ * carries enough other text for one of them to turn up by chance; on such a page only the site's own wording counts.
+ */
+const SHORT_PAGE = 400
 
 export type PageState = 'gone' | 'listed' | 'unreadable'
+
+/** Is this the address that was asked for? Scheme, "www.", a trailing slash and a fragment do not make another page. */
+export function samePage(a: string, b: string): boolean {
+  const norm = (u: string) => u.trim().split('#')[0]!.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/+$/, '').toLowerCase()
+  return norm(a) === norm(b)
+}
 
 /**
  * What a listing's own page says after an opt-out.
  * - listed: it still names the person.
  * - gone: it was read, it says in the site's words that the record is not there, and it names nobody of that surname.
  * - unreadable: anything else. Nothing is claimed, and the listing stays "submitted, checking".
+ *
+ * `moved`: the browser ended on another address than the listing's (a redirect to the home page or a search page), or
+ * the address it ended on is not known. Then only the site's own wording (catalog `goneText`) is proof.
  */
-export function listingPageState(text: string, names: readonly string[], site: { goneText?: readonly string[] } = {}): PageState {
+export function listingPageState(text: string, names: readonly string[], site: { goneText?: readonly string[] } = {}, moved = false): PageState {
   const page = normalizeText(text)
   const words = new Set(page.split(' '))
-  const people = names.map((n) => nameParts(n)).filter((p) => !!p)
-  const surnameShown = people.some((p) => p.last.every((part) => words.has(part)) || words.has(p.last.join('')))
-  if (surnameShown) return people.some((p) => words.has(p.first) && p.last.every((part) => words.has(part))) ? 'listed' : 'unreadable'
+  const people = names.flatMap(nameReadings)
+  // The surname without its particles: a page that shows "Maria Cruz" still shows Maria de la Cruz.
+  const shows = (last: string[]) => surnameCore(last).every((part) => words.has(part)) || words.has(last.join(''))
+  if (people.some((p) => shows(p.last))) return people.some((p) => words.has(p.first) && shows(p.last)) ? 'listed' : 'unreadable'
   if (BLOCKED.test(page)) return 'unreadable'
   const siteSays = (site.goneText ?? []).some((t) => normalizeText(t).length > 3 && page.includes(normalizeText(t)))
-  return siteSays || GONE.test(page) ? 'gone' : 'unreadable'
+  if (siteSays) return 'gone'
+  return !moved && page.length <= SHORT_PAGE && GONE.test(page) ? 'gone' : 'unreadable'
 }
 
 /**

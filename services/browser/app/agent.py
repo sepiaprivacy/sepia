@@ -429,7 +429,7 @@ async def _read_listings(req: SearchRequest, settings: Settings) -> SearchResult
 			if shot is None or not await challenge_cleared(session):
 				continue
 			text = await evaluate(session, 'document.body ? document.body.innerText : ""')
-			pages.append(ListingPage(url=url, text=str(text or '')[:_PAGE_TEXT_MAX], screenshot=shot))
+			pages.append(ListingPage(url=url, finalUrl=await _final_url(session), text=str(text or '')[:_PAGE_TEXT_MAX], screenshot=shot))
 	except Exception as e:
 		error = redact(f'{type(e).__name__}: {e}', settings)[:200]
 		log.error('could not read listings: %s', error)
@@ -437,6 +437,14 @@ async def _read_listings(req: SearchRequest, settings: Settings) -> SearchResult
 		await _close_provider(provider)
 		shutil.rmtree(workdir, ignore_errors=True)
 	return SearchResult(outcome='found' if pages else 'failed', candidates=[], finalUrl=None, screenshot=None, notes=error or f'Read {len(pages)} of {len(req.readUrls)} listing pages.', steps=0, model='', seconds=round(time.monotonic() - started, 1), pages=pages)
+
+
+async def _final_url(session: BrowserSession) -> str | None:
+	"""The address the browser is on now, so the caller can tell a listing's page from wherever a redirect led."""
+	try:
+		return await asyncio.wait_for(session.get_current_page_url(), timeout=10)
+	except Exception:
+		return None
 
 
 async def _listing_screenshot(session: BrowserSession, url: str, domains: list[str]) -> str | None:

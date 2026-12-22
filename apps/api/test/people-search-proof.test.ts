@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { SearchCandidate } from '@sepia/contracts'
 import type { PeopleSearchHealth } from '@sepia/db'
 import { peopleSearchHealthReport, siteProblems } from '../src/people-search-health.ts'
-import { listingPageState, pagesShowManyNamesakes } from '../src/people-search-proof.ts'
+import { listingPageState, pagesShowManyNamesakes, samePage } from '../src/people-search-proof.ts'
 
 const NAMES = ['John Smith Jr.']
 
@@ -29,8 +29,47 @@ describe('is the listing gone?', () => {
     ['Sign in to view this report', 'unreadable'],
     // The page is about other people with the surname: the customer may only be further down.
     ['Smith family: 1,204 records not found elsewhere. Mary Smith, David Smith', 'unreadable'],
+    // Words that only sound like "gone": an area code, a house number, a search hint, a footer, a FAQ, a firewall.
+    ['Popular searches: (404) 555-0134', 'unreadable'],
+    ['Residents of 404 Elm Street', 'unreadable'],
+    ['Person not found? Try a different spelling', 'unreadable'],
+    ['If your record has been removed it can take 72 hours to disappear from search engines.', 'unreadable'],
+    ['Frequently asked: what if a record was removed?', 'unreadable'],
+    ['Error 404. The requested URL was rejected. Please consult with your administrator. Your support ID is 18446744073709551615', 'unreadable'],
+    ['You have been blocked. Unable to access this site.', 'unreadable'],
+    ['Request was rejected', 'unreadable'],
   ] as const)('%s -> %s', (text, state) => {
     expect(listingPageState(text, NAMES)).toBe(state)
+  })
+
+  it('the common phrases count only on a page that says little else', () => {
+    const home = `Find anyone, anywhere. ${'Search by name, phone number or address. Trusted by millions. '.repeat(8)}`
+    expect(home.length).toBeGreaterThan(400)
+    for (const phrase of ['Page not found.', 'This record is no longer available.', '404 error', 'No records found.']) {
+      expect(listingPageState(phrase, NAMES), phrase).toBe('gone')
+      expect(listingPageState(`${home} ${phrase}`, NAMES), phrase).toBe('unreadable')
+    }
+    // On a long page only the site's own wording, read on the site and kept in the catalog, is proof.
+    const site = { goneText: ['We have suppressed this profile'] }
+    expect(listingPageState(`${home} We have suppressed this profile.`, NAMES, site)).toBe('gone')
+  })
+
+  it('a page the browser was sent to instead of the listing proves nothing, unless it says so in the site\'s own words', () => {
+    expect(listingPageState('Page not found.', NAMES, {}, true)).toBe('unreadable')
+    expect(listingPageState('This record is no longer available.', NAMES, {}, true)).toBe('unreadable')
+    expect(listingPageState('We have suppressed this profile.', NAMES, { goneText: ['We have suppressed this profile'] }, true)).toBe('gone')
+    expect(listingPageState('John Smith, 36', NAMES, {}, true)).toBe('listed')
+    expect(samePage('https://www.site.example/p/1/', 'http://site.example/p/1#top')).toBe(true)
+    expect(samePage('https://www.site.example/', 'https://www.site.example/p/1')).toBe(false)
+    expect(samePage('https://www.site.example/p/1?removed=1', 'https://www.site.example/p/1')).toBe(false)
+  })
+
+  it('a surname with particles is looked for with and without them', () => {
+    expect(listingPageState('Maria Cruz, 41, Austin TX', ['Maria de la Cruz'])).toBe('listed')
+    expect(listingPageState('MARIA DELACRUZ, 41', ['Maria de la Cruz'])).toBe('listed')
+    expect(listingPageState('Minh Nguyen, 36', ['Minh Van Nguyen'])).toBe('listed')
+    expect(listingPageState('Cruz family records', ['Maria de la Cruz'])).toBe('unreadable')
+    expect(listingPageState('This record is no longer available.', ['Maria de la Cruz'])).toBe('gone')
   })
 
   it('the surname is the surname: a Jr is not looked for as "jr"', () => {
