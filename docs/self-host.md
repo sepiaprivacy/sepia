@@ -127,7 +127,8 @@ Run `scripts/dev.sh --self` again. It builds the containers (several minutes the
   Mailbox      working
 ```
 
-If it prints `Mailbox      NOT working`, the web app shows a card that names the settings to check.
+If it prints `Mailbox      NOT working`, the web app shows a card that names the settings to check. Sending (SMTP)
+and reading (IMAP) are checked separately, so the card says which one fails.
 
 Open <http://localhost:8081>. There is no sign-in in self mode: the first-run wizard asks for your legal name, the
 email addresses brokers may know you by, and your state. Each address you add gets a confirmation link, sent from
@@ -162,12 +163,15 @@ scripts/dev.sh --self --own-browser
 ```
 
 This runs the browser service on your computer instead of in Docker, in a visible window, with a profile of its own
-(`~/.sepia/browser-profile`, never your normal profile, logins or tabs). `scripts/dev.sh --down` stops it. Its log is
-`.data/own-browser.log`. On macOS with Docker Desktop, starting it this way and the containers reaching it is
+(`~/.sepia/browser-profile`, never your normal profile, logins or tabs). `scripts/dev.sh --down` stops it, and
+running the command again restarts it with the settings `.env` has now. Its log is `.data/own-browser.log`. On macOS with Docker Desktop, starting it this way and the containers reaching it is
 tested (`SMOKE_OWN_BROWSER=1 scripts/smoke-self.sh`). On Linux the script binds the service to Docker's bridge
 address so containers can reach it and your network cannot; that path is not tested yet.
 
-The browser service has no password of its own. Never start it on an address other devices can reach.
+The browser service has no password of its own. Never start it on an address other devices can reach. It answers
+only when it is addressed as this computer (`localhost`, `127.0.0.1`) or by the names the containers use, so a web
+page that points its own domain at your computer is refused. If you reach it by another name or address, list that
+in `BROWSER_ALLOWED_HOSTS`.
 
 ## Day to day
 
@@ -187,7 +191,10 @@ Containers restart on their own after a reboot once Docker is running (`restart:
   as bounced and moves that broker to its web form (or closes the request if it has none). You see it on the
   request's timeline.
 - **The mailbox stops working** (changed password, IMAP turned off). After three failed mail checks a "Needs you"
-  card appears on the dashboard with the settings to check. It closes by itself when the mailbox works again.
+  card appears on the dashboard with the settings to check. A wrong sending (SMTP) setting is found when Sepia
+  starts and gets the same card. The card stays while the mailbox does not work: if you tap "Got it", it comes back
+  within a minute. It closes by itself when the mailbox works again. Sepia tries the login again every 15 minutes;
+  after you change `.env`, run `scripts/dev.sh --self` to apply it.
 - **A web form is blocked.** The agent puts a "Needs you" card up when a form needs a person.
 - **A broker does not answer.** The deadline engine sends the follow-ups by itself. Each request's timeline shows
   what was sent and when.
@@ -256,7 +263,7 @@ again later. Delete the mailbox at your mail provider last, once replies have st
 | | Self mode today |
 |---|---|
 | Letters to brokers by email, replies, deadlines, follow-ups | Works. Tested end to end against a local mail server; not yet measured with a real mailbox over months. |
-| Bounced letters and a broken mailbox | Noticed and shown in the app. |
+| Bounced letters and a broken mailbox | Noticed and shown in the app. Sending is checked by logging in when Sepia starts and every 15 minutes while something is wrong, not by sending a test message. |
 | Broker web forms | Work when the site lets the browser in. Many forms ask for a human; then you get a card. |
 | People-search audit and opt-outs | Few sites readable from the Docker browser. Use your own browser. |
 | A local model | Wired and tested against a stand-in server. No particular local model is tested. |

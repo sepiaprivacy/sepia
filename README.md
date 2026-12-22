@@ -1,8 +1,9 @@
 # Sepia
 
-Sepia gets a person's data deleted from data brokers and people-search sites, and keeps it deleted. An agent writes
-the legal requests, reads the replies, fills in the web forms, tracks every deadline and follows up. It only ever
-acts for the person who asked, and it never sends an identity document.
+Sepia asks data brokers and people-search sites to delete a person's data, follows up when they do not answer, and
+checks people-search sites again every month. An agent writes the requests, reads the replies, fills in the web
+forms and tracks every deadline. It only ever acts for the person who asked, and it never sends an identity
+document.
 
 There are two ways to use it, from this one codebase:
 
