@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import pytest
 
 from app import agent, providers
-from app.config import Settings
+from app.config import Settings, redact
 from app.models import FillRequest, SearchRequest
-from app.providers import AgentCoreBrowserProvider, LocalBrowserProvider, make_provider
+from app.providers import AgentCoreBrowserProvider, CdpBrowserProvider, LocalBrowserProvider, make_provider
 
 ENDPOINT = 'wss://bedrock-agentcore.us-east-1.amazonaws.com/browser-streams/sess/automation'
 
@@ -210,3 +210,117 @@ async def test_agentcore_stops_a_session_opened_with_its_own_client(tmp_path, mo
 	await provider.open(tmp_path, ['*.broker.example'], 120)
 	await provider.close()
 	assert len(client.stopped) == 1
+
+
+# ───────────── cdp: any hosted browser with a DevTools websocket ─────────────
+
+class KillTrackingSession(FakeBrowserSession):
+	"""FakeBrowserSession that records kill() so cdp teardown can be asserted."""
+
+	def __init__(self, browser_profile=None, **kwargs):
+		super().__init__(browser_profile=browser_profile, **kwargs)
+		self.killed = 0
+
+	async def kill(self):
+		self.killed += 1
+
+
+def test_cdp_requires_a_url(monkeypatch):
+	monkeypatch.setenv('BROWSER_PROVIDER', 'cdp')
+	monkeypatch.delenv('BROWSER_CDP_URL', raising=False)
+	with pytest.raises(ValueError):
+		Settings.from_env()
+
+
+def test_cdp_rejects_a_non_wss_address(monkeypatch):
+	monkeypatch.setenv('BROWSER_PROVIDER', 'cdp')
+	monkeypatch.setenv('BROWSER_CDP_URL', 'https://browser.example/devtools?token=SECRET')
+	with pytest.raises(ValueError) as exc:
+		Settings.from_env()
+	assert 'SECRET' not in str(exc.value)  # the address holds the key: never echo it
+
+
+def test_cdp_rejects_ws_off_localhost(monkeypatch):
+	monkeypatch.setenv('BROWSER_PROVIDER', 'cdp')
+	monkeypatch.setenv('BROWSER_CDP_URL', 'ws://browser.example/devtools')
+	with pytest.raises(ValueError):
+		Settings.from_env()
+
+
+def test_cdp_allows_wss_and_localhost_ws(monkeypatch):
+	monkeypatch.setenv('BROWSER_PROVIDER', 'cdp')
+	monkeypatch.setenv('BROWSER_CDP_URL', 'wss://browser.example/devtools/browser/abc')
+	settings = Settings.from_env()
+	assert settings.provider == 'cdp'
+	assert isinstance(make_provider(settings), CdpBrowserProvider)
+	monkeypatch.setenv('BROWSER_CDP_URL', 'ws://localhost:9222/devtools/browser/abc')
+	assert Settings.from_env().cdp_url == 'ws://localhost:9222/devtools/browser/abc'
+
+
+def test_cdp_headers_are_parsed(monkeypatch):
+	monkeypatch.setenv('BROWSER_PROVIDER', 'cdp')
+	monkeypatch.setenv('BROWSER_CDP_URL', 'wss://browser.example/devtools?token=SECRET')
+	monkeypatch.setenv('BROWSER_CDP_HEADERS', '{"Authorization": "Bearer SECRET", "X-Api-Key": "key"}')
+	settings = Settings.from_env()
+	assert settings.cdp_headers == {'Authorization': 'Bearer SECRET', 'X-Api-Key': 'key'}
+
+
+def test_cdp_bad_headers_do_not_leak(monkeypatch):
+	monkeypatch.setenv('BROWSER_PROVIDER', 'cdp')
+	monkeypatch.setenv('BROWSER_CDP_URL', 'wss://browser.example/devtools')
+	monkeypatch.setenv('BROWSER_CDP_HEADERS', '{"Authorization": "Bearer SUPER-SECRET"')  # broken JSON
+	with pytest.raises(ValueError) as exc:
+		Settings.from_env()
+	assert 'SUPER-SECRET' not in str(exc.value)
+
+
+def test_redact_removes_the_url_and_headers():
+	settings = base_settings(provider='cdp', cdp_url='wss://browser.example/devtools?token=SECRET', cdp_headers={'Authorization': 'Bearer TOP-SECRET'})
+	text = redact('connect wss://browser.example/devtools?token=SECRET failed (Bearer TOP-SECRET)', settings)
+	assert 'SECRET' not in text and text.count('[redacted]') == 2
+
+
+async def test_cdp_provider_connects_with_the_url_and_headers(tmp_path, monkeypatch):
+	monkeypatch.setattr(providers, 'BrowserSession', FakeBrowserSession)
+	settings = base_settings(provider='cdp', cdp_url='wss://browser.example/devtools?token=SECRET', cdp_headers={'Authorization': 'Bearer SECRET'})
+	provider = CdpBrowserProvider(settings)
+	session = await provider.open(tmp_path, ['*.broker.example'], 300)
+	profile = session.browser_profile
+	assert profile.cdp_url == 'wss://browser.example/devtools?token=SECRET'
+	assert profile.headers == {'Authorization': 'Bearer SECRET'}
+	assert profile.is_local is False
+	assert profile.accept_downloads is False
+	assert profile.allowed_domains == ['*.broker.example']  # every existing rule still applies
+
+
+async def test_cdp_provider_closes_its_connection_once(tmp_path, monkeypatch):
+	monkeypatch.setattr(providers, 'BrowserSession', KillTrackingSession)
+	settings = base_settings(provider='cdp', cdp_url='wss://browser.example/devtools')
+	provider = CdpBrowserProvider(settings)
+	session = await provider.open(tmp_path, ['*.broker.example'], 300)
+	await provider.close()
+	await provider.close()
+	assert session.killed == 1
+
+
+@pytest.mark.parametrize('job', ['fill', 'search'])
+async def test_cdp_connection_is_closed_after_a_job_error(job, monkeypatch):
+	killed: list[bool] = []
+
+	class S(KillTrackingSession):
+		async def kill(self):
+			killed.append(True)
+
+	async def boom():
+		raise RuntimeError('browser failed to start')
+
+	monkeypatch.setattr(providers, 'BrowserSession', S)
+	provider = CdpBrowserProvider(base_settings(provider='cdp', cdp_url='wss://browser.example/devtools'))
+	monkeypatch.setattr(agent, 'make_provider', lambda settings: provider)
+	monkeypatch.setattr(agent, 'Agent', fake_agent(boom))
+	settings = base_settings(provider='cdp', cdp_url='wss://browser.example/devtools')
+	if job == 'fill':
+		await agent.run_fill(FillRequest(**FILL), settings, llm=object())
+	else:
+		await agent.run_search(SearchRequest(**SEARCH), settings, llm=object())
+	assert killed == [True]

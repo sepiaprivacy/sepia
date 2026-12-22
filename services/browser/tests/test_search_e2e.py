@@ -112,3 +112,11 @@ async def test_search_with_no_results(site):
 	res = await run_search(request(site), settings(), llm=ScriptedSearchLLM([], {'outcome': 'none', 'candidates': [], 'notes': 'No results.'}))
 	assert res.outcome == 'none' and res.candidates == []
 	assert res.screenshot is not None
+
+
+async def test_search_fills_the_form_in_code_before_the_agent(site):
+	# Start on the fixture's search form, not its results page: code should submit it before the scripted agent runs.
+	req = SearchRequest(url=f'{site.base_url}/people', domains=['127.0.0.1'], inputs=INPUTS, maxCandidates=5, timeoutSeconds=120)
+	res = await run_search(req, settings(), llm=ScriptedSearchLLM([], FOUND))
+	assert res.outcome == 'found'
+	assert any(v.startswith('/people/results') for v in site.visits)

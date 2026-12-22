@@ -15,6 +15,7 @@ from browser_use.browser import BrowserSession
 from pydantic import BaseModel
 
 from .prompt import FormReport, allowed_texts, normalize
+from .waits import current_person_wait
 
 log = logging.getLogger('sepia.browser.guard')
 
@@ -216,8 +217,11 @@ class GuardedTools(Tools):
 		await bring_to_front(browser_session)
 		await asyncio.to_thread(notify_person)
 		wait_started = time.monotonic()
+		tracker = current_person_wait()
 		if self._budget is not None:
 			self._budget.start_wait()
+		if tracker is not None:
+			tracker.start()
 		try:
 			deadline = time.monotonic() + self._person_wait_seconds
 			while True:
@@ -229,6 +233,8 @@ class GuardedTools(Tools):
 		finally:
 			if self._budget is not None:
 				self._budget.finish_wait(time.monotonic() - wait_started)
+			if tracker is not None:
+				tracker.finish()
 
 	async def _after(self, result: ActionResult, browser_session: Any) -> ActionResult:
 		"""A click (or a script on the page) took us somewhere a search must not be: go back and say so."""

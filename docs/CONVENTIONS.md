@@ -34,9 +34,12 @@
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
 | `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
 | `BROWSER_BLOCK_PRIVATE` | browser | `true` in production: refuse a site whose address is loopback, private or cloud metadata. Off by default, so local fixtures work |
-| `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check). Anything else is rejected at startup |
+| `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check) \| `cdp` (any hosted browser that gives out a Chrome DevTools websocket address). Anything else is rejected at startup |
+| `BROWSER_SEARCH_FALLBACKS` | browser | Browsers a people-search moves on to, in order, when a site turns the first one away, e.g. `agentcore,cdp` (default none). Searches only: a form is never sent twice |
 | `AGENTCORE_BROWSER_ID` | browser (agentcore) | Browser identifier to start sessions on (default `aws.browser.v1`) |
 | `AGENTCORE_REGION` | browser (agentcore) | AWS region for the AgentCore client and the SigV4 signature (default `us-east-1`) |
+| `BROWSER_CDP_URL` | browser (cdp) | The hosted browser's Chrome DevTools websocket address. Must be `wss://` (`ws://` is accepted only for localhost). This value usually carries an API key: it is never logged, and errors are redacted |
+| `BROWSER_CDP_HEADERS` | browser (cdp) | Optional JSON object of headers the endpoint expects, e.g. `{"Authorization": "Bearer ..."}`. Also secret: never logged, redacted in errors |
 | `BROWSER_OWN_PROFILE_DIR` | browser (own) | Sepia's own profile folder, kept between jobs (default `~/.sepia/browser-profile`). Never the person's normal profile |
 | `BROWSER_PERSON_WAIT_SECONDS` | browser (own) | How long `wait_for_person` waits for the person to pass a human check before `captcha_failed` (default 180, minimum 10) |
 | `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose) |

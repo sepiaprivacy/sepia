@@ -1,0 +1,176 @@
+"""Try a people-search site's own search form with plain code before the AI agent runs.
+
+Filling the form by hand (name, city, state) is faster and cheaper than asking the model to do it, and the agent then
+starts on the results page. Everything here is best-effort: if the fields are not clearly a people search, or a human
+check is showing, or the form would post to a page a search must never touch, nothing happens and the agent runs as it
+does today. Only the supplied search inputs are ever typed."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Any
+from urllib.parse import unquote_plus, urlparse
+
+from .domains import on_domains
+from .guard import challenge_present
+from .models import SearchInputs, SearchRequest
+from .search import forbidden_for_search
+
+log = logging.getLogger('sepia.browser.prefill')
+
+# Finds the site's own people search: a visible form with first and last name fields, or one full-name field, and
+# nothing in it that a search would not ask for. A contact, newsletter, login or opt-out form has an email, a password,
+# a message or an agreement to tick, and is never touched. Marks the fields; fills and submits nothing.
+_FIND_JS = r"""
+(() => {
+  const words = (s) => String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const visible = (el) => {
+    const r = el.getBoundingClientRect(), c = getComputedStyle(el);
+    return r.width > 20 && r.height > 8 && c.visibility !== 'hidden' && c.display !== 'none';
+  };
+  const describe = (el) => words([el.name, el.id, el.placeholder, el.getAttribute('aria-label'), el.labels && el.labels[0] && el.labels[0].innerText].filter(Boolean).join(' '));
+  const has = (d, re) => re.test(d);
+  const roleOf = (d) => {
+    if (has(d, /\b(middle|initial|maiden|user|company|business|street|phone|age|zip only)\b/)) return null;
+    if (has(d, /\b(first( name)?|firstname|fname|fn)\b/) && !has(d, /\blast\b/)) return 'firstName';
+    if (has(d, /\b(last( name)?|lastname|lname|ln|surname)\b/) && !has(d, /\bfirst\b/)) return 'lastName';
+    if (has(d, /\bcity\b/) && has(d, /\b(state|zip)\b/)) return 'place';
+    if (has(d, /\b(location|citystatezip|city state)\b/)) return 'place';
+    if (has(d, /\bcity\b/)) return 'city';
+    if (has(d, /\bstate\b/)) return 'state';
+    if (has(d, /\b(name|fullname)\b/)) return 'fullName';
+    return null;
+  };
+  document.querySelectorAll('[data-sepia-role]').forEach((el) => el.removeAttribute('data-sepia-role'));
+  let best = null;
+  for (const form of document.querySelectorAll('form')) {
+    const fields = [...form.elements].filter((el) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName) && el.type !== 'hidden' && visible(el));
+    if (fields.some((el) => el.tagName === 'TEXTAREA' || ['password', 'file', 'email'].includes(el.type) || has(describe(el), /\b(e ?mail|password|message|comment|card)\b/))) continue;
+    // Checkboxes are often tiny or drawn by CSS, so these count whether or not they look visible.
+    if ([...form.elements].some((el) => el.type === 'checkbox' && (el.required || has(describe(el), /\b(agree|terms|consent|certify)\b/)))) continue;
+    const roles = {};
+    for (const el of fields) {
+      if (el.tagName === 'INPUT' && !['text', 'search', ''].includes(el.type)) continue;
+      const role = roleOf(describe(el));
+      if (role && !(role in roles)) roles[role] = el;
+    }
+    if (roles.firstName && roles.lastName) delete roles.fullName;
+    else { delete roles.firstName; delete roles.lastName; if (!roles.fullName) continue; }
+    const score = Object.keys(roles).length + (roles.lastName ? 1 : 0);
+    if (!best || score > best.score) best = {score, form, roles};
+  }
+  if (!best) return null;
+  best.form.setAttribute('data-sepia-role', 'form');
+  for (const [role, el] of Object.entries(best.roles)) el.setAttribute('data-sepia-role', role);
+  return {roles: Object.keys(best.roles), action: new URL(best.form.getAttribute('action') || location.href, location.href).href};
+})()
+"""
+
+_FILL_JS = r"""
+(values) => {
+  const at = (role) => document.querySelector('[data-sepia-role="' + role + '"]');
+  const set = (el, value) => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, value);
+    el.dispatchEvent(new Event('input', {bubbles: true}));
+    el.dispatchEvent(new Event('change', {bubbles: true}));
+  };
+  for (const [role, value] of Object.entries(values)) {
+    const el = at(role);
+    if (!el) continue;
+    if (el.tagName !== 'SELECT') { set(el, value); continue; }
+    const wanted = [value, values.stateName || ''].map((v) => v.toLowerCase()).filter(Boolean);
+    const option = [...el.options].find((o) => wanted.includes(o.value.toLowerCase()) || wanted.includes(o.text.trim().toLowerCase()));
+    if (option) set(el, option.value);
+  }
+  const form = at('form');
+  const button = [...form.querySelectorAll('button, input[type=submit]')].find((b) => (b.type || 'submit') === 'submit' && !b.disabled);
+  if (button) button.click(); else form.requestSubmit();
+  return true;
+}
+"""
+
+_STATE_NAMES = {
+	'AL': 'Alabama', 'AK': 'Alaska', 'AZ': 'Arizona', 'AR': 'Arkansas', 'CA': 'California', 'CO': 'Colorado',
+	'CT': 'Connecticut', 'DE': 'Delaware', 'DC': 'District of Columbia', 'FL': 'Florida', 'GA': 'Georgia',
+	'HI': 'Hawaii', 'ID': 'Idaho', 'IL': 'Illinois', 'IN': 'Indiana', 'IA': 'Iowa', 'KS': 'Kansas', 'KY': 'Kentucky',
+	'LA': 'Louisiana', 'ME': 'Maine', 'MD': 'Maryland', 'MA': 'Massachusetts', 'MI': 'Michigan', 'MN': 'Minnesota',
+	'MS': 'Mississippi', 'MO': 'Missouri', 'MT': 'Montana', 'NE': 'Nebraska', 'NV': 'Nevada', 'NH': 'New Hampshire',
+	'NJ': 'New Jersey', 'NM': 'New Mexico', 'NY': 'New York', 'NC': 'North Carolina', 'ND': 'North Dakota',
+	'OH': 'Ohio', 'OK': 'Oklahoma', 'OR': 'Oregon', 'PA': 'Pennsylvania', 'RI': 'Rhode Island', 'SC': 'South Carolina',
+	'SD': 'South Dakota', 'TN': 'Tennessee', 'TX': 'Texas', 'UT': 'Utah', 'VT': 'Vermont', 'VA': 'Virginia',
+	'WA': 'Washington', 'WV': 'West Virginia', 'WI': 'Wisconsin', 'WY': 'Wyoming',
+}
+
+# After submitting: how long to give the results page to replace the search page.
+_SETTLE_SECONDS = 8.0
+
+
+def search_values(inputs: SearchInputs) -> dict[str, str]:
+	"""The role -> value map handed to the page. Only the supplied inputs, with a full name split for first/last forms."""
+	full = (inputs.fullName or '').strip()
+	parts = full.split()
+	first = (inputs.firstName or (parts[0] if parts else '')).strip()
+	last = (inputs.lastName or (parts[-1] if len(parts) > 1 else '')).strip()
+	values = {
+		'firstName': first,
+		'lastName': last,
+		'fullName': full,
+		'city': (inputs.city or '').strip(),
+		'state': (inputs.state or '').strip(),
+	}
+	values['place'] = ', '.join(v for v in (values['city'], values['state']) if v)
+	values['stateName'] = _STATE_NAMES.get(values['state'].upper(), '')
+	return {role: value for role, value in values.items() if value}
+
+
+async def _evaluate(session: Any, expression: str) -> Any:
+	cdp = await session.get_or_create_cdp_session()
+	result = await cdp.cdp_client.send.Runtime.evaluate(
+		params={'expression': expression, 'returnByValue': True}, session_id=cdp.session_id
+	)
+	return result.get('result', {}).get('value')
+
+
+def already_searched(req: SearchRequest) -> bool:
+	"""The start URL is a results address with the person's name in it: there is nothing to fill in."""
+	last = (req.inputs.lastName or req.inputs.fullName.split()[-1]).lower()
+	address = urlparse(req.url)
+	return bool(last) and last in unquote_plus(f'{address.path}?{address.query}').lower()
+
+
+async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
+	"""Fill and submit the site's own people-search form with the supplied inputs. True when submitted. Never raises."""
+	try:
+		if already_searched(req):
+			return False
+		current = str(await session.get_current_page_url() or '')
+		if not on_domains(current, req.domains) or forbidden_for_search(current) or await challenge_present(session):
+			return False
+		found = await _evaluate(session, _FIND_JS)
+		if not isinstance(found, dict):
+			return False
+		action = str(found.get('action') or current)
+		if not on_domains(action, req.domains) or forbidden_for_search(action):
+			return False
+		values = search_values(req.inputs)
+		if not all(values.get(role) for role in found['roles'] if role in ('firstName', 'lastName', 'fullName')):
+			return False
+		if not await _evaluate(session, f'({_FILL_JS})({json.dumps(values)})'):
+			return False
+		for _ in range(int(_SETTLE_SECONDS * 2)):
+			await asyncio.sleep(0.5)
+			landed = str(await session.get_current_page_url() or '')
+			if landed != current:
+				break
+		if forbidden_for_search(landed) or not on_domains(landed, req.domains):
+			await session.navigate_to(req.url)
+			return False
+		return True
+	except Exception:
+		log.warning('could not fill the search form in code; the agent will try', exc_info=True)
+		return False
+
+
+__all__ = ['already_searched', 'prefill_search_form', 'search_values']

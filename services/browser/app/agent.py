@@ -8,17 +8,18 @@ import logging
 import shutil
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from .config import OPENROUTER_BASE_URL, Settings
+from .config import OPENROUTER_BASE_URL, Settings, redact
 from browser_use import Agent, BrowserSession
 from browser_use.llm.openrouter.chat import ChatOpenRouter
 
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
 from .guard import GuardedTools, JobBudget
 from .models import FillRequest, FillResult, FormOutcome, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
+from .prefill import prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
 from .search import SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
@@ -204,8 +205,11 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		except TimeoutError:
 			timed_out = True
 	except Exception as e:  # browser failed to start, model provider down, ...
-		log.exception('job failed')
-		error = f'{type(e).__name__}: {e}'[:200]
+		error = redact(f'{type(e).__name__}: {e}', settings)[:200]
+		if settings.provider == 'cdp':
+			log.error('job failed: %s', error)  # the traceback can carry the CDP address and headers
+		else:
+			log.exception('job failed')
 	finally:
 		# Evidence first, then teardown: the provider must be closed after a success, an error and a timeout alike.
 		try:
@@ -242,7 +246,34 @@ async def _close_provider(provider: BrowserProvider) -> None:
 LISTING_PAUSE_SECONDS = 2.0
 
 
+# A search that ended like this never got its answer from the site, so another browser may still get one.
+_TRY_ELSEWHERE = ('blocked', 'captcha_failed', 'failed')
+# Not worth starting another browser with less time than this left.
+_MIN_ATTEMPT_SECONDS = 60
+
+
 async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = None) -> SearchResult:
+	"""Search one site with BROWSER_PROVIDER, then with each of BROWSER_SEARCH_FALLBACKS while the site turns us away.
+	All attempts share the request's one time budget. Only searches move on: they read and change nothing, while a form
+	that may already have been submitted must never be sent twice. Never raises."""
+	started = time.monotonic()
+	tried: list[str] = []
+	for name in dict.fromkeys((settings.provider, *settings.search_fallbacks)):
+		left = int(req.timeoutSeconds - (time.monotonic() - started))
+		if tried and left < _MIN_ATTEMPT_SECONDS:
+			break
+		attempt = req.model_copy(update={'timeoutSeconds': left}) if tried else req
+		res = await _search_once(attempt, replace(settings, provider=name), llm)
+		tried.append(name)
+		log.info('search with %s browser -> %s', name, res.outcome)
+		if res.outcome not in _TRY_ELSEWHERE:
+			break
+	if len(tried) > 1:
+		res = res.model_copy(update={'notes': f'{res.notes} (browsers tried: {", ".join(tried)})'[-_NOTES_MAX:], 'seconds': round(time.monotonic() - started, 1)})
+	return res
+
+
+async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None = None) -> SearchResult:
 	"""Search one people-search site. Never raises. Never submits anything but the site's search; never types anything
 	but the search inputs; never leaves the site's domains; never visits opt-out, account or payment pages."""
 	started = time.monotonic()
@@ -281,6 +312,10 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 			session = await provider.open(workdir, search_allowed_domains(req.domains), req.timeoutSeconds)
 			await asyncio.wait_for(session.start(), timeout=60)
 			await _block_file_chooser(session)
+			# Fill the site's own search form in code when we clearly can; the agent then starts on the results page.
+			initial_actions = [{'navigate': {'url': req.url, 'new_tab': False}}]
+			if await _prepare_search_page(session, req):
+				initial_actions = []
 			agent = Agent(
 				task=build_search_task(req, settings.captcha_attempts, own_mode),
 				llm=llm,
@@ -289,7 +324,7 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 				use_vision=True,
 				use_judge=False,
 				extend_system_message=search_system_extension(own_mode),
-				initial_actions=[{'navigate': {'url': req.url, 'new_tab': False}}],
+				initial_actions=initial_actions,
 				directly_open_url=False,
 				max_failures=3,
 				max_actions_per_step=3,
@@ -308,8 +343,11 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 			except TimeoutError:
 				timed_out = True
 		except Exception as e:
-			log.exception('search job failed')
-			error = f'{type(e).__name__}: {e}'[:200]
+			error = redact(f'{type(e).__name__}: {e}', settings)[:200]
+			if settings.provider == 'cdp':
+				log.error('search job failed: %s', error)  # the traceback can carry the CDP address and headers
+			else:
+				log.exception('search job failed')
 
 		final_url, shot, captcha_on_page = await _evidence(session)
 
@@ -336,6 +374,23 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 
 	outcome, notes = decide_search_outcome(report, len(candidates), captcha_on_page=captcha_on_page, timed_out=timed_out, error=error, refused=tools.blocked_inputs + tools.blocked_urls)
 	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps)
+
+
+async def _prepare_search_page(session: BrowserSession, req: SearchRequest) -> bool:
+	"""Open the search start page and try the site's own search form in code before the agent runs. True when the page
+	is already open (so the agent must not navigate to it again); False when the agent should navigate itself. Never
+	raises: a failure just leaves the agent to do it the way it always has."""
+	try:
+		await asyncio.wait_for(session.navigate_to(req.url), timeout=45)
+	except Exception:
+		log.warning('could not open the search start page', exc_info=True)
+		return False
+	try:
+		if await prefill_search_form(session, req):
+			log.info('filled the search form in code before the agent')
+	except Exception:
+		log.warning('search form prefill failed; the agent will try', exc_info=True)
+	return True
 
 
 async def _listing_screenshot(session: BrowserSession, url: str, domains: list[str]) -> str | None:

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 # Browser Use phones home by default (anonymous telemetry, cloud sync). Customers' personal data passes through this
 # service, so both are forced off before browser_use is imported anywhere. These are set here because every module that
@@ -26,9 +28,9 @@ DEFAULT_MODEL = 'openai/gpt-6.1-terra'
 
 # Where the browser runs. `local` starts Playwright's Chromium in the container; `agentcore` starts an Amazon
 # Bedrock AgentCore Browser session; `own` starts a browser already installed on this computer, in a visible window
-# and a Sepia-only profile, so the person can pass a human check. Anything else is a configuration error and stops the
-# service at startup.
-PROVIDERS = ('local', 'agentcore', 'own')
+# and a Sepia-only profile, so the person can pass a human check; `cdp` connects to any hosted browser that hands out
+# a Chrome DevTools websocket address. Anything else is a configuration error and stops the service at startup.
+PROVIDERS = ('local', 'agentcore', 'own', 'cdp')
 DEFAULT_AGENTCORE_BROWSER_ID = 'aws.browser.v1'
 DEFAULT_AGENTCORE_REGION = 'us-east-1'
 # The `own` profile is Sepia's own: never the person's normal Chrome/Brave/Edge profile, never their logins or tabs.
@@ -66,10 +68,38 @@ class Settings:
 	agentcore_region: str = DEFAULT_AGENTCORE_REGION
 	own_profile_dir: str | None = None
 	person_wait_seconds: int = DEFAULT_PERSON_WAIT_SECONDS
+	search_fallbacks: tuple[str, ...] = ()
+	cdp_url: str | None = None
+	cdp_headers: dict[str, str] | None = None
 
 	def __post_init__(self) -> None:
 		if self.provider not in PROVIDERS:
 			raise ValueError(f'BROWSER_PROVIDER must be one of {PROVIDERS}, not {self.provider!r}')
+		for name in self.search_fallbacks:
+			if name not in PROVIDERS:
+				raise ValueError(f'BROWSER_SEARCH_FALLBACKS may only name {PROVIDERS}, not {name!r}')
+		if self.cdp_headers is not None and not all(isinstance(k, str) and isinstance(v, str) for k, v in self.cdp_headers.items()):
+			raise ValueError('BROWSER_CDP_HEADERS must map header names to string values.')
+		if 'cdp' in (self.provider, *self.search_fallbacks):
+			self._check_cdp_url()
+
+	def _check_cdp_url(self) -> None:
+		"""A `cdp` address must be a secure websocket; `ws://` is allowed only for a browser on this machine. The
+		value itself is never echoed into the error: it usually carries an API key."""
+		url = (self.cdp_url or '').strip()
+		if not url:
+			raise ValueError('BROWSER_CDP_URL must be set for BROWSER_PROVIDER=cdp')
+		parsed = urlparse(url)
+		localhost = (parsed.hostname or '').lower() in ('localhost', '127.0.0.1', '::1')
+		if not parsed.hostname or parsed.scheme not in ('wss', 'ws') or (parsed.scheme == 'ws' and not localhost):
+			raise ValueError('BROWSER_CDP_URL must be a wss:// address (ws:// is allowed only for localhost)')
+
+	def secret_values(self) -> tuple[str, ...]:
+		"""The CDP address and header values, which hold an API key. Never log or surface these."""
+		out: list[str] = [self.cdp_url] if self.cdp_url else []
+		if self.cdp_headers:
+			out.extend(self.cdp_headers.values())
+		return tuple(v for v in out if v)
 
 	@classmethod
 	def from_env(cls) -> Settings:
@@ -89,4 +119,29 @@ class Settings:
 			agentcore_region=os.getenv('AGENTCORE_REGION') or DEFAULT_AGENTCORE_REGION,
 			own_profile_dir=os.getenv('BROWSER_OWN_PROFILE_DIR') or None,
 			person_wait_seconds=max(10, _int('BROWSER_PERSON_WAIT_SECONDS', DEFAULT_PERSON_WAIT_SECONDS)),
+			search_fallbacks=tuple(n.strip().lower() for n in os.getenv('BROWSER_SEARCH_FALLBACKS', '').split(',') if n.strip()),
+			cdp_url=os.getenv('BROWSER_CDP_URL') or None,
+			cdp_headers=_cdp_headers(os.getenv('BROWSER_CDP_HEADERS')),
 		)
+
+
+def _cdp_headers(raw: str | None) -> dict[str, str] | None:
+	"""Parse BROWSER_CDP_HEADERS as a JSON object. Errors never echo the value: it holds an API key."""
+	if raw is None or not raw.strip():
+		return None
+	try:
+		parsed = json.loads(raw)
+	except ValueError:
+		raise ValueError('BROWSER_CDP_HEADERS must be a JSON object of header name to value.') from None
+	if not isinstance(parsed, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()):
+		raise ValueError('BROWSER_CDP_HEADERS must be a JSON object of header name to value.')
+	return parsed
+
+
+def redact(text: str, settings: Settings | None) -> str:
+	"""Replace the CDP address and header values anywhere in `text` with `[redacted]`."""
+	if settings is None:
+		return text
+	for secret in settings.secret_values():
+		text = text.replace(secret, '[redacted]')
+	return text

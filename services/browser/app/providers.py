@@ -1,11 +1,11 @@
-"""Where the browser runs: a local Chromium (default), a hosted Amazon Bedrock AgentCore Browser, or a browser
-installed on this computer (`own`).
+"""Where the browser runs: a local Chromium (default), a hosted Amazon Bedrock AgentCore Browser, a browser installed
+on this computer (`own`), or any hosted browser that gives out a Chrome DevTools websocket address (`cdp`).
 
 All providers satisfy one small interface: `open` returns a `BrowserSession` the agent can `start()`, `close` tears it
 down. `local` is exactly the session `agent.py` built before; `agentcore` starts a session on AWS, signs the
 automation-stream websocket with SigV4 and connects Browser Use to it; `own` drives the person's installed browser in a
-visible window and Sepia's own profile. boto3 is imported only when `agentcore` is actually chosen, so the local service
-never needs AWS credentials."""
+visible window and Sepia's own profile; `cdp` connects straight to a remote CDP endpoint. boto3 is imported only when
+`agentcore` is actually chosen, so the local service never needs AWS credentials."""
 
 from __future__ import annotations
 
@@ -53,6 +53,8 @@ def make_provider(settings: Settings) -> BrowserProvider:
 		return AgentCoreBrowserProvider(settings)
 	if settings.provider == 'own':
 		return OwnBrowserProvider(settings)
+	if settings.provider == 'cdp':
+		return CdpBrowserProvider(settings)
 	raise ProviderError(f'unknown BROWSER_PROVIDER {settings.provider!r}')
 
 
@@ -298,6 +300,33 @@ class AgentCoreBrowserProvider:
 			if credentials is None:
 				raise ProviderError('no AWS credentials for the AgentCore browser')
 		return client, credentials
+
+
+class CdpBrowserProvider:
+	"""A hosted browser reachable at a Chrome DevTools websocket address (`BROWSER_CDP_URL`).
+
+	A new cloud browser company only needs settings: the websocket address and, when it authenticates with headers, a
+	JSON object of them (`BROWSER_CDP_HEADERS`). Both hold an API key, so neither is ever logged or put into an error:
+	`Settings` validates the address at startup and `config.redact` scrubs it from the errors agent.py reports."""
+
+	def __init__(self, settings: Settings):
+		self._settings = settings
+		self._session: BrowserSession | None = None
+
+	async def open(self, workdir: Path, allowed: list[str], timeout_seconds: int) -> BrowserSession:
+		profile = BrowserProfile(
+			cdp_url=self._settings.cdp_url,
+			headers=dict(self._settings.cdp_headers or {}),
+			is_local=False,
+			**_profile_kwargs(workdir, allowed),
+		)
+		self._session = BrowserSession(browser_profile=profile)
+		return self._session
+
+	async def close(self) -> None:
+		session, self._session = self._session, None
+		if session is not None:
+			await session.kill()
 
 
 def _sign_websocket_url(url: str, credentials: Any, region: str) -> tuple[str, dict[str, str]]:
