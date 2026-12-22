@@ -186,6 +186,8 @@ class GuardedTools(Tools):
 		self._watch = watch
 		self.typed_keys: set[str] = set()
 		self.pages: list[PageSeen] = []
+		# Pages that could not be read or kept. With any, "no page showed the person" can no longer be said.
+		self.pages_missed = 0
 		self._url_guard = url_guard
 		self._last_ok_url: str | None = None
 		self._own_mode = own_mode
@@ -249,7 +251,8 @@ class GuardedTools(Tools):
 		return [k for k, v in self._values.items() if any(normalize(x) == want for x in (v if isinstance(v, list) else [v]))]
 
 	async def _remember_page(self, browser_session: Any) -> None:
-		"""Keep what the page shows now. Best effort: a page that cannot be read is simply not remembered."""
+		"""Keep what the page shows now. Never raises: a page that cannot be read or kept is counted as missed."""
+		page: PageSeen | None = None
 		try:
 			cdp = await browser_session.get_or_create_cdp_session()
 			res = await asyncio.wait_for(
@@ -258,9 +261,14 @@ class GuardedTools(Tools):
 			)
 			page = page_seen(res.get('result', {}).get('value'))
 		except Exception:
-			return
-		if page is not None and page not in self.pages and len(self.pages) < _PAGES_MAX:
-			self.pages.append(page)
+			log.warning('could not read the page a form run is on')  # no traceback: it can carry the CDP address
+		if page is None:
+			self.pages_missed += 1
+		elif page not in self.pages:
+			if len(self.pages) < _PAGES_MAX:
+				self.pages.append(page)
+			else:
+				self.pages_missed += 1
 
 	async def wait_for_person(self, browser_session: BrowserSession) -> ActionResult:
 		"""Bring the window forward, notify, then poll until the check is gone or the wait runs out."""

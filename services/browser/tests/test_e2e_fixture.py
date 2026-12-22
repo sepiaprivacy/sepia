@@ -174,4 +174,16 @@ async def test_a_chosen_record_is_checked_against_the_page(site):
 	assert res.pickedOnPage is False
 	# Without facts to recognise a record by, no page is kept and nothing is claimed.
 	res = await run_fill(req.model_copy(update={'identify': {}}), settings(), llm=ChoosingLLM(shown))
-	assert res.picked is None and res.pickedOnPage is False and res.sameNameShown == 0
+	assert res.picked is None and res.pickedOnPage is False and res.sameNameShown is None
+
+
+async def test_a_page_that_could_not_be_read_leaves_the_count_unknown(site, monkeypatch):
+	"""If code missed a page, it cannot say that no page showed the person: the caller must not read that as 0."""
+	from app import guard
+
+	monkeypatch.setattr(guard, 'page_seen', lambda raw: None)
+	llm = ScriptedLLM(fill={'listingUrl': LISTING_VALUES['listingUrl'], 'email': LISTING_VALUES['email']})
+	req = FillRequest(url=f'{site.base_url}/optout', values=LISTING_VALUES, identify=IDENTIFY, goal='Remove one listing', timeoutSeconds=120)
+	res = await run_fill(req, settings(), llm=llm)
+	assert res.outcome == 'submitted', res.notes
+	assert res.sameNameShown is None and res.typedKeys == ['email', 'listingUrl']

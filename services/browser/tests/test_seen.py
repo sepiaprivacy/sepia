@@ -26,6 +26,9 @@ def test_a_record_the_page_printed_is_found():
 	assert picked_on_page(rec(), [PAGE])
 	assert picked_on_page(rec(url=None, locations=['Dayton, OH'], relatives=[]), [PAGE])
 	assert picked_on_page(rec(name='JOHN SMITH SR', age=71, url='https://people.example/p/john-smith-2'), [PAGE])
+	# A link reported the way the page wrote it.
+	assert picked_on_page(rec(url='/p/john-smith-1'), [PAGE])
+	assert not picked_on_page(rec(url='/p/john-smith-9'), [PAGE])
 	# The record's own page counts as its link.
 	own = PageSeen(url='https://people.example/p/john-smith-1', text='John Smith\nAge 36\nColumbus, OH', hrefs=frozenset())
 	assert picked_on_page(rec(relatives=[]), [own])

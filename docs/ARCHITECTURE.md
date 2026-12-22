@@ -276,13 +276,15 @@ confirmation, and re-checks monthly.
   searched in a year. Removal needs a signature that names the profile as it is now. None of this applies in `self`.
 - **Scan job** (`apps/api/src/people-search.ts`, pg-boss `people-search-scan`, one scan per customer at a time, two
   sites at a time): searches every searchable site under the legal name, then under the other names and past cities
-  the person listed (capped, and only where the first search got an answer), retries a failed search once on
-  `BROWSER_MODEL_STRONG`, opens a `possible` listing's own page to compare more detail (a "deep check", never in the
+  the person listed (capped, only where the first search got an answer, and by plain code only: an extra search
+  never calls the model, so sites only the model can read get none unless `PEOPLE_SEARCH_EXTRA_AI_SEARCHES` is set),
+  retries a failed search once on `BROWSER_MODEL_STRONG`, opens a `possible` listing's own page to compare more detail (a "deep check", never in the
   free audit; its spend is capped per scan and stored on the scan), stores results (`people_search_*` tables, PII
   encrypted, screenshots under `screenshots/<profile>/ps/`), records `broker_stats` per site (`ps:<site>`).
 - **Schedule:** a daily `people-search-tick` queues each customer's first scan, the monthly re-scan, and a daily retry
   of sites whose search failed in the last four days. It also settles opt-outs whose confirmation email never came
-  (two days: sent again once, then marked failed) and deletes "possibly you" listings nobody answered in 30 days.
+  (two days: sent again once, then marked failed) and deletes "possibly you" listings nobody answered and no scan
+  has found for 35 days.
   The first scan also starts when first letters are approved.
 - **Modes** (`PEOPLE_SEARCH_MODE`, per-profile override by the operator only: `pnpm --filter @sepia/api people-search
   mode <email> approve`):
@@ -293,24 +295,41 @@ confirmation, and re-checks monthly.
   - `auto` (operator only, one profile at a time, never an environment default): sure matches are approved without
     asking, whenever they are seen unanswered; a possible match still asks.
 - **The record acted on:** where an opt-out form lists several people, the browser gets what the approved listing
-  showed (name, age, places, relatives) as read-only facts it can never type, and reports the record it chose. Code
-  checks that record (`agent/src/people-search.ts checkPick`: the listing's own link, or a match by
-  `core.matchListing()`). More than one fitting record, an unconfirmed one, or no report on a form known to make you
-  choose stops the opt-out (`needs: pick`) and asks the customer; a form already sent is not counted and its
-  confirmation is not opened.
+  showed (name, age, places, relatives) as read-only facts it can never type, and reports the record it chose. The
+  model's report alone counts for nothing (it was handed the listing's link and facts and could repeat them), so the
+  browser service also reports what its own code saw (`services/browser/app/seen.py`): which values were really
+  typed, whether a page of the run printed the reported record (its name with the age, places and relatives close
+  by, and its link among the page's links), and how many people of that name a page showed. Code then decides
+  (`agent/src/people-search.ts checkPick`). A run counts when the listing's link was typed into the form, or the
+  reported record was on a page and is the listing (its own link, or a match by `core.matchListing()`), or no page
+  of the run showed anyone of that surname (a form that only takes an email address). The page behind a confirmation
+  link may name one person without a report only if the form before it told the site which record
+  (`people_search_listings.record_known`). More than one fitting record, an unconfirmed one, or nothing to go by
+  stops the opt-out (`needs: pick`) and asks the customer once; the rule is the same on every site, whatever the
+  catalog says about its form. A form already sent is not counted and its confirmation is not opened: the email is
+  still tied to that listing (for a week) so it is not taken for the next listing's, and closed unopened. Adding a
+  birth year, a relative or a past city tries a stopped opt-out again, as one more of its three rounds.
 - **"Removed" needs proof:** `submitted` and `opted_out` (the site confirmed the request) are shown as sent, not as
-  removed. A listing becomes `removed` only when a scan opened its own page and the page says, in the site's words,
-  that the record is not there and no longer names the person (`apps/api/src/people-search-proof.ts`; a site's own
-  wording can be added as `goneText` in the catalog). A block page, an error, a blank page or the home page proves
-  nothing. A removed listing seen again is opened again; one still up a week after the opt-out counts as a failed try.
+  removed. A listing becomes `removed` only when a scan opened its own page, the browser ended on that address, and
+  the page says that the record is not there and no longer names the person
+  (`apps/api/src/people-search-proof.ts`). The common wordings ("page not found", "this record is no longer
+  available") count only when they name the page or the record and the page says little else (400 characters or
+  fewer). On a longer page, or one the browser was redirected to, only the site's own wording counts, which is added
+  to the catalog as `goneText` once it has been read on the site. A block or firewall page, an error, a blank page,
+  the home page, a search page or a page that mentions "404" or "removed" in passing proves nothing; the listing
+  then stays "sent, checking". A removed listing seen again is opened again; one still up a week after the opt-out
+  counts as a failed try, and the third such round ends in `failed` with one task.
 - **Confirmation mail:** mail that names none of our requests is tagged `ps-<listing>` only if the sender is on that
   site's domains, SPF or DKIM passed (neither failed), and the customer has an opt-out on that site waiting for mail.
   Each waiting listing gets its own email (an email that contains a listing's link is that listing's; otherwise in
   the order the opt-outs were sent), also across brands that share a mail domain. The agent opens a link only from
-  such mail, only on the site's own domains (`core.linkAllowed` on the site).
-- **"Not me":** the listing's name, places, reasons and screenshot are deleted; its phones and relatives are kept
-  only to stop asking again and to count against other listings that show them. It never ties another listing to the
-  customer.
+  such mail, only on the site's own domains (`core.linkAllowed` on the site), and only for a listing that is still
+  approved and still waiting.
+- **"Not me":** stops everything for that listing at any step, also after the form was sent (no confirmation link is
+  opened). The listing's name, age, places, relatives, phones, reasons and screenshot are deleted. What stays is the
+  listing's address (so it is not asked again) and keyed digests of its phones and relatives, which cannot be read
+  back and only count against other listings that show the same ones. It never ties another listing to the
+  customer. An "Is this you?" card keeps no details of the listing once it is answered or expires.
 - **Hand-offs, only when Sepia truly cannot:** a phone call or SMS (`needs: 'phone'`) or an account with a password
   (`needs: 'account'`). These are resumable blockers: the listing keeps its approval, URL and evidence so a future
   phone driver (per-customer numbers) or account driver (encrypted vault) can resume without re-searching. Until then

@@ -255,8 +255,11 @@ export const FillResult = z.object({
   typedKeys: z.array(z.string()).optional(),
   /** A page of the run printed `picked`: its name with the age, places and relatives reported, and its link if any. */
   pickedOnPage: z.boolean().optional(),
-  /** People with the `identify` name on one page of the run: 0 the surname was on no page, 2 or more a list of namesakes. */
-  sameNameShown: z.number().int().optional(),
+  /**
+   * People with the `identify` name on one page of the run: 0 the surname was on no page, 2 or more a list of
+   * namesakes. Null or absent when it is not known (a page of the run could not be read): never read that as 0.
+   */
+  sameNameShown: z.number().int().nullable().optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 
