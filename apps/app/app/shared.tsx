@@ -82,7 +82,7 @@ export default function Shared() {
                 [
                   ['Requests sent', d.totals.contacted],
                   ['Confirmed deleted', d.totals.confirmedDeleted],
-                  ['Said they hold no data', d.totals.noRecord],
+                  ['Said they found no record', d.totals.noRecord],
                   ['Opted out', d.totals.optedOut],
                   ['Waiting for an answer', d.totals.waiting],
                 ] as const

@@ -230,7 +230,7 @@ const LABEL: Record<RequestState, [string, Group, RequestStanding]> = {
 const REPLY_OUTCOMES: Record<string, string> = {
   'They deleted my data': 'The request is closed as deleted.',
   'They hold nothing on me': 'The request is closed as "no data held". That is not counted as a deletion.',
-  'They refused': 'Sepia answers the refusal once. A second refusal ends in a complaint record you can file.',
+  'They refused': 'Sepia answers the refusal once. A second refusal goes into a complaint packet you can file.',
   'They want more information': 'Sepia answers with the details you already gave. It never adds new ones.',
   'They want an ID document': 'Sepia answers that it will not send one, and asks again.',
   'They want their web form used': "Sepia fills in the broker's form itself.",
@@ -391,18 +391,19 @@ function buildFixture(customer: Customer): Fixture {
       })
     }
     if (s.state === 'complaint_ready' && replyAt) {
+      // One packet per regulator, and one card for it (the API's complaints.ts). The demo has one refused request.
       tasks.push({
         id: `task-complaint-${ref}`,
-        ref,
+        ref: null,
         kind: 'complaint',
-        title: `${name} did not comply`,
-        body: `The broker refused twice. Nothing has been filed. The request page holds every dated letter and reply. If you want to complain, you file it yourself with the ${REGULATOR.name}; Sepia never files in your name.`,
-        options: ['I filed the complaint', 'Not now'],
+        title: '1 company did not comply: your complaint packet is ready',
+        body: `For the ${REGULATOR.name}. The packet holds the full record: what you asked, when, every letter, the delivery records and their replies. You file it yourself at ${REGULATOR.url}. Sepia never files in your name. Open the packet, file it, then tell us.`,
+        options: ['I filed it', 'Not now'],
         status: 'open',
         createdAt: replyAt + DAY,
-        messageId: `${ref}-in`,
+        messageId: null,
         link: { label: `Open the ${REGULATOR.name}'s complaint page`, url: REGULATOR.url },
-        outcomes: { 'I filed the complaint': 'Sepia records on the request that you filed it.', 'Not now': 'Nothing is filed. You can come back to it from the request page.' },
+        outcomes: { 'I filed it': 'Sepia records that you filed it and closes the requests in the packet as "complaint filed".', 'Not now': 'Nothing is filed. The packet is kept, and Sepia asks again in 30 days.' },
       })
     }
   })
@@ -783,7 +784,7 @@ function requestOf(ref: string): RequestDetail {
   // What the page lets the person record, as the API offers it (apps/api answers.ts `requestAnswers`).
   const answers: Record<string, string> = {}
   if (row.sentAt && !['deleted', 'no_record', 'not_a_broker', 'bounced', 'skipped', 'opted_out'].includes(row.state)) Object.assign(answers, CLOSING)
-  if (row.state === 'complaint_ready' && !recorded.some((x) => x.answer === FILED) && !f.tasks.some((t) => t.ref === ref && p.answers[t.id] === FILED)) answers[FILED] = 'Sepia records on the request that you filed it. Sepia never files in your name.'
+  // A complaint is filed on its packet (the card), not on the request page.
   return { request: { ...row, law: l.name, escalation: row.overdue ? 1 : 0, jurisdiction: law, binding: l.binding, regulator: l.regulator }, timeline, messages, formRuns, tasks, answers }
 }
 

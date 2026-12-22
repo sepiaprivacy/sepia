@@ -91,9 +91,9 @@ function nextStep(d: RequestDetail): string {
     case 'unreachable':
       return 'The address on the registry does not accept mail and the company has no web form we could use. Nothing more can be sent to it.'
     case 'escalated':
-      return 'The broker refused or did not answer after a reminder and a final notice. Nothing has been filed anywhere. You can file a complaint yourself, with the record on this page.'
+      return 'The broker refused or did not answer after a reminder and a final notice. Nothing has been filed anywhere. This request is in your complaint packet, which you can file yourself.'
     case 'queued':
-      return 'Written and waiting its turn. About 20 letters go out a day.'
+      return 'Written and waiting its turn. Letters go out in daily batches.'
     default:
       return 'Nothing more is sent to this company.'
   }
@@ -148,13 +148,12 @@ function Header({ d }: { d: RequestDetail }) {
         <Card style={{ gap: space.md }}>
           <Text variant="bodyStrong">If you want to complain</Text>
           <Text variant="callout" tone="muted">
-            You file it yourself with the {r.regulator.name}. Sepia never files in your name. What they will ask for is on this page: who the broker is, each letter with its date, and each reply. Your data export holds the same as files.
+            This request is in your complaint packet for the {r.regulator.name}: one file with who each broker is, each letter with its date, the delivery records and each reply. You file it yourself. Sepia never files in your name. Open the packet from its card on Home, and say so there once you have filed it: the requests in it then close as "complaint filed". Your data export holds the packet too.
           </Text>
           <LinkRow label={`${r.regulator.name}: file a complaint`} url={r.regulator.url} />
-          <RecordAnswer d={d} only={FILED} />
         </Card>
       ) : null}
-      {Object.keys(d.answers ?? {}).some((a) => a !== FILED) ? (
+      {Object.keys(d.answers ?? {}).length ? (
         <Card style={{ gap: space.md }}>
           <Text variant="bodyStrong">Did {r.broker} answer you some other way?</Text>
           <Text variant="callout" tone="muted">
@@ -167,13 +166,11 @@ function Header({ d }: { d: RequestDetail }) {
   )
 }
 
-const FILED = 'I filed the complaint'
-
 /**
- * The answers the API offers for this request (RequestDetail.answers), each with what follows. `only`: just that one
- * (the complaint card); otherwise every other one. Recording is final, so it asks first.
+ * The answers the API offers for this request (RequestDetail.answers), each with what follows. Recording is final, so
+ * it asks first.
  */
-function RecordAnswer({ d, only }: { d: RequestDetail; only?: string }) {
+function RecordAnswer({ d }: { d: RequestDetail }) {
   const qc = useQueryClient()
   const confirm = useConfirm()
   const ref = d.request.ref
@@ -185,7 +182,7 @@ function RecordAnswer({ d, only }: { d: RequestDetail; only?: string }) {
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
     },
   })
-  const offered = Object.entries(d.answers ?? {}).filter(([a]) => (only ? a === only : a !== FILED))
+  const offered = Object.entries(d.answers ?? {})
   if (!offered.length) return null
   const ask = async (answer: string, what: string) => {
     if (await confirm({ title: answer, message: `${what} You cannot change this afterwards.`, confirmLabel: 'Record it' })) record.mutate(answer)
