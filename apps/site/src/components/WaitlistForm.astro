@@ -1,7 +1,11 @@
 ---
-// One email field and "Join the waitlist". A plain form post to the API works without JavaScript (the API answers
-// with a 303 back to /waitlist#joined); with it, the script below posts JSON and confirms in place. `website` is a
-// honeypot: hidden from people and screen readers, filled by bots, dropped by the API.
+// The waitlist, written as the shortest letter Sepia could send: the visitor fills in the one blank. Once it is sent,
+// the ink at the foot of the letter rises over the page and confirms.
+//
+// A plain form post to the API works without JavaScript (the API answers with a 303 back to /waitlist#joined); with it,
+// the script below posts JSON and confirms in place. `website` is a honeypot: hidden from people and screen readers,
+// filled by bots, dropped by the API.
+import Mark from './Mark.astro'
 import { API_URL } from '../lib/site'
 
 interface Props {
@@ -9,78 +13,119 @@ interface Props {
   id: string
   source: string
   plan?: string
-  /** In the dialog: the confirmation gets a Close button. */
+  /** In the dialog: a close button, and an h2 rather than the page's h1. */
   dialog?: boolean
 }
 const { id, source, plan = '', dialog = false } = Astro.props
+const Heading = dialog ? 'h2' : 'h1'
 ---
 
 <form class="wl" action={`${API_URL}/api/waitlist`} method="post" data-wl-form>
   <div class="wl__fields">
-    <label class="label wl__label" for={`${id}-email`}>Email</label>
-    <div class="wl__row">
-      <input
-        id={`${id}-email`}
-        class="wl__input"
-        type="email"
-        name="email"
-        required
-        maxlength="254"
-        autocomplete="email"
-        autocapitalize="off"
-        spellcheck="false"
-        inputmode="email"
-        placeholder="you@example.com"
-        aria-describedby={`${id}-note ${id}-msg`}
-        data-wl-email
-      />
-      <button class="btn btn--ink wl__btn" type="submit" data-wl-submit>Join the waitlist</button>
+    <div class="wl__body">
+      <Mark size={34} class="wl__mark" />
+      <Heading id={`${id}-h`} class="wl__h"><span>To every company selling me:</span> take me off the market.</Heading>
+      <div class="wl__sign">
+        <label class="wl__label" for={`${id}-email`}>Signed,</label>
+        <input
+          id={`${id}-email`}
+          class="wl__input"
+          type="email"
+          name="email"
+          required
+          maxlength="254"
+          autocomplete="email"
+          autocapitalize="off"
+          spellcheck="false"
+          inputmode="email"
+          enterkeyhint="send"
+          placeholder="your email"
+          aria-label="Your email"
+          aria-describedby={`${id}-note ${id}-msg`}
+          data-1p-ignore
+          data-lpignore="true"
+          data-wl-email
+        />
+        <p class="wl__msg" id={`${id}-msg`} role="status" aria-live="polite" data-wl-msg></p>
+      </div>
+      <div class="wl__hp" aria-hidden="true">
+        <label>Website <input type="text" name="website" tabindex="-1" autocomplete="off" /></label>
+      </div>
+      <input type="hidden" name="plan" value={plan} data-wl-plan />
+      <input type="hidden" name="source" value={source} data-wl-source />
     </div>
-    <div class="wl__hp" aria-hidden="true">
-      <label>Website <input type="text" name="website" tabindex="-1" autocomplete="off" /></label>
+    <div class="wl__foot ink">
+      <p class="wl__note" id={`${id}-note`}>Sepia opens in early 2027. We’ll email you once, when it’s your turn. This goes to us, never to a broker.</p>
+      <button class="btn btn--paper wl__btn" type="submit" data-wl-submit>Join the waitlist</button>
     </div>
-    <input type="hidden" name="plan" value={plan} data-wl-plan />
-    <input type="hidden" name="source" value={source} data-wl-source />
-    <p class="wl__note" id={`${id}-note`}>Sepia opens to new people in early 2027. We’ll email you once, when it’s your turn.</p>
   </div>
-  <p class="wl__msg" id={`${id}-msg`} role="status" aria-live="polite" data-wl-msg></p>
-  <div class="wl__done" tabindex="-1" data-wl-done hidden>
-    <p class="wl__done-h">You’re on the list.</p>
-    <p class="wl__note">We’ll email you once, when it’s your turn. No newsletter, and your address is never sent to a broker.</p>
-    {dialog && <button class="btn btn--ghost wl__close" type="button" data-wl-close>Close</button>}
+  <div class="wl__done ink" tabindex="-1" data-wl-done hidden>
+    <Mark size={34} />
+    <div>
+      <p class="wl__h">You’re on the list.</p>
+      <p class="wl__note">One email from us, when it’s your turn. Until then, nothing.</p>
+    </div>
   </div>
+  {dialog && (
+    <button class="wl__x" type="button" aria-label="Close" data-wl-close>
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M1 1l12 12M13 1L1 13" stroke="currentColor" stroke-width="1.5" /></svg>
+    </button>
+  )}
 </form>
 
 <style>
-  .wl { display: grid; gap: 10px; }
-  .wl__fields { display: grid; gap: 10px; }
-  .wl__label { color: var(--muted); }
-  .wl__row { display: grid; gap: 8px; }
+  .wl { position: relative; background: #f7f5f0; overflow: hidden; }
+  .wl__body { padding: 26px 24px 34px; }
+  /* The mark's viewBox has air on its left: pull it onto the text edge. */
+  .wl :global(svg[viewBox='0 0 32 32']) { margin-left: -7px; }
+  .wl__h { font-weight: 500; font-size: clamp(1.875rem, 1.3rem + 2.6vw, 2.75rem); line-height: 1.05; letter-spacing: -0.03em; text-wrap: balance; }
+  .wl__body .wl__h { margin-top: 36px; }
+  .wl__h span { display: block; text-wrap: balance; color: var(--faint); }
+
+  /* The signature line: the one blank in the letter. */
+  .wl__sign { margin-top: 40px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: 12px; }
+  .wl__label { font-size: 1.25rem; letter-spacing: -0.015em; }
   .wl__input {
-    height: 48px; width: 100%; min-width: 0; padding: 0 14px; border-radius: 4px;
-    border: 1px solid rgb(31 27 24 / 0.24); background: rgb(255 255 255 / 0.55); color: var(--ink);
-    font-family: var(--f-sans); font-size: 1rem; transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease);
+    width: 100%; height: 48px; padding: 0; border: 0; border-bottom: 1px solid var(--ink); border-radius: 0; background: transparent;
+    color: var(--ink); caret-color: var(--sepia); font-family: var(--f-sans); font-size: 1.25rem; letter-spacing: -0.015em;
+    transition: box-shadow 0.2s var(--ease), border-color 0.2s var(--ease);
   }
-  .wl__input::placeholder { color: var(--faint); }
-  .wl__input:hover { border-color: rgb(31 27 24 / 0.4); }
-  .wl__input:focus { border-color: var(--ink); background: #fff; }
-  .wl__input:focus-visible { outline: 2px solid var(--sepia); outline-offset: 2px; }
-  .wl__input[aria-invalid='true'] { border-color: var(--sepia); }
+  .wl__input::placeholder { color: var(--faint); opacity: 1; }
+  .wl__input:focus, .wl__input:focus-visible { outline: none; border-color: var(--sepia); box-shadow: 0 1px 0 var(--sepia); }
+  .wl__input:-webkit-autofill { -webkit-text-fill-color: var(--ink); box-shadow: inset 0 0 0 40px #f7f5f0, 0 1px 0 var(--sepia); }
+  .wl__msg { grid-column: 2; padding-top: 10px; font-size: 0.875rem; line-height: 1.45; }
+  .wl__msg:empty { display: none; }
+
+  .wl__foot { padding: 22px 24px 24px; display: grid; gap: 18px; }
+  .wl__note { font-size: 0.9375rem; line-height: 1.45; color: var(--on-ink-muted); text-wrap: pretty; }
   .wl__btn { width: 100%; }
   .wl__btn[aria-busy='true'] { opacity: 0.7; cursor: progress; }
-  .wl__note { font-size: 0.875rem; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
-  .wl__msg:empty { display: none; }
-  .wl__msg { font-size: 0.875rem; line-height: 1.45; color: var(--ink); font-weight: 500; }
   .wl__hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
-  .wl__done { display: grid; gap: 8px; outline: none; }
+
+  .wl__done { position: absolute; inset: 0; padding: 26px 24px 28px; display: flex; flex-direction: column; justify-content: space-between; outline: none; }
   .wl__done[hidden] { display: none; }
-  .wl__done-h { font-size: 1.25rem; font-weight: 500; letter-spacing: -0.01em; line-height: 1.25; }
-  .wl__close { justify-self: start; margin-top: 8px; }
-  .wl[data-state='done'] .wl__fields { display: none; }
-  @media (min-width: 520px) {
-    .wl__row { grid-template-columns: 1fr auto; }
-    .wl__btn { width: auto; }
+  .wl__done .wl__note { margin-top: 12px; }
+
+  .wl__x {
+    position: absolute; top: 14px; right: 12px; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; border-radius: 4px; background: transparent; color: var(--ink); cursor: pointer; transition: color 0.4s var(--ease) 0.25s;
   }
+  .wl[data-state='done'] .wl__x { color: var(--on-ink); }
+
+  @media (min-width: 600px) {
+    .wl__body { padding: 34px 40px 44px; }
+    .wl__body .wl__h { margin-top: 52px; }
+    .wl__sign { margin-top: 56px; }
+    .wl__foot { padding: 24px 40px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 32px; }
+    .wl__btn { width: auto; }
+    .wl__done { padding: 34px 40px 38px; }
+    .wl__x { top: 28px; right: 26px; }
+  }
+
+  html.motion .wl__done { animation: wl-ink 0.9s var(--ease); }
+  html.motion .wl__done > * { animation: wl-up 0.7s var(--ease) 0.3s backwards; }
+  @keyframes wl-ink { from { clip-path: inset(82% 0 0 0); } to { clip-path: inset(0); } }
+  @keyframes wl-up { from { opacity: 0; transform: translateY(14px); } }
 </style>
 
 <script>
@@ -97,6 +142,7 @@ const { id, source, plan = '', dialog = false } = Astro.props
     const email = form.querySelector<HTMLInputElement>('[data-wl-email]')!
     const submit = form.querySelector<HTMLButtonElement>('[data-wl-submit]')!
     const msg = form.querySelector<HTMLElement>('[data-wl-msg]')!
+    const fields = form.querySelector<HTMLElement>('.wl__fields')!
     const done = form.querySelector<HTMLElement>('[data-wl-done]')!
     const say = (text: string) => { msg.textContent = text }
 
@@ -124,6 +170,7 @@ const { id, source, plan = '', dialog = false } = Astro.props
         const res = await fetch(form.action, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) })
         if (res.ok) {
           form.dataset.state = 'done'
+          fields.inert = true
           done.hidden = false
           done.focus()
           return
