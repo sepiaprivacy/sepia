@@ -2,7 +2,7 @@
 // until a domain is approved, regulator complaint packets, and the mail that was set aside. No policy here: what is
 // held, what a packet contains and who may approve are decided in @sepia/core and apps/api.
 
-import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, isNotNull, sql } from 'drizzle-orm'
 import type { ReplyKind } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
@@ -63,8 +63,13 @@ export interface LettersStore {
   releaseHeld(userId: string, messageId: string): Promise<void>
 
   // mail set aside
-  /** Mail that did not pass the sender check, newest first. */
+  /** Mail that did not pass the sender check, newest first. For reading: the newest `limit` only. */
   setAsideMail(userId: string, limit?: number): Promise<{ id: string; at: number; from: string; subject: string; text: string; reason: string; ref: string | null }[]>
+  /**
+   * Ids of the messages that name this request, failed the sender check and were set aside at or after `since`,
+   * oldest first. No limit: a card's answer must find its message however much junk has arrived since.
+   */
+  setAsideFor(userId: string, ref: string, since: number): Promise<string[]>
   /** The person vouches for a set-aside message that names one of their requests: it goes back to the agent's inbox. */
   vouchForMessage(userId: string, messageId: string): Promise<{ ref: string } | null>
 
@@ -158,6 +163,15 @@ export function createLettersStore(db: Db, cipher: Cipher, now: () => number): L
         .orderBy(desc(messages.at))
         .limit(limit)
       return rows.map((r) => ({ id: r.id, at: r.at, from: r.fromAddr, subject: cipher.decrypt(r.subject), text: cipher.decrypt(r.text), reason: r.authReason ?? 'unverified', ref: r.ref }))
+    },
+
+    async setAsideFor(userId, ref, since) {
+      const rows = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.userId, userId), eq(messages.ref, ref), eq(messages.direction, 'in'), eq(messages.authentic, false), gte(messages.handledAt, since)))
+        .orderBy(asc(messages.at))
+      return rows.map((r) => r.id)
     },
 
     async vouchForMessage(userId, messageId) {

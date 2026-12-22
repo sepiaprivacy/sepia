@@ -6,7 +6,7 @@ import type { ComplaintPacket, Dashboard, InboundMail, Me, RequestDetail, SetAsi
 import { transition, type Request } from '@sepia/core'
 import { UNCLEAR_OPTIONS, VOUCH_OPTIONS } from '@sepia/agent'
 import { applyTaskAnswer } from '../src/answers.ts'
-import { COMPLAINT_OPTIONS, refreshComplaints, SNOOZE_DAYS } from '../src/complaints.ts'
+import { cardText, COMPLAINT_OPTIONS, packetDocument, refreshComplaints, SNOOZE_DAYS } from '../src/complaints.ts'
 import { handleInbound } from '../src/inbound.ts'
 import { removalReport } from '../src/removals.ts'
 import { decideSenderDomain, senderReport } from '../src/sender-domains.ts'
@@ -15,6 +15,41 @@ import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
 const T0 = Date.now() - 80 * DAY
+
+describe('the complaint packet, whoever files it', () => {
+  const request: Request = { ref: 'req-00000000000000aa', brokerId: 'acme', jurisdiction: 'us-ca', channel: 'email', state: 'complaint_ready', escalation: 2, refusals: 0, sentAt: T0, answered: [], deletionChased: false }
+  const entries = [{ request, broker: 'Acme Data', site: 'acme-data.example', reason: 'did not complete the request after a reminder and a final notice', events: [], messages: [] }]
+  const base = { legalName: 'Sam Lee', mailbox: 'sam.ab12@mail.example', viaAgent: true, entries, now: T0 + 80 * DAY }
+  // "the the X", "the your X", "the my X": an article in front of a word that already has one.
+  const ARTICLE = /\bthe (the|your|my)\b/i
+
+  it('speaks as the guardian who signed, about the dependent by name, never as the dependent', () => {
+    const own = packetDocument({ ...base, jurisdiction: 'us-ca' })
+    expect(own).toContain('I asked the company listed below to delete my personal information')
+    expect(own).toContain('sent for me by Sepia Privacy, the authorized agent I appointed, from the address sam.ab12@mail.example.')
+    expect(own).toContain('for Sam Lee by Sepia Privacy')
+
+    for (const [relationship, standing] of [['child', 'the parent or legal guardian of Sam Lee'], ['managed_adult', 'legally authorized to act for Sam Lee']] as const) {
+      const doc = packetDocument({ ...base, jurisdiction: 'us-ca', guardian: { name: 'Robin Lee', relationship } })
+      expect(doc).toContain(`I am Robin Lee, ${standing}.`)
+      expect(doc).toContain("I asked the company listed below to delete Sam Lee's personal information")
+      expect(doc).toContain('sent for Sam Lee by Sepia Privacy, the authorized agent I appointed')
+      expect(doc).toContain('for Robin Lee, on behalf of Sam Lee, by Sepia Privacy')
+      const summary = doc.slice(doc.indexOf('SUMMARY'), doc.indexOf('COMPANIES'))
+      expect(summary).not.toMatch(/\bmy personal information\b|\bfor me\b/)
+    }
+  })
+
+  it('names every regulator with the right article, in the packet and on the card', () => {
+    for (const jurisdiction of ['us-ca', 'us-co', 'us-ut', 'eu', 'uk', 'canada'] as const) {
+      expect(packetDocument({ ...base, jurisdiction }), jurisdiction).not.toMatch(ARTICLE)
+      expect(cardText(jurisdiction, 2).body, jurisdiction).not.toMatch(ARTICLE)
+    }
+    expect(cardText('eu', 1).body).toMatch(/^For your national data protection authority\. /)
+    expect(cardText('us-ca', 1).body).toMatch(/^For the California Privacy Protection Agency\. /)
+    expect(packetDocument({ ...base, jurisdiction: 'eu' })).toContain('For: National data protection authority of the country where you live (the page below lists them)')
+  })
+})
 
 describe.skipIf(!DATABASE_URL)('letters through the API', () => {
   let h: Harness
@@ -158,6 +193,33 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
     expect((await get(mine.ref)).state).toBe('skipped')
   })
 
+  it('"It is genuine" finds the card’s message under any amount of later junk, and leaves an ignored one ignored', async () => {
+    const { request } = await sent(40)
+    const unsigned = async (text: string) => ((await handleInbound(h.deps, mail({ from: 'privacy@elsewhere.example', subject: `Re: [${request.ref}]`, text, spf: 'none', dkim: 'none' }))) as { id: string }).id
+    // What the agent's turn does with such a message (the test agent is a stub): one card, then the message is set aside.
+    const setAside = async (id: string) => {
+      const taskId = await h.deps.store.addTask(userId, { ref: request.ref, kind: 'unclear_reply', title: 'A message that may be from them', body: '…', options: [...VOUCH_OPTIONS] })
+      await h.deps.store.markHandled(userId, id)
+      return { id: taskId } as Task
+    }
+    const first = await unsigned('First message.')
+    await answer(await setAside(first), 'Ignore it')
+    await new Promise((r) => setTimeout(r, 5))
+    const second = await unsigned('Second message.')
+    const card = await setAside(second)
+    // The address is known to hundreds of marketers: more than a hundred newer messages arrive before they answer.
+    for (let i = 0; i < 101; i++) await h.deps.store.addInbound(userId, { mail: mail({ from: `deals${i}@ads.example`, subject: 'Save 20%' }), ref: null, authentic: false, reason: 'no_reference' })
+    expect((await h.deps.store.setAsideMail(userId)).some((m) => m.id === second)).toBe(false)
+    await answer(card, 'It is genuine')
+    const inbox = (await h.deps.store.unhandledInbound(userId)).filter((m) => m.ref === request.ref)
+    expect(inbox).toMatchObject([{ id: second, authentic: true, reason: 'customer_vouched' }])
+    // The one they chose to ignore earlier is still not verified, and the agent still does not see it.
+    const shown = (await h.call<RequestDetail>('GET', `/api/requests/${request.ref}`)).json.messages
+    expect(shown.find((m) => m.id === first)).toMatchObject({ unverified: true })
+    expect(shown.find((m) => m.id === second)).toMatchObject({ unverified: false })
+    for (const m of await h.deps.store.unhandledInbound(userId)) await h.deps.store.markHandled(userId, m.id)
+  })
+
   it('has an effect for every answer a card can offer', async () => {
     const offered = [...UNCLEAR_OPTIONS, ...VOUCH_OPTIONS, 'I submitted it myself', 'I confirmed it', 'I will handle it']
     for (const [i, option] of offered.entries()) {
@@ -223,8 +285,29 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       expect(doc.match(/--- .* SENT to /g)).toHaveLength(6)
       expect((await h.call<string>('GET', `/api/complaints/${packets[0]!.id}/document`)).json).toBe(doc)
       // Refreshing again changes nothing: no second card, no rewrite.
-      await refreshComplaints(h.deps, userId)
+      await refreshComplaints(h.deps, userId, Date.now() + DAY)
       expect(await cards()).toHaveLength(1)
+      const [same] = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json.packets
+      expect(same!.updatedAt).toBe(packets[0]!.updatedAt)
+    })
+
+    it('adds a reply and a delivery record that arrive after the packet was written', async () => {
+      const [before] = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json.packets
+      // The broker acknowledges at last. That closes nothing: the request stays in the packet.
+      const own = await h.deps.store.lastOutbound(userId, a.ref)
+      const late = await handleInbound(h.deps, mail({ from: BROKERS.get(a.brokerId)!.email!, subject: 'Re: your request', inReplyTo: own!.messageId, references: [own!.messageId], text: 'We have now opened a file for your request.' }))
+      expect(late).toMatchObject({ authentic: true, ref: a.ref })
+      await h.deps.store.markHandled(userId, (late as { id: string }).id)
+      await h.deps.store.addEvent(userId, { actor: 'system', kind: 'letter_delivered', ref: a.ref, summary: 'Your final notice was delivered to their mail server.' })
+      expect((await get(a.ref)).state).toBe('complaint_ready')
+      await refreshComplaints(h.deps, userId)
+      const [after] = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json.packets
+      expect(after!.updatedAt).toBeGreaterThan(before!.updatedAt)
+      const doc = (await h.call<string>('GET', `/api/complaints/${after!.id}/document`)).json
+      expect(doc).toContain('We have now opened a file for your request.')
+      expect(doc).toContain('Your final notice was delivered to their mail server.')
+      // Still one card, with the same count.
+      expect((await cards()).map((c) => c.title)).toEqual(['2 companies did not comply: your complaint packet is ready'])
     })
 
     it('rewrites the same card when another broker joins, and "Not now" hides it for a month', async () => {

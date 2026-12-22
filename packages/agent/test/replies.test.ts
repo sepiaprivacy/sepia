@@ -569,6 +569,26 @@ describe('endings', () => {
   })
 })
 
+describe('a regulator that is described, not named', () => {
+  it('is never written "the your ...": letters say "my", the activity feed says "your"', async () => {
+    const s = setup()
+    s.store.setProfile({ ...(await s.profile()), jurisdiction: 'eu', region: 'Bavaria', country: 'DE', city: 'Munich' })
+    await firstLetters(s)
+    // For an EU resident the first letter goes to the broker listed for the EU only.
+    const first = await s.requestFor('euonly')
+    for (const days of [30, 15, 10]) {
+      s.advance(days * DAY)
+      await s.runner.runTurn(USER, { type: 'deadline', ref: first.ref })
+    }
+    expect(await s.requestFor('euonly')).toMatchObject({ state: 'complaint_ready' })
+    expect(s.mail.sent.at(-1)!.text).toContain('I may file a complaint with my national data protection authority')
+    const ready = s.store.events.find((e) => e.kind === 'complaint_ready')!
+    expect(ready.summary).toContain('It goes into your complaint packet for your national data protection authority.')
+    const everything = [...s.mail.sent.map((m) => m.text), ...s.store.events.map((e) => e.summary)].join('\n')
+    expect(everything).not.toMatch(/\bthe (the|your|my)\b/i)
+  })
+})
+
 describe('the yearly renewed request', () => {
   const closedYearAgo = async (s: ReturnType<typeof setup>) => {
     await firstLetters(s, 2)
