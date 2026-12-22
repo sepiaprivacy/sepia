@@ -91,7 +91,7 @@ _FILL_JS = r"""
 }
 """
 
-_STATE_NAMES = {
+STATE_NAMES = {
 	'AL': 'Alabama', 'AK': 'Alaska', 'AZ': 'Arizona', 'AR': 'Arkansas', 'CA': 'California', 'CO': 'Colorado',
 	'CT': 'Connecticut', 'DE': 'Delaware', 'DC': 'District of Columbia', 'FL': 'Florida', 'GA': 'Georgia',
 	'HI': 'Hawaii', 'ID': 'Idaho', 'IL': 'Illinois', 'IN': 'Indiana', 'IA': 'Iowa', 'KS': 'Kansas', 'KY': 'Kentucky',
@@ -121,11 +121,11 @@ def search_values(inputs: SearchInputs) -> dict[str, str]:
 		'state': (inputs.state or '').strip(),
 	}
 	values['place'] = ', '.join(v for v in (values['city'], values['state']) if v)
-	values['stateName'] = _STATE_NAMES.get(values['state'].upper(), '')
+	values['stateName'] = STATE_NAMES.get(values['state'].upper(), '')
 	return {role: value for role, value in values.items() if value}
 
 
-async def _evaluate(session: Any, expression: str) -> Any:
+async def evaluate(session: Any, expression: str) -> Any:
 	cdp = await session.get_or_create_cdp_session()
 	result = await cdp.cdp_client.send.Runtime.evaluate(
 		params={'expression': expression, 'returnByValue': True}, session_id=cdp.session_id
@@ -148,7 +148,7 @@ async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
 		current = str(await session.get_current_page_url() or '')
 		if not on_domains(current, req.domains) or forbidden_for_search(current) or await challenge_present(session):
 			return False
-		found = await _evaluate(session, _FIND_JS)
+		found = await evaluate(session, _FIND_JS)
 		if not isinstance(found, dict):
 			return False
 		action = str(found.get('action') or current)
@@ -157,7 +157,7 @@ async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
 		values = search_values(req.inputs)
 		if not all(values.get(role) for role in found['roles'] if role in ('firstName', 'lastName', 'fullName')):
 			return False
-		if not await _evaluate(session, f'({_FILL_JS})({json.dumps(values)})'):
+		if not await evaluate(session, f'({_FILL_JS})({json.dumps(values)})'):
 			return False
 		for _ in range(int(_SETTLE_SECONDS * 2)):
 			await asyncio.sleep(0.5)
@@ -173,4 +173,4 @@ async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
 		return False
 
 
-__all__ = ['already_searched', 'prefill_search_form', 'search_values']
+__all__ = ['STATE_NAMES', 'already_searched', 'evaluate', 'prefill_search_form', 'search_values']

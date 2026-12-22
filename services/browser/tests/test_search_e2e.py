@@ -66,6 +66,11 @@ FOUND = {
 }
 
 
+async def _leave_it_to_the_agent(session, req):
+	"""Stands in for read_results, so these tests exercise the agent on a page code could have read."""
+	return []
+
+
 @pytest.fixture
 def site():
 	s = start_fixture_site()
@@ -95,7 +100,8 @@ async def test_search_returns_candidates_with_screenshots(site):
 	assert site.submissions == []  # nothing was ever submitted
 
 
-async def test_search_refuses_opt_out_pages_and_other_typing(site):
+async def test_search_refuses_opt_out_pages_and_other_typing(site, monkeypatch):
+	monkeypatch.setattr('app.agent.read_results', _leave_it_to_the_agent)
 	steps = [
 		[{'navigate': {'url': f'{site.base_url}/optout', 'new_tab': False}}],
 		[{'navigate': {'url': f'{site.base_url}/checkout?report=1', 'new_tab': False}}],
@@ -108,7 +114,8 @@ async def test_search_refuses_opt_out_pages_and_other_typing(site):
 	assert site.submissions == []
 
 
-async def test_search_with_no_results(site):
+async def test_search_with_no_results(site, monkeypatch):
+	monkeypatch.setattr('app.agent.read_results', _leave_it_to_the_agent)
 	res = await run_search(request(site), settings(), llm=ScriptedSearchLLM([], {'outcome': 'none', 'candidates': [], 'notes': 'No results.'}))
 	assert res.outcome == 'none' and res.candidates == []
 	assert res.screenshot is not None
