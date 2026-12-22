@@ -28,9 +28,10 @@ const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/
 /**
  * The optional people-search details: what helps your agent recognise your listings, and the birth details a few
  * sites' opt-outs require. Each field shows its disclosure from the field registry. `focus` opens with that field
- * first (from an "add your birth year" task).
+ * first (from an "add your birth year" task). `setup` is the sign-up step: no full date of birth, and one button that
+ * saves what was filled in and moves on.
  */
-export function DetailsForm({ focus, onDone }: { focus?: 'birthYear' | 'birthDate'; onDone?: () => void }) {
+export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYear' | 'birthDate'; onDone?: () => void; setup?: boolean }) {
   const qc = useQueryClient()
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const [birthYear, setBirthYear] = useState('')
@@ -78,8 +79,11 @@ export function DetailsForm({ focus, onDone }: { focus?: 'birthYear' | 'birthDat
       void qc.invalidateQueries({ queryKey: queryKeys.hints })
       void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+      if (setup) onDone?.()
     },
   })
+
+  const empty = ![birthYear, birthDate, pastCities, relatives, otherNames, phones].some((v) => v.trim())
 
   const birthYearField = (
     <View key="birthYear" style={{ gap: space.sm }}>
@@ -96,7 +100,7 @@ export function DetailsForm({ focus, onDone }: { focus?: 'birthYear' | 'birthDat
 
   return (
     <View style={{ gap: space.lg }}>
-      {focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
+      {setup ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
         <Field label="Places you lived before" value={pastCities} onChangeText={setPastCities} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
         <Disclosure field="pastCities" />
@@ -113,10 +117,14 @@ export function DetailsForm({ focus, onDone }: { focus?: 'birthYear' | 'birthDat
         <Field label="Phone numbers" value={phones} onChangeText={setPhones} keyboardType="phone-pad" placeholder="(510) 555-0142" help="Separated by commas." />
         <Disclosure field="phones" />
       </View>
+      {setup ? (
+        <Button label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
+      ) : (
       <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
         <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} size="sm" loading={save.isPending} disabled={!yearOk || !dateOk || clash} onPress={() => save.mutate()} />
         {onDone ? <Button label="Close" size="sm" variant="ghost" onPress={onDone} /> : null}
       </View>
+      )}
       {save.error ? (
         <Text variant="caption" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save.'}

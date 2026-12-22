@@ -13,6 +13,7 @@ import { config } from '../../lib/config'
 import { haptics } from '../../lib/haptics'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
+import { DetailsForm } from '../../profile/DetailsForm'
 import { authorizationText } from '../authorizationText'
 import { Cta, Headline, Lead, SepiaSays, Reveal, Step } from '../components'
 import type { OnboardingController } from '../state'
@@ -99,6 +100,20 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
       <Text variant="caption" tone="faint">
         You can carry on while confirmations arrive. Letters only list confirmed addresses.
       </Text>
+    </Step>
+  )
+}
+
+/** Asked of everyone, all optional: the facts that tell this person apart from others with the same name. */
+export function DetailsScreen({ ctl }: { ctl: OnboardingController }) {
+  const who = useWho(ctl.data.legalName)
+  return (
+    <Step>
+      <View style={{ gap: space.md }}>
+        <Headline text={who.dep ? `Help us find the right ${who.first}.` : 'Help us find the right you.'} highlight={who.dep ? who.first : 'right you'} />
+        <Lead>{`Other people may share ${who.dep ? `${who.first}'s` : 'your'} name. Anything you add here helps us remove the right listings and ask you fewer questions. It's all optional, and you can change it later.`}</Lead>
+      </View>
+      <DetailsForm setup onDone={ctl.next} />
     </Step>
   )
 }
