@@ -25,3 +25,4 @@ export { type CampaignRecord, type ConsentInput, type ConsentRecord, type Consen
 export { normalizeWaitlistEmail, type WaitlistCounts, type WaitlistPlan, type WaitlistRecord, type WaitlistStore } from './waitlist.ts'
 export { type BillingStore, type EntitlementInput, type EntitlementPeriod, type EntitlementPlan, type EntitlementRecord, type EntitlementSource, type EntitlementStatus } from './billing.ts'
 export { browserRunCost, DELETED_PROFILE, type BrowserRun, type SpendEntry, type SpendKind, type SpendReport, type SpendStore } from './spend.ts'
+export { AGE_BUCKETS, TROUBLE_EVENTS, type AgeBucket, type HealthStore, type WeeklyHealth } from './health.ts'

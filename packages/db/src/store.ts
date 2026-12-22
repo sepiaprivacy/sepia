@@ -15,6 +15,7 @@ import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
 import { billingEvents, brokerStats, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, seatLog, spend, tasks, waitlist } from './schema.ts'
 import { createSpendStore, DELETED_PROFILE, type SpendStore } from './spend.ts'
+import { createHealthStore, type HealthStore } from './health.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
@@ -137,7 +138,7 @@ export interface StoredFormRun {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, SpendStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, SpendStore, HealthStore {
   readonly db: Db
   /**
    * Inbound mail the agent has not finished with. `classifiedAs` is set on a reply that was filed while the agent was
@@ -402,6 +403,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...peopleSearch,
     ...waitlistStore,
     ...spendStore,
+    ...createHealthStore(db, now),
 
     // ───────────── contracts Store ─────────────
 
