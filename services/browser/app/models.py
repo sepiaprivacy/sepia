@@ -163,6 +163,9 @@ class SearchResult(BaseModel):
 	model: str
 	seconds: float
 	pages: list[ListingPage] = Field(default_factory=list)
+	reason: str = ''
+	"""Set when our side failed, not the site (`no_model_key`, `model_error`, `browser_error`): the caller must not
+	count the search against the site."""
 	costUsd: float | None = None
 	promptTokens: int = 0
 	completionTokens: int = 0

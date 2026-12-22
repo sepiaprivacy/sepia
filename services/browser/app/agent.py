@@ -162,18 +162,19 @@ def decide_outcome(f: RunFacts) -> Decision:
 			notes.append(f'Page showed: "{confirmation}".')
 		if f.report.notes.strip():
 			notes.append(f'Agent note: {clean(f.report.notes)}')
-	elif f.submit_pressed:
-		outcome = 'unconfirmed'
-		reason = 'ended_after_submit'
-		notes.append('The run ended after a button was pressed; the request may have been sent.')
 	elif f.ours:
 		outcome = 'unavailable'
 		reason = f.ours
 		notes.append('The browser service could not run this job; the site was not at fault.')
-	elif f.captcha_on_page:
+	elif f.challenge_on_page or (f.captcha_on_page and not f.submit_pressed):
+		# A human check still showing is what stopped the run, whatever was clicked on the way.
 		outcome = 'captcha_failed'
 		reason = 'human_check'
 		notes.append('Agent did not finish; a CAPTCHA is still on the page.')
+	elif f.submit_pressed:
+		outcome = 'unconfirmed'
+		reason = 'ended_after_submit'
+		notes.append('The run ended after a button was pressed; the request may have been sent.')
 	elif f.timed_out and f.steps == 0:
 		outcome = 'unavailable'
 		reason = 'timeout_before_start'
@@ -469,10 +470,10 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 
 	meter = Meter()
 
-	def result(outcome: SearchOutcome, notes: str, *, candidates: list[SearchCandidate] | None = None, final_url: str | None = None, shot: str | None = None, steps: int = 0) -> SearchResult:
+	def result(outcome: SearchOutcome, notes: str, *, candidates: list[SearchCandidate] | None = None, final_url: str | None = None, shot: str | None = None, steps: int = 0, reason: str = '') -> SearchResult:
 		return SearchResult(
 			outcome=outcome, candidates=candidates or [], finalUrl=final_url, screenshot=shot, notes=notes[:_NOTES_MAX], steps=steps, model=model,
-			seconds=round(time.monotonic() - started, 1), costUsd=meter.cost_usd, promptTokens=meter.prompt_tokens, completionTokens=meter.completion_tokens,
+			seconds=round(time.monotonic() - started, 1), reason=reason, costUsd=meter.cost_usd, promptTokens=meter.prompt_tokens, completionTokens=meter.completion_tokens,
 		)
 
 	if not on_domains(req.url, req.domains):
@@ -483,7 +484,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		return result('failed', 'The address is not on the public internet.')
 	if llm is None and req.useAi:
 		if not settings.openrouter_api_key:
-			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
+			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.', reason='no_model_key')
 		llm = make_llm(model, settings)
 	if llm is not None:
 		meter = meter_of(llm, settings.max_cost_usd)
@@ -502,6 +503,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	shot: str | None = None
 	captcha_on_page = False
 	read: list[CandidateReport] = []  # listings code read off the results page; the agent is then not needed
+	opened = False
 	deadline = started + req.timeoutSeconds - _EVIDENCE_RESERVE
 	# One teardown for the whole job: whatever happens, the provider is closed (and the workdir removed) after
 	# the evidence and the listing screenshots, even on an error, a timeout or a cancellation.
@@ -510,6 +512,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			session = await provider.open(workdir, search_allowed_domains(req.domains), req.timeoutSeconds)
 			await asyncio.wait_for(session.start(), timeout=60)
 			await _block_file_chooser(session)
+			opened = True
 			# Fill the site's own search form in code when we clearly can; the agent then starts on the results page.
 			initial_actions = [{'navigate': {'url': req.url, 'new_tab': False}}]
 			if await _prepare_search_page(session, req):
@@ -576,7 +579,9 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	if not read and not req.useAi and error is None and not captcha_on_page:
 		return result('failed', 'Plain code found nothing it could read on this page.', final_url=final_url, shot=shot)
 	outcome, notes = decide_search_outcome(report, len(candidates), captcha_on_page=captcha_on_page, timed_out=timed_out, error=error, refused=tools.blocked_inputs + tools.blocked_urls)
-	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps)
+	# Ours, not the site's: the browser never started, or the model never answered. The caller keeps it off the site's record.
+	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down and report is None else ''
+	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps, reason=ours)
 
 
 async def _prepare_search_page(session: BrowserSession, req: SearchRequest) -> bool:
