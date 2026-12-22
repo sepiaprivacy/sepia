@@ -7,7 +7,7 @@ import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm'
 import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput } from '@sepia/contracts'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { brokerStats, dependentAttestations, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans } from './schema.ts'
+import { brokerStats, dependentAttestations, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks } from './schema.ts'
 
 /** Extra fields a status change may carry. */
 export interface ListingStatusExtra {
@@ -163,7 +163,10 @@ export interface PeopleSearchStore {
    * reasons and screenshots are deleted.
    */
   forgetListing(userId: string, id: string): Promise<void>
-  /** Deletes "possibly you" listings nobody answered since `before`: they are other people's records until proven otherwise. */
+  /**
+   * Deletes "possibly you" listings that were never answered and not seen since `before`, with their screenshots and
+   * their open question: they are other people's records until proven otherwise.
+   */
   expireUnanswered(before: number): Promise<number>
   /** Model spend of a profile's scans since a time, in dollars. */
   scanSpend(userId: string, since: number): Promise<number>
@@ -459,8 +462,12 @@ export function createPeopleSearchStore(
       const gone = await db
         .delete(peopleSearchListings)
         .where(and(eq(peopleSearchListings.status, 'found'), eq(peopleSearchListings.verdict, 'possible'), isNull(peopleSearchListings.approvedAt), lt(peopleSearchListings.lastSeenAt, before)))
-        .returning({ id: peopleSearchListings.id, userId: peopleSearchListings.userId })
-      for (const g of gone) if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
+        .returning({ id: peopleSearchListings.id, userId: peopleSearchListings.userId, taskId: peopleSearchListings.taskId })
+      for (const g of gone) {
+        if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
+        // Its "Is this you?" question goes with it.
+        if (g.taskId) await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, g.userId), eq(tasks.id, g.taskId), eq(tasks.status, 'open')))
+      }
       return gone.length
     },
     async scanSpend(userId, since) {

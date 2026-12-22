@@ -64,6 +64,13 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     throw new Error('scan did not finish')
   }
 
+  it('says what the free audit covers from the catalog, not from copy', async () => {
+    const facts = (await h.call<{ auditSites: string[]; searchable: number; catalog: number }>('GET', '/api/people-search/coverage')).json
+    expect(facts.auditSites).toEqual(auditSites().map((s) => s.name))
+    expect(facts.searchable).toBe(scanSites().length)
+    expect(facts.auditSites.length).toBeLessThan(facts.catalog)
+  })
+
   it('needs a session and a profile', async () => {
     expect((await h.callAs(null, 'GET', '/api/people-search')).status).toBe(401)
     expect((await h.callAs(otherToken, 'POST', '/api/people-search/scan')).status).toBe(409)

@@ -294,6 +294,26 @@ describe('the record an opt-out acts on', () => {
     expect(s.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')!.summary).toMatch(/Nothing was sent/)
   })
 
+  it('a listing that shows no age is checked against the birth year the person gave, which is never sent along', async () => {
+    const chosen = { url: null, name: 'John Smith', age: 36, locations: ['Dayton, OH'], relatives: ['Mary Smith'] }
+    const run = async (birthYear?: number) => {
+      const s = setup({ fill: () => ({ outcome: 'submitted', picked: chosen, fitting: 1 }) })
+      s.store.modes.set(USER, 'auto')
+      if (birthYear) s.store.hints.set(USER, { birthYear })
+      const id = s.store.addListing(USER, { siteId: 'beenverified', status: 'confirmed', approved: true, ...mine, age: null })
+      s.model.queue(call('people_search_opt_out', { listingId: id }))
+      await s.runner.runTurn(USER, { type: 'tick' })
+      return s
+    }
+    // Nothing tells the chosen record from a relative's: stop and ask.
+    expect((await run()).store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+    // With the birth year the age of the chosen record fits. T0 is 2027: born 1991 is 36.
+    const s = await run(1991)
+    expect(s.store.listings[0]).toMatchObject({ status: 'awaiting_email' })
+    expect(JSON.stringify(s.browser.calls[0])).not.toMatch(/1991|"age"/)
+    expect((await run(1956)).store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' }) // the record is 36, the customer 71
+  })
+
   it('a form that makes you choose and a run that does not say what it chose does not count', async () => {
     const { s } = pickSetup(() => ({ outcome: 'submitted' }))
     await s.runner.runTurn(USER, { type: 'tick' })

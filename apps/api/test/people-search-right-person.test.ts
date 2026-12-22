@@ -77,6 +77,26 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     expect(done[0]!.data).toMatchObject({ found: 0, possible: 1 })
   })
 
+  it('taking back "Not me" never sends an opt-out on a listing whose details were deleted: the next scan reads it again', async () => {
+    const [rejected] = (await h.deps.store.listListings(me)).filter((l) => l.status === 'rejected')
+    expect((await h.call('POST', `/api/people-search/listings/${rejected!.id}/confirm`, { isMe: true })).status).toBe(200)
+    expect(await h.deps.store.getListing(me, rejected!.id)).toMatchObject({ status: 'found', approved: false, name: '' })
+    await scan(['spokeo'])
+    expect(await h.deps.store.getListing(me, rejected!.id)).toMatchObject({ status: 'found', approved: false, name: 'Carl Quillfeather', verdict: 'match' })
+  })
+
+  it('a "possibly you" listing nobody answered and no scan finds any more is deleted with its screenshots and its question', async () => {
+    const before = await h.deps.store.listListings(me)
+    const open = (await questions()).length
+    expect(open).toBeGreaterThan(0)
+    expect(await h.deps.store.expireUnanswered(Date.now() - 35 * DAY)).toBe(0) // seen recently: kept
+    expect(await h.deps.store.expireUnanswered(Date.now() + 1000)).toBe(before.filter((l) => l.verdict === 'possible' && l.status === 'found' && !l.approved).length)
+    const left = await h.deps.store.listListings(me)
+    expect(left.some((l) => l.verdict === 'possible' && l.status === 'found')).toBe(false)
+    expect(left.some((l) => l.verdict === 'match')).toBe(true) // a likely match is not thrown away
+    expect((await questions()).length).toBeLessThan(open)
+  })
+
   it('searches the other names and old cities the person listed, where the first search got an answer, and says what it searched', async () => {
     await reset()
     await h.call('POST', '/api/people-search/hints', { otherNames: ['Carl Maidenname'], pastCities: [{ city: 'Dayton', region: 'OH' }] })
