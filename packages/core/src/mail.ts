@@ -1,6 +1,13 @@
-// Deciding whether an inbound message really comes from the broker about one of our requests. A reply that fails
-// this never changes a request: it goes to the person. This is what stops a spoofed "we deleted you" or a phishing
-// "click to verify" from steering anything.
+// Deciding whether an inbound message really comes from the broker about one of our requests. This is what stops a
+// spoofed "we deleted you" or a phishing "click to verify" from steering anything. Three outcomes:
+//
+// - verified: signed (SPF or DKIM, aligned with From), on our thread or naming one reference, from a domain accepted
+//   for that broker. The agent reads it and it can do everything a reply can.
+// - provisional: signed and on our thread or reference, but from a domain not accepted for the broker yet (a
+//   helpdesk, a parent company). Only the broker, or someone it passed our letter to, knows the reference, so the
+//   agent reads it. It can never close a request, open a link or move a deadline: those wait until the operator
+//   approves that sender domain, once, for every customer (machine.ts `heldWhenProvisional`).
+// - not verified: everything else. It never reaches the model and never changes a request.
 
 import type { Broker } from './types.ts'
 
@@ -36,8 +43,16 @@ export function domainMatches(domain: string, allowed: string): boolean {
 export const PRIVACY_VENDORS = ['onetrust.com', 'trustarc.com', 'transcend.io', 'ketch.com', 'osano.com', 'privacy-center.org']
 
 export type Authenticity =
-  | { ok: true; ref: string; via: 'subject' | 'thread' }
+  | { ok: true; ref: string; via: 'subject' | 'thread'; provisional?: false }
+  /** `senderDomain` is the domain to approve for this request's broker. */
+  | { ok: true; ref: string; via: 'subject' | 'thread'; provisional: true; senderDomain: string }
   | { ok: false; reason: 'no_reference' | 'sender_mismatch' | 'auth_failed'; refs: string[] }
+
+/** True when `address` is on a domain accepted for the broker (its own, or a privacy vendor's). */
+export function senderAccepted(address: string, broker: Broker): boolean {
+  const sender = domainOf(address)
+  return !!sender && [...broker.domains, ...PRIVACY_VENDORS].some((d) => domainMatches(sender, d))
+}
 
 /**
  * `knownMessageIds` maps the Message-IDs of letters we sent to their request reference. `brokerFor` looks up the
@@ -51,9 +66,10 @@ export function authenticate(meta: InboundMeta, knownMessageIds: Map<string, str
   if (meta.spf === 'fail' || meta.dkim === 'fail' || (meta.spf !== 'pass' && meta.dkim !== 'pass')) return { ok: false, reason: 'auth_failed', refs: [ref] }
   const broker = brokerFor(ref)
   const sender = domainOf(meta.from)
-  const allowed = [...(broker?.domains ?? []), ...PRIVACY_VENDORS]
-  if (!broker || !allowed.some((d) => domainMatches(sender, d))) return { ok: false, reason: 'sender_mismatch', refs: [ref] }
-  return { ok: true, ref, via: threadRef ? 'thread' : 'subject' }
+  if (!broker || !sender) return { ok: false, reason: 'sender_mismatch', refs: [ref] }
+  const via = threadRef ? 'thread' : 'subject'
+  if (!senderAccepted(meta.from, broker)) return { ok: true, ref, via, provisional: true, senderDomain: sender }
+  return { ok: true, ref, via }
 }
 
 /** A link in a verified broker mail may be opened by our browser only if it points at the broker or a known vendor. */
