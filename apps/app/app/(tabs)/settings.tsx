@@ -411,7 +411,7 @@ function Devices() {
         </Text>
       ) : null}
       <Text variant="caption" tone="muted">
-        A sign-in from a device not seen before is emailed to you. If you do not recognise one, sign the others out.
+        Every sign-in is emailed to you, unless it comes from the same browser and network as a device already signed in. If you do not recognise one, sign the others out.
       </Text>
       <Button label={end.isSuccess && !others ? 'Signed out everywhere else' : 'Sign out everywhere else'} size="sm" variant="secondary" icon="log-out-outline" disabled={!others} loading={end.isPending} onPress={() => end.mutate()} style={{ alignSelf: 'flex-start' }} />
     </Section>
