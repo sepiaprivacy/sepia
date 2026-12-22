@@ -3,10 +3,13 @@
 //
 // The figures are bands, not counts: each name sits in a band of "people per 100,000 residents", and the band's middle
 // value stands for every name in it. Surnames follow the US Census Bureau's 2010 surname table; first names follow the
-// Census Bureau's 1990 name files and the Social Security Administration's baby-name counts (all public domain). The
-// lists were written by hand from those rankings and cover only the most frequent names; they should be regenerated
-// from the source files before anyone relies on a single band edge. A name that is not listed counts as uncommon, so
-// the caller also looks at how many people with the name the sites' own result pages showed.
+// Census Bureau's 1990 name files and the Social Security Administration's baby-name counts (all public domain).
+//
+// NOT YET CHECKED AGAINST THE SOURCE FILES: the lists were written by hand from those rankings as remembered, and
+// cover only the most frequent names. A name may sit one band too high or too low. That shifts when Sepia asks "Is
+// this you?" instead of deciding by itself; it can never make a different person a match. Regenerate the lists from
+// the Census and SSA files before relying on a band edge. A name that is not listed counts as uncommon, so the caller
+// also looks at how many people with the name the sites' own result pages showed.
 
 const band = (perHundredThousand: number, names: string): [number, string[]] => [perHundredThousand, names.split(/\s+/).filter(Boolean)]
 
