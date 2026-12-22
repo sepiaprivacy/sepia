@@ -121,11 +121,29 @@ const toPacket = (c: ComplaintRecord, reasons: Map<string, string>): ComplaintPa
 }
 
 /**
+ * One profile's packets are changed by one caller at a time: the refresh after an agent turn and the person's answer
+ * on the card can arrive together, and an interleaved read and write would bring a filed packet back. In-process:
+ * enough for one API instance. With several, move this to a database lock.
+ */
+const busy = new Map<string, Promise<unknown>>()
+function oneAtATime<T>(userId: string, work: () => Promise<T>): Promise<T> {
+  const run = (busy.get(userId) ?? Promise.resolve()).then(work, work)
+  const tail = run.catch(() => {})
+  busy.set(userId, tail)
+  void tail.then(() => busy.get(userId) === tail && busy.delete(userId))
+  return run
+}
+
+/**
  * Bring a profile's packets in line with its requests: one open packet per regulator holding every request that is
  * `complaint_ready`, its document rebuilt, and one card for it. Called after every agent turn; cheap when nothing is
  * ready. A packet whose requests all resolved by themselves (the broker answered after all) is closed with its card.
  */
-export async function refreshComplaints(deps: Deps, userId: string, now = Date.now()): Promise<void> {
+export function refreshComplaints(deps: Deps, userId: string, now = Date.now()): Promise<void> {
+  return oneAtATime(userId, () => refresh(deps, userId, now))
+}
+
+async function refresh(deps: Deps, userId: string, now: number): Promise<void> {
   const { store } = deps
   const [requests, packets] = await Promise.all([store.listRequests(userId), store.listComplaints(userId)])
   const ready = requests.filter((r) => r.state === 'complaint_ready')
@@ -169,7 +187,14 @@ export async function refreshComplaints(deps: Deps, userId: string, now = Date.n
 }
 
 /** The person says they filed it: every request still in the packet closes as filed. */
-export async function markFiled(deps: Deps, userId: string, packet: ComplaintRecord, now = Date.now()): Promise<number> {
+export function markFiled(deps: Deps, userId: string, packetId: string, now = Date.now()): Promise<number | null> {
+  return oneAtATime(userId, async () => {
+    const packet = await deps.store.getComplaint(userId, packetId)
+    return packet?.status === 'ready' ? file(deps, userId, packet, now) : null
+  })
+}
+
+async function file(deps: Deps, userId: string, packet: ComplaintRecord, now: number): Promise<number> {
   const { store, mail } = deps
   const profile = await store.getProfile(userId)
   let closed = 0
@@ -183,6 +208,7 @@ export async function markFiled(deps: Deps, userId: string, packet: ComplaintRec
     await applyEffects(t.effects, { userId, store, mail, profile, broker, request: t.request, now })
     closed++
   }
+  // The card may already be resolved (the answer came through it): resolving it again changes nothing.
   if (packet.taskId) await store.resolveTask(userId, packet.taskId, 'I filed it')
   await store.saveComplaint({ ...packet, status: 'filed', filedAt: now, taskId: null, updatedAt: now })
   const regulator = law(packet.jurisdiction as JurisdictionId).regulator.name
@@ -191,18 +217,17 @@ export async function markFiled(deps: Deps, userId: string, packet: ComplaintRec
 }
 
 /** The answers on the complaint card (answers.ts). */
-export async function applyComplaintAnswer(deps: Deps, userId: string, task: Task, answer: string | null): Promise<string | null> {
-  const packet = await deps.store.complaintForTask(userId, task.id)
-  if (!packet || packet.status !== 'ready') return null
-  const now = Date.now()
-  if (answer === 'I filed it') {
-    const n = await markFiled(deps, userId, { ...packet, taskId: null }, now)
-    return `complaint filed: ${n} requests closed`
-  }
-  // "Not now", or the card was only acknowledged: the packet is kept, and the card comes back in a month if it is still unfiled.
-  await deps.store.saveComplaint({ ...packet, taskId: null, snoozedUntil: now + SNOOZE_DAYS * DAY, updatedAt: now })
-  await deps.store.addEvent(userId, { actor: 'user', kind: 'complaint_snoozed', ref: null, summary: `You set the complaint packet aside for now. It is kept, and Sepia asks again in ${SNOOZE_DAYS} days if it is still not filed.`, data: { complaintId: packet.id } })
-  return 'complaint packet set aside'
+export function applyComplaintAnswer(deps: Deps, userId: string, task: Task, answer: string | null): Promise<string | null> {
+  return oneAtATime(userId, async () => {
+    const packet = await deps.store.complaintForTask(userId, task.id)
+    if (!packet || packet.status !== 'ready') return null
+    const now = Date.now()
+    if (answer === 'I filed it') return `complaint filed: ${await file(deps, userId, packet, now)} requests closed`
+    // "Not now", or the card was only acknowledged: the packet is kept, and the card comes back in a month if it is still unfiled.
+    await deps.store.saveComplaint({ ...packet, taskId: null, snoozedUntil: now + SNOOZE_DAYS * DAY, updatedAt: now })
+    await deps.store.addEvent(userId, { actor: 'user', kind: 'complaint_snoozed', ref: null, summary: `You set the complaint packet aside for now. It is kept, and Sepia asks again in ${SNOOZE_DAYS} days if it is still not filed.`, data: { complaintId: packet.id } })
+    return 'complaint packet set aside'
+  })
 }
 
 export function complaintRoutes(app: Hono<Vars>, deps: Deps): void {
@@ -232,7 +257,7 @@ export function complaintRoutes(app: Hono<Vars>, deps: Deps): void {
     const userId = c.get('profileId')
     const packet = await store.getComplaint(userId, c.req.param('id'))
     if (!packet) return c.json({ error: 'not_found' }, 404)
-    if (packet.status === 'ready') await markFiled(deps, userId, packet)
+    await markFiled(deps, userId, packet.id)
     return c.json(toPacket((await store.getComplaint(userId, packet.id))!, await names(userId)))
   })
 }
