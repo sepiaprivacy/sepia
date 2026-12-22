@@ -16,3 +16,29 @@ describe('env: Postmark outbound', () => {
     expect(loadEnv({ MODE: 'dev', MAIL_OUTBOUND_DRIVER: 'postmark' }).mode).toBe('dev')
   })
 })
+
+describe('env: money safety', () => {
+  const live = { BILLING_MODE: 'live', REVENUECAT_SECRET_KEY: 'sk', REVENUECAT_WEBHOOK_AUTH: 'Bearer x' }
+
+  it('the hosted service will not start with sign-ups open while every account is treated as paid', () => {
+    expect(() => loadEnv({ ...cloud, WAITLIST_MODE: 'off' })).toThrow(/WAITLIST_MODE=off with BILLING_MODE=beta/)
+    expect(() => loadEnv({ ...cloud, WAITLIST_MODE: 'off', BILLING_MODE: 'beta' })).toThrow(/ALLOW_OPEN_BETA/)
+    // Billing live, the waitlist on, or the owner saying so in as many words: each is fine.
+    expect(loadEnv({ ...cloud, WAITLIST_MODE: 'off', ...live }).waitlistMode).toBe('off')
+    expect(loadEnv({ ...cloud, WAITLIST_MODE: 'on' }).billingMode).toBe('beta')
+    expect(loadEnv(cloud).waitlistMode).toBe('on')
+    expect(loadEnv({ ...cloud, WAITLIST_MODE: 'off', ALLOW_OPEN_BETA: '1' }).waitlistMode).toBe('off')
+    expect(() => loadEnv({ ...cloud, WAITLIST_MODE: 'off', ALLOW_OPEN_BETA: 'no' })).toThrow(/ALLOW_OPEN_BETA/)
+    // Your own machine is your own cost.
+    expect(loadEnv({ MODE: 'dev' }).waitlistMode).toBe('off')
+    expect(loadEnv({ MODE: 'self', ENCRYPTION_KEY: 'k' }).waitlistMode).toBe('off')
+  })
+
+  it('test purchases count in dev, not on the hosted service unless it says so', () => {
+    expect(loadEnv({ MODE: 'dev' }).billingSandbox).toBe(true)
+    expect(loadEnv(cloud)).toMatchObject({ billingSandbox: false, billingSandboxAllow: [] })
+    expect(loadEnv({ ...cloud, BILLING_SANDBOX: 'on' }).billingSandbox).toBe(true)
+    expect(loadEnv({ ...cloud, BILLING_SANDBOX_ALLOW: 'Review@Example.com, @team.example' }).billingSandboxAllow).toEqual(['review@example.com', 'team.example'])
+    expect(() => loadEnv({ ...cloud, BILLING_SANDBOX: 'maybe' })).toThrow(/BILLING_SANDBOX/)
+  })
+})

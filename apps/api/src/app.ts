@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { AddEmailInput, AuthorizeInput, DevReplyInput, PROFILE_HEADER, ProfileInput, PushTokenInput, ResolveTaskInput } from '@sepia/contracts'
-import type { Authorization } from '@sepia/db'
+import { ProfileGoneError, type Authorization } from '@sepia/db'
 import { LAWS } from '@sepia/core'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
@@ -99,6 +99,8 @@ export function createApp(deps: Deps) {
     if (err instanceof OnboardingError) return c.json({ error: err.message }, err.status)
     const household = householdErrorResponse(c, err)
     if (household) return household
+    // A request that raced with the account's own deletion: there is nothing left to change.
+    if (err instanceof ProfileGoneError) return c.json({ error: 'account_deleted', message: 'This account is being deleted.' }, 410)
     log.error('unhandled', { reqId: c.get('reqId'), err })
     return c.json({ error: 'internal_error' }, 500)
   })
@@ -338,9 +340,15 @@ export function createApp(deps: Deps) {
     const profileId = c.get('profileId')
     const customer = await store.ensureCustomer(profileId)
     if (customer.status === 'paused') {
+      // Pause and resume in a loop is a way to make the agent run again and again: a few times a day is plenty.
+      if (env.mode === 'cloud' && (await store.countEvents(profileId, 'resumed', Date.now() - 86_400_000)) >= RESUMES_PER_DAY) {
+        return c.json({ error: 'rate_limited', message: 'You resumed your agent several times today. Try again tomorrow.' }, 429)
+      }
       await store.updateCustomer(profileId, { status: customer.firstLettersApprovedAt ? 'active' : 'onboarding' })
       await store.addEvent(profileId, { actor: 'user', kind: 'resumed', ref: null, summary: 'You resumed your agent.' })
-      if (customer.firstLettersApprovedAt) await deps.jobs.enqueueTurn(profileId, { type: 'user', note: 'resumed' })
+      // An ordinary check, not a note from the person: the model runs only if something is due. The turn acts on
+      // replies filed while paused before it runs any deadline.
+      if (customer.firstLettersApprovedAt) await deps.jobs.enqueueTurn(profileId, { type: 'tick' })
     }
     return c.json(await me(c))
   })
@@ -369,5 +377,8 @@ export function createApp(deps: Deps) {
 
   return app
 }
+
+/** Resumes of a paused agent per profile per day on the hosted service. */
+export const RESUMES_PER_DAY = 5
 
 export type App = ReturnType<typeof createApp>
