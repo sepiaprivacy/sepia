@@ -59,6 +59,10 @@ export default function Settings() {
     },
   })
   const runNow = useMutation({ mutationFn: () => api.runAgent(), onSuccess: () => void qc.invalidateQueries({ queryKey: queryKeys.dashboard }) })
+  const emailLetters = useMutation({
+    mutationFn: (v: { address: string; letters: boolean }) => api.setEmailLetters(v.address, v.letters),
+    onSuccess: (next) => qc.setQueryData(queryKeys.me, next),
+  })
   const addEmail = useMutation({
     mutationFn: (a: string) => api.addEmail(a),
     onSuccess: (next) => {
@@ -131,7 +135,22 @@ export default function Settings() {
 
       <Section title="Emails brokers may know">
         {customer?.knownEmails.map((e) => (
-          <Row key={e.address} icon={e.verifiedAt ? 'checkmark-circle' : 'time-outline'} iconColor={e.verifiedAt ? c.group.removed : c.warn} label={e.address} detail={e.verifiedAt ? 'Confirmed' : 'Waiting for you to click the confirmation link'} />
+          <View key={e.address} style={{ gap: space.xs }}>
+            <Row
+              icon={e.verifiedAt ? 'checkmark-circle' : 'time-outline'}
+              iconColor={e.verifiedAt ? c.group.removed : c.warn}
+              label={e.address}
+              detail={`${e.verifiedAt ? 'Confirmed' : 'Waiting for you to click the confirmation link'} · ${e.letters === false ? 'not in letters, so no broker is told it' : 'listed in letters to brokers'}`}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              label={e.letters === false ? 'Put in letters' : 'Leave out of letters'}
+              loading={emailLetters.isPending && emailLetters.variables?.address === e.address}
+              onPress={() => emailLetters.mutate({ address: e.address, letters: e.letters === false })}
+              style={{ alignSelf: 'flex-start' }}
+            />
+          </View>
         ))}
         <Divider />
         <Field label="Add an email" value={newEmail} onChangeText={setNewEmail} placeholder="name@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="email" autoCorrect={false} error={addEmail.error instanceof Error ? addEmail.error.message : null} />

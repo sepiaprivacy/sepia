@@ -47,6 +47,11 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
       haptics.success()
     },
   })
+  // Which addresses letters list. The sign-in address is not one of them unless the person puts it in.
+  const inLetters = useMutation({
+    mutationFn: (v: { address: string; letters: boolean }) => api.setEmailLetters(v.address, v.letters),
+    onSuccess: (next: Me) => qc.setQueryData(queryKeys.me, next),
+  })
   const duplicate = emails.some((e) => e.address === draft.trim().toLowerCase())
   const canAdd = validEmail(draft) && !duplicate && !add.isPending
   const canContinue = emails.length > 0 || who.dep
@@ -57,7 +62,7 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
         <Lead>
           {who.dep
             ? `Add any address ${who.first} has used for school, games or sign-ups. Each one gets a confirmation link. If ${who.first} has none, skip this.`
-            : "Add every address you've used for shopping, sign-ups or work. Your sign-in email is already confirmed; others get a confirmation link, so only you can add them."}
+            : "Add every address you've used for shopping, sign-ups or work. Each one gets a confirmation link, so only you can add them. Your sign-in email is confirmed already, and it stays out of letters unless you put it in."}
         </Lead>
       </View>
       <View style={{ gap: space.sm }}>
@@ -72,9 +77,17 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
                     {e.address}
                   </Text>
                   <Text variant="caption" tone="muted">
-                    {isSignIn ? 'Your sign-in email · confirmed when you registered' : e.verifiedAt ? 'Confirmed' : 'Confirmation link sent — check that inbox'}
+                    {isSignIn ? 'Your sign-in email' : e.verifiedAt ? 'Confirmed' : 'Confirmation link sent. Check that inbox.'}
+                    {e.letters === false ? ' · not in letters, so no broker is told it' : ' · listed in letters'}
                   </Text>
                 </View>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  label={e.letters === false ? 'Put in letters' : 'Leave out'}
+                  loading={inLetters.isPending && inLetters.variables?.address === e.address}
+                  onPress={() => inLetters.mutate({ address: e.address, letters: e.letters === false })}
+                />
               </View>
             </Reveal>
           )
