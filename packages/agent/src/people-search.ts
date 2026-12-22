@@ -3,7 +3,7 @@
 
 import { fieldSites, fillSearchUrl, stateCode, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import type { FillResult, ListingNeeds, ListingStatus, PeopleSearchMode, PickedRecord, SearchHintsInput, SearchInputs, Task } from '@sepia/contracts'
-import { birthValues, matchListing, nameParts, parsePlace, personalFields, type BirthDetail, type MatchProfile, type Profile } from '@sepia/core'
+import { birthValues, matchListing, nameParts, nameReadings, parsePlace, personalFields, type BirthDetail, type MatchProfile, type Profile } from '@sepia/core'
 
 export const PEOPLE_SEARCH_MODES: readonly PeopleSearchMode[] = ['dry_run', 'approve', 'auto']
 
@@ -27,7 +27,8 @@ export function effectiveMode(env: NodeJS.ProcessEnv, override: PeopleSearchMode
 
 /**
  * First and last name as a search box or an opt-out form takes them: no title, no Jr or III (a site would look for the
- * surname "Jr"), a hyphenated or "de la" surname kept whole.
+ * surname "Jr"), a hyphenated or "de la" surname kept whole. "Minh Van Nguyen" gives the surname Nguyen: a lone "Van"
+ * or "Le" before a Vietnamese family name is a middle name (`core.nameParts`).
  */
 export function splitName(legalName: string): { first: string; last: string } {
   const typed = nameParts(legalName)?.typed
@@ -39,10 +40,11 @@ type SearchProfile = Pick<Profile, 'legalName' | 'city' | 'region' | 'phone'>
 /**
  * The search for one site: its results URL and the only values the browser may type. Name, city and state; age and
  * phone only if the site's search takes them and we know them. Null when the site cannot be searched for this person.
+ * `name` is the first and last name to search with, when it is not the usual reading of the legal name.
  */
-export function searchFor(site: PeopleSearchSite, profile: SearchProfile, hints: { birthYear?: number | null } = {}, now = Date.now()): { url: string; inputs: SearchInputs } | null {
+export function searchFor(site: PeopleSearchSite, profile: SearchProfile, hints: { birthYear?: number | null } = {}, now = Date.now(), name = splitName(profile.legalName)): { url: string; inputs: SearchInputs } | null {
   if (typeof site.searchUrl !== 'string' || site.searchUrl === 'unknown' || site.needsAccount === true) return null
-  const { first, last } = splitName(profile.legalName)
+  const { first, last } = name
   if (!first || !last) return null
   const state = stateCode(profile.region) ?? undefined
   const city = profile.city?.trim() || undefined
@@ -68,8 +70,9 @@ export interface SearchVariant {
 /**
  * Every search worth running on one site for this person: the legal name where they live now, then the other names
  * they listed (a maiden name, a nickname) and the cities they used to live in, because brokers mostly hold old
- * addresses and old names. A search that would be the same as an earlier one (the site takes no city) is left out.
- * `extra` caps the searches after the first.
+ * addresses and old names. A name whose surname can be read two ways ("Dick Van Dyke": Van Dyke, or Dyke) is searched
+ * both ways. A search that would be the same as an earlier one (the site takes no city) is left out. `extra` caps the
+ * searches after the first.
  */
 export function searchVariants(
   site: PeopleSearchSite,
@@ -81,20 +84,23 @@ export function searchVariants(
   const out: SearchVariant[] = []
   const seen = new Set<string>()
   const add = (p: SearchProfile) => {
-    const s = searchFor(site, p, hints, now)
-    if (!s) return
-    const key = JSON.stringify([s.url, s.inputs])
-    if (seen.has(key)) return
-    seen.add(key)
-    const place = [s.inputs.city, s.inputs.state].filter(Boolean).join(', ')
-    out.push({ ...s, label: `${s.inputs.fullName}${place ? ` in ${place}` : ''}` })
+    for (const [i, reading] of nameReadings(p.legalName).entries()) {
+      if (out.length >= 1 + extra) return
+      const s = searchFor(site, p, hints, now, { first: reading.typed.first, last: reading.typed.last })
+      if (!s) continue
+      const key = JSON.stringify([s.url, s.inputs])
+      if (seen.has(key)) continue
+      seen.add(key)
+      const place = [s.inputs.city, s.inputs.state].filter(Boolean).join(', ')
+      out.push({ ...s, label: `${s.inputs.fullName}${i ? ` (surname ${s.inputs.lastName})` : ''}${place ? ` in ${place}` : ''}` })
+    }
   }
   add(profile)
   const others = [
     ...(hints.otherNames ?? []).map((legalName) => ({ ...profile, legalName })),
     ...(hints.pastCities ?? []).map((p) => ({ legalName: profile.legalName, city: p.city, ...(p.region ? { region: p.region } : {}), ...(profile.phone ? { phone: profile.phone } : {}) })),
   ]
-  for (const p of others) if (out.length < 1 + extra) add(p)
+  for (const p of others) add(p)
   return out
 }
 
