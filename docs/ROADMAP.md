@@ -198,7 +198,7 @@ Guardrails, before anything ships:
 | Restore-from-backup drill | built | `backup drill` on the server, `scripts/restore-drill.sh` locally, and in CI. Run it on production before the first paying customer |
 | Tests and type check before every deploy | built | `.github/workflows/ci.yml`; protecting `main` is a GitHub setting |
 | Key rotation: re-encrypt rows and files under a new `ENCRYPTION_KEY` | next | Without it a leaked key cannot be replaced |
-| Collect inbound mail that arrived while the API was down | built | Amazon retries for about an hour; after that the API reads what is left in the inbound bucket itself (`apps/api/src/inbound-copy.ts`) |
+| Collect inbound mail that arrived while the API was down | built | Amazon retries for about an hour; after that the API reads what is left in the inbound bucket itself (`apps/api/src/inbound-copy.ts`). Such mail is unverified unless `INBOUND_TRUST_STORED_VERDICTS=1`, which waits for a check against a real SES object |
 | Cost per customer per month (models, browser time, email) tracked | next | Keeps $69/year honest |
 | Independent security review before paid launch | later | |
 | zod 4 migration | later | |

@@ -36,7 +36,7 @@ The retention job runs every day at 07:20 UTC (`pnpm --filter @sepia/api ops ret
 | Screenshots of search **results pages** (they show everyone with a similar name) | 30 days (`RETENTION_RESULTS_SCREENSHOT_DAYS`) | Deleted. That the site was searched, and the outcome, stay. |
 | An older screenshot of the person's own listing | until the next scan takes a new one | Replaced: one screenshot per listing. |
 | Amazon's original of an inbound email (SES writes it to its own bucket before the API sees it) | until the API has handled the message, usually seconds | Deleted by the API. Mail for a deleted account or for an address nobody has is deleted the same way and never stored. |
-| The same, when the API was down as the message arrived | until the API is back: every 10 minutes it collects what Amazon stopped trying to deliver (older than 90 minutes) and handles it like any other mail | Deleted by the API. |
+| The same, when the API was down as the message arrived | until the API is back: every 10 minutes it collects what Amazon stopped trying to deliver (older than 90 minutes) and stores it under its own key | Deleted by the API. Such a message reaches the customer as mail that could not be verified, unless `INBOUND_TRUST_STORED_VERDICTS` is on. |
 | The same, when the message cannot be read or handled at all | 7 days (`inbound_retention_days`) | Deleted by the bucket rule. |
 | A sign-in link that was not used | 15 minutes, then removed by the next daily run | The row held the email address and a hash of the link. |
 | A sign-in session | until sign-out or expiry (7 days without use) | Removed; push notifications to the device it registered stop at once. |

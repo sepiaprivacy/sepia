@@ -338,11 +338,14 @@ describe.skipIf(!DATABASE_URL)('inbound webhook: the original is deleted once th
         '',
         'We have deleted your personal information.',
       ].join('\r\n')
-    const pass = `spf=pass smtp.mailfrom=${broker.domains[0]}; dkim=pass header.d=${broker.domains[0]}`
+    // The shape SES writes: the envelope sender as its own `envelope-from=` part, DKIM by `header.i`.
+    const pass = `spf=pass (spfCheck: domain of ${broker.domains[0]} designates 198.51.100.5 as permitted sender) client-ip=198.51.100.5; envelope-from=bounce@${broker.domains[0]}; helo=mail.${broker.domains[0]}; dkim=pass header.i=@${broker.domains[0]}; dmarc=pass header.from=${broker.domains[0]};`
     const now = Date.now()
     const twoHoursAgo = now - 2 * 3_600_000
     bucket.set('inbound/reply-during-outage', { at: twoHoursAgo, raw: reply('<r1@broker>', mailbox, pass) })
-    bucket.set('inbound/forged', { at: twoHoursAgo + 1, raw: reply('<r2@broker>', mailbox, 'spf=fail smtp.mailfrom=evil.example; dkim=none') })
+    bucket.set('inbound/forged', { at: twoHoursAgo + 1, raw: reply('<r2@broker>', mailbox, 'spf=fail client-ip=203.0.113.9; envelope-from=x@evil.example; dkim=none;') })
+    // Amazon's header missing, and the sender wrote one of their own claiming to be Amazon's verdict from elsewhere.
+    bucket.set('inbound/own-header', { at: twoHoursAgo + 1, raw: reply('<r6@broker>', mailbox, pass).replace('Authentication-Results: amazonses.com;', 'Authentication-Results: mx.evil.example;') })
     bucket.set('inbound/for-nobody', { at: twoHoursAgo + 2, raw: reply('<r3@broker>', 'nobody@mail.localhost', pass) })
     bucket.set('inbound/AMAZON_SES_SETUP_NOTIFICATION', { at: twoHoursAgo + 3, raw: 'not mail' })
     bucket.set('inbound/unreadable', { at: twoHoursAgo + 4, raw: 'unreadable' })
@@ -350,14 +353,25 @@ describe.skipIf(!DATABASE_URL)('inbound webhook: the original is deleted once th
     bucket.set('inbound/still-being-delivered', { at: now - 10 * 60_000, raw: reply('<r5@broker>', mailbox, pass) })
 
     const errors: string[] = []
-    const deps = { ...h.deps, log: { ...h.deps.log, error: (msg: string) => void errors.push(msg) } }
-    expect(await collectUnhandled(deps, now)).toEqual({ found: 5, handled: 4 })
+    const log = { ...h.deps.log, error: (msg: string) => void errors.push(msg) }
+    const byId = async (id: string) => (await store.listMessages(userId)).find((m) => m.messageId === id)
 
-    const stored = await store.listMessages(userId, { ref: request.ref })
-    const got = stored.find((m) => m.messageId === '<r1@broker>')!
-    expect(got).toMatchObject({ direction: 'in', authentic: true, text: expect.stringContaining('deleted your personal information'), at: twoHoursAgo })
-    // The forged one is stored as unverified, exactly as it would have been through the webhook.
-    expect((await store.listMessages(userId)).find((m) => m.messageId === '<r2@broker>')).toMatchObject({ authentic: false, ref: null })
+    // By default a stored message's headers prove nothing: the reply is kept, as mail that could not be verified.
+    expect(await collectUnhandled({ ...h.deps, log }, now, 1)).toEqual({ found: 1, handled: 1 })
+    expect(await byId('<r1@broker>')).toMatchObject({ direction: 'in', authentic: false, text: expect.stringContaining('deleted your personal information'), at: twoHoursAgo })
+    expect(bucket.has('inbound/reply-during-outage')).toBe(false)
+
+    // With INBOUND_TRUST_STORED_VERDICTS=1 (the operator checked what SES writes) the same reply is verified.
+    await h.deps.db.$client`delete from messages where message_id = '<r1@broker>'`
+    bucket.set('inbound/reply-during-outage', { at: twoHoursAgo, raw: reply('<r1@broker>', mailbox, pass) })
+    const deps = { ...h.deps, log, env: { ...h.deps.env, raw: { ...h.deps.env.raw, INBOUND_TRUST_STORED_VERDICTS: '1' } } }
+    expect(await collectUnhandled(deps, now)).toEqual({ found: 6, handled: 5 })
+
+    const got = (await byId('<r1@broker>'))!
+    expect(got).toMatchObject({ direction: 'in', authentic: true, ref: request.ref, at: twoHoursAgo })
+    // A failed check, and a header that is not Amazon's, stay unverified even then.
+    expect(await byId('<r2@broker>')).toMatchObject({ authentic: false, ref: null })
+    expect(await byId('<r6@broker>')).toMatchObject({ authentic: false, ref: null })
     await h.waitForTurn((t) => t.userId === userId && t.trigger.type === 'inbound' && t.trigger.messageId === got.id)
     // Handled originals are gone; the unreadable one and the fresh one stay for a later run.
     expect([...bucket.keys()].sort()).toEqual(['inbound/still-being-delivered', 'inbound/unreadable'])

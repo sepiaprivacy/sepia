@@ -117,7 +117,7 @@ blocked, or needs the customer) by broker and model, so the best model for forms
 | | Local (`MAIL_DRIVER=mailpit`) | Cloud (`MAIL_DRIVER=ses`) |
 |---|---|---|
 | Sending | Caught by Mailpit and viewable at `localhost:8025`; never reaches a broker | SES, from the customer's address |
-| Receiving | Reply in Mailpit, or `pnpm reply <ref> "<text>"` | SES receive rule stores the mail in S3 and notifies the app's `/inbound` endpoint. Amazon retries a failed notification for about an hour; what is still in the bucket after that (the API was down) is collected by the API itself. Once handled, Amazon's copy is deleted |
+| Receiving | Reply in Mailpit, or `pnpm reply <ref> "<text>"` | SES receive rule stores the mail in S3 and notifies the app's `/inbound` endpoint. Amazon retries a failed notification for about an hour; what is still in the bucket after that (the API was down) is collected by the API itself and, by default, shown to the customer as unverified mail. Once handled, Amazon's copy is deleted |
 | Safety | — | `MAIL_REDIRECT_TO=you@…` on staging sends every letter to you instead |
 
 Sending and receiving are configured apart: `MAIL_OUTBOUND_DRIVER=postmark` sends through Postmark's HTTP API while

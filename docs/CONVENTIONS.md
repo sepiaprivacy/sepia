@@ -33,6 +33,7 @@
 | `OPENROUTER_API_KEY` | agent, browser | |
 | `OPENROUTER_PROVIDERS` | agent, browser | Allow-list of model providers, comma-separated OpenRouter slugs (`anthropic,google-vertex`). Empty: any provider that meets the data rules. Every request always carries `data_collection: deny` |
 | `OPENROUTER_ZDR` | agent, browser | `off` drops the "zero data retention endpoints only" rule (for a model with no such endpoint). Default on |
+| `INBOUND_TRUST_STORED_VERDICTS` | api (cloud) | `1`: mail collected from the inbound bucket after an outage is checked against the `Authentication-Results: amazonses.com` header SES stores with it, so the agent can act on it. Default off: such mail is kept and shown to the customer as unverified. Turn on only after checking a real stored message (`apps/api/src/inbound-copy.ts`) |
 | `OPERATOR_EMAIL` | api | Where the health check emails alerts. Empty: alerts only reach the log (an error is logged at every start in cloud) |
 | `OUTBOUND_PAUSED` | api | `1`: hold every outgoing letter and stop agent turns; inbound mail is still received. Without a restart: `pnpm --filter @sepia/api ops hold-letters on` |
 | `OPS_ALERT_REPEAT_HOURS`, `OPS_INBOUND_SILENT_HOURS`, `OPS_BACKUP_MAX_AGE_HOURS`, `OPS_DISK_MAX_PERCENT`, `OPS_ERRORS_PER_HOUR`, `OPS_EXPECT_BACKUP` | api | Health check thresholds (defaults 12, 72, 26, 85, 3; the backup check is on in cloud) |
