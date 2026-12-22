@@ -107,10 +107,12 @@ async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRe
     try {
       res = await search({ ...req, ...(model ? { model } : {}) })
     } catch (err) {
-      res = failedResult(err instanceof Error ? err.message.slice(0, 300) : 'search failed')
+      // The browser service could not be reached or did not answer: ours, not the site's.
+      res = { ...failedResult(err instanceof Error ? err.message.slice(0, 300) : 'search failed'), reason: 'unreachable' }
     }
     if (res.costUsd != null) spent = (spent ?? 0) + res.costUsd
-    if (req.useAi !== false) await deps.store.recordSiteStat(site.id, SEARCH_FAILED.has(res.outcome) ? 'search_failed' : 'searched', res.model).catch(() => {})
+    // A search our own side could not run is kept off the site's record: it must not make a healthy site look broken.
+    if (req.useAi !== false && !res.reason) await deps.store.recordSiteStat(site.id, SEARCH_FAILED.has(res.outcome) ? 'search_failed' : 'searched', res.model).catch(() => {})
     if (!SEARCH_FAILED.has(res.outcome)) break
   }
   return { ...res, costUsd: spent }
@@ -227,7 +229,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     for (const c of res.candidates) gathered.push({ id: `L${gathered.length + 1}`, site, commonName, listing: c, match: matchListing(who!.profile, c, { now, commonName }) })
     if (res.outcome !== 'found' && res.outcome !== 'none') counts.errors++
     const plausible = gathered.filter((g) => g.site.id === site.id && g.match.verdict !== 'no').length
-    await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: plausible, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot, steps: res.steps, costUsd: res.costUsd ?? null })
+    await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: plausible, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot, steps: res.steps, costUsd: res.costUsd ?? null, ...(res.reason ? { reason: res.reason } : {}) })
     if (res.outcome === 'found' || res.outcome === 'none') await checkGone(site, new Set(res.candidates.map((c) => normalizeListingUrl(c.listingUrl))), job?.inputs)
     searched++
     await store.updateScan(userId, scanId, { sitesSearched: searched })

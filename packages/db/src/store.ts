@@ -754,7 +754,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         // A run with no model never reached the browser, and `unavailable` was our own outage: neither says anything
         // about the broker's form. A demand for ID is an answer, not a failure. Confirmation links are not forms.
         db.execute<{ key: string }>(dead(sql`select r.broker_id as key, f.outcome in ('submitted', 'needs_id') as ok, f.at from form_runs f join requests r on r.ref = f.ref and r.user_id = f.user_id where f.model <> '' and f.outcome <> 'unavailable' and f.kind = 'form'`)),
-        db.execute<{ key: string }>(dead(sql`select p.site_id as key, p.outcome in ('found', 'none') as ok, p.at from people_search_results p left join people_search_scans s on s.id = p.scan_id where p.outcome in ('found', 'none') or s.trigger is distinct from 'audit'`)),
+        // A search our own side could not run (service unreachable, model down) says nothing about the site either.
+        db.execute<{ key: string }>(dead(sql`select p.site_id as key, p.outcome in ('found', 'none') as ok, p.at from people_search_results p left join people_search_scans s on s.id = p.scan_id where (p.outcome in ('found', 'none') or s.trigger is distinct from 'audit') and p.reason is null`)),
       ])
       return { brokers: new Set([...forms].map((r) => r.key)), sites: new Set([...sites].map((r) => r.key)) }
     },
