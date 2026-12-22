@@ -376,7 +376,7 @@ function Details({ focus }: { focus: AddDetail | null }) {
       <View style={{ gap: space.xs }}>
         <Text variant="bodyStrong">{focus ? 'Add what the site requires' : 'Help your agent recognise you'}</Text>
         <Text variant="caption" tone="muted">
-          All optional. Under each one: what it is for and exactly who receives it.
+          All optional. Under each one: what it is for and who receives it.
         </Text>
       </View>
       <DetailsForm key={focus ?? 'all'} focus={focus ?? undefined} onDone={() => setOpen(false)} />

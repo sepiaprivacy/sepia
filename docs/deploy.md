@@ -203,9 +203,21 @@ dc exec api pnpm --filter @sepia/api waitlist remove a@example.com  # a deletion
 
 Deleting an account also deletes the waitlist row of its sign-in address.
 
-**Open sign-ups:** set `BILLING_MODE=live` first: the API refuses to start with sign-ups open while every account
-is treated as paid, unless `ALLOW_OPEN_BETA=1` ([billing.md](billing.md#safety-check-at-start-up)). Then set
-`WAITLIST_MODE=off` in `/opt/sepia/.env` and the repository variable `PUBLIC_WAITLIST=false`,
+**Legal identity:** the terms and the privacy policy take the company's name, its postal address and their effective
+date from three repository variables, `PUBLIC_LEGAL_ENTITY`, `PUBLIC_LEGAL_ADDRESS` (one line) and
+`PUBLIC_LEGAL_EFFECTIVE` (`YYYY-MM-DD`). They are build arguments of the web image and are never written into the
+repository. While the waitlist is on they may be empty, and both pages then carry a notice that they are not in force
+yet. Once `PUBLIC_WAITLIST=false`, the site build fails with a message naming the missing variable: nobody signs up
+under terms that name no company.
+
+The API holds the same line on its side, because `WAITLIST_MODE` is the switch that really creates accounts: in cloud
+mode it refuses to start with `WAITLIST_MODE=off` until `COMPANY_POSTAL_ADDRESS` (the company's legal name and postal
+address) is set in `/opt/sepia/.env`.
+
+**Open sign-ups:** set the three legal variables above and `COMPANY_POSTAL_ADDRESS`. Set `BILLING_MODE=live`
+first: the API refuses to start with sign-ups open while every account is treated as paid, unless
+`ALLOW_OPEN_BETA=1` ([billing.md](billing.md#safety-check-at-start-up)). Then set `WAITLIST_MODE=off` in
+`/opt/sepia/.env` and the repository variable `PUBLIC_WAITLIST=false`,
 then redeploy (push to `main`, or re-run the deploy workflow, so the site is rebuilt; `./deploy.sh` alone restarts the
 API with the new `.env`). Invite links or an operator override that let one person past the waitlist are not built
 yet; until then, the owner tests with an account that already exists.

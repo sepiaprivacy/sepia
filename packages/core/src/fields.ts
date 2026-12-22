@@ -34,7 +34,10 @@ export interface FieldDisclosure {
   /** One plain sentence: why Sepia asks. */
   why: string
   usedFor: FieldUse[]
-  /** Who receives it, one short phrase each. Empty: it never leaves Sepia. */
+  /**
+   * Who receives it, one short phrase each: the brokers and sites it is sent to, and the AI providers when it is put in
+   * a model prompt. Empty: it is not sent to any broker, site or AI provider.
+   */
   sentTo: string[]
   /** The sites named in `sentTo`, when it depends on the catalog. */
   sites: string[]
@@ -54,8 +57,17 @@ export const FIELD_USE_LABEL: Record<FieldUse, string> = {
   waitlist: 'telling you when Sepia opens',
 }
 
-const STORED = 'Encrypted before it is stored. In your data export; deleted with your account.'
-const NOT_SENT = 'Never sent anywhere. Your agent compares it with listings on its own side.'
+const STORED = 'Encrypted before it is stored. In your data export; deleted from Sepia with your account.'
+/** For a detail that goes out in letters or forms: deleting the account cannot pull it back. */
+const SENT = `${STORED} Requests already sent cannot be recalled.`
+const NOT_SENT =
+  'Never sent to a data broker or a people-search site. Your agent compares it with listings on its own side. When it matches a listing, the “Is this you?” card says what matched, and a phone notification about that card can show part of it.'
+/**
+ * The AI providers, named on every field whose value is put in a model prompt: the values a form may be filled with
+ * (`formValues`, the people-search opt-out values) and the values a model-driven search types.
+ */
+export const AI_RECIPIENT = 'AI model providers (through OpenRouter), when your agent fills a form or searches a site for you'
+const AI_FOR_SITE = 'The AI model provider (through OpenRouter) that fills that form or runs that search'
 
 /** The order fields appear in on the "What we do with your information" screen. */
 export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'birthYear', 'birthDate', 'inviteEmail', 'productUpdates', 'waitlistEmail']
@@ -88,36 +100,40 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       label: 'Full legal name',
       why: 'Brokers file people under their legal name, so every letter, search and opt-out uses it exactly as you type it.',
       usedFor: ['letters', 'search', 'matching', 'opt_out_forms'],
-      sentTo: ['Every data broker we write to', removal],
+      sentTo: ['Every data broker we write to', removal, AI_RECIPIENT],
       required: true,
       withoutIt: 'Sepia cannot ask anyone to delete your data.',
+      storage: SENT,
     }),
     emails: f({
       id: 'emails',
       label: 'Email addresses',
-      why: 'Brokers match records by email. Letters list only the addresses you confirmed, so they can find those records and delete them.',
+      why: 'Brokers match records by email. Every letter lists the addresses confirmed for letters on your profile, so brokers can find those records and delete them. That means brokers see these addresses.',
       usedFor: ['letters', 'matching'],
-      sentTo: ['Every data broker we write to (confirmed addresses only)'],
+      sentTo: ['Every data broker we write to (only the addresses confirmed for letters)', AI_RECIPIENT],
       required: false,
-      withoutIt: 'Brokers that file people by email may not find you. Opt-out forms get your Sepia mailbox, never these.',
+      withoutIt: 'Brokers that file people by email may not find you. A broker’s own web form may be given these addresses too. People-search opt-out forms get your Sepia mailbox, never these.',
+      storage: SENT,
     }),
     place: f({
       id: 'place',
       label: 'City and state',
       why: 'Many people share your name. Your city and state tell brokers and people-search sites which one is you.',
       usedFor: ['letters', 'search', 'matching', 'opt_out_forms'],
-      sentTo: ['Every data broker we write to', removal],
+      sentTo: ['Every data broker we write to', removal, AI_RECIPIENT],
       required: false,
       withoutIt: 'Your state comes from where you live. Without a city, some sites cannot be searched and brokers find you less often.',
+      storage: SENT,
     }),
     jurisdiction: f({
       id: 'jurisdiction',
       label: 'Where you live',
-      why: 'Your state or country decides which privacy law your letters cite and how fast brokers must answer.',
+      why: 'Your state or country decides which privacy law your letters name, if Sepia has one on file for it, and which deadline they state.',
       usedFor: ['letters'],
-      sentTo: ['Every data broker we write to'],
+      sentTo: ['Every data broker we write to', AI_RECIPIENT],
       required: true,
-      withoutIt: 'Sepia cannot tell brokers which law applies.',
+      withoutIt: 'Sepia cannot tell which law, if any, to name in your letters.',
+      storage: 'Stored as a country and a law, not encrypted. In your data export; deleted from Sepia with your account. Requests already sent cannot be recalled.',
     }),
     phones: f({
       id: 'phones',
@@ -162,11 +178,14 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       label: 'Birth year',
       why:
         'Listings show an age, so your birth year tells you apart from people with the same name.' +
-        (yearSites.length ? ` ${listNames(yearSites)} also won’t remove a listing without it; only ${yearSites.length === 1 ? 'that site gets' : 'those sites get'} it, and only the year.` : ' It is never sent anywhere.'),
+        (yearSites.length
+          ? ` ${listNames(yearSites)} also won’t remove a listing without it. Of all the sites and brokers, only ${yearSites.length === 1 ? 'that one gets' : 'those get'} it, and only the year. The AI model that fills that form sees it too.`
+          : ' It is not sent to any broker or site.'),
       usedFor: ['matching', ...(ageSearch.length ? (['search'] as const) : []), ...(yearSites.length ? (['opt_out_forms'] as const) : [])],
       sentTo: [
         ...(yearSites.length ? [`${listNames(yearSites)}, whose opt-out requires it`] : []),
         ...(ageSearch.length ? [`${listNames(ageSearch)}, as an age in the search`] : []),
+        ...(yearSites.length || ageSearch.length ? [AI_FOR_SITE] : []),
       ],
       sites: [...yearSites, ...ageSearch],
       required: false,
@@ -176,10 +195,10 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       id: 'birthDate',
       label: 'Date of birth',
       why: dateSites.length
-        ? `${listNames(dateSites)} won’t remove a listing without your full date of birth. Only ${dateSites.length === 1 ? 'that site gets' : 'those sites get'} it; every other site and broker never sees it.`
+        ? `${listNames(dateSites)} won’t remove a listing without your full date of birth. Of all the sites and brokers, only ${dateSites.length === 1 ? 'that one gets' : 'those get'} it. The AI model that fills that form sees it too.`
         : 'No site needs your full date of birth today, so Sepia does not use it.',
       usedFor: dateSites.length ? ['opt_out_forms'] : [],
-      sentTo: dateSites.length ? [`${listNames(dateSites)}, whose opt-out requires it`] : [],
+      sentTo: dateSites.length ? [`${listNames(dateSites)}, whose opt-out requires it`, AI_FOR_SITE] : [],
       sites: dateSites,
       required: false,
       withoutIt: dateSites.length ? `${listNames(dateSites)} can’t remove you until you add it. Nothing else changes.` : 'Nothing changes.',
@@ -207,7 +226,7 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
     waitlistEmail: f({
       id: 'waitlistEmail',
       label: 'Waitlist email',
-      why: 'Used to tell you when Sepia opens. It is never sent to brokers.',
+      why: 'Kept so we can email you when Sepia opens. It is never sent to brokers.',
       usedFor: ['waitlist'],
       sentTo: [],
       required: true,
@@ -222,7 +241,7 @@ export function disclosureLine(d: FieldDisclosure): { usedFor: string; sentTo: s
   const uses = d.usedFor.map((u) => FIELD_USE_LABEL[u])
   return {
     usedFor: uses.length ? `Used for ${listNames(uses)}` : 'Not used today',
-    sentTo: d.sentTo.length ? `Sent to ${d.sentTo.map(lowerGeneric).join('; ')}` : 'Never sent anywhere',
+    sentTo: d.sentTo.length ? `Sent to ${d.sentTo.map(lowerGeneric).join('; ')}` : 'Never sent to a broker or a site',
   }
 }
 
@@ -239,12 +258,34 @@ export function groupDisclosure(ds: readonly FieldDisclosure[]): FieldDisclosure
     sites: uniq(ds.flatMap((d) => d.sites)),
     required: ds.some((d) => d.required),
     withoutIt: uniq(ds.map((d) => d.withoutIt)).join(' '),
-    storage: ds.every((d) => d.storage === first.storage) ? first.storage : STORED,
+    storage: groupStorage(ds),
   }
 }
 
+/**
+ * One storage text for a group. Sentences every field shares are said once. A sentence only some fields have (one is
+ * encrypted, another is not) is said first and names the fields it is true for, so the group never claims for all
+ * what holds for some.
+ */
+function groupStorage(ds: readonly FieldDisclosure[]): string {
+  const parts = ds.map((d) => d.storage.split(/(?<=\.)\s+/))
+  const shared: string[] = []
+  // Sentences that hold for only some fields, keyed by which fields.
+  const some = new Map<string, string[]>()
+  for (const s of new Set(parts.flat())) {
+    const who = ds.filter((_, i) => parts[i]!.includes(s))
+    if (who.length === ds.length) shared.push(s)
+    else {
+      const key = listNames(who.map((d) => d.label.toLowerCase())).replace(/^./, (c) => c.toUpperCase())
+      some.set(key, [...(some.get(key) ?? []), s])
+    }
+  }
+  const named = [...some].map(([who, said]) => `${who}: ${said.join(' ').replace(/^./, (c) => c.toLowerCase())}`)
+  return [...named, ...shared].join(' ')
+}
+
 /** "Every data broker…" reads "Sent to every data broker…"; a site's name keeps its capital. */
-const lowerGeneric = (s: string) => (/^(Every|People-search|Your) /.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s)
+const lowerGeneric = (s: string) => (/^(Every|People-search|Your|The) /.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s)
 
 /** The birth detail a site's opt-out still needs from this person, or null when it has what it requires. */
 export function missingBirthDetail(site: { formRequires?: readonly FormRequirement[] }, have: { birthYear?: number | null; birthDate?: string | null }): BirthDetail | null {

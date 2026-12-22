@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { PACE } from '@sepia/brand'
+import { COUNSEL_REVIEWED, PACE } from '@sepia/brand'
 import { LAWS, type JurisdictionId, type Law } from '@sepia/core'
 import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
@@ -14,10 +14,10 @@ import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
 const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
-  { icon: 'mail-outline', title: 'Letters', body: `Sends a deletion letter to each broker on the list, up to ${PACE.yearly.lettersPerDay} a day on a yearly plan and ${PACE.monthly.lettersPerDay} a day on a monthly plan, from a private address we host for you.` },
-  { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads every answer and responds to it. It never sends a broker your ID.' },
-  { icon: 'browsers-outline', title: 'Forms', body: "Fills in brokers' web forms where it can and keeps a screenshot as proof. A form it cannot complete is tracked and tried again." },
-  { icon: 'alarm-outline', title: 'Follow-up', body: 'Keeps track of when each answer is due and sends a reminder. If a broker bound by a law refuses or stays silent, it prepares a complaint packet for you to file with the regulator yourself.' },
+  { icon: 'mail-outline', title: 'Letters', body: `Sends a deletion letter to every broker on its list that takes email, up to ${PACE.yearly.lettersPerDay} a day on a yearly plan and ${PACE.monthly.lettersPerDay} a day on a monthly plan, from a mailbox used only for this.` },
+  { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads each reply, answers ID demands and refusals with fixed letters, and never sends a broker your ID.' },
+  { icon: 'browsers-outline', title: 'Forms', body: "Tries brokers' web forms in its own browser and keeps a screenshot. This part is in testing, and some sites block it. A form it cannot complete is tracked and tried again." },
+  { icon: 'alarm-outline', title: 'Follow-up', body: 'Keeps track of when each answer is due and sends a reminder and a final notice. If a broker bound by a law still refuses or stays silent, it prepares a complaint packet for you to file with the regulator yourself.' },
 ]
 
 export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
@@ -85,7 +85,7 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
     <Step footer={<Cta label="Continue" disabled={!selected} loading={saving} onPress={onContinue} />}>
       <View style={{ gap: space.md }}>
         {who.dep ? <Headline text={`Where does ${who.first} live?`} highlight="live" /> : <Headline text="Where do you live?" highlight="live" />}
-        <Lead>The law where {who.dep ? `${who.first} lives` : 'you live'} decides what brokers have to do. The place also helps find the right listings.</Lead>
+        <Lead>Where {who.dep ? `${who.first} lives` : 'you live'} decides which privacy law the letters name, if Sepia has one on file. The place also helps find the right listings.</Lead>
         <Disclosure field="jurisdiction" />
       </View>
       {law ? (
@@ -94,12 +94,12 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
             <Ionicons name="shield-checkmark" size={26} color={c.brand} />
             <View style={{ flex: 1 }}>
               <Text variant="bodyStrong">
-                {law.binding ? `${law.name} (${law.short})` : 'No state privacy law yet'}
+                {law.binding ? `${law.name} (${law.short})` : 'No state privacy law on file'}
               </Text>
               <Text variant="callout" tone="muted">
                 {law.binding
-                  ? `This law gives a right to have personal data deleted, with a set time for the business to answer (${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}).`
-                  : 'No law here gives a right to deletion, so your letters are polite requests: one reminder and no threat. A broker may say no or not answer, and Sepia will tell you when one does.'}
+                  ? `Your letters name this law and ask for an answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent tracks that date.${COUNSEL_REVIEWED ? '' : " A lawyer has not reviewed Sepia's law table yet."}`
+                  : 'Sepia has no privacy law on file for your state. Your letters are polite requests: one reminder and no threat. A broker may decline or not answer, and Sepia will tell you when one does.'}
               </Text>
             </View>
           </View>

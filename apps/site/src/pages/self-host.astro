@@ -5,20 +5,21 @@ import Cta from '../components/Cta.astro'
 import GitHubMark from '../components/GitHubMark.astro'
 import { PLANS } from '@sepia/brand'
 import { REPO_URL, cta, ctaLabel, WAITLIST } from '../lib/site'
+import { audit } from '../lib/audit'
 
 const single = PLANS.find((p) => p.id === 'sepia')!
 
 const steps = [
   { t: 'Make a mailbox just for this', b: 'A new address at Gmail, Fastmail or iCloud, with an app password. Brokers will write to it, so keep it out of your personal inbox.' },
-  { t: 'Choose a model', b: 'An OpenRouter key with a spending limit you set, or your own model server such as Ollama. A local model keeps every model call on your computer, and gets less done: it is experimental. We have not measured what a typical month costs yet. By default Sepia stops at $3 of model calls in any 30 days; you can raise that limit.' },
+  { t: 'Choose a model', b: 'An OpenRouter key with a spending limit you set, or your own model server such as Ollama. A local model keeps every model call on your computer, and gets less done: it is experimental. We have not measured what a typical month costs yet. By default Sepia stops at $3 of model calls in any 30 days; you can raise that limit. The people-search audit alone runs without a key.' },
   { t: 'Clone and start', b: 'The first run creates your settings file with fresh secrets and tells you what’s missing. Fill it in and run the same command again.' },
-  { t: 'Open the app', b: 'The web app runs on your machine at localhost:8081. The setup wizard is the same as the hosted version, minus accounts and payment.' },
+  { t: 'Open the app', b: 'The web app runs on your machine at localhost:8081. The setup steps are the same as the hosted version, without sign-in or the authorization page.' },
 ]
 const needs = ['A computer that is on most of the day (macOS, Linux, or Windows with WSL 2)', 'Docker Desktop, or Docker Engine with Compose 2.24+', '4 GB of free memory and 5 GB of disk', 'git, openssl and curl']
 ---
 
 <Base title="Open-source data broker removal" og="self-host" description="Run Sepia Privacy yourself, free: the same data broker removal agent on your own computer, with your own mailbox and model. Open source on GitHub.">
-  <PageHead label="Self-host · MIT licensed" shape="terminal" title="Run the whole thing yourself. Free." lede="The agent, the letters, the deadline engine and the dashboard are open source under the MIT license. On your own computer, letters go out from your own mailbox, forms are filled from your own connection, and nothing is stored on our servers.">
+  <PageHead label="Self-host · MIT licensed" shape="terminal" title="Run the whole thing yourself. Free." lede="The agent, the letters, the deadline engine and the dashboard are open source under the MIT license. On your own computer, letters go out from your own mailbox and nothing is sent to Sepia. Others still see data: your mail provider carries the letters, and the AI provider you choose sees what the agent reads, unless you run the model on your own computer.">
     <div class="acts">
       <a class="btn btn--ink" href={REPO_URL} target="_blank" rel="noopener noreferrer"><GitHubMark size={15} />Get it on GitHub</a>
       <a class="btn btn--ghost" {...cta('site-self-host')}>{ctaLabel('Try the hosted audit', 'Join the hosted waitlist')}</a>
@@ -60,12 +61,13 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
       </div>
       <div class="prose">
         <h3>Same agent, different trade-offs</h3>
-        <p>Self-hosted Sepia uses the same letters, rules and dashboard as the hosted plans. What you don’t get: the private mailbox we host (you use your own), our servers running around the clock (your computer has to be awake), the iPhone and Android apps (it’s web only), and more than one person per install.</p>
+        <p>Self-hosted Sepia uses the same letters, rules and dashboard as the hosted plans. What you don’t get: the private mailbox we host (you use your own) and our servers running around the clock (your computer has to be awake). One install covers one person today: households are a hosted feature. It is a web app; there are no phone apps for either version yet.</p>
         <h3>What still leaves your computer</h3>
         <p>Your requests go to the brokers, and your name is searched on people-search sites. Unless you use a local model, broker replies, your details and images of web pages go to OpenRouter and the company behind the model you pick. Nothing goes to us.</p>
-        <h3>Where it is rough</h3>
-        <p>Many people-search sites turn away the browser inside Docker: in our test it could read 1 of the 7 sites the audit covers. A browser installed on your computer read all 7, and the guide shows how to use it. Nothing has run start to finish against real brokers yet, so we can’t tell you a success rate.</p>
-        <p>Most people would rather pay {single.price.replace('/year', ' a year')} than run Docker. That’s fine too: <a href="/pricing">see plans</a>.</p>
+        <h3>What works out of the box, and what does not</h3>
+        <p><strong>Letters and replies</strong> work once your mailbox and model are set. <strong>The people-search audit</strong> reads {audit.count} sites with plain code, but most of those sites turn away the browser inside Docker. To read them, run the browser service on your own computer with a visible browser, and pass each site’s human check yourself when one appears. The guide says how.</p>
+        <p><strong>People-search opt-outs</strong> follow <code>PEOPLE_SEARCH_MODE</code> in your <code>.env</code>: <code>dry_run</code> searches and plans but submits nothing, <code>approve</code> submits only the listings you confirmed. Check which one your file has. Opt-outs and broker web forms are in testing and will fail on some sites. Nothing has run start to finish against real brokers yet, so we can’t tell you a success rate.</p>
+        <p>If you would rather not run Docker, the hosted plan is {single.price.replace('/year', ' a year')}: <a href="/pricing">see plans</a>.</p>
         <h3>The license, and the name</h3>
         <p>The code is MIT-licensed: use it, change it, run it for yourself. The name Sepia Privacy and the cuttlefish aren’t part of the license. Running it for yourself as it is, is fine. If you offer a copy to other people, please give it your own name and art.</p>
         <h3>Contributing</h3>
@@ -74,7 +76,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
     </section>
   </div>
 
-  <Cta title="Rather not run Docker?" body={WAITLIST ? 'We run it for you from early 2027. We’ll email you once, when it’s your turn.' : 'The hosted audit is free and shows every listing, with screenshots.'} secondary={{ href: REPO_URL, label: 'GitHub' }} />
+  <Cta title="Rather not run Docker?" body={WAITLIST ? 'We plan to open the hosted version in early 2027 and to email you once when sign-ups open.' : `The hosted audit is free and reads ${audit.count} people-search sites, with screenshots.`} secondary={{ href: REPO_URL, label: 'GitHub' }} />
 </Base>
 
 <style>

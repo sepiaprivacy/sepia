@@ -184,7 +184,7 @@ function Foot({ wide, pad, busy, onPress }: { wide: boolean; pad: number; busy: 
   return (
     <View style={{ backgroundColor: c.bg, borderTopWidth: 1, borderTopColor: c.line, paddingHorizontal: pad, paddingVertical: space.xl, flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'stretch', gap: wide ? space.xxl : space.lg }}>
       <Text variant="callout" tone="muted" style={wide ? { flex: 1 } : undefined}>
-        Sepia opens in early 2027. We’ll email you once, when it’s your turn. This goes to us, never to a broker.
+        Sepia is not open yet. We plan to open in early 2027 and to email you once when sign-ups open. Your address goes to us, never to a broker.
       </Text>
       <Button label="Join the waitlist" loading={busy} onPress={onPress} />
     </View>
@@ -203,7 +203,7 @@ function Done({ pad, big, still }: { pad: number; big: TextStyle; still: boolean
           You’re on the list.
         </Text>
         <Text variant="callout" tone="muted">
-          One email from us, when it’s your turn. Until then, nothing.
+          We plan to send one email, when sign-ups open. Until then, nothing.
         </Text>
       </View>
     </Animated.View>

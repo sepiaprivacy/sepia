@@ -1,8 +1,9 @@
 ---
-// Privacy policy and terms. The shared facts (entity, address, effective date) are in src/lib/legal.ts.
+// Privacy policy and terms. The shared facts (entity, address, effective date) come from the build environment
+// (src/lib/legal.ts). Until all three are set the page carries a notice that it is not yet in force.
 import Base from './Base.astro'
 import PageHead from '../components/PageHead.astro'
-import { legal } from '../lib/legal'
+import { COUNSEL_REVIEWED, legal } from '../lib/legal'
 
 interface Props { title: string; description: string; lede: string }
 const { title, description, lede } = Astro.props
@@ -13,12 +14,21 @@ const { title, description, lede } = Astro.props
     {legal.effective && <p class="label eff">Effective {legal.effective}</p>}
   </PageHead>
   <article class="wrap legal">
-    <div class="prose"><slot /></div>
+    <div class="prose">
+      {(!legal.complete || !COUNSEL_REVIEWED) && (
+        <p class="draft" role="note">
+          {!legal.complete && <><strong>Not in force yet.</strong> Sepia Privacy is not open for sign-ups. Before it opens, this page will name the company that runs the service, its postal address and the date this text takes effect. Until then, a waitlist email address is kept only to tell you when sign-ups open, and is deleted when you ask at {legal.email}. </>}
+          {!COUNSEL_REVIEWED && 'A lawyer has not reviewed this text yet.'}
+        </p>
+      )}
+      <slot />
+    </div>
   </article>
 </Base>
 
 <style>
   .eff { margin-top: 24px; color: var(--faint); }
+  .draft { border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; }
   .legal { padding-block: 72px 112px; }
   .legal .prose { margin-inline: auto; max-width: 44em; }
 </style>

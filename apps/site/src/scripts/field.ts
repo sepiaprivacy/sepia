@@ -36,7 +36,7 @@ export const SHAPES: Record<string, (p: V) => number> = {
     const flap = Math.min(segment(p, -0.86, -0.54, 0, 0.12, 0.035), segment(p, 0.86, -0.54, 0, 0.12, 0.035))
     return cut(b, flap)
   },
-  // 004 it stays gone: an empty ring.
+  // 004 Sepia follows up: an empty ring.
   ring: (p) => Math.abs(circle(p, 0, 0, 0.7)) - 0.035,
   lock: (p) => {
     const body = box(p, 0, 0.3, 0.62, 0.46, 0.05)

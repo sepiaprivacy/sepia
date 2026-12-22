@@ -1,41 +1,61 @@
-// Home page FAQ. Plain text answers so they can also go into FAQPage JSON-LD. Legal statements here need counsel review.
-import { PACE } from '@sepia/brand'
-import { LAWS } from '@sepia/core'
+// Home page FAQ. Plain text answers so they can also go into FAQPage JSON-LD.
+//
+// Every answer describes what the code does today. Numbers come from the data (lib/audit.ts, lib/registry.ts). Nothing
+// here states what a law requires as a fact: until counsel signs the law table (lib/legal.ts COUNSEL_REVIEWED) the
+// answers say what the letters ask for and that the citations are unreviewed.
+import { LAWS, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS } from '@sepia/core'
+import { LIMITS, optOutsSoon, PACE, packetSoon } from '@sepia/brand'
+import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from './audit'
+import { COUNSEL_REVIEWED } from './legal'
 import { coverage } from './registry'
 
-const states = Object.values(LAWS).filter((l) => l.region === 'US' && l.binding).length
+const laws = Object.values(LAWS).filter((l) => l.binding)
+const usStates = laws.filter((l) => l.region === 'US').length
+const review = COUNSEL_REVIEWED ? '' : ' A lawyer has not reviewed those citations yet.'
+const packet = packetSoon()
+  ? 'A prepared complaint packet is coming soon.'
+  : 'Sepia prepares the packet for you: the dated letters, the delivery records, the replies and the regulator’s filing link.'
 
 export const faq = [
   {
     q: 'Is this legal?',
-    a: `Yes. California and ${states - 1} other US states give you the right to ask a business to delete the personal information it holds about you, and to stop selling it. So do the GDPR in Europe and the UK, and PIPEDA in Canada. These laws also let you name an authorized agent to make the request for you. Sepia Privacy sends the request in your name, with your signed permission, and cites the law that applies where you live.`,
+    a: `Asking a company to delete your data is legal everywhere. What the company must do depends on where you live. California’s law is the strongest for this. For ${usStates} US states, the EU, the UK and Canada, Sepia’s letters name the privacy law it relies on.${review} Everywhere else in the US the letter is a polite request, and a broker may decline it. Sepia sends each request in your name, with your signed permission. Sepia is not a law firm and this is not legal advice.`,
   },
   {
     q: 'What is an authorized agent?',
-    a: 'Someone you formally allow to exercise your privacy rights for you. When you start a paid plan you sign a one-page authorization that lets Sepia Privacy send deletion and opt-out requests on your behalf. Brokers may ask to see it; they may not use it as an excuse to demand your ID. You can revoke it at any time, and the agent stops.',
+    a: 'Someone you allow to send privacy requests for you. Before any letter goes out you sign a one-page authorization that lets Sepia send deletion and opt-out requests in your name and handle the replies. The letters themselves are written in your name. A broker may ask you to confirm a request directly. Sepia never sends an identity document for you. You can withdraw the authorization at any time in Settings: that stops all new work at once and is recorded. Pausing the agent stops sending without withdrawing it.',
   },
   {
     q: 'Why not just do it myself?',
-    a: `You can, and the free self-hosted version gives you the same tools. Done by hand it means ${coverage.label} data brokers, each with its own email or web form, a 45-day clock on every one, replies that ask for your driver’s license or say “we could not find you”, and re-checking every few months because listings come back. Sepia does that work every day and keeps the receipts.`,
+    a: `You can, and the free self-hosted version gives you the same tools. Done by hand it means ${coverage.label} companies, each with its own email address or web form, a deadline to track where a law sets one, and replies that ask for your driver’s license or say “we could not find you”. Sepia sends the letters, reads the replies and keeps the record.`,
   },
   {
-    q: 'Will brokers email my real inbox?',
-    a: 'No. Sepia gives you a private mailbox that exists only for this. Letters go out from it and brokers reply to it, so your own inbox never gets the replies, and no broker gets your everyday address, one more thing to sell, from us. You see every message in the app.',
+    q: 'Will brokers see my real email address?',
+    a: `Yes, the ones on your profile that are confirmed for letters.${SIGN_IN_EMAIL_IN_LETTERS ? ' This includes the address you sign in with: it is added and confirmed when you sign in, and today it cannot be left out.' : ' The address you sign in with is not one of them unless you add it, and you can take any address off the list.'} Brokers match records by email, so each letter lists those addresses next to your name and city. You see a letter with your own details before anything is sent. What Sepia keeps away from brokers is the conversation: letters go out from a private Sepia mailbox, they ask the broker to reply there, and they tell the broker not to add that mailbox to any record. Sepia never connects to your own inbox.`,
   },
   {
     q: 'Will you ask for my ID or Social Security number?',
-    a: 'Never. We don’t collect it and the agent will not send it. When a broker asks for an ID, Sepia answers with a letter explaining that the broker can verify you against the information it already holds, and that an opt-out of sale needs no verification at all in California. Your birth date is different: it’s optional, and Sepia only sends it to a people-search site that won’t remove you without it, and only as much as that site needs (the year alone when the year will do).',
+    a: `No. Sepia does not collect either and the agent will not send one. When a broker asks for an ID, Sepia answers with a fixed letter that refuses and asks the broker to verify you against what it already holds. Your birth date is different: it is optional. It helps tell you apart from people with your name, and it goes to a people-search site only when that site’s search or opt-out form calls for it, at the precision the site needs (the year alone when the year will do). The AI model that fills that form sees it too.${optOutsSoon() ? ' The hosted service does not send those opt-outs yet.' : ''}`,
   },
   {
     q: 'What about my family?',
-    a: 'Sepia Family covers up to four people in one household, each with their own profile, letters and private mailbox. Every adult signs their own authorization. You see the whole household’s progress in one place.',
+    a: 'Sepia Family covers up to four people in one household, each with their own profile, letters and private mailbox. Every adult signs their own authorization. A parent or guardian signs for a child.',
   },
   {
     q: 'How long does it take?',
-    a: `Letters start going out the day you approve them: ${PACE.yearly.lettersPerDay} a day on a yearly plan, ${PACE.monthly.lettersPerDay} a day on a monthly plan. Most brokers answer within their legal deadline, usually 45 days in the US. Some confirm in days; the stubborn ones get a reminder, a final notice, and then a complaint packet you can file with the regulator. People-search listings are re-scanned every month and re-removed if they come back.`,
+    a: `Letters start the day you approve them, up to ${LETTERS_PER_DAY} a day on a yearly plan and ${PACE.monthly.lettersPerDay} a day on a plan paid by the month. At the yearly pace the first letters to the ${coverage.emailLabel} companies that take email need about ${weeksToWriteAll} weeks or more. Where a privacy law applies, the letter states the deadline, usually 45 days in the US. If the broker stays quiet, Sepia sends a reminder the day after the deadline and a final notice ${REMINDER_GRACE_DAYS} days later. If that is ignored too, ${NOTICE_GRACE_DAYS} days later the request goes into a complaint packet. You file complaints yourself; Sepia never files one in your name. ${packet}`,
+  },
+  {
+    q: 'What does the free audit check?',
+    a: `It starts as soon as you give your name and where you live, before you sign anything. It reads ${audit.count} people-search sites with plain code: ${audit.list}. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you.${AUDIT_MAY_USE_AI ? ' If a listing is unclear, an AI model may open it to tell people with your name apart.' : ' No AI model is used for the free audit.'} Your report also names the other ${audit.notScanned} sites in Sepia’s catalog and says they were not scanned. A clean result does not prove you are not listed anywhere.`,
+  },
+  {
+    q: 'What can’t Sepia do yet?',
+    // The same list the pricing page, the walkthrough and the app print (a test holds every surface to it).
+    a: `${LIMITS.join(' ')} Web forms are built and in testing, so they may fail on a site. The pricing page lists every feature and marks what is in testing or coming soon.`,
   },
   {
     q: 'Can I see what the agent is doing?',
-    a: 'All of it. Every letter, every reply, every form it filled (with a screenshot) and every decision is in your dashboard, in order. You can pause the agent, export everything, or delete your account and all of its data.',
+    a: 'Yes. Every letter, every reply, every form it tried (with a screenshot) and every step is in your dashboard, in order. You can pause the agent, download your data, or delete your account.',
   },
 ]

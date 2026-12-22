@@ -34,3 +34,9 @@ export const FIELD_SITES: FieldSite[] = [
   ]
  }
 ]
+
+/** The people-search sites the free audit reads today (plain code, no account). Never type this number into copy. */
+export const AUDIT_SITES: string[] = ["Spokeo","MyLife","411.com","US Phone Book","menstoppingviolence.org people directory","National Public Data","FreePeopleDirectory"]
+
+/** Active people-search sites in the catalog: the report names every one, scanned or not. */
+export const CATALOG_SITE_COUNT = 46

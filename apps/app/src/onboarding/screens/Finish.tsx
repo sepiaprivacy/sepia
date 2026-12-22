@@ -284,7 +284,7 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
           <Sepia pose="celebrating" size={200} />
           <Reveal delay={200}>
             <Text variant="display" center>
-              {who.dep ? `${who.first} is protected.` : `You're all set, ${first}.`}
+              {who.dep ? `${who.first} is set up.` : `You're all set, ${first}.`}
             </Text>
           </Reveal>
           <Reveal delay={450}>

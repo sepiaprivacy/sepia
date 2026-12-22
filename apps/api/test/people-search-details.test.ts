@@ -40,7 +40,7 @@ describe.skipIf(!DATABASE_URL)('people-search details', () => {
     expect(waiting).toMatchObject({ status: 'manual', needs: 'birthYear', approved: true })
     const task = (await tasks()).find((t) => t.kind === 'add_detail')!
     expect(task.title).toBe('MyLife won’t remove you without your birth year. Add it?')
-    expect(task.body).toMatch(/only that site gets it, and only the year/)
+    expect(task.body).toMatch(/only that one gets it, and only the year\. The AI model that fills that form sees it too/)
     expect((await report()).sites.find((s) => s.siteId === 'mylife')?.listings[0]?.needs).toBe('birthYear')
 
     // Adding something else does not resume it.
