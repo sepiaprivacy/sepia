@@ -10,8 +10,14 @@ export type JurisdictionId =
   | 'eu' | 'uk' | 'canada'
 
 export interface Regulator {
+  /** As a label on a line of its own: "California Privacy Protection Agency". */
   name: string
   url: string
+  /**
+   * True when the name describes the regulator instead of naming it (which authority it is depends on the country).
+   * In a sentence it then takes "my" or "your", never "the".
+   */
+  descriptive?: true
 }
 
 export interface Law {
@@ -76,7 +82,7 @@ export const LAWS: Record<JurisdictionId, Law> = {
   eu: {
     id: 'eu', place: 'European Union', region: 'EU', name: 'General Data Protection Regulation', short: 'GDPR',
     deleteCite: 'Article 17 GDPR', optOutCite: 'Article 21 GDPR', responseDays: 30, extensionDays: 60,
-    regulator: { name: 'your national data protection authority', url: 'https://www.edpb.europa.eu/about-edpb/about-edpb/members_en' }, binding: true, verified: false,
+    regulator: { name: 'National data protection authority', url: 'https://www.edpb.europa.eu/about-edpb/about-edpb/members_en', descriptive: true }, binding: true, verified: false,
   },
   uk: {
     id: 'uk', place: 'United Kingdom', region: 'UK', name: 'UK General Data Protection Regulation', short: 'UK GDPR',
@@ -94,6 +100,16 @@ export function law(id: JurisdictionId): Law {
   const found = LAWS[id]
   if (!found) throw new Error(`Unknown jurisdiction: ${id}`)
   return found
+}
+
+/**
+ * The regulator inside a sentence, article included: "the Colorado Attorney General", "my national data protection
+ * authority". `whose` is who speaks of it: "my" in a letter, "your" in text written to the person. Write
+ * "with ${regulatorIn(l, 'my')}", never "with the ${l.regulator.name}".
+ */
+export function regulatorIn(l: Law, whose: 'my' | 'your'): string {
+  const { name, descriptive } = l.regulator
+  return descriptive ? `${whose} ${name.charAt(0).toLowerCase()}${name.slice(1)}` : `the ${name}`
 }
 
 /**
