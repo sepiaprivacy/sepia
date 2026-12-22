@@ -2,6 +2,7 @@
 // for one profile without stopping its letters, a turn that keeps failing backs off, and a monthly plan works at the
 // monthly pace.
 
+import { newRequest } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
 import { checkBudget, SPEND_CAP_EVENT } from '../src/budget.ts'
 import { readConfig } from '../src/config.ts'
@@ -197,6 +198,15 @@ describe('pacing by how the plan is paid', () => {
     expect(await run('monthly')).toBe(2)
     expect(await run('yearly')).toBe(4)
     expect(await run(null)).toBe(4)
+  })
+
+  it('whatever the pace, the most-requested brokers hear first, also when drafts were written at onboarding', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '2' } })
+    // As onboarding seeds them: one draft per broker, which the store hands back in id order (acme first).
+    for (const [n, id] of ['acme', 'bigbroker', 'datacorp', 'peoplefind', 'smallfry'].entries()) await s.store.saveRequest(USER, newRequest(`req-0000000${n}`, id, 'us-ca', 'email'))
+    s.model.queue(call('send_letters', { count: 2 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.mail.sent.map((m) => m.to)).toEqual(['privacy@bigbroker.com', 'privacy@peoplefind.com'])
   })
 
   it('the monthly pace defaults to 3 letters and 1 form a day and is never faster than the yearly pace', () => {
