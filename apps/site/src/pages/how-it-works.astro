@@ -138,7 +138,7 @@ const toc = [
       <section id="forms" class="s">
         <h2 class="s__h">Web forms <span class="label">in testing</span></h2>
         <div class="prose">
-          <p>Some brokers take requests only through a web form, and most people-search sites take opt-outs only through theirs. Sepia has a browser agent that opens the form, fills it with values from your profile and saves a screenshot. It cannot upload files. It may tick a box that says you agree to the site’s privacy policy when the form cannot be sent without it.</p>
+          <p>Some brokers take requests only through a web form, and most people-search sites take opt-outs only through theirs. Sepia has a browser agent that opens the form, fills it with values from your profile and saves a screenshot. It cannot upload files. It may tick a box such as “I am authorized to act for this person” or “I agree to the privacy policy”, and nothing that would be untrue.</p>
           <p>This part is built and in testing. It has not yet been proven on enough real sites to promise a result, and many sites block automated browsers or put a human check (CAPTCHA) in the way. Sepia cannot promise to get through one. When a form fails, the attempt is recorded with what happened, tried again later, and tracked so we can fix it.</p>
           <p>For a people-search site, the hosted service sends an opt-out only for a listing you confirmed is you. Some opt-outs end in a phone call, a text message or an account on the site{audit.handOff.length > 0 && ` (${audit.handOff.join(', ')} today)`}. Sepia cannot do those yet and tells you so.</p>
         </div>
