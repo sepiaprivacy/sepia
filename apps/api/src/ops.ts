@@ -1,8 +1,9 @@
 // Operations: what the operator must learn without a customer telling them, and the one switch for an incident.
 //
-// The health check (pg-boss `ops-check`, every 10 minutes) looks at the job queue, the model, the mail webhooks, the
-// nightly backup, the browser service and the disk, and emails OPERATOR_EMAIL when something is wrong: one email when
-// a problem starts, a reminder every OPS_ALERT_REPEAT_HOURS while it lasts, and one when everything is fine again.
+// The health check (pg-boss `ops-check`, every 10 minutes) looks at the job queue, the model, spend, the API's own
+// error log, the mail webhooks, the nightly backup, the browser service and the disk, and emails OPERATOR_EMAIL when
+// something is wrong: one email when a problem starts, a reminder every OPS_ALERT_REPEAT_HOURS while it lasts, and
+// one when everything is fine again.
 // Alerts name queues, counts and times. Never a customer.
 //
 // The switch ("hold outgoing letters"): OUTBOUND_PAUSED=1 in the environment, or `pnpm --filter @sepia/api ops
@@ -16,6 +17,7 @@ import { statfs } from 'node:fs/promises'
 import type { MailDriver } from '@sepia/contracts'
 import { heartbeatKey } from '@sepia/db'
 import { QUEUES } from './jobs.ts'
+import { errorsSince } from './log.ts'
 import type { Deps } from './wiring.ts'
 
 const MINUTE = 60_000
@@ -29,10 +31,17 @@ const WATCH_START_KEY = 'ops_watch_started'
 export const HEARTBEAT = { inbound: 'inbound-webhook', delivery: 'delivery-webhook', backup: 'backup' } as const
 
 /**
- * Event kinds the check counts. `spend`: a profile's AI work was stopped by a spend limit (per turn today; the
- * monthly and yearly caps must write one of these kinds when they stop a profile, so the operator sees it here).
+ * Event kinds the check counts.
+ *   turnBudget  one turn reached its own cost or step limit (the agent writes `agent_budget`). Normal now and then;
+ *               many in a day means a customer is burning money hour after hour.
+ *   spendCap    a profile reached its monthly or yearly AI spend cap and its AI work was stopped. Whatever enforces
+ *               the cap writes one `spend_cap` event for the profile when it stops it, so the operator sees it here.
  */
-export const WATCHED_EVENTS = { ai: ['agent_error'], spend: ['agent_budget', 'spend_cap'], letters: ['letter_failed'] } as const
+export const WATCHED_EVENTS = { ai: ['agent_error'], turnBudget: ['agent_budget'], spendCap: ['spend_cap'], letters: ['letter_failed'] } as const
+/** Turns stopped by their own limit in 24 hours before it is worth an email. */
+const TURN_BUDGET_STOPS = 5
+/** The alert's own log line, and the line about a missing OPERATOR_EMAIL: not errors to alert about again. */
+const OWN_ERRORS = new Set(['ops alert', 'ops alerts cannot be emailed: OPERATOR_EMAIL is not set', 'ops alert email failed'])
 
 export class OutboundPausedError extends Error {
   constructor() {
@@ -107,6 +116,8 @@ export interface OpsProbes {
   fetch?: typeof fetch
   /** Percent of the data disk in use, or null when it cannot be read. */
   diskPercent?: () => Promise<number | null>
+  /** Error lines logged in the last hour, by message. Defaults to this process's own (log.ts). */
+  errors?: () => Record<string, number>
 }
 
 const num = (raw: string | undefined, fallback: number, min: number, max: number) => {
@@ -134,7 +145,7 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
   const { env, store } = deps
   const alerts: OpsAlert[] = []
   const add = (id: string, title: string, detail: string) => alerts.push({ id, title, detail })
-  const counts = await store.opsCounts({ since: now - 24 * HOUR, eventKinds: [...WATCHED_EVENTS.ai, ...WATCHED_EVENTS.spend, ...WATCHED_EVENTS.letters] })
+  const counts = await store.opsCounts({ since: now - 24 * HOUR, eventKinds: [...WATCHED_EVENTS.ai, ...WATCHED_EVENTS.turnBudget, ...WATCHED_EVENTS.spendCap, ...WATCHED_EVENTS.letters] })
   const lastHour = await store.opsCounts({ since: now - HOUR, eventKinds: WATCHED_EVENTS.ai })
   const sum = (c: typeof counts, kinds: readonly string[], field: 'n' | 'profiles') => kinds.reduce((t, k) => t + (c.events[k]?.[field] ?? 0), 0)
   // How long this check has been watching: a fresh install has no "last daily run" yet, which is not a failure.
@@ -157,7 +168,13 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
   // ── the model, letters, spend ──
   if (sum(lastHour, WATCHED_EVENTS.ai, 'n') >= 3) add('ai_failing', 'AI calls are failing', `${sum(lastHour, WATCHED_EVENTS.ai, 'n')} agent turns stopped on a model error in the last hour (${sum(lastHour, WATCHED_EVENTS.ai, 'profiles')} profiles). Check the OpenRouter key, credit and provider settings.`)
   if (sum(counts, WATCHED_EVENTS.letters, 'n') > 0) add('letters_failing', 'Letters failed to send', `${sum(counts, WATCHED_EVENTS.letters, 'n')} letters could not be sent in the last 24 hours (${sum(counts, WATCHED_EVENTS.letters, 'profiles')} profiles). Check the mail provider.`)
-  if (sum(counts, WATCHED_EVENTS.spend, 'n') > 0) add('spend_stop', 'An AI spend limit was reached', `AI work was stopped by a spend limit ${sum(counts, WATCHED_EVENTS.spend, 'n')} times in the last 24 hours (${sum(counts, WATCHED_EVENTS.spend, 'profiles')} profiles). Work that needs no model continues.`)
+  if (sum(counts, WATCHED_EVENTS.spendCap, 'n') > 0) add('spend_stop', 'An AI spend cap was reached', `AI work was stopped for ${sum(counts, WATCHED_EVENTS.spendCap, 'profiles')} profiles that reached their spend cap in the last 24 hours. Work that needs no model continues for them.`)
+  if (sum(counts, WATCHED_EVENTS.turnBudget, 'n') >= TURN_BUDGET_STOPS) add('turn_budget', 'Turns keep hitting their cost limit', `${sum(counts, WATCHED_EVENTS.turnBudget, 'n')} agent turns stopped at their cost or step limit in the last 24 hours (${sum(counts, WATCHED_EVENTS.turnBudget, 'profiles')} profiles). Each is tried again an hour later, so this costs money until it is fixed.`)
+
+  // ── errors in the log: nobody reads the log, so a run of them becomes an alert ──
+  const logged = Object.entries(probes.errors ? probes.errors() : errorsSince(now - HOUR)).filter(([msg]) => !OWN_ERRORS.has(msg))
+  const loggedTotal = logged.reduce((t, [, n]) => t + n, 0)
+  if (loggedTotal >= num(env.raw.OPS_ERRORS_PER_HOUR, 3, 1, 10_000)) add('errors_logged', 'The API is logging errors', `${loggedTotal} errors in the last hour: ${logged.sort((a, b) => b[1] - a[1]).slice(0, 5).map(([msg, n]) => `"${msg}" ${n}`).join(', ')}. See the API container's log.`)
 
   // ── mail webhooks: silence is the failure ──
   const beat = async (name: string) => {
