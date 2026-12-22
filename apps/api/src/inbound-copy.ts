@@ -7,12 +7,13 @@
 // An original that is still in the bucket is therefore one the API has not handled: it was down, or handling failed.
 // Amazon delivers the notification again for about an hour (infra/tofu/ses.tf). After that nothing would ever tell
 // the API about the message, so `collectUnhandled` (run with the health check, every 10 minutes) reads what is left
-// in the bucket straight from there, handles it like any other inbound mail and deletes it. A broker's reply that
-// arrived during an outage is picked up when the API is back. The bucket's lifecycle rule
+// in the bucket straight from there, puts it through the inbound pipeline and deletes it. A broker's reply that
+// arrived during an outage is kept and reaches the customer when the API is back (as unverified mail unless
+// INBOUND_TRUST_STORED_VERDICTS is on: see storedVerdicts). The bucket's lifecycle rule
 // (`inbound_retention_days`, infra/tofu/variables.tf) is the outer limit for anything that cannot be handled at all.
 
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3'
-import { parseInbound } from '@sepia/mail'
+import { parseInbound, verdictsFromAuthenticationResults } from '@sepia/mail'
 import { handleInbound } from './inbound.ts'
 import type { Deps } from './wiring.ts'
 
@@ -88,23 +89,44 @@ export function createInboundCopies(raw: NodeJS.ProcessEnv, deleteObject?: (buck
 }
 
 /**
+ * SPF and DKIM for a message read from the bucket. The webhook gets Amazon's verdicts in a signed notification; a
+ * stored message only has headers, and headers can be written by the sender. So by default nothing is taken from
+ * them: the message is stored as unverified and goes to the customer as "a message we could not verify", like any
+ * other mail that fails the sender check. It is kept, never acted on by the agent.
+ *
+ * INBOUND_TRUST_STORED_VERDICTS=1 reads the verdicts from the `Authentication-Results: amazonses.com` header instead,
+ * which lets such a reply be handled without the customer. Turn it on only after checking, on a real object in your
+ * inbound bucket, that Amazon puts that header above everything the sender wrote: the top-most one is what is read.
+ * (SES writes the sender as `envelope-from=`, which is mapped to the usual `smtp.mailfrom=`.)
+ */
+function storedVerdicts(trust: boolean): Parameters<typeof parseInbound>[1]['auth'] {
+  if (!trust) return { spf: 'unknown', dkim: 'unknown' }
+  return (parsed, fromDomain) => {
+    const headers = parsed.headerLines.flatMap((h, index) =>
+      h.key.toLowerCase() === 'authentication-results' ? [{ index, value: h.line.slice(h.line.indexOf(':') + 1).replace(/\r?\n[ \t]+/g, ' ').replace(/;\s*envelope-from=/gi, ' smtp.mailfrom=').trim() }] : [],
+    )
+    const v = verdictsFromAuthenticationResults(headers, fromDomain)
+    return v.authservId === 'amazonses.com' ? { spf: v.spf, dkim: v.dkim } : { spf: 'unknown', dkim: 'unknown' }
+  }
+}
+
+/**
  * Handle the inbound mail Amazon stopped trying to deliver. Each message goes through the same pipeline as a
- * delivered one (`handleInbound`: mailbox lookup, the sender check, storage under our key, an agent turn). Who sent
- * it is judged from the Authentication-Results header SES puts on top of the stored message, the way the IMAP driver
- * does it: aligned with the visible sender, top-most header only. One message that cannot be handled is logged and
- * left for the next run; it does not stop the others.
+ * delivered one (`handleInbound`: mailbox lookup, the sender check, storage under our key, an agent turn). One
+ * message that cannot be handled is logged and left for the next run; it does not stop the others.
  */
 export async function collectUnhandled(deps: Deps, now = Date.now(), limit = 50): Promise<{ found: number; handled: number }> {
   const copies = deps.inboundCopies
   if (!copies) return { found: 0, handled: 0 }
   const domain = deps.env.mailDomain.toLowerCase()
+  const auth = storedVerdicts(/^(on|1|true|yes)$/i.test(deps.env.raw.INBOUND_TRUST_STORED_VERDICTS?.trim() ?? ''))
   const left = await copies.leftBehind(now - UNHANDLED_AFTER_MS, limit)
   let handled = 0
   for (const { key, at } of left) {
     try {
       const raw = key.endsWith(SETUP_OBJECT) ? null : await copies.read(key)
       if (raw) {
-        const mail = await parseInbound(raw, { isOurs: (a) => a.toLowerCase().endsWith(`@${domain}`), receivedAt: at, auth: 'authentication-results' })
+        const mail = await parseInbound(raw, { isOurs: (a) => a.toLowerCase().endsWith(`@${domain}`), receivedAt: at, auth })
         await handleInbound(deps, mail)
       }
       await copies.removeKey(key)
