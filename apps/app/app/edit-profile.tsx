@@ -198,7 +198,7 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
               </View>
             }
           >
-            The name is changed, and people-search sites are being searched again under it. Did {who ?? 'you'} really go by “{formerNote}”? Then listings under that name are still {who ? 'theirs' : 'yours'} to remove.
+            The name is changed. Listings found under the old name are no longer treated as {who ? 'theirs' : 'yours'}, and people-search sites are searched again under the new one. Did {who ?? 'you'} really go by “{formerNote}”? Then keep it as a former name: later searches look for it too, and on the People-search screen you can say which of the earlier listings are {who ? 'theirs' : 'yours'}.
           </Notice>
         ) : null}
         {!open ? (
