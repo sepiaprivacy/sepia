@@ -247,13 +247,14 @@ class GuardedTools(Tools):
 				if not keys_are_control_keys(keys):
 					self.blocked_inputs += 1
 					return ActionResult(error='send_keys may only press one key or one shortcut per call (Enter, Tab, Escape, an arrow, Control+a). Use input with an allowed value to type text.')
-				if keys.strip().lower() == 'enter':
+				if self._url_guard is None and keys.strip().lower() == 'enter':
 					await self._note_press(browser_session)
 			if name == 'click':
 				if self._own_mode and await challenge_present(browser_session):
 					self.blocked_inputs += 1
 					return ActionResult(error='A human check is on the page. Do not click or type into it; call wait_for_person and let the person pass it.')
-				if await self._is_button(params.get('index'), browser_session):
+				# Form jobs only: a search submits nothing, so there is no press to keep evidence of.
+				if self._url_guard is None and await self._is_button(params.get('index'), browser_session):
 					await self._note_press(browser_session)
 			if name == 'navigate' and self._url_guard:
 				reason = self._url_guard(str(params.get('url', '')))

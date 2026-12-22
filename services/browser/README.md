@@ -92,7 +92,7 @@ once, whatever happens to the connection:
 - A second `POST /fill` with the same key joins the running job, or gets the stored result. It never starts the form
   again.
 - `GET /fill/{jobKey}` returns the result (`200`), `202` while the job is queued or running, `404` for an unknown key.
-  Results are kept in memory for two hours (the newest 64).
+  Results are kept in memory for 30 minutes (the newest 16).
 
 ### What comes back
 
