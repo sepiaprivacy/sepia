@@ -11,7 +11,7 @@
 #   4. Setup works through the API: profile, then an address confirmed by an email that really goes out over SMTP
 #      and is really read back over IMAP, up to the "Approve your first letters" card.
 #   5. The mailbox check reports the mailbox as working, the web app is served and carries the local token, and
-#      the browser container holds none of the secrets.
+#      the browser container holds none of the secrets, refuses private addresses and refuses other host names.
 #
 # What it never does: approve the first letters. That would write to real brokers and search real people-search
 # sites. No model is called either: the model endpoint points at a closed local port.
@@ -56,7 +56,12 @@ cleanup() {
     echo "  Take it down:  COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE docker compose --profile self down -v && rm .env"
   else
     # Only this run's own project, volumes, images and .env (and the own-browser service, if this run started it).
-    if [ -f .data/own-browser.pid ]; then kill "$(cat .data/own-browser.pid)" 2>/dev/null || true; rm -f .data/own-browser.pid .data/own-browser.log; fi
+    if [ -f .data/own-browser.pid ]; then
+      own="$(cat .data/own-browser.pid 2>/dev/null || true)"
+      # Only if that process really is the browser service (as scripts/dev.sh checks): never some other program.
+      case "$(ps -ww -p "${own:-0}" -o command= 2>/dev/null || true)" in *'uvicorn app.main:app'*) kill "$own" 2>/dev/null || true ;; esac
+      rm -f .data/own-browser.pid .data/own-browser.log
+    fi
     docker compose --profile self down -v --remove-orphans >/dev/null 2>&1 || true
     docker image rm sepia-smoke-api:local sepia-smoke-browser:local sepia-smoke-web:local >/dev/null 2>&1 || true
     if [ -f .env ] && grep -qF "$MARK" .env; then rm -f .env; fi
@@ -97,6 +102,9 @@ expect "asks for a model: an OpenRouter key or a local model" "$first" "*OPENROU
 # shellcheck disable=SC2012  # ls is the portable way to read permission bits (stat differs on macOS and Linux)
 [ "$(ls -l .env | cut -c1-10)" = "-rw-------" ] || fail ".env is not readable by the owner only"
 pass ".env is readable by the owner only"
+# Without this line a self-hosted Sepia stays on dry_run and never submits a people-search opt-out.
+grep -qx 'PEOPLE_SEARCH_MODE=approve' .env || fail "the first run did not set people-search to approve"
+pass "people-search opt-outs are set to approve (submitted after you confirm a listing)"
 TOKEN="$(grep -E '^SELF_API_TOKEN=' .env | cut -d= -f2-)"
 [ "${#TOKEN}" -ge 32 ] || fail "no local token was generated"
 pass "a local token was generated"
@@ -112,12 +120,15 @@ set_env MODEL_BASE_URL http://127.0.0.1:9/v1; set_env AGENT_MODEL smoke-none
 # Belt and braces: even a letter sent by mistake would go to the throwaway server's own mailbox.
 set_env MAIL_REDIRECT_TO "$SELF"
 set_env PUBLIC_URL "$API"; set_env EXPO_PUBLIC_API_URL "$API"; set_env APP_URL "$WEB"
+started="$(mktemp)"
 if [ "${SMOKE_OWN_BROWSER:-}" = 1 ]; then
   [ ! -f .data/own-browser.pid ] || fail "an own-browser service from a real install is recorded in .data/own-browser.pid; stop it first"
-  scripts/dev.sh --self --own-browser
+  scripts/dev.sh --self --own-browser 2>&1 | tee "$started"
 else
-  scripts/dev.sh --self
+  scripts/dev.sh --self 2>&1 | tee "$started"
 fi
+second="$(cat "$started")"; rm -f "$started"
+expect "says which version is starting" "$second" "*Starting Sepia 0.*(mode: self, profiles: self)*"
 expect "health answers in self mode" "$(curl -fsS "$API/api/health")" '*"ok":true*"mode":"self"*'
 
 # ── 3. only this computer's own app may use the API ──────────────────────────────────────────────
@@ -185,7 +196,10 @@ if [ "${SMOKE_OWN_BROWSER:-}" = 1 ]; then
   reach="$(docker compose --profile self exec -T api node -e "fetch(process.env.BROWSER_URL + '/health').then(async (r) => console.log(process.env.BROWSER_URL, r.status, await r.text())).catch((e) => console.log('unreachable', String(e)))")"
   expect "the API reaches your own browser service" "$reach" "http://host.docker.internal:${OWN_BROWSER_PORT} 200 *\"ok\":true*"
 fi
-expect "the browser refuses private addresses in self mode" "$(docker compose --profile self exec -T browser env | grep '^BROWSER_BLOCK_PRIVATE=')" 'BROWSER_BLOCK_PRIVATE=true'
+# Asked of the service itself, not read from the variable: the script sets no BROWSER_BLOCK_PRIVATE, so this is what a
+# plain `docker compose up -d` of the same .env gives too.
+expect "the browser refuses private addresses in self mode" "$(docker compose --profile self exec -T browser /app/.venv/bin/python -c 'from app.config import Settings; print(Settings.from_env().block_private)')" 'True*'
+expect "the browser service refuses another host name (DNS rebinding)" "$(curl -sS -o /dev/null -w '%{http_code}' -H 'host: evil.example' "http://localhost:${BROWSER_PORT}/health")" 400
 
 echo
 say "Self-host smoke test passed"

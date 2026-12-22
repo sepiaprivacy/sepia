@@ -23,11 +23,25 @@ warn() { printf '\033[33mnote:\033[0m %s\n' "$*"; }
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # The browser service started by --own-browser runs on this computer, outside Docker; stop it with the stack.
-stop_own_browser() {
-  [ -f "$own_pidfile" ] || return 0
+# own_pid prints its process id, and fails when it is not running. The pid file alone is not proof: after a reboot
+# or a crash the same number can belong to any other program, which must be neither trusted nor stopped. (-ww: the
+# whole command line, or a long path in front cuts off the part we look for.)
+own_pid() {
   local pid
-  pid="$(cat "$own_pidfile")"
-  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then kill "$pid" 2>/dev/null || true; fi
+  [ -f "$own_pidfile" ] || return 1
+  pid="$(cat "$own_pidfile" 2>/dev/null || true)"
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  case "$(ps -ww -p "$pid" -o command= 2>/dev/null || true)" in *'uvicorn app.main:app'*) ;; *) return 1 ;; esac
+  printf '%s' "$pid"
+}
+stop_own_browser() {
+  local pid
+  if pid="$(own_pid)"; then
+    kill "$pid" 2>/dev/null || true
+    # Wait until it is gone, so a restart finds its port free.
+    for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+  fi
   rm -f "$own_pidfile"
 }
 
@@ -67,7 +81,7 @@ set_env() {
   rm -f "$tmp"
 }
 get_env() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
-# from_env KEY — the value this run uses: the shell's, else .env's.
+# from_env <key>: the value this run uses: the shell's, else .env's.
 from_env() { local v="${!1:-}"; [ -n "$v" ] || v="$(get_env "$1")"; printf '%s' "$v"; }
 
 # ── .env ──────────────────────────────────────────────────────────────────────────────────────────
@@ -104,9 +118,6 @@ if [ "$mode" = self ]; then
   export MODE=self EXPO_PUBLIC_MODE=self MAIL_DRIVER=smtp COMPOSE_PROFILES=self API_BIND=127.0.0.1
   # Self mode has no sign-in: the API asks for this token on every request and the web app is built with it.
   [ -n "$(get_env SELF_API_TOKEN)" ] || set_env SELF_API_TOKEN "$(openssl rand -hex 32)"
-  # The browser opens sites it does not control: keep it away from addresses on this computer and network.
-  BROWSER_BLOCK_PRIVATE="$(from_env BROWSER_BLOCK_PRIVATE)"
-  export BROWSER_BLOCK_PRIVATE="${BROWSER_BLOCK_PRIVATE:-true}"
   missing=()
   for key in SMTP_HOST SMTP_USER SMTP_PASS IMAP_HOST IMAP_USER IMAP_PASS SELF_MAILBOX; do
     [ -n "$(get_env "$key")" ] || missing+=("$key")
@@ -143,29 +154,40 @@ start_own_browser() {
     [ -n "$bind" ] || die "Could not find the Docker bridge address. Start the browser service yourself (docs/self-host.md)."
   fi
   mkdir -p .data
-  if [ -f "$own_pidfile" ] && kill -0 "$(cat "$own_pidfile")" 2>/dev/null; then
-    say "Your own browser service is already running (pid $(cat "$own_pidfile"))"
-  else
-    say "Starting the browser service on this computer (${bind}:${port})"
-    (cd services/browser && uv sync --quiet) || die "uv sync failed in services/browser."
-    # Only the settings the browser service needs, as in docker-compose.yml. Inside Docker the model server is
-    # host.docker.internal; from here it is this computer.
-    local model_url
-    model_url="$(from_env MODEL_BASE_URL | sed 's/host\.docker\.internal/127.0.0.1/')"
-    (
-      cd services/browser
-      BROWSER_PROVIDER=own BROWSER_BLOCK_PRIVATE="$BROWSER_BLOCK_PRIVATE" \
-        OPENROUTER_API_KEY="$(from_env OPENROUTER_API_KEY)" MODEL_BASE_URL="$model_url" MODEL_API_KEY="$(from_env MODEL_API_KEY)" \
-        BROWSER_MODEL="$(from_env BROWSER_MODEL)" BROWSER_OWN_PROFILE_DIR="$(from_env BROWSER_OWN_PROFILE_DIR)" \
-        BROWSER_EXECUTABLE_PATH="$(from_env BROWSER_EXECUTABLE_PATH)" BROWSER_PERSON_WAIT_SECONDS="$(from_env BROWSER_PERSON_WAIT_SECONDS)" \
-        nohup uv run uvicorn app.main:app --host "$bind" --port "$port" > "$ROOT/$own_log" 2>&1 &
-      echo $! > "$ROOT/$own_pidfile"
-    )
-    for _ in $(seq 1 30); do
+  # Always a fresh start: one left from an earlier run may have been started with settings .env no longer has.
+  stop_own_browser
+  say "Starting the browser service on this computer (${bind}:${port})"
+  (cd services/browser && uv sync --quiet) || die "uv sync failed in services/browser."
+  # Only the settings the browser service needs, as in docker-compose.yml. MODE=self makes it refuse addresses on
+  # this computer and network unless BROWSER_BLOCK_PRIVATE says otherwise. Inside Docker the model server is
+  # host.docker.internal; from here it is this computer.
+  local model_url
+  model_url="$(from_env MODEL_BASE_URL | sed 's/host\.docker\.internal/127.0.0.1/')"
+  (
+    cd services/browser
+    # The service writes its own process id before it starts, so the pid file never names a process that is not
+    # (yet) the service.
+    # shellcheck disable=SC2016  # $$ and the arguments are for the inner shell
+    MODE=self BROWSER_PROVIDER=own BROWSER_BLOCK_PRIVATE="$(from_env BROWSER_BLOCK_PRIVATE)" BROWSER_ALLOWED_HOSTS="$(from_env BROWSER_ALLOWED_HOSTS)" \
+      OPENROUTER_API_KEY="$(from_env OPENROUTER_API_KEY)" MODEL_BASE_URL="$model_url" MODEL_API_KEY="$(from_env MODEL_API_KEY)" \
+      BROWSER_MODEL="$(from_env BROWSER_MODEL)" BROWSER_OWN_PROFILE_DIR="$(from_env BROWSER_OWN_PROFILE_DIR)" \
+      BROWSER_EXECUTABLE_PATH="$(from_env BROWSER_EXECUTABLE_PATH)" BROWSER_PERSON_WAIT_SECONDS="$(from_env BROWSER_PERSON_WAIT_SECONDS)" \
+      nohup sh -c 'echo $$ > "$0.tmp" && mv "$0.tmp" "$0" && exec uv run uvicorn app.main:app --host "$1" --port "$2"' \
+      "$ROOT/$own_pidfile" "$bind" "$port" > "$ROOT/$own_log" 2>&1 &
+  )
+  local own_ok=false
+  for _ in $(seq 1 60); do
+    if [ -f "$own_pidfile" ]; then
+      # It must be our process that answers: if it has exited (say the port was taken), whatever answers there is
+      # something else.
+      own_pid >/dev/null || break
       if curl -fsS "http://${bind}:${port}/health" >/dev/null 2>&1; then own_ok=true; break; fi
-      sleep 1
-    done
-    [ "${own_ok:-false}" = true ] || die "The browser service did not start. See $own_log"
+    fi
+    sleep 0.5
+  done
+  if [ "$own_ok" != true ]; then
+    stop_own_browser
+    die "The browser service did not start. See $own_log (if the port is taken, set OWN_BROWSER_PORT in .env)."
   fi
   export COMPOSE_BROWSER_URL="http://host.docker.internal:${port}"
 }
