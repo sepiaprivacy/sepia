@@ -14,6 +14,7 @@ export {
   type FileStore,
   type KnownEmailRecord,
   type StoreOptions,
+  type RemovalHealth,
   type StoredFormRun,
   type StoredMessage,
   type WakeScheduler,

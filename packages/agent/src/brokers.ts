@@ -9,8 +9,6 @@ export interface BrokerDirectory {
    * Leaves out brokers that only serve other places and first-party platforms (the person's own accounts).
    */
   emailable(jurisdiction: JurisdictionId): readonly Broker[]
-  /** How many brokers have no email address (reachable only through a web form). */
-  formOnlyCount(): number
 }
 
 /** Highest delete-request volume first (the brokers most people need to reach), then by id so the order is stable. */
@@ -23,10 +21,8 @@ export function letterOrder(a: BrokerRecord, b: BrokerRecord): number {
 export function createBrokerDirectory(list: readonly BrokerRecord[] = registry): BrokerDirectory {
   const byId = new Map(list.map((b) => [b.id, b]))
   const emailable = list.filter((b) => !!b.email && isLetterBroker(b)).sort(letterOrder)
-  const formOnly = list.filter((b) => !b.email).length
   return {
     get: (id) => byId.get(id),
     emailable: (jurisdiction) => emailable.filter((b) => appliesTo(b, jurisdiction)),
-    formOnlyCount: () => formOnly,
   }
 }

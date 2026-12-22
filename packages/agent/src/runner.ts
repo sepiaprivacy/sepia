@@ -223,7 +223,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const after = await computeDue(turn)
       let followUp: number | null = null
       if (stoppedEarly) followUp = now + HOUR
-      else if (after.approved && after.notContacted + after.drafts.length > 0) followUp = dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR
+      else if (after.approved && after.notContacted + after.drafts.length + after.forms.length + after.formsWaiting > 0) followUp = dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR
       if (followUp !== null && !turn.wakes.some((w) => w > now && w <= followUp!)) {
         await store.scheduleWake(userId, followUp, { type: 'tick' })
         turn.wakes.push(followUp)

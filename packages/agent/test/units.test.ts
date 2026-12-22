@@ -71,10 +71,11 @@ describe('applyEffects', () => {
     await applyEffects(form.effects, { ...ctx, request: form.request, agentRunning: false })
     expect(store.wakes.at(-1)).toEqual({ userId: USER, at: T0 + DAY, trigger: { type: 'deadline', ref: 'req-0000abcd' } })
 
-    // A letter to a broker without an email fails cleanly.
-    const formOnly = brokers.get('formonly')!
-    const reminder = await applyEffects([{ type: 'send', letter: 'reminder' }], { ...ctx, broker: formOnly })
-    expect(reminder[0]).toMatchObject({ ok: false })
+    // A broker without an email is chased through its web form; any other letter to it fails cleanly.
+    const formOnly = { ...ctx, broker: brokers.get('formonly')! }
+    expect((await applyEffects([{ type: 'send', letter: 'reminder' }], formOnly))[0]).toMatchObject({ ok: true })
+    expect(await store.getRequest(USER, 'req-0000abcd')).toMatchObject({ state: 'form_needed' })
+    expect((await applyEffects([{ type: 'send', letter: 'refuse_id' }], formOnly))[0]).toMatchObject({ ok: false })
     expect(store.events.at(-1)).toMatchObject({ kind: 'letter_failed' })
   })
 })
@@ -87,7 +88,6 @@ describe('pieces', () => {
     expect(list.every((b) => !!b.email && (b.only === undefined || b.only.includes('us-ca')))).toBe(true)
     const volumes = list.map((b) => registry.find((r) => r.id === b.id)!.stats?.deleteRequests ?? 0)
     expect([...volumes].sort((a, b) => b - a)).toEqual(volumes)
-    expect(dir.formOnlyCount()).toBe(registry.filter((b) => !b.email).length)
   })
 
   it('documents every reply kind in SKILL.md', () => {

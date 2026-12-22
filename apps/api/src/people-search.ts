@@ -121,9 +121,13 @@ async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: M
 /** Queue a scan. Creates the scan row now so the report shows it running at once. */
 export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger, siteIds?: string[]): Promise<string> {
   const mode = await deps.store.peopleSearchMode(userId)
+  // Sites that turn every search away right now are left out: searching them costs money and finds nothing.
+  const { sites: dead } = await deps.store.deadEnds()
+  if (!siteIds && dead.size) siteIds = scanSites().filter((s) => !dead.has(s.id)).map((s) => s.id)
+  const skipped = trigger === 'retry' ? 0 : scanSites().length - (siteIds?.length ?? scanSites().length)
   const total = siteIds ? siteIds.length : scanSites().length
   const scanId = await deps.store.createScan(userId, { trigger, mode, sitesTotal: total })
-  const summary = { manual: 'You started a people-search scan.', scheduled: 'Scheduled people-search scan started.', retry: `Retrying ${total} people-search site${total === 1 ? '' : 's'} whose search failed.` }[trigger]
+  const summary = { manual: 'You started a people-search scan.', scheduled: 'Scheduled people-search scan started.', retry: `Retrying ${total} people-search site${total === 1 ? '' : 's'} whose search failed.` }[trigger] + (skipped ? ` ${skipped} site${skipped === 1 ? '' : 's'} could not be searched lately and will be tried again within a week.` : '')
   await deps.store.addEvent(userId, { actor: trigger === 'manual' ? 'user' : 'system', kind: 'ps_scan_queued', ref: null, summary, data: { scanId, mode, trigger } })
   await deps.jobs.enqueueScan({ userId, scanId, ...(siteIds ? { siteIds } : {}) })
   return scanId
@@ -135,6 +139,7 @@ export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger
  */
 export async function scheduleScans(deps: Deps, now = Date.now()): Promise<number> {
   const ids = new Set([...(await deps.store.listActiveUserIds()), ...(await deps.store.profilesWithScans())])
+  const { sites: dead } = await deps.store.deadEnds(now)
   let queued = 0
   for (const userId of ids) {
     const customer = await deps.store.getCustomer(userId)
@@ -146,7 +151,7 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
       queued++
       continue
     }
-    const failed = (await deps.store.latestSiteResults(userId)).filter((r) => SEARCH_FAILED.has(r.outcome) && now - r.at >= 20 * HOUR && now - r.at <= RETRY_WINDOW_MS && getSite(r.siteId) && searchable(getSite(r.siteId)!))
+    const failed = (await deps.store.latestSiteResults(userId)).filter((r) => SEARCH_FAILED.has(r.outcome) && !dead.has(r.siteId) && now - r.at >= 20 * HOUR && now - r.at <= RETRY_WINDOW_MS && getSite(r.siteId) && searchable(getSite(r.siteId)!))
     if (failed.length) {
       await startScan(deps, userId, 'retry', failed.map((r) => r.siteId))
       queued++

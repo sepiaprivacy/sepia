@@ -2,13 +2,13 @@
 // change and letter, and returns a short line for the model plus a human-readable summary for the activity feed.
 
 import type { FillResult, ListingNeeds } from '@sepia/contracts'
-import { CLOSED, formValues, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
+import { CLOSED, DAY, formValues, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { applyEffects, bounceRequest, describeOutcomes, isDeadRecipient, sendLetter } from './effects.ts'
 import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
-import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, quoteFound, type InboxItem, type Turn } from './turn.ts'
+import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, formRetryAt, iso, quoteFound, type InboxItem, type Turn } from './turn.ts'
 
 export interface ToolRun {
   ok: boolean
@@ -217,12 +217,13 @@ async function fillOnce(turn: Turn, req: Parameters<Turn['browser']['fill']>[0])
 
 const fillForm = removalTool({
   name: 'fill_form',
-  description: "Have the browser service submit the broker's own web form for a request in form_needed. Code supplies the only values it may type. It tries twice, then hands the form to the customer.",
+  description: "Have the browser service submit the broker's own web form for a request that next_steps lists under web forms. Code supplies the only values it may type, and tries a failed form again on a later day.",
   schema: z.object({ ref: z.string().min(1) }),
   async run({ ref }, turn) {
     const request = await turn.store.getRequest(turn.userId, ref)
     if (!request) return fail(`No request ${ref}.`)
-    if (request.state !== 'form_needed') return fail(`${ref} is ${request.state}, not form_needed. Nothing to fill.`, `Skipped a form: ${ref} does not need one.`, ref)
+    const due = await computeDue(turn)
+    if (!due.forms.some((r) => r.ref === ref)) return fail(`${ref} (${request.state}) has no web form due now. Nothing to fill.`, `Skipped a form: ${ref} has none due.`, ref)
     const ctx = effectContext(turn, request)
     if (!ctx) return fail(`Unknown broker for ${ref}.`)
     const { broker } = ctx
@@ -253,15 +254,13 @@ const fillForm = removalTool({
         return { ok: true, result: `${broker.name}'s form demands an ID document; we never send one. ${describeOutcomes(outcomes)}.`, summary: `${broker.name}'s form demanded ID; refused.`, ref }
       }
     }
-    const last = tries[tries.length - 1]
-    await turn.store.addTask(turn.userId, {
-      ref,
-      kind: 'form_blocked',
-      title: `${broker.name}'s web form needs you`,
-      body: `The form at ${url} could not be submitted after ${tries.length} tries (${tries.map((t) => t.outcome).join(', ')}). ${last?.notes ?? ''}`.trim(),
-      options: ['I submitted it myself', 'Skip this broker'],
-    })
-    return fail(`Could not submit ${broker.name}'s form (${tries.map((t) => t.outcome).join(', ')}). Asked the customer.`, `Could not submit ${broker.name}'s web form; asked the customer.`, ref)
+    // Nobody is asked to do it by hand: it is tried again later, and the operator sees it in `removals` until it works.
+    const attempts = turn.store.formAttempts ? await turn.store.formAttempts(turn.userId) : []
+    const retryAt = formRetryAt(attempts, ref) ?? turn.now + DAY
+    await turn.store.scheduleWake(turn.userId, retryAt, { type: 'tick' })
+    turn.wakes.push(retryAt)
+    const outcomes = tries.map((t) => t.outcome).join(', ')
+    return fail(`Could not submit ${broker.name}'s form (${outcomes}). Code tries it again on ${iso(retryAt)}; nothing more to do now.`, `Could not submit ${broker.name}'s web form yet; trying again on ${iso(retryAt)}.`, ref)
   },
 })
 

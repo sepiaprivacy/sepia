@@ -13,7 +13,7 @@ import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, type HouseholdStore } from './households.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
-import { billingEvents, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
+import { billingEvents, brokerStats, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
@@ -100,6 +100,16 @@ export interface StoredMessage {
   at: number
 }
 
+/** Failures in a row, over all customers, before a form or site is left alone, and for how long. */
+const DEAD_END_FAILURES = 4
+const DEAD_END_MS = 7 * 86_400_000
+
+export interface RemovalHealth {
+  brokers: { brokerId: string; states: Record<string, number>; forms: Record<string, number>; mail: Record<string, number>; lastFormAt: number | null }[]
+  /** People-search sites: opt-outs submitted, and searches or opt-outs that failed. */
+  sites: { siteId: string; submitted: number; failed: number; captcha: number }[]
+}
+
 export interface StoredFormRun {
   id: string
   ref: string
@@ -138,6 +148,15 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   lastOutbound(userId: string, ref: string): Promise<StoredMessage | null>
   // form runs, tasks, events
   listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
+  /** Every web form run for a customer, oldest first (the agent's retry timing). */
+  formAttempts(userId: string): Promise<{ ref: string; outcome: FillResult['outcome']; at: number }[]>
+  /** How removal is going per broker, over all customers: counts and failures only, nobody's details. */
+  removalHealth(): Promise<RemovalHealth>
+  /**
+   * Broker forms and people-search sites that fail for everyone right now, so each customer does not pay to find out
+   * again. One is tried again once its last failure is a week old, and is back in use after one success.
+   */
+  deadEnds(at?: number): Promise<{ brokers: Set<string>; sites: Set<string> }>
   getFormRun(userId: string, id: string): Promise<StoredFormRun | null>
   listTasks(userId: string, status?: Task['status']): Promise<Task[]>
   /** Open tasks; the agent uses these so it never re-asks the customer about the same request. */
@@ -653,6 +672,57 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     async listFormRuns(userId, ref) {
       const rows = await db.select().from(formRuns).where(and(eq(formRuns.userId, userId), eq(formRuns.ref, ref))).orderBy(asc(formRuns.at))
       return rows.map(toFormRun)
+    },
+
+    async formAttempts(userId) {
+      const rows = await db.select({ ref: formRuns.ref, outcome: formRuns.outcome, at: formRuns.at }).from(formRuns).where(eq(formRuns.userId, userId)).orderBy(asc(formRuns.at))
+      return rows.map((r) => ({ ...r, outcome: r.outcome as FillResult['outcome'] }))
+    },
+
+    async deadEnds(at = now()) {
+      // Something else must have worked since those failures began: when nothing works, our browser is what is broken.
+      const dead = (runs: ReturnType<typeof sql>) => sql`
+        with runs as (${runs}),
+          ranked as (select key, ok, at, row_number() over (partition by key order by at desc) as n from runs),
+          recent as (select key, bool_or(ok) as worked, count(*) as n, min(at) as since, max(at) as last from ranked where n <= ${DEAD_END_FAILURES} group by key)
+        select key from recent where not worked and n = ${DEAD_END_FAILURES} and last > ${at - DEAD_END_MS}
+          and exists (select 1 from runs where runs.ok and runs.at >= recent.since)`
+      const [forms, sites] = await Promise.all([
+        // A run with no model never reached the browser. A demand for ID is an answer, not a failure.
+        db.execute<{ key: string }>(dead(sql`select r.broker_id as key, f.outcome in ('submitted', 'needs_id') as ok, f.at from form_runs f join requests r on r.ref = f.ref and r.user_id = f.user_id where f.model <> ''`)),
+        db.execute<{ key: string }>(dead(sql`select site_id as key, outcome in ('found', 'none') as ok, at from people_search_results`)),
+      ])
+      return { brokers: new Set([...forms].map((r) => r.key)), sites: new Set([...sites].map((r) => r.key)) }
+    },
+
+    async removalHealth() {
+      const n = sql<number>`count(*)::int`
+      const [states, forms, mail, sites] = await Promise.all([
+        db.select({ brokerId: requests.brokerId, key: requests.state, n }).from(requests).groupBy(requests.brokerId, requests.state),
+        db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number) }).from(formRuns)
+          .innerJoin(requests, and(eq(requests.ref, formRuns.ref), eq(requests.userId, formRuns.userId))).groupBy(requests.brokerId, formRuns.outcome),
+        db.select({ brokerId: requests.brokerId, key: events.kind, n }).from(events)
+          .innerJoin(requests, and(eq(requests.ref, events.ref), eq(requests.userId, events.userId)))
+          .where(inArray(events.kind, ['letter_failed', 'letter_bounced'])).groupBy(requests.brokerId, events.kind),
+        db.select().from(brokerStats),
+      ])
+      const brokers = new Map<string, RemovalHealth['brokers'][number]>()
+      const at = (brokerId: string) => {
+        let b = brokers.get(brokerId)
+        if (!b) brokers.set(brokerId, (b = { brokerId, states: {}, forms: {}, mail: {}, lastFormAt: null }))
+        return b
+      }
+      for (const r of states) at(r.brokerId).states[r.key] = r.n
+      for (const r of mail) at(r.brokerId).mail[r.key] = r.n
+      for (const r of forms) {
+        const b = at(r.brokerId)
+        b.forms[r.key] = r.n
+        b.lastFormAt = Math.max(b.lastFormAt ?? 0, r.lastAt)
+      }
+      return {
+        brokers: [...brokers.values()],
+        sites: sites.filter((s) => s.brokerId.startsWith('ps:')).map((s) => ({ siteId: s.brokerId.slice(3), submitted: s.formSubmitted, failed: s.formFailed, captcha: s.captchaFailed })),
+      }
     },
 
     async getFormRun(userId, runId) {
