@@ -7,17 +7,20 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .models import FillRequest
+from .models import FillRequest, Missing
 
 
 class FormReport(BaseModel):
-	"""What the agent returns through Browser Use's `done` action (structured output)."""
+	"""What the agent returns through Browser Use's `done` action (structured output). Code then checks it against the
+	page (agent.decide_outcome): `submitted` needs the confirmation to be on the final page, and `needs_id` needs an
+	identity item in `missing`."""
 
 	outcome: Literal['submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed'] = Field(
 		description=(
-			'submitted: you pressed submit once and a confirmation is visible. '
+			'submitted: you pressed submit once and a confirmation is visible (or, on a page opened from a confirmation link, '
+			'the page says the request is confirmed). '
 			'needs_id: a required field or step asks for an ID number, SSN, driver\'s license, passport, a photo, a selfie '
-			'or an identity document, or for a date of birth / birth year that the allowed values do not include. '
+			'or an identity document. A date of birth, phone number or address is NOT an ID: that is blocked. '
 			'blocked: something else stops you (login or account required, payment, a required field whose value was '
 			'not provided, an attestation that would be untrue, a site error or block page). '
 			'captcha_failed: you could not get through the CAPTCHA/human check. '
@@ -26,8 +29,17 @@ class FormReport(BaseModel):
 		)
 	)
 	notes: str = Field(description='One or two short sentences for a human: what you did and what you saw. Max 300 characters.')
-	confirmation: str = Field(default='', description='Confirmation message or reference number shown after submitting, verbatim, if any.')
+	confirmation: str = Field(default='', description='Confirmation message or reference number shown after submitting, copied word for word from the page. Code checks it is really there.')
 	captcha: Literal['none', 'solved', 'failed'] = Field(default='none', description='Whether a CAPTCHA or human check appeared and how it went.')
+	missing: list[Missing] = Field(
+		default_factory=list,
+		description=(
+			'When outcome is needs_id or blocked: what the required field or step asked for that you were not given. '
+			'id_document (an ID upload, photo or selfie), id_number (SSN, license or passport number), birth_date, birth_year, '
+			'phone, street_address, postal_code, authorization_document (proof that an agent may act), account (login), '
+			'payment, other.'
+		),
+	)
 
 
 SYSTEM_EXTENSION = """
@@ -93,24 +105,51 @@ def birth_supplied(values: dict[str, str | list[str]]) -> tuple[bool, bool]:
 
 
 def _id_rule(values: dict[str, str | list[str]]) -> str:
-	"""Step 4's needs_id rule: a date of birth is needs_id unless this run supplied one for it."""
+	"""Step 4: what to report when a required field wants something the run was not given. An identity document or
+	number is needs_id; a date of birth is missing data, never an ID demand."""
 	year, full = birth_supplied(values)
-	ids = 'an ID number, SSN, driver\'s license, passport, a photo/selfie, or an identity document upload'
+	ids = (
+		'   - an ID number, SSN, driver\'s license or passport number (missing: id_number), or a photo, selfie or identity\n'
+		'     document upload (missing: id_document): stop with outcome needs_id;'
+	)
 	if full:
-		return (
-			f'   - {ids}: stop with outcome needs_id. A date of birth or birth year is NOT one of these here: this run\n'
-			'     supplied it (dateOfBirth as MM/DD/YYYY, dateOfBirthIso as YYYY-MM-DD, and birthYear, birthMonth, birthDay\n'
-			'     for split fields); type or select exactly those;'
+		birth = (
+			'   - a date of birth or birth year: this run supplied it (dateOfBirth as MM/DD/YYYY, dateOfBirthIso as YYYY-MM-DD,\n'
+			'     and birthYear, birthMonth, birthDay for split fields); type or select exactly those;'
 		)
-	if year:
-		return (
-			f'   - {ids}: stop with outcome needs_id. A birth year is NOT one of these here: this run supplied birthYear;\n'
-			'     give exactly that. If the form insists on a full date of birth (month and day too), stop with outcome needs_id;'
+	elif year:
+		birth = (
+			'   - a birth year: this run supplied birthYear; give exactly that. If the form insists on a full date of birth\n'
+			'     (month and day too), stop with outcome blocked and missing birth_date;'
 		)
-	return f'   - {ids}, or a date of birth or birth year: stop with outcome needs_id;'
+	else:
+		birth = '   - a date of birth (missing: birth_date) or only a birth year (missing: birth_year): stop with outcome blocked;'
+	return f'{ids}\n{birth}'
+
+
+def _role_step(values: dict[str, str | list[str]]) -> str:
+	"""Who is submitting. Code says so in `submitterRole`; the model never decides it."""
+	role = values.get('submitterRole')
+	role = role if isinstance(role, str) else ''
+	if role and 'agent' not in role.casefold():
+		return (
+			'   If the form asks who is submitting, answer according to the value "submitterRole": the consumer themself.\n'
+			'   You may tick consent or attestation boxes only if they are true for the consumer making their own request (for\n'
+			'   example "I am the consumer", "I agree to the privacy policy"). Never attest to anything else.'
+		)
+	return (
+		'   If the form asks who is submitting, answer according to the value "submitterRole" if it is given; otherwise\n'
+		'   answer that you are an authorized agent acting for the consumer. Give "agentName" and "agentEmail" where the form\n'
+		'   asks about the agent, and the consumer\'s own values where it asks about the consumer.\n'
+		'   You may tick consent or attestation boxes only if they are true for an authorized agent acting with the consumer\'s\n'
+		'   signed authorization (for example "I am the consumer or authorized to act on their behalf", "I agree to the\n'
+		'   privacy policy"). Never attest to anything else.'
+	)
 
 
 def build_task(req: FillRequest, captcha_attempts: int, own_mode: bool = False) -> str:
+	if req.kind == 'confirm':
+		return build_confirm_task(req, captcha_attempts, own_mode)
 	captcha_step = _captcha_step_own() if own_mode else _captcha_step(captcha_attempts)
 	return f"""
 Goal: {req.goal}
@@ -126,25 +165,54 @@ How to do it:
    Osano), follow that link. If there is no such form, stop with outcome not_found.
 2. Fill each field that matches one of the allowed values with that exact value. A list value means several values
    of the same kind; use the first one unless the form has room for more. Leave optional fields that have no
-   matching value blank.
+   matching value blank. If there is a field for a reference, case number or subject, give the value "reference"
+   (or "requestSubject") there.
 3. Choose checkboxes, radio buttons and dropdown options that match the goal (for example: delete my information,
    do not sell or share, opt out of targeted advertising) and the values (for example country or state/region).
-   If the form asks who is submitting, answer according to the value "submitterRole" if it is given; otherwise
-   answer that you are an authorized agent acting for the consumer.
-   You may tick consent or attestation boxes only if they are true for an authorized agent acting with the consumer's
-   signed authorization (for example "I am the consumer or authorized to act on their behalf", "I agree to the
-   privacy policy"). Never attest to anything else.
-4. If a REQUIRED field or step asks for something not in the allowed values:
+{_role_step(req.values)}
+4. If a REQUIRED field or step asks for something not in the allowed values, name it in "missing" and stop:
 {_id_rule(req.values)}
-   - anything else (phone, street address, account login, payment, an untrue attestation): stop with outcome blocked.
+   - a phone number (missing: phone), a street address (street_address), a ZIP or postal code (postal_code), a
+     document proving the agent may act (authorization_document), an account login (account), payment (payment), or
+     an untrue attestation or anything else (other): stop with outcome blocked.
    Do not submit a form that is missing required data.
 {captcha_step}
 6. Press the submit button ONCE. Never submit twice, even if the page is slow: wait and look again instead.
 7. Look for the confirmation (a thank-you message, a reference number, "check your email to verify"). If it is
-   visible, finish with outcome submitted and copy the message or reference into confirmation. If the page shows an
-   error after submitting, report it with outcome failed or blocked; do not resubmit.
+   visible, finish with outcome submitted and copy the message or reference into confirmation, word for word: code
+   checks that it is on the page, and a submit without it is not counted. If the page shows an error after
+   submitting, report it with outcome failed or blocked; do not resubmit.
 
-Finish with the done action: outcome, notes (short), confirmation, captcha.
+Finish with the done action: outcome, notes (short), confirmation, captcha, missing.
+""".strip()
+
+
+def build_confirm_task(req: FillRequest, captcha_attempts: int, own_mode: bool = False) -> str:
+	"""The page behind a "confirm your request" link from an email. Not a form hunt: the page either says the request
+	is confirmed, or wants one button pressed, or wants something we do not give."""
+	captcha_step = _captcha_step_own() if own_mode else _captcha_step(captcha_attempts)
+	return f"""
+Goal: {req.goal}
+
+This page was opened from the confirmation link in an email about a privacy request. It is already open: do not open
+the link again and do not navigate away.
+
+Allowed values (the ONLY text you may type into the page; keys describe what each value is):
+{_render_values(req.values)}
+
+How to do it:
+1. Read the page. If it already says the request is confirmed, verified or received, finish with outcome submitted
+   and copy that sentence into confirmation, word for word.
+2. If it shows a button that confirms the request ("Confirm", "Verify", "Yes, this is my request", "Remove", "Opt
+   out"), press it ONCE, then read the page again and finish as in step 1.
+3. If it shows the request form again, fill only the fields that match the allowed values and press submit ONCE.
+4. If the page says the link has expired, is invalid or was already used, stop with outcome failed and say so in
+   notes. If it asks for a login (missing: account), a document (id_document or authorization_document), an ID number
+   (id_number) or any value you were not given, name it in "missing" and stop with outcome blocked, or needs_id for an
+   identity document or number.
+{captcha_step}
+
+Finish with the done action: outcome, notes (short), confirmation, captcha, missing.
 """.strip()
 
 
@@ -170,6 +238,16 @@ def allowed_texts(values: dict[str, str | list[str]]) -> set[str]:
 		for v in value if isinstance(value, list) else [value]:
 			if v.strip():
 				out.add(normalize(v))
+	return out
+
+
+def value_keys(values: dict[str, str | list[str]]) -> dict[str, list[str]]:
+	"""Normalized value -> the keys it was supplied under, so a run can report which fields it filled without the values."""
+	out: dict[str, list[str]] = {}
+	for key, value in values.items():
+		for v in value if isinstance(value, list) else [value]:
+			if v.strip():
+				out.setdefault(normalize(v), []).append(key)
 	return out
 
 

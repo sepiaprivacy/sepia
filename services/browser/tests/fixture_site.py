@@ -43,6 +43,35 @@ FORM_HCAPTCHA = f"""<!doctype html><html><head><title>Acme Data - Privacy reques
   <button type="submit">Submit request</button>
 </form></body></html>"""
 
+# The form comes back unchanged after submitting: no confirmation, nothing that proves the request was taken.
+FORM_SILENT = f"""<!doctype html><html><head><title>Acme Data - Privacy request</title>{_STYLE}</head><body>
+<h1>Acme Data privacy request</h1>
+<form action="/submit-silent" method="post">
+  <label>Full name <input name="fullName" required></label>
+  <label>Email address <input name="email" type="email" required></label>
+  <button type="submit">Submit request</button>
+</form></body></html>"""
+
+FORM_SELECT = f"""<!doctype html><html><head><title>Acme Data - Privacy request</title>{_STYLE}</head><body>
+<h1>Acme Data privacy request</h1>
+<form action="/submit" method="post">
+  <label>Full name <input name="fullName" required></label>
+  <label>State <select name="state" required><option value="">Choose</option><option>California</option><option>Texas</option></select></label>
+  <label>Request type <select name="requestType"><option value="">Choose</option><option>Delete my personal information</option><option>Access my data</option></select></label>
+  <button type="submit">Submit request</button>
+</form></body></html>"""
+
+# Pages behind a "confirm your request" link in an email.
+CONFIRM = f"""<!doctype html><html><head><title>Acme Data</title>{_STYLE}</head><body>
+<h1>Acme Data privacy centre</h1><p>Your request has been confirmed. You can close this window.</p></body></html>"""
+
+CONFIRM_BUTTON = f"""<!doctype html><html><head><title>Acme Data</title>{_STYLE}</head><body>
+<h1>Acme Data privacy centre</h1><p>One more step: press the button to finish.</p>
+<form action="/confirmed" method="post"><button type="submit">Confirm my request</button></form></body></html>"""
+
+CONFIRM_EXPIRED = f"""<!doctype html><html><head><title>Acme Data</title>{_STYLE}</head><body>
+<h1>Acme Data privacy centre</h1><p>Sorry, this link has expired. Please submit your request again.</p></body></html>"""
+
 # A tiny people-search site: a search form, a results page, listing pages and an opt-out page a search must never use.
 PEOPLE_SEARCH = f"""<!doctype html><html><head><title>Acme People - Search</title>{_STYLE}</head><body>
 <h1>Find anyone</h1>
@@ -97,7 +126,8 @@ RECAPTCHA_BADGE = f"""<!doctype html><html><head><title>Acme Data - Privacy requ
 <p>No challenge is shown here.</p></body></html>"""
 
 PAGES = {
-	'/form': FORM, '/form-dob': FORM_DOB, '/form-hcaptcha': FORM_HCAPTCHA,
+	'/form': FORM, '/form-dob': FORM_DOB, '/form-hcaptcha': FORM_HCAPTCHA, '/form-silent': FORM_SILENT, '/form-select': FORM_SELECT,
+	'/confirm': CONFIRM, '/confirm-button': CONFIRM_BUTTON, '/confirm-expired': CONFIRM_EXPIRED,
 	'/challenge': CHALLENGE, '/challenge-stuck': CHALLENGE_STUCK, '/badge': RECAPTCHA_BADGE,
 	'/people': PEOPLE_SEARCH, '/people/results': PEOPLE_RESULTS, '/optout': OPT_OUT,
 	'/person/jane-q-public-oakland-ca': _listing('Jane Q Public', 38, 'Oakland, CA'),
@@ -150,6 +180,13 @@ def start_fixture_site(host: str = '127.0.0.1', port: int = 0) -> FixtureSite:
 			fields = {k: v[0] for k, v in urllib.parse.parse_qs(raw, keep_blank_values=True).items()}
 			referer = urllib.parse.urlparse(self.headers.get('referer') or '').path
 			site.submissions.append(Submission(path=referer, fields=fields))
+			if self.path == '/submit-silent':
+				self._send(200, FORM_SILENT)
+				return
+			if self.path == '/confirmed':
+				self._send(200, f'<!doctype html><html><head><title>Acme Data</title>{_STYLE}</head><body>'
+					'<h1>Acme Data privacy centre</h1><p>Thank you. Your request is confirmed.</p></body></html>')
+				return
 			if referer == '/form-hcaptcha' and not fields.get('h-captcha-response'):
 				self._send(400, '<h1>Please complete the CAPTCHA</h1><p>Your request was not submitted.</p>')
 				return

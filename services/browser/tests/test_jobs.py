@@ -59,7 +59,7 @@ async def test_the_person_wait_exemption_is_capped(monkeypatch):
 
 	queue = jobs.JobQueue(runner, 1, 1, person_wait_seconds=0.05)
 	res = await queue.submit(FillRequest(**REQ))
-	assert res.outcome == 'failed' and 'abandoned' in res.notes
+	assert res.outcome == 'unavailable' and 'abandoned' in res.notes
 
 
 async def test_a_hung_job_is_still_abandoned(monkeypatch):
@@ -71,4 +71,28 @@ async def test_a_hung_job_is_still_abandoned(monkeypatch):
 
 	queue = jobs.JobQueue(runner, 1, 1)
 	res = await queue.submit(FillRequest(**REQ))
-	assert res.outcome == 'failed' and 'abandoned' in res.notes
+	assert res.outcome == 'unavailable' and res.reason == 'abandoned' and 'abandoned' in res.notes
+
+
+async def test_a_job_abandoned_after_a_button_press_may_have_been_sent(monkeypatch):
+	monkeypatch.setattr(jobs, 'HARD_CAP_GRACE', -29.8)
+
+	async def runner(req: FillRequest) -> FillResult:
+		current_person_wait().pressed = True  # what GuardedTools records when the model presses a button
+		await asyncio.sleep(10)
+		return done(req)
+
+	res = await jobs.JobQueue(runner, 1, 1).submit(FillRequest(**REQ))
+	# Not "failed" and not "unavailable": either would let the same form be sent again at once.
+	assert res.outcome == 'unconfirmed' and res.submitPressed is True
+
+
+async def test_old_results_are_forgotten(monkeypatch):
+	async def runner(req: FillRequest) -> FillResult:
+		return done(req)
+
+	queue = jobs.JobQueue(runner, 1, 1)
+	await queue.submit(FillRequest(**REQ, jobKey='req-aaaaaaaa:form:0'))
+	assert queue.lookup('req-aaaaaaaa:form:0').outcome == 'submitted'
+	monkeypatch.setattr(jobs, 'RESULT_TTL_SECONDS', -1)
+	assert queue.lookup('req-aaaaaaaa:form:0') is None

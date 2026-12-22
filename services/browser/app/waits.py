@@ -20,6 +20,9 @@ class PersonWait:
 		self.waited = 0.0
 		self.waiting = False
 		self._started = 0.0
+		# A button was pressed after the last typed value (set by GuardedTools). The queue reads it when it has to
+		# abandon a job: a form that may have been sent is reported as unconfirmed, never as "not sent".
+		self.pressed = False
 
 	def start(self) -> None:
 		self.waiting = True

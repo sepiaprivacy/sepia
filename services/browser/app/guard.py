@@ -14,7 +14,9 @@ from browser_use import ActionResult, Tools
 from browser_use.browser import BrowserSession
 from pydantic import BaseModel
 
-from .prompt import FormReport, allowed_texts, normalize
+from .choices import allowed_choices, choice_allowed
+from .evidence import page_text
+from .prompt import FormReport, allowed_texts, normalize, value_keys
 from .waits import current_person_wait
 
 log = logging.getLogger('sepia.browser.guard')
@@ -31,14 +33,30 @@ EXCLUDED_ACTIONS = [
 	'read_file',
 ]
 
-# Typing that is not one of the customer's values is allowed only into a CAPTCHA answer box, and only short.
+# Typing that is not one of the customer's values is allowed only into a CAPTCHA answer box, and only short. The box is
+# recognised by its own attributes, or by sitting inside a CAPTCHA widget. A word such as "verification" on some
+# enclosing section proves nothing: privacy forms have "identity verification" sections full of ordinary fields.
 _CAPTCHA_HINT = re.compile(r'captcha|challenge|turnstile|human|robot|verif|security.?code|answer', re.I)
+_CAPTCHA_WIDGET = re.compile(r'captcha|cf-turnstile|challenges\.cloudflare\.com', re.I)
+# A field that says it holds personal data is never an answer box, whatever else its attributes say.
+_PERSONAL_HINT = re.compile(r'birth|dob|ssn|social|phone|mobile|addr|street|zip|postal|city|state|country|name|mail|licen[cs]e|passport|account|password|card', re.I)
+_PERSONAL_TYPES = {'email', 'tel', 'date', 'password', 'month', 'datetime-local'}
 _CAPTCHA_MAX_LEN = 24
+_HINT_ATTRS = ('id', 'name', 'class', 'placeholder', 'aria-label', 'title', 'src', 'for')
 
+# One press per call: a named key, or modifiers plus a key. Anything else Browser Use types as text, character by
+# character ("Tab Tab Enter" lands in the field as those words), so it is refused.
 _KEY_NAMES = {
 	'enter', 'tab', 'escape', 'esc', 'space', 'backspace', 'delete', 'arrowdown', 'arrowup', 'arrowleft', 'arrowright',
-	'pagedown', 'pageup', 'home', 'end', 'control', 'ctrl', 'shift', 'alt', 'meta', 'cmd', 'command',
+	'up', 'down', 'left', 'right', 'pagedown', 'pageup', 'home', 'end',
 }
+_MODIFIERS = {'control', 'ctrl', 'shift', 'alt', 'meta', 'cmd', 'command'}
+# Shift plus a character is just that character in capitals: typing. A shortcut needs one of these.
+_SHORTCUT_MODIFIERS = _MODIFIERS - {'shift'}
+
+# Elements a click only fills in or focuses. A click on anything else after the last typed value may be the submit.
+_NOT_A_BUTTON = {'select', 'option', 'textarea', 'label'}
+_BUTTON_INPUT_TYPES = {'submit', 'button', 'image', 'reset'}
 
 # A human check we must hand to the person: a challenge page by title, or a visible challenge widget. A hidden widget or
 # a reCAPTCHA badge (v3, no challenge shown) is NOT a check, so this is deliberately stricter than the CAPTCHA sniff
@@ -134,20 +152,21 @@ class JobBudget:
 
 
 def keys_are_control_keys(keys: str) -> bool:
-	"""`Enter`, `Tab Tab Enter`, `Control+a` are fine; `hello world` is typing and is not."""
-	tokens = [t for t in re.split(r'[\s+]+', keys.strip()) if t]
-	if not tokens:
+	"""`Enter`, `Tab`, `Shift+Tab`, `Control+a` are presses. `hello`, `a`, `Shift+J`, `0 1 / 0 1` and `Tab Tab Enter` are
+	typing (Browser Use sends any string that is not one key or one shortcut as text) and are not."""
+	keys = keys.strip()
+	if not keys or any(ch.isspace() for ch in keys):
 		return False
-	has_named = False
-	for token in tokens:
-		if token.lower() in _KEY_NAMES:
-			has_named = True
-		elif len(token) == 1:
-			continue
-		else:
-			return False
-	# A lone single character ("a") would be typing; it must come with a named key ("Control+a").
-	return has_named
+	if keys.lower() in _KEY_NAMES:
+		return True
+	if '+' not in keys:
+		return False
+	*mods, main = [part.strip().lower() for part in keys.split('+')]
+	if not mods or not main or any(m not in _MODIFIERS for m in mods):
+		return False
+	if main in _KEY_NAMES:
+		return True
+	return len(main) == 1 and any(m in _SHORTCUT_MODIFIERS for m in mods)
 
 
 UrlGuard = Callable[[str], 'str | None']
@@ -174,6 +193,8 @@ class GuardedTools(Tools):
 	):
 		super().__init__(exclude_actions=list(EXCLUDED_ACTIONS), output_model=output_model)
 		self._allowed = allowed_texts(values)
+		self._choices = allowed_choices(values)
+		self._keys = value_keys(values)
 		self._url_guard = url_guard
 		self._last_ok_url: str | None = None
 		self._own_mode = own_mode
@@ -181,6 +202,11 @@ class GuardedTools(Tools):
 		self._budget = budget
 		self.blocked_inputs = 0
 		self.blocked_urls = 0
+		# Evidence for the outcome, kept by code: which values went into the page, whether a button was pressed after
+		# the last of them, and what the page said just before that press.
+		self.filled: list[str] = []
+		self.submit_pressed = False
+		self.text_before_submit = ''
 		if own_mode:
 			self.registry.action(
 				'Wait while the person at the computer passes a human check (CAPTCHA) in the visible window. Call this as soon '
@@ -197,19 +223,38 @@ class GuardedTools(Tools):
 			if params is None:
 				continue
 			if name == 'upload_file':  # belt and braces: it is excluded from the schema already
-				return ActionResult(error='File uploads are disabled. If the form requires a document, stop with outcome needs_id.')
+				return ActionResult(error='File uploads are disabled. If the form requires a document, stop and report it as missing.')
 			if name == 'input':
 				refusal = await self._check_input(params, browser_session)
 				if refusal:
 					self.blocked_inputs += 1
 					log.warning('refused to type a value that is not one of the allowed values')
 					return ActionResult(error=refusal)
-			if name == 'send_keys' and not keys_are_control_keys(str(params.get('keys', ''))):
-				self.blocked_inputs += 1
-				return ActionResult(error='send_keys may only press control keys (Enter, Tab, Escape, arrows, shortcuts). Use input with an allowed value to type text.')
-			if name == 'click' and self._own_mode and await challenge_present(browser_session):
-				self.blocked_inputs += 1
-				return ActionResult(error='A human check is on the page. Do not click or type into it; call wait_for_person and let the person pass it.')
+				self._note_filled(str(params.get('text', '')))
+			if name == 'select_dropdown':
+				text = str(params.get('text', ''))
+				if not choice_allowed(text, self._choices):
+					self.blocked_inputs += 1
+					log.warning('refused to select a dropdown option that is not one of the allowed values')
+					return ActionResult(error=(
+						f'Refused to select {text[:40]!r}: a dropdown may only be set to one of the allowed values, or to an option about '
+						'the request itself (its type, who is asking). If a required dropdown needs data you were not given, stop and '
+						'report what is missing.'
+					))
+				self._note_filled(text)
+			if name == 'send_keys':
+				keys = str(params.get('keys', ''))
+				if not keys_are_control_keys(keys):
+					self.blocked_inputs += 1
+					return ActionResult(error='send_keys may only press one key or one shortcut per call (Enter, Tab, Escape, an arrow, Control+a). Use input with an allowed value to type text.')
+				if keys.strip().lower() == 'enter':
+					await self._note_press(browser_session)
+			if name == 'click':
+				if self._own_mode and await challenge_present(browser_session):
+					self.blocked_inputs += 1
+					return ActionResult(error='A human check is on the page. Do not click or type into it; call wait_for_person and let the person pass it.')
+				if await self._is_button(params.get('index'), browser_session):
+					await self._note_press(browser_session)
 			if name == 'navigate' and self._url_guard:
 				reason = self._url_guard(str(params.get('url', '')))
 				if reason:
@@ -221,6 +266,48 @@ class GuardedTools(Tools):
 			self._last_ok_url = await _current_url(browser_session)
 		result = await super().act(action, browser_session, *args, **kwargs)
 		return await self._after(result, browser_session)
+
+	def _note_filled(self, text: str) -> None:
+		"""One of the customer's values went into the page: remember which, and that nothing was pressed after it yet."""
+		keys = self._keys.get(normalize(text))
+		if not keys:
+			return
+		for key in keys:
+			if key not in self.filled:
+				self.filled.append(key)
+		self._set_pressed(False)
+
+	async def _note_press(self, browser_session: Any) -> None:
+		"""A button (or Enter) is about to be pressed. Keep what the page said before, so a confirmation can be told
+		from text that was there all along."""
+		if not self.submit_pressed:
+			self.text_before_submit = await page_text(browser_session)
+		self._set_pressed(True)
+
+	def _set_pressed(self, pressed: bool) -> None:
+		self.submit_pressed = pressed
+		tracker = current_person_wait()
+		if tracker is not None:
+			tracker.pressed = pressed
+
+	@staticmethod
+	async def _is_button(index: Any, browser_session: Any) -> bool:
+		"""A click that may send the form: anything but a field, a checkbox, a radio button or a dropdown. A click by
+		coordinates cannot be looked up, so it counts."""
+		if not isinstance(index, int):
+			return True
+		try:
+			node = await browser_session.get_element_by_index(index)
+		except Exception:
+			return True
+		if node is None:
+			return True
+		tag = str(getattr(node, 'node_name', '') or '').lower()
+		if tag in _NOT_A_BUTTON:
+			return False
+		if tag == 'input':
+			return str((getattr(node, 'attributes', None) or {}).get('type', 'text')).lower() in _BUTTON_INPUT_TYPES
+		return True
 
 	async def wait_for_person(self, browser_session: BrowserSession) -> ActionResult:
 		"""Bring the window forward, notify, then poll until the check is gone or the wait runs out."""
@@ -275,26 +362,39 @@ class GuardedTools(Tools):
 			return None
 		return (
 			f'Refused to type {text[:40]!r}: only the allowed values from the task may be typed, exactly as given. '
-			'If a required field needs data you were not given, stop with outcome needs_id or blocked.'
+			'If a required field needs data you were not given, stop and report what is missing.'
 		)
 
 	@staticmethod
 	async def _in_captcha(index: Any, browser_session: Any) -> bool:
+		"""The field is a CAPTCHA answer box: its own attributes say so, or it sits inside a CAPTCHA widget."""
 		if not isinstance(index, int):
 			return False
 		try:
 			node = await browser_session.get_element_by_index(index)
 		except Exception:
 			return False
+		if node is None:
+			return False
+		own = _hints(node)
+		if _PERSONAL_HINT.search(own) or str((getattr(node, 'attributes', None) or {}).get('type', '')).lower() in _PERSONAL_TYPES:
+			return False
+		if _CAPTCHA_HINT.search(own):
+			return True
 		depth = 0
+		node = getattr(node, 'parent_node', None)
 		while node is not None and depth < 40:
-			attrs = getattr(node, 'attributes', None) or {}
-			blob = ' '.join(f'{k}={v}' for k, v in attrs.items() if k in ('id', 'name', 'class', 'placeholder', 'aria-label', 'title', 'src', 'for'))
-			if _CAPTCHA_HINT.search(blob):
+			if _CAPTCHA_WIDGET.search(_hints(node)):
 				return True
 			node = getattr(node, 'parent_node', None)
 			depth += 1
 		return False
+
+
+def _hints(node: Any) -> str:
+	"""The attribute values that say what an element is for."""
+	attrs = getattr(node, 'attributes', None) or {}
+	return ' '.join(str(v) for k, v in attrs.items() if k in _HINT_ATTRS)
 
 
 async def _current_url(browser_session: Any) -> str | None:
