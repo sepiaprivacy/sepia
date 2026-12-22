@@ -66,7 +66,7 @@ export async function advance(deps: Deps, userId: string): Promise<Customer> {
       ref: null,
       kind: 'approve_first_letters',
       title: 'Approve your first letters',
-      body: `Your agent is ready to write to ${seeded} data brokers from ${mailbox}, a few dozen a day. Approve to start.`,
+      body: `Your agent is ready to write to ${seeded} data brokers from ${mailbox}, a batch every day. Approve to start.`,
       options: ['Approve'],
     })
   }
