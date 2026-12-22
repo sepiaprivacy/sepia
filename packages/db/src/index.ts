@@ -1,6 +1,6 @@
 export * as schema from './schema.ts'
 export * as authSchema from './auth-schema.ts'
-export { normalizeListingUrl, type ListingDetails, type ListingRecord, type OptOutRecord, type PeopleSearchStore, type ScanRecord, type SearchHints, type SiteResultRecord } from './people-search.ts'
+export { normalizeListingUrl, type AttestationRecord, type ListingDetails, type ListingRecord, type OptOutRecord, type PeopleSearchHealth, type PeopleSearchStore, type ScanRecord, type SearchHints, type SiteQuery, type SiteResultRecord } from './people-search.ts'
 export { createDb, closeDb, runMigrations, migrationsFolder, fullSchema, type Db } from './client.ts'
 export { createCipher, plaintextCipher, isEncrypted, parseKey, type Cipher } from './crypto.ts'
 export {
