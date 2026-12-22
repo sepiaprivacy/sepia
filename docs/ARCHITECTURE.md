@@ -299,7 +299,8 @@ confirmation, and re-checks monthly.
   model's report alone counts for nothing (it was handed the listing's link and facts and could repeat them), so the
   browser service also reports what its own code saw (`services/browser/app/seen.py`): which values were really
   typed, whether a page of the run printed the reported record (its name with the age, places and relatives close
-  by, and its link among the page's links), and how many people of that name a page showed. Code then decides
+  by, and its link among the page's links) with no click of the run inside another person's row or card, and how
+  many people of that name a page showed. Code then decides
   (`agent/src/people-search.ts checkPick`). A run counts when the listing's link was typed into the form, or the
   reported record was on a page and is the listing (its own link, or a match by `core.matchListing()`), or no page
   of the run showed anyone of that surname (a form that only takes an email address). The page behind a confirmation

@@ -23,7 +23,7 @@ from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
 from .results import read_results
-from .seen import picked_on_page, same_name_shown
+from .seen import clicked_another, picked_on_page, same_name_shown
 from .search import CandidateReport, SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
 
 log = logging.getLogger('sepia.browser.agent')
@@ -169,7 +169,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	provider = make_provider(settings, req.cloudCredentials)
 	session: BrowserSession | None = None
 	agent: Agent | None = None
-	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=bool(req.identify))
+	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=str(req.identify.get('name') or '') or None)
 	timed_out = False
 	error: str | None = None
 	final_url: str | None = None
@@ -243,7 +243,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	# checks it against the listing that was approved.
 	if report is not None and req.identify:
 		out.picked, out.fitting = report.picked, max(0, report.fitting)
-		out.pickedOnPage = report.picked is not None and picked_on_page(report.picked, tools.pages)
+		out.pickedOnPage = report.picked is not None and picked_on_page(report.picked, tools.pages) and not clicked_another(report.picked, tools.clicked)
 	return out
 
 
