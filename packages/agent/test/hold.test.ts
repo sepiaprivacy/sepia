@@ -1,11 +1,13 @@
 // The operator's hold switch and a turn that is already running: it stops before its next step, nothing it was about
 // to send is counted as sent or as failed, and the same work is done once the hold is cleared.
 
+import { brokers as registry } from '@sepia/broker-data'
 import { newRequest } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
-import { TurnHalted } from '../src/index.ts'
+import { createBrokerDirectory } from '../src/brokers.ts'
+import { createAgentRunner, TurnHalted } from '../src/index.ts'
 import { call, say } from '../src/testing/index.ts'
-import { DAY, setup, USER } from './fixture.ts'
+import { BROKERS, DAY, setup, USER } from './fixture.ts'
 
 /** What the API's mail driver and browser client throw while the hold is on (apps/api/src/ops.ts). */
 const onHold = () => Object.assign(new Error('Outgoing letters are on hold (operator switch).'), { held: true })
@@ -125,6 +127,36 @@ describe('the hold switch and a running turn', () => {
     const res = await s.runner.runTurn(USER, { type: 'tick' })
     expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['fill_form', true]])
     expect(await s.requestFor('formonly')).toMatchObject({ state: 'sent' })
+  })
+
+  it('a written refusal of an ID demand that the hold refuses is done again later: the listing and the request go back', async () => {
+    const spokeo = registry.find((b) => b.domains.includes('spokeo.com'))!
+    const s = setup({ fill: () => ({ outcome: 'needs_id' }) })
+    const brokers = createBrokerDirectory([...BROKERS, spokeo])
+    const runner = createAgentRunner({ store: s.store, mail: s.mail, browser: s.browser, env: s.env, harness: s.model.harness, brokers, now: s.now })
+    s.store.modes.set(USER, 'auto')
+    const id = s.store.addListing(USER, { siteId: 'spokeo', listingUrl: 'https://www.spokeo.com/Jordan-Lee/California/Oakland/p1234', name: 'Jordan Lee', status: 'confirmed', approved: true })
+    // The deletion request leaves; then the switch is thrown, and the refusal to send ID is turned away.
+    const send = s.mail.send
+    let refuse = false
+    s.mail.send = async (m) => {
+      if (refuse) throw onHold()
+      refuse = true
+      return send(m)
+    }
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    await expect(runner.runTurn(USER, { type: 'tick' })).rejects.toEqual(halted('held'))
+    expect(s.store.listings[0]).toMatchObject({ status: 'confirmed', approved: true })
+    const request = (await s.store.listRequests(USER)).find((r) => r.brokerId === spokeo.id)!
+    expect(request).toMatchObject({ state: 'sent', answered: [] })
+    expect(s.store.events.some((e) => e.kind === 'letter_failed' || e.kind === 'ps_id_refused')).toBe(false)
+
+    s.mail.send = send
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    await runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.listings[0]).toMatchObject({ status: 'id_refused' })
+    // One deletion request and one refusal: nothing was sent twice.
+    expect(s.mail.sent.filter((m) => m.to === spokeo.email)).toHaveLength(2)
   })
 
   it('a turn its caller aborts (the lock on the customer was lost) stops before the next step', async () => {
