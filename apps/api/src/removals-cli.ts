@@ -1,10 +1,12 @@
-// Operator CLI: where removals get stuck, across all customers, and the commands to act on it.
+// Operator CLI: what removal costs, what failed and why, where removals get stuck, and the commands to act on it.
+// Operator only. Brokers and sites are named; customers appear as profile ids in the money section and nowhere else.
 //
-//   pnpm --filter @sepia/api removals                              brokers and sites with failures, worst first (counts
-//                                                                  only); people-search per site (searches, opt-outs
-//                                                                  and why they failed, stuck listings); then mail
-//                                                                  that failed the sender check by sender domain
-//   pnpm --filter @sepia/api removals all                          every broker contacted
+//   pnpm --filter @sepia/api removals                              the last 7 days (money, what failed, what is stuck),
+//                                                                  then all time: brokers and sites with problems,
+//                                                                  people-search per site, and mail that failed the
+//                                                                  sender check by sender domain
+//   pnpm --filter @sepia/api removals --days 30                    another window for the first part
+//   pnpm --filter @sepia/api removals all                          also every broker contacted, not only those with problems
 //   pnpm --filter @sepia/api removals stuck                        every request Sepia could not finish, with the reason
 //                                                                  and last run
 //   pnpm --filter @sepia/api removals screenshot <ref> <file>      write the last run's screenshot of a stuck request to
@@ -16,31 +18,37 @@
 //                                                                  apply the replies held because of it
 //   pnpm --filter @sepia/api removals reject <broker id> <domain>  drop them
 //
-// The reports name no customer. `stuck` lists request references; a screenshot shows the form as it was filled, so
-// it shows that customer's name and Sepia mailbox: open it to fix the form, then delete the file.
+// `stuck` lists request references; a screenshot shows the form as it was filled, so it shows that customer's name and
+// Sepia mailbox: open it to fix the form, then delete the file.
 // `retry` needs the API running: its worker runs the agent turns this queues.
 // `approve` sends the answer letters those replies call for, so it needs the same mail settings as the API.
 
 import { writeFile } from 'node:fs/promises'
-import { readConfig } from '@sepia/agent'
+import { CAP_MONTH_MS, CAP_YEAR_MS, readConfig } from '@sepia/agent'
 import { brokers } from '@sepia/broker-data'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { loadDotEnv } from './env.ts'
 import { createLogger } from './log.ts'
 import { peopleSearchHealthReport } from './people-search-health.ts'
-import { removalReport, requeueStuck, stuckReport } from './removals.ts'
+import { removalReport, requeueStuck, stuckReport, weeklyReport } from './removals.ts'
 import { decideSenderDomain, SenderDomainError, senderReport } from './sender-domains.ts'
 import { createDeps } from './wiring.ts'
 
+const DAY = 86_400_000
+
 loadDotEnv()
-const [command, target, extra] = process.argv.slice(2)
+const args = process.argv.slice(2)
+const at = args.indexOf('--days')
+const days = at >= 0 ? Number(args[at + 1]) : 7
+const [command, target, extra] = args.filter((_, n) => at < 0 || (n !== at && n !== at + 1))
 const usage = (): never => {
-  console.error('usage: removals [all | stuck | screenshot <ref> <file> | retry <broker id | ref> | senders | approve <broker id> <domain> | reject <broker id> <domain>]')
+  console.error('usage: removals [all] [--days N] | stuck | screenshot <ref> <file> | retry <broker id | ref> | senders | approve <broker id> <domain> | reject <broker id> <domain>')
   process.exit(2)
 }
 const decision = command === 'approve' || command === 'reject'
 if (command !== undefined && !['all', 'stuck', 'screenshot', 'retry', 'senders', 'approve', 'reject'].includes(command)) usage()
 if ((command === 'retry' && !target) || ((command === 'screenshot' || decision) && (!target || !extra))) usage()
+if (!Number.isInteger(days) || days < 1 || days > 366) usage()
 
 const names = new Map(brokers.map((b) => [b.id, b.name]))
 // The same dependencies as the API, without starting workers.
@@ -65,11 +73,19 @@ try {
     const d = await decideSenderDomain(deps, target!, extra!, command === 'approve' ? 'approved' : 'rejected')
     console.log(`${d.domain} ${d.status} for ${d.brokerId}: ${d.replies} held ${d.replies === 1 ? 'reply' : 'replies'} ${d.status === 'approved' ? 'applied' : 'dropped'} for ${d.customers} ${d.customers === 1 ? 'customer' : 'customers'}.`)
   } else {
-    const config = readConfig(deps.env.raw)
-    const caps = { monthUsd: config.spendCapMonthUsd, yearUsd: config.spendCapYearUsd }
-    console.log(removalReport(await store.removalHealth(caps), names, command === 'all', caps))
+    const now = Date.now()
+    const since = now - days * DAY
+    const caps = readConfig(deps.env.raw).caps
+    const all = command === 'all'
+    const siteNames = new Map(peopleSearchSites.map((s) => [s.id, s.name]))
+    const everyName = new Map([...names, ...peopleSearchSites.map((s) => [`ps:${s.id}`, s.name] as const)])
+    const [spend, month, year, todayUsd, health] = await Promise.all([store.spendReport(since), store.spendByProfile(now - CAP_MONTH_MS), store.spendByProfile(now - CAP_YEAR_MS), store.spentByAllSince(now - (now % DAY)), store.weeklyHealth(since)])
+    console.log(weeklyReport({ now, days, caps, spend, month, year, todayUsd, health, names: everyName }))
+    console.log('\nALL TIME')
+    // What is wrong on our own side is its first lines: a long outage, profiles over the spend cap.
+    console.log(removalReport(await store.removalHealth(caps), everyName, all, caps))
     // People-search per site: searches (the free audit's too), opt-outs by outcome, and where listings are stuck.
-    console.log('\n' + peopleSearchHealthReport(await store.peopleSearchHealth(Date.now() - 30 * 86_400_000), new Map(peopleSearchSites.map((s) => [s.id, s.name])), { all: command === 'all' }))
+    console.log('\n' + peopleSearchHealthReport(await store.peopleSearchHealth(now - 30 * DAY), siteNames, { all }))
     console.log(await senderReport(deps))
   }
 } catch (err) {

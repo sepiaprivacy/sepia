@@ -1,5 +1,6 @@
 // Billing inside the agent: without a plan that includes removal, nothing is sent, submitted or opted out, whatever
 // the model asks for. The API decides the plan (apps/api/src/billing.ts) and hands the answer in as `removal`.
+// What brokers answer is still filed without a plan: test/hold.test.ts.
 
 import { describe, expect, it } from 'vitest'
 import { readConfig } from '../src/config.ts'
@@ -10,7 +11,6 @@ import { DAY, setup, USER } from './fixture.ts'
 
 const ARGS: Record<(typeof REMOVAL_TOOL_NAMES)[number], Record<string, unknown>> = {
   send_letters: { count: 3 },
-  record_reply: { messageId: 'm1', kind: 'deleted', quote: 'We deleted it.' },
   fill_form: { ref: 'req-1' },
   open_verification_link: { ref: 'req-1', url: 'https://acme-data.com/verify?t=1' },
   people_search_opt_out: { listingId: 'lst_1' },
@@ -18,7 +18,7 @@ const ARGS: Record<(typeof REMOVAL_TOOL_NAMES)[number], Record<string, unknown>>
 }
 
 describe('billing in the agent', () => {
-  it('every removal tool refuses without a plan, before touching mail, the browser or the store', async () => {
+  it('every tool that sends refuses without a plan, before touching mail, the browser or the store', async () => {
     const s = setup()
     const turn: Turn = {
       userId: USER,
@@ -70,7 +70,6 @@ describe('billing in the agent', () => {
     expect(s.model.requests.length).toBe(asked)
     expect(s.mail.sent).toHaveLength(1) // no reminder, no new letters
     expect((await s.requestFor('bigbroker')).state).toBe(big.state)
-    expect(s.store.events.some((e) => e.kind === 'agent_no_plan')).toBe(true)
 
     // Paid again: the reminder that was held goes out.
     paid = true

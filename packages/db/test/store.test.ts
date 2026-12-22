@@ -98,6 +98,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     await store.saveRequest(userId, sent)
     expect(await store.getRequest(userId, r0.ref)).toEqual(sent)
     expect(await store.getRequest('someone-else', r0.ref)).toBeNull()
+    await store.ensureCustomer('someone-else')
     await expect(store.saveRequest('someone-else', sent)).rejects.toThrow(/another user/)
     expect(await store.seedRequests(userId, [newRequest('req-0000bbbb', '01advertising-inc', 'us-ca'), newRequest('req-0000cccc', '33across-inc', 'us-ca')])).toBe(1)
     expect((await store.listRequests(userId)).map((r) => r.ref).sort()).toEqual(['req-0000aaaa', 'req-0000cccc'])
@@ -220,16 +221,19 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(await store.browserOutages(who)).toMatchObject({ outages: 1, busy: true })
   })
 
-  it('adds up what a profile\'s browser runs cost, and counts profiles over the cap for the operator', async () => {
+  it('counts profiles over the cap for the operator from the spend ledger, the one record the caps go by', async () => {
     const who = 'user_spend_test'
     const base = { finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'm', seconds: 1 }
-    await store.addFormRun(who, 'req-sp1', { ...base, outcome: 'failed', costUsd: 1.25 })
-    await store.addFormRun(who, 'req-sp1', { ...base, outcome: 'failed', costUsd: null })
-    await store.addOptOutRun(who, 'lst-sp', { kind: 'opt_out', dryRun: false, result: { ...base, outcome: 'submitted', costUsd: 0.75 } })
-    await store.addSiteResult(who, 'scan-sp', 'spokeo', { outcome: 'found', candidates: 1, notes: '', finalUrl: null, screenshot: null, steps: 3, costUsd: 1.5 })
-    expect(await store.modelSpend(who, 0)).toBeCloseTo(3.5, 6)
-    expect(await store.modelSpend(who, Date.now() + 1000)).toBe(0)
-    expect(await store.modelSpend('user_spend_nobody', 0)).toBe(0)
+    // What a run cost is kept with the run for the per-broker report. It is not what the caps are counted from:
+    await store.addFormRun(who, 'req-sp1', { ...base, outcome: 'failed', costUsd: 100 })
+    expect(await store.spentSince(who, 0)).toBe(0)
+    // the ledger is (every browser run and every model run of a turn is written there once).
+    expect(await store.addBrowserSpend(who, 'form', { ...base, outcome: 'failed', costUsd: 1.25 }, { ref: 'req-sp1' })).toBeCloseTo(1.25, 6)
+    await store.addBrowserSpend(who, 'opt_out', { ...base, outcome: 'submitted', costUsd: 0.75 }, { ref: 'lst-sp' })
+    await store.addSpend(who, { kind: 'turn', model: 'm', usd: 1.5, steps: 3 })
+    expect(await store.spentSince(who, 0)).toBeCloseTo(3.5, 6)
+    expect(await store.spentSince(who, Date.now() + 1000)).toBe(0)
+    expect(await store.spentSince('user_spend_nobody', 0)).toBe(0)
     const before = (await store.removalHealth({ monthUsd: 1000, yearUsd: 1000 })).overCap
     expect((await store.removalHealth({ monthUsd: 3, yearUsd: 1000 })).overCap).toBe((before ?? 0) + 1)
     // Asked for without caps, nobody is counted; a cap of 0 is switched off.
@@ -264,6 +268,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
   it('sums up how removal goes per broker, with nobody named', async () => {
     const other = 'user_health_test'
     const r = { ...newRequest('req-0000hhhh', 'health-broker', 'us-ca', 'form'), state: 'form_needed' as const }
+    await store.ensureCustomer(other)
     await store.saveRequest(other, r)
     for (const outcome of ['failed', 'captcha_failed', 'failed'] as const) await store.addFormRun(other, r.ref, { outcome, finalUrl: null, screenshot: null, notes: 'Jordan Lee', steps: 1, model: 'm', seconds: 1, costUsd: 0.05 })
     await store.addEvent(other, { actor: 'agent', kind: 'letter_failed', ref: r.ref, summary: 'x' })
@@ -277,6 +282,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
   it('leaves alone what fails for everyone, until a week passes or it works', async () => {
     const run = async (n: number, broker: string, outcome: 'failed' | 'submitted' | 'unavailable', model = 'm', kind: 'form' | 'confirm' = 'form') => {
       const r = newRequest(`req-dead-${broker}-${n}`, broker, 'us-ca', 'form')
+      await store.ensureCustomer(`dead_user_${n}`)
       await store.saveRequest(`dead_user_${n}`, r)
       await store.addFormRun(`dead_user_${n}`, r.ref, { outcome, finalUrl: null, screenshot: null, notes: '', steps: 1, model, seconds: 1, kind })
       await new Promise((ok) => setTimeout(ok, 2))
@@ -293,6 +299,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect((await store.deadEnds(Date.now() + 8 * 86_400_000)).brokers.size).toBe(0)
     await run(5, 'dead-form', 'submitted')
     expect((await store.deadEnds()).brokers.size).toBe(0)
+    await store.ensureCustomer('dead_user')
     for (const [i, outcome] of (['failed', 'captcha_failed', 'blocked', 'failed'] as const).entries()) await store.addSiteResult('dead_user', `scan${i}`, 'dead-site', { outcome, candidates: 0, notes: '', finalUrl: null, screenshot: null })
     // Searches our own side could not run say nothing about the site.
     for (let i = 0; i < 4; i++) await store.addSiteResult('dead_user', `out${i}`, 'healthy-site', { outcome: 'failed', candidates: 0, notes: '', finalUrl: null, screenshot: null, reason: 'unreachable' })

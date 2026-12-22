@@ -451,7 +451,10 @@ export const SearchResult = z.object({
   pages: z.array(z.object({ url: z.string().url(), finalUrl: z.string().nullable().optional(), text: z.string(), screenshot: z.string().nullable() })).optional(),
   /** Set when our side failed, not the site (`unreachable`, `no_model_key`, `model_error`, `browser_error`). */
   reason: z.string().max(60).optional(),
-  /** Model spend for this search in US dollars, as OpenRouter reported it. Null when none was reported (or no model ran). */
+  /**
+   * Model spend for this search in US dollars, as OpenRouter reported it. Null or absent when none was reported (or
+   * no model ran): the spend ledger then estimates from the steps.
+   */
   costUsd: z.number().nonnegative().nullable().optional(),
   promptTokens: z.number().int().nonnegative().optional(),
   completionTokens: z.number().int().nonnegative().optional(),
@@ -612,6 +615,11 @@ export interface AccountDeleted {
   at: number
   /** Days encrypted database backups that may still hold the data are kept before they expire. */
   backupRetentionDays: number
+  /**
+   * Set when a subscription is still renewing: deleting the account does not cancel it. Sepia cannot cancel a store's
+   * subscription, so the person is told where to (also by email). `store` is the BillingSource it was bought in.
+   */
+  subscription?: { store: string; managementUrl: string | null; message: string }
 }
 
 /** Exports per profile per hour. */

@@ -103,7 +103,8 @@ export async function buildMe(deps: Deps, userId: string, profileId: string = us
       // The same rule the store applies when it builds the profile letters are written from.
       lettersEmails: c.knownEmails.filter((e) => e.verifiedAt != null && e.letters !== false).length,
       mailbox: c.mailbox,
-      status: c.status,
+      // A profile being deleted reads as stopped for the seconds it still exists.
+      status: c.status === 'deleting' ? 'paused' : c.status,
       onboardingStep: onboardingStep(c, deps.env.mode),
       firstLettersApprovedAt: c.firstLettersApprovedAt,
       authorizedAt: c.authorization?.signedAt ?? null,
@@ -148,7 +149,7 @@ export async function buildDashboard(deps: Deps, userId: string): Promise<Dashbo
     agent: {
       lastRunAt: customer?.lastAgentRunAt ?? null,
       nextRunAt: customer?.nextAgentRunAt ?? null,
-      status: customer?.status === 'paused' ? 'paused' : working ? 'working' : 'idle',
+      status: customer?.status === 'paused' || customer?.status === 'deleting' ? 'paused' : working ? 'working' : 'idle',
     },
   }
 }

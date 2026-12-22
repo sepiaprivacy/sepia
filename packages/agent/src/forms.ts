@@ -15,7 +15,7 @@ import { DAY, deliveredByForm, formValues, formVoice, letterRecipient, linkAllow
 import { applyEffects, applyTransition, describeOutcomes, isHeld, LETTER_LABEL, type EffectContext } from './effects.ts'
 import { addressesWithoutForm, formLadder, linkLadder, OUTAGE_ALERT_AFTER, outageWakeAt, type FormAttempt } from './form-ladder.ts'
 import type { ToolRun } from './tools.ts'
-import { browserGate, effectContext, gateRefusal, iso, type Turn } from './turn.ts'
+import { browserGate, effectContext, gateRefusal, iso, ledger, type SpendEntry, type Turn } from './turn.ts'
 
 export const FORM_GOAL =
   "Submit a request to delete the consumer's personal information and to opt out of its sale or sharing. Type only the values provided; leave other fields empty unless required, and never invent values. Never upload a file or identity document: if the form demands one, stop and report it."
@@ -64,11 +64,11 @@ export function cleanPageText(text: string, limit = 600): string {
 }
 
 /**
- * One browser job. A client that fails is our outage, not the broker's failure. The one thing it throws is the
- * operator's hold: that is not a run at all, so nothing is recorded, nothing counts towards a retry or a back-off,
- * and the turn stops.
+ * One browser job, and its cost into the spend ledger: every browser run a turn makes goes through here. A client
+ * that fails is our outage, not the broker's failure. The one thing it throws is the operator's hold: that is not a
+ * run at all, so nothing is recorded, nothing counts towards a retry or a back-off, and the turn stops.
  */
-export async function fillOnce(turn: Turn, req: Omit<FillRequest, 'timeoutSeconds'> & { timeoutSeconds?: number }): Promise<FillResult> {
+export async function fillOnce(turn: Turn, req: Omit<FillRequest, 'timeoutSeconds'> & { timeoutSeconds?: number }, meter: { kind: SpendEntry['kind']; ref: string; target: string }): Promise<FillResult> {
   let result: FillResult
   try {
     result = await turn.browser.fill({ timeoutSeconds: FORM_TIMEOUT_S, ...req })
@@ -76,6 +76,9 @@ export async function fillOnce(turn: Turn, req: Omit<FillRequest, 'timeoutSecond
     if (isHeld(err)) throw err
     result = { outcome: 'unavailable', finalUrl: null, screenshot: null, notes: err instanceof Error ? err.message : String(err), steps: 0, model: '', seconds: 0, reason: 'client_error', costUsd: null }
   }
+  // The run happened whatever the ledger says: its result must reach the caller, or a submitted form is sent again.
+  // (A run that never reached a model costs nothing and gets no row: the ledger decides, packages/db/src/spend.ts.)
+  await ledger(turn, () => turn.store.addBrowserSpend?.(turn.userId, meter.kind, result, { ref: meter.ref, target: meter.target }))
   // The kind is what we asked for, whatever the service echoes: the ladders are read off it.
   return { ...result, kind: req.kind ?? result.kind ?? 'form', notes: cleanPageText(result.notes), ...(result.confirmation ? { confirmation: cleanPageText(result.confirmation, 300) } : {}) }
 }
@@ -261,7 +264,7 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
     const model = attempt === 1 ? turn.config.browserModelStrong : undefined
     // One key per attempt: a second copy of this turn joins the same browser job instead of sending the form twice.
     const jobKey = `${ref}:form:${n++}`
-    const result = (last = await fillOnce(turn, { url, values, goal: FORM_GOAL, kind: 'form', jobKey, timeoutSeconds: FORM_TIMEOUT_S, ...(model ? { model } : {}) }))
+    const result = (last = await fillOnce(turn, { url, values, goal: FORM_GOAL, kind: 'form', jobKey, timeoutSeconds: FORM_TIMEOUT_S, ...(model ? { model } : {}) }, { kind: 'form', ref, target: broker.id }))
     await turn.store.addFormRun(turn.userId, ref, result, { url, jobKey })
 
     if (result.outcome === 'submitted') {
@@ -320,7 +323,7 @@ export async function runConfirm(turn: Turn, request: Request, ctx: EffectContex
   if (outOfTime(turn)) return later(turn, ref, `${broker.name}'s confirmation link`)
   const before = await attemptsOf(turn)
   const jobKey = `${ref}:confirm:${before.filter((a) => a.ref === ref).length}`
-  const result = await fillOnce(turn, { url, values: confirmValues(turn.profile, request), goal: VERIFY_GOAL, kind: 'confirm', jobKey, timeoutSeconds: CONFIRM_TIMEOUT_S })
+  const result = await fillOnce(turn, { url, values: confirmValues(turn.profile, request), goal: VERIFY_GOAL, kind: 'confirm', jobKey, timeoutSeconds: CONFIRM_TIMEOUT_S }, { kind: 'form', ref, target: broker.id })
   await turn.store.addFormRun(turn.userId, ref, result, { url, jobKey })
   if (result.outcome === 'submitted') {
     const t = transition(request, { type: 'verified', at: turn.now })

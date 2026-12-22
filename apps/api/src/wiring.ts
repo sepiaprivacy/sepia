@@ -12,7 +12,7 @@ import { createLimits, type Limits } from './limits.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
 import { createPush, type Push } from './push.ts'
-import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, providerPreferences, type AgentHarness } from '@sepia/agent'
+import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, providerPreferences, readConfig, type AgentHarness, type PlanStanding } from '@sepia/agent'
 import { createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MarketingSender } from '@sepia/mail'
 
 export interface Deps {
@@ -51,7 +51,7 @@ export interface DepsOverrides {
   inboundCopies?: InboundCopies | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
-  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; held: () => Promise<boolean> }) => AgentRunner
+  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; held: () => Promise<boolean> }) => AgentRunner
   harness?: AgentHarness
   log?: Logger
   fetch?: typeof fetch
@@ -74,6 +74,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
     onTaskCreated: (userId, task) => void push.notifyTask(userId, task),
     peopleSearchMode: envPeopleSearchMode(env.raw),
+    browserStepUsd: readConfig(env.raw).browserStepUsd,
   })
 
   const limits = createLimits(env)
@@ -84,13 +85,18 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   // Every form too. A scan only searches, so it is not held.
   const browser: BrowserClient = holdForms(overrides.browser ?? createBrowserClient(env.raw), outbound)
-  // Billing is enforced inside the agent too: without a plan its removal tools refuse (apps/api/src/billing.ts).
-  const removal = async (profileId: string) => (await removalAccess({ env, store: store! }, profileId)).removal
+  // Billing is enforced inside the agent too: without a plan its removal tools refuse, and a plan paid by the month
+  // works at the monthly pace (apps/api/src/billing.ts).
+  const plan = async (profileId: string): Promise<PlanStanding> => {
+    const { removal, period } = await removalAccess({ env, store: store! }, profileId)
+    return { removal, period }
+  }
+  const removal = async (profileId: string) => (await plan(profileId)).removal
   // A turn already running asks `held` before each step, so it stops at the next one when the switch is thrown.
   const held = () => outbound.paused()
   const agent: AgentRunner = overrides.agent
-    ? overrides.agent({ store, mail, browser, env: env.raw, removal, held })
-    : createAgentRunner({ store, mail, browser, env: env.raw, removal, held })
+    ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, held })
+    : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, held, log: log.child({ component: 'agent' }) })
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
   const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, limits, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })

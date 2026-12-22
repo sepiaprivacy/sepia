@@ -50,8 +50,8 @@ local disk in place of S3.
 | **Email** | One mailbox per customer on your mail domain, behind a `MAIL_DRIVER` setting | Mailpit | AWS SES (send and receive) |
 | **Files** | Raw emails, confirmation screenshots, signed authorizations | Local volume | S3 |
 
-**Spending** goes to one server, email through SES,
-plus model calls.
+**Spending:**
+every model call and browser run is written to a spend ledger and capped per customer. [costs.md](costs.md).
 
 ---
 
@@ -114,8 +114,8 @@ works best per broker is not chosen from this data yet.
 3. **Mailbox:** a random address such as `m4c9e1a07b2.k7x2@yourbrand-mail.com` is created, with nothing of the
    person's name in it. Everything with brokers goes through it.
 4. **Agent starts:**
-   - **Day 1 onward:** 20 letters a day (`LETTERS_PER_DAY`), people-search sites first, then the brokers with the most
-     delete requests on record.
+   - **Day 1 onward:** 20 letters a day (`LETTERS_PER_DAY`; 3 on a plan paid by the month, [billing.md](billing.md#pacing)),
+     people-search sites first, then the brokers with the most delete requests on record.
    - **Replies:** read and answered as they arrive, at the address the broker answered from.
    - **Forms:** filled as brokers ask for them.
    - **Silence:** the deadline brings a reminder, then a final notice, then the request goes into a complaint packet

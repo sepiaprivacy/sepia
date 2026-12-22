@@ -1,7 +1,7 @@
 // Background work: what each pg-boss job does. Every agent turn goes through AgentRunner.runTurn here.
 
-import { PEOPLE_SEARCH_TURN_NOTE, TurnHalted } from '@sepia/agent'
-import { createPinnedConnection } from '@sepia/db'
+import { PEOPLE_SEARCH_TURN_NOTE, readConfig, TurnHalted } from '@sepia/agent'
+import { createPinnedConnection, ProfileGoneError } from '@sepia/db'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { refreshComplaints } from './complaints.ts'
 import { handleInbound } from './inbound.ts'
@@ -85,9 +85,28 @@ export async function withLock(deps: Pick<Deps, 'db' | 'env' | 'log'>, key: stri
   }
 }
 
+const DAY = 86_400_000
+let stopLoggedFor = ''
+
+/**
+ * The service-wide daily spend stop is the operator's to know about, not each customer's: logged as an error once a
+ * day, the first time a turn finds it reached. From then on every turn that day does only what needs no model.
+ */
+export async function noteGlobalStop(deps: Deps, now = Date.now()): Promise<void> {
+  const cap = readConfig(deps.env.raw).caps.globalDayUsd
+  const today = new Date(now).toISOString().slice(0, 10)
+  if (!(cap > 0) || stopLoggedFor === today) return
+  const spentUsd = await deps.store.spentByAllSince(now - (now % DAY))
+  if (spentUsd < cap) return
+  stopLoggedFor = today
+  deps.log.error('daily spend stop reached: AI work for every profile waits until tomorrow (UTC)', { spentUsd, capUsd: cap })
+}
+
 export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Promise<void> {
   const customer = await deps.store.getCustomer(userId)
   if (!customer) return deps.log.warn('turn for unknown customer', { userId })
+  // Being deleted: nothing runs for this profile any more.
+  if (customer.status === 'deleting') return deps.log.info('turn skipped: deleting', { trigger: trigger.type })
   // The operator's hold switch (ops.ts): nothing goes out, so no turn starts. Mail that arrived is already stored and
   // stays unhandled. Who was skipped and why they were woken is remembered, and queued again when the hold is cleared.
   const heldBack = async (how: string) => {
@@ -95,16 +114,20 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
     deps.log.info(`turn ${how}: outgoing letters are held`, { userId, trigger: trigger.type })
   }
   if (await deps.outbound.paused()) return heldBack('skipped')
+  // Paused by the person: a full stop, as the app and the site say. Nothing runs and no model reads their mail; it
+  // waits unread, and the turn that resuming queues reads it before any reminder goes out.
   if (customer.status === 'paused') return deps.log.info('turn skipped: paused', { userId, trigger: trigger.type })
+  // On hold (no plan covers removal with BILLING_MODE=live): requests keep their state and nothing is sent. Only new
+  // mail still runs a turn, and that turn only files it: unverified mail is set aside for the person, a broker's
+  // answer is recorded (the agent refuses every step that sends).
+  if (trigger.type !== 'inbound' && !(await removalAccess(deps, userId)).removal) return deps.log.info('turn skipped: no plan', { userId, trigger: trigger.type })
   // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still checks).
   const peopleSearch = trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
   if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound' && !peopleSearch) return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })
-  // Without a plan (BILLING_MODE=live) there is nothing to remove: only inbound mail still runs, so unverified mail is
-  // set aside for the person as always (the agent itself refuses every removal step too).
-  if (trigger.type !== 'inbound' && !(await removalAccess(deps, userId)).removal) return deps.log.info('turn skipped: no plan', { userId, trigger: trigger.type })
 
   const ran = await withLock(deps, `sepia-turn:${userId}`, async (signal) => {
     const started = Date.now()
+    await noteGlobalStop(deps, started).catch(() => {})
     await deps.store.setAgentRun(userId, { lastRunAt: started })
     try {
       const result = await deps.agent.runTurn(userId, trigger, { signal })
@@ -123,6 +146,8 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
     } catch (err) {
       // The hold came on while the turn was running. It stopped before its next step; not a failure, not retried now.
       if (err instanceof TurnHalted && err.reason === 'held') return heldBack('stopped part-way')
+      // The account was deleted while the turn ran: its writes were refused, and there is nothing to retry.
+      if (err instanceof ProfileGoneError) return deps.log.info('agent turn ended: profile deleted', { trigger: trigger.type })
       deps.log.error('agent turn failed', { userId, trigger: trigger.type, err })
       throw err // pg-boss retries per the queue policy
     }

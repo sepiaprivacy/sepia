@@ -5,7 +5,7 @@ import { authenticate, refsIn, requestForSender, type Broker, type Profile, type
 import { trailingOutages } from '../form-ladder.ts'
 import { formRequestFor } from '../form-mail.ts'
 import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
-import type { AgentStore } from '../turn.ts'
+import type { AgentStore, SpendEntry } from '../turn.ts'
 
 export type StoredProfile = Profile & { userId: string; firstLettersApprovedAt: number | null; paused: boolean }
 
@@ -43,6 +43,8 @@ export interface MemoryStore extends AgentStore {
   approved: Map<string, string[]>
   events: StoredEvent[]
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
+  /** The spend ledger: one entry per model run and per browser run that used a model. */
+  spend: (SpendEntry & { userId: string; at: number })[]
   /** People-search: listings per user, opt-out runs, and the mode per user (default dry_run). */
   listings: (AgentListing & { userId: string; taskId?: string | null; needs?: ListingNeeds | null })[]
   optOutRuns: { id: string; userId: string; listingId: string; at: number; kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }[]
@@ -81,6 +83,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     approved: new Map(),
     events: [],
     wakes: [],
+    spend: [],
     listings: [],
     optOutRuns: [],
     siteStats: [],
@@ -246,10 +249,6 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
       const runs = [...store.formRuns.filter((f) => f.userId === userId).map((f) => ({ outcome: f.result.outcome, reason: f.result.reason ?? null, at: f.at })), ...store.optOutRuns.filter((o) => o.userId === userId && !o.dryRun).map((o) => ({ outcome: o.result.outcome, reason: null, at: o.at }))]
       return trailingOutages(runs.sort((a, b) => a.at - b.at))
     },
-    async modelSpend(userId, since) {
-      const costs = [...store.formRuns.filter((f) => f.userId === userId && f.at >= since), ...store.optOutRuns.filter((o) => o.userId === userId && o.at >= since)].map((r) => r.result.costUsd ?? 0)
-      return costs.reduce((a, b) => a + b, 0)
-    },
     async addTask(userId, t, opts) {
       const tid = id('t')
       store.tasks.push({ ...clone(t), id: tid, userId, status: 'open', createdAt: clock(), ...(opts?.quiet ? { quiet: true } : {}) })
@@ -263,6 +262,27 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     },
     async scheduleWake(userId, at, trigger) {
       store.wakes.push({ userId, at, trigger: clone(trigger) })
+    },
+    async countEvents(userId, kind, since) {
+      return store.events.filter((e) => e.userId === userId && e.kind === kind && e.at >= since).length
+    },
+    async addSpend(userId, e) {
+      store.spend.push({ ...clone(e), userId, at: clock() })
+    },
+    async addBrowserSpend(userId, kind, run, extra = {}) {
+      // As packages/db/src/spend.ts `browserRunCost`: the run's own figure, else an estimate of 1 cent a model step.
+      // No figure (absent or null) and a reported zero for a run that took model steps are both "unknown".
+      const reported = typeof run.costUsd === 'number' && run.costUsd > 0 ? run.costUsd : null
+      if (!run.model || (reported === null && run.steps <= 0 && typeof run.costUsd !== 'number')) return 0
+      const usd = reported ?? run.steps * 0.01
+      store.spend.push({ kind, model: run.model, usd, estimated: reported === null && run.steps > 0, outcome: run.outcome, steps: run.steps, ...extra, userId, at: clock() })
+      return usd
+    },
+    async spentSince(userId, since, kinds) {
+      return store.spend.filter((x) => x.userId === userId && x.at >= since && (!kinds || kinds.includes(x.kind))).reduce((n, x) => n + x.usd, 0)
+    },
+    async spentByAllSince(since) {
+      return store.spend.filter((x) => x.at >= since).reduce((n, x) => n + x.usd, 0)
     },
   }
   return store

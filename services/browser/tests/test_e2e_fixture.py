@@ -326,7 +326,9 @@ class ChoosingLLM(ScriptedLLM):
 
 	def _decide(self, state: str) -> list[dict]:
 		if self.on_confirmation in state:
-			data = {'outcome': 'submitted', 'notes': 'Chose a record and removed it.', 'confirmation': '', 'captcha': 'none', 'picked': self.picked, 'fitting': 1}
+			# "Submitted" counts only with the confirmation quoted from the page (evidence.py), as in every form run.
+			ref = re.search(r'ACME-\d+', state)
+			data = {'outcome': 'submitted', 'notes': 'Chose a record and removed it.', 'confirmation': ref.group(0) if ref else '', 'captcha': 'none', 'missing': [], 'picked': self.picked, 'fitting': 1}
 			return [{'done': {'success': True, 'data': data}}]
 		buttons = [int(m.group(1)) for m in re.finditer(r'\[(\d+)\]<button\b', state)]
 		return [{'click': {'index': buttons[self.press]}}] if len(buttons) > self.press else self._done('not_found', 'No button.')

@@ -23,7 +23,8 @@ export const customers = pgTable('customers', {
   /** [{ address (PII), verifiedAt, token?, letters? }]. `letters: false`: never listed in a letter (the sign-in address). */
   knownEmails: jsonb('known_emails').$type<{ address: string; verifiedAt: number | null; token?: string; letters?: boolean }[]>().notNull().default([]),
   mailbox: text('mailbox'),
-  status: text('status').$type<'onboarding' | 'active' | 'paused'>().notNull().default('onboarding'),
+  /** `deleting`: account deletion has begun. Nothing runs for the profile and nothing new is written (store.ts). */
+  status: text('status').$type<'onboarding' | 'active' | 'paused' | 'deleting'>().notNull().default('onboarding'),
   /** signedName, ip and userAgent (PII). For a dependent, signed by the guardian: onBehalfOf (PII), signedByUserId, relationship. */
   authorization: jsonb('authorization').$type<{
     signedName: string
@@ -352,11 +353,13 @@ export const peopleSearchScans = pgTable('people_search_scans', {
   userId: text('user_id').notNull(),
   trigger: text('trigger').$type<'manual' | 'scheduled' | 'retry' | 'audit'>().notNull(),
   mode: text('mode').notNull(),
-  status: text('status').$type<'running' | 'done' | 'failed'>().notNull(),
+  /** `queued`: waiting for its turn in the scan queue. `running` from the moment the job begins. */
+  status: text('status').$type<'queued' | 'running' | 'done' | 'failed'>().notNull(),
   sitesTotal: integer('sites_total').notNull(),
   sitesSearched: integer('sites_searched').notNull().default(0),
   /** Model spend of this scan in millionths of a dollar (the agent that reads unclear listings). 0 for a free audit. */
   costMicros: integer('cost_micros').notNull().default(0),
+  /** When it was queued; set again when the job begins, so "running too long" is counted from the real start. */
   startedAt: ms('started_at').notNull(),
   finishedAt: ms('finished_at'),
 }, (t) => [index('people_search_scans_user').on(t.userId, t.startedAt)])
@@ -443,6 +446,47 @@ export const peopleSearchOptOuts = pgTable('people_search_opt_outs', {
   costUsd: doublePrecision('cost_usd'),
   at: ms('at').notNull(),
 }, (t) => [index('people_search_opt_outs_listing').on(t.userId, t.listingId, t.at)])
+
+// ───────────── Spend: what the AI work for each profile cost (docs/costs.md) ─────────────
+
+/**
+ * The spend ledger: one row per batch of model calls (an agent turn's model run, a listing-research run) and per
+ * browser run that used a model. Dollars are kept as millionths so sums are exact. Nothing personal: ids, a kind, a
+ * model name and an amount. The caps (packages/agent/src/budget.ts) and the operator's report read it. When a profile
+ * is deleted its rows stay as totals with the profile id and ref replaced (store.deleteProfile).
+ */
+export const spend = pgTable('spend', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  kind: text('kind').$type<'turn' | 'form' | 'scan' | 'research' | 'opt_out'>().notNull(),
+  model: text('model').notNull(),
+  microUsd: ms('micro_usd').notNull(),
+  /** True when the run reported no cost and the amount was worked out from its steps (BROWSER_STEP_COST_USD). */
+  estimated: boolean('estimated').notNull().default(false),
+  /** What it was for: a request ref, a scan id or a listing id. */
+  ref: text('ref'),
+  /** The broker id, or `ps:<site id>` for a people-search site. */
+  target: text('target'),
+  /** How the run ended: a form or search outcome, or the reason the model run stopped. */
+  outcome: text('outcome'),
+  steps: integer('steps').notNull().default(0),
+  at: ms('at').notNull(),
+}, (t) => [index('spend_user_at').on(t.userId, t.at), index('spend_at').on(t.at)])
+
+/**
+ * The permanent record of who a household plan has covered, so seats cannot be rotated to serve more people than the
+ * plan is for (households.ts `SEAT_REPLACEMENTS`). Keyed by HMACs of the payer's and the person's profile ids, never
+ * the ids, so the rows outlive a removed or deleted member without naming anyone. `ended_at` is set when the person
+ * leaves; the row stops counting a year after that. `worked` is decided at that moment: false when nothing was done
+ * or spent for them, and then the year's count leaves the row out (only the limit on additions per month sees it).
+ */
+export const seatLog = pgTable('seat_log', {
+  ownerKey: text('owner_key').notNull(),
+  personKey: text('person_key').notNull(),
+  startedAt: ms('started_at').notNull(),
+  endedAt: ms('ended_at'),
+  worked: boolean('worked').notNull().default(true),
+}, (t) => [primaryKey({ columns: [t.ownerKey, t.personKey] })])
 
 // ───────────── Billing: one entitlement per account (docs/billing.md) ─────────────
 // RevenueCat is the single source of truth (App Store, Google Play and Web Billing). These rows are our cache of it,
