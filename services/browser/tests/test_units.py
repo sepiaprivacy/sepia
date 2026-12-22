@@ -7,7 +7,7 @@ import pytest
 from app.agent import RunFacts, decide_outcome
 from app.domains import allowed_domains, host_allowed, registrable_domain
 from app.choices import allowed_choices, choice_allowed
-from app.evidence import clean, confirmation_sentence, link_expired, quote_in_values, quote_on_page, reads_as_failure
+from app.evidence import clean, confirmation_sentence, link_expired, quote_in_values, quote_on_page, reads_as_confirmation, reads_as_failure
 from app.guard import EXCLUDED_ACTIONS, GuardedTools, keys_are_control_keys
 from app.meter import Meter, usage_cost
 from app.models import FillRequest
@@ -240,6 +240,16 @@ def test_a_confirmation_link_page_is_judged_by_what_it_says():
 	plain = FormReport(outcome='submitted', notes='Done.', confirmation='Acme Data privacy')
 	d = decide_outcome(facts(report=plain, kind='confirm', page_text='Acme Data privacy centre\nSign in to continue'))
 	assert d.outcome == 'unconfirmed' and d.reason == 'page_does_not_confirm'
+	# A page the code-only patterns do not know still counts when the model's sentence says it was done...
+	wordy = "Acme Data\nSuccess! You're all set.\nVerified by TrustGuard"
+	ok = decide_outcome(facts(report=FormReport(outcome='submitted', notes='Done.', confirmation="Success! You're all set."), kind='confirm', page_text=wordy))
+	assert ok.outcome == 'submitted' and confirmation_sentence(wordy) == ''
+	# ...and a footer badge, or a sentence that says it was not done, never does.
+	for quote in ('Verified by TrustGuard', 'Acme Data'):
+		no = decide_outcome(facts(report=FormReport(outcome='submitted', notes='Done.', confirmation=quote), kind='confirm', page_text=wordy))
+		assert no.outcome == 'unconfirmed' and no.reason == 'page_does_not_confirm'
+	assert reads_as_confirmation('Your opt out is being processed') and not reads_as_confirmation('Your opt-out has not been processed')
+	assert not reads_as_confirmation('Thank you for visiting') and not reads_as_confirmation('Enter your email to confirm your request')
 	dead = decide_outcome(facts(report=FormReport(outcome='failed', notes='Expired.'), kind='confirm', page_text='This link has expired.'))
 	assert dead.outcome == 'failed' and dead.reason == 'link_expired'
 	# A form page that failed is not an expired link.

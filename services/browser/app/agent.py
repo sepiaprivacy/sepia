@@ -16,7 +16,7 @@ from .config import OPENROUTER_BASE_URL, Settings, redact
 from browser_use import Agent, BrowserSession
 
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
-from .evidence import clean, confirmation_sentence, link_expired, page_text, quote_in_values, quote_on_page, reads_as_failure
+from .evidence import clean, confirmation_sentence, link_expired, page_text, quote_in_values, quote_on_page, reads_as_confirmation, reads_as_failure
 from .guard import challenge_cleared, challenge_present, GuardedTools, JobBudget
 from .meter import Meter, MeteredOpenRouter, meter_of
 from .models import ID_DEMANDS, JobKind, ListingPage, FillRequest, FillResult, FormOutcome, Missing, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
@@ -118,8 +118,9 @@ def _confirmed(f: RunFacts, quote: str) -> str:
 		# The confirmation must be something the press produced, not text that was on the form all along.
 		return 'confirmation_not_new' if quote_on_page(quote, f.text_before_submit) else ''
 	if f.kind == 'confirm':
-		# A link that simply confirms: nothing was pressed, so the page itself must say so.
-		return '' if confirmation_sentence(f.page_text) else 'page_does_not_confirm'
+		# A link that simply confirms: nothing was pressed, so nothing on the page is "new". The sentence the model
+		# picked must itself say that something was done.
+		return '' if reads_as_confirmation(quote) else 'page_does_not_confirm'
 	return 'submit_not_pressed'
 
 
@@ -132,7 +133,7 @@ _UNPROVEN: dict[str, str] = {
 	'confirmation_is_our_input': 'The text the agent reported is a value this run typed, not something the site said.',
 	'confirmation_is_an_error': 'The text the agent reported reads as an error message.',
 	'confirmation_not_new': 'The text the agent reported was on the page before anything was pressed.',
-	'page_does_not_confirm': 'The page does not say the request is confirmed.',
+	'page_does_not_confirm': 'The text the agent reported does not say the request is confirmed.',
 	'submit_not_pressed': 'No button was pressed after the last value was typed.',
 }
 
