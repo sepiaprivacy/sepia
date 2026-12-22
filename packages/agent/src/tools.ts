@@ -87,13 +87,14 @@ const sendLetters = removalTool({
     if (n <= 0) return fail(`Today's letter budget (${turn.config.lettersPerDay}) is used up. Nothing was sent.`, "Today's letter budget is used up.")
 
     const contacted = new Set(requests.map((r) => r.brokerId))
-    const queue: Request[] = [
-      ...due.drafts,
-      ...turn.brokers
-        .emailable(turn.profile.jurisdiction)
-        .filter((b) => !contacted.has(b.id))
-        .map((b) => newRequest(newRef(), b.id, turn.profile.jurisdiction, 'email')),
-    ].slice(0, n)
+    // Most-requested brokers first, drafts included: the drafts written at onboarding come back from the store in id
+    // order, and on a slow pace (a monthly plan) the order decides who hears from the customer this month.
+    const emailable = turn.brokers.emailable(turn.profile.jurisdiction)
+    const rank = new Map(emailable.map((b, i) => [b.id, i]))
+    const place = (r: Request) => rank.get(r.brokerId) ?? emailable.length
+    const queue: Request[] = [...due.drafts, ...emailable.filter((b) => !contacted.has(b.id)).map((b) => newRequest(newRef(), b.id, turn.profile.jurisdiction, 'email'))]
+      .sort((a, b) => place(a) - place(b))
+      .slice(0, n)
 
     const sent: string[] = []
     const dead: string[] = []
