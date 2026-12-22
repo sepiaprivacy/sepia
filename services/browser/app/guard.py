@@ -15,7 +15,7 @@ from browser_use.browser import BrowserSession
 from pydantic import BaseModel
 
 from .prompt import FormReport, allowed_texts, normalize
-from .seen import SNAPSHOT_JS, PageSeen, page_seen
+from .seen import SNAPSHOT_JS, ClickedBlock, PageSeen, clicked_block, page_seen, surname_of
 from .waits import current_person_wait
 
 log = logging.getLogger('sepia.browser.guard')
@@ -166,8 +166,9 @@ class GuardedTools(Tools):
 	`own_mode` (BROWSER_PROVIDER=own) adds the `wait_for_person` tool and refuses clicks while a human check is on the
 	page: the person at the computer passes the check, never the agent.
 
-	`typed_keys` are the keys of `values` that were really typed. With `watch`, the text and links of each page the run
-	was on are kept in `pages` (memory only), so the record a run says it chose can be checked against them."""
+	`typed_keys` are the keys of `values` that were really typed. With `watch` (the name of the person whose record is
+	looked for), the text and links of each page the run was on are kept in `pages`, and the row or card around each
+	click in `clicked` (memory only), so the record a run says it chose can be checked against them."""
 
 	def __init__(
 		self,
@@ -178,14 +179,16 @@ class GuardedTools(Tools):
 		own_mode: bool = False,
 		person_wait_seconds: int = 180,
 		budget: JobBudget | None = None,
-		watch: bool = False,
+		watch: str | None = None,
 	):
 		super().__init__(exclude_actions=list(EXCLUDED_ACTIONS), output_model=output_model)
 		self._allowed = allowed_texts(values)
 		self._values = values
-		self._watch = watch
+		self._watch = bool(watch)
+		self._surname = surname_of(watch) if watch else None
 		self.typed_keys: set[str] = set()
 		self.pages: list[PageSeen] = []
+		self.clicked: list[ClickedBlock] = []
 		# Pages that could not be read or kept. With any, "no page showed the person" can no longer be said.
 		self.pages_missed = 0
 		self._url_guard = url_guard
@@ -230,6 +233,8 @@ class GuardedTools(Tools):
 					self.blocked_urls += 1
 					return ActionResult(error=f'Refused to open that page. {reason}')
 		typing = [str(params.get('text', '')) for name, params in action.model_dump(exclude_unset=True).items() if name == 'input' and params]
+		# Which record a click is in has to be read before the click changes the page.
+		blocks = [await self._block_of(params, browser_session) for name, params in action.model_dump(exclude_unset=True).items() if name == 'click' and params] if self._surname else []
 		if self._url_guard is None:
 			result = await super().act(action, browser_session, *args, **kwargs)
 		else:
@@ -239,6 +244,7 @@ class GuardedTools(Tools):
 		if not getattr(result, 'error', None):
 			for text in typing:
 				self.typed_keys.update(self._keys_of(text))
+			self.clicked.extend(b for b in blocks if b is not None and b not in self.clicked)
 		if self._watch:
 			await self._remember_page(browser_session)
 		return result
@@ -249,6 +255,21 @@ class GuardedTools(Tools):
 		if not want:
 			return []
 		return [k for k, v in self._values.items() if any(normalize(x) == want for x in (v if isinstance(v, list) else [v]))]
+
+	async def _block_of(self, params: dict[str, Any], browser_session: Any) -> ClickedBlock | None:
+		"""The row or card a click is in, when it shows the surname looked for. Best effort; never raises."""
+		assert self._surname is not None
+		try:
+			index, x, y = params.get('index'), params.get('coordinate_x'), params.get('coordinate_y')
+			if isinstance(index, int):
+				node = await browser_session.get_element_by_index(index)
+			elif isinstance(x, int) and isinstance(y, int):
+				node = await browser_session.get_dom_element_at_coordinates(x, y)
+			else:
+				return None
+			return clicked_block(node, self._surname, await _current_url(browser_session) or '')
+		except Exception:
+			return None
 
 	async def _remember_page(self, browser_session: Any) -> None:
 		"""Keep what the page shows now. Never raises: a page that cannot be read or kept is counted as missed."""

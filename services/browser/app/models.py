@@ -68,7 +68,8 @@ class FillResult(BaseModel):
 	typedKeys: list[str] = Field(default_factory=list)
 	"""Keys of `values` the run really typed into a page. Seen by the typing guard, not reported by the model."""
 	pickedOnPage: bool = False
-	"""`picked` was printed, with the details reported for it, on a page the run was on (app/seen.py)."""
+	"""`picked` was printed, with the details reported for it, on a page the run was on, and no click of the run was
+	inside another person's record (app/seen.py)."""
 	sameNameShown: int | None = None
 	"""People with the `identify` name on one page of the run: 0 the surname was on no page, 2 or more a list of
 	namesakes. None when it is not known: no facts were given, or a page of the run could not be read."""

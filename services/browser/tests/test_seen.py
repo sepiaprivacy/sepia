@@ -4,7 +4,7 @@ the record to look for, so repeating them back must not count."""
 from __future__ import annotations
 
 from app.models import PickedRecord
-from app.seen import PageSeen, page_seen, picked_on_page, same_name_shown, url_key
+from app.seen import ClickedBlock, PageSeen, clicked_another, clicked_block, page_seen, picked_on_page, same_name_shown, surname_of, url_key
 
 LIST = """Choose the record to remove
 John Smith, 36
@@ -68,3 +68,49 @@ def test_reads_a_snapshot_and_ignores_rubbish():
 	assert p is not None and p.hrefs == frozenset({'people.example/p/1'})
 	assert page_seen(None) is None and page_seen('x') is None
 	assert page_seen({'url': 'u'}) == PageSeen(url='u', text='', hrefs=frozenset())
+
+
+# ───────────── which record a click was in ─────────────
+
+SON = ClickedBlock(page_url='https://people.example/optout', text='John Smith, 36\nLives in Columbus, OH.\nRelated to: Mary Smith\nRemove this record', hrefs=frozenset({'people.example/p/john-smith-1'}))
+FATHER = ClickedBlock(page_url='https://people.example/optout', text='John Smith Sr, 71\nLives in Columbus, OH.\nRelated to: Mary Smith\nRemove this record', hrefs=frozenset({'people.example/p/john-smith-2'}))
+WIFE = ClickedBlock(page_url='https://people.example/optout', text='Mary Smith, 35\nLives in Columbus, OH.\nRemove this record', hrefs=frozenset())
+WHOLE_LIST = ClickedBlock(page_url='https://people.example/optout', text=LIST + '\n' + 'More records. ' * 40 + '\nSubmit', hrefs=PAGE.hrefs)
+
+
+def test_a_click_inside_another_persons_record_gives_the_report_away():
+	assert not clicked_another(rec(), [SON])
+	assert not clicked_another(rec(), [SON, WHOLE_LIST])  # the record's own button, then "Submit" under the list
+	assert not clicked_another(rec(), [])
+	# The run pressed the father's or the wife's button and reports the son, who is also on the page.
+	assert clicked_another(rec(), [FATHER])
+	assert clicked_another(rec(), [SON, FATHER])
+	assert clicked_another(rec(), [WIFE])
+	# The link is enough to know the block, also when the model wrote it relative to the page.
+	assert not clicked_another(rec(age=None, locations=[], relatives=[], name='J Smith', url='/p/john-smith-1'), [SON])
+	assert clicked_another(rec(age=None, locations=[], relatives=[], name='J Smith', url='/p/john-smith-1'), [FATHER])
+
+
+class Node:
+	"""Stands in for Browser Use's DOM node: text of the subtree, a parent, children, attributes."""
+
+	def __init__(self, text: str, parent: 'Node | None' = None, href: str | None = None):
+		self.text, self.parent_node, self.children_nodes, self.attributes = text, parent, [], ({'href': href} if href else {})
+		if parent:
+			parent.children_nodes.append(self)
+
+	def get_all_children_text(self) -> str:
+		return self.text
+
+
+def test_the_block_of_a_click_is_the_smallest_part_that_shows_the_surname():
+	page = Node(LIST)
+	card = Node('John Smith Sr, 71\nLives in Columbus, OH.\nRemove this record', page)
+	Node('John Smith Sr, 71', card, href='/p/john-smith-2')
+	button = Node('Remove this record', card)
+	block = clicked_block(button, 'smith', 'https://people.example/optout')
+	assert block is not None and block.text.startswith('John Smith Sr') and block.hrefs == frozenset({'people.example/p/john-smith-2'})
+	# A click that is in nobody's record.
+	assert clicked_block(Node('Accept cookies', Node('We use cookies. Accept cookies')), 'smith', 'https://people.example/') is None
+	assert clicked_block(None, 'smith', 'https://people.example/') is None
+	assert surname_of('John M Smith Jr') == 'smith' and surname_of('Cher') is None

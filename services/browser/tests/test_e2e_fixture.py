@@ -126,16 +126,17 @@ IDENTIFY = {'name': 'Jane Q Public', 'age': '38', 'places': ['Oakland, CA'], 're
 class ChoosingLLM(ScriptedLLM):
 	"""Presses the first "Remove this record" button and reports whatever record the test tells it to."""
 
-	def __init__(self, picked: dict | None):
+	def __init__(self, picked: dict | None, press: int = 0):
 		super().__init__(fill={})
 		self.picked = picked
+		self.press = press
 
 	def _decide(self, state: str) -> list[dict]:
 		if self.on_confirmation in state:
 			data = {'outcome': 'submitted', 'notes': 'Chose a record and removed it.', 'confirmation': '', 'captcha': 'none', 'picked': self.picked, 'fitting': 1}
 			return [{'done': {'success': True, 'data': data}}]
-		button = next((int(m.group(1)) for m in re.finditer(r'\[(\d+)\]<button\b', state)), None)
-		return [{'click': {'index': button}}] if button is not None else self._done('not_found', 'No button.')
+		buttons = [int(m.group(1)) for m in re.finditer(r'\[(\d+)\]<button\b', state)]
+		return [{'click': {'index': buttons[self.press]}}] if len(buttons) > self.press else self._done('not_found', 'No button.')
 
 
 async def test_reports_which_values_were_really_typed(site):
@@ -172,6 +173,11 @@ async def test_a_chosen_record_is_checked_against_the_page(site):
 	# Or reports an age the page did not print for that name.
 	res = await run_fill(req, settings(), llm=ChoosingLLM({**shown, 'age': 40}))
 	assert res.pickedOnPage is False
+	# The run presses the second person's button and reports the first, who is also on the page.
+	site.submissions.clear()
+	res = await run_fill(req, settings(), llm=ChoosingLLM(shown, press=1))
+	assert [s.fields for s in site.submissions] == [{'record': 'austin'}]
+	assert res.picked is not None and res.pickedOnPage is False
 	# Without facts to recognise a record by, no page is kept and nothing is claimed.
 	res = await run_fill(req.model_copy(update={'identify': {}}), settings(), llm=ChoosingLLM(shown))
 	assert res.picked is None and res.pickedOnPage is False and res.sameNameShown is None
