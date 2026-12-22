@@ -1,0 +1,228 @@
+// Money inside the agent: what each model run and browser run cost goes into the spend ledger, the caps stop AI work
+// for one profile without stopping its letters, a turn that keeps failing backs off, and a monthly plan works at the
+// monthly pace.
+
+import { describe, expect, it } from 'vitest'
+import { checkBudget, SPEND_CAP_EVENT } from '../src/budget.ts'
+import { readConfig } from '../src/config.ts'
+import { BROWSER_TOOL_NAMES, OVER_BUDGET } from '../src/tools.ts'
+import { call, say } from '../src/testing/index.ts'
+import { createAgentRunner } from '../src/index.ts'
+import { DAY, setup, USER } from './fixture.ts'
+
+const HOUR = 3_600_000
+
+describe('the spend ledger', () => {
+  it('records what a turn\'s model calls cost, and each browser run with its request and broker', async () => {
+    const s = setup({ fill: () => ({ outcome: 'submitted', costUsd: 0.07, steps: 9, model: 'vision' }) })
+    s.model.queue({ ...call('send_letters', { count: 4 }), costUsd: 0.002 }, { ...say('Sent.'), costUsd: 0.001 })
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.store.spend).toEqual([expect.objectContaining({ userId: USER, kind: 'turn', model: 'cheap', outcome: 'done', steps: 2 })])
+    expect(s.store.spend[0]!.usd).toBeCloseTo(0.003, 6)
+
+    // A reply asks for the web form: the fill is a browser run, charged to the request and the broker.
+    const id = await s.replyFrom('acme', 'Please use our online privacy form.')
+    const acme = await s.requestFor('acme')
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }), say('Done.'))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    const form = s.store.spend.find((x) => x.kind === 'form')!
+    expect(form).toMatchObject({ userId: USER, model: 'vision', usd: 0.07, estimated: false, outcome: 'submitted', steps: 9, ref: acme.ref, target: 'acme' })
+  })
+
+  it('estimates a browser run that reports no cost from its steps, and says it is an estimate', async () => {
+    const s = setup({ fill: () => ({ outcome: 'failed', steps: 12, model: 'vision' }) })
+    s.model.queue(call('send_letters', { count: 4 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const id = await s.replyFrom('acme', 'Please use our online privacy form.')
+    const acme = await s.requestFor('acme')
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    const forms = s.store.spend.filter((x) => x.kind === 'form')
+    // Two tries, each 12 steps at the assumed cent a step.
+    expect(forms).toHaveLength(2)
+    expect(forms[0]).toMatchObject({ estimated: true, outcome: 'failed' })
+    expect(forms[0]!.usd).toBeCloseTo(0.12, 6)
+  })
+
+  it('writes no row for a browser run that never reached a model', async () => {
+    const s = setup()
+    s.browser.fill = async () => {
+      throw new Error('browser service unreachable')
+    }
+    s.model.queue(call('send_letters', { count: 4 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const id = await s.replyFrom('acme', 'Please use our online privacy form.')
+    const acme = await s.requestFor('acme')
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    expect(s.store.spend.filter((x) => x.kind === 'form')).toHaveLength(0)
+  })
+})
+
+describe('spend caps', () => {
+  it('defaults: $3 in 30 days and $25 in 12 months per profile, and a stop for the whole service per day', () => {
+    expect(readConfig({}).caps).toEqual({ monthUsd: 3, yearUsd: 25, globalDayUsd: 20 })
+    expect(readConfig({ SPEND_CAP_MONTH_USD: '5', SPEND_CAP_YEAR_USD: '40', SPEND_CAP_GLOBAL_DAY_USD: '100' }).caps).toEqual({ monthUsd: 5, yearUsd: 40, globalDayUsd: 100 })
+  })
+
+  it('counts each window and names the cap that stopped the work', async () => {
+    const s = setup()
+    const caps = { monthUsd: 3, yearUsd: 25, globalDayUsd: 20 }
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 2.5 })
+    expect((await checkBudget(s.store, caps, USER, s.now())).stop).toBeNull()
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 0.5 })
+    expect(await checkBudget(s.store, caps, USER, s.now())).toMatchObject({ stop: 'month', monthUsd: 3 })
+    // 31 days later the month has room again; the year remembers.
+    s.advance(31 * DAY)
+    expect(await checkBudget(s.store, caps, USER, s.now())).toMatchObject({ stop: null, monthUsd: 0, yearUsd: 3 })
+    await s.store.addSpend!(USER, { kind: 'scan', model: 'vision', usd: 22 })
+    expect((await checkBudget(s.store, caps, USER, s.now())).stop).toBe('year')
+    // Someone else is over nothing of their own, but the service's day is spent: everyone waits.
+    expect((await checkBudget(s.store, caps, 'u2', s.now())).stop).toBe('global_day')
+    expect((await checkBudget(s.store, { ...caps, globalDayUsd: 0 }, 'u2', s.now())).stop).toBeNull()
+  })
+
+  it('over the cap: no model and no browser for that profile, but first letters still go out and the person is told once', async () => {
+    const s = setup()
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 3 })
+    const id = await s.store.deliver(USER, { ...(await anyMail(s)), text: 'x' }) // unverified mail is still set aside by code
+    s.model.queue(call('send_letters', { count: 4 }))
+    const res = await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.model.requests).toHaveLength(0)
+    expect(s.browser.calls).toHaveLength(0)
+    // The day's letters went out by code, logged like any tool call.
+    expect(s.mail.sent).toHaveLength(4)
+    expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['send_letters', true]])
+    expect(res.costUsd).toBeNull()
+    expect(s.store.messages.find((m) => m.id === id)!.handled).toBe(true)
+    const told = s.store.events.filter((e) => e.kind === SPEND_CAP_EVENT)
+    expect(told).toHaveLength(1)
+    expect(told[0]!.summary).toContain('Letters and deadlines continue')
+
+    // The same day again: nothing more is spent and the person is not told twice.
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.model.requests).toHaveLength(0)
+    expect(s.store.events.filter((e) => e.kind === SPEND_CAP_EVENT)).toHaveLength(1)
+    // It still wakes tomorrow for the next letters.
+    expect(s.store.wakes.some((w) => w.trigger.type === 'tick' && w.at > s.now())).toBe(true)
+  })
+
+  it('over the cap, a reply waits unread and its broker is not sent a reminder', async () => {
+    const s = setup()
+    s.model.queue(call('send_letters', { count: 4 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const big = await s.requestFor('bigbroker')
+    await s.replyFrom('bigbroker', 'We have deleted your data.')
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 3 })
+    s.advance(big.dueAt! - s.now() + DAY)
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 3 })
+    const before = s.mail.sent.length
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const reminders = s.mail.sent.slice(before).filter((m) => m.subject.startsWith('Reminder: '))
+    // The three that never answered get their reminder; Big Broker, whose answer is waiting, does not.
+    expect(reminders.some((m) => m.to === 'privacy@bigbroker.com')).toBe(false)
+    expect(reminders.some((m) => m.to === 'privacy@peoplefind.com')).toBe(true)
+    expect((await s.requestFor('bigbroker')).escalation).toBe(0)
+  })
+
+  it('a cap reached in the middle of a turn stops the next browser run before anything is recorded', async () => {
+    const s = setup({ fill: () => ({ outcome: 'failed', steps: 10, model: 'vision', costUsd: 2 }) })
+    s.model.queue(call('send_letters', { count: 4 }))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const a = await s.replyFrom('acme', 'Please use our online privacy form.')
+    const b = await s.replyFrom('datacorp', 'Please use our online privacy form.')
+    const [acme, datacorp] = [await s.requestFor('acme'), await s.requestFor('datacorp')]
+    s.model.queue(
+      call('read_inbox'),
+      call('record_reply', { messageId: a, kind: 'wants_form', quote: 'Please use our online privacy form.' }),
+      call('record_reply', { messageId: b, kind: 'wants_form', quote: 'Please use our online privacy form.' }),
+      call('fill_form', { ref: acme.ref }), // two tries at $2: over the $3 cap
+      call('fill_form', { ref: datacorp.ref }),
+    )
+    const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: a })
+    expect(s.browser.calls).toHaveLength(2)
+    expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'fill_form', ok: false })
+    expect(s.store.events.at(-1)!.summary).toContain('spend cap')
+    // The form that was never tried has no failed run against it, so it is not pushed back by the retry schedule.
+    expect(s.store.formRuns.filter((f) => f.ref === datacorp.ref)).toHaveLength(0)
+  })
+
+  it('every tool that runs the browser checks the cap first', async () => {
+    const s = setup()
+    const { ALL_TOOLS } = await import('../src/tools.ts')
+    const turn = { userId: USER, store: s.store, mail: s.mail, browser: s.browser, brokers: s.brokers, config: readConfig(s.env), profile: await s.profile(), now: s.now(), seen: new Map(), handled: new Set<string>(), setAside: {}, escalate: null, only: null, wakes: [], asked: 0, removal: true, overBudget: async () => true }
+    const args: Record<(typeof BROWSER_TOOL_NAMES)[number], Record<string, unknown>> = {
+      fill_form: { ref: 'req-1' },
+      open_verification_link: { ref: 'req-1', url: 'https://acme-data.com/verify?t=1' },
+      people_search_opt_out: { listingId: 'lst_1' },
+      open_people_search_link: { messageId: 'm1', url: 'https://www.spokeo.com/optout/confirm?t=1' },
+    }
+    for (const name of BROWSER_TOOL_NAMES) {
+      const t = ALL_TOOLS.find((x) => x.name === name)!
+      expect(await t.run(t.schema.parse(args[name]), turn), name).toMatchObject({ ok: false, result: OVER_BUDGET })
+    }
+    expect(s.browser.calls).toHaveLength(0)
+  })
+})
+
+describe('a turn that keeps being cut short', () => {
+  it('is retried after 1, 2 and 4 hours, then not until the daily check', async () => {
+    const s = setup({ env: { AGENT_MAX_STEPS: '1' } })
+    const retries: number[] = []
+    for (let i = 0; i < 5; i++) {
+      // The model never finishes within its one step.
+      s.model.always(() => call('next_steps'))
+      const before = s.store.wakes.length
+      await s.runner.runTurn(USER, { type: 'tick' })
+      const wake = s.store.wakes.slice(before).find((w) => w.trigger.type === 'tick')
+      if (!wake) break
+      retries.push(wake.at - s.now())
+      s.advance(wake.at - s.now())
+    }
+    expect(retries).toEqual([HOUR, 2 * HOUR, 4 * HOUR])
+    expect(s.store.events.filter((e) => e.kind === 'agent_budget')).toHaveLength(4)
+  })
+})
+
+describe('pacing by how the plan is paid', () => {
+  const run = async (period: 'monthly' | 'yearly' | null) => {
+    const s = setup({ env: { LETTERS_PER_DAY: '4', LETTERS_PER_DAY_MONTHLY: '2' } })
+    const runner = createAgentRunner({ store: s.store, mail: s.mail, browser: s.browser, env: s.env, harness: s.model.harness, brokers: s.brokers, now: s.now, plan: async () => ({ removal: true, period }) })
+    s.model.queue((view) => call('send_letters', { count: Number(/send_letters\((\d+)\)/.exec(view.prompt)?.[1] ?? 0) }), call('send_letters', { count: 4 }))
+    await runner.runTurn(USER, { type: 'tick' })
+    return s.mail.sent.length
+  }
+
+  it('a monthly plan sends its smaller share each day; a yearly plan, or no bought plan, the full day', async () => {
+    expect(await run('monthly')).toBe(2)
+    expect(await run('yearly')).toBe(4)
+    expect(await run(null)).toBe(4)
+  })
+
+  it('the monthly pace defaults to 3 letters and 1 form a day and is never faster than the yearly pace', () => {
+    expect(readConfig({})).toMatchObject({ lettersPerDay: 20, formsPerDay: 5, lettersPerDayMonthly: 3, formsPerDayMonthly: 1 })
+    expect(readConfig({ LETTERS_PER_DAY: '2', LETTERS_PER_DAY_MONTHLY: '50', FORMS_PER_DAY: '0' })).toMatchObject({ lettersPerDayMonthly: 2, formsPerDayMonthly: 0 })
+  })
+})
+
+describe('a profile deleted while its turn runs', () => {
+  it('stops at the next tool call: nothing more is sent or recorded', async () => {
+    const s = setup()
+    s.model.queue(
+      () => {
+        s.store.profiles.delete(USER) // the person deletes their account while the model is thinking
+        return call('send_letters', { count: 4 })
+      },
+      call('send_letters', { count: 4 }),
+    )
+    const res = await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.mail.sent).toHaveLength(0)
+    expect(res.toolCalls).toEqual([])
+    expect(s.store.events.filter((e) => e.kind.startsWith('agent.'))).toHaveLength(0)
+  })
+})
+
+async function anyMail(s: ReturnType<typeof setup>) {
+  const { inbound } = await import('../src/testing/index.ts')
+  return inbound({ from: 'someone@evil.example', to: (await s.profile()).replyTo, subject: 'hello', text: 'hi', at: s.now() })
+}

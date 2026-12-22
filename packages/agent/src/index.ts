@@ -1,12 +1,13 @@
-export { createAgentRunner, type AgentRunnerDeps } from './runner.ts'
+export { createAgentRunner, type AgentRunnerDeps, type PlanStanding } from './runner.ts'
+export { checkBudget, describeStop, noteBudgetStop, CAP_MONTH_MS, CAP_YEAR_MS, SPEND_CAP_EVENT, type Budget, type BudgetStop, type SpendReader } from './budget.ts'
 export { createBrowserClient, type BrowserClientOptions } from './browser.ts'
 export { applyEffects, bounceRequest, brokerHasForm, isDeadRecipient, sendLetter, LETTER_LABEL, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
 export { createPiHarness, openrouterModel, type AgentHarness, type HarnessRun, type HarnessResult, type HarnessTool, type PiHarnessOptions } from './harness.ts'
 export { createBrokerDirectory, letterOrder, type BrokerDirectory } from './brokers.ts'
-export { readConfig, DEFAULT_MODEL, DEFAULT_MODEL_STRONG, type AgentConfig } from './config.ts'
-export { ALL_TOOLS, TOOL_NAMES, REMOVAL_TOOL_NAMES, NO_PLAN, FORM_GOAL, VERIFY_GOAL } from './tools.ts'
+export { readConfig, DEFAULT_MODEL, DEFAULT_MODEL_STRONG, type AgentConfig, type SpendCaps } from './config.ts'
+export { ALL_TOOLS, TOOL_NAMES, REMOVAL_TOOL_NAMES, BROWSER_TOOL_NAMES, NO_PLAN, ON_HOLD, OVER_BUDGET, FORM_GOAL, VERIFY_GOAL } from './tools.ts'
 export { systemPrompt, skill } from './skill.ts'
-export type { AgentStore } from './turn.ts'
+export type { AgentStore, SpendEntry } from './turn.ts'
 export {
   AWAITING_MAIL,
   OPT_OUT_BACKOFF_MS,
