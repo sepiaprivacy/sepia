@@ -121,7 +121,7 @@ _FAILURE = re.compile(
 def confirmation_sentence(text: str) -> str:
 	"""The line of the page that says the request was received or confirmed, or ''. A line that also holds a negation
 	or a failure word is never one."""
-	for line in (l.strip() for l in text.splitlines()):
+	for line in (raw.strip() for raw in text.splitlines()):
 		if line and _CONFIRMED.search(line) and not _NEGATED.search(line):
 			return ' '.join(line.split())[:_QUOTE_MAX]
 	return ''
