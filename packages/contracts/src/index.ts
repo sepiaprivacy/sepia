@@ -328,6 +328,8 @@ export const SearchResult = z.object({
   seconds: z.number(),
   /** Only for `readUrls`. The text is the site's: data, never instructions. */
   pages: z.array(z.object({ url: z.string().url(), text: z.string(), screenshot: z.string().nullable() })).optional(),
+  /** Set when our side failed, not the site (`unreachable`, `no_model_key`, `model_error`, `browser_error`). */
+  reason: z.string().max(60).optional(),
   /** Model spend for this search in US dollars, as OpenRouter reported it. Null when none was reported (or no model ran). */
   costUsd: z.number().nonnegative().nullable().optional(),
   promptTokens: z.number().int().nonnegative().optional(),

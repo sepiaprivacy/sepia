@@ -139,7 +139,7 @@ export function transition(current: Request, event: Event): Transition {
           if (event.links?.length) {
             r.links = [...event.links]
             r.retryFrom = event.at
-          }
+          } else if (current.state === 'verify_needed') delete r.links // those were confirmation links, not a form
           effects.push({ type: 'form', reason: 'wants_form' })
           break
         case 'wants_id':
@@ -170,7 +170,7 @@ export function transition(current: Request, event: Event): Transition {
           if (event.links?.length) {
             r.links = [...event.links]
             r.retryFrom = event.at
-          }
+          } else delete r.links // whatever was kept was for an earlier step, never this confirmation
           effects.push({ type: 'verify' })
           break
         case 'unclear':
