@@ -184,8 +184,10 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     await h.deps.store.setListingStatus(me, a!.id, 'opted_out', { submittedAt: Date.now() })
     await h.deps.store.setListingStatus(me, b!.id, 'opted_out', { submittedAt: Date.now() })
     let page: string | null = null
+    // Where the browser ended: the listing's own address, unless the site sent it elsewhere.
+    let landed: string | null | undefined
     browser.searchScript = (req) => {
-      if (req.readUrls) return { outcome: 'found', pages: page === null ? [] : req.readUrls.map((url) => ({ url, text: page!, screenshot: null })) }
+      if (req.readUrls) return { outcome: 'found', pages: page === null ? [] : req.readUrls.map((url) => ({ url, finalUrl: landed === undefined ? url : landed, text: page!, screenshot: null })) }
       return req.url.startsWith('https://www.searchpeoplefree.com/find/jordan-testperson/') ? { outcome: 'found', candidates: [cand(a!.listingUrl.split('/find/')[1]!, { age: 38, locations: ['Oakland, CA'] })] } : { outcome: 'none' }
     }
     const scan = async () => runScan(h.deps, { userId: me, scanId: await h.deps.store.createScan(me, { trigger: 'scheduled', mode: 'auto', sitesTotal: 1 }), siteIds: [SITE] })
@@ -202,8 +204,26 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
       await scan()
       expect(await status(b!.id), text).toBe('opted_out')
     }
-    expect(await removed()).toMatchObject({ removed: 0, checking: 2, optedOut: 0 }) // "the site confirmed" is not "removed"
+    // Words that sound like "gone" on a page that is about something else: an area code, a search hint, a footer, a
+    // firewall, a FAQ. And a real "not found" page that the browser only reached by being sent somewhere else.
+    for (const text of [
+      'Popular searches: (404) 555-0134, (212) 555-0188. Residents of 404 Elm Street.',
+      'Person not found? Try a different spelling.',
+      'Error 404. The requested URL was rejected. Please consult with your administrator. Your support ID is 1234.',
+      `Search millions of public records. ${'Find people by name, phone or address. '.repeat(12)} If your record has been removed it can take 72 hours. What if a record was removed? Page not found.`,
+    ]) {
+      page = text
+      await scan()
+      expect(await status(b!.id), text).toBe('opted_out')
+    }
     page = 'This record is no longer available.'
+    for (const elsewhere of ['https://www.searchpeoplefree.com/', 'https://www.searchpeoplefree.com/find?notfound=1', null]) {
+      landed = elsewhere
+      await scan()
+      expect(await status(b!.id), String(elsewhere)).toBe('opted_out')
+    }
+    expect(await removed()).toMatchObject({ removed: 0, checking: 2, optedOut: 0 }) // "the site confirmed" is not "removed"
+    landed = undefined
     await scan()
     expect(await status(b!.id)).toBe('removed')
     expect((await h.deps.store.getListing(me, b!.id))!.removedAt).toBeGreaterThan(0)
@@ -215,6 +235,20 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     await h.deps.store.setListingStatus(me, a!.id, 'opted_out', { submittedAt: Date.now() - 8 * 86_400_000 })
     await scan()
     expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 1 })
+    // Sent again and still up a week later, twice more: the third failed round ends it, with one task for the person
+    // and a line the operator's report counts. It does not loop.
+    await h.deps.store.setListingStatus(me, a!.id, 'submitted', { submittedAt: Date.now() - 8 * 86_400_000 })
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 2 })
+    await h.deps.store.setListingStatus(me, a!.id, 'awaiting_email', { submittedAt: Date.now() - 8 * 86_400_000 })
+    await scan()
+    const gaveUp = await h.deps.store.getListing(me, a!.id)
+    expect(gaveUp).toMatchObject({ status: 'failed', attempts: 3 })
+    expect(await h.deps.store.getTask(me, gaveUp!.taskId!)).toMatchObject({ status: 'open', kind: 'form_blocked', title: expect.stringMatching(/yourself/) })
+    const still = await h.deps.db.$client`select data from events where user_id = ${me} and kind = 'ps_still_listed' order by at`
+    expect(still.map((e) => (e.data as { gaveUp: boolean }).gaveUp)).toEqual([false, false, true])
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'failed', attempts: 3 }) // seen again: nothing more happens
 
     // Verified gone, then back in the results: opened again.
     await h.deps.store.setListingStatus(me, a!.id, 'removed')

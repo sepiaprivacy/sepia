@@ -134,6 +134,8 @@ class SearchCandidate(BaseModel):
 
 class ListingPage(BaseModel):
 	url: str
+	finalUrl: str | None = None
+	"""Where the browser ended after opening `url`. Another address means the site sent it elsewhere."""
 	text: str
 	screenshot: str | None
 

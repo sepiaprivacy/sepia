@@ -228,7 +228,7 @@ describe.skipIf(!DATABASE_URL)('people-search: what the research agent may spend
   const UNCLEAR = 'https://www.spokeo.com/Jordan-Testperson/California/Fresno/p9'
   const candidate = person(UNCLEAR, { name: 'Jordan Testperson', locations: ['Fresno, CA'] })
   const script = (req: { readUrls?: string[] | undefined; url: string }) =>
-    req.readUrls ? { outcome: 'found' as const, pages: req.readUrls.map((url) => ({ url, text: 'Jordan Testperson, Fresno, CA', screenshot: null })) } : req.url.startsWith('https://www.spokeo.com/') ? { outcome: 'found' as const, candidates: [candidate] } : { outcome: 'none' as const }
+    req.readUrls ? { outcome: 'found' as const, pages: req.readUrls.map((url) => ({ url, finalUrl: url, text: 'Jordan Testperson, Fresno, CA', screenshot: null })) } : req.url.startsWith('https://www.spokeo.com/') ? { outcome: 'found' as const, candidates: [candidate] } : { outcome: 'none' as const }
   const start = async (env: Record<string, string>) => {
     const browser = createFakeBrowser(undefined, script)
     const h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', OPENROUTER_API_KEY: 'x', ...env } })

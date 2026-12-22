@@ -144,7 +144,17 @@ async def test_reads_listing_pages_without_a_model(site):
 	res = await run_search(request(site).model_copy(update={'readUrls': urls, 'useAi': False}), settings())
 	assert [p.url for p in res.pages] == urls[:1], res.notes  # an opt-out page and another site are never opened
 	assert 'Jane' in res.pages[0].text and res.pages[0].screenshot and res.steps == 0
+	assert res.pages[0].finalUrl == urls[0]
 	assert site.submissions == []
+
+
+async def test_a_listing_page_that_redirects_reports_where_it_ended(site):
+	"""A site that sends a removed listing to its search page: the caller must see that this is not the listing's page."""
+	url = f'{site.base_url}/person/removed-and-redirected'
+	res = await run_search(request(site).model_copy(update={'readUrls': [url], 'useAi': False}), settings())
+	assert [p.url for p in res.pages] == [url], res.notes
+	assert res.pages[0].finalUrl == f'{site.base_url}/people'
+	assert 'Find anyone' in res.pages[0].text
 
 
 async def test_only_the_first_listings_get_a_screenshot(site):

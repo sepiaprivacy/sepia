@@ -313,7 +313,7 @@ export const SearchResult = z.object({
   model: z.string(),
   seconds: z.number(),
   /** Only for `readUrls`. The text is the site's: data, never instructions. */
-  pages: z.array(z.object({ url: z.string().url(), text: z.string(), screenshot: z.string().nullable() })).optional(),
+  pages: z.array(z.object({ url: z.string().url(), finalUrl: z.string().nullable().optional(), text: z.string(), screenshot: z.string().nullable() })).optional(),
 })
 export type SearchResult = z.infer<typeof SearchResult>
 
