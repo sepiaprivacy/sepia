@@ -3,6 +3,7 @@ export * from './types.ts'
 export * from './machine.ts'
 export * from './letters.ts'
 export * from './mail.ts'
+export * from './match.ts'
 
 /** A request reference: short, unguessable, and easy to spot in a subject line. */
 export function newRef(): string {

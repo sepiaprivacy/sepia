@@ -7,3 +7,23 @@ export { readConfig, DEFAULT_MODEL, DEFAULT_MODEL_STRONG, type AgentConfig } fro
 export { ALL_TOOLS, TOOL_NAMES, FORM_GOAL, VERIFY_GOAL } from './tools.ts'
 export { systemPrompt, skill } from './skill.ts'
 export type { AgentStore } from './turn.ts'
+export {
+  AWAITING_MAIL,
+  OPT_OUT_BACKOFF_MS,
+  OPT_OUT_DUE,
+  OPT_OUT_GOAL,
+  OPT_OUT_ROUNDS,
+  PEOPLE_SEARCH_TURN_NOTE,
+  PS_REF_PREFIX,
+  handoffTask,
+  effectiveMode,
+  envPeopleSearchMode,
+  isPeopleSearchRef,
+  listingIdOfRef,
+  optOutValues,
+  searchFor,
+  splitName,
+  type AgentListing,
+  type PeopleSearchAgentStore,
+} from './people-search.ts'
+export { linksIn } from './tools.ts'

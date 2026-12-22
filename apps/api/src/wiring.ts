@@ -8,7 +8,7 @@ import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createPush, type Push } from './push.ts'
-import { createAgentRunner, createBrowserClient } from '@sepia/agent'
+import { createAgentRunner, createBrowserClient, envPeopleSearchMode } from '@sepia/agent'
 import { createMailDriver } from '@sepia/mail'
 
 export interface Deps {
@@ -51,6 +51,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     files,
     scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
     onTaskCreated: (userId, task) => void push.notifyTask(userId, task),
+    peopleSearchMode: envPeopleSearchMode(env.raw),
   })
 
   const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)

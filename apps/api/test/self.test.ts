@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Dashboard, Me } from '@sepia/contracts'
+import { BROKERS } from '../src/views.ts'
 import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 describe.skipIf(!DATABASE_URL)('self mode', () => {
@@ -62,7 +63,7 @@ describe.skipIf(!DATABASE_URL)('self mode', () => {
 
     const dash = (await h.call<Dashboard>('GET', '/api/dashboard')).json
     expect(dash.totals.queued).toBeGreaterThan(500)
-    expect(dash.totals.brokersKnown).toBe(603)
+    expect(dash.totals.brokersKnown).toBe(BROKERS.size)
     expect(dash.tasks.map((t) => t.kind)).toEqual(['approve_first_letters'])
 
     me = (await h.call<Me>('POST', '/api/onboarding/approve')).json

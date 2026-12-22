@@ -190,3 +190,83 @@ export const deletionLog = pgTable('deletion_log', {
   kind: text('kind').$type<'account' | 'dependent'>().notNull(),
   counts: jsonb('counts').$type<Record<string, number>>().notNull(),
 })
+
+// ───────────── People-search: the audit scan and opt-outs ─────────────
+// Screenshots go to the file store under screenshots/<profile>/ps/ (so profile deletion removes them with the rest).
+
+/** Per profile: optional matching hints (PII, encrypted JSON) and the operator's mode override (customers cannot set it). */
+export const peopleSearchProfiles = pgTable('people_search_profiles', {
+  userId: text('user_id').primaryKey(),
+  /** Encrypted JSON: { birthYear, otherNames, pastCities, relatives, phones }. */
+  hints: text('hints'), // PII
+  mode: text('mode').$type<'dry_run' | 'approve' | 'auto'>(),
+  updatedAt: ms('updated_at').notNull(),
+})
+
+export const peopleSearchScans = pgTable('people_search_scans', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  trigger: text('trigger').$type<'manual' | 'scheduled' | 'retry'>().notNull(),
+  mode: text('mode').notNull(),
+  status: text('status').$type<'running' | 'done' | 'failed'>().notNull(),
+  sitesTotal: integer('sites_total').notNull(),
+  sitesSearched: integer('sites_searched').notNull().default(0),
+  startedAt: ms('started_at').notNull(),
+  finishedAt: ms('finished_at'),
+}, (t) => [index('people_search_scans_user').on(t.userId, t.startedAt)])
+
+/** One site searched in one scan: the outcome and the results-page screenshot. */
+export const peopleSearchResults = pgTable('people_search_results', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  scanId: text('scan_id').notNull(),
+  siteId: text('site_id').notNull(),
+  outcome: text('outcome').notNull(),
+  candidates: integer('candidates').notNull().default(0),
+  notes: text('notes').notNull(), // PII (the model's notes may name the person)
+  finalUrl: text('final_url'), // PII (search URLs carry the name)
+  screenshotKey: text('screenshot_key'),
+  at: ms('at').notNull(),
+}, (t) => [index('people_search_results_user_site').on(t.userId, t.siteId, t.at)])
+
+/** A listing that matched (match or possible), kept across scans. Unique per profile, site and listing URL. */
+export const peopleSearchListings = pgTable('people_search_listings', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  siteId: text('site_id').notNull(),
+  /** HMAC of the normalized listing URL: lets us recognise a listing without storing its URL in the clear. */
+  listingKey: text('listing_key').notNull(),
+  listingUrl: text('listing_url').notNull(), // PII
+  /** Encrypted JSON: { name, age, locations, relatives, phones, reasons }. */
+  details: text('details').notNull(), // PII
+  verdict: text('verdict').$type<'match' | 'possible'>().notNull(),
+  status: text('status').notNull(),
+  approvedAt: ms('approved_at'),
+  taskId: text('task_id'),
+  /** Opt-out rounds that failed (each round is two tries, the second on the stronger model). */
+  attempts: integer('attempts').notNull().default(0),
+  /** Backoff: no opt-out try before this time. */
+  retryAt: ms('retry_at'),
+  /** Why it is the customer's to do: phone | account | id | failed. */
+  needs: text('needs'),
+  screenshotKey: text('screenshot_key'),
+  lastScanId: text('last_scan_id'),
+  firstSeenAt: ms('first_seen_at').notNull(),
+  lastSeenAt: ms('last_seen_at').notNull(),
+  updatedAt: ms('updated_at').notNull(),
+}, (t) => [uniqueIndex('people_search_listings_key').on(t.userId, t.siteId, t.listingKey), index('people_search_listings_user').on(t.userId, t.status)])
+
+/** Evidence of every opt-out submission and confirmation-link visit (and dry-run plans). */
+export const peopleSearchOptOuts = pgTable('people_search_opt_outs', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  listingId: text('listing_id').notNull(),
+  kind: text('kind').$type<'opt_out' | 'verify'>().notNull(),
+  outcome: text('outcome').notNull(),
+  dryRun: boolean('dry_run').notNull(),
+  model: text('model').notNull(),
+  notes: text('notes').notNull(), // PII
+  finalUrl: text('final_url'), // PII
+  screenshotKey: text('screenshot_key'),
+  at: ms('at').notNull(),
+}, (t) => [index('people_search_opt_outs_listing').on(t.userId, t.listingId, t.at)])

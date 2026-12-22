@@ -1,11 +1,14 @@
 // The agent's tools. Each one checks its arguments (zod), checks the request's state, lets `core` decide every state
 // change and letter, and returns a short line for the model plus a human-readable summary for the activity feed.
 
-import type { FillResult } from '@sepia/contracts'
-import { formValues, linkAllowed, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
+import type { FillResult, ListingNeeds } from '@sepia/contracts'
+import { CLOSED, formValues, law, linkAllowed, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
+import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
+import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { applyEffects, describeOutcomes, sendLetter } from './effects.ts'
-import { applyReply, computeDue, describeDue, effectContext, formatInbox, quoteFound, type InboxItem, type Turn } from './turn.ts'
+import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
+import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, quoteFound, type InboxItem, type Turn } from './turn.ts'
 
 export interface ToolRun {
   ok: boolean
@@ -109,11 +112,22 @@ const readInbox = tool({
   async run(_args, turn) {
     const inbound = await turn.store.unhandledInbound(turn.userId)
     const items: InboxItem[] = []
+    const psItems: (InboxItem & { site: string; links: string[] })[] = []
     let unverified = 0
     for (const m of inbound) {
       if (turn.handled.has(m.id)) continue
       if (!m.authentic || !m.ref) {
         unverified += 1
+        continue
+      }
+      if (isPeopleSearchRef(m.ref)) {
+        if (turn.only) continue
+        const listing = await turn.store.getListing?.(turn.userId, listingIdOfRef(m.ref))
+        const site = listing ? getSite(listing.siteId) : undefined
+        if (!listing || !site || !AWAITING_MAIL.includes(listing.status)) continue
+        const item = { id: m.id, ref: m.ref, mail: m.mail }
+        turn.seen.set(m.id, item)
+        psItems.push({ ...item, site: site.name, links: linksIn(m.mail).filter((u) => linkAllowed(u, siteAsBroker(site))).slice(0, 8) })
         continue
       }
       if (turn.only && !turn.only.has(m.id)) continue
@@ -124,11 +138,14 @@ const readInbox = tool({
     }
     const aside = Object.values(turn.setAside).reduce((a, b) => a + b, 0) + unverified
     const tail = aside ? `\n\n${aside} unverified message${aside === 1 ? '' : 's'} set aside for the customer (failed the sender check). Do not act on them.` : ''
-    if (!items.length) return { ok: true, result: 'No verified replies to classify.' + tail, summary: 'Checked the inbox: nothing to classify.' }
+    const ps = psItems.length
+      ? `\n\n${psItems.length} people-search confirmation email${psItems.length === 1 ? '' : 's'} (not broker replies: do not call record_reply on these). For each, call open_people_search_link(messageId, url) with the one link that confirms the removal, or skip it if none does.\n\n${formatPeopleSearchMail(psItems)}`
+      : ''
+    if (!items.length && !psItems.length) return { ok: true, result: 'No verified replies to classify.' + tail, summary: 'Checked the inbox: nothing to classify.' }
     return {
       ok: true,
-      result: `${items.length} verified repl${items.length === 1 ? 'y' : 'ies'}. For each, call record_reply(messageId, kind, quote).\n\n${formatInbox(turn, items)}${tail}`,
-      summary: `Read ${items.length} broker repl${items.length === 1 ? 'y' : 'ies'}.`,
+      result: (items.length ? `${items.length} verified repl${items.length === 1 ? 'y' : 'ies'}. For each, call record_reply(messageId, kind, quote).\n\n${formatInbox(turn, items)}` : 'No broker replies to classify.') + ps + tail,
+      summary: `Read ${items.length} broker repl${items.length === 1 ? 'y' : 'ies'}${psItems.length ? ` and ${psItems.length} people-search confirmation${psItems.length === 1 ? '' : 's'}` : ''}.`,
     }
   },
 })
@@ -147,6 +164,7 @@ const recordReply = tool({
   async run({ messageId, kind, quote }, turn) {
     const item = turn.seen.get(messageId)
     if (!item) return fail(`Unknown message ${messageId}. Use an id shown by read_inbox.`, `Rejected a classification for an unknown message.`)
+    if (isPeopleSearchRef(item.ref)) return fail(`Message ${messageId} is a people-search confirmation, not a broker reply. Use open_people_search_link.`, 'Rejected a classification of a people-search confirmation email.')
     if (turn.handled.has(messageId) || turn.escalate?.has(messageId)) return fail(`Message ${messageId} is already recorded.`, 'Rejected a duplicate classification.', item.ref)
     if (!quoteFound(item.mail.text, quote))
       return fail(
@@ -260,6 +278,169 @@ const openVerificationLink = tool({
   },
 })
 
+// ───────────────────────────── people-search ─────────────────────────────
+
+/** https links in a mail (text and html), &amp; decoded, deduped. */
+export function linksIn(mail: { text: string; html?: string }): string[] {
+  const found = `${mail.text}\n${mail.html ?? ''}`.match(/https:\/\/[^\s<>"'`)\]]+/g) ?? []
+  return [...new Set(found.map((u) => u.replace(/&amp;/g, '&').replace(/[.,;:!?]+$/, '')))]
+}
+
+/**
+ * A people-search site demanded an identity document. If the site is a registry broker we can write to under the
+ * customer's law, its request goes through the letters' path: a written refusal (`refuse_id`), then the reminder,
+ * final notice and complaint that `core.transition()` schedules. Otherwise the demand is recorded and the agent moves
+ * on. The customer is never asked.
+ */
+async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: string): Promise<string> {
+  const s = turn.store
+  await s.setListingStatus!(turn.userId, listingId, 'id_refused', { retryAt: null, needs: null })
+  const lawful = law(turn.profile.jurisdiction).short !== 'request'
+  const record = registryBrokerFor(site, letterBrokers.filter((b) => !!b.email && appliesTo(b, turn.profile.jurisdiction)))
+  const broker = record ? turn.brokers.get(record.id) : undefined
+  if (!lawful || !broker?.email) {
+    await s.addEvent(turn.userId, { actor: 'agent', kind: 'ps_id_refused', ref: null, summary: `${site.name} wants an ID document to remove your listing. Sepia never sends one; no privacy law gives a way to press it here, so it is recorded.`, data: { listingId, siteId: site.id, escalated: false } })
+    return 'Recorded; no law to escalate under.'
+  }
+  let request = (await s.listRequests(turn.userId)).find((r) => r.brokerId === broker.id) ?? null
+  if (request && CLOSED.has(request.state)) {
+    await s.addEvent(turn.userId, { actor: 'agent', kind: 'ps_id_refused', ref: request.ref, summary: `${site.name} wants an ID document to remove your listing; refused. The written request to ${broker.name} is already closed.`, data: { listingId, siteId: site.id, escalated: false } })
+    return 'Recorded; the written request is already closed.'
+  }
+  if (!request || request.state === 'draft') {
+    // No letter yet: send the deletion request first, so the refusal answers something on file.
+    request ??= newRequest(newRef(), broker.id, turn.profile.jurisdiction, 'email')
+    await s.saveRequest(turn.userId, request)
+    const ctx = effectContext(turn, request)
+    if (!ctx) return 'Recorded.'
+    await sendLetter(ctx, 'request')
+    const sent = transition(request, { type: 'sent', at: turn.now, channel: 'email' })
+    await s.saveRequest(turn.userId, sent.request)
+    await applyEffects(sent.effects, { ...ctx, request: sent.request })
+    request = sent.request
+  }
+  const t = transition(request, { type: 'reply', at: turn.now, kind: 'wants_id' })
+  await s.saveRequest(turn.userId, t.request)
+  const ctx = effectContext(turn, t.request)
+  const out = ctx ? describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request })) : ''
+  await s.addEvent(turn.userId, { actor: 'agent', kind: 'ps_id_refused', ref: t.request.ref, summary: `${site.name} wants an ID document to remove your listing. Refused in writing to ${broker.name}; the legal deadline now runs.`, data: { listingId, siteId: site.id, escalated: true } })
+  return `Refused in writing to ${broker.name} (${t.request.ref}): ${out}.`
+}
+
+const peopleSearchOptOut = tool({
+  name: 'people_search_opt_out',
+  description:
+    "Submit a people-search site's own opt-out form for one approved listing. Code supplies the listing URL and the only values the browser may type. Two tries (the second on the stronger browser model); a failed round is retried later with backoff, and only a phone call, an account, an ID demand or used-up retries go to the customer.",
+  schema: z.object({ listingId: z.string().min(1).max(80) }),
+  async run({ listingId }, turn) {
+    const s = turn.store
+    if (!s.getListing || !s.peopleSearchMode || !s.setListingStatus || !s.addOptOutRun || !s.setListingTask) return fail('People-search is not available here.')
+    const mode = await s.peopleSearchMode(turn.userId)
+    if (mode === 'dry_run') return fail('People-search is in dry-run mode: nothing is submitted.', 'Held a people-search opt-out: dry-run mode.')
+    const listing = await s.getListing(turn.userId, listingId)
+    if (!listing) return fail(`No listing ${listingId}.`)
+    const site = getSite(listing.siteId)
+    if (!site) return fail(`Unknown site ${listing.siteId}.`)
+    if (!OPT_OUT_DUE.includes(listing.status) || !listing.approved)
+      return fail(`Listing ${listingId} is ${listing.status}${listing.approved ? '' : ' and not approved'}. Nothing to submit.`, `Refused an opt-out on ${site.name}: that listing is not approved.`)
+    if (listing.retryAt !== null && listing.retryAt > turn.now) return fail(`${site.name}'s opt-out is waiting to retry at ${new Date(listing.retryAt).toISOString()}.`)
+
+    /** One clear task, one action, linked to the listing (its answer is applied by the API). */
+    const handOff = async (reason: ListingNeeds | 'failed', tries = 0) => {
+      const taskId = await turn.store.addTask(turn.userId, { ref: null, kind: 'form_blocked', ...handoffTask(reason, site, tries) })
+      await s.setListingTask!(turn.userId, listingId, taskId)
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs you (${reason === 'failed' ? 'retries used up' : `it needs ${reason === 'phone' ? 'a phone call' : 'an account'}`}).`, data: { listingId, siteId: site.id, reason } })
+    }
+    const blocker = siteNeeds(site)
+    if (blocker === 'inactive') {
+      await s.setListingStatus(turn.userId, listingId, 'removed')
+      return fail(`${site.name} no longer runs a people search.`)
+    }
+    if (blocker) {
+      // A resumable blocker: the listing keeps its approval and data; a phone or account driver can pick it up later.
+      await s.setListingStatus(turn.userId, listingId, 'manual', { needs: blocker, retryAt: null })
+      await handOff(blocker)
+      return fail(`${site.name}'s opt-out needs ${blocker === 'phone' ? 'a phone call' : 'an account'}. Asked the customer.`, `${site.name}'s opt-out needs the customer; asked them.`)
+    }
+    if (!urlOnSite(listing.listingUrl, site)) return fail(`The listing URL is not on ${site.name}'s domains.`)
+
+    const values = optOutValues(turn.profile, listing.listingUrl)
+    const url = optOutTarget(site)
+    const tries: FillResult[] = []
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // The second try uses the stronger browser model, as a person would take more care the second time.
+      const model = attempt === 1 ? turn.config.browserModelStrong : undefined
+      const result = await fillOnce(turn, { url, values, goal: OPT_OUT_GOAL, timeoutSeconds: 300, ...(model ? { model } : {}) })
+      await s.addOptOutRun(turn.userId, listingId, { kind: 'opt_out', result, dryRun: false })
+      await s.recordSiteStat?.(site.id, result.outcome, result.model)
+      tries.push(result)
+      if (result.outcome === 'submitted') {
+        const next = site.confirmation === 'none' ? 'submitted' : 'awaiting_email'
+        await s.setListingStatus(turn.userId, listingId, next, { retryAt: null, needs: null })
+        await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_submitted', ref: null, summary: `Asked ${site.name} to remove your listing.${next === 'awaiting_email' ? ' Waiting for its confirmation email.' : ''}`, data: { listingId, siteId: site.id } })
+        return { ok: true, result: `Submitted ${site.name}'s opt-out for ${listingId}.${next === 'awaiting_email' ? ' A confirmation email should arrive in the Sepia mailbox.' : ''}`, summary: `Submitted ${site.name}'s opt-out.` }
+      }
+      if (result.outcome === 'needs_id') {
+        // Never a hand-off: refuse in writing and escalate like a letter where a law applies, else record and move on.
+        const out = await refuseIdDemand(turn, site, listingId)
+        return { ok: true, result: `${site.name}'s opt-out demands an ID document; we never send one. ${out}`, summary: `${site.name}'s opt-out demanded ID; refused. ${out}` }
+      }
+    }
+
+    // A failed round: back off and try again later (layout changes, CAPTCHAs and timeouts are often passing).
+    const attempts = listing.attempts + 1
+    if (attempts >= OPT_OUT_ROUNDS) {
+      await s.setListingStatus(turn.userId, listingId, 'failed', { attempts, retryAt: null })
+      await handOff('failed', attempts * 2)
+      return fail(`Could not submit ${site.name}'s opt-out after ${attempts} rounds (${tries.map((t) => t.outcome).join(', ')}). Asked the customer.`, `Could not submit ${site.name}'s opt-out after ${attempts * 2} tries; asked the customer.`)
+    }
+    const retryAt = turn.now + (OPT_OUT_BACKOFF_MS[attempts - 1] ?? OPT_OUT_BACKOFF_MS[OPT_OUT_BACKOFF_MS.length - 1]!)
+    await s.setListingStatus(turn.userId, listingId, listing.status, { attempts, retryAt })
+    await turn.store.scheduleWake(turn.userId, retryAt, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
+    turn.wakes.push(retryAt)
+    return fail(`${site.name}'s opt-out failed (${tries.map((t) => t.outcome).join(', ')}). Will retry at ${new Date(retryAt).toISOString()}.`, `${site.name}'s opt-out failed; retrying later.`)
+  },
+})
+
+const openPeopleSearchLink = tool({
+  name: 'open_people_search_link',
+  description:
+    "Open the confirmation link in a people-search site's verified email, for an opt-out we submitted on that site, and finish the removal there. Only https links on that site's own domains that appear in that email are allowed. The browser may type only the same values as the opt-out.",
+  schema: z.object({ messageId: z.string().min(1), url: z.string().min(8).max(2000) }),
+  async run({ messageId, url }, turn) {
+    const s = turn.store
+    if (!s.getListing || !s.setListingStatus || !s.addOptOutRun) return fail('People-search is not available here.')
+    const item = turn.seen.get(messageId)
+    if (!item || !isPeopleSearchRef(item.ref)) return fail(`Unknown message ${messageId}. Use a people-search message id shown by read_inbox.`, 'Refused a people-search link from an unknown message.')
+    if (turn.handled.has(messageId)) return fail(`Message ${messageId} is already handled.`)
+    const listing = await s.getListing(turn.userId, listingIdOfRef(item.ref))
+    const site = listing ? getSite(listing.siteId) : undefined
+    if (!listing || !site) return fail('That email is not about a listing of this customer.')
+    if (!AWAITING_MAIL.includes(listing.status)) return fail(`No opt-out is pending on ${site.name} for that listing.`, `Refused a link: no opt-out pending on ${site.name}.`)
+    if (!linkAllowed(url, siteAsBroker(site))) return fail(`Refused: that link is not an https link on ${site.name}'s own domains.`, `Refused to open a link that is not on ${site.name}'s domain.`)
+    if (!linksIn(item.mail).includes(url)) return fail(`Refused: that exact link is not in message ${messageId}.`, `Refused to open a link that was not in ${site.name}'s email.`)
+
+    let result: FillResult | null = null
+    for (let attempt = 0; attempt < 2 && result?.outcome !== 'submitted'; attempt++) {
+      const model = attempt === 1 ? turn.config.browserModelStrong : undefined
+      // Many sites' links open the real removal form: the same minimal values as the opt-out, never more.
+      result = await fillOnce(turn, { url, values: optOutValues(turn.profile, listing.listingUrl), goal: OPT_OUT_CONFIRM_GOAL, timeoutSeconds: 240, ...(model ? { model } : {}) })
+      await s.addOptOutRun(turn.userId, listing.id, { kind: 'verify', result, dryRun: false })
+      await s.recordSiteStat?.(site.id, result.outcome, result.model)
+    }
+    await s.markHandled(turn.userId, messageId)
+    turn.handled.add(messageId)
+    if (result?.outcome === 'submitted') {
+      await s.setListingStatus(turn.userId, listing.id, 'opted_out')
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opted_out', ref: null, summary: `Confirmed the removal with ${site.name}. A monthly re-scan checks it stays gone.`, data: { listingId: listing.id, siteId: site.id } })
+      return { ok: true, result: `Confirmed the opt-out on ${site.name}.`, summary: `Confirmed the removal with ${site.name}.` }
+    }
+    const taskId = await turn.store.addTask(turn.userId, { ref: null, kind: 'verify_email', title: `Click ${site.name}'s confirmation link`, body: `${site.name} emailed a confirmation link to your Sepia mailbox and the browser could not open it (${result?.outcome ?? 'failed'}). Open that email and click its link; that finishes the removal.`, options: ['I did it'] })
+    await s.setListingTask?.(turn.userId, listing.id, taskId)
+    return fail(`Could not confirm (${result?.outcome ?? 'failed'}). Asked the customer.`, `Could not confirm the removal with ${site.name}; asked the customer.`)
+  },
+})
+
 // ───────────────────────────── ask_customer ─────────────────────────────
 
 const askCustomer = tool({
@@ -299,7 +480,7 @@ const scheduleWake = tool({
   },
 })
 
-export const ALL_TOOLS: readonly ToolDef[] = [nextSteps, sendLetters, readInbox, recordReply, fillForm, openVerificationLink, askCustomer, scheduleWake]
+export const ALL_TOOLS: readonly ToolDef[] = [nextSteps, sendLetters, readInbox, recordReply, fillForm, openVerificationLink, peopleSearchOptOut, openPeopleSearchLink, askCustomer, scheduleWake]
 /** The second-opinion pass reads and classifies; it does not send first letters or plan the schedule. */
 export const STRONG_TOOLS: readonly ToolDef[] = [readInbox, recordReply, fillForm, openVerificationLink, askCustomer]
 export const TOOL_NAMES = ALL_TOOLS.map((t) => t.name)

@@ -5,6 +5,8 @@
 import { randomUUID } from 'node:crypto'
 import type { InboundMail } from '@sepia/contracts'
 import { authenticate, domainMatches, domainOf, refsIn, type Broker } from '@sepia/core'
+import { peopleSearchSites } from '@sepia/broker-data/people-search'
+import { peopleSearchRefFor } from './people-search.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -34,7 +36,11 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   }
 
   const meta = { from: mail.from, subject: mail.subject, references: mail.references, spf: mail.spf, dkim: mail.dkim, ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}) }
-  const verdict = authenticate(meta, sent, brokerFor)
+  const letterVerdict = authenticate(meta, sent, brokerFor)
+  // Not about a letter: maybe a people-search site confirming an opt-out we submitted (sender, SPF/DKIM and a
+  // pending opt-out on that site are all checked). Tagged `ps-<listingId>`; the agent may open its link.
+  const psRef = !letterVerdict.ok && letterVerdict.reason === 'no_reference' ? await peopleSearchRefFor(deps, userId, mail) : null
+  const verdict = psRef ? ({ ok: true, ref: psRef, via: 'people_search' } as const) : letterVerdict
   const ref = verdict.ok ? verdict.ref : null
   const reason = verdict.ok ? undefined : verdict.reason
 
@@ -42,7 +48,8 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   // of their requests or comes from a known broker domain, and never store or log anything else.
   if (deps.env.mode === 'self' && !verdict.ok && !refsIn(mail.subject).length) {
     const sender = domainOf(mail.from)
-    if (![...BROKERS.values()].some((b) => b.domains.some((d) => domainMatches(sender, d)))) return { status: 'ignored' }
+    const known = [...BROKERS.values(), ...peopleSearchSites].some((b) => b.domains.some((d) => domainMatches(sender, d)))
+    if (!known) return { status: 'ignored' }
   }
 
   const stored = await deps.store.addInbound(userId, { mail, ref, authentic: verdict.ok, ...(reason ? { reason } : {}) })
@@ -51,11 +58,11 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
     return { status: 'stored', userId, id: stored.id, ref, authentic: verdict.ok, ...(reason ? { reason } : {}), duplicate: true }
   }
 
-  const brokerName = ref ? brokerFor(ref)?.name : undefined
+  const brokerName = psRef ? 'a people-search site' : ref ? brokerFor(ref)?.name : undefined
   await deps.store.addEvent(userId, {
     actor: verdict.ok ? 'broker' : 'system',
-    kind: verdict.ok ? 'mail_received' : 'mail_unverified',
-    ref,
+    kind: psRef ? 'ps_mail_received' : verdict.ok ? 'mail_received' : 'mail_unverified',
+    ref: psRef ? null : ref,
     summary: verdict.ok ? `Reply from ${brokerName ?? 'the broker'}` : `Mail that could not be verified as from a broker (${reason})`,
     data: { messageId: stored.id, via: verdict.ok ? verdict.via : null, senderDomain: domainOf(mail.from) },
   })

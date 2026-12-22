@@ -1,13 +1,13 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, HOUSEHOLD_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type Dashboard, type Household, type Me, type RequestDetail, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, HOUSEHOLD_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, ROUTES, type AccountDeleted, type Dashboard, type Household, type Me, type PeopleSearchReport, type RequestDetail, type Task } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
 import { getActiveProfile } from './profile'
 import { ApiError, type Api, type ExportResult } from './types'
 
-const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES } as const
+const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES } as const
 type RouteName = keyof typeof ALL_ROUTES
 /** Routes that act on the signed-in user, not the active profile: they never carry X-Sepia-Profile. */
 const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), 'deleteAccount', 'purgeDependent'])
@@ -150,4 +150,9 @@ export const httpApi: Api = {
   exportData,
   deleteAccount: (input) => call<AccountDeleted>('deleteAccount', { body: input }),
   purgeDependent: (profileId) => call<Household | null>('purgeDependent', { params: { profileId }, body: { confirm: 'DELETE' } }),
+
+  peopleSearch: () => call<PeopleSearchReport>('peopleSearch'),
+  startScan: () => call<PeopleSearchReport>('startScan'),
+  confirmListing: (id, isMe) => call<PeopleSearchReport>('confirmListing', { params: { id }, body: { isMe } }),
+  saveSearchHints: (input) => call<void>('saveHints', { body: input }),
 }

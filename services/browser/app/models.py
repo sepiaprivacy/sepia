@@ -1,4 +1,5 @@
-"""HTTP shapes. These mirror FillRequest / FillResult / FormOutcome in packages/contracts/src/index.ts exactly."""
+"""HTTP shapes. These mirror FillRequest / FillResult / FormOutcome and SearchRequest / SearchResult in
+packages/contracts/src/index.ts exactly."""
 
 from __future__ import annotations
 
@@ -8,6 +9,13 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, Field, field_validator
 
 FormOutcome = Literal['submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed']
 OUTCOMES: tuple[FormOutcome, ...] = ('submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed')
+
+
+def _http_url(v: str) -> str:
+	parsed = AnyUrl(v)  # raises on anything that is not a URL, like zod's .url()
+	if parsed.scheme not in ('http', 'https'):
+		raise ValueError('url must be http(s)')
+	return v
 
 
 class FillRequest(BaseModel):
@@ -22,14 +30,81 @@ class FillRequest(BaseModel):
 	@field_validator('url')
 	@classmethod
 	def _url(cls, v: str) -> str:
-		parsed = AnyUrl(v)  # raises on anything that is not a URL, like zod's .url()
-		if parsed.scheme not in ('http', 'https'):
-			raise ValueError('url must be http(s)')
-		return v
+		return _http_url(v)
 
 
 class FillResult(BaseModel):
 	outcome: FormOutcome
+	finalUrl: str | None
+	screenshot: str | None
+	notes: str
+	steps: int
+	model: str
+	seconds: float
+
+
+# ───────────── POST /search ─────────────
+
+SearchOutcome = Literal['found', 'none', 'blocked', 'captcha_failed', 'failed']
+
+
+class SearchInputs(BaseModel):
+	"""The only values the search agent may type."""
+
+	model_config = ConfigDict(extra='forbid')
+
+	fullName: str = Field(min_length=2, max_length=120)
+	firstName: str | None = Field(default=None, max_length=60)
+	lastName: str | None = Field(default=None, max_length=60)
+	city: str | None = Field(default=None, max_length=80)
+	state: str | None = Field(default=None, max_length=40)
+	age: str | None = Field(default=None, max_length=10)
+	phone: str | None = Field(default=None, max_length=40)
+
+	def as_values(self) -> dict[str, str | list[str]]:
+		return {k: v for k, v in self.model_dump().items() if isinstance(v, str) and v.strip()}
+
+
+class SearchRequest(BaseModel):
+	model_config = ConfigDict(extra='ignore')
+
+	url: str
+	domains: list[str] = Field(min_length=1, max_length=10)
+	inputs: SearchInputs
+	maxCandidates: int = Field(default=5, ge=1, le=10)
+	model: str | None = None
+	timeoutSeconds: int = Field(default=240, ge=30, le=600)
+
+	@field_validator('url')
+	@classmethod
+	def _url(cls, v: str) -> str:
+		return _http_url(v)
+
+	@field_validator('domains')
+	@classmethod
+	def _domains(cls, v: list[str]) -> list[str]:
+		out = []
+		for d in v:
+			d = d.strip().lower()
+			if len(d) < 3 or any(ch in d for ch in '/:*@ ') or d.startswith('.') or d.endswith('.'):
+				raise ValueError(f'bad domain {d!r}')
+			out.append(d)
+		return out
+
+
+class SearchCandidate(BaseModel):
+	listingUrl: str
+	name: str
+	age: int | None
+	locations: list[str]
+	relatives: list[str]
+	phones: list[str]
+	screenshot: str | None
+
+
+class SearchResult(BaseModel):
+	outcome: SearchOutcome
+	candidates: list[SearchCandidate]
 	finalUrl: str | None
 	screenshot: str | None
 	notes: str

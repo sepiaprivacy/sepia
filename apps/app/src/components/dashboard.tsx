@@ -46,6 +46,7 @@ const TASK_ICON: Record<Task['kind'], IconName> = {
   complaint: 'megaphone-outline',
   question: 'chatbubble-ellipses-outline',
   verify_email: 'mail-unread-outline',
+  confirm_listing: 'person-circle-outline',
 }
 
 /** A "Needs you" card: the question, and one button per answer. */
@@ -96,6 +97,7 @@ export function TaskCard({ task }: { task: Task }) {
             />
           ))}
           {task.ref ? <Button size="sm" variant="ghost" label="Details" onPress={() => router.push(`/request/${task.ref}`)} /> : null}
+          {task.kind === 'confirm_listing' ? <Button size="sm" variant="ghost" label="See listing" onPress={() => router.push('/people-search')} /> : null}
         </View>
         {resolve.error ? (
           <Text variant="caption" tone="danger" role="alert">

@@ -5,7 +5,8 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./people-search": "./src/people-search.ts"
   },
   "scripts": {
     "sync": "node --experimental-strip-types src/sync.ts",

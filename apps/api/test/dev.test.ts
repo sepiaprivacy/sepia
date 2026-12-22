@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Dashboard, InboundMail, Me, RequestDetail, Task } from '@sepia/contracts'
 import { transition, type Request, type RequestState } from '@sepia/core'
-import { STATES } from '../src/views.ts'
+import { BROKERS, STATES } from '../src/views.ts'
 import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 describe.skipIf(!DATABASE_URL)('dev mode', () => {
@@ -102,7 +102,7 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect(row.site).toMatch(/\./)
     expect(row.overdue).toBe(true)
     expect(byState.get('acknowledged')!.overdue).toBe(false)
-    expect(dash.totals).toMatchObject({ removed: 3, waiting: 3, needsYou: 2, stuck: 2, overdue: 1, confirmedDeleted: 1, noRecord: 1, optedOut: 1, contacted: states.length - 1, brokersKnown: 603 })
+    expect(dash.totals).toMatchObject({ removed: 3, waiting: 3, needsYou: 2, stuck: 2, overdue: 1, confirmedDeleted: 1, noRecord: 1, optedOut: 1, contacted: states.length - 1, brokersKnown: BROKERS.size })
     expect(dash.totals.queued).toBe(dash.requests.length - 12)
     expect(dash.agent.status).toMatch(/idle|working/)
   })

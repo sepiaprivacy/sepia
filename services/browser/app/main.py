@@ -1,23 +1,24 @@
-"""HTTP API: GET /health, POST /fill. Run with `uv run uvicorn app.main:app --port 8790`."""
+"""HTTP API: GET /health, POST /fill, POST /search. Run with `uv run uvicorn app.main:app --port 8790`."""
 
 from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from .config import Settings
-from .jobs import JobQueue, QueueFull, Runner
-from .models import FillRequest, FillResult
+from .jobs import JobQueue, QueueFull, Runner, SearchRunner
+from .models import FillRequest, FillResult, SearchRequest, SearchResult
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s %(message)s')
 log = logging.getLogger('sepia.browser')
 
 
-def create_app(settings: Settings | None = None, runner: Runner | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, runner: Runner | None = None, search_runner: SearchRunner | None = None) -> FastAPI:
 	settings = settings or Settings.from_env()
 
 	if runner is None:
@@ -26,7 +27,14 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 		async def runner(req: FillRequest) -> FillResult:
 			return await run_fill(req, settings)
 
-	queue = JobQueue(runner, settings.concurrency, settings.queue_max)
+	if search_runner is None:
+
+		async def search_runner(req: SearchRequest) -> SearchResult:
+			from .agent import run_search
+
+			return await run_search(req, settings)
+
+	queue = JobQueue(runner, settings.concurrency, settings.queue_max, search_runner)
 
 	@asynccontextmanager
 	async def lifespan(_: FastAPI):
@@ -68,6 +76,18 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None) -
 		except QueueFull:
 			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
 		log.info('fill %s -> %s in %.1fs, %d steps', req.url, res.outcome, res.seconds, res.steps)
+		return res
+
+	@app.post('/search', response_model=SearchResult)
+	async def search(req: SearchRequest) -> SearchResult:
+		# The search URL holds the person's name: log the host only, never the URL or the inputs.
+		host = urlparse(req.url).hostname or '?'
+		log.info('search %s (timeout %ss, model %s)', host, req.timeoutSeconds, req.model or settings.model)
+		try:
+			res = await queue.submit_search(req)
+		except QueueFull:
+			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
+		log.info('search %s -> %s, %d candidates in %.1fs, %d steps', host, res.outcome, len(res.candidates), res.seconds, res.steps)
 		return res
 
 	return app

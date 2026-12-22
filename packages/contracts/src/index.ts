@@ -90,7 +90,7 @@ export interface Totals {
 export interface Task {
   id: string
   ref: string | null
-  kind: 'approve_first_letters' | 'unclear_reply' | 'form_blocked' | 'complaint' | 'question' | 'verify_email'
+  kind: 'approve_first_letters' | 'unclear_reply' | 'form_blocked' | 'complaint' | 'question' | 'verify_email' | 'confirm_listing'
   title: string
   body: string
   /** Choices the person can answer with; empty means acknowledge only. */
@@ -219,8 +219,68 @@ export const FillResult = z.object({
 })
 export type FillResult = z.infer<typeof FillResult>
 
+/** What a people-search site's search form may be given. Only these values are ever typed. */
+export const SearchInputs = z.object({
+  fullName: z.string().min(2).max(120),
+  firstName: z.string().max(60).optional(),
+  lastName: z.string().max(60).optional(),
+  city: z.string().max(80).optional(),
+  state: z.string().max(40).optional(),
+  age: z.string().max(10).optional(),
+  phone: z.string().max(40).optional(),
+})
+export type SearchInputs = z.infer<typeof SearchInputs>
+
+/**
+ * POST http://browser:8790/search — search one people-search site for a person and return the candidate listings.
+ * Never creates accounts, never pays, never submits anything but the site's search, never types anything but `inputs`.
+ */
+export const SearchRequest = z.object({
+  /** The results page (a filled-in search URL) or the site's search page. */
+  url: z.string().url(),
+  /** Registrable domains the browser may visit (the site's own). The url's host must be on one of them. */
+  domains: z.array(z.string().min(3)).min(1).max(10),
+  inputs: SearchInputs,
+  /** Most candidates to return (each one gets its own screenshot). */
+  maxCandidates: z.number().int().min(1).max(10).default(5),
+  model: z.string().optional(),
+  timeoutSeconds: z.number().int().min(30).max(600).default(240),
+})
+export type SearchRequest = z.infer<typeof SearchRequest>
+
+export const SearchOutcome = z.enum(['found', 'none', 'blocked', 'captcha_failed', 'failed'])
+export type SearchOutcome = z.infer<typeof SearchOutcome>
+
+/** One listing as the site shows it. Extracted by the model, validated by the service, matched by code. */
+export const SearchCandidate = z.object({
+  listingUrl: z.string().url(),
+  name: z.string(),
+  age: z.number().int().nullable(),
+  locations: z.array(z.string()),
+  relatives: z.array(z.string()),
+  phones: z.array(z.string()),
+  /** PNG, base64, of the listing page (or null when it could not be taken). */
+  screenshot: z.string().nullable(),
+})
+export type SearchCandidate = z.infer<typeof SearchCandidate>
+
+export const SearchResult = z.object({
+  outcome: SearchOutcome,
+  candidates: z.array(SearchCandidate),
+  finalUrl: z.string().nullable(),
+  /** PNG, base64, of the results page. */
+  screenshot: z.string().nullable(),
+  notes: z.string(),
+  steps: z.number().int(),
+  model: z.string(),
+  seconds: z.number(),
+})
+export type SearchResult = z.infer<typeof SearchResult>
+
 export interface BrowserClient {
   fill(req: FillRequest): Promise<FillResult>
+  /** People-search scan of one site. Optional so older clients and stubs still satisfy the contract. */
+  search?(req: SearchRequest): Promise<SearchResult>
 }
 
 // ───────────────────────────── Agent ─────────────────────────────
@@ -365,4 +425,114 @@ export const ACCOUNT_ROUTES = {
   exportData: 'GET /api/account/export', // -> application/zip (Content-Disposition: attachment), acting profile
   deleteAccount: 'DELETE /api/account', // DeleteAccountInput -> AccountDeleted (own account; every session ends)
   purgeDependent: 'DELETE /api/household/members/:profileId?purge=1', // PurgeProfileInput -> Household (owner/admin; dependents only)
+} as const
+
+// ───────────────────────────── People-search: audit scan and opt-outs ─────────────────────────────
+//
+// The free audit searches the top people-search sites for the profile, keeps a screenshot of every listing found,
+// and (with the customer's approval of each listing) submits the site's own opt-out form. All routes act on the
+// request's profile (X-Sepia-Profile, as everywhere).
+//
+// PEOPLE_SEARCH_MODE (env; the operator can override it per profile with a script, customers cannot):
+//   auto     the product: search, match, submit, click the confirmation link, keep evidence, re-scan monthly and
+//            re-submit, all unattended. Sure matches are removed without asking; a possible match is checked again on
+//            its own listing page first, and only a still-ambiguous one asks "Is this you?". A person is asked only for
+//            a step Sepia cannot do yet (a phone call/SMS, an account: `needs`), or after retries are used up. An ID
+//            demand is never a hand-off: it is refused in writing and escalated like a letter's.
+//   approve  testing: submit only listings the customer confirmed
+//   dry_run  testing: search and screenshot; never submit anything (the configured default for now)
+
+export const PeopleSearchMode = z.enum(['dry_run', 'approve', 'auto'])
+export type PeopleSearchMode = z.infer<typeof PeopleSearchMode>
+
+export type MatchVerdict = 'match' | 'possible' | 'no'
+
+export const LISTING_STATUSES = ['found', 'confirmed', 'rejected', 'submitted', 'awaiting_email', 'opted_out', 'removed', 'reappeared', 'manual', 'failed', 'id_refused'] as const
+/**
+ * found: matched, waiting for a decision ("Is this you?"). confirmed: approved (by the customer, or auto for a sure
+ * match); opt-out due. rejected: not them. submitted: opt-out submitted, nothing more expected. awaiting_email:
+ * submitted, the site's confirmation email is expected. opted_out: confirmed by link. removed: a re-scan no longer finds
+ * it. reappeared: found again after an opt-out (re-submitted, already approved). manual: blocked on a step Sepia cannot
+ * do yet, named in `needs` (phone, account); the listing keeps its approval and data so a phone or account driver can
+ * resume it. failed: retries used up; handed to the customer. id_refused: the site demanded an ID document; refused
+ * in writing and escalated through the letters where a law applies, otherwise recorded.
+ */
+export type ListingStatus = (typeof LISTING_STATUSES)[number]
+
+/**
+ * A step Sepia cannot do yet. These are resumable blockers, not dead ends: the listing keeps its approval, URL and
+ * opt-out evidence, and a future driver (agentic phone/SMS on a per-customer number; managed site accounts in an
+ * encrypted vault) picks up listings in `manual` with these `needs` and resumes the opt-out without searching again.
+ */
+export type ListingNeeds = 'phone' | 'account'
+
+export type ScanTrigger = 'manual' | 'scheduled' | 'retry'
+
+export interface PeopleSearchListing {
+  id: string
+  siteId: string
+  listingUrl: string
+  name: string
+  age: number | null
+  locations: string[]
+  relatives: string[]
+  verdict: MatchVerdict
+  reasons: string[]
+  status: ListingStatus
+  /** The step Sepia cannot do yet (status `manual`). */
+  needs: ListingNeeds | null
+  screenshotUrl: string | null
+  firstSeenAt: number
+  lastSeenAt: number
+  /** Latest opt-out attempt. */
+  optOut: { at: number; outcome: FormOutcome; notes: string; screenshotUrl: string | null; dryRun: boolean } | null
+}
+
+export interface PeopleSearchSiteRow {
+  siteId: string
+  name: string
+  domain: string
+  /** found: a likely match; possible: someone who may be you; not_found: searched, nothing of yours; error: the search failed; skipped: cannot be searched without an account; pending: not searched yet. */
+  status: 'found' | 'possible' | 'not_found' | 'error' | 'skipped' | 'pending'
+  note: string
+  searchedAt: number | null
+  resultsScreenshotUrl: string | null
+  /** The site's opt-out needs something we cannot automate (account, phone call). */
+  manualOptOut: boolean
+  optOutUrl: string | null
+  listings: PeopleSearchListing[]
+}
+
+export interface PeopleSearchReport {
+  mode: PeopleSearchMode
+  scan: { id: string; status: 'running' | 'done' | 'failed'; trigger: ScanTrigger; startedAt: number; finishedAt: number | null; sitesSearched: number; sitesTotal: number } | null
+  /** When the next scheduled scan is due (first scan, then monthly). */
+  nextScanAt: number | null
+  totals: { sites: number; found: number; possible: number; notFound: number; optedOut: number }
+  sites: PeopleSearchSiteRow[]
+}
+
+/** Optional details that make matching sharper. Never ID numbers or documents; a birth year only, never a date. */
+export const SearchHintsInput = z.object({
+  birthYear: z.number().int().min(1900).max(2030).nullable().optional(),
+  otherNames: z.array(z.string().min(2).max(120)).max(5).optional(),
+  pastCities: z.array(z.object({ city: z.string().min(1).max(80), region: z.string().max(40).optional() })).max(10).optional(),
+  relatives: z.array(z.string().min(2).max(120)).max(10).optional(),
+  phones: z.array(z.string().min(7).max(40)).max(5).optional(),
+})
+export type SearchHintsInput = z.infer<typeof SearchHintsInput>
+
+export const ConfirmListingInput = z.object({ isMe: z.boolean() })
+
+/** Answers on a confirm_listing task, and the one answer on a hand-off task. */
+export const LISTING_ANSWERS = { yes: "Yes, that's me", no: 'Not me', done: 'I did it' } as const
+
+export const PEOPLE_SEARCH_ROUTES = {
+  peopleSearch: 'GET /api/people-search', // -> PeopleSearchReport
+  startScan: 'POST /api/people-search/scan', // -> PeopleSearchReport (queues a scan; 409 scan_running)
+  confirmListing: 'POST /api/people-search/listings/:id/confirm', // ConfirmListingInput -> PeopleSearchReport
+  listingScreenshot: 'GET /api/people-search/listings/:id/screenshot', // -> image/png
+  resultsScreenshot: 'GET /api/people-search/sites/:siteId/screenshot', // -> image/png (latest results page)
+  optOutScreenshot: 'GET /api/people-search/listings/:id/opt-out/screenshot', // -> image/png (latest opt-out attempt)
+  saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true }
 } as const

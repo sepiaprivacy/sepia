@@ -1,6 +1,7 @@
-import type { AccountDeleted, AuthorizeInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, Me, ProfileInput, PushTokenInput, RequestDetail, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizeInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, Me, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, Task } from '@sepia/contracts'
 import type { z } from 'zod'
 
+export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
 export type { AccountDeleted, ActivityItem, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
@@ -44,6 +45,12 @@ export interface Api {
   deleteAccount(input: DeleteAccountInput): Promise<AccountDeleted>
   /** A guardian permanently deletes a dependent's data (DELETE /api/household/members/:id?purge=1). */
   purgeDependent(profileId: string): Promise<Household | null>
+
+  // People-search: the audit scan report and "Is this you?" answers (the active profile).
+  peopleSearch(): Promise<PeopleSearchReport>
+  startScan(): Promise<PeopleSearchReport>
+  confirmListing(id: string, isMe: boolean): Promise<PeopleSearchReport>
+  saveSearchHints(input: SearchHintsInput): Promise<void>
 }
 
 /** Error codes the API returns as `{ error: code, message }`. */
@@ -65,6 +72,9 @@ export type ApiErrorCode =
   | 'export_rate_limited'
   | 'owner_must_transfer_or_remove'
   | 'dependents_need_confirmation'
+  | 'scan_running'
+  | 'scan_rate_limited'
+  | 'profile_incomplete'
 
 /** What we tell people for each code; the server's own message is the fallback (and wins when the copy is empty). */
 const FRIENDLY: Record<ApiErrorCode, string> = {
@@ -86,6 +96,9 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   // The server's message explains the household situation exactly; keep it.
   owner_must_transfer_or_remove: '',
   dependents_need_confirmation: '',
+  scan_running: 'A scan is already running. It takes a few minutes.',
+  scan_rate_limited: 'You can start a scan once a day. Your agent also re-scans every month on its own.',
+  profile_incomplete: 'Add your legal name, city and state first, so we know who to look for.',
 }
 
 export class ApiError extends Error {

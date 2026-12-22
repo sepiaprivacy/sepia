@@ -4,13 +4,16 @@
 //   agent-tick  daily cron; fans out one turn per active customer
 //   agent-wake  delayed jobs from Store.scheduleWake; forwards to agent-turn when due
 //   mail-poll   every minute, for pull drivers (mailpit, smtp/imap); SES arrives at POST /api/inbound/ses instead
+//   people-search-scan  one customer's people-search scan (singleton per customer, one at a time per instance)
+//   people-search-tick  daily cron: first scans, monthly re-scans and retries of failed sites, per customer
 
 import { PgBoss } from 'pg-boss'
 import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
-export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll' } as const
+export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick' } as const
 export const TICK_CRON = '0 15 * * *' // daily, 15:00 UTC (morning in the US)
+export const PS_TICK_CRON = '0 9 * * *' // daily, 09:00 UTC (night in the US: quiet hours for the sites)
 export const POLL_CRON = '* * * * *'
 
 export interface TurnJob {
@@ -18,8 +21,17 @@ export interface TurnJob {
   trigger: AgentTrigger
 }
 
+export interface ScanJobData {
+  userId: string
+  scanId: string
+  siteIds?: string[]
+}
+
 export interface JobHandlers {
   runTurn(job: TurnJob): Promise<void>
+  runScan?(job: ScanJobData): Promise<void>
+  /** The daily people-search tick: queues the scans that are due. */
+  peopleSearchTick?(): Promise<void>
   /** User ids the daily tick wakes. */
   activeUserIds(): Promise<string[]>
   pollMail?(): Promise<void>
@@ -31,6 +43,7 @@ export interface Jobs {
   /** Register workers and cron schedules. `schedules: false` in tests (they drain queues by hand). */
   startWorkers(handlers: JobHandlers, opts?: { schedules?: boolean; pollMail?: boolean }): Promise<void>
   enqueueTurn(userId: string, trigger: AgentTrigger, startAfter?: Date): Promise<string | null>
+  enqueueScan(job: ScanJobData): Promise<string | null>
   scheduleWake(userId: string, at: number, trigger: AgentTrigger): Promise<void>
   isWorking(userId: string): Promise<boolean>
   /**
@@ -59,6 +72,9 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       await boss.createQueue(QUEUES.wake, { policy: 'standard', retryLimit: 5, retryDelay: 30, retentionSeconds: 400 * 86_400 })
       await boss.createQueue(QUEUES.tick, { policy: 'singleton', retryLimit: 1 })
       await boss.createQueue(QUEUES.poll, { policy: 'singleton', retryLimit: 0, expireInSeconds: 120 })
+      // A scan is about 10-30 browser jobs, a few at a time: allow an hour. Not retried (the tick retries failed sites).
+      await boss.createQueue(QUEUES.scan, { policy: 'singleton', retryLimit: 0, expireInSeconds: 60 * 60 })
+      await boss.createQueue(QUEUES.psTick, { policy: 'singleton', retryLimit: 1 })
     },
 
     async startWorkers(handlers, opts = {}) {
@@ -73,12 +89,24 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         for (const userId of ids) await jobs.enqueueTurn(userId, { type: 'tick' })
         log.info('agent tick', { customers: ids.length })
       })
+      if (handlers.runScan) {
+        const runScan = handlers.runScan
+        // One scan at a time per instance: gentle on the sites and on the browser service's queue.
+        await boss.work<ScanJobData>(QUEUES.scan, { batchSize: 1, localConcurrency: 1, pollingIntervalSeconds: 5 }, async ([job]) => {
+          if (job) await runScan(job.data)
+        })
+      }
+      if (handlers.peopleSearchTick) {
+        const tick = handlers.peopleSearchTick
+        await boss.work(QUEUES.psTick, async () => tick())
+      }
       if (opts.pollMail && handlers.pollMail) {
         const poll = handlers.pollMail
         await boss.work(QUEUES.poll, { pollingIntervalSeconds: 5 }, async () => poll())
       }
       if (opts.schedules !== false) {
         await boss.schedule(QUEUES.tick, TICK_CRON, null, { tz: 'UTC' })
+        if (handlers.peopleSearchTick) await boss.schedule(QUEUES.psTick, PS_TICK_CRON, null, { tz: 'UTC' })
         if (opts.pollMail) await boss.schedule(QUEUES.poll, POLL_CRON)
         else await boss.unschedule(QUEUES.poll).catch(() => {})
       }
@@ -88,6 +116,10 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       const id = await boss.send(QUEUES.turn, { userId, trigger } satisfies TurnJob, { singletonKey: userId, ...(startAfter ? { startAfter } : {}) })
       log.debug('turn enqueued', { userId, trigger: trigger.type, jobId: id })
       return id
+    },
+
+    async enqueueScan(data) {
+      return boss.send(QUEUES.scan, data satisfies ScanJobData, { singletonKey: data.userId })
     },
 
     async scheduleWake(userId, at, trigger) {
@@ -106,7 +138,7 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
     async forget(userId) {
       let deleted = 0
       let active = 0
-      for (const queue of [QUEUES.turn, QUEUES.wake]) {
+      for (const queue of [QUEUES.turn, QUEUES.wake, QUEUES.scan]) {
         const found = [
           ...(await boss.findJobs<TurnJob>(queue, { data: { userId }, limit: 100_000 })),
           ...(await boss.findJobs<TurnJob>(queue, { key: userId, limit: 100_000 })),

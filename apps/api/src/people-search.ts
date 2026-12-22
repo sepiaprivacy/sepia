@@ -1,0 +1,567 @@
+// People-search: the free audit scan, the report, the customer's "Is this you?" answers, dry-run plans, and
+// recognising a site's confirmation email. Every function acts on one profile id handed in by the caller (routes get
+// it from tenancy.ts, jobs from their payload); no query here crosses profiles.
+//
+// Flow: POST /api/people-search/scan (or the monthly cron) → people-search-scan job → browser /search per catalog site,
+// a few at a time → core.matchListing() scores each candidate → match/possible listings are stored with their
+// screenshots and become "Is this you?" tasks → the customer confirms → (mode approve/auto) the agent's
+// people_search_opt_out tool submits the site's form → the site's confirmation email is tagged here → the agent opens
+// its link → the monthly re-scan checks the listing stays gone and re-submits when it returns.
+
+import { getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import { AWAITING_MAIL, handoffTask, OPT_OUT_DUE, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, searchFor } from '@sepia/agent'
+import {
+  ConfirmListingInput,
+  LISTING_ANSWERS,
+  SearchHintsInput,
+  type FillResult,
+  type InboundMail,
+  type ListingStatus,
+  type PeopleSearchListing,
+  type PeopleSearchMode,
+  type PeopleSearchReport,
+  type PeopleSearchSiteRow,
+  type ScanTrigger,
+  type SearchCandidate,
+  type SearchRequest,
+  type SearchResult,
+} from '@sepia/contracts'
+import { domainMatches, domainOf, matchListing, type MatchProfile } from '@sepia/core'
+import { normalizeListingUrl, type ListingRecord } from '@sepia/db'
+import type { Context, Hono } from 'hono'
+import type { Vars } from './tenancy.ts'
+import type { Deps } from './wiring.ts'
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** What a scan may be asked again after, in cloud (dev and self: any time). Gentle on the sites. */
+export const MANUAL_SCAN_INTERVAL_MS = DAY
+/** Scheduled re-scan interval: every customer is searched again monthly, and re-removed when a listing returns. */
+export const RESCAN_INTERVAL_MS = 30 * DAY
+/** Sites whose search failed are retried daily (stronger model) for this long after the failure. */
+const RETRY_WINDOW_MS = 4 * DAY
+/** A scan still "running" after this is treated as dead (the job expired). */
+const STALE_SCAN_MS = 2 * HOUR
+/** Statuses a re-scan checks: an opt-out was sent, so the listing should disappear. */
+const OPTED: readonly ListingStatus[] = ['submitted', 'awaiting_email', 'opted_out']
+const SEARCH_FAILED = new Set(['failed', 'captcha_failed'])
+
+export interface ScanJob {
+  userId: string
+  scanId: string
+  /** Only these sites (a retry of failed searches); all searchable sites when absent. */
+  siteIds?: string[]
+}
+
+/** Sites the audit searches: active, with a no-account search URL. */
+export const scanSites = (): PeopleSearchSite[] => peopleSearchSites.filter(searchable)
+
+const num = (v: string | undefined, fallback: number, min: number, max: number) => {
+  const n = Number(v)
+  return v !== undefined && v.trim() !== '' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.floor(n))) : fallback
+}
+/** PEOPLE_SEARCH_CONCURRENCY: sites searched at once per scan (default 2). */
+const concurrency = (deps: Deps) => num(deps.env.raw.PEOPLE_SEARCH_CONCURRENCY, 2, 1, 4)
+/** PEOPLE_SEARCH_RETRY_DELAY_MS: wait before re-trying a failed search within a scan (default 30 s). */
+const retryDelay = (deps: Deps) => num(deps.env.raw.PEOPLE_SEARCH_RETRY_DELAY_MS, 30_000, 0, 600_000)
+/** PEOPLE_SEARCH_DEEP_CHECKS: possible matches per scan the agent opens to settle itself (default 10). */
+const deepCheckBudget = (deps: Deps) => num(deps.env.raw.PEOPLE_SEARCH_DEEP_CHECKS, 10, 0, 50)
+const strongModel = (deps: Deps) => deps.env.raw.BROWSER_MODEL_STRONG?.trim() || undefined
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+const failedResult = (notes: string): SearchResult => ({ outcome: 'failed', candidates: [], finalUrl: null, screenshot: null, notes, steps: 0, model: '', seconds: 0 })
+
+/** One browser search, retried once after a pause on the stronger model when it failed (CAPTCHA, timeout, layout). */
+async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRequest): Promise<SearchResult> {
+  const search = deps.browser.search?.bind(deps.browser)
+  if (!search) return failedResult('The browser service cannot search.')
+  let res: SearchResult = failedResult('not searched')
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt === 1) await sleep(retryDelay(deps))
+    const model = attempt === 1 ? strongModel(deps) : undefined
+    try {
+      res = await search({ ...req, ...(model ? { model } : {}) })
+    } catch (err) {
+      res = failedResult(err instanceof Error ? err.message.slice(0, 300) : 'search failed')
+    }
+    await deps.store.recordSiteStat(site.id, SEARCH_FAILED.has(res.outcome) ? 'search_failed' : 'searched', res.model).catch(() => {})
+    if (!SEARCH_FAILED.has(res.outcome)) break
+  }
+  return res
+}
+
+async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: MatchProfile; legalName: string; city: string | null; region: string | null; phone: string | null; birthYear: number | null } | null> {
+  const c = await deps.store.getCustomer(userId)
+  if (!c?.legalName) return null
+  const hints = await deps.store.getSearchHints(userId)
+  const phones = [c.phone, ...(hints.phones ?? [])].filter((p): p is string => !!p)
+  return {
+    legalName: c.legalName,
+    city: c.city,
+    region: c.region,
+    phone: c.phone,
+    birthYear: hints.birthYear ?? null,
+    profile: {
+      legalName: c.legalName,
+      otherNames: hints.otherNames ?? [],
+      birthYear: hints.birthYear ?? null,
+      city: c.city,
+      region: c.region,
+      pastCities: hints.pastCities ?? [],
+      phones,
+      emails: c.knownEmails.filter((e) => e.verifiedAt != null).map((e) => e.address),
+      relatives: hints.relatives ?? [],
+    },
+  }
+}
+
+/** Queue a scan. Creates the scan row now so the report shows it running at once. */
+export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger, siteIds?: string[]): Promise<string> {
+  const mode = await deps.store.peopleSearchMode(userId)
+  const total = siteIds ? siteIds.length : scanSites().length
+  const scanId = await deps.store.createScan(userId, { trigger, mode, sitesTotal: total })
+  const summary = { manual: 'You started a people-search scan.', scheduled: 'Scheduled people-search scan started.', retry: `Retrying ${total} people-search site${total === 1 ? '' : 's'} whose search failed.` }[trigger]
+  await deps.store.addEvent(userId, { actor: trigger === 'manual' ? 'user' : 'system', kind: 'ps_scan_queued', ref: null, summary, data: { scanId, mode, trigger } })
+  await deps.jobs.enqueueScan({ userId, scanId, ...(siteIds ? { siteIds } : {}) })
+  return scanId
+}
+
+/**
+ * The daily people-search tick, per customer, like the letters' tick: the first scan, the monthly re-scan, and a daily
+ * retry (stronger model) of sites whose search failed in the last few days. Nobody has to press anything.
+ */
+export async function scheduleScans(deps: Deps, now = Date.now()): Promise<number> {
+  const ids = new Set([...(await deps.store.listActiveUserIds()), ...(await deps.store.profilesWithScans())])
+  let queued = 0
+  for (const userId of ids) {
+    const customer = await deps.store.getCustomer(userId)
+    if (!customer?.legalName || customer.status === 'paused') continue
+    const last = await deps.store.latestScan(userId)
+    if (last?.status === 'running' && now - last.startedAt < STALE_SCAN_MS) continue
+    if (!last || now - (await lastFullScanAt(deps, userId, last)) >= RESCAN_INTERVAL_MS) {
+      await startScan(deps, userId, 'scheduled')
+      queued++
+      continue
+    }
+    const failed = (await deps.store.latestSiteResults(userId)).filter((r) => SEARCH_FAILED.has(r.outcome) && now - r.at >= 20 * HOUR && now - r.at <= RETRY_WINDOW_MS && getSite(r.siteId) && searchable(getSite(r.siteId)!))
+    if (failed.length) {
+      await startScan(deps, userId, 'retry', failed.map((r) => r.siteId))
+      queued++
+    }
+  }
+  return queued
+}
+
+async function lastFullScanAt(deps: Deps, userId: string, latest: { trigger: ScanTrigger; startedAt: number }): Promise<number> {
+  if (latest.trigger !== 'retry') return latest.startedAt
+  return (await deps.store.latestFullScanAt(userId)) ?? 0
+}
+
+/** The scan job: search every site (a few at a time), match, settle possibles, store, act, and check earlier opt-outs held. */
+export async function runScan(deps: Deps, { userId, scanId, siteIds }: ScanJob): Promise<void> {
+  const { store, log } = deps
+  const who = await matchProfileFor(deps, userId)
+  const customer = await store.getCustomer(userId)
+  if (!who || !customer || customer.status === 'paused') {
+    await store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now() })
+    return
+  }
+  const mode = await store.peopleSearchMode(userId)
+  const sites = siteIds ? scanSites().filter((s) => siteIds.includes(s.id)) : scanSites()
+  let searched = 0
+  let deepChecks = deepCheckBudget(deps)
+  const counts = { found: 0, possible: 0, reappeared: 0, removed: 0, errors: 0, settled: 0 }
+
+  async function one(site: PeopleSearchSite) {
+    const job = searchFor(site, { legalName: who!.legalName, ...(who!.city ? { city: who!.city } : {}), ...(who!.region ? { region: who!.region } : {}), ...(who!.phone ? { phone: who!.phone } : {}) }, { birthYear: who!.birthYear })
+    const res = job ? await searchWithRetry(deps, site, { url: job.url, domains: site.domains, inputs: job.inputs, maxCandidates: 5, timeoutSeconds: 240 }) : failedResult('This site cannot be searched with the details in your profile.')
+    const now = Date.now()
+    const scored = res.candidates.map((c) => ({ c, m: matchListing(who!.profile, c, { now }) })).filter((x) => x.m.verdict !== 'no')
+    await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: scored.length, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot })
+    if (res.outcome !== 'found' && res.outcome !== 'none') counts.errors++
+
+    const seen = new Set<string>()
+    for (const { c, m } of scored) {
+      let candidate = c
+      let match = m
+      const up = await store.upsertListing(userId, {
+        siteId: site.id,
+        listingUrl: c.listingUrl,
+        verdict: m.verdict as 'match' | 'possible',
+        details: { name: c.name, age: c.age, locations: c.locations, relatives: c.relatives, phones: c.phones, reasons: m.reasons },
+        screenshot: c.screenshot,
+        scanId,
+        now,
+      })
+      seen.add(up.listing.id)
+      let listing = up.listing
+      // A possible match the customer has not been asked about yet: open the listing itself and compare more detail.
+      if (up.created && match.verdict === 'possible' && job && deepChecks > 0) {
+        deepChecks--
+        const deep = await deepCheck(deps, site, job.inputs, candidate)
+        if (deep) {
+          candidate = deep
+          match = matchListing(who!.profile, deep, { now })
+          if (match.verdict !== 'possible') counts.settled++
+          if (match.verdict === 'no') {
+            await store.setListingStatus(userId, listing.id, 'rejected')
+            await store.addEvent(userId, { actor: 'agent', kind: 'ps_listing_ruled_out', ref: null, summary: `Checked a listing on ${site.name} closely: it is someone else.`, data: { listingId: listing.id, siteId: site.id } })
+            continue
+          }
+          listing = (
+            await store.upsertListing(userId, {
+              siteId: site.id,
+              listingUrl: c.listingUrl,
+              verdict: match.verdict,
+              details: { name: deep.name, age: deep.age, locations: deep.locations, relatives: deep.relatives, phones: deep.phones, reasons: match.reasons },
+              screenshot: deep.screenshot,
+              scanId,
+              now,
+            })
+          ).listing
+        }
+      }
+      counts[match.verdict === 'match' ? 'found' : 'possible']++
+      await onListingSeen(deps, userId, site, listing, up.created, up.previous, mode)
+      if (up.previous && OPTED.includes(up.previous)) counts.reappeared++
+    }
+
+    // Opted-out listings this search did not find again: gone (only when the search itself worked).
+    if (res.outcome === 'found' || res.outcome === 'none') {
+      for (const l of await store.listListings(userId, [...OPTED, 'reappeared'])) {
+        if (l.siteId !== site.id || seen.has(l.id) || l.status === 'reappeared') continue
+        await store.setListingStatus(userId, l.id, 'removed')
+        counts.removed++
+        await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone.`, data: { listingId: l.id, siteId: site.id } })
+      }
+    }
+    searched++
+    await store.updateScan(userId, scanId, { sitesSearched: searched })
+  }
+
+  try {
+    const queue = [...sites]
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency(deps), queue.length) }, async () => {
+        for (let site = queue.shift(); site; site = queue.shift()) {
+          try {
+            await one(site)
+          } catch (err) {
+            counts.errors++
+            log.error('people-search site failed', { userId, siteId: site.id, err })
+          }
+        }
+      }),
+    )
+    await store.updateScan(userId, scanId, { status: 'done', finishedAt: Date.now(), sitesSearched: searched })
+  } catch (err) {
+    await store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now() })
+    throw err
+  }
+  const parts = [`${counts.found} likely listing${counts.found === 1 ? '' : 's'}`, `${counts.possible} possible`]
+  if (counts.reappeared) parts.push(`${counts.reappeared} back after an opt-out`)
+  if (counts.removed) parts.push(`${counts.removed} confirmed gone`)
+  await store.addEvent(userId, { actor: 'system', kind: 'ps_scan_done', ref: null, summary: `People-search scan of ${searched} sites: ${parts.join(', ')}.${mode === 'dry_run' ? ' (Dry run: nothing is submitted.)' : ''}`, data: { scanId, ...counts, mode } })
+  log.info('people-search scan done', { userId, scanId, sites: searched, ...counts, mode })
+  await wakeAgentIfDue(deps, userId, mode)
+}
+
+/**
+ * A possible match: the browser opens the listing page itself and reads everything it shows (past places, relatives,
+ * phones, age), so code can score it again with more to go on. Null when the page could not be read.
+ */
+async function deepCheck(deps: Deps, site: PeopleSearchSite, inputs: SearchRequest['inputs'], c: SearchCandidate): Promise<SearchCandidate | null> {
+  const res = await searchWithRetry(deps, site, { url: c.listingUrl, domains: site.domains, inputs, maxCandidates: 1, timeoutSeconds: 180 })
+  const key = normalizeListingUrl(c.listingUrl)
+  const same = res.candidates.find((x) => normalizeListingUrl(x.listingUrl) === key) ?? (res.candidates.length === 1 ? res.candidates[0] : undefined)
+  if (!same) return null
+  const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))]
+  return {
+    listingUrl: c.listingUrl,
+    name: same.name || c.name,
+    age: same.age ?? c.age,
+    locations: uniq([...c.locations, ...same.locations]),
+    relatives: uniq([...c.relatives, ...same.relatives]),
+    phones: uniq([...c.phones, ...same.phones]),
+    screenshot: same.screenshot ?? c.screenshot,
+  }
+}
+
+/**
+ * Approved for removal (by the customer, or by auto mode for a sure match). Sepia then does it: the agent submits the
+ * opt-out (not in dry_run, which only writes down the plan). A site whose opt-out needs a phone or an account becomes
+ * a resumable blocker (`needs`) with one clear task, until those drivers exist.
+ */
+async function approveForRemoval(deps: Deps, userId: string, listing: ListingRecord, site: PeopleSearchSite, mode: PeopleSearchMode, by: 'user' | 'auto') {
+  const { store } = deps
+  await store.approveListing(userId, listing.id, true)
+  const blocker = siteNeeds(site)
+  if (blocker === 'inactive') {
+    await store.setListingStatus(userId, listing.id, 'removed')
+    return
+  }
+  if (blocker) {
+    await store.setListingStatus(userId, listing.id, 'manual', { needs: blocker, retryAt: null })
+    const taskId = await store.addTask(userId, { ref: null, kind: 'form_blocked', ...handoffTask(blocker, site) })
+    await store.setListingTask(userId, listing.id, taskId)
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs ${blocker === 'phone' ? 'a phone call' : 'an account'}, which Sepia cannot do for you yet.`, data: { listingId: listing.id, siteId: site.id, reason: blocker } })
+    return
+  }
+  await store.setListingStatus(userId, listing.id, 'confirmed', { needs: null })
+  const next = mode === 'dry_run' ? ' Dry run: the opt-out was planned, not submitted.' : ' Your agent is asking them to remove it.'
+  await store.addEvent(userId, {
+    actor: by === 'user' ? 'user' : 'system',
+    kind: by === 'user' ? 'ps_listing_confirmed' : 'ps_listing_auto_approved',
+    ref: null,
+    summary: by === 'user' ? `You confirmed your listing on ${site.name}.${next}` : `Found you on ${site.name} (a sure match).${next}`,
+    data: { listingId: listing.id, siteId: site.id, mode },
+  })
+  if (mode === 'dry_run') await recordDryRunPlan(deps, userId, listing, site)
+}
+
+/** A listing seen in a scan: approve a sure match (auto), ask about the rest, or re-open an opt-out that came back. */
+async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite, listing: ListingRecord, created: boolean, previous: ListingStatus | null, mode: PeopleSearchMode) {
+  const { store } = deps
+  if (previous && OPTED.includes(previous)) {
+    // Back after an opt-out. Already approved, so it is re-submitted (never in dry_run).
+    await store.setListingStatus(userId, listing.id, 'reappeared', { attempts: 0, retryAt: null })
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_reappeared', ref: null, summary: `Your listing on ${site.name} is back after an opt-out.${mode === 'dry_run' ? '' : ' Your agent is removing it again.'}`, data: { listingId: listing.id, siteId: site.id } })
+    if (siteNeeds(site)) await approveForRemoval(deps, userId, listing, site, mode, 'auto')
+    return
+  }
+  if (!created) return
+  if (mode === 'auto' && listing.verdict === 'match') return approveForRemoval(deps, userId, listing, site, mode, 'auto')
+  const where = listing.locations.slice(0, 2).join('; ')
+  const taskId = await store.addTask(userId, {
+    ref: null,
+    kind: 'confirm_listing',
+    title: listing.verdict === 'match' ? `Found you on ${site.name}?` : `Is this you on ${site.name}?`,
+    body: `${site.name} lists ${listing.name}${listing.age ? `, ${listing.age}` : ''}${where ? ` (${where})` : ''}. ${listing.reasons.slice(0, 3).join(' ')} If it is you, we ask ${site.name} to remove it.`,
+    options: [LISTING_ANSWERS.yes, LISTING_ANSWERS.no],
+  })
+  await store.setListingTask(userId, listing.id, taskId)
+}
+
+async function wakeAgentIfDue(deps: Deps, userId: string, mode: PeopleSearchMode) {
+  if (mode === 'dry_run') return
+  const due = (await deps.store.listListings(userId, OPT_OUT_DUE)).filter((l) => l.approved)
+  if (due.length) await deps.jobs.enqueueTurn(userId, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
+}
+
+/** "Is this you?" answered (from the report or the task card). */
+export async function answerListing(deps: Deps, userId: string, listingId: string, isMe: boolean): Promise<ListingRecord | null> {
+  const { store } = deps
+  const listing = await store.getListing(userId, listingId)
+  if (!listing) return null
+  const site = getSite(listing.siteId)
+  if (!site) return null
+  if (listing.taskId) {
+    const task = await store.getTask(userId, listing.taskId)
+    if (task?.status === 'open') await store.resolveTask(userId, task.id, isMe ? LISTING_ANSWERS.yes : LISTING_ANSWERS.no)
+  }
+  if (!isMe) {
+    await store.approveListing(userId, listingId, false)
+    if (['found', 'confirmed', 'reappeared', 'manual'].includes(listing.status)) await store.setListingStatus(userId, listingId, 'rejected')
+    await store.addEvent(userId, { actor: 'user', kind: 'ps_listing_rejected', ref: null, summary: `You said a listing on ${site.name} is not you.`, data: { listingId } })
+    return store.getListing(userId, listingId)
+  }
+  if (!['found', 'rejected'].includes(listing.status)) {
+    await store.approveListing(userId, listingId, true)
+    return store.getListing(userId, listingId)
+  }
+  const mode = await store.peopleSearchMode(userId)
+  await approveForRemoval(deps, userId, listing, site, mode, 'user')
+  await wakeAgentIfDue(deps, userId, mode)
+  return store.getListing(userId, listingId)
+}
+
+/**
+ * The customer's one action on a hand-off task linked to a listing ("I did it"): the opt-out is theirs now, and the
+ * monthly re-scan checks it worked. Returns true when the task belonged to a listing.
+ */
+export async function applyListingTaskAnswer(deps: Deps, userId: string, taskId: string, answer: string | null): Promise<boolean> {
+  const listing = await deps.store.findListingByTask(userId, taskId)
+  if (!listing) return false
+  const site = getSite(listing.siteId)
+  if (answer === LISTING_ANSWERS.yes || answer === LISTING_ANSWERS.no) {
+    await answerListing(deps, userId, listing.id, answer === LISTING_ANSWERS.yes)
+    return true
+  }
+  if (answer === LISTING_ANSWERS.done && ['manual', 'failed', 'awaiting_email'].includes(listing.status)) {
+    await deps.store.setListingStatus(userId, listing.id, listing.status === 'awaiting_email' ? 'opted_out' : 'submitted', { retryAt: null })
+    await deps.store.addEvent(userId, { actor: 'user', kind: 'ps_listing_user_done', ref: null, summary: `You handled ${site?.name ?? 'a site'}'s opt-out yourself. The next scan checks the listing is gone.`, data: { listingId: listing.id } })
+  }
+  return true
+}
+
+/** dry_run: write down exactly what would be submitted, with no browser and no network. */
+async function recordDryRunPlan(deps: Deps, userId: string, listing: ListingRecord, site: PeopleSearchSite) {
+  const result: FillResult = {
+    outcome: 'blocked',
+    finalUrl: null,
+    screenshot: null,
+    notes: `Dry run: would open ${optOutTarget(site)} and submit its opt-out for this listing with your name, location and your Sepia mailbox${site.confirmation === 'email_link' ? ', then open the confirmation link it emails' : ''}. Nothing was submitted.`,
+    steps: 0,
+    model: 'dry-run',
+    seconds: 0,
+  }
+  await deps.store.addOptOutRun(userId, listing.id, { kind: 'opt_out', result, dryRun: true })
+}
+
+/**
+ * Mail that names none of our requests may still be a people-search site's confirmation email for an opt-out we
+ * submitted. It is accepted only when: the sender's domain is the site's own, SPF or DKIM passed and neither failed,
+ * and this customer has a listing on that site waiting for the email. Returns the message ref (`ps-<listingId>`).
+ */
+export async function peopleSearchRefFor(deps: Deps, userId: string, mail: Pick<InboundMail, 'from' | 'spf' | 'dkim'>): Promise<string | null> {
+  if (mail.spf === 'fail' || mail.dkim === 'fail' || (mail.spf !== 'pass' && mail.dkim !== 'pass')) return null
+  const sender = domainOf(mail.from)
+  if (!sender) return null
+  const waiting = await deps.store.listListings(userId, AWAITING_MAIL)
+  const hit = waiting
+    .filter((l) => getSite(l.siteId)?.domains.some((d) => domainMatches(sender, d)))
+    .sort((a, b) => b.lastSeenAt - a.lastSeenAt)[0]
+  return hit ? `${PS_REF_PREFIX}${hit.id}` : null
+}
+
+// ───────────── report ─────────────
+
+export async function buildPeopleSearchReport(deps: Deps, userId: string): Promise<PeopleSearchReport> {
+  const { store } = deps
+  const [mode, scan, results, listings, runs] = await Promise.all([store.peopleSearchMode(userId), store.latestScan(userId), store.latestSiteResults(userId), store.listListings(userId), store.listOptOutRuns(userId)])
+  const base = `${deps.env.publicUrl}/api/people-search`
+  const resultBySite = new Map(results.map((r) => [r.siteId, r]))
+  const lastRun = new Map<string, (typeof runs)[number]>()
+  for (const r of runs) if (r.kind === 'opt_out' || r.outcome === 'submitted') lastRun.set(r.listingId, r)
+
+  const toListing = (l: ListingRecord): PeopleSearchListing => {
+    const run = lastRun.get(l.id)
+    return {
+      id: l.id,
+      siteId: l.siteId,
+      listingUrl: l.listingUrl,
+      name: l.name,
+      age: l.age,
+      locations: l.locations,
+      relatives: l.relatives,
+      verdict: l.verdict,
+      reasons: l.reasons,
+      status: l.status,
+      needs: l.needs,
+      screenshotUrl: l.screenshotKey ? `${base}/listings/${l.id}/screenshot` : null,
+      firstSeenAt: l.firstSeenAt,
+      lastSeenAt: l.lastSeenAt,
+      optOut: run ? { at: run.at, outcome: run.outcome, notes: run.notes, screenshotUrl: run.screenshotKey ? `${base}/listings/${l.id}/opt-out/screenshot` : null, dryRun: run.dryRun } : null,
+    }
+  }
+
+  const sites: PeopleSearchSiteRow[] = peopleSearchSites
+    .filter((s) => s.active)
+    .map((site) => {
+      const r = resultBySite.get(site.id)
+      const mine = listings.filter((l) => l.siteId === site.id && l.status !== 'rejected')
+      let status: PeopleSearchSiteRow['status']
+      if (mine.some((l) => l.verdict === 'match' || l.approved)) status = 'found'
+      else if (mine.length) status = 'possible'
+      else if (!searchable(site)) status = 'skipped'
+      else if (!r) status = 'pending'
+      else if (r.outcome === 'found' || r.outcome === 'none') status = 'not_found'
+      else status = 'error'
+      const note =
+        status === 'skipped'
+          ? 'This site cannot be searched without an account, so it is not scanned yet.'
+          : status === 'error'
+            ? `The search did not complete (${r!.outcome.replace('_', ' ')}).`
+            : status === 'not_found'
+              ? 'Nothing found that looks like you.'
+              : ''
+      return {
+        siteId: site.id,
+        name: site.name,
+        domain: site.domains[0]!,
+        status,
+        note,
+        searchedAt: r?.at ?? null,
+        resultsScreenshotUrl: r?.screenshotKey ? `${base}/sites/${site.id}/screenshot` : null,
+        manualOptOut: !optOutAutomatable(site),
+        optOutUrl: site.optOutUrl === 'unknown' ? null : site.optOutUrl,
+        listings: mine.map(toListing),
+      }
+    })
+  const order: Record<PeopleSearchSiteRow['status'], number> = { found: 0, possible: 1, error: 2, pending: 3, not_found: 4, skipped: 5 }
+  sites.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name))
+
+  const stale = scan?.status === 'running' && Date.now() - scan.startedAt > STALE_SCAN_MS
+  const fullAt = scan ? await lastFullScanAt(deps, userId, scan) : null
+  return {
+    mode,
+    nextScanAt: fullAt ? fullAt + RESCAN_INTERVAL_MS : null,
+    scan: scan ? { id: scan.id, status: stale ? 'failed' : scan.status, trigger: scan.trigger, startedAt: scan.startedAt, finishedAt: scan.finishedAt, sitesSearched: scan.sitesSearched, sitesTotal: scan.sitesTotal } : null,
+    totals: {
+      sites: sites.filter((s) => s.status !== 'skipped').length,
+      found: sites.filter((s) => s.status === 'found').length,
+      possible: sites.filter((s) => s.status === 'possible').length,
+      notFound: sites.filter((s) => s.status === 'not_found').length,
+      optedOut: listings.filter((l) => l.status === 'opted_out' || l.status === 'removed').length,
+    },
+    sites,
+  }
+}
+
+// ───────────── routes ─────────────
+
+type Input = <T>(c: Context, schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: unknown[] } } }) => Promise<T>
+
+export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
+  const { store } = deps
+  const png = async (c: Context, key: string | null) => {
+    const data = key ? await store.readFile(key) : null
+    if (!data) return c.json({ error: 'not_found' }, 404)
+    return c.body(new Uint8Array(data), 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=3600' })
+  }
+
+  app.get('/api/people-search', async (c) => c.json(await buildPeopleSearchReport(deps, c.get('profileId'))))
+
+  app.post('/api/people-search/scan', async (c) => {
+    const profileId = c.get('profileId')
+    const customer = await store.getCustomer(profileId)
+    if (!customer?.legalName) return c.json({ error: 'profile_incomplete', message: 'Add your legal name (and city and state) first.' }, 409)
+    const last = await store.latestScan(profileId)
+    if (last?.status === 'running' && Date.now() - last.startedAt < STALE_SCAN_MS) return c.json({ error: 'scan_running', message: 'A scan is already running.' }, 409)
+    if (deps.env.mode === 'cloud' && last && Date.now() - last.startedAt < MANUAL_SCAN_INTERVAL_MS) return c.json({ error: 'scan_rate_limited', message: 'You can scan once a day.' }, 429)
+    await startScan(deps, profileId, 'manual')
+    return c.json(await buildPeopleSearchReport(deps, profileId))
+  })
+
+  app.post('/api/people-search/listings/:id/confirm', async (c) => {
+    const profileId = c.get('profileId')
+    const { isMe } = await input(c, ConfirmListingInput)
+    const done = await answerListing(deps, profileId, c.req.param('id'), isMe)
+    if (!done) return c.json({ error: 'not_found' }, 404)
+    return c.json(await buildPeopleSearchReport(deps, profileId))
+  })
+
+  app.post('/api/people-search/hints', async (c) => {
+    const profileId = c.get('profileId')
+    const hints = await input(c, SearchHintsInput)
+    await store.saveSearchHints(profileId, hints)
+    await store.addEvent(profileId, { actor: 'user', kind: 'ps_hints_saved', ref: null, summary: 'You added details that help recognise your listings.' })
+    return c.json({ ok: true })
+  })
+
+  app.get('/api/people-search/listings/:id/screenshot', async (c) => {
+    const l = await store.getListing(c.get('profileId'), c.req.param('id'))
+    return png(c, l?.screenshotKey ?? null)
+  })
+
+  app.get('/api/people-search/listings/:id/opt-out/screenshot', async (c) => {
+    const runs = await store.listOptOutRuns(c.get('profileId'), c.req.param('id'))
+    const last = [...runs].reverse().find((r) => r.screenshotKey)
+    return png(c, last?.screenshotKey ?? null)
+  })
+
+  app.get('/api/people-search/sites/:siteId/screenshot', async (c) => {
+    const r = (await store.latestSiteResults(c.get('profileId'))).find((x) => x.siteId === c.req.param('siteId'))
+    return png(c, r?.screenshotKey ?? null)
+  })
+}
