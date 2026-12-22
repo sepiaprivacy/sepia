@@ -76,7 +76,7 @@ Make removal work end to end, prove it, launch.
 | Item | Status | Notes |
 | --- | --- | --- |
 | Catalog of people-search sites with each one's opt-out steps | built | 47 sites, 43 with a confirmed search page (3 cannot be searched, 1 is gone); widened with facts from the Big-Ass Data Broker Opt-Out List and each site's own pages |
-| Find your listing: search, screenshots, deterministic matching | blocked | Every site has an address, but in a test on 2026-12-22 none of the 43 let the server's browser finish a search: bot checks, blocks or paywalls. Next: run searches on the customer's own device, and lean on letters, which already reach the companies behind 33 of the 46 active sites without a search |
+| Find your listing: search, screenshots, deterministic matching | blocked | Every site has an address, but in a test on 2026-12-22 none of the 43 let the server's browser finish a search: bot checks, blocks or paywalls. Amazon's cloud browser (AgentCore), tested the same day, opened 24 of the 43 and returned results on at least 7. Next: letter first, then the cloud browser, then the customer's own browser for sites that refuse the cloud; lean on letters, which already reach the companies behind 33 of the 46 active sites without a search |
 | Opt-out, confirmation-email click, evidence | built | |
 | Fully automated: search, match, opt-out, confirm, re-scan, all on a schedule | built | Unsure matches are settled with more evidence before asking "Is this you?" |
 | Monthly re-scan and re-removal | built | |
