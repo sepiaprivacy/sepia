@@ -16,7 +16,7 @@ from .config import OPENROUTER_BASE_URL, Settings
 from browser_use import Agent, BrowserProfile, BrowserSession
 from browser_use.llm.openrouter.chat import ChatOpenRouter
 
-from .domains import allowed_domains, host_allowed, on_domains, search_allowed_domains
+from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
 from .guard import GuardedTools
 from .models import FillRequest, FillResult, FormOutcome, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
 from .prompt import SYSTEM_EXTENSION, FormReport, build_task
@@ -122,6 +122,8 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			seconds=round(time.monotonic() - started, 1),
 		)
 
+	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
+		return result('failed', 'The address is not on the public internet.')
 	if llm is None:
 		if not settings.openrouter_api_key:
 			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
@@ -231,6 +233,8 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 		return result('failed', 'The search URL is not on the site\'s domains.')
 	if forbidden_for_search(req.url):
 		return result('failed', 'The search URL is an opt-out, account or payment page.')
+	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
+		return result('failed', 'The address is not on the public internet.')
 	if llm is None:
 		if not settings.openrouter_api_key:
 			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
