@@ -25,9 +25,9 @@ export interface Card { title: string; kicker: string }
 
 export const CARDS: Record<string, Card> = {
   home: { title: 'Disappear. Let Sepia do the paperwork.', kicker: 'Stop being sold · data broker removal' },
-  pricing: { title: 'See who’s selling you, free. Sepia takes it from there.', kicker: 'Pricing' },
-  'how-it-works': { title: 'Letters, forms, deadlines. Then it keeps you gone.', kicker: 'How it works' },
-  security: { title: 'No ID. Encrypted. Yours to delete.', kicker: 'Security' },
+  pricing: { title: 'A free audit. Then Sepia writes to the brokers.', kicker: 'Pricing' },
+  'how-it-works': { title: 'Letters, replies, deadlines. Every step on record.', kicker: 'How it works' },
+  security: { title: 'No ID asked. Nothing sold. Yours to delete.', kicker: 'Security' },
   'self-host': { title: 'Run the whole thing yourself. Free.', kicker: 'Open source · MIT' },
   blog: { title: 'Notes on not being sold.', kicker: 'Blog' },
   legal: { title: 'The fine print, in plain words.', kicker: 'Legal' },

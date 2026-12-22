@@ -2,7 +2,7 @@
 // time so the site always matches the data the product sends letters from. Brokers report each year how many deletion
 // requests they received, how many they denied, and the median days they took to answer.
 
-import { coverage as counts, registry as listed, syncedAt } from '@sepia/broker-data'
+import { allBrokers, coverage as counts, lettersFor, registry as listed, syncedAt } from '@sepia/broker-data'
 
 const n = (v: number | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
@@ -45,15 +45,23 @@ export const registry = {
 /** "700+": rounded down to the hundred (to the fifty below 1,000), so the copy never claims more than we write to. */
 const atLeast = (x: number) => `${(Math.floor(x / (x >= 1000 ? 100 : 50)) * (x >= 1000 ? 100 : 50)).toLocaleString('en-US')}+`
 
+/** The companies a US (California) resident's requests go to, split by how Sepia reaches them. */
+const usList = lettersFor(allBrokers, 'us-ca')
+const byEmail = usList.filter((b) => b.email).length
+
 /**
- * Every company Sepia writes to, not only California's registry: the registries plus the f-ck_data_brokers dataset.
- * `us` is what a US resident's agent writes to (some brokers hold data on EU or UK residents only); copy uses it.
+ * Every company on Sepia's list, not only California's registry: the registries plus the f-ck_data_brokers dataset.
+ * `us` is what a US resident's agent has on its list (some brokers hold data on EU or UK residents only); copy uses it.
+ * `email` of those get a letter; the other `formOnly` take requests only through a web form.
  */
 export const coverage = {
   total: counts.total,
   us: counts.us,
   byKind: counts.byKind,
   label: atLeast(counts.us),
+  email: byEmail,
+  emailLabel: atLeast(byEmail),
+  formOnly: usList.length - byEmail,
 }
 
 /** One decimal, rounded down, so 99.97% never reads as 100%. */

@@ -1,5 +1,5 @@
 ---
-import { brand, COMPETITORS, PLANS } from '@sepia/brand'
+import { brand, comparison, packetSoon, phoneAppsSoon, PLANS } from '@sepia/brand'
 import { LAWS } from '@sepia/core'
 import Base from '../layouts/Base.astro'
 import Edge from '../components/Edge.astro'
@@ -9,17 +9,22 @@ import AppUi from '../components/AppUi.astro'
 import { cta, fmt, SITE_URL, yearlyPrice, ctaLabel, WAITLIST } from '../lib/site'
 import { registry, coverage, pct, CCPA_DAYS } from '../lib/registry'
 import { firstLetter, sentLabel, REF, profile, timeline } from '../lib/sample'
+import { audit, LETTERS_PER_DAY, LISTING_SHOTS, weeksToWriteAll } from '../lib/audit'
+import { COUNSEL_REVIEWED } from '../lib/legal'
 import { faq } from '../lib/faq'
 
 const stateLaws = Object.values(LAWS).filter((l) => l.region === 'US' && l.binding).length
 const slow = registry.slowest
+const rivals = comparison(coverage.label)
+// Nobody can buy while the waitlist is on, so search engines are not told the plans are in stock.
+const availability = `https://schema.org/${WAITLIST ? 'PreOrder' : 'InStock'}`
 
 const jsonLd = [
   {
     '@context': 'https://schema.org',
     '@type': 'Product',
     name: brand.name,
-    description: 'An AI agent that gets your personal data deleted from data brokers: legal letters, web forms, deadlines, escalation and monthly re-scans, with proof.',
+    description: 'An AI agent that asks data brokers to delete your personal data: a letter to each broker on its list, replies read and answered, deadlines tracked, with a record of every step.',
     brand: { '@type': 'Brand', name: brand.name },
     url: SITE_URL,
     offers: PLANS.map((p) => ({
@@ -28,7 +33,7 @@ const jsonLd = [
       price: yearlyPrice(p),
       priceCurrency: 'USD',
       url: `${SITE_URL}/pricing`,
-      availability: 'https://schema.org/InStock',
+      availability,
       ...(yearlyPrice(p) > 0 ? { priceSpecification: { '@type': 'UnitPriceSpecification', price: yearlyPrice(p), priceCurrency: 'USD', unitText: 'YEAR' } } : {}),
     })),
   },
@@ -42,23 +47,23 @@ const jsonLd = [
 const steps = [
   {
     n: '001', t: 'Audit',
-    b: `Sepia finds who’s selling you: a free scan of the big people-search sites, with a screenshot of every listing that shows your address, phone, age or relatives. Plus a report on all ${registry.brokers} brokers registered in California.`,
+    b: `A free check of the ${audit.count} people-search sites Sepia can read today: ${audit.list}. You get a screenshot of each results page and of up to ${LISTING_SHOTS} listings per site that may be you. The other ${audit.notScanned} sites in the catalog are named in your report as not scanned.`,
     m: '$0 · no card',
   },
   {
     n: '002', t: 'Authorize',
-    b: 'Sign one page that makes Sepia your authorized agent. Your name, your city, the email addresses brokers might know. Never an ID, never a Social Security number.',
-    m: 'One page · revoke any time',
+    b: 'Sign one page that lets Sepia send requests in your name. You give your name, your state, your city if you like, and the email addresses brokers might know. Never an ID, never a Social Security number.',
+    m: 'One page · pause any time',
   },
   {
     n: '003', t: 'Sepia writes',
-    b: 'Deletion letters under the law where you live, sent from a private mailbox we host for you. Broker web forms filled, CAPTCHAs included. Every reply read, every excuse answered.',
+    b: `A deletion letter to each of the ${coverage.emailLabel} brokers on its list that take email, up to ${LETTERS_PER_DAY} a day, from a private mailbox we host for you. It names the privacy law for where you live if Sepia has one on file, and asks politely if it does not. Replies from the broker are read and answered. ID demands are refused in writing.`,
     m: profile.replyTo,
   },
   {
-    n: '004', t: 'It stays gone',
-    b: 'Deadlines tracked to the day, then a reminder, a final notice and a complaint to the regulator. People-search sites re-scanned monthly; if a broker puts you back up for sale, you’re removed again.',
-    m: 'Next re-scan in 30 days',
+    n: '004', t: 'Sepia follows up',
+    b: `Deadlines are tracked to the day, then a reminder and a final notice. A broker that still refuses is marked ready for a complaint, which you file yourself${packetSoon() ? '' : ' from the packet Sepia prepares'}. The people-search sites are checked again every month.`,
+    m: 'Next check in 30 days',
   },
 ]
 
@@ -69,14 +74,14 @@ const finalDay = timeline[timeline.length - 1]!
 const subject = firstLetter.subject
 ---
 
-<Base tagline="Stop being sold by data brokers" description="Data brokers sell your name, address and phone number. See who’s selling you with a free audit, then let Sepia Privacy get you deleted and keep you off." jsonLd={jsonLd}>
+<Base tagline="Stop being sold by data brokers" description={`Data brokers sell your name, address and phone number. Check ${audit.count} people-search sites with a free audit, then let Sepia Privacy write to the brokers on its list and follow each request to an answer.`} jsonLd={jsonLd}>
   <!-- Hero: the data globe, the ink, and the paper disc that opens onto the registry. -->
   <section class="hero" data-hero aria-labelledby="hero-h">
     <div class="hero__stage" data-stage>
       <div class="hero__copy" data-copy>
         <div class="hero__copy-in">
           <h1 id="hero-h" class="hero__h">Disappear.<span>Let Sepia do the paperwork.</span></h1>
-          <p class="lede hero__lede">Hundreds of companies buy and sell your name, address, phone number and relatives. Sepia is an AI agent that takes you off the market: legal letters from a private mailbox, broker forms filled, excuses answered, deadlines enforced. You get proof of every step.</p>
+          <p class="lede hero__lede">Hundreds of companies buy and sell your name, address, phone number and relatives. Sepia is an AI agent that asks them to delete you: a letter to each broker on its list from a private mailbox, replies read and answered, deadlines tracked. You get a record of every step.</p>
           <div class="hero__acts">
             <a class="btn btn--ink" {...cta('site-hero')}>{ctaLabel('Run free audit')}</a>
             <a class="btn btn--ghost" href="#how">How it works</a>
@@ -91,11 +96,11 @@ const subject = firstLetter.subject
           <div class="hud hud--b">
             <div class="hud__bl hud--narrow"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
             <p class="label hud__br"><span class="dot"></span><span data-status>For sale</span></p>
-            <p class="hud__clean" data-clean>Nothing left to sell.</p>
+            <p class="hud__clean" data-clean>Every broker asked.</p>
           </div>
         </div>
         <div class="hud hud--a">
-          <p class="label hud__tl">What brokers trade<br />about one person</p>
+          <p class="label hud__tl">An illustration of what<br />brokers trade about a person</p>
           <div class="hud__bl hud--wide"><p class="label">Data points for sale</p><p class="hud__count num" data-points>0</p></div>
         </div>
       </div>
@@ -107,7 +112,7 @@ const subject = firstLetter.subject
           <div class="reveal__main">
             <p class="label label--lg">What brokers admit · California Delete Act reports, synced {registry.syncedLabel}</p>
             <p class="reveal__big num" data-big={registry.denied} aria-describedby="big-cap">{fmt(registry.denied)}</p>
-            <p id="big-cap" class="reveal__cap">deletion requests that data brokers denied in their latest reports. People who asked to come off the market, and were told no. <span>Only California makes brokers publish these numbers, under the 2023 Delete Act. This is what they admit to.</span></p>
+            <p id="big-cap" class="reveal__cap">deletion requests that data brokers reported denying in their latest filings. A denial can mean a refusal, or a request the broker said it could not verify. <span>California makes registered brokers publish these numbers under the 2023 Delete Act. These are the brokers’ own figures.</span></p>
             <dl class="reveal__facts label">
               <div><dt>Received</dt><dd class="num">{fmt(registry.requests)}</dd></div>
               <div><dt>Registered brokers</dt><dd class="num">{fmt(registry.brokers)}</dd></div>
@@ -126,7 +131,7 @@ const subject = firstLetter.subject
                 </li>
               ))}
             </ol>
-            <p class="reveal__where"><span class="dot" aria-hidden="true"></span>Sepia works wherever you live: letters under {stateLaws} US state privacy laws, the GDPR, the UK and Canada. In other states, brokers still get a letter, sent as a request.</p>
+            <p class="reveal__where"><span class="dot" aria-hidden="true"></span>Sepia writes wherever you live. Its letters name a privacy law for {stateLaws} US states, the EU, the UK and Canada{COUNSEL_REVIEWED ? '' : '; a lawyer has not reviewed those citations yet'}. In other states the letter is a polite request that a broker may decline.</p>
           </div>
         </div>
       </div>
@@ -140,8 +145,8 @@ const subject = firstLetter.subject
     <div class="steps__bg" aria-hidden="true"><canvas data-art data-shapes="lens,page,envelope,ring"></canvas></div>
     <div class="wrap steps__in">
       <div class="steps__head">
-        <h2 id="steps-h" class="h2">Ten minutes from you.<br />Then it’s Sepia’s job.</h2>
-        <p class="lede">You do the first two steps. After that the agent works through the list every day and only asks when a decision is yours.</p>
+        <h2 id="steps-h" class="h2">A few minutes from you.<br />Then it’s Sepia’s job.</h2>
+        <p class="lede">You do the first two steps. After that the agent works through the list every day, about {weeksToWriteAll} weeks for the first letters, and asks you when a decision is yours.</p>
       </div>
       <ol class="steps__list">
         {steps.map((s, i) => (
@@ -164,7 +169,7 @@ const subject = firstLetter.subject
       <div class="letter__stage wrap" data-stick>
         <div class="letter__side">
           <h2 id="letter-h" class="h2">The letter, word for word.</h2>
-          <p class="lede">From the same templates the product sends. The agent picks the letter; the law picks the words. The reference in the subject ties every reply to this request.</p>
+          <p class="lede">From the same templates the product sends. The agent picks the letter; a fixed template supplies the words. The reference in the subject ties every reply to this request. The person and the broker here are made up.</p>
           <div class="clock" data-clock>
             <p class="clock__day"><span class="label">Day</span><span class="num" data-day>{String(finalDay.day).padStart(2, '0')}</span><span class="label clock__date" data-date>{finalDay.date}</span></p>
             <div class="clock__wrap">
@@ -197,11 +202,11 @@ const subject = firstLetter.subject
   <section class="app" data-app aria-labelledby="app-h">
     <div class="wrap">
       <div class="app__head">
-        <h2 id="app-h" class="h2">Proof, not promises.</h2>
-        <p class="lede">Every broker’s status, every letter and reply, every form with a screenshot, and a live log of what your agent did today. If it needs a decision, it asks once, plainly.</p>
+        <h2 id="app-h" class="h2">You see every step.</h2>
+        <p class="lede">Every broker’s status, every letter and reply, every form attempt with a screenshot, and a log of what your agent did today. If it needs a decision, it asks.</p>
       </div>
       <AppUi />
-      <p class="label app__note">iPhone, Android and web · broker names in this preview are made up</p>
+      <p class="label app__note">An example screen, not real results: the numbers and the broker names are made up · {phoneAppsSoon() ? 'Web app today, phone apps later' : 'On the web and in the phone apps'}</p>
     </div>
   </section>
 
@@ -211,11 +216,11 @@ const subject = firstLetter.subject
   <section id="pricing" class="price ink" aria-labelledby="price-h">
     <div class="wrap">
       <div class="price__head">
-        <h2 id="price-h" class="h2">See who’s selling you, free.<br />Sepia takes it from there.</h2>
+        <h2 id="price-h" class="h2">Check {audit.count} people-search sites, free.<br />Then Sepia writes to the brokers.</h2>
         <a class="arrow-link" href="/pricing">Every feature, plan by plan</a>
       </div>
       <PlanGrid />
-      <Compare rows={COMPETITORS} />
+      {rivals.length > 0 && <Compare rows={rivals} />}
     </div>
   </section>
 
@@ -225,7 +230,7 @@ const subject = firstLetter.subject
   <section id="faq" class="faq wrap" aria-labelledby="faq-h">
     <div class="faq__head">
       <h2 id="faq-h" class="h2">Fair questions.</h2>
-      <p class="lede">Still unsure? The audit is free and shows you everything first.</p>
+      <p class="lede">Still unsure? The audit is free and asks for no card.</p>
     </div>
     <div class="faq__list">
       {faq.map((f, i) => (
@@ -243,9 +248,9 @@ const subject = firstLetter.subject
   <section class="final ink" aria-labelledby="final-h">
     <canvas data-art data-globe aria-hidden="true"></canvas>
     <div class="final__in">
-      <p class="label label--lg">{coverage.label} brokers · one agent · no longer for sale</p>
+      <p class="label label--lg">{coverage.label} companies · one agent · a letter to each</p>
       <h2 id="final-h" class="final__h">Be hard to find.</h2>
-      <p class="lede">{WAITLIST ? 'Sepia opens in early 2027, starting with a free audit of every listing we find. We’ll email you once, when it’s your turn.' : 'Start with the free audit. See every listing, with screenshots, before you pay anything.'}</p>
+      <p class="lede">{WAITLIST ? 'Sepia is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `Start with the free audit of ${audit.count} people-search sites. See what it finds, with screenshots, before you pay anything.`}</p>
       <div class="final__acts">
         <a class="btn btn--paper" {...cta('site-final')}>{ctaLabel('Run free audit')}</a>
         <a class="btn btn--ghost" href="/pricing">See plans</a>
