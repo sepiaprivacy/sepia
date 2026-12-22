@@ -52,15 +52,23 @@
 | `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). docs/billing.md |
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. Required in cloud when `BILLING_MODE=live` |
 | `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404. Required in cloud when live |
+| `BILLING_SANDBOX` | api | `on`: test purchases (a store's sandbox) count as a plan. Default `off` in cloud, `on` in dev and self. docs/billing.md "Test purchases" |
+| `BILLING_SANDBOX_ALLOW` | api | Emails or domains whose test purchases count while `BILLING_SANDBOX` is off: the App Review demo account, the team |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider |
 | `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. docs/deploy.md "Waitlist" |
 | `WAITLIST_ALLOW` | api | Emails or domains (comma-separated) that may still create an account while `WAITLIST_MODE=on`: the team and testers |
+| `ALLOW_OPEN_BETA` | api | `1`: let the hosted API start with `WAITLIST_MODE=off` and `BILLING_MODE=beta`. Without it that pair is refused: every new account would get the paid service free |
 | `SITE_ORIGIN` | api | Marketing site origin(s) allowed to call `/api/waitlist`, comma-separated (default `https://sepiaprivacy.com`; plus localhost:4321 outside cloud) |
 | `PUBLIC_WAITLIST` | site (build) | `true` (default): sign-up CTAs open the waitlist form, Sign in hidden \| `false`: they link to the app |
 | `PUBLIC_API_URL` | site (build) | API the waitlist form posts to (default `https://api.sepiaprivacy.com`; `http://localhost:8787` in `astro dev`) |
 | `EXPO_PUBLIC_WAITLIST` | app | `true`: /register shows the waitlist without asking the API (otherwise `GET /api/waitlist/status` decides) |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
 | `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3, 7 and then every 30 days; `pnpm --filter @sepia/api removals` lists what is failing |
+| `LETTERS_PER_DAY_MONTHLY` / `FORMS_PER_DAY_MONTHLY` | agent | The same two for a plan paid by the month (default 3 and 1; never above the yearly pace). docs/billing.md "Pacing" |
+| `SPEND_CAP_MONTH_USD` / `SPEND_CAP_YEAR_USD` | agent, api | Model dollars per profile in any 30 days / 365 days (default 3 / 25; 0 = off). Over a cap no model call or browser run starts for that profile; letters and deadlines continue. docs/costs.md "Caps" |
+| `SPEND_CAP_GLOBAL_DAY_USD` | agent, api | Model dollars for every profile together per UTC day (default 20; 0 = off). Over it all AI work waits for tomorrow and the API logs an error |
+| `BROWSER_STEP_COST_USD` | api | Dollars assumed per model step for a browser run that reports no cost (default 0.01). Those ledger rows are marked `estimated` |
+| `AGENT_MAX_COST_USD` / `AGENT_EARLY_STOPS_PER_DAY` | agent | Model dollars for one agent turn (default 0.25); turns cut short in 24 hours before retries wait for the daily check (default 4) |
 | `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
 | `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |
@@ -68,14 +76,18 @@
 ## Package entry points (names the integration relies on)
 
 - `@sepia/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
-- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean> }): AgentRunner`
-  (`removal`: the API's billing check; without a plan every removal tool refuses, docs/billing.md)
+- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean>; plan?: (profileId: string) => Promise<{ removal: boolean; period: 'monthly' | 'yearly' | null }> }): AgentRunner`
+  (`removal`: the API's billing check; without a plan every tool that sends refuses and replies are only filed.
+  `plan`: the same with how the plan is paid, which sets the pace; it wins when both are given. docs/billing.md)
+  and `export function checkBudget(store, caps, profileId, now)` (the spend caps, docs/costs.md)
   and `export function createBrowserClient(env: NodeJS.ProcessEnv): BrowserClient`
   and `export function applyEffects(...)` (deterministic executor of `core` transition effects)
 - `@sepia/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
 - `apps/api`: `pnpm --filter @sepia/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @sepia/api migrate` applies migrations
 - `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `POST /search`, `GET /health`
 - `apps/api`: `pnpm --filter @sepia/api people-search mode|scan <email or profile id> ...` (operator only)
+- `apps/api`: `pnpm --filter @sepia/api removals [all] [--days N]` (operator only): the weekly report of cost per
+  customer and per kind, who a spend cap stopped, failures by reason, and what is stuck by state and age
 - `apps/api`: `pnpm --filter @sepia/api marketing preview|test|send|segments|status ...` (operator only, docs/marketing.md)
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)

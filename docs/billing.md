@@ -29,7 +29,8 @@ App Store subscription buying again on the web; a refund on one side). RevenueCa
 Play into one customer; Web Billing puts the web in the same customer, with the same entitlement ids, the same
 webhook and a hosted customer portal (cancel, update card, invoices). The money still goes through Stripe. Costs and
 limits to weigh: RevenueCat charges a share of tracked revenue above its free tier and Web Billing may add its own fee
-on top of Stripe's (check RevenueCat's pricing page before launch); Stripe Checkout features such as its own coupon
+on top of Stripe's (check RevenueCat's pricing page before launch; what is left of each sale after store and card
+fees is in [costs.md](costs.md#what-is-left-of-a-sale-after-payment-fees)); Stripe Checkout features such as its own coupon
 and tax flows are not used. If we ever outgrow Web Billing, RevenueCat can also track subscriptions made directly in
 Stripe Billing (its Stripe integration), so moving the web to Stripe Checkout later does not change the API: the
 entitlement still comes from RevenueCat.
@@ -44,15 +45,91 @@ entitlement still comes from RevenueCat.
 
 Where it is enforced (`apps/api/src/billing.ts` `removalAccess`, the one check):
 
-- the job runner skips agent turns (ticks, opt-out turns) for profiles without removal; inbound mail still runs so
-  unverified mail is set aside for the person;
-- inside the agent, every removal tool (`send_letters`, `record_reply`, `fill_form`, `open_verification_link`,
+- the job runner skips agent turns (ticks, deadlines, opt-out turns) for profiles without removal; a turn for new
+  mail still runs, and only files it (see [When a plan ends or the agent is paused](#when-a-plan-ends-or-the-agent-is-paused));
+- inside the agent, every tool that sends (`send_letters`, `fill_form`, `open_verification_link`,
   `people_search_opt_out`, `open_people_search_link`) refuses without a plan, and a turn sends no reminders or final
   notices (`packages/agent/src/tools.ts` `removalTool`, `runner.ts`);
-- people-search does not wake the agent for opt-outs without a plan.
+- people-search does not wake the agent for opt-outs without a plan, and does not re-scan a free account on a
+  schedule.
 
 In `self` mode everything is always on (self-hosting is free). Tests: `apps/api/test/billing.test.ts`,
-`apps/api/test/billing-state.test.ts`, `packages/agent/test/billing.test.ts`.
+`apps/api/test/billing-state.test.ts`, `apps/api/test/money.test.ts`, `apps/api/test/seats.test.ts`,
+`packages/agent/test/billing.test.ts`, `packages/agent/test/hold.test.ts`, `packages/agent/test/spend.test.ts`.
+
+## Pacing
+
+A plan paid by the month works at a slower pace than a yearly one, so the work delivered follows the money received.
+
+| | Yearly plan (also beta and self-hosted) | Monthly plan |
+|---|---|---|
+| First letters a day | 20 (`LETTERS_PER_DAY`) | 3 (`LETTERS_PER_DAY_MONTHLY`) |
+| Web forms a day | 5 (`FORMS_PER_DAY`) | 1 (`FORMS_PER_DAY_MONTHLY`) |
+
+Why: about 680 brokers take a first letter by email. At 20 a day a yearly customer is through them in five weeks.
+If a monthly customer got the same pace, one $8 month would buy nearly all of it, and a second month later would buy
+the reminders. At 3 a day a monthly customer reaches about 90 brokers a month and all of them in about eight
+months, by which time they have paid about what a year costs. Letters go to the most-requested brokers first, so
+the first month still reaches the biggest names.
+
+What is not paced: reading replies, answering them, reminders and final notices at their deadlines, and the
+people-search scan and opt-outs. Those follow what was already sent. The spend cap ($3 in any 30 days by default,
+[costs.md](costs.md#caps)) bounds them for every plan.
+
+The pace comes from the plan covering the profile: a family member works at the pace of the owner's plan. Switching
+from monthly to yearly takes effect when the store applies the change (at renewal). Code:
+`apps/api/src/billing.ts` `removalAccess` (the `period`), `packages/agent/src/runner.ts`.
+
+Not solved: someone on a yearly plan who is refunded by the store after two weeks has had two weeks at the yearly
+pace.
+
+## Family seats
+
+A household covers **its seats plus one replacement in any 12 months**. With 4 seats that is at most 5 different
+people in a year.
+
+- The count comes from a permanent record (`seat_log`), not from who is in the household today. Removing someone
+  does not give their place back; it opens again a year after they left.
+- The record is kept under the payer (the owner), so leaving and starting a new household changes nothing.
+- A person only counts once work was done for them: a letter, a form or an opt-out was sent. Someone added by
+  mistake and removed before that costs nothing.
+- The record holds keyed hashes of profile ids, never the ids or names. It survives a member's deletion and names
+  no one. It goes when the owner's account is deleted.
+- An invited adult is counted when they accept. Over the limit the answer is `seat_year_limit` (409).
+
+Why: each member gets the full service, and seats used to count only current members. An owner could add a person,
+let their letters go out, remove them and add the next, with no limit on how many people one plan served in a year.
+
+Code: `packages/db/src/households.ts` (`SEAT_REPLACEMENTS`, `logSeat`, `endSeat`).
+
+Not solved: the same person removed and added again as a new profile counts twice. A person is recognised by their
+profile, because Sepia collects no identity documents.
+
+## When a plan ends or the agent is paused
+
+Both put the agent **on hold**. The rule is the same for a plan that expired, a refund, a family member whose owner
+downgraded, an account that was never paid once billing is live, and a person who pressed Pause.
+
+- **Requests keep their state.** Nothing is undone and nothing is closed.
+- **Nothing new is sent.** No letters, reminders, final notices, forms, opt-outs or confirmation links.
+- **Replies are still filed.** New mail still runs a turn. Unverified mail is set aside for the person as always.
+  A verified broker reply is read by the cheap model only (no second reading by the stronger model, no browser):
+  - an answer that closes the request ("deleted", "no record", "not a broker") or changes nothing (an
+    acknowledgement, an auto-reply) is recorded at once;
+  - an answer that calls for a letter, a form, a link or the customer is kept with its classification and waits.
+- **On resume**, the waiting answers are acted on first, by code and before any deadline runs. A broker whose reply
+  is waiting, read or not, is never sent a reminder saying it did not respond. Then deadlines run as usual.
+- Filing costs model money for someone who is not paying. It is small and the spend cap bounds it.
+- When a plan ends or a payment fails, the person gets an email as well as the line in their feed.
+
+Resuming a paused agent queues an ordinary check: the model runs only if something is due. On the hosted service
+a profile can resume 5 times a day.
+
+Code: `apps/api/src/runtime.ts` (`runAgentTurn`), `packages/agent/src/runner.ts` (`applyFiled`, `runDeadlines`),
+`packages/agent/src/turn.ts` (`fileReply`).
+
+Not done on hold: confirmation links are not opened (it costs a browser run and counts as sending). A link that
+expires before the plan is back is lost. Say so to anyone who asks, and see "Go live" for beta users.
 
 ## How each event is handled
 
@@ -62,8 +139,8 @@ In `self` mode everything is always on (self-hosting is free). Tests: `apps/api/
 | Renewal | `RENEWAL` | New expiry; a pending downgrade takes effect |
 | Cancel (turn off auto-renew) | `CANCELLATION` (`UNSUBSCRIBE`) | Stays on until it expires; "will not renew" shown |
 | Turn auto-renew back on | `UNCANCELLATION` | Renewing again |
-| Payment fails | `BILLING_ISSUE` (`grace_period_expiration_at_ms`) | Stays on through the store's grace period; the person is told where to fix it |
-| Ends | `EXPIRATION` | Removal off; the audit continues. Nothing already sent is undone |
+| Payment fails | `BILLING_ISSUE` (`grace_period_expiration_at_ms`) | Stays on through the store's grace period; the person is told where to fix it, in the feed and by email |
+| Ends | `EXPIRATION` | On hold: nothing new is sent, requests keep their state, replies are still filed. The person is emailed |
 | Refund | `CANCELLATION` (`CUSTOMER_SUPPORT`) | Off at once; `REFUND_REVERSED` turns it back on |
 | Upgrade Sepia → Family | `PRODUCT_CHANGE` | Family now: 4 seats, members covered |
 | Downgrade, or monthly ↔ yearly | `PRODUCT_CHANGE`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal (household back to 1 seat: nobody is removed, members just stop being covered) |
@@ -75,8 +152,28 @@ older than the last one applied is skipped). Unknown users and RevenueCat anonym
 The REST read always wins over the event reading.
 
 A plan is changed in the store it was bought in: the app disables changing a plan bought in another store (it would
-charge twice). Sandbox purchases count (App Review buys in the sandbox against production builds); they are flagged
-`sandbox` in the cache and shown as test purchases.
+charge twice).
+
+## Test purchases
+
+A purchase made in a store's sandbox (or Stripe test mode) is recorded and flagged `sandbox`, and **is not a plan on
+the production service**: no removal, no agent, no family seats. Otherwise anyone with a tester build would get the
+paid service for nothing.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BILLING_SANDBOX` | `off` in cloud, `on` in dev and self | `on`: test purchases count. Set it on a staging API |
+| `BILLING_SANDBOX_ALLOW` | empty | Emails or domains whose test purchases count while it is off |
+
+App Review buys in the sandbox against the production API. Put the review demo account's email in
+`BILLING_SANDBOX_ALLOW` before submitting, or the reviewer's purchase will appear to do nothing.
+
+## Safety check at start-up
+
+The hosted API (`MODE=cloud`) refuses to start with `WAITLIST_MODE=off` and `BILLING_MODE=beta` together. Open
+sign-ups while every account is treated as paid would give each new account the whole paid service at your cost.
+Set `BILLING_MODE=live`, keep the waitlist on (`WAITLIST_ALLOW` lets testers in), or set `ALLOW_OPEN_BETA=1` to
+accept the cost knowingly.
 
 ## Setup (by hand, once)
 
@@ -168,7 +265,8 @@ a Stripe account, and a RevenueCat account. Product ids below are the ones the c
 
 ### 8. Test
 
-Keep `BILLING_MODE=beta` in production meanwhile; test against a staging API with `BILLING_MODE=live`.
+Keep `BILLING_MODE=beta` in production meanwhile; test against a staging API with `BILLING_MODE=live` and
+`BILLING_SANDBOX=on` (test purchases do not count otherwise).
 
 - **iOS**: a Sandbox Apple Account (App Store Connect → Users and Access → Sandbox). Sign into it on the device under
   Settings → App Store → Sandbox Account, install the development build, buy. Sandbox renewals are accelerated
@@ -191,6 +289,9 @@ Keep `BILLING_MODE=beta` in production meanwhile; test against a staging API wit
 3. Set `BILLING_MODE=live` in the production API `.env` and restart the API (`docker compose up -d api`).
 4. From that moment free accounts keep the audit and need a plan for removal. Accounts that were onboarded during the
    beta are free accounts too; tell them first (the app has said "When paid plans start, we'll ask first").
+   Their agents go on hold: requests keep their state and replies are still filed, but no reminder or confirmation
+   link goes out until they have a plan. To give them time, grant each a dated promotional entitlement in
+   RevenueCat before the switch.
    Household seats are not rewritten on the switch: they follow each owner's next entitlement change; coverage
    follows the owner's plan at once.
 5. To roll back, set `BILLING_MODE=beta` again: everyone is paid again immediately, and no billing data is lost.
@@ -198,5 +299,18 @@ Keep `BILLING_MODE=beta` in production meanwhile; test against a staging API wit
 ## Account deletion
 
 Deleting an account deletes our cached entitlement, but **not the subscription**: Apple, Google and Stripe keep
-charging until it is cancelled there. Tell people to cancel under Manage subscription before deleting their account
-(and do it for them on the web through RevenueCat if they ask support).
+charging until it is cancelled there, and Sepia cannot cancel a store subscription for anyone.
+
+When the account has a subscription that is still renewing, `DELETE /api/account`:
+
+- returns `subscription` in its answer (`store`, `managementUrl`, `message`) so the app can show it, and
+- sends one last email to the login's address saying the subscription is not cancelled and where to cancel it.
+
+The deletion itself is not held back by this. Before the delete screen, the app can read the same facts from
+`GET /api/billing/me` (`willRenew`, `source`, `managementUrl`) and warn first.
+
+Deletion cancels running work first: the profile is marked `deleting`, no turn or scan starts for it, a running one
+stops at its next step, and the store refuses every write under its id. One limit: a browser run that is already
+on a page (up to five minutes) cannot be recalled. Whatever it returns is not stored.
+
+Not done: cancelling a web (Stripe) subscription through RevenueCat's API in the same step.

@@ -51,10 +51,10 @@ and CrabClear. Verify each one on the provider's own site before publishing.
 
 ## Why these numbers
 
-- **Cost per customer:**
-  - First month: about $2–4 (email, models, browser time).
-  - After that: about $0.50 a month, including the monthly re-scans.
-  - $69 a year leaves a large margin, even with app store fees.
+- **Cost per customer: not measured yet.** Nothing has run for a real customer, so no margin is claimed. What is
+  known is the ceiling: a spend cap stops a profile's AI work at $3 in any 30 days and $25 in any 12 months, and
+  a monthly plan works at a slower pace than a yearly one. What is measured, what is assumed, and what is left of
+  each sale after store fees: [costs.md](costs.md).
 - **Against EasyOptOuts:** its $20 price covers about 200 people-search sites, scanned three times a year. Sepia covers
   legal letters to every registered broker, monthly re-scans, follow-up and escalation, and proof of everything.
 - **Against the big names:** Sepia costs less than Incogni, Privacy Bee and DeleteMe ($96–129) for more coverage.

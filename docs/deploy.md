@@ -190,7 +190,9 @@ dc exec api pnpm --filter @sepia/api waitlist remove a@example.com  # a deletion
 
 Deleting an account also deletes the waitlist row of its sign-in address.
 
-**Open sign-ups:** set `WAITLIST_MODE=off` in `/opt/sepia/.env` and the repository variable `PUBLIC_WAITLIST=false`,
+**Open sign-ups:** set `BILLING_MODE=live` first: the API refuses to start with sign-ups open while every account
+is treated as paid, unless `ALLOW_OPEN_BETA=1` ([billing.md](billing.md#safety-check-at-start-up)). Then set
+`WAITLIST_MODE=off` in `/opt/sepia/.env` and the repository variable `PUBLIC_WAITLIST=false`,
 then redeploy (push to `main`, or re-run the deploy workflow, so the site is rebuilt; `./deploy.sh` alone restarts the
 API with the new `.env`). Invite links or an operator override that let one person past the waitlist are not built
 yet; until then, the owner tests with an account that already exists.

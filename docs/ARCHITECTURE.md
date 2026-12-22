@@ -5,7 +5,7 @@ works for them continuously. It sends the legal requests from a mailbox we host 
 replies, fills in broker web forms (CAPTCHAs included) in its own browser, chases deadlines and escalates to
 regulators. The customer watches it on a dashboard.
 
-Design goals: **agent-first**, **cheap** (about $10/month fixed), **runs the same locally and in the cloud**, and
+Design goals: **agent-first**, **cheap** (about $12/month for the server), **runs the same locally and in the cloud**, and
 **built on AWS**.
 
 ---
@@ -13,7 +13,7 @@ Design goals: **agent-first**, **cheap** (about $10/month fixed), **runs the sam
 ## 1. The picture
 
 ```
-                        ONE SERVER (AWS Lightsail, 2 GB, ~$10/mo) — same docker-compose as your laptop
+                        ONE SERVER (AWS Lightsail, 2 GB, ~$12/mo) — same docker-compose as your laptop
  ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
  │  app (Node/TypeScript)                                   browser (Python)                        │
  │  ┌────────────────────────────────────────────────┐     ┌──────────────────────────────────┐    │
@@ -50,8 +50,8 @@ local disk in place of S3.
 | **Email** | One mailbox per customer on your mail domain, behind a `MAIL_DRIVER` setting | Mailpit | AWS SES (send and receive) |
 | **Files** | Raw emails, confirmation screenshots, signed authorizations | Local volume | S3 |
 
-**Fixed cost: about $10/month.** Variable cost is roughly $1–2 per customer: SES at about $0.10 per 1,000 emails,
-plus model calls.
+**Costs:** the server is about $12 a month. What a customer costs in model calls and email is not measured yet;
+every model call and browser run is written to a spend ledger and capped per customer. [costs.md](costs.md).
 
 ---
 
@@ -101,7 +101,7 @@ blocked, or needs the customer) by broker and model, so the best model for forms
 2. **Authorize:** a one-page signed authorization letting us act for them.
 3. **Mailbox:** `jordan.k7x2@yourbrand-mail.com` is created. Everything with brokers goes through it.
 4. **Agent starts:**
-   - **Day 1 onward:** 20–50 letters a day.
+   - **Day 1 onward:** 20 letters a day (3 on a plan paid by the month, [billing.md](billing.md#pacing)).
    - **Replies:** read and answered as they arrive.
    - **Forms:** filled as brokers ask for them.
    - **Silence:** the deadline brings a reminder, then a final notice, then a complaint packet for the regulator.
@@ -168,7 +168,7 @@ dependents, suppressed or deleted accounts, and an operator CLI. [marketing.md](
 | Email | Mailpit (fake) | **Their own mailbox over SMTP and IMAP.** Ideally a new address made just for this (Gmail, Fastmail or Proton Bridge with an app password). | SES mailbox on our mail domain |
 | AI | Our OpenRouter key | **Their** OpenRouter key, or a local model through Ollama | Our OpenRouter key |
 | Browser | Local Chromium | Local Chromium on their home connection, which triggers fewer CAPTCHAs than a server does | Chromium on the server |
-| Cost to us | — | Nothing | ~$10/mo plus usage |
+| Cost to us | — | Nothing | ~$12/mo plus usage ([costs.md](costs.md)) |
 
 The agent, the tools, `core` and the dashboard are identical in all three modes. Only the adapters for login, email
 and keys change.
