@@ -19,8 +19,8 @@ export const customers = pgTable('customers', {
   region: text('region'), // PII
   country: text('country'),
   phone: text('phone'), // PII
-  /** [{ address (PII), verifiedAt, token? }] */
-  knownEmails: jsonb('known_emails').$type<{ address: string; verifiedAt: number | null; token?: string }[]>().notNull().default([]),
+  /** [{ address (PII), verifiedAt, token?, letters? }]. `letters: false`: never listed in a letter (the sign-in address). */
+  knownEmails: jsonb('known_emails').$type<{ address: string; verifiedAt: number | null; token?: string; letters?: boolean }[]>().notNull().default([]),
   mailbox: text('mailbox'),
   status: text('status').$type<'onboarding' | 'active' | 'paused'>().notNull().default('onboarding'),
   /** signedName (PII). For a dependent, signed by the guardian: onBehalfOf (PII), signedByUserId, relationship. */
@@ -54,6 +54,14 @@ export const requests = pgTable('requests', {
   sentAt: ms('sent_at'),
   dueAt: ms('due_at'),
   closedAt: ms('closed_at'),
+  /** The broker's own address it answered from (not the person's data), and the Message-ID of that reply. */
+  replyTo: text('reply_to'),
+  replyMessageId: text('reply_message_id'),
+  extendedUntil: ms('extended_until'),
+  heldAt: ms('held_at'),
+  emailDead: boolean('email_dead').notNull().default(false),
+  /** A confirmation link waiting to be opened: { links, tries, until, retryAt? } (core PendingVerification). */
+  verify: jsonb('verify').$type<{ links: string[]; tries: number; until: number; retryAt?: number } | null>(),
   updatedAt: ms('updated_at').notNull(),
 }, (t) => [index('requests_user').on(t.userId), uniqueIndex('requests_user_broker').on(t.userId, t.brokerId), index('requests_due').on(t.dueAt)])
 
@@ -76,8 +84,14 @@ export const messages = pgTable('messages', {
   quote: text('quote'),
   rawKey: text('raw_key'),
   handledAt: ms('handled_at'),
+  /** Inbound: the sender's Reply-To address, when it set one. */
+  replyTo: text('reply_to'),
+  /** Inbound: file names of attachments (the files stay in the raw mail). */
+  attachments: jsonb('attachments').$type<string[]>(),
+  /** Inbound: read and classified, but not applied until the operator approves the sender's domain. */
+  heldAt: ms('held_at'),
   at: ms('at').notNull(),
-}, (t) => [index('messages_user').on(t.userId), index('messages_ref').on(t.ref), uniqueIndex('messages_message_id').on(t.userId, t.messageId)])
+}, (t) => [index('messages_user').on(t.userId), index('messages_ref').on(t.ref), uniqueIndex('messages_message_id').on(t.userId, t.messageId), index('messages_held').on(t.heldAt)])
 
 export const formRuns = pgTable('form_runs', {
   id: text('id').primaryKey(),
@@ -136,6 +150,45 @@ export const brokerStats = pgTable('broker_stats', {
   bestModel: text('best_model'),
   updatedAt: ms('updated_at').notNull(),
 })
+
+/**
+ * Domains a broker was seen answering from, or linking to, that are not on its listed domains. The operator approves
+ * or rejects each one once (`pnpm --filter @sepia/api removals approve <broker> <domain>`); an approved domain counts
+ * as the broker's own for every customer. Names no customer.
+ */
+export const senderDomains = pgTable('sender_domains', {
+  brokerId: text('broker_id').notNull(),
+  domain: text('domain').notNull(),
+  status: text('status').$type<'pending' | 'approved' | 'rejected'>().notNull().default('pending'),
+  /** Replies seen from it, and confirmation links seen on it. */
+  mails: integer('mails').notNull().default(0),
+  links: integer('links').notNull().default(0),
+  firstSeenAt: ms('first_seen_at').notNull(),
+  lastSeenAt: ms('last_seen_at').notNull(),
+  decidedAt: ms('decided_at'),
+}, (t) => [primaryKey({ columns: [t.brokerId, t.domain] }), index('sender_domains_status').on(t.status)])
+
+/**
+ * A regulator complaint packet: one per profile and regulator while it is open. The document (PII, encrypted) is the
+ * whole record of the brokers that did not comply. Sepia prepares it; the person files it and says so.
+ */
+export const complaints = pgTable('complaints', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  /** The jurisdiction whose regulator it is for. */
+  jurisdiction: text('jurisdiction').notNull(),
+  status: text('status').$type<'ready' | 'filed' | 'resolved'>().notNull().default('ready'),
+  /** Request refs in the packet. */
+  refs: jsonb('refs').$type<string[]>().notNull().default([]),
+  document: text('document').notNull(), // PII
+  /** The open card that offers it, if any. */
+  taskId: text('task_id'),
+  /** The card is not shown again before this ("Not now"). */
+  snoozedUntil: ms('snoozed_until'),
+  createdAt: ms('created_at').notNull(),
+  updatedAt: ms('updated_at').notNull(),
+  filedAt: ms('filed_at'),
+}, (t) => [index('complaints_user').on(t.userId)])
 
 /** A group of profiles under one plan (Sepia Family). `plan` and `seats` are the billing seam. */
 export const households = pgTable('households', {

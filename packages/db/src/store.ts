@@ -13,7 +13,8 @@ import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, type HouseholdStore } from './households.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
-import { billingEvents, brokerStats, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
+import { createLettersStore, type LettersStore } from './letters.ts'
+import { billingEvents, brokerStats, complaints, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
 
 /** Where raw mail and screenshots go: a local folder in dev/self, S3 in cloud. Contents arrive already encrypted. */
@@ -45,6 +46,8 @@ export interface KnownEmailRecord {
   address: string
   verifiedAt: number | null
   token?: string
+  /** False: never listed in a letter to a broker (the sign-in address, unless the person chooses otherwise). */
+  letters?: boolean
 }
 
 export interface Authorization {
@@ -57,6 +60,8 @@ export interface Authorization {
   onBehalfOf?: string
   signedByUserId?: string
   relationship?: 'child' | 'managed_adult'
+  /** The authorization exactly as it was shown and signed, when it is stored with the signature. */
+  text?: string
 }
 
 export interface Customer {
@@ -97,8 +102,15 @@ export interface StoredMessage {
   quote: string | null
   rawKey: string | null
   handledAt: number | null
+  /** Inbound: classified but waiting for the operator to approve the sender's domain. */
+  heldAt: number | null
+  /** Inbound: the Reply-To address, when the sender set one. */
+  replyTo: string | null
   at: number
 }
+
+/** `auth_reason` of mail that is signed and on our thread but from a sender not approved for the broker yet. */
+export const PROVISIONAL = 'new_sender'
 
 /** Failures in a row, over all customers, before a form or site is left alone, and for how long. */
 const DEAD_END_FAILURES = 4
@@ -106,6 +118,8 @@ const DEAD_END_MS = 7 * 86_400_000
 
 export interface RemovalHealth {
   brokers: { brokerId: string; states: Record<string, number>; forms: Record<string, number>; mail: Record<string, number>; lastFormAt: number | null }[]
+  /** Mail that did not pass the sender check, by sender domain and reason, over all customers (no addresses). */
+  unverifiedMail: { domain: string; reason: string; n: number }[]
   /** People-search sites: opt-outs submitted, and searches or opt-outs that failed. */
   sites: { siteId: string; submitted: number; failed: number; captcha: number }[]
 }
@@ -124,7 +138,7 @@ export interface StoredFormRun {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, LettersStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -137,7 +151,10 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   listActiveUserIds(): Promise<string[]>
   setAgentRun(userId: string, run: { lastRunAt?: number | null; nextRunAt?: number | null }): Promise<void>
   // known emails
-  addKnownEmail(userId: string, address: string): Promise<{ token: string | null; alreadyVerified: boolean }>
+  /** `letters: false` keeps a new address out of letters to brokers. An address already known keeps its setting. */
+  addKnownEmail(userId: string, address: string, opts?: { letters?: boolean }): Promise<{ token: string | null; alreadyVerified: boolean }>
+  /** Choose whether letters list this address. Returns false when the profile does not have it. */
+  setEmailLetters(userId: string, address: string, letters: boolean): Promise<boolean>
   confirmEmailToken(token: string): Promise<{ userId: string; address: string } | null>
   // requests
   /** Insert requests that do not exist yet (by ref, or by user + broker). Returns how many were inserted. */
@@ -165,6 +182,12 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   classifyMessage(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
   getTask(userId: string, id: string): Promise<Task | null>
   resolveTask(userId: string, id: string, answer: string | null, status?: 'done' | 'dismissed'): Promise<Task | null>
+  /** A task with the answer the person gave, for the agent's next turn. */
+  taskAnswer(userId: string, id: string): Promise<(Task & { answer: string | null }) | null>
+  /** Rewrite an open card in place (the weekly complaint summary), without a new notification. */
+  updateTask(userId: string, id: string, patch: { title?: string; body?: string }): Promise<void>
+  /** When this kind of event was last written for the profile, and how many since `since`. */
+  eventStats(userId: string, kind: string, since?: number): Promise<{ count: number; lastAt: number | null }>
   listEvents(userId: string, opts?: { ref?: string; limit?: number }): Promise<ActivityItem[]>
   // push
   addPushToken(userId: string, token: string, platform: string): Promise<void>
@@ -242,6 +265,12 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     if (row.sentAt != null) r.sentAt = row.sentAt
     if (row.dueAt != null) r.dueAt = row.dueAt
     if (row.closedAt != null) r.closedAt = row.closedAt
+    if (row.replyTo) r.replyTo = row.replyTo
+    if (row.replyMessageId) r.replyMessageId = row.replyMessageId
+    if (row.extendedUntil != null) r.extendedUntil = row.extendedUntil
+    if (row.heldAt != null) r.heldAt = row.heldAt
+    if (row.emailDead) r.emailDead = true
+    if (row.verify) r.verify = row.verify
     return r
   }
 
@@ -259,6 +288,12 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     sentAt: r.sentAt ?? null,
     dueAt: r.dueAt ?? null,
     closedAt: r.closedAt ?? null,
+    replyTo: r.replyTo ?? null,
+    replyMessageId: r.replyMessageId ?? null,
+    extendedUntil: r.extendedUntil ?? null,
+    heldAt: r.heldAt ?? null,
+    emailDead: r.emailDead ?? false,
+    verify: r.verify ?? null,
     updatedAt: now(),
   })
 
@@ -280,6 +315,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     quote: dec(row.quote),
     rawKey: row.rawKey,
     handledAt: row.handledAt,
+    heldAt: row.heldAt,
+    replyTo: row.replyTo,
     at: row.at,
   })
 
@@ -351,6 +388,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         classifiedAs: m.classifiedAs ?? null,
         quote: enc(m.quote),
         rawKey,
+        replyTo: inbound?.replyTo ?? null,
+        attachments: inbound?.attachments?.length ? inbound.attachments : null,
         at: inbound?.receivedAt ?? now(),
       })
       .onConflictDoNothing({ target: [messages.userId, messages.messageId] })
@@ -364,6 +403,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile }, now, options.peopleSearchMode ?? 'dry_run')
   const marketing = createMarketingStore(db, cipher, now)
   const waitlistStore = createWaitlistStore(db, cipher, now)
+  const letters = createLettersStore(db, cipher, now)
 
   const store: AppStore = {
     db,
@@ -372,6 +412,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...marketing,
     ...peopleSearch,
     ...waitlistStore,
+    ...letters,
 
     // ───────────── contracts Store ─────────────
 
@@ -382,11 +423,21 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         userId,
         legalName: c.legalName,
         replyTo: c.mailbox ?? '',
-        knownEmails: c.knownEmails.filter((e) => e.verifiedAt != null).map((e) => e.address),
+        // Only confirmed addresses the person chose for letters. The sign-in address is not one unless they say so.
+        knownEmails: c.knownEmails.filter((e) => e.verifiedAt != null && e.letters !== false).map((e) => e.address),
         jurisdiction: c.jurisdiction,
         firstLettersApprovedAt: c.firstLettersApprovedAt,
         paused: c.status === 'paused',
       }
+      // The signed authorization: letters say who sends them, and the `authorization` letter can produce it.
+      const a = c.authorization
+      if (a)
+        profile.agent = {
+          signedAt: a.signedAt,
+          signedBy: a.signedName,
+          ...(a.onBehalfOf ? { guardian: { name: a.signedName, relationship: a.relationship ?? 'managed_adult' } } : {}),
+          ...(a.text ? { text: a.text } : {}),
+        }
       if (c.city) profile.city = c.city
       if (c.region) profile.region = c.region
       if (c.country) profile.country = c.country
@@ -443,8 +494,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
             raw,
           }
           if (m.inReplyTo) mail.inReplyTo = m.inReplyTo
-          const item: { id: string; ref: string | null; mail: InboundMail; authentic: boolean; reason?: string } = { id: m.id, ref: m.ref, mail, authentic: m.authentic ?? false }
+          if (row.replyTo) mail.replyTo = row.replyTo
+          if (row.attachments?.length) mail.attachments = row.attachments
+          const item: Awaited<ReturnType<Store['unhandledInbound']>>[number] = { id: m.id, ref: m.ref, mail, authentic: m.authentic ?? false }
           if (m.authReason) item.reason = m.authReason
+          if (m.authentic && m.authReason === PROVISIONAL) item.provisional = true
+          if (m.classifiedAs) {
+            item.classifiedAs = m.classifiedAs
+            item.quote = m.quote ?? ''
+          }
           return item
         }),
       )
@@ -504,10 +562,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return runId
     },
 
-    async addTask(userId, t) {
+    async addTask(userId, t, opts) {
       const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: t.title, body: t.body, options: t.options, status: 'open' as const, createdAt: now() }
       await db.insert(tasks).values(row)
-      if (options.onTaskCreated) {
+      if (options.onTaskCreated && !opts?.quiet) {
         try {
           await options.onTaskCreated(userId, toTask({ ...row, answer: null, resolvedAt: null }))
         } catch {
@@ -600,7 +658,19 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if (Object.keys(set).length) await db.update(customers).set(set).where(eq(customers.userId, userId))
     },
 
-    async addKnownEmail(userId, address) {
+    async setEmailLetters(userId, address, on) {
+      const c = await getCustomer(userId)
+      const lower = address.trim().toLowerCase()
+      if (!c?.knownEmails.some((e) => e.address.toLowerCase() === lower)) return false
+      const next = c.knownEmails.map((e) => (e.address.toLowerCase() === lower ? { ...e, letters: on } : e))
+      await db
+        .update(customers)
+        .set({ knownEmails: next.map((e) => ({ ...e, address: cipher.encrypt(e.address) })) })
+        .where(eq(customers.userId, userId))
+      return true
+    },
+
+    async addKnownEmail(userId, address, opts = {}) {
       const c = await getCustomer(userId)
       if (!c) throw new Error(`no customer ${userId}`)
       const lower = address.trim().toLowerCase()
@@ -608,7 +678,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       const existing = list.find((e) => e.address.toLowerCase() === lower)
       if (existing?.verifiedAt != null) return { token: null, alreadyVerified: true }
       const token = randomBytes(24).toString('base64url')
-      const next = existing ? list.map((e) => (e === existing ? { ...e, token } : e)) : [...list, { address: lower, verifiedAt: null, token }]
+      const next = existing ? list.map((e) => (e === existing ? { ...e, token } : e)) : [...list, { address: lower, verifiedAt: null, token, ...(opts.letters === false ? { letters: false } : {}) }]
       await db
         .update(customers)
         .set({ knownEmails: next.map((e) => ({ ...e, address: cipher.encrypt(e.address) })) })
@@ -627,7 +697,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       const next = row.knownEmails.map((e) => {
         if (e.token !== token) return e
         address = cipher.decrypt(e.address)
-        return { address: e.address, verifiedAt: now() }
+        return { address: e.address, verifiedAt: now(), ...(e.letters === false ? { letters: false } : {}) }
       })
       await db.update(customers).set({ knownEmails: next }).where(eq(customers.userId, row.userId))
       return { userId: row.userId, address }
@@ -698,7 +768,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async removalHealth() {
       const n = sql<number>`count(*)::int`
-      const [states, forms, mail, sites] = await Promise.all([
+      const [states, forms, mail, sites, unverified] = await Promise.all([
         db.select({ brokerId: requests.brokerId, key: requests.state, n }).from(requests).groupBy(requests.brokerId, requests.state),
         db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number) }).from(formRuns)
           .innerJoin(requests, and(eq(requests.ref, formRuns.ref), eq(requests.userId, formRuns.userId))).groupBy(requests.brokerId, formRuns.outcome),
@@ -706,6 +776,11 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           .innerJoin(requests, and(eq(requests.ref, events.ref), eq(requests.userId, events.userId)))
           .where(inArray(events.kind, ['letter_failed', 'letter_bounced'])).groupBy(requests.brokerId, events.kind),
         db.select().from(brokerStats),
+        // Sender domains only: the part of the address before the @ is never read here.
+        db.execute<{ domain: string; reason: string; n: number }>(sql`
+          select lower(split_part(${messages.fromAddr}, '@', 2)) as domain, coalesce(${messages.authReason}, 'unverified') as reason, count(*)::int as n
+          from ${messages} where ${messages.direction} = 'in' and ${messages.authentic} = false
+          group by 1, 2 order by 3 desc limit 200`),
       ])
       const brokers = new Map<string, RemovalHealth['brokers'][number]>()
       const at = (brokerId: string) => {
@@ -722,6 +797,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       }
       return {
         brokers: [...brokers.values()],
+        unverifiedMail: [...unverified].map((r) => ({ domain: r.domain, reason: r.reason, n: Number(r.n) })),
         sites: sites.filter((s) => s.brokerId.startsWith('ps:')).map((s) => ({ siteId: s.brokerId.slice(3), submitted: s.formSubmitted, failed: s.formFailed, captcha: s.captchaFailed })),
       }
     },
@@ -749,6 +825,26 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         .where(and(eq(tasks.userId, userId), eq(tasks.id, taskId)))
         .returning()
       return row ? toTask(row) : null
+    },
+
+    async taskAnswer(userId, taskId) {
+      const [row] = await db.select().from(tasks).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId)))
+      return row ? { ...toTask(row), answer: row.answer } : null
+    },
+
+    async updateTask(userId, taskId, patch) {
+      const set: Partial<typeof tasks.$inferInsert> = {}
+      if (patch.title !== undefined) set.title = patch.title
+      if (patch.body !== undefined) set.body = patch.body
+      if (Object.keys(set).length) await db.update(tasks).set(set).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId)))
+    },
+
+    async eventStats(userId, kind, since = 0) {
+      const [row] = await db
+        .select({ count: sql<number>`count(*) filter (where ${events.at} >= ${since})::int`, lastAt: sql<number | null>`max(${events.at})` })
+        .from(events)
+        .where(and(eq(events.userId, userId), eq(events.kind, kind)))
+      return { count: Number(row?.count ?? 0), lastAt: row?.lastAt == null ? null : Number(row.lastAt) }
     },
 
     async listEvents(userId, opts = {}) {
@@ -799,6 +895,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         counts.messages = (await tx.delete(messages).where(eq(messages.userId, userId)).returning({ k: messages.id })).length
         counts.formRuns = (await tx.delete(formRuns).where(eq(formRuns.userId, userId)).returning({ k: formRuns.id })).length
         counts.tasks = (await tx.delete(tasks).where(eq(tasks.userId, userId)).returning({ k: tasks.id })).length
+        counts.complaints = (await tx.delete(complaints).where(eq(complaints.userId, userId)).returning({ k: complaints.id })).length
         counts.events = (await tx.delete(events).where(eq(events.userId, userId)).returning({ k: events.id })).length
         counts.pushTokens = (await tx.delete(pushTokens).where(eq(pushTokens.userId, userId)).returning({ k: pushTokens.token })).length
         Object.assign(counts, await peopleSearch.deletePeopleSearch(tx, userId))

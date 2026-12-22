@@ -141,6 +141,22 @@ describe('SES webhook', () => {
     expect(await run(notification({ dmarc: 'FAIL' }))).toMatchObject({ spf: 'none', dkim: 'none' })
   })
 
+  it('flags what SES judged spam or a virus, so the API drops it unstored', async () => {
+    const { driver } = setup()
+    const run = async (n: ReturnType<typeof notification>) => (await driver.parseWebhook!(notify(n), {}))[0]!
+    expect((await run(notification())).spam).toBeUndefined()
+    const spam = notification()
+    spam.receipt.spamVerdict = { status: 'FAIL' }
+    expect((await run(spam)).spam).toBe(true)
+    const virus = notification()
+    virus.receipt.virusVerdict = { status: 'FAIL' }
+    expect((await run(virus)).spam).toBe(true)
+    // GRAY is "not sure": kept.
+    const gray = notification()
+    gray.receipt.spamVerdict = { status: 'GRAY' }
+    expect((await run(gray)).spam).toBeUndefined()
+  })
+
   it('rejects a tampered message', async () => {
     const { driver, s3Reads } = setup()
     const m = notify(notification())
