@@ -382,7 +382,7 @@ async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string,
   await s.setListingStatus!(turn.userId, listingId, 'manual', { needs: 'pick', retryAt: null })
   const taskId = await s.addTask(turn.userId, { ref: null, ...handoffTask('pick', site) })
   await s.setListingTask!(turn.userId, listingId, taskId)
-  const what = pick.reason === 'ambiguous' ? `more than one record on ${site.name} could be you` : `the record chosen on ${site.name} could not be confirmed as yours`
+  const what = { ambiguous: `more than one record on ${site.name} could be you`, mismatch: `the record chosen on ${site.name} could not be confirmed as yours`, not_reported: `nothing shows which record ${site.name}'s form acted on` }[pick.reason]
   await s.addEvent(turn.userId, {
     actor: 'agent',
     kind: 'ps_pick_unconfirmed',
@@ -452,11 +452,12 @@ const peopleSearchOptOut = removalTool({
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       tries.push(result)
       // Code, not the model, decides whether the right record was acted on.
-      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), site, result, turn.now) : null
+      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), result, 'form', turn.now) : null
       if (pick && !pick.ok) return stopOnPick(turn, site, listingId, pick, result.outcome === 'submitted')
       if (result.outcome === 'submitted') {
         const next = site.confirmation === 'none' ? 'submitted' : 'awaiting_email'
-        await s.setListingStatus(turn.userId, listingId, next, { retryAt: null, needs: null, submittedAt: turn.now, confirmMailAt: null })
+        // Whether the site now knows which record this is decides how much the page behind its confirmation link must show.
+        await s.setListingStatus(turn.userId, listingId, next, { retryAt: null, needs: null, submittedAt: turn.now, confirmMailAt: null, recordKnown: pick?.ok === true && pick.by !== 'nothing_to_choose' })
         await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_submitted', ref: null, summary: `Asked ${site.name} to remove your listing.${next === 'awaiting_email' ? ' Waiting for its confirmation email.' : ' A later scan checks that it is gone.'}`, data: { listingId, siteId: site.id, pick: pick?.ok ? pick.by : null } })
         return { ok: true, result: `Submitted ${site.name}'s opt-out for ${listingId}.${next === 'awaiting_email' ? ' A confirmation email should arrive in the Sepia mailbox.' : ''}`, summary: `Submitted ${site.name}'s opt-out.` }
       }
@@ -510,7 +511,7 @@ const openPeopleSearchLink = removalTool({
       await s.addOptOutRun(turn.userId, listing.id, { kind: 'verify', result, dryRun: false })
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       // The page behind the link may be the real removal form with a list to choose from: the same check as the opt-out.
-      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), { needsListingUrl: 'unknown' }, result, turn.now) : null
+      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), result, 'link', turn.now) : null
       if (pick && !pick.ok) {
         await s.markHandled(turn.userId, messageId)
         turn.handled.add(messageId)

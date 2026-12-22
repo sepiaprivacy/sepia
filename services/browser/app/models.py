@@ -45,7 +45,8 @@ class FillRequest(BaseModel):
 
 
 class PickedRecord(BaseModel):
-	"""The record a run chose from a list, as the page showed it. The caller checks it; this service does not."""
+	"""The record a run chose from a list, as the model reported it. This service says whether a page of the run printed
+	such a record (`FillResult.pickedOnPage`); the caller checks that it is the approved listing."""
 
 	url: str | None = None
 	name: str
@@ -64,6 +65,12 @@ class FillResult(BaseModel):
 	seconds: float
 	picked: PickedRecord | None = None
 	fitting: int = 0
+	typedKeys: list[str] = Field(default_factory=list)
+	"""Keys of `values` the run really typed into a page. Seen by the typing guard, not reported by the model."""
+	pickedOnPage: bool = False
+	"""`picked` was printed, with the details reported for it, on a page the run was on (app/seen.py)."""
+	sameNameShown: int = 0
+	"""People with the `identify` name on one page of the run: 0 the surname was on no page, 2 or more a list of namesakes."""
 
 
 # ───────────── POST /search ─────────────

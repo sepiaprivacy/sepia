@@ -152,7 +152,7 @@ export function identifyFacts(listing: ListingFacts): Record<string, string | st
   return facts
 }
 
-export type PickCheck = { ok: true; by: 'listing_url' | 'facts' | 'not_needed' } | { ok: false; reason: 'ambiguous' | 'mismatch' | 'not_reported'; detail: string }
+export type PickCheck = { ok: true; by: 'listing_url' | 'facts' | 'typed_url' | 'nothing_to_choose' } | { ok: false; reason: 'ambiguous' | 'mismatch' | 'not_reported'; detail: string }
 
 const sameUrl = (a: string, b: string) => {
   const norm = (u: string) => u.trim().split('#')[0]!.replace(/\/+$/, '').replace(/^https?:\/\/(www\.)?/i, '').toLowerCase()
@@ -160,32 +160,51 @@ const sameUrl = (a: string, b: string) => {
 }
 
 /**
- * Did the run act on the record the customer approved? The browser model chooses; this code checks. The record it
- * reports must carry the listing's own link, or agree with the listing's facts as surely as `core.matchListing()`
- * demands of a match (the same name, the age, a place or relative). A run that saw more than one fitting record, or
- * that had to choose and did not say what it chose, does not count.
+ * Did the run act on the record the customer approved? The browser model chooses; this code checks, and it goes by
+ * what the browser service's own code saw, never by the model's word alone (the model is handed the listing's link
+ * and facts, so it could simply repeat them).
+ *
+ * A run counts when one of these holds:
+ * - `typed_url`: the listing's link was really typed into the form (`typedKeys`), so the site was told which record.
+ * - `listing_url` / `facts`: the record the run says it chose was printed on a page of the run (`pickedOnPage`) and
+ *   carries the listing's own link, or agrees with the listing's facts as surely as `core.matchListing()` demands.
+ * - `nothing_to_choose`: no page of the run showed anyone of that surname (`sameNameShown` 0), as on a form that only
+ *   takes an email address. Or, on the page behind a confirmation link (`step: 'link'`), the page named one person
+ *   and the form before it had already told the site which record (`recordKnown`).
+ *
+ * A run that saw more than one fitting record never counts. Anything else is "not reported": the form may have made
+ * the run choose, and nothing shows what it chose. A browser service that reports none of this fails closed.
  */
-export function checkPick(listing: ListingFacts & { listingUrl: string }, site: Pick<PeopleSearchSite, 'needsListingUrl'>, result: Pick<FillResult, 'picked' | 'fitting'>, now = Date.now()): PickCheck {
-  const picked: PickedRecord | null = result.picked ?? null
-  if (picked?.url && sameUrl(picked.url, listing.listingUrl)) return { ok: true, by: 'listing_url' }
+export function checkPick(
+  listing: ListingFacts & { listingUrl: string; recordKnown?: boolean },
+  result: Pick<FillResult, 'picked' | 'fitting' | 'typedKeys' | 'pickedOnPage' | 'sameNameShown'>,
+  step: 'form' | 'link',
+  now = Date.now(),
+): PickCheck {
   if ((result.fitting ?? 0) > 1) return { ok: false, reason: 'ambiguous', detail: `${result.fitting} records on the site fit this listing.` }
-  if (!picked) {
-    // A form that takes the listing's link needs no choice. One that is known to make you choose must say what it chose.
-    return site.needsListingUrl === false ? { ok: false, reason: 'not_reported', detail: 'The form makes you choose a record and the run did not say which one it chose.' } : { ok: true, by: 'not_needed' }
+  const picked: PickedRecord | null = result.picked ?? null
+  if (picked) {
+    const shown = `${picked.name}${picked.age ? `, ${picked.age}` : ''}`
+    if (!result.pickedOnPage) return { ok: false, reason: 'mismatch', detail: `The record the run says it chose (${shown}) was not on a page it saw.` }
+    if (picked.url && sameUrl(picked.url, listing.listingUrl)) return { ok: true, by: 'listing_url' }
+    const [home, ...older] = listing.locations ?? []
+    const place = home ? parsePlace(home) : null
+    const asProfile: MatchProfile = {
+      legalName: listing.name,
+      birthYear: listing.age ? new Date(now).getUTCFullYear() - listing.age : null,
+      city: place?.city ?? null,
+      region: place?.state ?? null,
+      pastCities: older.map(parsePlace).filter((p) => p.city).map((p) => ({ city: p.city!, region: p.state })),
+      relatives: listing.relatives ?? [],
+    }
+    const m = matchListing(asProfile, { name: picked.name, age: picked.age, locations: picked.locations, relatives: picked.relatives }, { now })
+    if (m.verdict === 'match') return { ok: true, by: 'facts' }
+    return { ok: false, reason: 'mismatch', detail: `The record chosen (${shown}) could not be confirmed as the approved listing.` }
   }
-  const [home, ...older] = listing.locations ?? []
-  const place = home ? parsePlace(home) : null
-  const asProfile: MatchProfile = {
-    legalName: listing.name,
-    birthYear: listing.age ? new Date(now).getUTCFullYear() - listing.age : null,
-    city: place?.city ?? null,
-    region: place?.state ?? null,
-    pastCities: older.map(parsePlace).filter((p) => p.city).map((p) => ({ city: p.city!, region: p.state })),
-    relatives: listing.relatives ?? [],
-  }
-  const m = matchListing(asProfile, { name: picked.name, age: picked.age, locations: picked.locations, relatives: picked.relatives }, { now })
-  if (m.verdict === 'match') return { ok: true, by: 'facts' }
-  return { ok: false, reason: 'mismatch', detail: `The record chosen (${picked.name}${picked.age ? `, ${picked.age}` : ''}) could not be confirmed as the approved listing.` }
+  if (result.typedKeys?.includes('listingUrl')) return { ok: true, by: 'typed_url' }
+  if (result.sameNameShown === 0) return { ok: true, by: 'nothing_to_choose' }
+  if (step === 'link' && listing.recordKnown && result.sameNameShown === 1) return { ok: true, by: 'nothing_to_choose' }
+  return { ok: false, reason: 'not_reported', detail: "The form was not given the listing's link, and nothing shows which record it acted on." }
 }
 
 /** One people-search listing as the agent sees it. */
@@ -202,6 +221,8 @@ export interface AgentListing extends ListingFacts {
   /** When the opt-out form was last submitted, and when a confirmation email was tied to this listing. */
   submittedAt?: number | null
   confirmMailAt?: number | null
+  /** The opt-out form that was sent told the site which record this is (its link was typed, or the choice was checked). */
+  recordKnown?: boolean
 }
 
 /** Optional store methods for people-search. The Postgres store and the memory store implement them. */
@@ -209,7 +230,7 @@ export interface PeopleSearchAgentStore {
   peopleSearchMode(userId: string): Promise<PeopleSearchMode>
   listListings(userId: string, statuses?: readonly ListingStatus[]): Promise<AgentListing[]>
   getListing(userId: string, id: string): Promise<AgentListing | null>
-  setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null; submittedAt?: number | null; confirmMailAt?: number | null }): Promise<void>
+  setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null; submittedAt?: number | null; confirmMailAt?: number | null; recordKnown?: boolean }): Promise<void>
   setListingTask(userId: string, id: string, taskId: string | null): Promise<void>
   /** Evidence of an opt-out or confirmation-link attempt (screenshot kept). */
   addOptOutRun(userId: string, listingId: string, run: { kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }): Promise<string>
@@ -251,7 +272,7 @@ export function handoffTask(reason: ListingNeeds | 'failed', site: { name: strin
       return {
         kind: 'form_blocked',
         title: `Which ${site.name} record is yours?`,
-        body: `${site.name}'s removal form shows more than one person who could be you, and Sepia will not guess: removing a relative's or a stranger's record would be wrong. Adding your birth year or a relative under "Details" lets your agent tell them apart and try again. Or remove your own record at ${where}; we check that it is gone at the next scan.`,
+        body: `Sepia could not confirm that ${site.name}'s removal form was acting on your record and not on a relative's or a namesake's, so it stopped. It will not guess. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; we check that it is gone at the next scan.`,
         options: ['I did it'],
       }
     case 'failed':

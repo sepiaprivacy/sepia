@@ -33,7 +33,7 @@ GOOD = {
 	'goal': 'Submit a deletion and do-not-sell request',
 }
 
-CONTRACT_KEYS = {'outcome', 'finalUrl', 'screenshot', 'notes', 'steps', 'model', 'seconds', 'picked', 'fitting'}
+CONTRACT_KEYS = {'outcome', 'finalUrl', 'screenshot', 'notes', 'steps', 'model', 'seconds', 'picked', 'fitting', 'typedKeys', 'pickedOnPage', 'sameNameShown'}
 
 
 def settings(**over) -> Settings:

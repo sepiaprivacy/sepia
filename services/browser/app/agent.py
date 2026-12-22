@@ -23,6 +23,7 @@ from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
 from .results import read_results
+from .seen import picked_on_page, same_name_shown
 from .search import CandidateReport, SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
 
 log = logging.getLogger('sepia.browser.agent')
@@ -168,7 +169,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	provider = make_provider(settings, req.cloudCredentials)
 	session: BrowserSession | None = None
 	agent: Agent | None = None
-	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds)
+	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=bool(req.identify))
 	timed_out = False
 	error: str | None = None
 	final_url: str | None = None
@@ -233,9 +234,15 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		)
 	)
 	out = result(outcome, notes, final_url=final_url, shot=shot, steps=steps)
-	# Which record the run chose, as it reported it. The caller checks it against the listing that was approved.
+	# What code saw, whatever the model says: the values that were typed, and what the pages printed.
+	out.typedKeys = sorted(tools.typed_keys)
+	if req.identify:
+		out.sameNameShown = same_name_shown(str(req.identify.get('name', '')), tools.pages)
+	# Which record the run chose, as it reported it, and whether a page of the run printed such a record. The caller
+	# checks it against the listing that was approved.
 	if report is not None and req.identify:
 		out.picked, out.fitting = report.picked, max(0, report.fitting)
+		out.pickedOnPage = report.picked is not None and picked_on_page(report.picked, tools.pages)
 	return out
 
 

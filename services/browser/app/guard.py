@@ -15,6 +15,7 @@ from browser_use.browser import BrowserSession
 from pydantic import BaseModel
 
 from .prompt import FormReport, allowed_texts, normalize
+from .seen import SNAPSHOT_JS, PageSeen, page_seen
 from .waits import current_person_wait
 
 log = logging.getLogger('sepia.browser.guard')
@@ -60,6 +61,9 @@ _CHALLENGE_PRESENT_JS = r"""
   return [...document.querySelectorAll(sels.join(','))].some(visible);
 })()
 """
+
+# Pages kept per run for checking the record a run says it chose. A form run visits a handful.
+_PAGES_MAX = 30
 
 # How often `wait_for_person` looks again while the person works on the check.
 _PERSON_POLL_SECONDS = 2.0
@@ -160,7 +164,10 @@ class GuardedTools(Tools):
 	that lands there is undone by going back to the last allowed page.
 
 	`own_mode` (BROWSER_PROVIDER=own) adds the `wait_for_person` tool and refuses clicks while a human check is on the
-	page: the person at the computer passes the check, never the agent."""
+	page: the person at the computer passes the check, never the agent.
+
+	`typed_keys` are the keys of `values` that were really typed. With `watch`, the text and links of each page the run
+	was on are kept in `pages` (memory only), so the record a run says it chose can be checked against them."""
 
 	def __init__(
 		self,
@@ -171,9 +178,14 @@ class GuardedTools(Tools):
 		own_mode: bool = False,
 		person_wait_seconds: int = 180,
 		budget: JobBudget | None = None,
+		watch: bool = False,
 	):
 		super().__init__(exclude_actions=list(EXCLUDED_ACTIONS), output_model=output_model)
 		self._allowed = allowed_texts(values)
+		self._values = values
+		self._watch = watch
+		self.typed_keys: set[str] = set()
+		self.pages: list[PageSeen] = []
 		self._url_guard = url_guard
 		self._last_ok_url: str | None = None
 		self._own_mode = own_mode
@@ -215,12 +227,40 @@ class GuardedTools(Tools):
 				if reason:
 					self.blocked_urls += 1
 					return ActionResult(error=f'Refused to open that page. {reason}')
+		typing = [str(params.get('text', '')) for name, params in action.model_dump(exclude_unset=True).items() if name == 'input' and params]
 		if self._url_guard is None:
-			return await super().act(action, browser_session, *args, **kwargs)
-		if self._last_ok_url is None:
-			self._last_ok_url = await _current_url(browser_session)
-		result = await super().act(action, browser_session, *args, **kwargs)
-		return await self._after(result, browser_session)
+			result = await super().act(action, browser_session, *args, **kwargs)
+		else:
+			if self._last_ok_url is None:
+				self._last_ok_url = await _current_url(browser_session)
+			result = await self._after(await super().act(action, browser_session, *args, **kwargs), browser_session)
+		if not getattr(result, 'error', None):
+			for text in typing:
+				self.typed_keys.update(self._keys_of(text))
+		if self._watch:
+			await self._remember_page(browser_session)
+		return result
+
+	def _keys_of(self, text: str) -> list[str]:
+		"""The keys of `values` whose value this text is."""
+		want = normalize(text)
+		if not want:
+			return []
+		return [k for k, v in self._values.items() if any(normalize(x) == want for x in (v if isinstance(v, list) else [v]))]
+
+	async def _remember_page(self, browser_session: Any) -> None:
+		"""Keep what the page shows now. Best effort: a page that cannot be read is simply not remembered."""
+		try:
+			cdp = await browser_session.get_or_create_cdp_session()
+			res = await asyncio.wait_for(
+				cdp.cdp_client.send.Runtime.evaluate(params={'expression': SNAPSHOT_JS, 'returnByValue': True}, session_id=cdp.session_id),
+				timeout=5,
+			)
+			page = page_seen(res.get('result', {}).get('value'))
+		except Exception:
+			return
+		if page is not None and page not in self.pages and len(self.pages) < _PAGES_MAX:
+			self.pages.append(page)
 
 	async def wait_for_person(self, browser_session: BrowserSession) -> ActionResult:
 		"""Bring the window forward, notify, then poll until the check is gone or the wait runs out."""

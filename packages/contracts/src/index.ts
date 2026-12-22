@@ -225,7 +225,7 @@ export const FillRequest = z.object({
 })
 export type FillRequest = z.infer<typeof FillRequest>
 
-/** The record a run chose from a list, as the page showed it. Code checks it against the listing that was approved. */
+/** The record a run chose from a list, as the model reported it. Code checks it against the page and the approved listing. */
 export const PickedRecord = z.object({
   url: z.string().nullable(),
   name: z.string(),
@@ -244,10 +244,17 @@ export const FillResult = z.object({
   steps: z.number().int(),
   model: z.string(),
   seconds: z.number(),
-  /** The record the run chose from a list, or null when the form took the listing itself. */
+  /** The record the run chose from a list, or null when the form took the listing itself. The model's word. */
   picked: PickedRecord.nullable().optional(),
   /** How many records in that list fitted the `identify` facts. More than one: the run must stop, not choose. */
   fitting: z.number().int().optional(),
+  // What the browser service's own code saw, whatever the model reported:
+  /** Keys of `values` that were really typed into a page (`listingUrl` when the form was given the listing's link). */
+  typedKeys: z.array(z.string()).optional(),
+  /** A page of the run printed `picked`: its name with the age, places and relatives reported, and its link if any. */
+  pickedOnPage: z.boolean().optional(),
+  /** People with the `identify` name on one page of the run: 0 the surname was on no page, 2 or more a list of namesakes. */
+  sameNameShown: z.number().int().optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 

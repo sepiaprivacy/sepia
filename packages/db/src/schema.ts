@@ -286,6 +286,12 @@ export const peopleSearchListings = pgTable('people_search_listings', {
   submittedAt: ms('submitted_at'),
   /** When a confirmation email was tied to this listing (each waiting listing gets its own). */
   confirmMailAt: ms('confirm_mail_at'),
+  /**
+   * The opt-out form that was sent told the site which record this is: the listing's link was typed into it, or the
+   * record chosen there was checked against the page. False for a form that only took an email address: then the page
+   * behind the confirmation link is where the record gets chosen, and that choice is checked.
+   */
+  recordKnown: boolean('record_known').notNull().default(false),
   /** When the listing's own page was read and no longer showed the person. Only then is it "removed". */
   removedAt: ms('removed_at'),
   screenshotKey: text('screenshot_key'),

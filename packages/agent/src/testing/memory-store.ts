@@ -109,6 +109,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
       if (extra.needs !== undefined) l.needs = extra.needs
       if (extra.submittedAt !== undefined) l.submittedAt = extra.submittedAt
       if (extra.confirmMailAt !== undefined) l.confirmMailAt = extra.confirmMailAt
+      if (extra.recordKnown !== undefined) l.recordKnown = extra.recordKnown
     },
     async setListingTask(userId, lid, taskId) {
       const l = store.listings.find((x) => x.userId === userId && x.id === lid)

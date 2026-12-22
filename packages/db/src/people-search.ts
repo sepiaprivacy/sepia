@@ -16,6 +16,7 @@ export interface ListingStatusExtra {
   needs?: ListingNeeds | null
   submittedAt?: number | null
   confirmMailAt?: number | null
+  recordKnown?: boolean
 }
 
 export interface ScanRecord {
@@ -74,6 +75,8 @@ export interface ListingRecord extends ListingDetails {
   needs: ListingNeeds | null
   submittedAt: number | null
   confirmMailAt: number | null
+  /** The form that was sent told the site which record this is (schema.ts). */
+  recordKnown: boolean
   /** When the listing's own page was read and no longer showed the person. */
   removedAt: number | null
   screenshotKey: string | null
@@ -243,6 +246,7 @@ export function createPeopleSearchStore(
       needs: row.needs as ListingNeeds | null,
       submittedAt: row.submittedAt,
       confirmMailAt: row.confirmMailAt,
+      recordKnown: row.recordKnown,
       removedAt: row.removedAt,
       screenshotKey: row.screenshotKey,
       lastScanId: row.lastScanId,
@@ -307,6 +311,7 @@ export function createPeopleSearchStore(
       if (extra.needs !== undefined) set.needs = extra.needs
       if (extra.submittedAt !== undefined) set.submittedAt = extra.submittedAt
       if (extra.confirmMailAt !== undefined) set.confirmMailAt = extra.confirmMailAt
+      if (extra.recordKnown !== undefined) set.recordKnown = extra.recordKnown
       // "removed" is a claim: it carries the time the listing's page was read and found gone.
       set.removedAt = status === 'removed' ? now() : null
       await db.update(peopleSearchListings).set(set).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
