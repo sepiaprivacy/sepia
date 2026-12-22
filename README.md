@@ -42,7 +42,8 @@ Read this before you rely on it.
 
 - Many people-search sites turn away an automated browser. From the Docker browser, the code-only audit read 1 of 7
   sites in our own test. A browser on your own computer does better (docs/self-host.md).
-- Some broker forms ask for a human. The agent then asks the person; it does not work around the check.
+- Some broker forms stop an automated browser with a human check. When the agent cannot finish a form, it asks
+  the person.
 - Self-hosting is for one person per install, web app only, and a local model is experimental.
 - The hosted service is not open for sign-ups yet.
 

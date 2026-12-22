@@ -101,7 +101,8 @@ that need it.
 - Letters are only ever produced by `@sepia/core` `letter()`. Models never write legal text.
 - Never upload or request identity documents. Never open links from mail unless `core.linkAllowed()` says so.
 - Every action that changes a request goes through `core.transition()` and writes an `events` row.
-- Nothing that solves, evades or works around CAPTCHAs, human checks or bot detection.
+- Do not add anything that solves, evades or works around CAPTCHAs, human checks or bot detection: no solvers, no
+  stealth, no fingerprint changes, no proxies.
 - No real personal data, names, mailboxes, IP addresses or cloud account ids in the repo. Tests use `example.com`,
   `example.org` and made-up people, and never call a real broker, mail provider or model provider.
 - Every environment variable the code reads is in `.env.example` with a one-line explanation.

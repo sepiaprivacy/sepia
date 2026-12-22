@@ -60,7 +60,8 @@ hosted service. An entry that is not verified must not be worded as if it were.
 
 - Anything that sends, stores or asks for an identity document.
 - Anything that makes the agent act for a person who did not ask, or on data that is not theirs.
-- Anything that solves, evades or works around CAPTCHAs, human checks or bot detection.
+- Anything new that solves, evades or works around CAPTCHAs, human checks or bot detection (solvers, stealth,
+  fingerprint changes, proxies).
 - Tracking, analytics or any call home.
 - Selling, sharing or reusing people's data for anything but their own removal requests.
 
