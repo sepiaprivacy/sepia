@@ -3,6 +3,7 @@
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { handleInbound } from './inbound.ts'
+import { mailPolled } from './mail-health.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { runScan, scheduleScans } from './people-search.ts'
 import type { TurnJob } from './jobs.ts'
@@ -40,7 +41,15 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
 }
 
 export async function pollMail(deps: Deps): Promise<void> {
-  const mails = await deps.mail.poll()
+  let mails
+  try {
+    mails = await deps.mail.poll()
+  } catch (err) {
+    // Not only a log line: repeated failures put a card on the person's dashboard (mail-health.ts).
+    await mailPolled(deps, err)
+    throw err
+  }
+  await mailPolled(deps)
   for (const mail of mails) {
     try {
       await handleInbound(deps, mail)
