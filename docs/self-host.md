@@ -161,8 +161,9 @@ scripts/dev.sh --self --own-browser
 
 This runs the browser service on your computer instead of in Docker, in a visible window, with a profile of its own
 (`~/.sepia/browser-profile`, never your normal profile, logins or tabs). `scripts/dev.sh --down` stops it. Its log is
-`.data/own-browser.log`. Tested on macOS. On Linux the script binds the service to Docker's bridge address so
-containers can reach it and your network cannot; that path is not tested yet.
+`.data/own-browser.log`. On macOS with Docker Desktop, starting it this way and the containers reaching it is
+tested (`SMOKE_OWN_BROWSER=1 scripts/smoke-self.sh`). On Linux the script binds the service to Docker's bridge
+address so containers can reach it and your network cannot; that path is not tested yet.
 
 The browser service has no password of its own. Never start it on an address other devices can reach.
 
