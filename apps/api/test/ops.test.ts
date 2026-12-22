@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BrowserClient, InboundMail, Me } from '@sepia/contracts'
 import { QUEUES } from '../src/jobs.ts'
 import { createLogger, errorsSince } from '../src/log.ts'
-import { checkOps, createOutboundHold, OutboundPausedError, runOpsCheck, setOutboundPaused, type OpsProbes } from '../src/ops.ts'
+import { TurnHalted } from '@sepia/agent'
+import { checkOps, createOutboundHold, holdForms, OUTBOUND_PAUSED_KEY, OutboundPausedError, releaseHeldTurns, runOpsCheck, setOutboundPaused, type OpsProbes } from '../src/ops.ts'
 import { runAgentTurn } from '../src/runtime.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
@@ -78,6 +79,77 @@ describe.skipIf(!DATABASE_URL)('hold outgoing letters', () => {
     await runAgentTurn(h.deps, { userId: who.userId, trigger: { type: 'tick' } })
     expect(h.agent.calls.at(-1)).toMatchObject({ userId: who.userId })
     expect(ids(await checkOps(h.deps, Date.now(), healthy))).not.toContain('outbound_paused')
+  })
+
+  const heldRows = async () => (await h.deps.db.$client<{ kind: string }[]>`select kind from held_turns where user_id = ${who.userId} order by kind`).map((r) => r.kind)
+
+  it('mail that arrives during the hold is acted on when it is cleared, not at the next daily run', async () => {
+    await h.deps.jobs.drain(QUEUES.turn)
+    await h.deps.store.takeHeldTurns() // what the cases above left
+    await setOutboundPaused(h.deps, true, 'incident')
+    const mail: InboundMail = { to: who.mailbox, from: 'privacy@broker.example', subject: 'Re: your request', text: 'Please confirm.', messageId: '<held-2@broker.example>', references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: '' }
+    expect((await h.callAs(null, 'POST', '/api/inbound/ses', { mails: [mail] })).json).toMatchObject({ stored: 1 })
+    const stored = (await h.deps.store.unhandledInbound(who.userId)).find((m) => m.mail.messageId === '<held-2@broker.example>')!
+    // The turn the mail queued is consumed by the queue without running. Who was skipped, and why, is remembered.
+    await h.deps.jobs.drain(QUEUES.turn)
+    expect(h.agent.calls.some((c) => c.trigger.type === 'inbound' && c.trigger.messageId === stored.id)).toBe(false)
+    expect(await heldRows()).toEqual(['inbound'])
+    // While the hold lasts they stay where they are.
+    expect(await releaseHeldTurns(h.deps)).toBe(0)
+    expect(await heldRows()).toEqual(['inbound'])
+
+    const { released } = await setOutboundPaused(h.deps, false)
+    expect(released).toBe(1)
+    expect(await heldRows()).toEqual([])
+    await h.waitForTurn((c) => c.trigger.type === 'inbound' && c.trigger.messageId === stored.id, 20_000)
+  }, 30_000)
+
+  it('a hold set in the environment and removed by a restart: the next health check queues the held turns', async () => {
+    // What a held API leaves behind when it stops: turns it skipped. After the restart no hold is on any more.
+    await h.deps.store.holdTurn(who.userId, { type: 'deadline', ref: 'req-held-timer' })
+    await h.deps.store.holdTurn(who.userId, { type: 'deadline', ref: 'req-held-timer' }) // the same kind twice is one turn
+    expect(await heldRows()).toEqual(['deadline'])
+    await h.deps.jobs.boss.send(QUEUES.ops, {})
+    await h.deps.jobs.drain(QUEUES.ops)
+    await h.waitForTurn((c) => c.trigger.type === 'deadline' && c.trigger.ref === 'req-held-timer')
+    expect(await heldRows()).toEqual([])
+  })
+
+  it('a turn the hold stops part-way is remembered like a skipped one, and is not a failed job', async () => {
+    const real = h.deps.agent
+    h.deps.agent = {
+      runTurn: async () => {
+        throw new TurnHalted('held')
+      },
+    }
+    try {
+      await expect(runAgentTurn(h.deps, { userId: who.userId, trigger: { type: 'task_resolved', taskId: 'task_1' } })).resolves.toBeUndefined()
+      expect(await heldRows()).toEqual(['task_resolved'])
+    } finally {
+      h.deps.agent = real
+    }
+    // A deleted profile leaves nothing here either.
+    await h.deps.store.ensureCustomer('prf_held_then_deleted')
+    await h.deps.store.holdTurn('prf_held_then_deleted', { type: 'tick' })
+    await h.deps.store.deleteProfile('prf_held_then_deleted', { login: false, kind: 'dependent', tombstoneDays: 1 })
+    expect((await h.deps.store.takeHeldTurns()).map((t) => t.userId)).toEqual([who.userId])
+  })
+
+  it('forms are refused like letters, by the browser client itself; searching is not', async () => {
+    const form = { url: 'https://broker.example/opt-out', values: {}, goal: 'Submit the form.', timeoutSeconds: 5 }
+    const inner: BrowserClient = { fill: noBrowser.fill, search: async () => ({ outcome: 'none', candidates: [], finalUrl: null, screenshot: null, notes: '', steps: 0, model: '', seconds: 0 }) }
+    const browser = holdForms(inner, h.deps.outbound)
+    await setOutboundPaused(h.deps, true, 'incident')
+    try {
+      await expect(browser.fill(form)).rejects.toBeInstanceOf(OutboundPausedError)
+      // The client every turn and every API route uses is this wrapper: refused before any browser is contacted.
+      await expect(h.deps.browser.fill(form)).rejects.toMatchObject({ held: true })
+      expect((await browser.search!({ url: 'https://people.example/search', domains: ['people.example'], inputs: { fullName: 'Ada Lee' }, maxCandidates: 1, timeoutSeconds: 5 })).outcome).toBe('none')
+    } finally {
+      await h.deps.store.setOpsState(OUTBOUND_PAUSED_KEY, { on: false, reason: '', at: Date.now() })
+      h.deps.outbound.forget()
+    }
+    expect((await browser.fill(form)).outcome).toBe('failed') // reaches the browser again (this one always fails)
   })
 
   it('OUTBOUND_PAUSED in the environment holds without touching the database', async () => {
@@ -271,6 +343,32 @@ describe.skipIf(!DATABASE_URL)('the health check', () => {
     await runOpsCheck(deps, now + 12 * HOUR + 1, down)
     expect(toOps()).toBe(before + 2)
     await runOpsCheck(deps, now + 13 * HOUR, healthy) // all clear, so later cases start clean
+  })
+
+  it('a problem that comes back while another one lasts is announced again', async () => {
+    const toOps = () => h.mail.outbox.filter((m) => m.to === 'ops@example.com')
+    const deps = { ...h.deps, env: { ...h.deps.env, raw: { ...h.deps.env.raw, BROWSER_URL: 'http://browser:8790' } } }
+    const refuse = (async () => Promise.reject(new Error('down'))) as typeof fetch
+    const diskFull = async () => 91
+    const both: OpsProbes = { ...healthy, diskPercent: diskFull, fetch: refuse }
+    const diskOnly: OpsProbes = { ...healthy, diskPercent: diskFull }
+    const t = Date.now()
+    const before = toOps().length
+
+    // The browser is down and the disk is full: one email.
+    expect(await runOpsCheck(deps, t, both)).toMatchObject({ emailed: true })
+    expect(toOps()).toHaveLength(before + 1)
+    // An hour later the browser is back. The disk is still full, so there is no "all clear" and no email.
+    expect(await runOpsCheck(deps, t + HOUR, diskOnly)).toMatchObject({ emailed: false })
+    // Another hour later the browser is down again. That is news, whatever else is still open.
+    expect(await runOpsCheck(deps, t + 2 * HOUR, both)).toMatchObject({ emailed: true })
+    expect(toOps()).toHaveLength(before + 2)
+    expect(toOps().at(-1)!.subject).toBe('Sepia needs attention: The browser service does not answer (and 1 more)')
+    expect(toOps().at(-1)!.text).toContain('(still) The disk is filling up')
+    // And while it stays down, the usual 12 hours between reminders.
+    expect(await runOpsCheck(deps, t + 3 * HOUR, both)).toMatchObject({ emailed: false })
+    expect(toOps()).toHaveLength(before + 2)
+    await runOpsCheck(deps, t + 4 * HOUR, healthy) // all clear, so later cases start clean
   })
 
   it('without OPERATOR_EMAIL the alert is logged as an error and no mail is attempted', async () => {

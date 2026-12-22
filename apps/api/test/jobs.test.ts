@@ -13,7 +13,7 @@ import { BROKERS } from '../src/views.ts'
 import { createJobs, HEARTBEAT_SECONDS, QUEUES, SCAN_EXPIRE_SECONDS, TURN_EXPIRE_SECONDS } from '../src/jobs.ts'
 import { createLogger } from '../src/log.ts'
 import { runRetention } from '../src/retention.ts'
-import { runAgentTurn } from '../src/runtime.ts'
+import { runAgentTurn, runScanOnce, withLock } from '../src/runtime.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
@@ -93,6 +93,69 @@ describe.skipIf(!DATABASE_URL)('one turn per customer, however long it runs', ()
       await expect(runAgentTurn(h.deps, { userId, trigger: { type: 'tick' } })).rejects.toThrow('model provider down')
       await runAgentTurn(h.deps, { userId, trigger: { type: 'tick' } })
       expect(calls).toBe(2)
+    } finally {
+      h.deps.agent = real
+    }
+  })
+
+  it('when the lock is lost (its connection dropped), the turn is told to stop before its next step, and no second one starts beside it', async () => {
+    const sql = h.deps.db.$client
+    const key = `sepia-turn:${userId}`
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+    let steps = 0
+    let stoppedAtStep: number | null = null
+    let finish!: () => void
+    const stillReturning = new Promise<void>((r) => (finish = r))
+    // A turn as the real runner works: step after step, asking before each one whether it must stop.
+    const first = withLock(
+      h.deps,
+      key,
+      async (signal) => {
+        for (;;) {
+          if (signal.aborted) break
+          steps++
+          await sleep(20)
+        }
+        stoppedAtStep = steps
+        await stillReturning // a browser call that was already in flight
+      },
+      50,
+    )
+    while (steps < 2) await sleep(10)
+    const holder = await sql<{ pid: number }[]>`select pid from pg_locks where locktype = 'advisory' and granted and ((classid::bigint << 32) | objid::bigint) = hashtextextended(${key}, 0)`
+    expect(holder).toHaveLength(1)
+    // The database drops the connection that holds the lock (an outage, a failover). Postgres frees the lock at once.
+    await sql`select pg_terminate_backend(${holder[0]!.pid})`
+    while (stoppedAtStep === null) await sleep(10)
+    const stepsWhenStopped = steps
+    const [free] = await sql.begin((tx) => tx<{ free: boolean }[]>`select pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) as free`)
+    expect(free!.free).toBe(true)
+
+    // The queue's retry arrives while the first turn has not returned yet. It must not start, lock or no lock.
+    let second = 0
+    expect(await withLock(h.deps, key, async () => void second++, 50)).toBe(false)
+    await sleep(100)
+    expect(steps).toBe(stepsWhenStopped) // and the first turn took no further step
+    finish()
+    expect(await first).toBe(true)
+    // Once it has really returned, the customer can be worked on again.
+    expect(await withLock(h.deps, key, async () => void second++, 50)).toBe(true)
+    expect(second).toBe(1)
+  })
+
+  it('hands every turn the signal that says "stop": the lock was lost', async () => {
+    const real = h.deps.agent
+    let got: AbortSignal | undefined
+    h.deps.agent = {
+      runTurn: async (id, trigger, opts) => {
+        got = opts?.signal
+        return { userId: id, trigger, toolCalls: [], model: '', costUsd: null, nextWakeAt: null }
+      },
+    }
+    try {
+      await runAgentTurn(h.deps, { userId, trigger: { type: 'tick' } })
+      expect(got).toBeInstanceOf(AbortSignal)
+      expect(got!.aborted).toBe(false)
     } finally {
       h.deps.agent = real
     }
@@ -210,7 +273,7 @@ describe.skipIf(!DATABASE_URL)('the retention run', () => {
     expect(await runRetention(h.deps, Date.now() + 31 * DAY)).toMatchObject({ rejectedListings: 0, resultScreenshots: 0, files: 0 })
   })
 
-  it('removes ended sessions, used-up sign-in links and the devices of ended sessions', async () => {
+  it('removes ended sessions and used-up sign-in links, and keeps the devices those sessions registered', async () => {
     const sql = h.deps.db.$client
     await h.call('POST', '/api/push-token', { token: 'ExponentPushToken[uma-phone]', platform: 'ios' })
     await h.callAs(null, 'POST', '/api/auth/sign-in/magic-link', { email: 'never-clicked@example.com', callbackURL: 'http://localhost:8081/' })
@@ -222,10 +285,45 @@ describe.skipIf(!DATABASE_URL)('the retention run', () => {
     const counts = await runRetention(h.deps, Date.now())
     expect(counts.sessions).toBeGreaterThanOrEqual(1)
     expect(counts.signInLinks).toBeGreaterThanOrEqual(1)
-    expect(counts.pushTokens).toBe(1)
     expect((await sql`select count(*)::int as n from verification where value like '%never-clicked@example.com%'`)[0]!.n).toBe(0)
     expect((await sql`select count(*)::int as n from session where user_id = ${userId}`)[0]!.n).toBe(0)
-    expect((await sql`select count(*)::int as n from push_tokens`)[0]!.n).toBe(0)
+    // The phone still hears about a card that needs an answer: only signing out ends that (security.test.ts).
+    expect((await h.deps.store.listPushTokens(userId)).map((t) => t.token)).toEqual(['ExponentPushToken[uma-phone]'])
+  })
+
+  it('a scan runs once: a retry that overlaps the first run, or comes after it finished, does nothing', async () => {
+    const { store } = h.deps
+    const SITE = 'spokeo'
+    const searches: string[] = []
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    const real = h.deps.browser
+    h.deps.browser = {
+      fill: real.fill,
+      search: async (req) => {
+        searches.push(req.url)
+        await gate
+        return { outcome: 'none', candidates: [], finalUrl: req.url, screenshot: null, notes: '', steps: 1, model: '', seconds: 1 }
+      },
+    }
+    try {
+      const scanId = await store.createScan(userId, { trigger: 'audit', mode: 'dry_run', sitesTotal: 1 })
+      const job = { userId, scanId, siteIds: [SITE], audit: true }
+      const first = runScanOnce(h.deps, job)
+      while (!searches.length) await new Promise((r) => setTimeout(r, 10))
+      // The queue lost track of the first run and hands the scan out again while it is still searching.
+      await runScanOnce(h.deps, job)
+      expect(searches).toHaveLength(1)
+      release()
+      await first
+      expect(await store.scanStatus(userId, scanId)).toBe('done')
+      // And once more after it is done.
+      await runScanOnce(h.deps, job)
+      expect(searches).toHaveLength(1)
+    } finally {
+      release()
+      h.deps.browser = real
+    }
   })
 
   it('a scan left "running" with no job behind it is marked failed; one still queued is left alone', async () => {

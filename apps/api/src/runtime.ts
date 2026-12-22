@@ -1,14 +1,15 @@
 // Background work: what each pg-boss job does. Every agent turn goes through AgentRunner.runTurn here.
 
-import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
+import { PEOPLE_SEARCH_TURN_NOTE, TurnHalted } from '@sepia/agent'
+import { createPinnedConnection } from '@sepia/db'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { handleInbound } from './inbound.ts'
 import { collectUnhandled } from './inbound-copy.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
-import { runOpsCheck } from './ops.ts'
+import { releaseHeldTurns, runOpsCheck } from './ops.ts'
 import { runRetention } from './retention.ts'
 import { runScan, scheduleScans } from './people-search.ts'
-import { QUEUES, type TurnJob } from './jobs.ts'
+import { QUEUES, type ScanJobData, type TurnJob } from './jobs.ts'
 import type { Deps } from './wiring.ts'
 
 /** How long a turn that found another one running for the same customer waits before it is tried again. */
@@ -16,36 +17,83 @@ export const BUSY_RETRY_MS = 5 * 60_000
 /** A scan with no job left this long after it was queued is dead: nothing will ever finish it. */
 const DEAD_SCAN_MS = 15 * 60_000
 
+/** How often a held lock is checked to still be held. Half the queue's heartbeat, so a lost lock is seen before the retry starts. */
+export const LOCK_CHECK_MS = 30_000
+
+/** Locks this process holds, or held until their work really stopped. Per database, so tests do not share them. */
+const working = new WeakMap<object, Set<string>>()
+
 /**
- * One turn per customer at a time, held in the database itself: a session-level advisory lock on a connection kept
- * for the length of the turn. The queue already runs one job per customer, but it can lose track of a turn that is
- * still working (its heartbeat was missed while the database was unreachable, or it outlived the time limit) and
- * hand the retry to another worker. Two turns at once would send a letter or submit a form twice. If the API dies,
- * its connection closes and Postgres frees the lock by itself.
+ * One piece of work per key at a time (one turn per customer, one run per scan), held in the database itself: a
+ * session-level advisory lock on a connection of its own, kept for the length of the work. The queue already runs
+ * one job per customer, but it can lose track of work that is still going (its heartbeat was missed while the
+ * database was unreachable, or it outlived the time limit) and hand the retry to another worker. Two turns at once
+ * would send a letter or submit a form twice. If the API dies, its connection closes and Postgres frees the lock.
+ *
+ * The same outage that makes the queue retry can also drop this connection, and with it the lock. So:
+ *   - the lock is checked every LOCK_CHECK_MS (is the same database session still there?). When it is gone,
+ *     `signal` is aborted and the work stops before its next step: it can no longer know it is alone;
+ *   - within this process the key stays taken until the work has really returned, lock or no lock, so the retry
+ *     cannot start beside it here. (Production runs one API process. With several, a form already being filled when
+ *     the lock is lost can still overlap the retry on another instance, for that one form.)
+ * Returns false when the work was not started because the key is taken.
  */
-async function withTurnLock(deps: Deps, userId: string, run: () => Promise<void>): Promise<boolean> {
-  const conn = await deps.db.$client.reserve()
-  const key = `sepia-turn:${userId}`
+export async function withLock(deps: Pick<Deps, 'db' | 'env' | 'log'>, key: string, run: (signal: AbortSignal) => Promise<void>, checkMs = LOCK_CHECK_MS): Promise<boolean> {
+  let mine = working.get(deps.db)
+  if (!mine) working.set(deps.db, (mine = new Set()))
+  if (mine.has(key)) return false
+  mine.add(key)
+  const conn = createPinnedConnection(deps.env.databaseUrl)
   try {
-    const [row] = await conn<{ locked: boolean }[]>`select pg_try_advisory_lock(hashtextextended(${key}, 0)) as locked`
+    const [row] = await conn<{ locked: boolean; pid: number }[]>`select pg_try_advisory_lock(hashtextextended(${key}, 0)) as locked, pg_backend_pid() as pid`
     if (!row?.locked) return false
+    const lost = new AbortController()
+    let done = false
+    let wake = () => {}
+    const watch = (async () => {
+      while (!done) {
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, checkMs)
+          wake = () => (clearTimeout(t), r())
+        })
+        if (done) return
+        // A dropped connection comes back as a new session, which holds no lock: so compare the session, and count
+        // no answer in time as lost too.
+        const same = await Promise.race([
+          conn<{ pid: number }[]>`select pg_backend_pid() as pid`.then(([r]) => r?.pid === row.pid, () => false),
+          new Promise<boolean>((r) => setTimeout(() => r(false), checkMs).unref()),
+        ])
+        if (done || same) continue
+        deps.log.error('lock lost while its work was running: stopping the work', { lock: key.split(':')[0] })
+        lost.abort()
+        return
+      }
+    })()
     try {
-      await run()
+      await run(lost.signal)
     } finally {
-      await conn`select pg_advisory_unlock(hashtextextended(${key}, 0))`.catch(() => {})
+      done = true
+      wake()
+      await watch
     }
     return true
   } finally {
-    conn.release()
+    // Ending the session frees the lock.
+    await conn.end({ timeout: 2 }).catch(() => {})
+    mine.delete(key)
   }
 }
 
 export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Promise<void> {
-  // The operator's hold switch (ops.ts): nothing goes out, so no turn starts. Mail that arrived is already stored and
-  // stays unhandled; it is read by the first turn after the switch is cleared.
-  if (await deps.outbound.paused()) return deps.log.info('turn skipped: outgoing letters are held', { userId, trigger: trigger.type })
   const customer = await deps.store.getCustomer(userId)
   if (!customer) return deps.log.warn('turn for unknown customer', { userId })
+  // The operator's hold switch (ops.ts): nothing goes out, so no turn starts. Mail that arrived is already stored and
+  // stays unhandled. Who was skipped and why they were woken is remembered, and queued again when the hold is cleared.
+  const heldBack = async (how: string) => {
+    await deps.store.holdTurn(userId, trigger)
+    deps.log.info(`turn ${how}: outgoing letters are held`, { userId, trigger: trigger.type })
+  }
+  if (await deps.outbound.paused()) return heldBack('skipped')
   if (customer.status === 'paused') return deps.log.info('turn skipped: paused', { userId, trigger: trigger.type })
   // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still checks).
   const peopleSearch = trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
@@ -54,11 +102,11 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   // set aside for the person as always (the agent itself refuses every removal step too).
   if (trigger.type !== 'inbound' && !(await removalAccess(deps, userId)).removal) return deps.log.info('turn skipped: no plan', { userId, trigger: trigger.type })
 
-  const ran = await withTurnLock(deps, userId, async () => {
+  const ran = await withLock(deps, `sepia-turn:${userId}`, async (signal) => {
     const started = Date.now()
     await deps.store.setAgentRun(userId, { lastRunAt: started })
     try {
-      const result = await deps.agent.runTurn(userId, trigger)
+      const result = await deps.agent.runTurn(userId, trigger, { signal })
       if (result.nextWakeAt) await deps.store.setAgentRun(userId, { nextRunAt: result.nextWakeAt })
       deps.log.info('agent turn done', {
         userId,
@@ -70,6 +118,8 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
         costUsd: result.costUsd,
       })
     } catch (err) {
+      // The hold came on while the turn was running. It stopped before its next step; not a failure, not retried now.
+      if (err instanceof TurnHalted && err.reason === 'held') return heldBack('stopped part-way')
       deps.log.error('agent turn failed', { userId, trigger: trigger.type, err })
       throw err // pg-boss retries per the queue policy
     }
@@ -80,6 +130,20 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
     // shortly. A daily tick needs no second try: the running turn is doing that work.
     if (trigger.type !== 'tick') await deps.jobs.enqueueTurn(userId, trigger, new Date(Date.now() + BUSY_RETRY_MS))
   }
+}
+
+/**
+ * One run per scan. The queue retries a scan whose worker died (jobs.ts), and can do so while the first run is in
+ * fact still going, or after it finished. A retry that finds the scan locked, done or deleted does nothing. One
+ * that finds it failed (the first run threw) runs it again, as before.
+ */
+export async function runScanOnce(deps: Deps, job: ScanJobData): Promise<void> {
+  const ran = await withLock(deps, `sepia-scan:${job.scanId}`, async () => {
+    const status = await deps.store.scanStatus(job.userId, job.scanId)
+    if (status === null || status === 'done') return deps.log.warn('scan not run again: it is finished or gone', { scanId: job.scanId, status })
+    await runScan(deps, job)
+  })
+  if (!ran) deps.log.warn('scan not started: it is already running', { scanId: job.scanId })
 }
 
 export async function pollMail(deps: Deps): Promise<void> {
@@ -100,7 +164,7 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       runTurn: (job) => runAgentTurn(deps, job),
       activeUserIds: () => deps.store.listActiveUserIds(),
       pollMail: () => pollMail(deps),
-      runScan: (job) => runScan(deps, job),
+      runScan: (job) => runScanOnce(deps, job),
       reconcileBilling: async (userId) => {
         await reconcileBilling(deps, userId)
       },
@@ -118,6 +182,8 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
         if (dead) deps.log.error('people-search scans lost their job and were marked failed', { scans: dead })
         // Mail that arrived while the API was down for longer than Amazon retries (inbound-copy.ts).
         await collectUnhandled(deps).catch((err) => deps.log.error('collecting unhandled inbound mail failed', { err }))
+        // Turns held back by the hold switch, once it is off (also when it was OUTBOUND_PAUSED and the API restarted).
+        await releaseHeldTurns(deps).catch((err) => deps.log.error('queueing held turns again failed', { err }))
         await runOpsCheck(deps)
       },
       retention: async () => {
