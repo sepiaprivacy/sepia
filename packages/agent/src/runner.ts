@@ -135,12 +135,13 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
   }
 
   /**
-   * Replies filed while the agent was on hold are acted on first, by code and before any deadline: the letter, form
-   * or link the answer calls for. A filed `unclear` is left for the model to read again with the stronger model behind it.
+   * Replies filed while the agent was on hold are acted on first, by code and before any deadline: the letter or form
+   * the answer calls for. Two kinds are left for the model to read again instead: `unclear`, which gets the stronger
+   * model's second reading now, and `verify_link`, whose link can only be opened from a message read in this turn.
    */
   async function applyFiled(turn: Turn) {
     for (const m of await store.unhandledInbound(turn.userId)) {
-      if (!m.authentic || !m.ref || isPeopleSearchRef(m.ref) || !m.classifiedAs || m.classifiedAs === 'unclear') continue
+      if (!m.authentic || !m.ref || isPeopleSearchRef(m.ref) || !m.classifiedAs || m.classifiedAs === 'unclear' || m.classifiedAs === 'verify_link') continue
       try {
         const r = await applyReply(turn, { id: m.id, ref: m.ref, mail: m.mail }, m.classifiedAs, m.quote ?? '')
         await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_applied', ref: r.ref, summary: `${r.broker} had replied (${m.classifiedAs.replace(/_/g, ' ')}) while your agent was on hold. Request is now ${r.to.replace(/_/g, ' ')}.${r.outcome ? ' ' + r.outcome.charAt(0).toUpperCase() + r.outcome.slice(1) + '.' : ''}` })
