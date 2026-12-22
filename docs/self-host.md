@@ -34,6 +34,8 @@ Use an **app password**, never your main password. The app only needs this one m
 - **OpenRouter (recommended):** create a key at <https://openrouter.ai/keys> and add a few dollars of credit. What
   a real run costs is not measured yet ([costs.md](costs.md)). By default Sepia stops at $3 of model calls in any
   30 days and $25 in any 12 months; raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` to let it spend more.
+  People-search scans may use half of each (`SPEND_CAP_SCAN_SHARE`), so a scan cannot use up what reading replies
+  and filling forms need; a scan that stops there searches the sites it left out first next time.
   Leave `AGENT_MODEL`, `AGENT_MODEL_STRONG` and `BROWSER_MODEL` empty to use the defaults.
 - **Local model through Ollama:** run Ollama on the same computer. Containers reach it at
   `http://host.docker.internal:11434`. Form filling needs a capable vision model, so expect a lower success rate on
