@@ -1,6 +1,7 @@
 // Background work: what each pg-boss job does. Every agent turn goes through AgentRunner.runTurn here.
 
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
+import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { handleInbound } from './inbound.ts'
 import { runScan, scheduleScans } from './people-search.ts'
 import type { TurnJob } from './jobs.ts'
@@ -13,6 +14,9 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still checks).
   const peopleSearch = trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
   if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound' && !peopleSearch) return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })
+  // Without a plan (BILLING_MODE=live) there is nothing to remove: only inbound mail still runs, so unverified mail is
+  // set aside for the person as always (the agent itself refuses every removal step too).
+  if (trigger.type !== 'inbound' && !(await removalAccess(deps, userId)).removal) return deps.log.info('turn skipped: no plan', { userId, trigger: trigger.type })
 
   const started = Date.now()
   await deps.store.setAgentRun(userId, { lastRunAt: started })
@@ -53,6 +57,13 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       activeUserIds: () => deps.store.listActiveUserIds(),
       pollMail: () => pollMail(deps),
       runScan: (job) => runScan(deps, job),
+      reconcileBilling: async (userId) => {
+        await reconcileBilling(deps, userId)
+      },
+      billingTick: async () => {
+        const n = await scheduleReconciles(deps)
+        deps.log.info('billing tick', { reconciles: n })
+      },
       peopleSearchTick: async () => {
         const n = await scheduleScans(deps)
         deps.log.info('people-search tick', { scans: n })

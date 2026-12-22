@@ -73,6 +73,7 @@ jobs:
           build-args: |
             EXPO_PUBLIC_API_URL=https://${{ vars.API_HOST }}
             EXPO_PUBLIC_MODE=cloud
+            EXPO_PUBLIC_REVENUECAT_WEB_KEY=${{ vars.REVENUECAT_WEB_KEY }}
             PUBLIC_APP_URL=https://${{ vars.APP_HOST || 'app.sepiaprivacy.com' }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}

@@ -20,6 +20,14 @@ export const config = {
    * (EXPO_PUBLIC_AUTH_GOOGLE=1) and on in mock mode.
    */
   google: process.env.EXPO_PUBLIC_AUTH_GOOGLE === '1' || process.env.EXPO_PUBLIC_AUTH_GOOGLE === 'true' || mock,
+  /**
+   * Mock only: how the fake billing behaves. beta (default): every plan free, as in production today. live: a fake
+   * store with real-looking prices, purchases and a current plan (EXPO_PUBLIC_MOCK_BILLING=live, web: `?billing=live`).
+   */
+  mockBilling:
+    process.env.EXPO_PUBLIC_MOCK_BILLING === 'live' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('billing=live'))
+      ? ('live' as const)
+      : ('beta' as const),
   scheme: 'sepiaprivacy',
   /** Refresh cadence for the dashboard while the app is in the foreground. */
   refreshMs: 30_000,

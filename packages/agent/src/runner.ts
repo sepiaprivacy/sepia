@@ -24,6 +24,11 @@ export interface AgentRunnerDeps {
   brokers?: BrokerDirectory
   /** Clock, for tests. */
   now?: () => number
+  /**
+   * Does this profile's plan include removal? The API passes its billing check (apps/api/src/billing.ts). Absent:
+   * always (self-hosted, tests). Without it a turn only sets unverified mail aside, and every removal tool refuses.
+   */
+  removal?: (userId: string) => Promise<boolean>
 }
 
 const HOUR = 3_600_000
@@ -134,6 +139,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const now = clock()
       if (profile.paused) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
 
+      const removal = deps.removal ? await deps.removal(userId) : true
       const turn: Turn = {
         userId,
         store,
@@ -150,9 +156,16 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         only: null,
         wakes: [],
         asked: 0,
+        removal,
       }
 
       await setAsideUnverified(turn)
+      // No plan: no reminders, final notices or complaints (they are letters) and no model run. Nothing is lost:
+      // deadlines and approved opt-outs are still due when a plan starts (the API wakes the agent then).
+      if (!removal) {
+        await store.addEvent(userId, { actor: 'system', kind: 'agent_no_plan', ref: null, summary: 'Your agent did not send anything: removal needs a paid plan.' })
+        return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
+      }
       await runDeadlines(turn)
 
       const models: string[] = []

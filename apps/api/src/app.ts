@@ -10,6 +10,7 @@ import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import { accountRoutes } from './account.ts'
+import { billingRoutes, billingWebhookRoute } from './billing.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { handleMailEvent } from './mail-events.ts'
@@ -173,6 +174,8 @@ export function createApp(deps: Deps) {
     return c.json({ ok: true, received: events.length, outcomes })
   })
 
+  billingWebhookRoute(app, deps)
+
   // ── signed in (self: the implicit local user), then scoped to exactly one profile (tenancy.ts) ──
   app.use('/api/*', async (c, next) => {
     if (env.mode === 'self') {
@@ -191,6 +194,7 @@ export function createApp(deps: Deps) {
   householdRoutes(app, deps, input)
   accountRoutes(app, deps, input, { onLocalUserDeleted: () => (localReady = null) })
   peopleSearchRoutes(app, deps, input)
+  billingRoutes(app, deps)
 
   // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 

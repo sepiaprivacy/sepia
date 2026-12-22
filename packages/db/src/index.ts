@@ -19,3 +19,4 @@ export {
   type WakeScheduler,
 } from './store.ts'
 export { HouseholdError, newProfileId, type HouseholdErrorCode, type HouseholdRecord, type HouseholdStore, type MemberRecord, type Plan, type Role } from './households.ts'
+export { type BillingStore, type EntitlementInput, type EntitlementPeriod, type EntitlementPlan, type EntitlementRecord, type EntitlementSource, type EntitlementStatus } from './billing.ts'

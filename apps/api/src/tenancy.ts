@@ -11,9 +11,8 @@
 // - Household management rules (invite, remove, leave) are the pure functions at the bottom.
 
 import { PROFILE_HEADER } from '@sepia/contracts'
-import type { AppStore, MemberRecord, Plan, Role } from '@sepia/db'
+import type { AppStore, MemberRecord, Role } from '@sepia/db'
 import type { MiddlewareHandler } from 'hono'
-import type { Env } from './env.ts'
 
 export type Vars = {
   Variables: {
@@ -46,12 +45,7 @@ export function profileScope(store: AppStore): MiddlewareHandler<Vars> {
   }
 }
 
-// ───────────── households: plans and permissions ─────────────
-
-/** Billing seam: until payments exist, a new household is Family (4 seats) under FAMILY_BETA, otherwise one seat. */
-export function planForNewHousehold(env: Pick<Env, 'familyBeta'>): { plan: Plan; seats: number } {
-  return env.familyBeta ? { plan: 'family', seats: 4 } : { plan: 'sepia', seats: 1 }
-}
+// ───────────── households: permissions (plans and seats: billing.ts householdPlanFor) ─────────────
 
 export const INVITE_TTL_MS = 7 * 86_400_000
 export const INVITES_PER_DAY = 10

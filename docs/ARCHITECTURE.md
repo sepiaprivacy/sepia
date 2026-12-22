@@ -184,8 +184,9 @@ and keys change.
 - **Logins and profiles:** a *login* (Better Auth user) owns one *profile*, the person whose data we remove. A
   *dependent* (a child, or an adult managed with their consent) is a profile with no login, managed by a household
   owner or admin. Domain tables are keyed by the profile id.
-- **Households:** they group up to `seats` profiles under one plan. Adults join only by invite and keep their own
-  data private: owners see only their progress totals.
+- **Households:** they group up to `seats` profiles under one plan. `plan` and `seats` follow the owner's entitlement
+  (Sepia Family: 4 seats); every active member and dependent is covered by the owner's Family plan (docs/billing.md).
+  Adults join only by invite and keep their own data private: owners see only their progress totals.
 - **The single check:** `apps/api/src/tenancy.ts` resolves the profile each request acts on, from the session plus an
   optional `X-Sepia-Profile` header. It allows only your own profile or a dependent you manage; anything else gets
   403 `profile_forbidden`. `apps/api/test/tenancy.test.ts` proves every rule.

@@ -28,6 +28,15 @@ export interface ToolDef<S extends z.ZodType = z.ZodType> {
 
 const tool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef => t as unknown as ToolDef
 
+export const NO_PLAN = 'Removal is not in this customer\'s plan (the free audit). Nothing was sent or submitted.'
+
+/**
+ * A tool that removes data (sends a letter, submits a form, opts out, or records a reply whose answer is a letter).
+ * Without a plan that includes removal it refuses before doing anything: billing is enforced here, not only in the UI.
+ */
+const removalTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
+  tool({ ...t, run: (args, turn) => (turn.removal ? t.run(args, turn) : Promise.resolve(fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`))) })
+
 const fail = (result: string, summary = result, ref: string | null = null): ToolRun => ({ ok: false, result, summary, ref })
 
 export const FORM_GOAL =
@@ -52,7 +61,7 @@ const nextSteps = tool({
 
 // ───────────────────────────── send_letters ─────────────────────────────
 
-const sendLetters = tool({
+const sendLetters = removalTool({
   name: 'send_letters',
   description:
     "Send the next first letters (deletion and opt-out requests) from the customer's mailbox. Code picks the brokers (most-requested first) and writes every letter from fixed legal templates. Capped by today's letter budget.",
@@ -161,7 +170,7 @@ const readInbox = tool({
 
 // ───────────────────────────── record_reply ─────────────────────────────
 
-const recordReply = tool({
+const recordReply = removalTool({
   name: 'record_reply',
   description:
     'Say what a verified broker reply means. kind must be one of the fixed reply kinds; quote must be copied word for word from the email and show why. Code then decides the next step (answer letters, forms, closing the request).',
@@ -206,7 +215,7 @@ async function fillOnce(turn: Turn, req: Parameters<Turn['browser']['fill']>[0])
   }
 }
 
-const fillForm = tool({
+const fillForm = removalTool({
   name: 'fill_form',
   description: "Have the browser service submit the broker's own web form for a request in form_needed. Code supplies the only values it may type. It tries twice, then hands the form to the customer.",
   schema: z.object({ ref: z.string().min(1) }),
@@ -258,7 +267,7 @@ const fillForm = tool({
 
 // ───────────────────────────── open_verification_link ─────────────────────────────
 
-const openVerificationLink = tool({
+const openVerificationLink = removalTool({
   name: 'open_verification_link',
   description:
     "Open a confirmation link from a verified broker reply, for a request in verify_needed. Only https links on the broker's own domains are allowed, and only links that appear in that broker's verified email. The browser confirms and types nothing.",
@@ -336,7 +345,7 @@ async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: str
   return `Refused in writing to ${broker.name} (${t.request.ref}): ${out}.`
 }
 
-const peopleSearchOptOut = tool({
+const peopleSearchOptOut = removalTool({
   name: 'people_search_opt_out',
   description:
     "Submit a people-search site's own opt-out form for one approved listing. Code supplies the listing URL and the only values the browser may type. Two tries (the second on the stronger browser model); a failed round is retried later with backoff, and only a phone call, an account, an ID demand or used-up retries go to the customer.",
@@ -419,7 +428,7 @@ const peopleSearchOptOut = tool({
   },
 })
 
-const openPeopleSearchLink = tool({
+const openPeopleSearchLink = removalTool({
   name: 'open_people_search_link',
   description:
     "Open the confirmation link in a people-search site's verified email, for an opt-out we submitted on that site, and finish the removal there. Only https links on that site's own domains that appear in that email are allowed. The browser may type only the same values as the opt-out.",
@@ -502,3 +511,5 @@ export const ALL_TOOLS: readonly ToolDef[] = [nextSteps, sendLetters, readInbox,
 /** The second-opinion pass reads and classifies; it does not send first letters or plan the schedule. */
 export const STRONG_TOOLS: readonly ToolDef[] = [readInbox, recordReply, fillForm, openVerificationLink, askCustomer]
 export const TOOL_NAMES = ALL_TOOLS.map((t) => t.name)
+/** The tools that remove data, refused without a plan that includes removal. */
+export const REMOVAL_TOOL_NAMES = ['send_letters', 'record_reply', 'fill_form', 'open_verification_link', 'people_search_opt_out', 'open_people_search_link'] as const

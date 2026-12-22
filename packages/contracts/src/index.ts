@@ -550,3 +550,137 @@ export const PEOPLE_SEARCH_ROUTES = {
   hints: 'GET /api/people-search/hints', // -> SearchHintsInput (what was saved)
   saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true } (merged: omitted fields keep their value)
 } as const
+
+// ───────────────────────────── Billing: plans and the one entitlement per account ─────────────────────────────
+//
+// RevenueCat is the single source of entitlements on iOS, Android and the web (docs/billing.md). The App User ID is the
+// Better Auth user id, so a purchase on one platform unlocks the others. The API caches the state (webhook + REST
+// reconcile) and enforces it: without a paid plan an account gets the audit (people-search scan and report) but no
+// removal (letters, forms, opt-outs). BILLING_MODE=beta (the default) treats every account as paid.
+
+/** RevenueCat entitlement identifiers. Family products grant both, so anything that checks `sepia` passes for Family. */
+export const ENTITLEMENTS = { sepia: 'sepia', family: 'family' } as const
+
+/** Store product ids. Google Play shows them as `<subscription>:<base plan>`, e.g. `sepia:yearly` (docs/billing.md). */
+export const PRODUCTS = {
+  sepia: { yearly: 'sepia_yearly', monthly: 'sepia_monthly' },
+  family: { yearly: 'family_yearly', monthly: 'family_monthly' },
+} as const
+
+export type BillingMode = 'beta' | 'live'
+export type PaidPlan = 'sepia' | 'family'
+export type BillingPeriod = 'monthly' | 'yearly'
+
+/**
+ * The plan and period of a store product (or RevenueCat package) id. Accepts the ids in docs/billing.md on every
+ * store: `sepia_yearly` (App Store, Web Billing), `sepia:yearly` (Google Play subscription + base plan), and close
+ * variants (`family-monthly`, `sepia_annual`, `com.sepiaprivacy.family.yearly`).
+ */
+export function productPlan(productId: string | null | undefined): { plan: PaidPlan; period: BillingPeriod | null } | null {
+  if (!productId) return null
+  const id = productId.toLowerCase()
+  const plan: PaidPlan | null = /family/.test(id) ? 'family' : /sepia|privacy/.test(id) ? 'sepia' : null
+  if (!plan) return null
+  const period: BillingPeriod | null = /year|annual|p1y|12m/.test(id) ? 'yearly' : /month|p1m/.test(id) ? 'monthly' : null
+  return { plan, period }
+}
+/**
+ * active: renews. cancelled: will not renew, in effect until it expires. billing_issue: a payment failed; in effect
+ * during the store's grace period. paused: (Google Play) paused from the next renewal. expired, refunded: ended.
+ */
+export type EntitlementStatus = 'none' | 'active' | 'cancelled' | 'billing_issue' | 'paused' | 'expired' | 'refunded'
+export type BillingSource = 'app_store' | 'play_store' | 'web' | 'promotional' | 'other'
+
+export interface BillingStatus {
+  mode: BillingMode
+  /** The account's own plan in effect now ('free' when none, or when it ended). */
+  plan: 'free' | PaidPlan
+  period: BillingPeriod | null
+  status: EntitlementStatus
+  /** Where it was bought: manage or cancel it there (managementUrl). */
+  source: BillingSource | null
+  productId: string | null
+  /** A downgrade or period change that starts at the next renewal. */
+  pending: { plan: PaidPlan; period: BillingPeriod | null } | null
+  expiresAt: number | null
+  /** While a payment is failing, the plan stays on until this time. */
+  graceExpiresAt: number | null
+  willRenew: boolean
+  /** App Store / Google Play subscriptions page, or the web customer portal. */
+  managementUrl: string | null
+  sandbox: boolean
+  /** Removal (letters, forms, opt-outs) is on for the profile this request acts on. */
+  removal: boolean
+  /** Why removal is on: beta, self-hosted, the account's own plan, or the household owner's Family plan. */
+  coveredBy: 'beta' | 'self' | 'own' | 'household' | null
+}
+
+// RevenueCat's wire shapes: only the fields the API reads; everything else passes through untouched.
+
+/** One webhook event (https://www.revenuecat.com/docs/integrations/webhooks/event-types-and-fields). */
+export const RevenueCatEvent = z
+  .object({
+    id: z.string().min(1),
+    type: z.string().min(1),
+    app_user_id: z.string().nullish(),
+    original_app_user_id: z.string().nullish(),
+    aliases: z.array(z.string()).nullish(),
+    product_id: z.string().nullish(),
+    new_product_id: z.string().nullish(),
+    entitlement_ids: z.array(z.string()).nullish(),
+    period_type: z.string().nullish(),
+    purchased_at_ms: z.number().nullish(),
+    expiration_at_ms: z.number().nullish(),
+    grace_period_expiration_at_ms: z.number().nullish(),
+    event_timestamp_ms: z.number().nullish(),
+    environment: z.string().nullish(),
+    store: z.string().nullish(),
+    cancel_reason: z.string().nullish(),
+    expiration_reason: z.string().nullish(),
+    transferred_from: z.array(z.string()).nullish(),
+    transferred_to: z.array(z.string()).nullish(),
+  })
+  .passthrough()
+export type RevenueCatEvent = z.infer<typeof RevenueCatEvent>
+
+/** The webhook body: `{ api_version, event }`. */
+export const RevenueCatWebhook = z.object({ api_version: z.string().optional(), event: RevenueCatEvent }).passthrough()
+
+export const RevenueCatEntitlementInfo = z
+  .object({ expires_date: z.string().nullish(), grace_period_expires_date: z.string().nullish(), product_identifier: z.string().nullish(), purchase_date: z.string().nullish() })
+  .passthrough()
+export type RevenueCatEntitlementInfo = z.infer<typeof RevenueCatEntitlementInfo>
+
+export const RevenueCatSubscription = z
+  .object({
+    expires_date: z.string().nullish(),
+    grace_period_expires_date: z.string().nullish(),
+    store: z.string().nullish(),
+    is_sandbox: z.boolean().nullish(),
+    unsubscribe_detected_at: z.string().nullish(),
+    billing_issues_detected_at: z.string().nullish(),
+    refunded_at: z.string().nullish(),
+    period_type: z.string().nullish(),
+  })
+  .passthrough()
+
+/** GET https://api.revenuecat.com/v1/subscribers/{app_user_id} */
+export const RevenueCatSubscriber = z
+  .object({
+    subscriber: z
+      .object({
+        original_app_user_id: z.string().nullish(),
+        management_url: z.string().nullish(),
+        entitlements: z.record(z.string(), RevenueCatEntitlementInfo).default({}),
+        subscriptions: z.record(z.string(), RevenueCatSubscription).default({}),
+      })
+      .passthrough(),
+  })
+  .passthrough()
+export type RevenueCatSubscriber = z.infer<typeof RevenueCatSubscriber>
+
+export const BILLING_ROUTES = {
+  billing: 'GET /api/billing/me', // -> BillingStatus (the signed-in account; `removal` for the acting profile)
+  syncBilling: 'POST /api/billing/sync', // -> BillingStatus (re-reads RevenueCat now: after a purchase or restore)
+  revenuecatWebhook: 'POST /api/billing/revenuecat', // RevenueCat webhook (Authorization: REVENUECAT_WEBHOOK_AUTH)
+} as const

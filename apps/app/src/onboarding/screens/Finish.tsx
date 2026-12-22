@@ -6,7 +6,8 @@ import { FEATURES } from '@sepia/brand'
 import { Text } from '../../components/Text'
 import { Button, Notice } from '../../components/ui'
 import { Sepia } from '../../guide/Sepia'
-import { billing, type BillablePlanId, type Plan } from '../../billing'
+import { billing, type BillablePlanId } from '../../billing'
+import { useBilling } from '../../billing/useBilling'
 import { firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { enablePush } from '../../lib/push'
@@ -107,20 +108,19 @@ function highlights(id: BillablePlanId): string[] {
 }
 
 /**
- * The plans, presented properly, from @sepia/brand. During the beta every plan is free (`billing` is the seam for
- * RevenueCat and Stripe); choosing Sepia Family leads into creating the household after onboarding.
+ * The plans, presented properly, from @sepia/brand. During the beta every plan is free; with billing live the paid
+ * plans are bought here through the store (`billing`: RevenueCat on every platform), at the store's yearly price.
+ * Choosing Sepia Family leads into creating the household after onboarding.
  */
 export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
   const { wide } = useLayout()
-  const [plans, setPlans] = useState<Plan[]>([])
+  const { plans, kind, sync } = useBilling()
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    void billing.offerings().then(setPlans)
-  }, [])
+  const [error, setError] = useState<string | null>(null)
   const chosen = ctl.data.plan ?? 'sepia'
   const plan = plans.find((p) => p.id === chosen)
-  const beta = billing.kind === 'beta'
+  const beta = kind === 'beta'
   return (
     <Step
       footer={
@@ -131,11 +131,18 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
           onPress={async () => {
             if (!plan) return
             setBusy(true)
-            const res = await billing.purchase(plan.id)
-            setBusy(false)
-            if (res.ok) {
-              ctl.update({ plan: plan.id })
-              ctl.next()
+            setError(null)
+            try {
+              const res = await billing.purchase(plan.id)
+              if (res.ok && !beta && plan.id !== 'free') await sync().catch(() => null)
+              if (res.ok) {
+                ctl.update({ plan: plan.id })
+                ctl.next()
+              } else if (!res.cancelled) setError(res.message ?? 'The purchase did not go through.')
+            } catch (e) {
+              setError(e instanceof Error ? e.message : 'The purchase did not go through.')
+            } finally {
+              setBusy(false)
             }
           }}
         />
@@ -143,7 +150,7 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
     >
       <View style={{ gap: space.md }}>
         <Headline text="Choose your plan." highlight="your plan" />
-        <Lead>Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone.</Lead>
+        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : 'Start with the free audit, or have Sepia remove everything it finds. Change or cancel any time.'}</Lead>
       </View>
       <View style={{ gap: space.md }} role="radiogroup" accessibilityLabel="Plans">
         {plans.map((p) => {
@@ -185,11 +192,11 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
                   </Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text variant="headline" style={beta && p.id !== 'free' ? { textDecorationLine: 'line-through', color: c.faint } : undefined} accessibilityLabel={beta && p.id !== 'free' ? `Normally ${p.price}` : p.price}>
-                    {p.price}
+                  <Text variant="headline" style={beta && p.id !== 'free' ? { textDecorationLine: 'line-through', color: c.faint } : undefined} accessibilityLabel={beta && p.id !== 'free' ? `Normally ${p.price}` : (p.priceNow ?? p.price)}>
+                    {!beta && p.prices.yearly ? `${p.prices.yearly.price}/year` : p.price}
                   </Text>
                   <Text variant="caption" tone={beta ? 'brand' : 'faint'} style={{ fontWeight: '600' }}>
-                    {beta ? (p.id === 'free' ? 'always free' : 'free in beta') : p.priceNote}
+                    {beta ? (p.id === 'free' ? 'always free' : 'free in beta') : p.prices.monthly ? `or ${p.prices.monthly.price}/month` : p.priceNote}
                   </Text>
                 </View>
                 <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: on ? c.ink : c.lineStrong, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
@@ -213,7 +220,12 @@ export function PlanScreen({ ctl }: { ctl: OnboardingController }) {
         })}
       </View>
       {chosen === 'family' ? <Notice icon="people-outline">Next, you'll name your household and invite the people you live with.</Notice> : null}
-      {chosen === 'free' ? <Notice icon="information-circle-outline">During the beta the free audit includes removal too. You can change plans any time in Settings.</Notice> : null}
+      {chosen === 'free' ? (
+        <Notice icon="information-circle-outline">
+          {beta ? 'During the beta the free audit includes removal too. You can change plans any time in Settings.' : 'The free audit scans and reports. Removal starts when you choose a paid plan, any time from Pricing.'}
+        </Notice>
+      ) : null}
+      {error ? <Notice tone="danger" icon="alert-circle-outline">{error}</Notice> : null}
       <Button label="Compare every feature" variant="ghost" size="sm" icon="open-outline" onPress={() => router.push('/pricing')} style={{ alignSelf: 'flex-start' }} />
     </Step>
   )
@@ -227,6 +239,8 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
   }, [])
   const first = firstName(ctl.data.legalName) || 'friend'
   const family = !who.dep && ctl.data.plan === 'family'
+  // With billing live and no paid plan (yet), only the free audit runs: say so instead of promising letters.
+  const auditOnly = useBilling().status?.removal === false
   return (
     <View style={{ flex: 1 }}>
       <Step center footer={<Cta label={family ? 'Set up my family' : who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} icon="arrow-forward" onPress={onFinish} />}>
@@ -238,17 +252,25 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
             </Text>
           </Reveal>
           <Reveal delay={450}>
-            <Lead>{who.dep ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.` : "Your agent is sending its first letters now. I'll let you know when brokers answer."}</Lead>
+            <Lead>
+              {auditOnly
+                ? 'Your free audit is running: every people-search site listing you, with screenshots. Choose a paid plan any time to have them removed.'
+                : who.dep
+                  ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.`
+                  : "Your agent is sending its first letters now. I'll let you know when brokers answer."}
+            </Lead>
           </Reveal>
-          <Reveal delay={700}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderRadius: radius.sm, backgroundColor: c.brandSoft }}>
-              <Ionicons name="paper-plane-outline" size={18} color={c.brand} />
-              <Text variant="headline" tone="brand">
-                {FIRST_BATCH}
-              </Text>
-              <Text tone="muted">letters on their way</Text>
-            </View>
-          </Reveal>
+          {auditOnly ? null : (
+            <Reveal delay={700}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderRadius: radius.sm, backgroundColor: c.brandSoft }}>
+                <Ionicons name="paper-plane-outline" size={18} color={c.brand} />
+                <Text variant="headline" tone="brand">
+                  {FIRST_BATCH}
+                </Text>
+                <Text tone="muted">letters on their way</Text>
+              </View>
+            </Reveal>
+          )}
         </View>
       </Step>
     </View>

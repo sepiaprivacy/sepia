@@ -6,15 +6,18 @@
 //   mail-poll   every minute, for pull drivers (mailpit, smtp/imap); SES arrives at POST /api/inbound/ses instead
 //   people-search-scan  one customer's people-search scan (singleton per customer, one at a time per instance)
 //   people-search-tick  daily cron: first scans, monthly re-scans and retries of failed sites, per customer
+//   billing-reconcile   re-read one account from RevenueCat (after a webhook; singleton per account)
+//   billing-tick        daily cron: reconcile paid accounts about to expire or not read for a week
 
 import { PgBoss } from 'pg-boss'
 import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
-export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick' } as const
+export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick' } as const
 export const TICK_CRON = '0 15 * * *' // daily, 15:00 UTC (morning in the US)
 export const PS_TICK_CRON = '0 9 * * *' // daily, 09:00 UTC (night in the US: quiet hours for the sites)
 export const POLL_CRON = '* * * * *'
+export const BILLING_TICK_CRON = '30 8 * * *' // daily, 08:30 UTC
 
 export interface TurnJob {
   userId: string
@@ -32,6 +35,10 @@ export interface JobHandlers {
   runScan?(job: ScanJobData): Promise<void>
   /** The daily people-search tick: queues the scans that are due. */
   peopleSearchTick?(): Promise<void>
+  /** Re-read one account's entitlement from RevenueCat. */
+  reconcileBilling?(userId: string): Promise<void>
+  /** The daily billing tick: queues the reconciles that are due. */
+  billingTick?(): Promise<void>
   /** User ids the daily tick wakes. */
   activeUserIds(): Promise<string[]>
   pollMail?(): Promise<void>
@@ -44,6 +51,7 @@ export interface Jobs {
   startWorkers(handlers: JobHandlers, opts?: { schedules?: boolean; pollMail?: boolean }): Promise<void>
   enqueueTurn(userId: string, trigger: AgentTrigger, startAfter?: Date): Promise<string | null>
   enqueueScan(job: ScanJobData): Promise<string | null>
+  enqueueReconcile(userId: string): Promise<string | null>
   scheduleWake(userId: string, at: number, trigger: AgentTrigger): Promise<void>
   isWorking(userId: string): Promise<boolean>
   /**
@@ -75,6 +83,8 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       // A scan is about 10-30 browser jobs, a few at a time: allow an hour. Not retried (the tick retries failed sites).
       await boss.createQueue(QUEUES.scan, { policy: 'singleton', retryLimit: 0, expireInSeconds: 60 * 60 })
       await boss.createQueue(QUEUES.psTick, { policy: 'singleton', retryLimit: 1 })
+      await boss.createQueue(QUEUES.billing, { policy: 'singleton', retryLimit: 5, retryDelay: 60, retryBackoff: true })
+      await boss.createQueue(QUEUES.billingTick, { policy: 'singleton', retryLimit: 1 })
     },
 
     async startWorkers(handlers, opts = {}) {
@@ -100,6 +110,16 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         const tick = handlers.peopleSearchTick
         await boss.work(QUEUES.psTick, async () => tick())
       }
+      if (handlers.reconcileBilling) {
+        const reconcile = handlers.reconcileBilling
+        await boss.work<{ userId: string }>(QUEUES.billing, { batchSize: 1, localConcurrency: 2, pollingIntervalSeconds: 5 }, async ([job]) => {
+          if (job) await reconcile(job.data.userId)
+        })
+      }
+      if (handlers.billingTick) {
+        const tick = handlers.billingTick
+        await boss.work(QUEUES.billingTick, async () => tick())
+      }
       if (opts.pollMail && handlers.pollMail) {
         const poll = handlers.pollMail
         await boss.work(QUEUES.poll, { pollingIntervalSeconds: 5 }, async () => poll())
@@ -107,6 +127,7 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       if (opts.schedules !== false) {
         await boss.schedule(QUEUES.tick, TICK_CRON, null, { tz: 'UTC' })
         if (handlers.peopleSearchTick) await boss.schedule(QUEUES.psTick, PS_TICK_CRON, null, { tz: 'UTC' })
+        if (handlers.billingTick) await boss.schedule(QUEUES.billingTick, BILLING_TICK_CRON, null, { tz: 'UTC' })
         if (opts.pollMail) await boss.schedule(QUEUES.poll, POLL_CRON)
         else await boss.unschedule(QUEUES.poll).catch(() => {})
       }
@@ -120,6 +141,10 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
 
     async enqueueScan(data) {
       return boss.send(QUEUES.scan, data satisfies ScanJobData, { singletonKey: data.userId })
+    },
+
+    async enqueueReconcile(userId) {
+      return boss.send(QUEUES.billing, { userId }, { singletonKey: userId })
     },
 
     async scheduleWake(userId, at, trigger) {
@@ -138,7 +163,7 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
     async forget(userId) {
       let deleted = 0
       let active = 0
-      for (const queue of [QUEUES.turn, QUEUES.wake, QUEUES.scan]) {
+      for (const queue of [QUEUES.turn, QUEUES.wake, QUEUES.scan, QUEUES.billing]) {
         const found = [
           ...(await boss.findJobs<TurnJob>(queue, { data: { userId }, limit: 100_000 })),
           ...(await boss.findJobs<TurnJob>(queue, { key: userId, limit: 100_000 })),

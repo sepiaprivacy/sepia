@@ -29,6 +29,7 @@ import {
 import { domainMatches, domainOf, matchListing, missingBirthDetail, type MatchProfile } from '@sepia/core'
 import { normalizeListingUrl, type ListingRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
+import { removalAccess } from './billing.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
@@ -320,7 +321,8 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
     return
   }
   await store.setListingStatus(userId, listing.id, 'confirmed', { needs: null })
-  const next = mode === 'dry_run' ? ' Dry run: the opt-out was planned, not submitted.' : ' Your agent is asking them to remove it.'
+  const next =
+    mode === 'dry_run' ? ' Dry run: the opt-out was planned, not submitted.' : (await removalAccess(deps, userId)).removal ? ' Your agent is asking them to remove it.' : ' Your agent removes it once you choose a paid plan.'
   await store.addEvent(userId, {
     actor: by === 'user' ? 'user' : 'system',
     kind: by === 'user' ? 'ps_listing_confirmed' : 'ps_listing_auto_approved',
@@ -356,6 +358,8 @@ async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite,
 
 async function wakeAgentIfDue(deps: Deps, userId: string, mode: PeopleSearchMode) {
   if (mode === 'dry_run') return
+  // Opt-outs are removal: a paid plan's (the audit itself is free). Approved listings wait for the plan to start.
+  if (!(await removalAccess(deps, userId)).removal) return
   const due = (await deps.store.listListings(userId, OPT_OUT_DUE)).filter((l) => l.approved)
   if (due.length) await deps.jobs.enqueueTurn(userId, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
 }
