@@ -133,3 +133,25 @@ def test_unfinished_with_captcha_is_captcha_failed():
 
 def test_unfinished_is_failed():
 	assert decide_outcome(facts(error='boom'))[0] == 'failed'
+
+
+@pytest.mark.parametrize(('address', 'private'), [('127.0.0.1', True), ('10.0.0.5', True), ('169.254.169.254', True), ('::1', True), ('93.184.216.34', False)])
+def test_resolves_privately(monkeypatch, address, private):
+	from app import domains
+
+	monkeypatch.setattr(domains.socket, 'getaddrinfo', lambda *a: [(0, 0, 0, '', (address, 0))])
+	assert domains.resolves_privately('https://broker.example/optout') is private
+
+
+async def test_private_address_is_refused_before_any_browser_starts(monkeypatch):
+	import dataclasses
+
+	from app import agent
+	from app.config import Settings
+	from app.models import SearchInputs, SearchRequest
+
+	monkeypatch.setattr(agent, 'resolves_privately', lambda url: True)
+	settings = dataclasses.replace(Settings.from_env(), block_private=True)
+	req = SearchRequest(url='https://broker.example/', domains=['broker.example'], inputs=SearchInputs(fullName='Jordan Lee', firstName='Jordan', lastName='Lee'))
+	res = await agent.run_search(req, settings, llm=object())
+	assert res.outcome == 'failed' and 'public internet' in res.notes

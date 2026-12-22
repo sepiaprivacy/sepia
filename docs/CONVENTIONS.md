@@ -33,6 +33,7 @@
 | `OPENROUTER_API_KEY` | agent, browser | |
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
 | `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
+| `BROWSER_BLOCK_PRIVATE` | browser | `true` in production: refuse a site whose address is loopback, private or cloud metadata. Off by default, so local fixtures work |
 | `BROWSER_URL` | agent | `http://localhost:8790` (`http://browser:8790` in compose) |
 | `BROWSER_MODEL_STRONG` | agent, api | Browser model for the second try at a failed form, search or confirmation link (people-search). Unset: the service's `BROWSER_MODEL` |
 | `PEOPLE_SEARCH_MODE` | api, agent | `dry_run` (default: search and screenshot, never submit) \| `approve` (submit only listings the customer confirmed) \| `auto` (the product: everything unattended). Anything else is `dry_run`. Per-profile override: `pnpm --filter @sepia/api people-search mode <email> <mode>` |

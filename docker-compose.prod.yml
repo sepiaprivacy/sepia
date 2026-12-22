@@ -75,6 +75,7 @@ services:
       MODE: cloud
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
       BROWSER_MODEL: ${BROWSER_MODEL:-}
+      BROWSER_BLOCK_PRIVATE: "true"
     shm_size: "512m"
     deploy:
       resources:

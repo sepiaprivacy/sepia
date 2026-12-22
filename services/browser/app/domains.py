@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 from urllib.parse import urlparse
 
 import tldextract
@@ -81,3 +82,14 @@ def _is_ip_or_single_label(host: str) -> bool:
 		return True
 	except ValueError:
 		return '.' not in host
+
+
+def resolves_privately(url: str) -> bool:
+	"""True when the host is, or resolves to, an address that is not on the public internet (loopback, private network,
+	cloud metadata). A host that does not resolve is not private: the visit simply fails."""
+	host = urlparse(url).hostname or ''
+	try:
+		found = {info[4][0] for info in socket.getaddrinfo(host, None)}
+	except (OSError, UnicodeError):
+		return False
+	return any(not ipaddress.ip_address(a.split('%', 1)[0]).is_global for a in found)

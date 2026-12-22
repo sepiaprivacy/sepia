@@ -48,6 +48,7 @@ class Settings:
 	executable_path: str | None
 	coordinate_clicks: bool
 	captcha_attempts: int
+	block_private: bool = False
 
 	@classmethod
 	def from_env(cls) -> Settings:
@@ -61,4 +62,5 @@ class Settings:
 			executable_path=os.getenv('BROWSER_EXECUTABLE_PATH') or None,
 			coordinate_clicks=_bool('BROWSER_COORDINATE_CLICKS', True),
 			captcha_attempts=max(1, _int('BROWSER_CAPTCHA_ATTEMPTS', 3)),
+			block_private=_bool('BROWSER_BLOCK_PRIVATE', False),
 		)
