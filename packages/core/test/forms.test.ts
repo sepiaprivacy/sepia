@@ -67,9 +67,19 @@ describe('addresses the broker gave in its reply', () => {
     expect(transition(asked.r, { type: 'verified', at: T0 + 2 * DAY }).request.links).toBeUndefined()
   })
 
-  it('a reply without an address leaves what was there', () => {
+  it('a second "use our form" without an address keeps the form address it already had', () => {
     const { r } = run([{ type: 'sent', at: T0 }, { type: 'reply', at: T0, kind: 'wants_form', links: ['https://acme-data.com/dsar'] }, { type: 'reply', at: T0 + DAY, kind: 'wants_form' }])
     expect(r.links).toEqual(['https://acme-data.com/dsar'])
+  })
+
+  it('never carries an address over to a different step', () => {
+    // A form address is not a confirmation link, and a confirmation link is not a form address.
+    const form = run([{ type: 'sent', at: T0 }, { type: 'reply', at: T0, kind: 'wants_form', links: ['https://acme-data.com/dsar'] }, { type: 'reply', at: T0 + DAY, kind: 'verify_link' }])
+    expect(form.r.state).toBe('verify_needed')
+    expect(form.r.links).toBeUndefined()
+    const link = run([{ type: 'sent', at: T0 }, { type: 'reply', at: T0, kind: 'verify_link', links: ['https://acme-data.com/confirm?t=1'] }, { type: 'reply', at: T0 + DAY, kind: 'wants_form' }])
+    expect(link.r.state).toBe('form_needed')
+    expect(link.r.links).toBeUndefined()
   })
 })
 
