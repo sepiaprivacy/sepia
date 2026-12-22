@@ -281,15 +281,34 @@ export interface ReplyApplied {
  * the next step may open (the broker's form, or its confirmation link), already checked by the caller.
  */
 export async function applyReply(turn: Turn, item: InboxItem, kind: ReplyKind, quote: string, links: readonly string[] = []): Promise<ReplyApplied> {
-  const request = await turn.store.getRequest(turn.userId, item.ref)
-  if (!request) throw new Error(`No request ${item.ref} for this customer.`)
-  const ctx = effectContext(turn, request)
-  if (!ctx) throw new Error(`Unknown broker ${request.brokerId}.`)
+  const asked = await turn.store.getRequest(turn.userId, item.ref)
+  if (!asked) throw new Error(`No request ${item.ref} for this customer.`)
+  const first = effectContext(turn, asked)
+  if (!first) throw new Error(`Unknown broker ${asked.brokerId}.`)
+  const request = await confirmFormByMail(turn, asked, first, kind)
+  const ctx = { ...first, request }
   const t = transition(request, { type: 'reply', at: turn.now, kind, ...(links.length ? { links: [...links] } : {}) })
   await turn.store.saveRequest(turn.userId, t.request)
   await turn.store.classifyMessage?.(turn.userId, item.id, kind, quote)
   const outcomes = await applyEffects(t.effects, { ...ctx, request: t.request })
   await turn.store.markHandled(turn.userId, item.id)
   turn.handled.add(item.id)
-  return { ref: request.ref, broker: ctx.broker.name, from: request.state, to: t.request.state, outcome: describeOutcomes(outcomes) }
+  return { ref: request.ref, broker: ctx.broker.name, from: asked.state, to: t.request.state, outcome: describeOutcomes(outcomes) }
+}
+
+/**
+ * A web form whose page did not confirm the submit is `unconfirmed`: it may have gone through. The broker's own email
+ * about the request is the evidence it was waiting for, so the form now counts as submitted (the legal clock starts)
+ * and is not sent again. Not for "use our form" (they did not get it) or a reply nobody could read.
+ */
+async function confirmFormByMail(turn: Turn, request: Request, ctx: EffectContext, kind: ReplyKind): Promise<Request> {
+  const waiting = request.state === 'form_needed' || (request.state === 'draft' && request.channel === 'form') || (request.state === 'stuck' && request.stuckReason === 'form_unconfirmed')
+  if (!waiting || kind === 'wants_form' || kind === 'unclear' || !turn.store.formAttempts) return request
+  const last = formLadder(await turn.store.formAttempts(turn.userId), request.ref, request.retryFrom ?? 0).last
+  if (last?.outcome !== 'unconfirmed' && request.state !== 'stuck') return request
+  const t = transition(request, { type: 'form_submitted', at: turn.now })
+  await turn.store.saveRequest(turn.userId, t.request)
+  await applyEffects(t.effects, { ...ctx, request: t.request })
+  await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'form_confirmed_by_mail', ref: request.ref, summary: `${ctx.broker.name}'s email shows they received the web form. It now counts as submitted.` })
+  return t.request
 }

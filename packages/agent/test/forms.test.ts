@@ -351,6 +351,35 @@ describe('mail that answers a web form', () => {
     expect(s.store.tasks).toEqual([])
   })
 
+  it('the broker\'s email is the evidence an unconfirmed submit was waiting for: it counts as submitted and is not sent again', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'unconfirmed', reason: 'confirmation_not_on_page', submitPressed: true }) })
+    await formOnly(s)
+    await fill(s, FORM_ONLY)
+    expect(await s.requestFor('formonly')).toMatchObject({ state: 'draft' })
+    s.advance(DAY)
+    const m = await s.store.deliver(USER, inbound({ from: 'privacy@formonly.com', to: 'jordan.k7x2@mail.test', subject: 'We received your request', text: 'We have received your request and will respond within 45 days.', at: s.now() }))
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'acknowledged', quote: 'We have received your request' }))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    // Submitted on the broker's own word, with the legal clock running from now.
+    expect(await s.requestFor('formonly')).toMatchObject({ state: 'acknowledged', channel: 'form', sentAt: s.now(), dueAt: s.now() + 45 * DAY })
+    expect(s.store.events.some((e) => e.kind === 'form_confirmed_by_mail')).toBe(true)
+    // Five days on, the form is not sent a second time.
+    s.advance(6 * DAY)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(1)
+  })
+
+  it('a form that was never sent is not made "submitted" by a broker email', async () => {
+    const s = setup({ env: { LETTERS_PER_DAY: '0' }, fill: () => ({ outcome: 'captcha_failed' }) })
+    const r = await wantsForm(s)
+    await fill(s, r.ref)
+    const m = await s.store.deliver(USER, inbound({ from: 'privacy@acme-data.com', to: 'jordan.k7x2@mail.test', subject: `Re: [${r.ref}]`, text: 'This is an automated message. Your ticket number is 48213.', at: s.now() }))
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'auto_reply', quote: 'This is an automated message.' }))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    expect(await s.requestFor('acme')).toMatchObject({ state: 'form_needed', channel: 'email' })
+    expect(s.store.events.some((e) => e.kind === 'form_confirmed_by_mail')).toBe(false)
+  })
+
   const sent = (ref: string, brokerId: string): Request => transition(newRequest(ref, brokerId, 'us-ca', 'form'), { type: 'form_submitted', at: T0 }).request
   const brokerFor = (id: string) => BROKERS.find((b) => b.id === id)
   const mail = (over: Partial<Parameters<typeof inbound>[0]>) => inbound({ from: 'privacy@acme-data.com', to: 'jordan.k7x2@mail.test', subject: 'Your request', text: 'Click to confirm.', ...over })
