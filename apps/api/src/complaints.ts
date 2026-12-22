@@ -1,0 +1,238 @@
+// Regulator complaint packets. When a broker ignores a request through the reminder and the final notice, refuses
+// twice, or gives no working way to make the request, `core` moves the request to `complaint_ready`. This module
+// gathers those into one packet per regulator: a plain-text document with the whole record (what was asked, when,
+// every letter, the delivery records, every verified reply) and the regulator's own filing page.
+//
+// Sepia prepares the packet. The person files it themselves and says so; Sepia never files anything in their name.
+// One card per regulator, rewritten in place as brokers join it, never one card per broker. "I filed it" closes the
+// requests as `complaint_filed`; "Not now" hides the card for a month.
+
+import { applyEffects } from '@sepia/agent'
+import type { ComplaintPacket, Task } from '@sepia/contracts'
+import { AGENT_NAME, law, transition, type JurisdictionId, type Request } from '@sepia/core'
+import type { ComplaintRecord, StoredMessage } from '@sepia/db'
+import type { Hono } from 'hono'
+import { randomUUID } from 'node:crypto'
+import type { Vars } from './tenancy.ts'
+import { BROKERS, brokerSite } from './views.ts'
+import type { Deps } from './wiring.ts'
+
+const DAY = 86_400_000
+/** "Not now" hides the card this long. */
+export const SNOOZE_DAYS = 30
+/** A new card for the same regulator is not shown sooner than this after the last one. */
+export const CARD_EVERY_DAYS = 7
+
+export const COMPLAINT_OPTIONS = ['I filed it', 'Not now']
+
+const REASON: Record<string, string> = {
+  silence: 'did not complete the request after a reminder and a final notice',
+  refused: 'refused the request twice',
+  unreachable: 'gave no working way to make the request: its listed address does not take mail and its web form could not be completed',
+}
+
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+const minute = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+
+interface Entry {
+  request: Request
+  broker: string
+  site: string
+  reason: string
+  events: { at: number; kind: string; summary: string }[]
+  messages: StoredMessage[]
+}
+
+async function entryFor(deps: Deps, userId: string, request: Request): Promise<Entry> {
+  const [events, messages] = await Promise.all([deps.store.listEvents(userId, { ref: request.ref, limit: 500 }), deps.store.listMessages(userId, { ref: request.ref })])
+  const b = BROKERS.get(request.brokerId)
+  // The reason `core` gave when the request reached this state (agent effects.ts writes it on the event).
+  const why = [...events].sort((a, z) => z.at - a.at).find((e) => e.kind === 'complaint_ready')?.summary ?? ''
+  const reason = /refused twice/.test(why) ? 'refused' : /no working way/.test(why) ? 'unreachable' : request.refusals >= 2 ? 'refused' : 'silence'
+  return {
+    request,
+    broker: b?.name ?? request.brokerId,
+    site: brokerSite(b),
+    reason: REASON[reason]!,
+    events: [...events].sort((a, z) => a.at - z.at),
+    // Only what was really sent, and replies that passed the sender check and are not waiting for it.
+    messages: messages.filter((m) => m.direction === 'out' || (m.authentic && m.heldAt === null)),
+  }
+}
+
+const RECORDED = new Set(['letter_sent', 'letter_delivered', 'letter_soft_bounce', 'letter_bounced', 'letter_failed', 'letter_complaint', 'deadline', 'complaint_ready', 'mail_received', 'agent.send_letters', 'agent.record_reply', 'agent.fill_form'])
+
+/** The packet as one plain-text document. Pure: same entries, same text (apart from `now`). */
+export function packetDocument(input: { jurisdiction: JurisdictionId; legalName: string; mailbox: string | null; viaAgent: boolean; entries: Entry[]; now: number }): string {
+  const l = law(input.jurisdiction)
+  const { entries } = input
+  const first = Math.min(...entries.map((e) => e.request.sentAt ?? input.now))
+  const last = Math.max(...entries.map((e) => e.request.sentAt ?? input.now))
+  const n = entries.length
+  const asked = first === last ? `On ${day(first)}` : `Between ${day(first)} and ${day(last)}`
+  const basis = l.binding ? `, relying on the ${l.name}` : ''
+  const lines: string[] = [
+    'COMPLAINT PACKET',
+    '',
+    `For: ${l.regulator.name}`,
+    `File it here: ${l.regulator.url}`,
+    `Prepared ${day(input.now)} for ${input.legalName} by ${AGENT_NAME}, from its own records.`,
+    `You file this yourself. ${AGENT_NAME} does not file complaints in your name.`,
+    '',
+    'HOW TO USE THIS',
+    '1. Open the filing page above.',
+    '2. Where the form asks what happened, paste the summary below.',
+    '3. If the form takes attachments, attach this file. If it does not, paste the record of each company you name.',
+    `4. When you have filed, tell ${AGENT_NAME} ("I filed it"). These requests are then marked as filed.`,
+    '',
+    'SUMMARY',
+    `${asked} I asked the ${n === 1 ? 'company' : `${n} companies`} listed below to delete my personal information and to stop selling or sharing it${basis}.` +
+      (input.viaAgent ? ` The requests were sent for me by my authorized agent, ${AGENT_NAME}${input.mailbox ? `, from the address ${input.mailbox}` : ''}.` : input.mailbox ? ` I sent the requests from ${input.mailbox}.` : '') +
+      ` ${n === 1 ? 'It has not completed the request.' : 'None of them has completed the request.'} What each company did is set out below, with every letter and reply in order.`,
+    '',
+    'COMPANIES',
+    ...entries.map((e, i) => `${i + 1}. ${e.broker}${e.site ? ` (${e.site})` : ''}: ${e.reason}. Reference ${e.request.ref}.`),
+    '',
+    'RECORD',
+  ]
+  entries.forEach((e, i) => {
+    lines.push('', `==== ${i + 1}. ${e.broker} ====`, `Website: ${e.site || 'not on record'}`, `Reference: ${e.request.ref}`, `Request first sent: ${e.request.sentAt ? day(e.request.sentAt) : 'not on record'}${e.request.channel === 'form' ? ' (through their web form)' : ''}`, `What happened: ${e.broker} ${e.reason}.`, '', 'Timeline:')
+    for (const ev of e.events.filter((x) => RECORDED.has(x.kind))) lines.push(`  ${minute(ev.at)}  ${ev.summary}`)
+    lines.push('', 'Correspondence, in order:')
+    if (!e.messages.length) lines.push('  (no email on record: the request went through their web form)')
+    for (const m of e.messages) {
+      lines.push('', `--- ${minute(m.at)} ${m.direction === 'out' ? `SENT to ${m.to}` : `RECEIVED from ${m.from}`} ---`, `Subject: ${m.subject}`, `Message-ID: ${m.messageId}`, '', m.text.trim())
+    }
+  })
+  return lines.join('\n') + '\n'
+}
+
+function cardText(jurisdiction: JurisdictionId, n: number) {
+  const l = law(jurisdiction)
+  return {
+    title: `${n} ${n === 1 ? 'company' : 'companies'} did not comply: your complaint packet is ready`,
+    body: `For the ${l.regulator.name}. The packet holds the full record: what you asked, when, every letter, the delivery records and their replies. You file it yourself at ${l.regulator.url}. Sepia never files in your name. Open the packet, file it, then tell us.`,
+  }
+}
+
+const toPacket = (c: ComplaintRecord, reasons: Map<string, string>): ComplaintPacket => {
+  const l = law(c.jurisdiction as JurisdictionId)
+  return { id: c.id, regulator: l.regulator.name, filingUrl: l.regulator.url, status: c.status, brokers: c.refs.map((ref) => ({ ref, broker: reasons.get(ref)?.split('\u0000')[0] ?? ref, reason: reasons.get(ref)?.split('\u0000')[1] ?? '' })), createdAt: c.createdAt, updatedAt: c.updatedAt, filedAt: c.filedAt }
+}
+
+/**
+ * Bring a profile's packets in line with its requests: one open packet per regulator holding every request that is
+ * `complaint_ready`, its document rebuilt, and one card for it. Called after every agent turn; cheap when nothing is
+ * ready. A packet whose requests all resolved by themselves (the broker answered after all) is closed with its card.
+ */
+export async function refreshComplaints(deps: Deps, userId: string, now = Date.now()): Promise<void> {
+  const { store } = deps
+  const [requests, packets] = await Promise.all([store.listRequests(userId), store.listComplaints(userId)])
+  const ready = requests.filter((r) => r.state === 'complaint_ready')
+  const open = packets.filter((p) => p.status === 'ready')
+  if (!ready.length && !open.length) return
+  const customer = await store.getCustomer(userId)
+  if (!customer?.legalName) return
+  const openTasks = new Set((await store.listTasks(userId, 'open')).map((t) => t.id))
+
+  const byPlace = new Map<string, Request[]>()
+  for (const r of ready) byPlace.set(r.jurisdiction, [...(byPlace.get(r.jurisdiction) ?? []), r])
+
+  for (const p of open) {
+    if (byPlace.has(p.jurisdiction)) continue
+    // Nothing in it is waiting any more.
+    if (p.taskId && openTasks.has(p.taskId)) await store.resolveTask(userId, p.taskId, null, 'dismissed')
+    await store.saveComplaint({ ...p, status: 'resolved', taskId: null, updatedAt: now })
+  }
+
+  for (const [jurisdiction, list] of byPlace) {
+    const entries = await Promise.all(list.sort((a, b) => (a.sentAt ?? 0) - (b.sentAt ?? 0)).map((r) => entryFor(deps, userId, r)))
+    const refs = entries.map((e) => e.request.ref)
+    const existing = open.find((p) => p.jurisdiction === jurisdiction)
+    const changed = !existing || existing.refs.join() !== refs.join()
+    const document = changed ? packetDocument({ jurisdiction: jurisdiction as JurisdictionId, legalName: customer.legalName, mailbox: customer.mailbox, viaAgent: !!customer.authorization, entries, now }) : existing.document
+    // A new packet for a regulator that had one lately waits, so cards about one regulator come at most weekly.
+    const lastOther = Math.max(0, ...packets.filter((p) => p.jurisdiction === jurisdiction && p.status !== 'ready').map((p) => p.createdAt))
+    const wait = lastOther + CARD_EVERY_DAYS * DAY
+    const packet: ComplaintRecord = existing
+      ? { ...existing, refs, document, updatedAt: changed ? now : existing.updatedAt }
+      : { id: `cmp_${randomUUID()}`, userId, jurisdiction, status: 'ready', refs, document, taskId: null, snoozedUntil: wait > now ? wait : null, createdAt: now, updatedAt: now, filedAt: null }
+    const text = cardText(jurisdiction as JurisdictionId, refs.length)
+    if (packet.taskId && openTasks.has(packet.taskId)) {
+      if (changed) await store.updateTask(userId, packet.taskId, text)
+    } else if (!packet.snoozedUntil || packet.snoozedUntil <= now) {
+      packet.taskId = await store.addTask(userId, { ref: null, kind: 'complaint', ...text, options: [...COMPLAINT_OPTIONS] })
+      packet.snoozedUntil = null
+    }
+    if (changed || packet.taskId !== existing?.taskId || packet.snoozedUntil !== existing?.snoozedUntil) await store.saveComplaint(packet)
+  }
+}
+
+/** The person says they filed it: every request still in the packet closes as filed. */
+export async function markFiled(deps: Deps, userId: string, packet: ComplaintRecord, now = Date.now()): Promise<number> {
+  const { store, mail } = deps
+  const profile = await store.getProfile(userId)
+  let closed = 0
+  for (const ref of packet.refs) {
+    const request = await store.getRequest(userId, ref)
+    const broker = request ? BROKERS.get(request.brokerId) : undefined
+    if (!request || !profile || !broker) continue
+    const t = transition(request, { type: 'complaint_filed', at: now })
+    if (t.request === request) continue
+    await store.saveRequest(userId, t.request)
+    await applyEffects(t.effects, { userId, store, mail, profile, broker, request: t.request, now })
+    closed++
+  }
+  if (packet.taskId) await store.resolveTask(userId, packet.taskId, 'I filed it')
+  await store.saveComplaint({ ...packet, status: 'filed', filedAt: now, taskId: null, updatedAt: now })
+  const regulator = law(packet.jurisdiction as JurisdictionId).regulator.name
+  await store.addEvent(userId, { actor: 'user', kind: 'complaint_filed', ref: null, summary: `You filed the complaint with the ${regulator}. ${closed} ${closed === 1 ? 'request is' : 'requests are'} marked as filed.`, data: { complaintId: packet.id, refs: packet.refs } })
+  return closed
+}
+
+/** The answers on the complaint card (answers.ts). */
+export async function applyComplaintAnswer(deps: Deps, userId: string, task: Task, answer: string | null): Promise<string | null> {
+  const packet = await deps.store.complaintForTask(userId, task.id)
+  if (!packet || packet.status !== 'ready') return null
+  const now = Date.now()
+  if (answer === 'I filed it') {
+    const n = await markFiled(deps, userId, { ...packet, taskId: null }, now)
+    return `complaint filed: ${n} requests closed`
+  }
+  // "Not now", or the card was only acknowledged: the packet is kept, and the card comes back in a month if it is still unfiled.
+  await deps.store.saveComplaint({ ...packet, taskId: null, snoozedUntil: now + SNOOZE_DAYS * DAY, updatedAt: now })
+  await deps.store.addEvent(userId, { actor: 'user', kind: 'complaint_snoozed', ref: null, summary: `You set the complaint packet aside for now. It is kept, and Sepia asks again in ${SNOOZE_DAYS} days if it is still not filed.`, data: { complaintId: packet.id } })
+  return 'complaint packet set aside'
+}
+
+export function complaintRoutes(app: Hono<Vars>, deps: Deps): void {
+  const { store } = deps
+  const names = async (userId: string) => new Map((await store.listRequests(userId)).map((r) => [r.ref, `${BROKERS.get(r.brokerId)?.name ?? r.brokerId}\u0000${r.state === 'complaint_filed' ? 'complaint filed' : r.state === 'complaint_ready' ? (r.refusals >= 2 ? REASON.refused! : REASON.silence!) : `now ${r.state.replace(/_/g, ' ')}`}`]))
+  const send = (c: { body: (data: string, status: 200, headers: Record<string, string>) => Response }, packet: ComplaintRecord) =>
+    c.body(packet.document, 200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': `attachment; filename="sepia-complaint-packet-${day(packet.updatedAt)}.txt"`, 'cache-control': 'private, no-store' })
+
+  app.get('/api/complaints', async (c) => {
+    const userId = c.get('profileId')
+    const reasons = await names(userId)
+    return c.json({ packets: (await store.listComplaints(userId)).map((p) => toPacket(p, reasons)) })
+  })
+
+  app.get('/api/complaints/:id/document', async (c) => {
+    const packet = await store.getComplaint(c.get('profileId'), c.req.param('id'))
+    return packet ? send(c, packet) : c.json({ error: 'not_found' }, 404)
+  })
+
+  // The card only knows its own id: this is the packet it offers.
+  app.get('/api/tasks/:id/packet', async (c) => {
+    const packet = await store.complaintForTask(c.get('profileId'), c.req.param('id'))
+    return packet ? send(c, packet) : c.json({ error: 'not_found' }, 404)
+  })
+
+  app.post('/api/complaints/:id/filed', async (c) => {
+    const userId = c.get('profileId')
+    const packet = await store.getComplaint(userId, c.req.param('id'))
+    if (!packet) return c.json({ error: 'not_found' }, 404)
+    if (packet.status === 'ready') await markFiled(deps, userId, packet)
+    return c.json(toPacket((await store.getComplaint(userId, packet.id))!, await names(userId)))
+  })
+}

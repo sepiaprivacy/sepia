@@ -15,11 +15,16 @@ export const STATES: Record<RequestState, { group: Group; label: string }> = {
   answered: { group: 'waiting', label: 'We answered the broker' },
   form_needed: { group: 'needs_you', label: 'Needs a web form' },
   verify_needed: { group: 'needs_you', label: 'Needs a confirmation' },
-  complaint_ready: { group: 'stuck', label: 'Ready for a complaint' },
+  complaint_ready: { group: 'stuck', label: 'In your complaint packet' },
   bounced: { group: 'stuck', label: 'Could not reach the broker' },
-  deleted: { group: 'removed', label: 'Deleted' },
-  no_record: { group: 'removed', label: 'No data held' },
+  deleted: { group: 'removed', label: 'Broker says deleted' },
   opted_out: { group: 'removed', label: 'Opted out' },
+  // Closed without a removal. "No record found" is the broker's word that it found nothing with the details given:
+  // it is not proof that it holds nothing, so it is never counted as removed.
+  no_record: { group: 'closed', label: 'No record found' },
+  no_answer: { group: 'closed', label: 'No answer (no law requires one)' },
+  refused: { group: 'closed', label: 'Refused (no law requires it)' },
+  complaint_filed: { group: 'closed', label: 'Complaint filed' },
   skipped: { group: 'off', label: 'Skipped' },
   not_a_broker: { group: 'off', label: 'Not a data broker' },
 }
@@ -75,7 +80,7 @@ export async function buildMe(deps: Deps, userId: string, profileId: string = us
       city: c.city,
       region: c.region,
       country: c.country,
-      knownEmails: c.knownEmails.map((e) => ({ address: e.address, verifiedAt: e.verifiedAt })),
+      knownEmails: c.knownEmails.map((e) => ({ address: e.address, verifiedAt: e.verifiedAt, letters: e.letters !== false })),
       mailbox: c.mailbox,
       status: c.status,
       onboardingStep: onboardingStep(c, deps.env.mode),
@@ -138,7 +143,19 @@ export async function buildRequestDetail(deps: Deps, userId: string, ref: string
   return {
     request: { ...toRow(r, Date.now()), law: law(r.jurisdiction).name, escalation: r.escalation },
     timeline: [...timeline].sort((a: ActivityItem, b: ActivityItem) => a.at - b.at),
-    messages: msgs.map((m) => ({ id: m.id, direction: m.direction, at: m.at, from: m.from, to: m.to, subject: m.subject, text: m.text, classifiedAs: m.classifiedAs })),
+    messages: msgs.map((m) => ({
+      id: m.id,
+      direction: m.direction,
+      at: m.at,
+      from: m.from,
+      to: m.to,
+      subject: m.subject,
+      text: m.text,
+      classifiedAs: m.classifiedAs,
+      // The evidence a classification rests on, and whether the message counted at all.
+      quote: m.quote,
+      ...(m.direction === 'in' ? { unverified: m.authentic === false, held: m.heldAt !== null } : {}),
+    })),
     formRuns: runs.map((f) => ({
       id: f.id,
       at: f.at,

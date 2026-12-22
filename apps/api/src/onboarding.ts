@@ -89,8 +89,8 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
   if (!(await deps.store.latestScan(userId))) await startScan(deps, userId, 'scheduled')
 }
 
-export async function sendEmailConfirmation(deps: Deps, userId: string, address: string): Promise<void> {
-  const { token, alreadyVerified } = await deps.store.addKnownEmail(userId, address)
+export async function sendEmailConfirmation(deps: Deps, userId: string, address: string, opts: { letters?: boolean } = {}): Promise<void> {
+  const { token, alreadyVerified } = await deps.store.addKnownEmail(userId, address, opts)
   if (alreadyVerified || !token) return
   const link = `${deps.env.publicUrl}/api/emails/confirm?token=${encodeURIComponent(token)}`
   await deps.mail.send({

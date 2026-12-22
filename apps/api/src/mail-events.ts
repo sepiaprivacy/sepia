@@ -54,7 +54,8 @@ export async function handleMailEvent(deps: Deps, event: MailEvent): Promise<Mai
   }
 
   if (event.type === 'bounce' && event.permanent) {
-    const outcomes = await bounceRequest({ userId, store, mail: deps.mail, profile, broker, request, now: event.at }, `${event.provider}: ${event.detail}`)
+    // The recipient tells a bounce of the address the broker answered from apart from one of its listed address.
+    const outcomes = await bounceRequest({ userId, store, mail: deps.mail, profile, broker, request, now: event.at }, `${event.provider}: ${event.detail}`, event.recipient)
     const state = outcomes ? (await store.getRequest(userId, ref))!.state : request.state
     log.info('letter bounced', { ...ctxLog, userId, ref, state, changed: !!outcomes })
     return { status: 'bounced', userId, ref, state }
@@ -64,7 +65,7 @@ export async function handleMailEvent(deps: Deps, event: MailEvent): Promise<Mai
     event.type === 'delivery'
       ? `Your letter was delivered to ${broker.name}'s mail server.`
       : event.type === 'complaint'
-        ? `${broker.name} marked your letter as spam. Their legal duty to answer stands; further letters may need their web form.`
+        ? `${broker.name} marked your letter as spam. Your request stands; further letters may have to go through their web form.`
         : `${broker.name}'s mail server did not take a letter this time (${event.detail || 'temporary failure'}).`
   await store.addEvent(userId, { actor: 'system', kind: KIND[event.type], ref, summary, data: { messageId: event.messageId, provider: event.provider, detail: event.detail, at: event.at } })
   log.info('mail event recorded', { ...ctxLog, userId, ref })

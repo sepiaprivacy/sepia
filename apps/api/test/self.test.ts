@@ -47,7 +47,7 @@ describe.skipIf(!DATABASE_URL)('self mode', () => {
     expect(me.customer).toMatchObject({ legalName: 'Jordan Lee', jurisdiction: 'us-ca', onboardingStep: 'emails' })
 
     me = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'jordan@example.com' })).json
-    expect(me.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: null }])
+    expect(me.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: null, letters: true }])
     expect(me.customer?.onboardingStep).toBe('emails') // unverified addresses do not count
 
     const res = await h.app.request(confirmLink(h.mail, 'jordan@example.com'))
