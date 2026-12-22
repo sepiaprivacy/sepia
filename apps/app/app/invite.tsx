@@ -14,6 +14,7 @@ import { familiesEnabled } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
 import { useProfile } from '../src/profile/ProfileProvider'
 import { space } from '../src/theme/tokens'
+import { useWaitlistClosed } from '../src/waitlist'
 
 /**
  * /invite?token=… from an invite email. Signed out: register (or sign in), then come back here. Signed in: accept,
@@ -24,6 +25,7 @@ export default function Invite() {
   const session = useSession()
   const qc = useQueryClient()
   const { household, switchTo } = useProfile()
+  const closed = useWaitlistClosed()
   const [mode, setMode] = useState<'register' | 'signIn'>('register')
   const path = `/invite?token=${encodeURIComponent(token)}`
   const valid = AcceptInviteInput.safeParse({ token }).success
@@ -51,6 +53,21 @@ export default function Invite() {
     return (
       <AuthShell eyebrow="Invite" title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
         <Button label="Go to Sepia" onPress={() => router.replace('/')} />
+      </AuthShell>
+    )
+  }
+
+  // Sign-ups are closed: a new account cannot be created yet, so say so rather than send a link that never arrives.
+  if (session.status === 'signedOut' && closed && mode === 'register') {
+    return (
+      <AuthShell
+        eyebrow="You're invited"
+        title="This invite has to wait."
+        lead="Sepia isn't open to new accounts yet, so this invite can't be accepted today. We open in early 2027. Join the waitlist and we'll email you when you can; then ask for a fresh invite."
+        aside={<Privacy />}
+      >
+        <Button label="Join the waitlist" size="lg" onPress={() => router.push('/register')} />
+        <Button label="I already have an account" variant="ghost" onPress={() => setMode('signIn')} />
       </AuthShell>
     )
   }

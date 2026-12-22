@@ -31,6 +31,9 @@ export function cta(source: string, plan?: PlanInfo['id']): Record<string, strin
   return { href: `/waitlist${plan ? `?plan=${plan}` : ''}`, 'data-waitlist': source, ...(plan ? { 'data-plan': plan } : {}) }
 }
 
+/** The label for a sign-up CTA: while the waitlist is on, a button says what it opens. */
+export const ctaLabel = (open: string, waitlist = 'Join the waitlist') => (WAITLIST ? waitlist : open)
+
 export const nav = [
   { href: '/how-it-works', label: 'How it works' },
   { href: '/pricing', label: 'Pricing' },

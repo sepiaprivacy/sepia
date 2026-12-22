@@ -3,7 +3,7 @@ import { View } from 'react-native'
 import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
-import { REGISTRY } from '../../data/brokerFacts'
+import { COVERAGE_LABEL } from '../../data/brokerFacts'
 import { Sepia } from '../../guide/Sepia'
 import { firstName } from '../../lib/format'
 import { Cta, Headline, Lead, SepiaSays, Step } from '../components'
@@ -33,7 +33,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
           <>
             <Headline size="display" text="You're in. Now let's take your name back." highlight="take your name back" />
             <Lead>
-              {REGISTRY.brokers} registered data brokers buy and sell people's names, addresses, phone numbers and habits. A few questions, and your agent starts making them delete yours.
+              {COVERAGE_LABEL} data brokers buy and sell people's names, addresses, phone numbers and habits. A few questions, and your agent starts making them delete yours.
             </Lead>
           </>
         )}

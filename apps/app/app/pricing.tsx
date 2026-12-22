@@ -12,6 +12,7 @@ import { Badge, Card, Button, Notice, Segmented } from '../src/components/ui'
 import { Text } from '../src/components/Text'
 import { radius, space } from '../src/theme/tokens'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
+import { useWaitlistClosed } from '../src/waitlist'
 
 const REPO_URL = 'https://github.com/sepiaprivacy/sepia'
 const PLAN_NAME: Record<BillablePlanId, string> = { free: 'Free audit', sepia: 'Sepia Privacy', family: 'Sepia Family' }
@@ -28,6 +29,7 @@ export default function Pricing() {
   const insets = useSafeAreaInsets()
   const groups = [...new Set(FEATURES.map((f) => f.group))]
   const b = useBilling()
+  const closed = useWaitlistClosed()
   const [period, setPeriod] = useState<BillingPeriod>('yearly')
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ tone: 'brand' | 'warn' | 'danger'; text: string } | null>(null)
@@ -79,7 +81,7 @@ export default function Pricing() {
         <View style={{ alignItems: 'center', gap: space.sm }}>
           <LogoMark size={36} />
           <Text variant="display" center>
-            Find out free. Pay to make it go away.
+            See who’s selling you, free. Sepia takes it from there.
           </Text>
           <Text variant="body" tone="muted" center style={{ maxWidth: 620 }}>
             The audit shows every people-search site selling your details, with screenshots. Sepia Privacy then removes them, chases every broker on the legal clock, and keeps you removed.
@@ -101,7 +103,9 @@ export default function Pricing() {
             {PLANS.map((p) => {
               const live = p.id !== 'self' ? store.get(p.id) : undefined
               const price = hasPrices && p.id !== 'free' && p.id !== 'self' ? live?.prices[period] : undefined
-              const cta = ctaFor(p, b.live && b.signedIn ? b.status : null, period, !!price)
+              const plain = ctaFor(p, b.live && b.signedIn ? b.status : null, period, !!price)
+              // While sign-ups are closed these open the waitlist, so they say so.
+              const cta = closed && !b.signedIn && p.id !== 'self' ? { ...plain, label: 'Join the waitlist' } : plain
               return (
                 <Card key={p.id} style={[{ flex: 1, gap: space.sm }, p.highlight && { borderColor: c.ink, borderWidth: 2 }]}>
                   {p.highlight || (b.live && b.signedIn && current === p.id) ? (

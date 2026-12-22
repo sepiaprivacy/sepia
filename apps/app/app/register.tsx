@@ -4,20 +4,20 @@ import { AuthForm } from '../src/auth/AuthForm'
 import { AuthShell } from '../src/auth/AuthShell'
 import { useRedirectIfSignedIn } from '../src/auth/guard'
 import { memory, parseIntent, type Intent } from '../src/auth/memory'
-import { REGISTRY } from '../src/data/brokerFacts'
+import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { Loading } from '../src/components/ui'
-import { useWaitlistClosed, WaitlistForm } from '../src/waitlist'
+import { useWaitlistClosed, WaitlistLetter } from '../src/waitlist'
 
 const COPY: Record<Intent | 'default', { eyebrow: string; title: string; lead: string }> = {
   default: {
     eyebrow: 'Create your account',
     title: 'Make data brokers forget you.',
-    lead: `${REGISTRY.brokers} registered data brokers sell people's names, addresses and habits. Create your account, and your agent starts making them delete yours.`,
+    lead: `${COVERAGE_LABEL} data brokers sell people's names, addresses and habits. Create your account, and your agent starts making them delete yours.`,
   },
   audit: {
     eyebrow: 'Free audit',
     title: 'See who is selling your data.',
-    lead: `Create your account to run your free audit: an estimate of how many of the ${REGISTRY.brokers} registered brokers hold a file on you, and what the law makes them do about it. No card.`,
+    lead: `Create your account to run your free audit: an estimate of how many of ${COVERAGE_LABEL} data brokers hold a file on you, and what the law makes them do about it. No card.`,
   },
   protect: {
     eyebrow: 'Sepia Privacy',
@@ -46,11 +46,7 @@ export default function Register() {
   if (waitlist) {
     // Sign-ups are closed (src/waitlist): collect the email instead of creating an account.
     const plan = params.plan === 'sepia' || params.plan === 'family' ? params.plan : intent === 'family' ? 'family' : intent === 'protect' ? 'sepia' : intent === 'audit' ? 'free' : null
-    return (
-      <AuthShell eyebrow="Waitlist" title="Sepia is opening soon." lead={`${REGISTRY.brokers} registered data brokers sell people's names, addresses and habits. Leave your email and we'll tell you when your agent can start on yours.`}>
-        <WaitlistForm plan={plan} onSignIn={toSignIn} />
-      </AuthShell>
-    )
+    return <WaitlistLetter plan={plan} onSignIn={toSignIn} />
   }
   const copy = COPY[intent ?? 'default']
   return (

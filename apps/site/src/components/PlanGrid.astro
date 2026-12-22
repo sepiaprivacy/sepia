@@ -2,7 +2,7 @@
 // The plans, on ink: the free audit, Sepia Privacy (printed on paper) and Sepia Family side by side, and self-hosting
 // as one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
 import { FEATURES, PLANS, type PlanId } from '@sepia/brand'
-import { cta, links } from '../lib/site'
+import { cta, links, ctaLabel } from '../lib/site'
 import GitHubMark from './GitHubMark.astro'
 
 const by = (id: PlanId) => {
@@ -39,7 +39,7 @@ const self = PLANS.find((p) => p.id === 'self')!
             {p.id === 'family' && <li>Everything in Sepia Privacy</li>}
             {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' && f.label !== 'People covered' ? `${f.label} (${f.plans[p.id]})` : f.label === 'People covered' ? `${f.plans[p.id]} people` : f.label}</li>)}
           </ul>
-          <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} {...cta('site-pricing', p.id)}>{p.cta}</a>
+          <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} {...cta('site-pricing', p.id)}>{ctaLabel(p.cta)}</a>
         </article>
       )
     })}
