@@ -1,6 +1,8 @@
 // What the security page says about stored data and outside companies, as data, so the page and its test read one
 // list. Each line was checked against the code named beside it. When the code changes (a column gets encrypted, a
-// provider is added), change the line in the same commit: test/honesty.test.ts fails if a provider goes missing.
+// provider is added), change the line in the same commit. test/honesty.test.ts sorts every text and JSON column of the
+// schema under one of these lines (test/stored-columns.ts) and fails on a column or a credential nobody has placed.
+import { SIGN_IN_EMAIL_IN_LETTERS } from './audit'
 
 /** Encrypted by the application (AES-256-GCM, packages/db/src/crypto.ts) before it reaches the database or storage. */
 export const encrypted: { what: string; where: string }[] = [
@@ -11,6 +13,8 @@ export const encrypted: { what: string; where: string }[] = [
   { what: 'The subject and text of every letter and every reply, and the line the agent quoted from a reply', where: 'packages/db/src/store.ts (messages)' },
   { what: 'People-search listings: the details read from a listing, its address, and scan and opt-out notes', where: 'packages/db/src/people-search.ts' },
   { what: 'Files: our copy of each raw email, and every screenshot', where: 'packages/db/src/store.ts (files.put)' },
+  { what: 'Your household’s name, and the address an invitation was sent to', where: 'packages/db/src/households.ts' },
+  { what: 'Your waitlist email address, and the IP address and browser recorded with your product-updates choice', where: 'packages/db/src/waitlist.ts, packages/db/src/marketing.ts' },
 ]
 
 /** Stored readable by anyone who can read the database or a backup of it. Disk and bucket encryption still apply. */
@@ -22,14 +26,16 @@ export const notEncrypted: { what: string; where: string }[] = [
   { what: '“Needs you” cards and your answers. A card about a listing can show the listing’s name, age and cities, and why it matched', where: 'packages/db/src/store.ts (tasks)' },
   { what: 'The activity log, which can hold short quotes from broker replies', where: 'packages/db/src/store.ts (events)' },
   { what: 'Notes from web-form attempts, and the address the form ended on', where: 'packages/db/src/store.ts (form runs)' },
-  { what: 'Where you live as a country and a law (for example “California”), request statuses and dates, your plan, household roles, and notification tokens', where: 'packages/db/src/schema.ts' },
+  { what: 'Where you live as a country and a law (for example “California”), which brokers were written to, request statuses and dates, what kind of answer each reply was, your plan, household roles, and notification tokens', where: 'packages/db/src/schema.ts' },
+  { what: 'Which people-search sites were searched, which of them showed a listing and its status. What the listing says is encrypted', where: 'packages/db/src/schema.ts (people_search tables)' },
+  { what: 'When each address on your profile was confirmed, your product-updates choice with the wording you saw, and which product emails were sent to you', where: 'packages/db/src/schema.ts (customers, marketing tables)' },
 ]
 
 /** Every outside company that receives customer data from the hosted service, what it gets and why. */
 export const recipients: { who: string; gets: string; why: string }[] = [
   {
     who: 'Data brokers, people-search sites and the vendors that run their request forms',
-    gets: 'Your name, city and state, the email addresses confirmed for letters, and your Sepia mailbox. A birth year or date only where a site’s form requires it.',
+    gets: `Your name, city and state, the email addresses confirmed for letters${SIGN_IN_EMAIL_IN_LETTERS ? ' (this includes the address you sign in with)' : ''}, and your Sepia mailbox. A birth year or date only where a site’s form requires it.`,
     why: 'They cannot find and delete your records without it. This is the service.',
   },
   {
