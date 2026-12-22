@@ -30,7 +30,9 @@ readable in backups taken before it ran until those backups expire (30 days).
 | Sign-in email, and name and picture from Google sign-in | `user` (Better Auth) | no: sign-in looks the address up |
 | Google sign-in tokens | `account` | yes (with `BETTER_AUTH_SECRET`) |
 
-Not stored at all: identity documents, passwords, where or on what device someone signed in.
+Not stored at all: identity documents, passwords, the full IP address or the browser's own string of a sign-in. A
+sign-in session keeps a device label ("Chrome on Mac") and the network part of the address, so a person can
+recognise their own devices; they go when the session ends or the account is deleted.
 
 ## Deleted on a schedule
 
@@ -38,7 +40,7 @@ The retention job runs every day at 07:20 UTC (`pnpm --filter @sepia/api ops ret
 
 | What | Kept for | Then |
 |---|---|---|
-| A listing the person said is **not them** (it describes a stranger): name, age, places, relatives, phones, address of the page, screenshot | 7 days after the answer, so a wrong tap can be undone (`RETENTION_REJECTED_LISTING_DAYS`) | Emptied. Only a keyed hash of the page address stays, so a later scan recognises the page and does not ask again. A later scan stores nothing about it either. |
+| A listing the person said is **not them** (it describes a stranger): name, age, places, relatives, phones, address of the page, screenshot | At once, when the person says so. The daily run also empties any that an older release left, 7 days after the answer (`RETENTION_REJECTED_LISTING_DAYS`) | Emptied. Only a keyed hash of the page address, and digests of its phones and relatives that cannot be read back, stay, so a later scan recognises the page and does not ask again. A later scan stores nothing about it either. |
 | Screenshots of search **results pages** (they show everyone with a similar name) | 30 days (`RETENTION_RESULTS_SCREENSHOT_DAYS`) | Deleted. That the site was searched, and the outcome, stay. |
 | An older screenshot of the person's own listing | until the next scan takes a new one | Replaced: one screenshot per listing. |
 | Amazon's original of an inbound email (SES writes it to its own bucket before the API sees it) | until the API has handled the message, usually seconds | Deleted by the API. Mail for a deleted account or for an address nobody has is deleted the same way and never stored. |

@@ -24,7 +24,7 @@ const clock = [
   { label: 'Letter sent', day: 0 },
   { label: `Deadline`, day: ca.responseDays },
   { label: 'Final notice', day: reminderDay + REMINDER_GRACE_DAYS },
-  { label: 'Ready for a complaint', day: total },
+  { label: 'Complaint packet', day: total },
 ]
 
 const replies = [
@@ -71,7 +71,7 @@ const toc = [
         <h2 class="s__h">Authorization</h2>
         <div class="prose">
           <p>Setup starts with your name, your state, and your city if you like. Before the audit runs or any letter goes out, you sign a one-page authorization that lets Sepia send deletion and opt-out requests in your name and handle the replies. The letters themselves are written in your name.</p>
-          <p>Every email address is confirmed before it can appear in a letter{SIGN_IN_EMAIL_IN_LETTERS ? ': your sign-in address when you sign in, any other with a link. Your sign-in address is always on the list today' : ', with a link sent to that address. The address you sign in with needs no link, and it is listed only if you add it'}. You can pause the agent in Settings at any time, which stops all sending. To withdraw the authorization, write to us and we stop for good.</p>
+          <p>Every email address is confirmed before it can appear in a letter{SIGN_IN_EMAIL_IN_LETTERS ? ': your sign-in address when you sign in, any other with a link. Your sign-in address is always on the list today' : ', with a link sent to that address. The address you sign in with needs no link, and it is listed only if you add it'}. You can pause the agent in Settings at any time, which stops all sending. You can also withdraw the authorization there: that stops all new work at once, and it is recorded.</p>
         </div>
       </section>
 
@@ -112,7 +112,7 @@ const toc = [
       <section id="clock" class="s">
         <h2 class="s__h">The clock</h2>
         <div class="prose"><p>Every request has a due date from the day it was sent. Sepia counts it, and acts the day it passes.</p></div>
-        <figure class="bar" aria-label={`Timeline: letter sent on day 0, deadline on day ${ca.responseDays}, final notice on day ${reminderDay + REMINDER_GRACE_DAYS}, ready for a complaint on day ${total}.`}>
+        <figure class="bar" aria-label={`Timeline: letter sent on day 0, deadline on day ${ca.responseDays}, final notice on day ${reminderDay + REMINDER_GRACE_DAYS}, complaint packet on day ${total}.`}>
           <div class="bar__track" aria-hidden="true">
             {clock.map((c, i) => (
               <div class="bar__seg" style={`flex:${i === 0 ? 0 : c.day - clock[i - 1]!.day}`}>
