@@ -79,7 +79,7 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
       name: s.name,
       domain: s.domain,
       status,
-      note: status === 'not_found' ? 'Nothing found that looks like you.' : status === 'skipped' ? 'This site cannot be searched without an account, so it is not scanned yet.' : '',
+      note: status === 'not_found' ? 'None of the listings we could read is clearly you. That does not prove you are not listed.' : status === 'skipped' ? 'This site cannot be searched without an account, so it is not scanned yet.' : '',
       searchedAt: s.searchable ? state.scannedAt : null,
       resultsScreenshotUrl: s.searchable ? MOCK_SCREENSHOT : null,
       manualOptOut: s.manual,

@@ -17,9 +17,9 @@ from browser_use import Agent, BrowserSession
 from browser_use.llm.openrouter.chat import ChatOpenRouter
 
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
-from .guard import GuardedTools, JobBudget
-from .models import FillRequest, FillResult, FormOutcome, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
-from .prefill import prefill_search_form
+from .guard import challenge_cleared, GuardedTools, JobBudget
+from .models import ListingPage, FillRequest, FillResult, FormOutcome, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
+from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
 from .results import read_results
@@ -258,6 +258,8 @@ async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = N
 	All attempts share the request's one time budget. Only searches move on: they read and change nothing, while a form
 	that may already have been submitted must never be sent twice. Never raises."""
 	started = time.monotonic()
+	if req.readUrls:
+		return await _read_listings(req, settings)
 	tried: list[str] = []
 	for name in dict.fromkeys((settings.provider, *settings.search_fallbacks)):
 		left = int(req.timeoutSeconds - (time.monotonic() - started))
@@ -369,7 +371,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		candidates: list[SearchCandidate] = []
 		for c in kept:
 			listing_shot: str | None = None
-			if session is not None and time.monotonic() < deadline - 10:
+			if session is not None and len(candidates) < req.maxScreenshots and time.monotonic() < deadline - 10:
 				listing_shot = await _listing_screenshot(session, c.listing_url, req.domains)
 			candidates.append(SearchCandidate(listingUrl=c.listing_url, name=c.name, age=c.age, locations=c.locations, relatives=c.relatives, phones=c.phones, screenshot=listing_shot))
 	finally:
@@ -397,6 +399,40 @@ async def _prepare_search_page(session: BrowserSession, req: SearchRequest) -> b
 	except Exception:
 		log.warning('search form prefill failed; the agent will try', exc_info=True)
 	return True
+
+
+_PAGE_TEXT_MAX = 6000
+
+
+async def _read_listings(req: SearchRequest, settings: Settings) -> SearchResult:
+	"""Open listing pages of one site and return what they show. Plain code: nothing is typed, clicked or sent to a
+	model. Pages behind a human check, off the site, or on an opt-out, account or payment address are left out."""
+	started = time.monotonic()
+	pages: list[ListingPage] = []
+	error: str | None = None
+	workdir = Path(tempfile.mkdtemp(prefix='sepia-read-'))
+	provider = make_provider(settings, req.cloudCredentials)
+	try:
+		session = await provider.open(workdir, search_allowed_domains(req.domains), req.timeoutSeconds)
+		await asyncio.wait_for(session.start(), timeout=60)
+		await _block_file_chooser(session)
+		for url in req.readUrls:
+			if time.monotonic() - started > req.timeoutSeconds - 20:
+				break
+			if settings.block_private and await asyncio.to_thread(resolves_privately, url):
+				continue
+			shot = await _listing_screenshot(session, url, req.domains)
+			if shot is None or not await challenge_cleared(session):
+				continue
+			text = await evaluate(session, 'document.body ? document.body.innerText : ""')
+			pages.append(ListingPage(url=url, text=str(text or '')[:_PAGE_TEXT_MAX], screenshot=shot))
+	except Exception as e:
+		error = redact(f'{type(e).__name__}: {e}', settings)[:200]
+		log.error('could not read listings: %s', error)
+	finally:
+		await _close_provider(provider)
+		shutil.rmtree(workdir, ignore_errors=True)
+	return SearchResult(outcome='found' if pages else 'failed', candidates=[], finalUrl=None, screenshot=None, notes=error or f'Read {len(pages)} of {len(req.readUrls)} listing pages.', steps=0, model='', seconds=round(time.monotonic() - started, 1), pages=pages)
 
 
 async def _listing_screenshot(session: BrowserSession, url: str, domains: list[str]) -> str | None:

@@ -9,7 +9,7 @@ import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createPush, type Push } from './push.ts'
-import { createAgentRunner, createBrowserClient, envPeopleSearchMode } from '@sepia/agent'
+import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, type AgentHarness } from '@sepia/agent'
 import { createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MarketingSender } from '@sepia/mail'
 
 export interface Deps {
@@ -25,6 +25,8 @@ export interface Deps {
   mailEvents: MailEventSource | null
   browser: BrowserClient
   agent: AgentRunner
+  /** The model loop for listing research; null without a model key. */
+  harness: AgentHarness | null
   jobs: Jobs
   push: Push
   /** null in self mode. */
@@ -40,6 +42,7 @@ export interface DepsOverrides {
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
   agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean> }) => AgentRunner
+  harness?: AgentHarness
   log?: Logger
   fetch?: typeof fetch
 }
@@ -87,6 +90,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     marketingMail,
     browser,
     agent,
+    harness: overrides.harness ?? (env.raw.OPENROUTER_API_KEY?.trim() ? createPiHarness({ apiKey: env.raw.OPENROUTER_API_KEY.trim() }) : null),
     jobs,
     push,
     auth,

@@ -27,4 +27,5 @@ export {
   type AgentListing,
   type PeopleSearchAgentStore,
 } from './people-search.ts'
+export { researchListings, verifiedFacts, type Researched, type ResearchItem } from './research.ts'
 export { linksIn } from './tools.ts'

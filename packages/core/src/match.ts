@@ -17,6 +17,8 @@ export interface MatchProfile {
   phones?: string[]
   emails?: string[]
   relatives?: string[]
+  /** Phones and relatives shown on listings already known to be this person: they tie other sites' listings to it. */
+  linked?: { phones: string[]; relatives: string[] }
 }
 
 export interface MatchCandidate {
@@ -132,6 +134,8 @@ const digits = (s: string) => s.replace(/\D/g, '').slice(-10)
 export interface MatchOptions {
   /** For turning a birth year into an expected age. */
   now?: number
+  /** Several people on the site share this name: city and age are then not proof enough. */
+  commonName?: boolean
 }
 
 export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: MatchOptions = {}): MatchResult {
@@ -144,7 +148,20 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
   let score = 0
   let strong = false
   let facts = 0
+  /** Facts few namesakes share: a past city, a relative, a phone, an email, a full middle name. */
+  let telling = 0
   let contradiction: string | null = null
+
+  // Middle names: "John A. Smith" is not "John B. Smith".
+  const listedMiddle = nameParts(c.name)?.middle[0]
+  const middles = names.filter((n) => nameStrength(n, c.name) === strength).map((n) => nameParts(n)?.middle[0])
+  if (listedMiddle && middles.length && middles.every((m) => m && m[0] !== listedMiddle[0])) contradiction = `The middle name in "${c.name}" is not yours.`
+  else if (listedMiddle && middles.includes(listedMiddle) && listedMiddle.length > 1) {
+    score += 2
+    facts++
+    telling++
+    reasons.push('Middle name matches.')
+  }
 
   // Age
   if (profile.birthYear && c.age !== null && c.age > 0) {
@@ -156,7 +173,7 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
       facts++
       reasons.push(`Age ${c.age} fits your birth year.`)
     } else if (off >= 3) {
-      contradiction = `Age ${c.age} does not fit your birth year.`
+      contradiction ??= `Age ${c.age} does not fit your birth year.`
     } else {
       reasons.push(`Age ${c.age} is close to yours.`)
     }
@@ -180,6 +197,7 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
     if (hitPast) {
       score += 2
       facts++
+      telling++
       reasons.push(`Lists a city you lived in (${c.locations[listed.indexOf(hitPast)]}).`)
     }
     if (!hitCurrent && !hitPast && hitState) {
@@ -211,13 +229,26 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
   if (relHits.length) {
     score += 2
     facts++
+    telling++
     reasons.push(`Lists ${relHits.length === 1 ? 'a relative' : 'relatives'} you named (${relHits.slice(0, 2).join(', ')}).`)
+  }
+
+  // The same phone or relative as a listing already known to be theirs.
+  const linkedPhones = new Set((profile.linked?.phones ?? []).map(digits).filter((d) => d.length === 10))
+  const sharesPhone = (c.phones ?? []).some((p) => linkedPhones.has(digits(p)))
+  const shared = c.relatives.filter((r) => (profile.linked?.relatives ?? []).some((k) => nameStrength(k, r) === 2))
+  if (!strong && !relHits.length && (sharesPhone || shared.length)) {
+    score += 2
+    facts++
+    telling++
+    reasons.push(sharesPhone ? 'Shows the same phone number as another listing of yours.' : `Shows the same relative as another listing of yours (${shared[0]}).`)
   }
 
   if (strength === 2) score += 1
 
   if (contradiction && !strong) return { verdict: 'no', score, reasons: [...reasons, contradiction] }
   if (contradiction) reasons.push(contradiction)
-  if (strong || (facts >= 2 && strength === 2)) return { verdict: 'match', score, reasons }
+  if (strong || (facts >= 2 && strength === 2 && (telling > 0 || !opts.commonName))) return { verdict: 'match', score, reasons }
+  if (facts >= 2 && opts.commonName) return { verdict: 'possible', score, reasons: [...reasons, 'Several people share this name, so city and age are not enough.'] }
   return { verdict: 'possible', score, reasons: [...reasons, 'Not enough to be sure it is you.'] }
 }

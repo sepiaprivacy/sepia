@@ -80,7 +80,11 @@ class SearchRequest(BaseModel):
 	url: str
 	domains: list[str] = Field(min_length=1, max_length=10)
 	inputs: SearchInputs
-	maxCandidates: int = Field(default=5, ge=1, le=10)
+	maxCandidates: int = Field(default=5, ge=1, le=40)
+	maxScreenshots: int = Field(default=10, ge=0, le=10)
+	"""How many of the first candidates get their own page opened for a screenshot."""
+	readUrls: list[str] = Field(default_factory=list, max_length=10)
+	"""Instead of searching: open these listing pages of the site and return their text and a screenshot. No model."""
 	model: str | None = None
 	cloudCredentials: CloudCredentials | None = None
 	timeoutSeconds: int = Field(default=240, ge=30, le=600)
@@ -114,6 +118,12 @@ class SearchCandidate(BaseModel):
 	screenshot: str | None
 
 
+class ListingPage(BaseModel):
+	url: str
+	text: str
+	screenshot: str | None
+
+
 class SearchResult(BaseModel):
 	outcome: SearchOutcome
 	candidates: list[SearchCandidate]
@@ -123,3 +133,4 @@ class SearchResult(BaseModel):
 	steps: int
 	model: str
 	seconds: float
+	pages: list[ListingPage] = Field(default_factory=list)

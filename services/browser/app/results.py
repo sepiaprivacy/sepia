@@ -32,7 +32,7 @@ _CARDS_JS = r"""
   const named = (box) => new Set(links.filter((a) => box.contains(a) && names(a.innerText || a.getAttribute('aria-label') || '')).map(target));
   const out = [], seen = new Set();
   for (const a of links) {
-    if (seen.has(target(a)) || out.length >= 40) continue;
+    if (seen.has(target(a)) || out.length >= 60) continue;
     let box = a, best = null;
     for (let i = 0; i < 8 && box && box !== document.body; i++, box = box.parentElement) {
       const text = box.innerText || '';

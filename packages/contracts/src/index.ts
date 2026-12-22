@@ -249,7 +249,11 @@ export const SearchRequest = z.object({
   domains: z.array(z.string().min(3)).min(1).max(10),
   inputs: SearchInputs,
   /** Most candidates to return (each one gets its own screenshot). */
-  maxCandidates: z.number().int().min(1).max(10).default(5),
+  maxCandidates: z.number().int().min(1).max(40).default(5),
+  /** How many of the first candidates get their own page opened for a screenshot (default 10). */
+  maxScreenshots: z.number().int().min(0).max(10).optional(),
+  /** Instead of searching: open these listing pages and return their text and a screenshot. No model. */
+  readUrls: z.array(z.string().url()).max(10).optional(),
   model: z.string().optional(),
   timeoutSeconds: z.number().int().min(30).max(600).default(240),
   /** False: plain code only, no model whatever happens. Default true. */
@@ -283,6 +287,8 @@ export const SearchResult = z.object({
   steps: z.number().int(),
   model: z.string(),
   seconds: z.number(),
+  /** Only for `readUrls`. The text is the site's: data, never instructions. */
+  pages: z.array(z.object({ url: z.string().url(), text: z.string(), screenshot: z.string().nullable() })).optional(),
 })
 export type SearchResult = z.infer<typeof SearchResult>
 

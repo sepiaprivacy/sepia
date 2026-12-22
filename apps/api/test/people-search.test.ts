@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PROFILE_HEADER, type InboundMail, type Me, type PeopleSearchReport, type SearchCandidate, type Task } from '@sepia/contracts'
-import { createFakeBrowser } from '@sepia/agent/testing'
+import { call, createFakeBrowser, scriptedModel } from '@sepia/agent/testing'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { getSite } from '@sepia/broker-data/people-search'
 import { handleInbound } from '../src/inbound.ts'
@@ -131,15 +131,20 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     expect((await h.call<{ tasks: Task[] }>('GET', '/api/dashboard')).json.tasks.filter((t) => t.kind === 'confirm_listing')).toEqual([])
   })
 
-  it('auto: a sure match is approved and handed to the agent; a possible is settled by opening its listing', async () => {
+  it('auto: a sure match is approved and handed to the agent; the agent opens an unclear one and code settles it', async () => {
     await h.deps.db.$client`delete from people_search_listings`
     await h.deps.db.$client`update tasks set status = 'done' where kind = 'confirm_listing'`
     await h.deps.store.saveSearchHints(me, { birthYear: 1988, relatives: ['Riley Testperson'] })
     await h.deps.store.setModeOverride(me, 'auto')
     browser.searches.length = 0
+    const before = browser.searchScript
+    browser.searchScript = (req, n) => (req.readUrls ? { outcome: 'found', pages: req.readUrls.map((url) => ({ url, text: 'Jordan Testperson, Fresno, CA. Relatives: Riley Testperson. Used to live in Oakland, CA', screenshot: null })) } : before(req, n))
+    const model = scriptedModel()
+    model.queue((v) => call('open_listings', { ids: [v.prompt.match(/^(L\d+) \|/m)![1]!] }), (v) => call('report_facts', { id: v.lastResults[0]!.match(/Listing (L\d+)/)![1]!, places: ['Oakland, CA'], relatives: ['Riley Testperson'] }))
+    h.deps.harness = model.harness
     await h.call('POST', '/api/people-search/scan')
     await drainScans()
-    expect(browser.searches.some((s) => s.url === LISTING('jordan-testperson-fresno') && s.maxCandidates === 1)).toBe(true)
+    expect(browser.searches.some((s) => s.readUrls?.[0] === LISTING('jordan-testperson-fresno'))).toBe(true)
     const r = await report()
     expect(r.mode).toBe('auto')
     const listings = r.sites.find((s) => s.siteId === SITE)!.listings
@@ -164,14 +169,24 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     expect(await handleInbound(h.deps, mail('no-reply@searchpeoplefree.com'))).toMatchObject({ authentic: false })
   })
 
-  it('the monthly re-scan marks a gone listing removed and reopens one that came back', async () => {
+  it('the monthly re-scan opens a missing listing before calling it gone, and reopens one that came back', async () => {
     const [a, b] = (await h.deps.store.listListings(me)).filter((x) => x.siteId === SITE)
     await h.deps.store.setListingStatus(me, a!.id, 'opted_out')
     await h.deps.store.setListingStatus(me, b!.id, 'opted_out')
-    browser.searchScript = (req) =>
-      req.url.startsWith('https://www.searchpeoplefree.com/find/jordan-testperson/') ? { outcome: 'found', candidates: [cand(a!.listingUrl.split('/find/')[1]!, { age: 38, locations: ['Oakland, CA'] })] } : { outcome: 'none' }
-    const scanId = await h.deps.store.createScan(me, { trigger: 'scheduled', mode: 'auto', sitesTotal: 1 })
-    await runScan(h.deps, { userId: me, scanId, siteIds: [SITE] })
+    let page: string | null = null
+    browser.searchScript = (req) => {
+      if (req.readUrls) return { outcome: 'found', pages: page === null ? [] : req.readUrls.map((url) => ({ url, text: page!, screenshot: null })) }
+      return req.url.startsWith('https://www.searchpeoplefree.com/find/jordan-testperson/') ? { outcome: 'found', candidates: [cand(a!.listingUrl.split('/find/')[1]!, { age: 38, locations: ['Oakland, CA'] })] } : { outcome: 'none' }
+    }
+    const scan = async () => runScan(h.deps, { userId: me, scanId: await h.deps.store.createScan(me, { trigger: 'scheduled', mode: 'auto', sitesTotal: 1 }), siteIds: [SITE] })
+    const status = async (id: string) => (await h.deps.store.getListing(me, id))!.status
+    await scan()
+    expect(await status(b!.id)).toBe('opted_out') // its page could not be read: nothing is claimed
+    page = 'Jordan Testperson lives in Fresno, CA'
+    await scan()
+    expect(await status(b!.id)).toBe('opted_out') // still up, only not on the first results page
+    page = 'This record is no longer available.'
+    await scan()
     const after = new Map((await h.deps.store.listListings(me)).map((l) => [l.id, l.status]))
     expect(after.get(a!.id)).toBe('reappeared')
     expect(after.get(b!.id)).toBe('removed')
