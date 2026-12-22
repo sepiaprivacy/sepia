@@ -19,7 +19,12 @@ export default function AuthCallback() {
   const { c } = useTheme()
   const params = useLocalSearchParams<{ cookie?: string; error?: string; next?: string }>()
   const session = useSession()
-  const [failed, setFailed] = useState<string | null>(params.error ? 'That sign-in link has expired or was already used.' : null)
+  // too_many_signups: the API's limit on new accounts from one network address in a day (apps/api/src/auth.ts). The
+  // link itself was fine, so asking for another would only fail the same way.
+  const tooMany = params.error === 'too_many_signups'
+  const [failed, setFailed] = useState<string | null>(
+    tooMany ? 'Too many new accounts were started from this network today. Try again tomorrow, or on another network.' : params.error ? 'That sign-in link has expired or was already used.' : null,
+  )
 
   useEffect(() => {
     if (params.cookie) void acceptCallbackCookie(params.cookie).catch(() => setFailed('Could not finish signing in.'))
@@ -48,7 +53,7 @@ export default function AuthCallback() {
         <Text variant="title" center>
           {failed}
         </Text>
-        <Button label="Send a new link" onPress={() => router.replace('/sign-in')} />
+        <Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} onPress={() => router.replace('/sign-in')} />
       </View>
     )
   }
