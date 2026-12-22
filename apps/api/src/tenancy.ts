@@ -21,6 +21,8 @@ export type Vars = {
     userId: string
     /** The profile this request acts on. Every customer route uses this, never a client-supplied id. */
     profileId: string
+    /** The sign-in session of this request (absent in self mode). Push registrations are tied to it. */
+    sessionId?: string
   }
 }
 

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Dashboard, InboundMail, Me, RequestDetail, Task } from '@sepia/contracts'
 import { transition, type Request, type RequestState } from '@sepia/core'
 import { BROKERS, STATES } from '../src/views.ts'
@@ -59,7 +59,9 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Someone Else', agree: true })).status).toBe(400)
     me = (await h.call<Me>('POST', '/api/onboarding/authorize', { signedName: 'jordan  lee', agree: true }, { 'user-agent': 'vitest', 'x-forwarded-for': '203.0.113.9, 10.0.0.1' })).json
     expect(me.customer?.authorizedAt).toEqual(expect.any(Number))
-    expect(me.customer?.mailbox).toMatch(/^jordan\.lee\.[0-9a-f]{4}@mail\.localhost$/)
+    // A random address: nothing of "Jordan Lee" in it, so the database, mail logs and brokers' systems show no name.
+    expect(me.customer?.mailbox).toMatch(/^m[0-9a-f]{10}\.[0-9a-f]{4}@mail\.localhost$/)
+    expect(me.customer?.mailbox).not.toMatch(/jordan|lee/)
     expect(me.customer?.onboardingStep).toBe('approve')
     const auth = (await h.deps.store.getCustomer(userId))!.authorization
     expect(auth).toMatchObject({ signedName: 'jordan  lee', ip: '203.0.113.9', userAgent: 'vitest', version: expect.any(String) })
@@ -148,8 +150,13 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     const mail: InboundMail = { to: mailbox, from: 'x@unknown.example', subject: 'hello', text: 'hi', messageId: '<ses-1@unknown.example>', references: [], spf: 'pass', dkim: 'pass', receivedAt: Date.now(), raw: '' }
     const res = await h.call('POST', '/api/inbound/ses', { mails: [mail, { ...mail, to: 'nobody@mail.localhost', messageId: '<ses-2@x>' }] })
     expect(res.json).toMatchObject({ ok: true, received: 2, stored: 1 })
-    const sub = await h.call('POST', '/api/inbound/ses', { Type: 'SubscriptionConfirmation', SubscribeURL: 'https://evil.example/confirm', TopicArn: 'arn' })
-    expect(sub.status).toBe(400)
+    // A subscription request is the mail driver's to verify and confirm (packages/mail ses.ts checks Amazon's
+    // signature first). The route itself never opens a URL a caller sent.
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    const sub = await h.call('POST', '/api/inbound/ses', { Type: 'SubscriptionConfirmation', SubscribeURL: 'https://sns.us-east-1.amazonaws.com/confirm', TopicArn: 'arn' })
+    expect(sub.json).toMatchObject({ ok: true, received: 0 })
+    expect(fetched).not.toHaveBeenCalled()
+    fetched.mockRestore()
   })
 
   it('tasks: push on creation, resolve wakes the agent', async () => {
@@ -159,7 +166,9 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     await new Promise((r) => setTimeout(r, 50))
     expect(pushes).toHaveLength(1)
     expect(pushes[0]!.url).toBe('https://exp.host/--/api/v2/push/send')
-    expect(pushes[0]!.body[0]).toMatchObject({ to: 'ExponentPushToken[xyz123]', title: 'Use your old address?', data: { taskId } })
+    // What leaves for Expo, Apple and Google is the same fixed text for every task: nothing of the task itself.
+    expect(pushes[0]!.body[0]).toEqual({ to: 'ExponentPushToken[xyz123]', title: 'Sepia needs you', body: 'Your agent has a question. Open Sepia to answer.', sound: 'default', data: { taskId, ref: null, kind: 'question' } })
+    expect(JSON.stringify(pushes[0]!.body)).not.toMatch(/old address|broker asks/i)
 
     const done = (await h.call<Task>('POST', `/api/tasks/${taskId}/resolve`, { answer: 'Yes' })).json
     expect(done).toMatchObject({ id: taskId, status: 'done' })

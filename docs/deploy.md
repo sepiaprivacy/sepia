@@ -2,13 +2,23 @@
 
 Production is one Lightsail instance running `docker-compose.prod.yml`: Caddy (HTTPS, web app), api, browser,
 postgres and a backup container. The api and browser images are the same ones you run locally. Every push to `main`
-builds the images, pushes them to GHCR and restarts the server.
+runs the checks, and only when they pass builds the images, pushes them to GHCR and restarts the server.
 
 ```
- push to main ──▶ GitHub Actions ──build──▶ ghcr.io/<owner>/<repo>-{api,browser,web,backup}:<sha>
-                         │
+ push to main ──▶ GitHub Actions ──checks──▶ build ──▶ ghcr.io/<owner>/<repo>-{api,browser,web,backup}:<sha>
+                         │   (ci.yml)
                          └─ssh──▶ Lightsail /opt/sepia/deploy.sh <sha> ──▶ docker compose pull && up -d
 ```
+
+**The checks** (`.github/workflows/ci.yml`): type check, every unit test against a Postgres service, the browser
+service's tests, shellcheck, `scripts/check-compose.sh` and a backup-and-restore drill. They run on every pull
+request and every branch push too. A failed check, build or deploy fails the workflow and GitHub emails whoever
+pushed. To make the checks binding for everyone, protect `main` (Settings → Branches → add a rule: require a pull
+request and the status checks `type check and unit tests`, `browser service tests` and `compose, shell scripts and
+the backup drill`). That setting lives in GitHub, not in this repository.
+
+If a new release does not come up healthy, `deploy.sh` starts the release that was running before and exits with
+an error. The database is not rolled back.
 
 ## First deploy
 
@@ -25,10 +35,12 @@ builds the images, pushes them to GHCR and restarts the server.
    openssl rand -hex 24      # POSTGRES_PASSWORD
    openssl rand -hex 32      # BETTER_AUTH_SECRET
    openssl rand -base64 32   # ENCRYPTION_KEY — also store it in your password manager
+   openssl rand -hex 32      # BACKUP_PASSPHRASE — required; store it in your password manager too
    scp production.env ubuntu@<ip>:/opt/sepia/.env
    ssh ubuntu@<ip> chmod 600 /opt/sepia/.env
    ```
    Staging first: set `MAIL_REDIRECT_TO=you@yourmail` so no letter reaches a broker.
+   Set `OPERATOR_EMAIL` to the address that should hear when something breaks (see "When something is wrong").
 4. **GitHub settings** (repository → Settings → Secrets and variables → Actions):
 
    | Kind | Name | Value |
@@ -38,7 +50,7 @@ builds the images, pushes them to GHCR and restarts the server.
    | Variable | `DEPLOY_USER` | optional, default `ubuntu` |
    | Secret | `LIGHTSAIL_HOST` | the static IP |
    | Secret | `LIGHTSAIL_SSH_KEY` | private key matching `ssh_public_key` (contents of `~/.ssh/sepia`) |
-   | Secret | `LIGHTSAIL_KNOWN_HOSTS` | optional, recommended: output of `ssh-keyscan -t ed25519 <ip>` |
+   | Secret | `LIGHTSAIL_KNOWN_HOSTS` | required: output of `ssh-keyscan -t ed25519 <ip>`, after comparing its fingerprint with the one in the Lightsail console. The deploy job stops without it: it will not send the deploy key to a server it cannot identify |
 
    The workflow uses the built-in `GITHUB_TOKEN` to push to GHCR and to pull on the server for the length of the
    deploy; no registry secret is needed. Create a GitHub environment named `production` if you want manual approval
@@ -152,6 +164,7 @@ All on the server, in `/opt/sepia`:
 alias dc='docker compose --env-file .env --env-file release.env -f docker-compose.prod.yml'
 dc ps                              # status and health
 dc logs -f --tail 100 api          # logs (rotated: 10 MB × 5 per container)
+dc exec -T api pnpm -s --filter @sepia/api ops status   # health check and the hold switch ("When something is wrong")
 ./deploy.sh                        # re-deploy the current release (e.g. after editing .env)
 ./deploy.sh <older-commit-sha>     # roll back
 dc exec postgres psql -U sepia # database shell
@@ -197,42 +210,151 @@ yet; until then, the owner tests with an account that already exists.
 
 ## Backups
 
-The `backup` container runs `pg_dump` every night at 03:17 UTC (`BACKUP_SCHEDULE`) and streams it to
-`s3://<files bucket>/backups/sepia-<timestamp>.dump` (SSE-S3 encrypted; also AES-256 client-side when
-`BACKUP_PASSPHRASE` is set). S3 deletes backups after 30 days.
+The `backup` container runs `pg_dump` every night at 03:17 UTC (`BACKUP_SCHEDULE`), encrypts the dump with
+`BACKUP_PASSPHRASE` (AES-256) and streams it to `s3://<files bucket>/backups/sepia-<timestamp>.dump.enc`. Nothing
+is written to the server's disk. S3 deletes backups after 30 days.
+
+- **The passphrase is required.** The stack does not start without it and `backup.sh` refuses to run without it,
+  so a dump never leaves the server readable. Whoever can read the bucket cannot read the database.
+- **Keep `BACKUP_PASSPHRASE` and `ENCRYPTION_KEY` outside the server**, in a password manager. Without the first
+  no backup can be restored. Without the second a restored database cannot be read.
+- **Each run reports itself** in the database (`ops_state`, key `heartbeat:backup`). The health check emails
+  `OPERATOR_EMAIL` when a run failed or the last good backup is older than 26 hours.
+- The API container never sees the passphrase or the backup job's AWS key.
 
 This is the promise behind account deletion (docs/ARCHITECTURE.md 6d): deleted accounts are removed from the live
 database and files at once, and leave the backups when they expire, so within 30 days. Do not raise
 `backup_retention_days` without changing that promise (the API reports `BACKUP_RETENTION_DAYS`, default 30, to the
-app). If you restore a backup, deletions made after its timestamp are undone: re-run them.
+app).
 
 ```sh
 dc run --rm backup now                        # back up right now
+dc run --rm backup drill                      # rehearse a restore (below)
 dc logs backup                                # last runs
 aws s3 ls s3://<files bucket>/backups/        # from your laptop (admin credentials)
 ```
 
-Keep `ENCRYPTION_KEY` (and `BACKUP_PASSPHRASE`) outside the server too: the PII columns in a dump cannot be read
-without it.
+### Rehearse a restore
+
+A backup nobody has restored is a hope, not a backup. The drill dumps the database exactly as the nightly job does,
+restores the dump into a new throwaway database on the same server, compares every table, checks that a wrong
+passphrase cannot read the dump, and drops the throwaway database. It only reads the real one.
+
+```sh
+# on the server (uses the real passphrase, so it proves that passphrase works)
+dc run --rm -e DRILL_STRICT=0 backup drill
+# on a laptop, against the local stack or any DATABASE_URL
+scripts/restore-drill.sh
+```
+
+`DRILL_STRICT=0` accepts row counts that moved while the drill ran, which they do on a database in use. It needs
+room for one dump and one more copy of the database. It ends with `drill: PASSED` or a line saying what differed.
+Run it before the first paying customer and after every change to `deploy/backup/`; CI runs it on every push
+against a small database.
 
 ### Restore a backup
 
-```sh
-# on your laptop, with admin AWS credentials
-aws s3 cp s3://<files bucket>/backups/sepia-20261221T031700Z.dump .
-# only if it ends in .enc:
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in sepia-….dump.enc -out sepia.dump
-scp sepia.dump ubuntu@<ip>:/tmp/
+The backup job's AWS key can only write, and the app's key cannot read `backups/` at all, so a restore needs your
+own admin AWS credentials. Do these in order.
 
-# on the server
+```sh
+# 1. On the server, while the old database still answers: note who deleted their data since the backup.
+#    The file holds keyed hashes of deleted profile ids (p:) and mailboxes (m:). No ids, no addresses.
+dc exec -T api pnpm -s --filter @sepia/api ops tombstones > tombstones.txt
+
+# 2. Hold outgoing letters for the whole restore (in .env, so the restored database starts held too), stop the
+#    API, and move the old database aside. It is your way back.
+echo 'OUTBOUND_PAUSED=1' >> .env
 dc stop api
-dc exec -T postgres pg_restore -U sepia -d sepia --clean --if-exists --no-owner < /tmp/sepia.dump
-dc start api
-rm /tmp/sepia.dump
+dc exec postgres psql -U sepia -d postgres -c 'alter database sepia rename to sepia_before_restore'
+dc exec postgres psql -U sepia -d postgres -c 'create database sepia'
+
+# 3. Restore. The dump is streamed from S3, decrypted and loaded; it never lands on a disk.
+#    AWS_* here are your admin credentials, for this one command.
+dc run --rm -e AWS_ACCESS_KEY_ID=... -e AWS_SECRET_ACCESS_KEY=... -e AWS_SESSION_TOKEN=... \
+  backup restore s3://<files bucket>/backups/sepia-20261221T031700Z.dump.enc
+
+# 4. Start the API again (it applies any newer migrations; letters stay held), then delete again everyone who
+#    had deleted their data after the backup was taken, whether or not they ever had a Sepia mailbox (someone who
+#    only ran the free audit has none and is found by the hash of their id). Their data must not come back.
+dc up -d api
+dc cp tombstones.txt api:/tmp/tombstones.txt
+dc exec -T api pnpm -s --filter @sepia/api ops redo-deletions /tmp/tombstones.txt
+
+# 5. Look. When it is right, take the OUTBOUND_PAUSED=1 line out of .env again and let letters go. Turns that
+#    were skipped while held (new mail, timers that came due) are queued again by the health check, within 10
+#    minutes of the restart; everything else follows at the next daily run.
+dc exec -T api pnpm -s --filter @sepia/api ops status
+sed -i '/^OUTBOUND_PAUSED=1$/d' .env && ./deploy.sh
+# when you are sure: dc exec postgres psql -U sepia -d postgres -c 'drop database sepia_before_restore'
 ```
 
-Test a restore once a quarter: run the stack locally (`scripts/dev.sh`), and restore into the local Postgres with
-the same `pg_restore` line using `docker compose exec -T postgres`.
+What a restore loses: everything after the backup was taken, up to 24 hours. Letters sent in that window are
+unknown to the restored database and may be sent again; replies received in that window are gone from it (the
+agent's files in S3 are not rolled back). If the old database is lost entirely, step 1 is impossible, and the
+deletions since the backup cannot be redone from anything Sepia keeps. A profile deleted before the release that
+added the `p:` lines is in the file only if it had a mailbox.
+
+### After deploying a release that encrypts more
+
+A release that starts encrypting a column encrypts what it writes from then on. Rows written before stay readable
+until this is run, once, after the deploy (it can run while the API is up, and running it again changes nothing):
+
+```sh
+dc exec -T api pnpm -s --filter @sepia/api ops encrypt-existing
+# {"tasks":12,"events":340,"formRuns":8,"messages":51,"authorizations":3}   rows changed, by table
+```
+
+It covers cards (title, text, answer), activity lines and their data, form-run notes and final addresses, message
+sender, recipient, subject, text and quote, and the authorization's signed name, IP address and browser. Backups
+taken before it ran still hold the readable rows until they expire.
+
+## When something is wrong
+
+**You are told.** Every 10 minutes the API checks itself and emails `OPERATOR_EMAIL` (through the same mail path as
+sign-in links) when something is wrong: once when a problem starts, again every 12 hours while it lasts, and once
+when everything is fine again. It reports: background jobs that failed for good or hang; the daily run not
+happening; model errors (key, credit, provider); letters that failed to send; an AI spend cap reached; a run of
+errors in the API log; no inbound mail or no delivery reports arriving; a failed or missing backup; the browser
+service not answering; the disk filling up; and the hold switch still being on. Alerts carry counts, queue names
+and times, never a customer.
+
+```sh
+dc exec -T api pnpm -s --filter @sepia/api ops status     # what the check sees right now
+dc exec -T api pnpm -s --filter @sepia/api ops check      # run it now and email
+dc exec -T api pnpm -s --filter @sepia/api removals       # which brokers and sites removal is stuck on
+```
+
+The check runs inside the API, so it cannot tell you that the whole server is down or that mail itself is broken.
+For that, point an uptime monitor outside the server at `https://api.<domain>/api/health` and have it alert a
+different address or your phone. That is the one piece this repository cannot provide.
+
+**Stop outgoing letters at once** (a wrong template, a bad release, anything going out in customers' names that
+should not):
+
+```sh
+dc exec -T api pnpm -s --filter @sepia/api ops hold-letters on "why"
+```
+
+Within 5 seconds no letter leaves, no web form is started and no agent turn starts. A turn that is already
+running stops before its next step. Inbound mail is still received, checked and stored, customers can still sign
+in, and people-search scans still search (a scan submits nothing).
+
+What was due stays due. A reminder, final notice or answer to a broker that the hold refuses is not recorded as
+sent or as failed: the request goes back to where it was. Every turn that was skipped or stopped is remembered
+with what woke it (new mail, a timer, an answer). `ops hold-letters off` queues those turns again and wakes every
+active customer. If the API cannot be reached, set `OUTBOUND_PAUSED=1` in `.env` and run `./deploy.sh`; when you
+take the line out again and redeploy, the health check queues the remembered turns within 10 minutes.
+
+What the switch cannot stop: a letter already handed to the mail provider, and a web form the browser was
+already filling when the switch was thrown (one form, a few minutes at most). Nothing new starts after it.
+
+**If the server may have been broken into:** hold letters, then treat every secret in `.env` as known. Rotate the
+Postgres password, `BETTER_AUTH_SECRET` (signs everyone out), the Postmark, OpenRouter, RevenueCat and AWS keys
+(`tofu apply -replace` the two IAM access keys) and the deploy SSH key. `ENCRYPTION_KEY` and `BACKUP_PASSPHRASE`
+cannot be rotated yet: there is no tool to re-encrypt existing rows, so data and backups written before stay
+readable to whoever copied the old key. Tell affected customers what was exposed; the law of most states sets a
+deadline for that.
 
 ## Resource limits
 
@@ -257,7 +379,14 @@ instance (see [costs.md](costs.md#scaling)).
 - SSH: keys only, root login off, fail2ban on. To restrict SSH to your IP, set `ssh_allowed_cidrs` in OpenTofu —
   but GitHub-hosted runners deploy over SSH from changing addresses, so you would need a self-hosted runner or the
   published GitHub IP ranges.
-- The browser container gets only `OPENROUTER_API_KEY` and `BROWSER_MODEL`, never database, mail or AWS secrets:
-  it visits untrusted websites.
+- The browser container gets only its own settings (the model key, the model, where the browser runs), never
+  database, mail or AWS secrets: it visits untrusted websites. It shares a Docker network with the API only, so it
+  has no route to Postgres, and it runs with every Linux capability dropped. `scripts/check-compose.sh` fails if a
+  secret reaches it.
+- Encryption protects what leaves the server: a stolen backup or a copied bucket shows no names, addresses, letters
+  or replies (docs/retention.md lists what is encrypted and what is not). It does not protect against a break-in on
+  the server itself, where the key sits next to the data.
+- A session is accepted only as the cookie signed with `BETTER_AUTH_SECRET`; a token read from the database does
+  not sign anyone in. Sign-in link tokens are stored hashed.
 - Ubuntu installs security updates daily and reboots at 04:30 UTC when a kernel update requires it; containers come
   back with `restart: unless-stopped`.

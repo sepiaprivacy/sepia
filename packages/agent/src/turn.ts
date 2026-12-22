@@ -98,6 +98,7 @@ export function effectContext(turn: Turn, request: Request, agentRunning = true)
     profile: turn.profile,
     broker,
     request,
+    before: request,
     now: turn.now,
     agentRunning,
     onWake: (at) => turn.wakes.push(at),

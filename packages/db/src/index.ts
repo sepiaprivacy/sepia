@@ -1,10 +1,13 @@
 export * as schema from './schema.ts'
 export * as authSchema from './auth-schema.ts'
 export { normalizeListingUrl, type ListingDetails, type ListingRecord, type OptOutRecord, type PeopleSearchStore, type ScanRecord, type SearchHints, type SiteResultRecord } from './people-search.ts'
-export { createDb, closeDb, runMigrations, migrationsFolder, fullSchema, type Db } from './client.ts'
+export { createDb, createPinnedConnection, closeDb, runMigrations, migrationsFolder, fullSchema, type Db } from './client.ts'
 export { createCipher, plaintextCipher, isEncrypted, parseKey, type Cipher } from './crypto.ts'
+export { heartbeatKey, type OpsCounts, type OpsState, type OpsStore, type QueueHealth } from './ops.ts'
+export { type RetentionStore } from './retention.ts'
 export {
   createStore,
+  PROFILE_LINK_EVENTS,
   referencesFromRaw,
   type AppStore,
   type Authorization,

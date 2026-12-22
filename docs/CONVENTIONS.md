@@ -31,6 +31,15 @@
 | `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("Your audit found N listings"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
 | `MARKETING_BETA_FREE_SEGMENT` | api | Testing only. `1`: while `BILLING_MODE=beta`, accounts without a bought plan count as free for the `free_not_upgraded` segment |
 | `OPENROUTER_API_KEY` | agent, browser | |
+| `OPENROUTER_PROVIDERS` | agent, browser | Allow-list of model providers, comma-separated OpenRouter slugs (`anthropic,google-vertex`). Empty: any provider that meets the data rules. Every request always carries `data_collection: deny` |
+| `OPENROUTER_ZDR` | agent, browser | `off` drops the "zero data retention endpoints only" rule (for a model with no such endpoint). Default on |
+| `INBOUND_TRUST_STORED_VERDICTS` | api (cloud) | `1`: mail collected from the inbound bucket after an outage is checked against the `Authentication-Results: amazonses.com` header SES stores with it, so the agent can act on it. Default off: such mail is kept and shown to the customer as unverified. Turn on only after checking a real stored message (`apps/api/src/inbound-copy.ts`) |
+| `OPERATOR_EMAIL` | api | Where the health check emails alerts. Empty: alerts only reach the log (an error is logged at every start in cloud) |
+| `OUTBOUND_PAUSED` | api | `1`: hold every outgoing letter and web form and stop agent turns; inbound mail is still received. Without a restart: `pnpm --filter @sepia/api ops hold-letters on` |
+| `OPS_ALERT_REPEAT_HOURS`, `OPS_INBOUND_SILENT_HOURS`, `OPS_BACKUP_MAX_AGE_HOURS`, `OPS_DISK_MAX_PERCENT`, `OPS_ERRORS_PER_HOUR`, `OPS_EXPECT_BACKUP` | api | Health check thresholds (defaults 12, 72, 26, 85, 3; the backup check is on in cloud) |
+| `RATE_LIMIT_SIGN_IN_PER_EMAIL`, `_SIGN_IN_PER_IP`, `_SIGN_UPS_PER_IP`, `_EMAILS_PER_LOGIN`, `_EMAILS_PER_ADDRESS`, `_SCANS_PER_LOGIN` | api | Rate limits (defaults 5 per 15 min, 60 per hour, 50 per day, 20 per hour, 5 per day, 8 per day). `apps/api/src/limits.ts` |
+| `RETENTION_REJECTED_LISTING_DAYS`, `RETENTION_RESULTS_SCREENSHOT_DAYS` | api | Days before a "not me" listing is emptied (7) and a results-page screenshot is deleted (30). [retention.md](retention.md) |
+| `BACKUP_PASSPHRASE` | backup | Required in production: dumps are encrypted with it before upload. `BACKUP_UNENCRYPTED=yes` is the only way to run `backup.sh` without one |
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
 | `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
 | `BROWSER_BLOCK_PRIVATE` | browser | `true` in production: refuse a site whose address is loopback, private or cloud metadata. Off by default, so local fixtures work |
@@ -80,6 +89,10 @@
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
 - `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
+- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing`
+  (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
+- `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
+  `scripts/check-compose.sh` checks the compose files keep secrets from the browser
 - `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @sepia/app web` / `ios` / `android`; `expo export -p web` builds the static web app
 
 ## Rules
@@ -90,6 +103,11 @@
 - Letters are only ever produced by `@sepia/core` `letter()`. Models never write legal text.
 - Never upload or request identity documents. Never open links from mail unless `core.linkAllowed()` says so.
 - Every action that changes a request goes through `core.transition()` and writes an `events` row.
+- An event's `kind` is readable in the database (the operator's counts use it); its `summary` and `data` are encrypted.
+  Never put personal data in a kind. An event whose data names another profile's id must be listed in
+  `PROFILE_LINK_EVENTS` (packages/db/src/store.ts), so account deletion can remove the id.
+- Error-level log messages are fixed strings (details go in fields): the health check counts them by message and may
+  put the message in an alert email.
 - Commit messages end with:
   ```
   Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>

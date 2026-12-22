@@ -102,9 +102,9 @@ variable "subscribe_api_to_sns" {
 }
 
 variable "inbound_retention_days" {
-  description = "Days raw inbound mail stays in the SES inbound bucket (the API copies what it needs as evidence)."
+  description = "Days an inbound message may stay in the SES inbound bucket. The API deletes each one as soon as it has handled it; this is the outer limit for mail it never handled (it was down, or the message was for nobody)."
   type        = number
-  default     = 90
+  default     = 7
 }
 
 variable "backup_retention_days" {

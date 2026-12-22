@@ -188,13 +188,17 @@ Guardrails, before anything ships:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Zero-data-retention model providers only for customer data, stated on the security page | next | Practise what we preach |
+| Zero-data-retention model providers only for customer data, stated on the security page | built (the page is next) | Every request to OpenRouter says no data collection and zero retention, with an optional provider allow-list (`OPENROUTER_PROVIDERS`). The security page does not name the providers yet |
 | Local model option for self-hosters (e.g. Ollama) | later | |
-| Delete inbound broker mail when an account is deleted, not at the 90-day expiry | next | |
+| Delete inbound broker mail when an account is deleted, not at the 90-day expiry | built | Amazon's original of each message is deleted as soon as the API has handled it; the bucket keeps unhandled mail 7 days (docs/retention.md) |
 | Separate browser workers from the API server as volume grows | later | Browser sessions are the heaviest load |
 | Sending reputation: bounce and complaint dashboards, per-domain warm-up, more letter domains if needed | next | |
-| Error tracking, uptime checks, a status page | next | |
-| Restore-from-backup drill | next | Backups run nightly; never tested |
+| Alerts to the operator: failed jobs, model errors, silent mail webhooks, missing backup, full disk | built | `ops-check` every 10 minutes emails `OPERATOR_EMAIL` (docs/deploy.md "When something is wrong") |
+| An uptime check from outside the server, a status page | next | The built-in check cannot report that the server itself is down |
+| Restore-from-backup drill | built | `backup drill` on the server, `scripts/restore-drill.sh` locally, and in CI. Run it on production before the first paying customer |
+| Tests and type check before every deploy | built | `.github/workflows/ci.yml`; protecting `main` is a GitHub setting |
+| Key rotation: re-encrypt rows and files under a new `ENCRYPTION_KEY` | next | Without it a leaked key cannot be replaced |
+| Collect inbound mail that arrived while the API was down | built | Amazon retries for about an hour; after that the API reads what is left in the inbound bucket itself (`apps/api/src/inbound-copy.ts`). Such mail is unverified unless `INBOUND_TRUST_STORED_VERDICTS=1`, which waits for a check against a real SES object |
 | Cost per customer per month (models, browser time, email) tracked | next | Keeps $69/year honest |
 | Independent security review before paid launch | later | |
 | zod 4 migration | later | |

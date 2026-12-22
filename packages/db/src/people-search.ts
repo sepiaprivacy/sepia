@@ -136,7 +136,7 @@ export function normalizeListingUrl(url: string): string {
 export function createPeopleSearchStore(
   db: Db,
   cipher: Cipher,
-  files: { put(key: string, data: Uint8Array): Promise<string | null> },
+  files: { put(key: string, data: Uint8Array): Promise<string | null>; delete?(key: string): Promise<void> },
   now: () => number,
   defaultMode: PeopleSearchMode,
 ): PeopleSearchStore {
@@ -269,14 +269,26 @@ export function createPeopleSearchStore(
         .select()
         .from(peopleSearchListings)
         .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.siteId, l.siteId), eq(peopleSearchListings.listingKey, listingKey)))
+      if (existing?.status === 'rejected') {
+        // The person said this listing is not them. It describes a stranger, so nothing about it is stored again:
+        // no details, no screenshot. Only that it was seen (the row keeps the keyed hash, so it is not asked again).
+        await db
+          .update(peopleSearchListings)
+          .set({ lastScanId: l.scanId, lastSeenAt: l.now })
+          .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, existing.id)))
+        return { listing: (await getListing(userId, existing.id))!, created: false, previous: 'rejected' }
+      }
       const listingId = existing?.id ?? id('lst')
-      const screenshotKey = (await shot(userId, `${listingId}-${l.now}`, l.screenshot)) ?? existing?.screenshotKey ?? null
+      const fresh = await shot(userId, `${listingId}-${l.now}`, l.screenshot)
+      const screenshotKey = fresh ?? existing?.screenshotKey ?? null
       const details = encJson(l.details)
       if (existing) {
         await db
           .update(peopleSearchListings)
           .set({ details, verdict: l.verdict, screenshotKey, lastScanId: l.scanId, lastSeenAt: l.now, updatedAt: l.now })
           .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, existing.id)))
+        // One screenshot per listing: the one a new scan replaced is deleted, not left behind in storage.
+        if (fresh && existing.screenshotKey && existing.screenshotKey !== fresh) await files.delete?.(existing.screenshotKey).catch(() => {})
         return { listing: (await getListing(userId, existing.id))!, created: false, previous: existing.status as ListingStatus }
       }
       await db.insert(peopleSearchListings).values({

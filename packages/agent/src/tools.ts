@@ -6,7 +6,7 @@ import { CLOSED, DAY, formValues, law, linkAllowed, missingBirthDetail, newRef, 
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { applyEffects, bounceRequest, describeOutcomes, isDeadRecipient, sendLetter } from './effects.ts'
+import { applyEffects, bounceRequest, describeOutcomes, isDeadRecipient, isHeld, sendLetter } from './effects.ts'
 import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
 import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, formRetryAt, iso, quoteFound, type InboxItem, type Turn } from './turn.ts'
 
@@ -93,6 +93,8 @@ const sendLetters = removalTool({
       try {
         await sendLetter(ctx, 'request')
       } catch (err) {
+        // The operator's hold: not a failed letter. The draft stays a draft and the turn stops.
+        if (isHeld(err)) throw err
         const reason = `${ctx.broker.name}: ${err instanceof Error ? err.message : String(err)}`
         await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'letter_failed', ref: draft.ref, summary: `Could not send the deletion request to ${ctx.broker.name}.`, data: { error: reason } })
         // The broker's address is dead (not our sending): handled like a bounce, and the next broker gets its letter.
@@ -211,6 +213,8 @@ async function fillOnce(turn: Turn, req: Parameters<Turn['browser']['fill']>[0])
   try {
     return await turn.browser.fill(req)
   } catch (err) {
+    // The operator's hold is not a failed form: no run is recorded, nothing counts towards a retry, the turn stops.
+    if (isHeld(err)) throw err
     return { outcome: 'failed', finalUrl: null, screenshot: null, notes: err instanceof Error ? err.message : String(err), steps: 0, model: '', seconds: 0 }
   }
 }
@@ -338,7 +342,7 @@ async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: str
   }
   const t = transition(request, { type: 'reply', at: turn.now, kind: 'wants_id' })
   await s.saveRequest(turn.userId, t.request)
-  const ctx = effectContext(turn, t.request)
+  const ctx = effectContext(turn, request)
   const out = ctx ? describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request })) : ''
   await s.addEvent(turn.userId, { actor: 'agent', kind: 'ps_id_refused', ref: t.request.ref, summary: `${site.name} wants an ID document to remove your listing. Refused in writing to ${broker.name}; the legal deadline now runs.`, data: { listingId, siteId: site.id, escalated: true } })
   return `Refused in writing to ${broker.name} (${t.request.ref}): ${out}.`
@@ -407,7 +411,11 @@ const peopleSearchOptOut = removalTool({
       }
       if (result.outcome === 'needs_id') {
         // Never a hand-off: refuse in writing and escalate like a letter where a law applies, else record and move on.
-        const out = await refuseIdDemand(turn, site, listingId)
+        const out = await refuseIdDemand(turn, site, listingId).catch(async (err) => {
+          // The hold refused the written refusal: the listing is due again, so it is done once the hold is cleared.
+          if (isHeld(err)) await s.setListingStatus!(turn.userId, listingId, listing.status, { retryAt: listing.retryAt, needs: null })
+          throw err
+        })
         return { ok: true, result: `${site.name}'s opt-out demands an ID document; we never send one. ${out}`, summary: `${site.name}'s opt-out demanded ID; refused. ${out}` }
       }
     }

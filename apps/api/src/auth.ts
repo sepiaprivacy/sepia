@@ -1,6 +1,13 @@
 // Better Auth for cloud and dev: magic link (sent through the MailDriver, so Mailpit in dev and SES in cloud), the
-// bearer plugin for the mobile app, the Expo plugin, and Google when its credentials are set. Mounted at /api/auth/*.
-// self mode never builds this: there is no sign-in.
+// Expo plugin, and Google when its credentials are set. Mounted at /api/auth/*. self mode never builds this: there is
+// no sign-in.
+//
+// What a copy of the database must not be enough for:
+// - Signing in. A session is accepted only as the cookie value signed with BETTER_AUTH_SECRET, which is not in the
+//   database. The bearer plugin stays only for clients that cannot keep cookies, and takes the same signed value: with
+//   `requireSignature` it no longer signs a bare token from the session table itself.
+// - Using a pending sign-in link. Only a hash of its token is stored.
+// - Reading Google's tokens (encrypted with the secret) or where someone signed in from (never stored).
 
 import { expo } from '@better-auth/expo'
 import { authSchema, type Db } from '@sepia/db'
@@ -8,20 +15,25 @@ import type { MailDriver } from '@sepia/contracts'
 import { betterAuth } from 'better-auth'
 import { eq } from 'drizzle-orm'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { APIError } from 'better-auth/api'
 import { bearer, magicLink } from 'better-auth/plugins'
 import type { Env } from './env.ts'
+import { forwardedIp, type Limits } from './limits.ts'
 import type { Logger } from './log.ts'
 
 /** Origins the Expo app uses in development (Metro web, Expo Go). Only trusted outside cloud. */
 export const EXPO_DEV_ORIGINS = ['http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:19006', 'http://localhost:19000', 'exp://']
 export const APP_SCHEME = 'sepiaprivacy://'
+/** The `error` the app gets on its sign-in callback when the new-account limit refused the sign-up (auth/callback.tsx). */
+export const TOO_MANY_SIGNUPS = 'too_many_signups'
+const TOO_MANY_SIGNUPS_TEXT = 'Too many new accounts were started from this network today. Try again tomorrow.'
 
 export function trustedOrigins(env: Env): string[] {
   return [env.appUrl, APP_SCHEME, ...(env.mode === 'cloud' ? [] : EXPO_DEV_ORIGINS)]
 }
 
 /** `onUserCreated` gives every new login its own profile (profile id = user id) the moment it signs up. */
-export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logger; onUserCreated: (userId: string) => Promise<unknown> }) {
+export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logger; limits?: Limits; onUserCreated: (userId: string) => Promise<unknown> }) {
   const { env, mail, log } = deps
   const google = env.googleClientId && env.googleClientSecret ? { google: { clientId: env.googleClientId, clientSecret: env.googleClientSecret } } : undefined
   // WAITLIST_MODE=on: existing accounts sign in as usual; no new account is created by any method, and an address
@@ -44,10 +56,22 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
     database: drizzleAdapter(deps.db, { provider: 'pg', schema: authSchema }),
     trustedOrigins: trustedOrigins(env),
     emailAndPassword: { enabled: false },
+    account: { encryptOAuthTokens: true },
     databaseHooks: {
+      // Where and on what device someone signed in is not needed for anything, so it is not kept.
+      session: { create: { before: async (session) => ({ data: { ...session, ipAddress: null, userAgent: null } }) } },
       user: {
         create: {
-          before: async (user) => (closed && !allowed(user.email) ? false : undefined),
+          before: async (user, ctx) => {
+            if (closed && !allowed(user.email)) return false
+            // New accounts per network address per day (limits.ts). No account is made, and the app is told why, so
+            // the person is not shown "that link has expired" and sent round again.
+            if (deps.limits && !deps.limits.signUp(forwardedIp(ctx?.request?.headers)).ok) {
+              log.warn('sign-up rate limited')
+              throw new APIError('TOO_MANY_REQUESTS', { code: TOO_MANY_SIGNUPS, message: TOO_MANY_SIGNUPS_TEXT })
+            }
+            return undefined
+          },
           after: async (user) => {
             await deps.onUserCreated(user.id)
             log.info('user registered', { userId: user.id })
@@ -59,10 +83,25 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
     plugins: [
       magicLink({
         expiresIn: 15 * 60,
+        storeToken: 'hashed',
         disableSignUp: closed && env.waitlistAllow.length === 0,
-        sendMagicLink: async ({ email, url }) => {
-          if (closed && !allowed(email) && !(await hasAccount(email))) {
+        sendMagicLink: async ({ email, url }, ctx) => {
+          const known = await hasAccount(email)
+          if (closed && !allowed(email) && !known) {
             log.info('magic link not sent: waitlist mode and no account')
+            return
+          }
+          // A new person on a network address that has used up today's new accounts: the link would only fail when
+          // opened. The email says so instead. The API answers the caller the same either way, so the answer never
+          // tells anyone whether an address has an account.
+          if (!known && deps.limits && !deps.limits.signUpAllowed(forwardedIp(ctx?.request?.headers))) {
+            await mail.send({
+              from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
+              to: email,
+              subject: 'Sepia could not start your account today',
+              text: `You asked to sign in to Sepia with this address.\n\n${TOO_MANY_SIGNUPS_TEXT} A different network also works, for example mobile data instead of Wi-Fi.\n\nIf you did not ask for this, ignore this email.`,
+            })
+            log.warn('sign-up rate limited: a notice was sent instead of a link')
             return
           }
           await mail.send({
@@ -74,7 +113,7 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
           log.info('magic link sent')
         },
       }),
-      bearer(),
+      bearer({ requireSignature: true }),
       expo(),
     ],
   })

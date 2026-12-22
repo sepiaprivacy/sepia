@@ -160,3 +160,15 @@ async def test_missing_api_key_fails_cleanly():
 
 	res = await run_fill(FillRequest(**GOOD), settings(openrouter_api_key=None))
 	assert res.outcome == 'failed' and 'OPENROUTER_API_KEY' in res.notes and res.model == 'test/model'
+
+
+async def test_fill_logs_the_host_only(caplog):
+	"""A form address can be a one-time confirmation link: its path and token never reach the log."""
+	secret = {**GOOD, 'url': 'https://www.example-broker.com/confirm/jane-q-public?token=SECRET-TOKEN-123'}
+	with caplog.at_level('INFO'):
+		async with client(ok_runner) as c:
+			r = await c.post('/fill', json=secret)
+	assert r.status_code == 200
+	logged = '\n'.join(rec.getMessage() for rec in caplog.records)
+	assert 'www.example-broker.com' in logged
+	assert 'SECRET-TOKEN-123' not in logged and 'jane-q-public' not in logged

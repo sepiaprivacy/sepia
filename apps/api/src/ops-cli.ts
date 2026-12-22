@@ -1,0 +1,72 @@
+// Operator commands for running the service (docs/deploy.md, "When something is wrong").
+//
+//   pnpm --filter @sepia/api ops status                    what the health check sees right now, and the hold switch
+//   pnpm --filter @sepia/api ops check                     run the health check now and email OPERATOR_EMAIL
+//   pnpm --filter @sepia/api ops hold-letters on [reason]  hold every outgoing letter and form; inbound mail still arrives
+//   pnpm --filter @sepia/api ops hold-letters off          let them go again and wake every active customer
+//   pnpm --filter @sepia/api ops retention                 run the retention job now (docs/retention.md)
+//   pnpm --filter @sepia/api ops tombstones                print the keyed hashes of deleted profiles (before a restore)
+//   pnpm --filter @sepia/api ops redo-deletions <file>     after a restore: delete again who was deleted since the backup
+//   pnpm --filter @sepia/api ops encrypt-existing          once per release that encrypts more columns: encrypt old rows
+//
+// Prints counts, times and queue names. Never a customer.
+
+import { readFile } from 'node:fs/promises'
+import { loadDotEnv } from './env.ts'
+import { createLogger } from './log.ts'
+import { checkOps, OUTBOUND_PAUSED_KEY, runOpsCheck, setOutboundPaused } from './ops.ts'
+import { formatTombstones, parseTombstones, redoDeletions } from './restore.ts'
+import { runRetention } from './retention.ts'
+import { createDeps } from './wiring.ts'
+
+function usage(): never {
+  console.error('usage: ops status | check | hold-letters on [reason] | hold-letters off | retention | tombstones | redo-deletions <file> | encrypt-existing')
+  process.exit(2)
+}
+
+loadDotEnv()
+const [command, arg, ...rest] = process.argv.slice(2)
+if (!command) usage()
+const deps = createDeps(process.env, { log: createLogger({ service: 'ops-cli' }, 'warn') })
+try {
+  if (command === 'status') {
+    const alerts = await checkOps(deps)
+    const hold = (await deps.store.getOpsState(OUTBOUND_PAUSED_KEY))?.value
+    console.log(`Outgoing letters: ${(await deps.outbound.paused()) ? `ON HOLD${typeof hold?.reason === 'string' && hold.reason ? ` (${hold.reason})` : ''}` : 'going out'}`)
+    console.log(`Alerts go to: ${deps.env.operatorEmail ?? 'nobody (OPERATOR_EMAIL is not set)'}`)
+    console.log(alerts.length ? alerts.map((a) => `- ${a.title}\n  ${a.detail}`).join('\n') : 'Every check passes.')
+    if (alerts.length) process.exitCode = 1
+  } else if (command === 'check') {
+    const { alerts, emailed } = await runOpsCheck(deps)
+    console.log(`${alerts.length} alert${alerts.length === 1 ? '' : 's'}; ${emailed ? `emailed ${deps.env.operatorEmail}` : 'no email sent (nothing new, or OPERATOR_EMAIL is not set)'}`)
+  } else if (command === 'hold-letters') {
+    if (arg !== 'on' && arg !== 'off') usage()
+    // Clearing the hold queues a turn for every active customer, which needs the job queue.
+    await deps.jobs.start()
+    const { woken, released } = await setOutboundPaused(deps, arg === 'on', rest.join(' '))
+    console.log(
+      arg === 'on'
+        ? 'Outgoing letters and forms are held. Inbound mail is still received and stored. The running API obeys within 5 seconds; a turn already running stops before its next step.'
+        : `Outgoing letters and forms go out again. ${released} turns that were held back are queued again and ${woken} active customers are being woken.`,
+    )
+  } else if (command === 'retention') {
+    await deps.jobs.start()
+    console.log(JSON.stringify(await runRetention(deps)))
+  } else if (command === 'tombstones') {
+    const file = formatTombstones({ mailboxes: await deps.store.listMailboxTombstones(), profiles: await deps.store.listDeletedProfileHashes() })
+    if (file) console.log(file)
+  } else if (command === 'redo-deletions') {
+    if (!arg) usage()
+    const hashes = parseTombstones(await readFile(arg, 'utf8'))
+    await deps.jobs.start()
+    const { profiles } = await redoDeletions(deps, hashes)
+    console.log(`${hashes.profiles.length} deleted profiles and ${hashes.mailboxes.length} deleted mailboxes in the file; ${profiles} profiles were back in this database and are deleted again.`)
+  } else if (command === 'encrypt-existing') {
+    console.log(JSON.stringify(await deps.store.encryptExisting()))
+  } else usage()
+} catch (err) {
+  console.error(err instanceof Error ? err.message : err)
+  process.exitCode = 1
+} finally {
+  await deps.close()
+}
