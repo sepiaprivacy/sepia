@@ -25,6 +25,10 @@ os.environ.setdefault('BROWSER_USE_LOGGING_LEVEL', 'warning')
 
 OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1'
 DEFAULT_MODEL = 'openai/gpt-6.1-terra'
+# The names a caller may use for this service (the Host header, port ignored): this computer, the compose service
+# name, and the name a container uses for the computer it runs on. A web page that points its own domain at
+# 127.0.0.1 (DNS rebinding) arrives with that domain as Host and is refused. BROWSER_ALLOWED_HOSTS adds names.
+DEFAULT_ALLOWED_HOSTS = ('localhost', '127.0.0.1', 'browser', 'host.docker.internal')
 
 # Where the browser runs. `local` starts Playwright's Chromium in the container; `agentcore` starts an Amazon
 # Bedrock AgentCore Browser session; `own` starts a browser already installed on this computer, in a visible window
@@ -63,6 +67,7 @@ class Settings:
 	coordinate_clicks: bool
 	captcha_attempts: int
 	block_private: bool = False
+	allowed_hosts: tuple[str, ...] = ()
 	provider: str = 'local'
 	agentcore_browser_id: str = DEFAULT_AGENTCORE_BROWSER_ID
 	agentcore_region: str = DEFAULT_AGENTCORE_REGION
@@ -129,7 +134,9 @@ class Settings:
 			executable_path=os.getenv('BROWSER_EXECUTABLE_PATH') or None,
 			coordinate_clicks=_bool('BROWSER_COORDINATE_CLICKS', True),
 			captcha_attempts=max(1, _int('BROWSER_CAPTCHA_ATTEMPTS', 3)),
-			block_private=_bool('BROWSER_BLOCK_PRIVATE', False),
+			# On wherever real people's requests run (self, cloud), unless set. Off in dev, where the fixtures are local.
+			block_private=_bool('BROWSER_BLOCK_PRIVATE', (os.getenv('MODE') or '').strip().lower() in ('self', 'cloud')),
+			allowed_hosts=tuple(h.strip().lower() for h in os.getenv('BROWSER_ALLOWED_HOSTS', '').split(',') if h.strip()),
 			provider=(os.getenv('BROWSER_PROVIDER') or 'local').strip().lower(),
 			agentcore_browser_id=os.getenv('AGENTCORE_BROWSER_ID') or DEFAULT_AGENTCORE_BROWSER_ID,
 			agentcore_region=os.getenv('AGENTCORE_REGION') or DEFAULT_AGENTCORE_REGION,

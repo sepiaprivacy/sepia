@@ -43,7 +43,8 @@ that need it.
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | Model ids: cheap default / escalation. OpenRouter defaults when empty. Required with `MODEL_BASE_URL` (the strong one then defaults to `AGENT_MODEL`) |
 | `AGENT_MAX_STEPS`, `AGENT_MAX_COST_USD` | agent | Per turn: model requests (default 30) and model spend in US dollars (default 0.25) |
 | `BROWSER_MODEL` | browser | Vision-capable model id for form filling. No default with `MODEL_BASE_URL` |
-| `BROWSER_BLOCK_PRIVATE` | browser | `true` in production and in self mode (`scripts/dev.sh --self`): refuse a site whose address is loopback, private or cloud metadata. Off in dev, so local fixtures work |
+| `BROWSER_BLOCK_PRIVATE` | browser | Refuse a site whose address is loopback, private or cloud metadata. Unset: `true` when `MODE` is `self` or `cloud`, `false` in dev, so local fixtures work |
+| `BROWSER_ALLOWED_HOSTS` | browser | Extra names the service answers to, comma-separated. It always answers to `localhost`, `127.0.0.1`, `browser` and `host.docker.internal`, and gives 400 to a request addressed to any other name (DNS rebinding) |
 | `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check) \| `cdp` (any hosted browser that gives out a Chrome DevTools websocket address). Anything else is rejected at startup |
 | `BROWSER_SEARCH_FALLBACKS` | browser | Browsers a people-search moves on to, in order, when a site turns the first one away, e.g. `agentcore,cdp` (default none). Searches only: a form is never sent twice |
 | `AGENTCORE_BROWSER_ID` | browser (agentcore) | Browser identifier to start sessions on (default `aws.browser.v1`) |

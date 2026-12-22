@@ -76,6 +76,8 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
       BROWSER_MODEL: ${BROWSER_MODEL:-}
       BROWSER_BLOCK_PRIVATE: "true"
+      # Only for a browser worker on its own server, reached by its private address (docs/costs.md).
+      BROWSER_ALLOWED_HOSTS: ${BROWSER_ALLOWED_HOSTS:-}
       BROWSER_PROVIDER: ${BROWSER_PROVIDER:-local}
       BROWSER_SEARCH_FALLBACKS: ${BROWSER_SEARCH_FALLBACKS:-}
       BROWSER_CDP_URL: ${BROWSER_CDP_URL:-}
