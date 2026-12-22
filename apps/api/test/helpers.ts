@@ -11,6 +11,8 @@ import { StubAgentRunner, StubMailDriver } from '../src/stubs.ts'
 import { createDeps } from '../src/wiring.ts'
 
 export const DATABASE_URL = process.env.DATABASE_URL
+// Without a database every suite here is skipped and the run still says green. Fine on a laptop, never in CI.
+if (process.env.CI && !DATABASE_URL) throw new Error('DATABASE_URL is not set in CI: the API tests would all be skipped')
 /** self mode: the secret every request carries (local-guard.ts). `call` sends it; pass your own headers to test without. */
 export const SELF_TOKEN = 'test-local-token-0123456789abcdef'
 
