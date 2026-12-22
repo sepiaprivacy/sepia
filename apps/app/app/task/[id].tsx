@@ -67,7 +67,8 @@ function Detail({ task }: { task: Task }) {
         <Text variant="caption" tone="faint">
           Asked {relative(task.createdAt)}
         </Text>
-        <Linked text={task.body} variant="body" />
+        {/* A card about mail that failed the sender check quotes its sender and subject: links in it get the warning. */}
+        <Linked text={task.body} variant="body" caution={task.kind === 'unclear_reply' && !task.ref} />
       </View>
 
       {task.messageId ? (

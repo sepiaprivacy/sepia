@@ -136,6 +136,7 @@ export const httpApi: Api = {
   dashboard: () => call<Dashboard>('dashboard'),
   request: (ref) => call<RequestDetail>('request', { params: { ref } }),
   resolveTask: (id, answer) => call<Task>('resolveTask', { params: { id }, body: answer === undefined ? {} : { answer } }),
+  requestAnswer: (ref, answer) => call<RequestDetail>('requestAnswer', { params: { ref }, body: { answer } }),
   pauseAgent: () => call<void>('pauseAgent'),
   resumeAgent: () => call<void>('resumeAgent'),
   runAgent: () => call<void>('runAgent'),

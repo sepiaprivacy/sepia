@@ -22,6 +22,8 @@ export interface Api {
   dashboard(): Promise<Dashboard>
   request(ref: string): Promise<RequestDetail>
   resolveTask(id: string, answer?: string): Promise<Task>
+  /** From the request page: record one of `RequestDetail.answers` (a broker's answer, a complaint you filed). */
+  requestAnswer(ref: string, answer: string): Promise<RequestDetail>
   pauseAgent(): Promise<void>
   resumeAgent(): Promise<void>
   runAgent(): Promise<void>

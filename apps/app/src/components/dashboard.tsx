@@ -92,7 +92,8 @@ export function TaskCard({ task }: { task: Task }) {
             </Text>
           </View>
         </View>
-        <Linked text={task.body} tone="muted" />
+        {/* A card about mail that failed the sender check quotes its sender and subject: links in it get the warning. */}
+        <Linked text={task.body} tone="muted" caution={task.kind === 'unclear_reply' && !task.ref} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           {addDetail ? <Button size="sm" icon="add" label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} /> : null}
           {needsPage ? (

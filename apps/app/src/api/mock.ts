@@ -36,6 +36,8 @@ interface ProfileState {
   nameChanges?: number[]
   taskStatus: Record<string, Task['status']>
   answers: Record<string, string>
+  /** Recorded from a request's own page, by ref: a broker's answer, or the day a complaint was filed. */
+  recorded?: Record<string, { answer: string; at: number }[]>
   lastRunAt: number | null
   workingUntil: number
 }
@@ -230,6 +232,11 @@ const REPLY_OUTCOMES: Record<string, string> = {
 }
 const REPLY_STATE: Record<string, RequestState> = { 'They deleted my data': 'deleted', 'They hold nothing on me': 'no_record', 'They refused': 'answered', 'They want more information': 'answered', 'They want an ID document': 'answered', 'They want their web form used': 'form_needed', 'Skip this broker': 'skipped', 'I submitted it myself': 'sent', 'I filed the complaint': 'complaint_ready' }
 
+/** Answers that make Sepia write to the broker at once. The API refuses them while it may not act (answers.ts). */
+const SENDS = new Set(['They refused', 'They want more information', 'They want an ID document', 'They want their web form used'])
+const FILED = 'I filed the complaint'
+const CLOSING: Record<string, string> = { 'They deleted my data': REPLY_OUTCOMES['They deleted my data']!, 'They hold nothing on me': REPLY_OUTCOMES['They hold nothing on me']! }
+
 const REGULATOR = LAWS['us-ca'].regulator
 
 interface Fixture {
@@ -408,8 +415,9 @@ function buildFixture(customer: Customer): Fixture {
 function rowsOf(p: ProfileState, f: Fixture): RequestRow[] {
   return f.rows.map((row) => {
     const task = f.tasks.find((t) => t.ref === row.ref)
-    if (!task || (p.taskStatus[task.id] ?? task.status) === 'open') return row
-    const next = REPLY_STATE[p.answers[task.id] ?? ''] ?? row.state
+    const recorded = p.recorded?.[row.ref]?.find((x) => x.answer in CLOSING)?.answer
+    if (!recorded && (!task || (p.taskStatus[task.id] ?? task.status) === 'open')) return row
+    const next = REPLY_STATE[recorded ?? p.answers[task?.id ?? ''] ?? ''] ?? row.state
     const [label, group, standing] = LABEL[next]
     return { ...row, state: next, label, group, standing, dueAt: group === 'removed' || group === 'off' ? null : row.dueAt }
   })
@@ -587,7 +595,7 @@ function signMock(signedName: string, textHash: string | undefined, legalName?: 
   const { p } = current()
   const view = authorizationOf(legalName)
   if (!sameName(signedName, view.signerName)) throw new ApiError(400, 'Type the full legal name exactly as shown.')
-  if (textHash && textHash !== view.textHash) throw new ApiError(409, 'The authorization text has changed.', 'authorization_changed')
+  if (!textHash || textHash !== view.textHash) throw new ApiError(409, 'The authorization text has changed since it was shown. Read it again, then sign.', 'authorization_changed')
   const now = Date.now()
   p.authHistory = [...(p.authHistory ?? []), ...(p.authorization ? [{ kind: 'superseded' as const, at: now, version: 'demo' }] : []), { kind: 'signed' as const, at: now, version: 'demo' }]
   p.authorization = { signedAt: now, signedName: tidy(signedName), text: view.text }
@@ -738,7 +746,11 @@ function requestOf(ref: string): RequestDetail {
     const l = letter({ kind: 'request', profile, broker: toBroker(fact), request: req, now: row.sentAt })
     messages.push({ id: `${ref}-out`, direction: 'out', at: row.sentAt, from: l.from, to: l.to, subject: l.subject, text: l.body, classifiedAs: null })
   }
-  const timeline = f.events.filter((e) => e.ref === ref).sort((a, b) => a.at - b.at)
+  const recorded = p.recorded?.[ref] ?? []
+  const timeline = [
+    ...f.events.filter((e) => e.ref === ref),
+    ...recorded.map((x, i): ActivityItem => ({ id: `rec-${ref}-${i}`, at: x.at, actor: 'user', kind: x.answer === FILED ? 'complaint_filed' : 'request_updated', ref, summary: x.answer === FILED ? 'You told us you filed a complaint with the regulator yourself.' : `You recorded: ${x.answer}` })),
+  ].sort((a, b) => a.at - b.at)
   const original = f.states.get(ref) ?? row.state
   const unclear = f.tasks.some((t) => t.ref === ref && t.kind === 'unclear_reply')
   const reply = unclear ? UNCLEAR_REPLY : REPLIES[original]
@@ -761,7 +773,11 @@ function requestOf(ref: string): RequestDetail {
   }
   const l = LAWS[law]
   const tasks = f.tasks.filter((t) => t.ref === ref && (p.taskStatus[t.id] ?? t.status) === 'open')
-  return { request: { ...row, law: l.name, escalation: row.overdue ? 1 : 0, jurisdiction: law, binding: l.binding, regulator: l.regulator }, timeline, messages, formRuns, tasks }
+  // What the page lets the person record, as the API offers it (apps/api answers.ts `requestAnswers`).
+  const answers: Record<string, string> = {}
+  if (row.sentAt && !['deleted', 'no_record', 'not_a_broker', 'bounced', 'skipped', 'opted_out'].includes(row.state)) Object.assign(answers, CLOSING)
+  if (row.state === 'complaint_ready' && !recorded.some((x) => x.answer === FILED) && !f.tasks.some((t) => t.ref === ref && p.answers[t.id] === FILED)) answers[FILED] = 'Sepia records on the request that you filed it. Sepia never files in your name.'
+  return { request: { ...row, law: l.name, escalation: row.overdue ? 1 : 0, jurisdiction: law, binding: l.binding, regulator: l.regulator }, timeline, messages, formRuns, tasks, answers }
 }
 
 /** Pretend the person clicks the confirmation link a few seconds later. */
@@ -981,11 +997,28 @@ export const mockApi: Api = {
     const t = fixture(p.customer).tasks.find((x) => x.id === id)
     if (!t) throw new ApiError(404, 'No such task', 'not_found')
     if (answer && t.options.length && !t.options.includes(answer)) throw new ApiError(400, 'That is not one of the choices on this card.', 'invalid_input')
+    // An answer that makes Sepia write to the broker is refused while Sepia may not act, as the API does.
+    if (answer && SENDS.has(answer)) {
+      const c = p.customer
+      if (c.authorizationRevokedAt) throw new ApiError(409, 'The authorization was withdrawn, so nothing is sent in your name. Sign a new one in Settings, then answer again.', 'authorization_required')
+      if (c.status === 'paused') throw new ApiError(409, 'The agent is paused, so nothing is sent. Resume it in Settings, then answer again.', 'paused')
+    }
     p.taskStatus[id] = 'done'
     if (answer) p.answers[id] = answer
     p.workingUntil = Date.now() + 6000
     await save()
     return { ...t, status: 'done' }
+  },
+  async requestAnswer(ref, answer) {
+    await load()
+    await wait()
+    const { p } = current()
+    if (!(answer in (requestOf(ref).answers ?? {}))) throw new ApiError(400, 'That cannot be recorded for this request now.', 'invalid_input')
+    p.recorded = { ...p.recorded, [ref]: [...(p.recorded?.[ref] ?? []), { answer, at: Date.now() }] }
+    // The cards that asked about it are answered by this too.
+    for (const t of fixture(p.customer).tasks) if (t.ref === ref && (answer !== FILED || t.kind === 'complaint')) p.taskStatus[t.id] = answer === FILED ? 'done' : 'dismissed'
+    await save()
+    return requestOf(ref)
   },
   async task(id) {
     await load()
