@@ -336,7 +336,11 @@ export interface Store {
 }
 
 export interface AgentRunner {
-  runTurn(userId: string, trigger: AgentTrigger): Promise<AgentTurnResult>
+  /**
+   * `signal`: abort it to stop the turn before its next step (the API does when it can no longer be sure this is the
+   * only turn running for the customer). The turn then rejects; what it had not finished stays due.
+   */
+  runTurn(userId: string, trigger: AgentTrigger, opts?: { signal?: AbortSignal }): Promise<AgentTurnResult>
 }
 
 // ───────────────────────────── Accounts, households and profiles ─────────────────────────────

@@ -1,6 +1,6 @@
-export { createAgentRunner, type AgentRunnerDeps } from './runner.ts'
+export { createAgentRunner, TurnHalted, type AgentRunnerDeps, type HaltReason } from './runner.ts'
 export { createBrowserClient, type BrowserClientOptions } from './browser.ts'
-export { applyEffects, bounceRequest, brokerHasForm, isDeadRecipient, sendLetter, LETTER_LABEL, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
+export { applyEffects, bounceRequest, brokerHasForm, isDeadRecipient, isHeld, sendLetter, LETTER_LABEL, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
 export { createPiHarness, openrouterModel, providerPreferences, type AgentHarness, type HarnessRun, type HarnessResult, type HarnessTool, type PiHarnessOptions, type ProviderPreferences } from './harness.ts'
 export { createBrokerDirectory, letterOrder, type BrokerDirectory } from './brokers.ts'
 export { readConfig, DEFAULT_MODEL, DEFAULT_MODEL_STRONG, type AgentConfig } from './config.ts'

@@ -7,7 +7,7 @@ import { CLOSED, DAY, transition } from '@sepia/core'
 import { z } from 'zod/v4'
 import { createBrokerDirectory, type BrokerDirectory } from './brokers.ts'
 import { readConfig, type AgentConfig } from './config.ts'
-import { applyEffects, describeOutcomes } from './effects.ts'
+import { applyEffects, describeOutcomes, isHeld } from './effects.ts'
 import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessTool } from './harness.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
 import { ALL_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
@@ -29,6 +29,31 @@ export interface AgentRunnerDeps {
    * always (self-hosted, tests). Without it a turn only sets unverified mail aside, and every removal tool refuses.
    */
   removal?: (userId: string) => Promise<boolean>
+  /**
+   * Is outgoing work on hold right now (the operator's switch, apps/api/src/ops.ts)? Asked before every step that
+   * changes a request or sends something. Absent: never.
+   */
+  held?: () => Promise<boolean>
+}
+
+export type HaltReason = 'held' | 'aborted'
+
+/**
+ * A turn stopped part-way on purpose: outgoing work was put on hold, or the caller aborted it. Nothing the turn had
+ * not finished is marked done: the mail it had not answered is still unhandled and what was due is still due.
+ */
+export class TurnHalted extends Error {
+  constructor(readonly reason: HaltReason) {
+    super(reason === 'held' ? 'The turn stopped: outgoing letters and forms are on hold.' : 'The turn stopped: its caller aborted it.')
+    this.name = 'TurnHalted'
+  }
+}
+
+/** One turn's stop check, shared by the code steps and the model's tools. Once it says stop, it keeps saying so. */
+interface Guard {
+  stopped: HaltReason | null
+  halted(): Promise<HaltReason | null>
+  check(): Promise<void>
 }
 
 const HOUR = 3_600_000
@@ -57,12 +82,15 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
   const clock = deps.now ?? Date.now
   const store = deps.store as AgentStore
 
-  function wrap(defs: readonly ToolDef[], turn: Turn, log: AgentTurnResult['toolCalls']): HarnessTool[] {
+  function wrap(defs: readonly ToolDef[], turn: Turn, log: AgentTurnResult['toolCalls'], guard: Guard): HarnessTool[] {
+    const stop = { ok: false, result: 'This turn has been stopped. Stop now.' }
     return defs.map((d) => ({
       name: d.name,
       description: d.description,
       schema: d.schema,
       async execute(raw: unknown): Promise<{ ok: boolean; result: string }> {
+        // No tool runs once the turn must stop (the harness asks too; this holds for any harness).
+        if (await guard.halted()) return stop
         const parsed = d.schema.safeParse(raw ?? {})
         let out: ToolRun
         if (!parsed.success) {
@@ -71,6 +99,11 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
           try {
             out = await d.run(parsed.data, turn)
           } catch (err) {
+            // The hold came on while this tool was working and refused its letter or form. Not a failure to record.
+            if (isHeld(err)) {
+              guard.stopped = 'held'
+              return stop
+            }
             const msg = err instanceof Error ? err.message : String(err)
             out = { ok: false, result: `${d.name} failed: ${msg}`, summary: `${d.name} failed: ${msg}`, ref: null }
           }
@@ -112,13 +145,15 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
   }
 
   /** Passed deadlines: reminders, final notices and complaints come from `core`, not from the model. */
-  async function runDeadlines(turn: Turn) {
+  async function runDeadlines(turn: Turn, guard: Guard) {
     for (const r of await store.listRequests(turn.userId)) {
       if (CLOSED.has(r.state) || r.dueAt === undefined || r.dueAt > turn.now) continue
       const t = transition(r, { type: 'deadline', at: turn.now })
       if (!t.effects.length) continue
       const ctx = effectContext(turn, r, false)
       if (!ctx) continue
+      // Before the request moves on: a reminder the hold would refuse must stay due, not be counted as sent.
+      await guard.check()
       await store.saveRequest(turn.userId, t.request)
       const out = describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request }))
       await store.addEvent(turn.userId, { actor: 'system', kind: 'deadline', ref: r.ref, summary: `${ctx.broker.name}: the deadline passed. ${out.charAt(0).toUpperCase() + out.slice(1)}.` })
@@ -127,17 +162,29 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
 
   async function noteStop(turn: Turn, res: HarnessResult) {
     if (res.stop === 'done') return
-    const why = { max_steps: `reached the step limit (${config.maxSteps})`, max_tool_calls: `reached the tool-call limit (${config.maxSteps})`, max_cost: `reached the cost limit ($${config.maxCostUsd})`, error: `model error: ${res.error ?? 'unknown'}` }[res.stop]
+    const why = { max_steps: `reached the step limit (${config.maxSteps})`, max_tool_calls: `reached the tool-call limit (${config.maxSteps})`, max_cost: `reached the cost limit ($${config.maxCostUsd})`, error: `model error: ${res.error ?? 'unknown'}`, halted: 'it was stopped' }[res.stop]
     await store.addEvent(turn.userId, { actor: 'system', kind: res.stop === 'error' ? 'agent_error' : 'agent_budget', ref: null, summary: `The agent stopped early: ${why}.` })
   }
 
-  return {
-    async runTurn(userId: string, trigger: AgentTrigger): Promise<AgentTurnResult> {
+  const turns = {
+    async run(userId: string, trigger: AgentTrigger, signal: AbortSignal | undefined): Promise<AgentTurnResult> {
       const profile = await store.getProfile(userId)
       if (!profile) throw new Error(`No customer ${userId}`)
       const toolCalls: AgentTurnResult['toolCalls'] = []
       const now = clock()
       if (profile.paused) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
+      const guard: Guard = {
+        stopped: null,
+        async halted() {
+          guard.stopped ??= signal?.aborted ? 'aborted' : (await deps.held?.()) ? 'held' : null
+          return guard.stopped
+        },
+        async check() {
+          const why = await guard.halted()
+          if (why) throw new TurnHalted(why)
+        },
+      }
+      await guard.check()
 
       const removal = deps.removal ? await deps.removal(userId) : true
       const turn: Turn = {
@@ -166,7 +213,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         await store.addEvent(userId, { actor: 'system', kind: 'agent_no_plan', ref: null, summary: 'Your agent did not send anything: removal needs a paid plan.' })
         return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
       }
-      await runDeadlines(turn)
+      await runDeadlines(turn, guard)
 
       const models: string[] = []
       let costUsd: number | null = null
@@ -174,16 +221,19 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const due = await computeDue(turn)
       const userNote = trigger.type === 'user' && !!trigger.note
       if (hasWork(due) || userNote) {
+        await guard.check()
         const res = await harness.run({
           model: config.model,
           system: systemPrompt(),
           prompt: `${describeTrigger(trigger)}\n\nWhat is due now (the same as next_steps):\n${describeDue(turn, due)}`,
-          tools: wrap(ALL_TOOLS, turn, toolCalls),
+          tools: wrap(ALL_TOOLS, turn, toolCalls, guard),
           maxSteps: config.maxSteps,
           maxToolCalls: config.maxSteps,
           maxCostUsd: config.maxCostUsd,
           onRejected: rejected(turn, toolCalls),
+          halt: async () => (await guard.halted()) !== null,
         })
+        await guard.check()
         models.push(res.model)
         costUsd = res.costUsd
         stoppedEarly = res.stop !== 'done'
@@ -201,12 +251,14 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
             model: config.modelStrong,
             system: strongSystemPrompt(),
             prompt: `Read these ${unclear.length} repl${unclear.length === 1 ? 'y' : 'ies'} again: ${unclear.join(', ')}. Call read_inbox to see them.`,
-            tools: wrap(STRONG_TOOLS, turn, toolCalls),
+            tools: wrap(STRONG_TOOLS, turn, toolCalls, guard),
             maxSteps: Math.min(config.maxSteps, 4 + 3 * unclear.length),
             maxToolCalls: Math.min(config.maxSteps, 4 + 3 * unclear.length),
             maxCostUsd: budget,
             onRejected: rejected(turn, toolCalls),
+            halt: async () => (await guard.halted()) !== null,
           })
+          await guard.check()
           models.push(res.model)
           costUsd = (costUsd ?? 0) + res.costUsd
           await noteStop(turn, res)
@@ -233,6 +285,18 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const nextWakeAt = candidates.length ? Math.min(...candidates) : null
 
       return { userId, trigger, toolCalls, model: models.join(' + '), costUsd, nextWakeAt }
+    },
+  }
+
+  return {
+    async runTurn(userId, trigger, opts = {}) {
+      try {
+        return await turns.run(userId, trigger, opts.signal)
+      } catch (err) {
+        // A letter or form the hold refused in the middle of a step: the step was undone where it was taken.
+        if (isHeld(err)) throw new TurnHalted('held')
+        throw err
+      }
     },
   }
 }
