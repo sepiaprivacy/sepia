@@ -7,6 +7,13 @@
 #
 # Memory budget (limits, not reservations): postgres 448M, api 512M, browser 896M, caddy 128M, backup 128M.
 # Chromium is capped hardest and is the first thing the kernel OOM killer picks (oom_score_adj), Postgres the last.
+#
+# Networks: who can reach whom. The browser opens hostile pages, so it shares a network with the API only and has
+# no route to Postgres.
+#   web      caddy <-> api (and the API's way out to the internet)
+#   db       api, backup <-> postgres. Internal: nothing on it can be reached from, or reach, the internet through it.
+#   browser  api <-> browser (and the browser's way out)
+#   out      the backup job's way out to S3
 
 name: sepia
 
@@ -33,6 +40,7 @@ services:
       - caddy_config:/config
     depends_on:
       - api
+    networks: [web]
     deploy:
       resources:
         limits: { cpus: "0.50", memory: 128M }
@@ -52,6 +60,11 @@ services:
       APP_URL: https://${APP_HOST}
       HOST: 0.0.0.0
       PORT: "8787"
+      # The API reads most of .env, but never the backup job's secrets: blanked here, so a break-in through the API
+      # cannot read or decrypt a database dump.
+      BACKUP_PASSPHRASE: ""
+      BACKUP_AWS_ACCESS_KEY_ID: ""
+      BACKUP_AWS_SECRET_ACCESS_KEY: ""
       # Files go to S3_BUCKET in cloud; this volume is only scratch space.
     volumes:
       - files:/data/files
@@ -60,6 +73,9 @@ services:
         condition: service_healthy
       browser:
         condition: service_started
+    networks: [web, db, browser]
+    # A turn in progress gets time to finish its step (the job queue waits 20 s, the server 30 s) before SIGKILL.
+    stop_grace_period: 60s
     deploy:
       resources:
         limits: { cpus: "1.00", memory: 512M }
@@ -74,12 +90,17 @@ services:
     environment:
       MODE: cloud
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?set OPENROUTER_API_KEY in .env}
+      OPENROUTER_ZDR: ${OPENROUTER_ZDR:-}
+      OPENROUTER_PROVIDERS: ${OPENROUTER_PROVIDERS:-}
       BROWSER_MODEL: ${BROWSER_MODEL:-}
       BROWSER_BLOCK_PRIVATE: "true"
       BROWSER_PROVIDER: ${BROWSER_PROVIDER:-local}
       BROWSER_SEARCH_FALLBACKS: ${BROWSER_SEARCH_FALLBACKS:-}
       BROWSER_CDP_URL: ${BROWSER_CDP_URL:-}
       BROWSER_CDP_HEADERS: ${BROWSER_CDP_HEADERS:-}
+    networks: [browser]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     shm_size: "512m"
     deploy:
       resources:
@@ -113,6 +134,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+    networks: [db]
     deploy:
       resources:
         limits: { cpus: "1.00", memory: 448M }
@@ -129,17 +151,27 @@ services:
       PGDATABASE: sepia
       BACKUP_S3_URI: ${BACKUP_S3_URI:?set BACKUP_S3_URI in .env}
       BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-17 3 * * *}
-      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      # Required: a dump leaves the server encrypted with this, or not at all. Keep a copy off the server (a password
+      # manager): without it no backup can be restored.
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:?set BACKUP_PASSPHRASE in .env (and keep a copy off the server)}
       AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
       AWS_ACCESS_KEY_ID: ${BACKUP_AWS_ACCESS_KEY_ID:?set BACKUP_AWS_ACCESS_KEY_ID in .env}
       AWS_SECRET_ACCESS_KEY: ${BACKUP_AWS_SECRET_ACCESS_KEY:?set BACKUP_AWS_SECRET_ACCESS_KEY in .env}
     depends_on:
       postgres:
         condition: service_healthy
+    networks: [db, out]
     deploy:
       resources:
         limits: { cpus: "0.50", memory: 128M }
     logging: *logging
+
+networks:
+  web:
+  db:
+    internal: true
+  browser:
+  out:
 
 volumes:
   pgdata:
