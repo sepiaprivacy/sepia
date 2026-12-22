@@ -5,7 +5,7 @@
 // the request as it was, so the next run tries again and a later letter never says "I sent a reminder" when none went.
 
 import type { MailDriver, Store, Task } from '@sepia/contracts'
-import { law, letter, letterRecipient, transition, type Broker, type Effect, type LetterKind, type Request, type Transition } from '@sepia/core'
+import { law, letter, letterRecipient, regulatorIn, transition, type Broker, type Effect, type LetterKind, type Request, type Transition } from '@sepia/core'
 
 export type AgentProfile = NonNullable<Awaited<ReturnType<Store['getProfile']>>>
 
@@ -123,22 +123,24 @@ export function brokerHasForm(broker: Broker): boolean {
 
 /**
  * A letter to the broker bounced for good (a hard bounce reported by the provider, or a send refused because the
- * address is dead). When it was the address the broker answered from, only that address is forgotten and the listed
- * one is used again. Otherwise `core.transition()` moves the request to its web form, or closes it as bounced.
- * Returns null when nothing changed (already closed, or already waiting for the form).
+ * address is dead). `recipient` is the address that bounced, when the caller knows it. Only a bounce of the broker's
+ * listed address (or one whose address is unknown) can close that channel: `core.transition()` then moves the
+ * request to its web form, or closes it as bounced. A bounce of the address the broker answered from only forgets
+ * that address. A bounce of any other address changes nothing: it is a repeated or late report about a reply
+ * address already given up, and the listed address never bounced.
+ * Returns null when nothing changed (already closed, already waiting for the form, or not the listed address).
  */
 export async function bounceRequest(ctx: EffectContext, detail: string, recipient?: string): Promise<EffectOutcome[] | null> {
   const { store, userId, broker, request } = ctx
-  if (request.replyTo && recipient) {
-    // The listed address bounced, but the broker answers from another one that works: nothing to change.
+  if (recipient && !sameAddress(recipient, broker.email)) {
     if (!sameAddress(recipient, request.replyTo)) return null
-    if (!sameAddress(recipient, broker.email)) {
-      const { replyTo: _gone, replyMessageId: _thread, ...rest } = request
-      await store.saveRequest(userId, rest)
-      await store.addEvent(userId, { actor: 'system', kind: 'reply_address_dead', ref: request.ref, summary: `The address ${broker.name} answered from no longer takes mail. Using their listed address.`, data: { detail } })
-      return []
-    }
+    const { replyTo: _gone, replyMessageId: _thread, ...rest } = request
+    await store.saveRequest(userId, rest)
+    await store.addEvent(userId, { actor: 'system', kind: 'reply_address_dead', ref: request.ref, summary: `The address ${broker.name} answered from no longer takes mail. Using their listed address.`, data: { detail } })
+    return []
   }
+  // The listed address bounced, but the broker answers from another one that works: nothing to change.
+  if (recipient && request.replyTo && !sameAddress(recipient, request.replyTo)) return null
   if (request.state === 'form_needed') return null
   const t = transition(request, { type: 'bounced', at: ctx.now, hasForm: brokerHasForm(broker) })
   if (t.request === request) return null
@@ -252,10 +254,10 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
         break
       case 'complaint': {
         // No card per broker: the API gathers these into one packet per regulator and one weekly card (complaints.ts).
-        const regulator = law(request.jurisdiction).regulator.name
+        const regulator = regulatorIn(law(request.jurisdiction), 'your')
         const why = effect.reason === 'refused' ? 'refused twice' : 'did not complete the request after a reminder and a final notice'
-        await store.addEvent(userId, { actor: 'system', kind: 'complaint_ready', ref, summary: `${broker.name} ${why}. It goes into your complaint packet for the ${regulator}.`, data: { reason: effect.reason } })
-        outcomes.push({ effect: 'complaint', ok: true, note: `added to the complaint packet for the ${regulator}` })
+        await store.addEvent(userId, { actor: 'system', kind: 'complaint_ready', ref, summary: `${broker.name} ${why}. It goes into your complaint packet for ${regulator}.`, data: { reason: effect.reason } })
+        outcomes.push({ effect: 'complaint', ok: true, note: `added to the complaint packet for ${regulator}` })
         break
       }
       case 'task': {

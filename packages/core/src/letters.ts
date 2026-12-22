@@ -11,7 +11,7 @@
 // a lawyer verified (laws.ts). Under an unverified row the letter names the law and asks. Where no law binds the
 // broker the letter is a polite request from first line to last: no deadline, no notice, no regulator.
 
-import { citation, law, type Law } from './laws.ts'
+import { citation, law, regulatorIn, type Law } from './laws.ts'
 import { DAY, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS } from './machine.ts'
 import type { Broker, LetterKind, Profile, Request } from './types.ts'
 
@@ -184,7 +184,7 @@ function finalNotice(p: Profile, b: Broker, r: Request, l: Law, now: number): st
     '',
     `This is my final notice about my request of ${isoDay(r.sentAt ?? now)} (reference ${r.ref}) to delete ${v.my} personal information and stop selling or sharing it. I sent a reminder and the request is still not complete.`,
     '',
-    `If you do not complete it and confirm in writing by ${isoDay(now + NOTICE_GRACE_DAYS * DAY)}, I may file a complaint with the ${l.regulator.name} and include this correspondence.`,
+    `If you do not complete it and confirm in writing by ${isoDay(now + NOTICE_GRACE_DAYS * DAY)}, I may file a complaint with ${regulatorIn(l, 'my')} and include this correspondence.`,
     '',
     identifiers(p),
     '',
@@ -241,7 +241,7 @@ function refusalResponse(p: Profile, b: Broker, r: Request, l: Law): string {
     '',
     `Whatever the outcome on deletion, please stop selling and sharing ${v.my} personal information and stop using it for targeted advertising.`,
     '',
-    ...(l.binding ? [`If you do not reconsider, I may file a complaint with the ${l.regulator.name}.`, ''] : []),
+    ...(l.binding ? [`If you do not reconsider, I may file a complaint with ${regulatorIn(l, 'my')}.`, ''] : []),
     identifiers(p),
     '',
     replyLine(p),

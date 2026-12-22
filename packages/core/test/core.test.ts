@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { authenticate, citation, DAY, refsIn, formValues, HOLD_DAYS, letter, linkAllowed, LAWS, newRef, newRequest, transition, VERIFY_DAYS, type Broker, type Event, type LetterKind, type Profile, type Request } from '../src/index.ts'
+import { authenticate, citation, regulatorIn, DAY, refsIn, formValues, HOLD_DAYS, letter, linkAllowed, LAWS, newRef, newRequest, transition, VERIFY_DAYS, type Broker, type Event, type LetterKind, type Profile, type Request } from '../src/index.ts'
 
 const T0 = Date.UTC(2026, 0, 5)
 const broker: Broker = { id: 'acme', name: 'Acme Data', email: 'privacy@acme-data.com', website: 'https://acme-data.com', domains: ['acme-data.com'], sources: ['test'] }
@@ -299,15 +299,27 @@ describe('what the letters say', () => {
   const hosted: Profile = { ...profile, agent: { signedAt: T0 - DAY, signedBy: 'Jordan Lee', text: 'AUTHORIZATION OF AN AUTHORIZED AGENT\n\nI, Jordan Lee, authorize Sepia Privacy ...' } }
   const sentIn = (id: keyof typeof LAWS) => ({ ...newRequest('req-0000abcd', 'acme', id), state: 'sent' as const, sentAt: T0, dueAt: T0 + 45 * DAY })
 
+  // "the the Montana ...", "the your national ...", "the my ...": an article in front of a word that already has one.
+  const ARTICLE = /\bthe (the|your|my)\b/i
+
   it('never doubles an article or leaves a placeholder, in any place', () => {
     for (const id of Object.keys(LAWS) as (keyof typeof LAWS)[]) {
       for (const kind of KINDS) {
         const l = letter({ kind, profile: { ...hosted, jurisdiction: id }, broker, request: sentIn(id), now: T0 + 50 * DAY })
-        expect(l.body, `${id} ${kind}`).not.toMatch(/\bthe the\b|undefined|\[object|NaN/i)
+        expect(l.body, `${id} ${kind}`).not.toMatch(ARTICLE)
+        expect(l.body, `${id} ${kind}`).not.toMatch(/undefined|\[object|NaN/i)
         expect(l.subject).toContain('[req-0000abcd]')
       }
-      expect(formValues({ ...hosted, jurisdiction: id }, sentIn(id)).requestText).not.toMatch(/\bthe the\b|\(/i)
+      expect(formValues({ ...hosted, jurisdiction: id }, sentIn(id)).requestText).not.toMatch(/\bthe (the|your|my)\b|\(/i)
+      // The regulator as other code writes it into cards, events and packets.
+      for (const whose of ['my', 'your'] as const) expect(`with ${regulatorIn(LAWS[id], whose)}.`, id).not.toMatch(ARTICLE)
     }
+    // A regulator that is described, not named, takes "my" in a letter: never "the your ...".
+    const euNotice = letter({ kind: 'final_notice', profile: { ...hosted, jurisdiction: 'eu' }, broker, request: sentIn('eu'), now: T0 + 50 * DAY }).body
+    expect(euNotice).toContain('I may file a complaint with my national data protection authority and include this correspondence.')
+    expect(letter({ kind: 'refusal_response', profile: { ...hosted, jurisdiction: 'eu' }, broker, request: sentIn('eu'), now: T0 }).body).toContain('I may file a complaint with my national data protection authority.')
+    expect(regulatorIn(LAWS.eu, 'your')).toBe('your national data protection authority')
+    expect(regulatorIn(LAWS['us-ca'], 'your')).toBe('the California Privacy Protection Agency')
     expect(citation(LAWS['us-mt'], 'delete')).toBe('the Montana Consumer Data Privacy Act')
     expect(letter({ kind: 'request', profile: { ...profile, jurisdiction: 'eu' }, broker, request: sentIn('eu'), now: T0 }).body).toContain('I am a resident of the European Union.')
   })

@@ -9,7 +9,7 @@
 
 import { applyEffects } from '@sepia/agent'
 import type { ComplaintPacket, Task } from '@sepia/contracts'
-import { AGENT_NAME, law, transition, type JurisdictionId, type Request } from '@sepia/core'
+import { AGENT_NAME, law, regulatorIn, transition, type JurisdictionId, type Request } from '@sepia/core'
 import type { ComplaintRecord, StoredMessage } from '@sepia/db'
 import type { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
@@ -110,7 +110,7 @@ function cardText(jurisdiction: JurisdictionId, n: number) {
   const l = law(jurisdiction)
   return {
     title: `${n} ${n === 1 ? 'company' : 'companies'} did not comply: your complaint packet is ready`,
-    body: `For the ${l.regulator.name}. The packet holds the full record: what you asked, when, every letter, the delivery records and their replies. You file it yourself at ${l.regulator.url}. Sepia never files in your name. Open the packet, file it, then tell us.`,
+    body: `For ${regulatorIn(l, 'your')}. The packet holds the full record: what you asked, when, every letter, the delivery records and their replies. You file it yourself at ${l.regulator.url}. Sepia never files in your name. Open the packet, file it, then tell us.`,
   }
 }
 
@@ -210,8 +210,8 @@ async function file(deps: Deps, userId: string, packet: ComplaintRecord, now: nu
   // The card may already be resolved (the answer came through it): resolving it again changes nothing.
   if (packet.taskId) await store.resolveTask(userId, packet.taskId, 'I filed it')
   await store.saveComplaint({ ...packet, status: 'filed', filedAt: now, taskId: null, updatedAt: now })
-  const regulator = law(packet.jurisdiction as JurisdictionId).regulator.name
-  await store.addEvent(userId, { actor: 'user', kind: 'complaint_filed', ref: null, summary: `You filed the complaint with the ${regulator}. ${closed} ${closed === 1 ? 'request is' : 'requests are'} marked as filed.`, data: { complaintId: packet.id, refs: packet.refs } })
+  const regulator = regulatorIn(law(packet.jurisdiction as JurisdictionId), 'your')
+  await store.addEvent(userId, { actor: 'user', kind: 'complaint_filed', ref: null, summary: `You filed the complaint with ${regulator}. ${closed} ${closed === 1 ? 'request is' : 'requests are'} marked as filed.`, data: { complaintId: packet.id, refs: packet.refs } })
   return closed
 }
 

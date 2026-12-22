@@ -53,6 +53,24 @@ describe('dead broker addresses', () => {
     expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'form_needed', emailDead: true })
   })
 
+  it('a repeated or late bounce of a reply address never marks the listed address dead', async () => {
+    const s = setup()
+    s.model.queue(call('send_letters', { count: 1 }), say('Sent.'))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    const sent = await s.requestFor('bigbroker')
+    await s.store.saveRequest(USER, { ...sent, replyTo: 'case-1@tickets.bigbroker.com', replyMessageId: '<t1@tickets.bigbroker.com>' })
+    const ctx = async () => ({ userId: USER, store: s.store, mail: s.mail, profile: await s.profile(), broker: s.brokers.get('bigbroker')!, request: await s.requestFor('bigbroker'), now: s.now() })
+    // The first report forgets the reply address. The provider reports it again (a webhook retry, or a second
+    // letter sent to it before the first report came): the listed address never bounced, so nothing changes.
+    expect(await bounceRequest(await ctx(), 'HardBounce', 'case-1@tickets.bigbroker.com')).toEqual([])
+    expect(await bounceRequest(await ctx(), 'HardBounce', 'case-1@tickets.bigbroker.com')).toBeNull()
+    expect(await bounceRequest(await ctx(), 'HardBounce', 'someone@elsewhere.example')).toBeNull()
+    const after = await s.requestFor('bigbroker')
+    expect(after).toEqual(sent)
+    expect(after.emailDead).toBeUndefined()
+    expect(after.state).toBe('sent')
+  })
+
   it('a reminder refused for a dead address bounces the request', async () => {
     const s = setup()
     s.model.queue(call('send_letters', { count: 1 }), say('Sent.'))
