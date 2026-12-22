@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isCommonName, matchListing, nameParts, nameStrength, parsePlace, toStateCode, type MatchCandidate, type MatchProfile, type MatchVerdictKind } from '../src/index.ts'
+import { isCommonName, matchListing, nameParts, nameReadings, nameStrength, parsePlace, surnameCore, toStateCode, type MatchCandidate, type MatchProfile, type MatchVerdictKind } from '../src/index.ts'
 
 const NOW = Date.UTC(2026, 11, 21)
 const jordan: MatchProfile = {
@@ -44,6 +44,45 @@ describe('people-search matching', () => {
     expect(nameStrength('Maria de la Cruz', 'Maria Delacruz')).toBe(2)
   })
 
+  it('a first name and a middle initial are never read as a longer first name', () => {
+    expect(nameStrength('Carl A Smith', 'Carla Smith')).toBe(0)
+    expect(nameStrength('Carla Smith', 'Carl A Smith')).toBe(0)
+    expect(nameStrength('Robert A Smith', 'Roberta Smith')).toBe(0)
+    expect(nameStrength('Dana Smith', 'Dan A Smith')).toBe(0)
+    // A whole middle name still joins: one name written two ways.
+    expect(nameStrength('Mary Ann Smith', 'Maryann Smith')).toBe(2)
+    expect(nameStrength('Maryann Smith', 'MARY ANN SMITH')).toBe(2)
+  })
+
+  it('"Van" and "Le" before the surname may be a middle name or part of the surname: both readings are compared', () => {
+    expect(nameParts('Minh Van Nguyen')).toMatchObject({ first: 'minh', middle: ['van'], last: ['nguyen'], typed: { first: 'Minh', last: 'Nguyen', full: 'Minh Van Nguyen' }, alt: { middle: [], last: ['van', 'nguyen'], typed: { last: 'Van Nguyen' } } })
+    expect(nameParts('Dick Van Dyke')).toMatchObject({ middle: [], last: ['van', 'dyke'], typed: { last: 'Van Dyke' }, alt: { middle: ['van'], last: ['dyke'], typed: { last: 'Dyke' } } })
+    expect(nameParts('Dick van Dyke')).toMatchObject({ last: ['van', 'dyke'] })
+    expect(nameParts('Dick van Dyke')!.alt).toBeUndefined()
+    expect(nameParts('minh van nguyen')).toMatchObject({ middle: ['van'], last: ['nguyen'] })
+    expect(nameParts('Van Nguyen')).toMatchObject({ first: 'van', last: ['nguyen'] })
+    expect(nameReadings('Minh Van Nguyen').map((r) => r.typed.last)).toEqual(['Nguyen', 'Van Nguyen'])
+    expect(nameReadings('John Smith')).toHaveLength(1)
+    for (const shown of ['Minh Nguyen', 'Minh V Nguyen', 'MINH VAN NGUYEN', 'Nguyen, Minh Van', 'Minh Vannguyen']) expect(nameStrength('Minh Van Nguyen', shown), shown).toBe(2)
+    expect(nameStrength('Anna Le Tran', 'Anna Tran')).toBe(2)
+    expect(nameStrength('Anna Le Tran', 'Anna L Tran')).toBe(2)
+    expect(nameStrength('Dick Van Dyke', 'Dick Vandyke')).toBe(2)
+    expect(nameStrength('Minh Van Nguyen', 'Minh Tran')).toBe(0)
+  })
+
+  it('a surname shown without its particles is close, never the exact name', () => {
+    expect(nameStrength('Maria de la Cruz', 'Maria Cruz')).toBe(1)
+    expect(nameStrength('Maria De La Cruz', 'MARIA DE LA CRUZ')).toBe(2)
+    expect(nameStrength('Robert De Niro', 'Robert Niro')).toBe(1)
+    expect(nameStrength('Robert De Niro', 'Robert D Niro')).toBe(1)
+    expect(nameStrength('Mary St John', 'Mary Stjohn')).toBe(2)
+    expect(nameStrength('Mary St John', 'Mary John')).toBe(1)
+    expect(nameStrength('Maria de la Cruz', 'Maria de la Rosa')).toBe(0)
+    expect(surnameCore(['de', 'la', 'cruz'])).toEqual(['cruz'])
+    expect(surnameCore(['le'])).toEqual(['le'])
+    expect(isCommonName('Minh Van Nguyen')).toBe(isCommonName('Minh Nguyen'))
+  })
+
   it('reads titles, suffixes, last-name-first and double surnames', () => {
     expect(nameParts('Dr. John A. Smith Jr.')).toMatchObject({ first: 'john', middle: ['a'], last: ['smith'], suffix: 'Jr', typed: { first: 'John', last: 'Smith' } })
     expect(nameParts('SMITH, JOHN B')).toMatchObject({ first: 'john', middle: ['b'], last: ['smith'], suffix: null })
@@ -51,7 +90,7 @@ describe('people-search matching', () => {
     expect(nameParts('John Smith, III')).toMatchObject({ first: 'john', last: ['smith'], suffix: 'III' })
     expect(nameParts('John V Smith')).toMatchObject({ middle: ['v'], suffix: null })
     expect(nameParts('Mary Smith-Jones')).toMatchObject({ first: 'mary', last: ['smith', 'jones'], typed: { first: 'Mary', last: 'Smith-Jones' } })
-    expect(nameParts('María de la Cruz')).toMatchObject({ first: 'maria', middle: [], last: ['delacruz'], typed: { last: 'de la Cruz' } })
+    expect(nameParts('María de la Cruz')).toMatchObject({ first: 'maria', middle: [], last: ['de', 'la', 'cruz'], typed: { last: 'de la Cruz' } })
     expect(nameParts("Sean O'Brien")).toMatchObject({ last: ['obrien'], typed: { last: "O'Brien" } })
     expect(nameParts('Cher')).toBeNull()
   })
@@ -178,6 +217,7 @@ describe('the right person: household and namesake cases', () => {
   const quill: MatchProfile = { legalName: 'Carl Quillfeather', birthYear: 1990, city: 'Columbus', region: 'OH', phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }
   const married: MatchProfile = { legalName: 'Mary Jones', otherNames: ['Mary Quillfeather'], birthYear: 1985, city: 'Austin', region: 'TX', pastCities: [{ city: 'Columbus', region: 'OH' }], relatives: ['Ruth Quillfeather'] }
   const hyphen: MatchProfile = { legalName: 'Mary Smith-Jones', birthYear: 1985, city: 'Columbus', region: 'OH' }
+  const minh: MatchProfile = { legalName: 'Minh Van Nguyen', birthYear: 1990, city: 'Columbus', region: 'OH', relatives: ['Lan Nguyen'] }
   const bill: MatchProfile = { legalName: 'William Quillfeather', birthYear: 1960, city: 'Columbus', region: 'OH' }
 
   type Row = [what: string, profile: MatchProfile, listing: Partial<MatchCandidate> & { name: string }, allowed: MatchVerdictKind[]]
@@ -203,6 +243,16 @@ describe('the right person: household and namesake cases', () => {
     ['a different middle initial in the same home', { ...quill, legalName: 'Carl A Quillfeather' }, { name: 'Carl B Quillfeather', age: 36, locations: HOME }, ['no']],
     ['a different middle initial, but the family phone', { ...quill, legalName: 'Carl A Quillfeather' }, { name: 'Carl B Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE] }, ['possible', 'no']],
     ['the customer, rare name, age and city', quill, { name: 'Carl Quillfeather', age: 36, locations: HOME }, ['match']],
+    // A first name plus a middle initial that spells another first name.
+    ['wife Carla against Carl A', { ...quill, legalName: 'Carl A Quillfeather' }, { name: 'Carla Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }, ['no']],
+    ['husband Paul A against Paula', { ...quill, legalName: 'Paula Quillfeather' }, { name: 'Paul A Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }, ['no']],
+    ['daughter Roberta against Robert A', { ...quill, legalName: 'Robert A Quillfeather' }, { name: 'Roberta Quillfeather', age: 36, locations: HOME, phones: [FAMILY_PHONE], relatives: ['Ruth Quillfeather'] }, ['no']],
+    // "Van" and "Le": a middle name on one side, left out or cut to an initial on the other.
+    ['the customer, middle name Van left out by the site', minh, { name: 'Minh Nguyen', age: 36, locations: HOME, relatives: ['Lan Nguyen'] }, ['match']],
+    ['the customer, middle name Van as an initial', minh, { name: 'Minh V Nguyen', age: 36, locations: HOME, relatives: ['Lan Nguyen'] }, ['match']],
+    ['a brother with another middle name', minh, { name: 'Minh T Nguyen', age: 36, locations: HOME, relatives: ['Lan Nguyen'] }, ['no']],
+    ['the customer, middle name Le left out by the site', { ...minh, legalName: 'Anna Le Tran', relatives: ['Lan Tran'] }, { name: 'Anna Tran', age: 36, locations: HOME, relatives: ['Lan Tran'] }, ['match']],
+    ['a surname shown without its particles', { ...quill, legalName: 'Maria de la Cruz' }, { name: 'Maria Cruz', age: 36, locations: HOME }, ['possible']],
     // Common names: strangers in the same city.
     ['namesake, same city and age', noSuffix, { name: 'John Smith', age: 36, locations: HOME }, ['possible']],
     ['namesake, same city, age and middle name', { ...noSuffix, legalName: 'John Michael Smith' }, { name: 'John Michael Smith', age: 36, locations: HOME }, ['possible']],

@@ -88,16 +88,28 @@ const CREDENTIALS = new Set(['md', 'phd', 'esq', 'dds', 'dvm', 'cpa', 'rn', 'jd'
 const GENERATIONS: Record<string, string> = { jr: 'Jr', junior: 'Jr', sr: 'Sr', senior: 'Sr', ii: 'II', '2nd': 'II', iii: 'III', '3rd': 'III', iv: 'IV', '4th': 'IV', v: 'V', '5th': 'V' }
 /** Words that belong to the surname after them: "de la Cruz", "van der Berg", "St John". */
 const PARTICLES = new Set(['de', 'del', 'della', 'la', 'las', 'los', 'le', 'van', 'von', 'der', 'den', 'di', 'da', 'dos', 'du', 'st', 'mc', 'mac', 'bin', 'al', 'el'])
+/**
+ * "Van" and "Le" are also given names. "Minh Van Nguyen" is Minh Nguyen with the middle name Van; "Dick Van Dyke" has
+ * the surname Van Dyke. Both readings are kept and compared. Which one is typed into a search or a form is decided by
+ * the word after it: before one of the most frequent Vietnamese family names it is read as a middle name.
+ */
+const GIVEN_TOO = new Set(['van', 'le'])
+const AFTER_A_MIDDLE_NAME = new Set(['nguyen', 'tran', 'le', 'pham', 'huynh', 'hoang', 'phan', 'vu', 'vo', 'dang', 'bui', 'do', 'ho', 'ngo', 'duong', 'ly', 'truong', 'dinh', 'lam', 'trinh', 'doan', 'luong'])
 
 export interface NameParts {
   first: string
   middle: string[]
-  /** One part for "Smith"; two for a hyphenated or "Last Last, First" surname. Lower-case, no punctuation. */
+  /**
+   * One part for "Smith"; two for a hyphenated or "Last Last, First" surname; particles are parts of their own
+   * (["de", "la", "cruz"]). Lower-case, no punctuation.
+   */
   last: string[]
   /** "Jr", "Sr", "II", "III", "IV", "V", or null. */
   suffix: string | null
   /** The name as typed, without title or suffix, for search and opt-out forms: { first: "John", last: "Smith-Jones", full: "John A Smith-Jones" }. */
   typed: { first: string; last: string; full: string }
+  /** The other way to read the same words, when a lone "Van" or "Le" may be a middle name or the start of the surname. */
+  alt?: Omit<NameParts, 'alt'>
 }
 
 const bare = (token: string) => unaccent(token).toLowerCase().replace(/[^a-z0-9-]/g, '').replace(/^-+|-+$/g, '')
@@ -121,37 +133,7 @@ function peel(list: Token[], keep: number, skip: ReadonlySet<string> = new Set()
   return suffix
 }
 
-/**
- * "Dr. John A. Smith Jr." / "SMITH, JOHN A" / "Mary Smith-Jones" / "Maria de la Cruz" -> parts. Null when there is no
- * first and last name. A second surname written with a space ("Maria Garcia Lopez") cannot be told from a middle
- * name, so it is read as one; the comparison allows for both readings.
- */
-export function nameParts(full: string): NameParts | null {
-  let given: Token[]
-  let lastTokens: Token[]
-  let suffix: string | null
-  const comma = full.indexOf(',')
-  const left = comma >= 0 ? tokensOf(full.slice(0, comma)) : []
-  const right = comma >= 0 ? tokensOf(full.slice(comma + 1).replace(/,/g, ' ')) : []
-  if (left.length && right.length && !right.every(trailer)) {
-    // "Smith, John A": last name first. A lone V after the first name is a middle initial, not "the fifth".
-    lastTokens = left
-    given = right
-    while (given.length > 1 && TITLES.has(given[0]!.key)) given = given.slice(1)
-    suffix = peel(lastTokens, 1) ?? peel(given, 1, new Set(['v']))
-  } else {
-    // "John Smith" and "John Smith, Jr."
-    let all = tokensOf(full.replace(/,/g, ' '))
-    while (all.length > 2 && TITLES.has(all[0]!.key)) all = all.slice(1)
-    suffix = peel(all, 2)
-    if (all.length < 2) return null
-    // Particles directly before the last word are part of the surname: "de la Cruz".
-    let n = 1
-    while (n < all.length - 1 && PARTICLES.has(all[all.length - n - 1]!.key)) n++
-    given = all.slice(0, all.length - n)
-    lastTokens = all.slice(all.length - n)
-    if (n > 1) lastTokens = [{ raw: lastTokens.map((t) => t.raw).join(' '), key: lastTokens.map((t) => t.key.replace(/-/g, '')).join('') }]
-  }
+function partsOf(given: Token[], lastTokens: Token[], suffix: string | null): Omit<NameParts, 'alt'> | null {
   const first = given[0]
   const last = lastTokens.flatMap((t) => t.key.split('-')).filter(Boolean)
   if (!first || !last.length) return null
@@ -164,52 +146,109 @@ export function nameParts(full: string): NameParts | null {
   }
 }
 
-type Fit = 'exact' | 'close' | 'none'
+/**
+ * "Dr. John A. Smith Jr." / "SMITH, JOHN A" / "Mary Smith-Jones" / "Maria de la Cruz" -> parts. Null when there is no
+ * first and last name. A second surname written with a space ("Maria Garcia Lopez") cannot be told from a middle
+ * name, so it is read as one; the comparison allows for both readings.
+ */
+export function nameParts(full: string): NameParts | null {
+  const comma = full.indexOf(',')
+  const left = comma >= 0 ? tokensOf(full.slice(0, comma)) : []
+  const right = comma >= 0 ? tokensOf(full.slice(comma + 1).replace(/,/g, ' ')) : []
+  if (left.length && right.length && !right.every(trailer)) {
+    // "Smith, John A": last name first. A lone V after the first name is a middle initial, not "the fifth".
+    let given = right
+    while (given.length > 1 && TITLES.has(given[0]!.key)) given = given.slice(1)
+    const suffix = peel(left, 1) ?? peel(given, 1, new Set(['v']))
+    return partsOf(given, left, suffix)
+  }
+  // "John Smith" and "John Smith, Jr."
+  let all = tokensOf(full.replace(/,/g, ' '))
+  while (all.length > 2 && TITLES.has(all[0]!.key)) all = all.slice(1)
+  const suffix = peel(all, 2)
+  if (all.length < 2) return null
+  // Particles directly before the last word are part of the surname: "de la Cruz".
+  let n = 1
+  while (n < all.length - 1 && PARTICLES.has(all[all.length - n - 1]!.key)) n++
+  const read = (words: number) => partsOf(all.slice(0, all.length - words), all.slice(all.length - words), suffix)
+  const particle = all[all.length - 2]!
+  // One particle that is also a given name: two readings. Written small in a name that has capitals ("Dick van Dyke"),
+  // it is a particle.
+  const isLower = (t: Token) => t.raw[0] !== t.raw[0]!.toUpperCase()
+  const writtenSmall = isLower(particle) && !all.every(isLower)
+  if (n !== 2 || !GIVEN_TOO.has(particle.key) || writtenSmall) return read(n)
+  const asSurname = read(2)
+  const asMiddle = read(1)
+  if (!asSurname || !asMiddle) return asSurname ?? asMiddle
+  return AFTER_A_MIDDLE_NAME.has(all.at(-1)!.key) ? { ...asMiddle, alt: asSurname } : { ...asSurname, alt: asMiddle }
+}
 
-function firstFit(p: NameParts, l: NameParts): Fit {
+/** Every way the words of a name may be read: one, or two for "Minh Van Nguyen" and "Dick Van Dyke". */
+export function nameReadings(full: string): Omit<NameParts, 'alt'>[] {
+  const p = nameParts(full)
+  return p ? (p.alt ? [p, p.alt] : [p]) : []
+}
+
+/** The surname without its particles ("de la Cruz" -> ["cruz"]); a surname that is only a particle ("Le") stays. */
+export function surnameCore(last: readonly string[]): string[] {
+  const core = last.filter((x) => !PARTICLES.has(x))
+  return core.length ? core : [...last]
+}
+
+type Fit = 'exact' | 'close' | 'none'
+type Reading = Omit<NameParts, 'alt'>
+
+/** "Mary Ann" and "Maryann" are one name. Only a whole middle name joins: "Paul A" is not "Paula". */
+const joined = (x: Reading) => ((x.middle[0]?.length ?? 0) > 1 ? x.first + x.middle[0] : null)
+
+function firstFit(p: Reading, l: Reading): Fit {
   if (p.first === l.first) return 'exact'
-  // "Mary Ann" and "Maryann" are one name.
-  if (p.first + (p.middle[0] ?? '') === l.first || l.first + (l.middle[0] ?? '') === p.first) return 'exact'
+  if (joined(p) === l.first || joined(l) === p.first) return 'exact'
   if (p.first.length === 1 || l.first.length === 1) return p.first[0] === l.first[0] ? 'close' : 'none'
   return nicknameOf(p.first, l.first) ? 'close' : 'none'
 }
 
 /**
  * Surnames agree exactly when they have the same parts, or one side shows a double surname the other writes with the
- * extra part as a middle name. Half of a double surname (a married or maiden half) is only close.
+ * extra part as a middle name. Half of a double surname (a married or maiden half) is only close, and so is a surname
+ * shown without its particles ("Cruz" for "de la Cruz").
  */
-function lastFit(p: NameParts, l: NameParts): Fit {
-  const a = new Set(p.last)
-  const b = new Set(l.last)
-  const same = a.size === b.size && [...a].every((x) => b.has(x))
-  if (same || p.last.join('') === l.last.join('')) return 'exact'
-  const overlap = [...a].some((x) => b.has(x))
-  if (overlap) {
-    const restOfA = [...a].filter((x) => !b.has(x))
-    const restOfB = [...b].filter((x) => !a.has(x))
+function lastFit(p: Reading, l: Reading): Fit {
+  const sameSet = (x: readonly string[], y: readonly string[]) => new Set(x).size === new Set(y).size && x.every((part) => y.includes(part))
+  if (sameSet(p.last, l.last) || p.last.join('') === l.last.join('')) return 'exact'
+  const a = surnameCore(p.last)
+  const b = surnameCore(l.last)
+  if (sameSet(a, b)) return 'close'
+  if (a.some((x) => b.includes(x))) {
+    const restOfA = a.filter((x) => !b.includes(x))
+    const restOfB = b.filter((x) => !a.includes(x))
     if (restOfA.every((x) => l.middle.includes(x)) && restOfB.every((x) => p.middle.includes(x))) return 'exact'
     return 'close'
   }
   // "Maria Garcia" for "Maria Garcia Lopez": the listing may show the first of two surnames.
   const full = (m: string[]) => m.filter((x) => x.length > 1)
-  if (l.last.some((x) => full(p.middle).includes(x)) || p.last.some((x) => full(l.middle).includes(x))) return 'close'
+  if (b.some((x) => full(p.middle).includes(x)) || a.some((x) => full(l.middle).includes(x))) return 'close'
   return 'none'
 }
 
 interface NameFit {
   strength: 0 | 1 | 2
-  profile: NameParts
-  listed: NameParts
+  profile: Reading
+  listed: Reading
 }
 
+/** The best fit over the ways each name may be read; the first reading of each wins a tie. */
 function compareNames(profileName: string, listed: string): NameFit | null {
-  const p = nameParts(profileName)
-  const l = nameParts(listed)
-  if (!p || !l) return null
-  const first = firstFit(p, l)
-  const last = lastFit(p, l)
-  const strength = first === 'none' || last === 'none' ? 0 : first === 'exact' && last === 'exact' ? 2 : 1
-  return { strength, profile: p, listed: l }
+  let best: NameFit | null = null
+  for (const p of nameReadings(profileName)) {
+    for (const l of nameReadings(listed)) {
+      const first = firstFit(p, l)
+      const last = lastFit(p, l)
+      const strength = first === 'none' || last === 'none' ? 0 : first === 'exact' && last === 'exact' ? 2 : 1
+      if (!best || strength > best.strength) best = { strength, profile: p, listed: l }
+    }
+  }
+  return best
 }
 
 /** Strength of a name match: 2 the same first and last name, 1 close (an initial, a nickname, half a double surname), 0 none. */
@@ -220,7 +259,9 @@ export function nameStrength(profileName: string, listed: string): 0 | 1 | 2 {
 /** Is this name shared by so many people that a city and an age could fit a stranger? From the bundled frequency list. */
 export function isCommonName(fullName: string): boolean {
   const p = nameParts(fullName)
-  return !!p && estimatedNamesakes(p.first, p.last) >= COMMON_NAME_AT
+  // The frequency list writes a surname with particles as one word ("delacruz").
+  const surname = (last: string[]) => (surnameCore(last).length < last.length ? [last.join('')] : last)
+  return !!p && estimatedNamesakes(p.first, surname(p.last)) >= COMMON_NAME_AT
 }
 
 // ───────────── places ─────────────

@@ -61,6 +61,11 @@ describe('people-search helpers', () => {
     expect(splitName('Dr. Alan Reed')).toEqual({ first: 'Alan', last: 'Reed' })
     expect(splitName('Mary Smith-Jones')).toEqual({ first: 'Mary', last: 'Smith-Jones' })
     expect(splitName('Maria de la Cruz')).toEqual({ first: 'Maria', last: 'de la Cruz' })
+    // A lone "Van" or "Le" before a Vietnamese family name is a middle name: the site is asked for the surname Nguyen.
+    expect(splitName('Minh Van Nguyen')).toEqual({ first: 'Minh', last: 'Nguyen' })
+    expect(splitName('Anna Le Tran')).toEqual({ first: 'Anna', last: 'Tran' })
+    expect(splitName('Dick Van Dyke')).toEqual({ first: 'Dick', last: 'Van Dyke' })
+    expect(optOutValues({ legalName: 'Minh Van Nguyen', replyTo: 'm@mail.test' }, SPOKEO_LISTING)).toMatchObject({ firstName: 'Minh', lastName: 'Nguyen', fullName: 'Minh Van Nguyen' })
     expect(searchFor(getSite('spokeo')!, { legalName: 'John Smith Jr.' })).toEqual({ url: 'https://www.spokeo.com/John-Smith', inputs: { fullName: 'John Smith', firstName: 'John', lastName: 'Smith' } })
     expect(optOutValues({ legalName: 'John Smith Jr.', replyTo: 'j@mail.test' }, SPOKEO_LISTING)).toMatchObject({ firstName: 'John', lastName: 'Smith', fullName: 'John Smith Jr.' })
   })
@@ -76,6 +81,10 @@ describe('people-search helpers', () => {
     expect(searchVariants(getSite('spokeo')!, person, hints, 6).map((v) => v.label)).toEqual(['Mary Jones', 'Mary Quillfeather', 'Molly Jones'])
     expect(searchVariants(getSite('spokeo')!, person, {}, 3)).toHaveLength(1)
     expect(searchVariants(getSite('nuwber')!, person, hints)).toEqual([])
+    // A surname that can be read two ways is searched both ways, the likelier one first.
+    const twoWays = searchVariants(getSite('spokeo')!, { legalName: 'Minh Van Nguyen' }, {}, 3)
+    expect(twoWays.map((v) => [v.label, v.url])).toEqual([['Minh Van Nguyen', 'https://www.spokeo.com/Minh-Nguyen'], ['Minh Van Nguyen (surname Van Nguyen)', 'https://www.spokeo.com/Minh-Van%20Nguyen']])
+    expect(searchVariants(getSite('spokeo')!, { legalName: 'Minh Van Nguyen' }, {}, 0)).toHaveLength(1)
   })
 
   it('finds links in text and html', () => {
