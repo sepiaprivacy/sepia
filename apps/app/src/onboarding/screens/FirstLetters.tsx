@@ -6,7 +6,7 @@ import { Text } from '../../components/Text'
 import { Button } from '../../components/ui'
 import { COVERAGE_LABEL } from '../../data/brokerFacts'
 import { Sepia } from '../../guide/Sepia'
-import { firstName } from '../../lib/format'
+import { brandName, firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
@@ -35,10 +35,12 @@ export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
   const preview = usePreview()
   const l = preview.data?.letter ?? null
+  // The short name people know the company by; the letter itself uses the legal name.
+  const to = l ? brandName(l.broker) : ''
   return (
     <Step footer={<Cta label="Looks good" disabled={!preview.data} onPress={ctl.next} />}>
       <View style={{ gap: space.md }}>
-        {l ? <Headline text={`Here's ${who.your} first letter, to ${l.broker}.`} highlight={l.broker} /> : <Headline text={`${who.Your} first letter`} highlight="first letter" />}
+        {l ? <Headline text={`Here's ${who.your} first letter, to ${to}.`} highlight={to} /> : <Headline text={`${who.Your} first letter`} highlight="first letter" />}
         <Lead>
           This is the letter as it will be sent, from {who.your} privacy address. The wording comes from fixed templates for the law where {who.dep ? `${who.first} lives` : 'you live'}. The AI never writes legal text.
         </Lead>
@@ -71,7 +73,7 @@ export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
       <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
         <Ionicons name="lock-closed-outline" size={16} color={c.muted} />
         <Text variant="caption" tone="muted" style={{ flex: 1 }}>
-          The letter lists only the details shown above. It never includes an ID, a birth date or a phone number, and it lists only the email addresses you put in letters.
+          This letter lists only the details shown above: no ID, no birth date, no phone number, and only the email addresses you put in letters.
         </Text>
       </View>
     </Step>
@@ -142,12 +144,12 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
           <Text variant="caption" tone="muted">
             The first {letters} go to these, in this order:
           </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }} accessibilityLabel={`First letters go to ${batch.map((b) => b.name).join(', ')}`}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }} accessibilityLabel={`First letters go to ${batch.map((b) => brandName(b.name)).join(', ')}`}>
             {batch.map((b, i) => (
               <Reveal key={b.id} delay={i * 40}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
                   <Ionicons name="mail-outline" size={13} color={c.brand} />
-                  <Text variant="caption">{b.name}</Text>
+                  <Text variant="caption">{brandName(b.name)}</Text>
                 </View>
               </Reveal>
             ))}
