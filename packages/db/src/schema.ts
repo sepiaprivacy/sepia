@@ -33,7 +33,18 @@ export const customers = pgTable('customers', {
     onBehalfOf?: string
     signedByUserId?: string
     relationship?: 'child' | 'managed_adult'
+    /** The exact text that was on screen when it was signed (PII, encrypted), and its sha256. */
+    text?: string
+    textHash?: string
   } | null>(),
+  /** Set when the authorization was withdrawn in Settings; cleared by a new signature. Nothing is sent meanwhile. */
+  authorizationRevokedAt: ms('authorization_revoked_at'),
+  /**
+   * The login's notice choices and what was already sent, so nothing is mailed twice: `emailOff` (opted out of email
+   * about their account's progress), `digestAt` (last weekly summary), `needsYouAt` (last "something needs you" mail),
+   * `firstDeletionAt` (the first-deletion milestone was mailed).
+   */
+  notifications: jsonb('notifications').$type<{ emailOff?: boolean; digestAt?: number; needsYouAt?: number; firstDeletionAt?: number; digestKey?: string }>(),
   firstLettersApprovedAt: ms('first_letters_approved_at'),
   lastAgentRunAt: ms('last_agent_run_at'),
   nextAgentRunAt: ms('next_agent_run_at'),
@@ -103,6 +114,8 @@ export const tasks = pgTable('tasks', {
   options: jsonb('options').$type<string[]>().notNull().default([]),
   status: text('status').$type<'open' | 'done' | 'dismissed'>().notNull().default('open'),
   answer: text('answer'),
+  /** The stored message this card is about (messages.id), when there is exactly one. */
+  messageId: text('message_id'),
   createdAt: ms('created_at').notNull(),
   resolvedAt: ms('resolved_at'),
 }, (t) => [index('tasks_user_status').on(t.userId, t.status)])
@@ -384,3 +397,42 @@ export const waitlist = pgTable('waitlist', {
   /** When the operator invited them (`pnpm --filter @sepia/api waitlist invite <n>`). Marks only; sends nothing yet. */
   invitedAt: ms('invited_at'),
 }, (t) => [uniqueIndex('waitlist_email_hash').on(t.emailHash), index('waitlist_created').on(t.createdAt)])
+
+// ───────────── Your account: the authorization's history, and a managed adult's private view ─────────────
+
+/**
+ * Every authorization signed, superseded (a new one replaced it, for example after a name change) or withdrawn:
+ * append-only, so what was authorized, in which words and when can always be produced. `customers.authorization`
+ * holds the one in force.
+ */
+export const authorizationRecords = pgTable('authorization_records', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  kind: text('kind').$type<'signed' | 'superseded' | 'revoked'>().notNull(),
+  version: text('version').notNull(),
+  /** The exact text signed (PII, encrypted). Kept on `signed` rows. */
+  text: text('text'), // PII
+  textHash: text('text_hash'),
+  signedName: text('signed_name'), // PII
+  onBehalfOf: text('on_behalf_of'), // PII
+  signedByUserId: text('signed_by_user_id'),
+  relationship: text('relationship').$type<'child' | 'managed_adult'>(),
+  ip: text('ip'), // PII
+  userAgent: text('user_agent'), // PII
+  at: ms('at').notNull(),
+}, (t) => [index('authorization_records_user_at').on(t.userId, t.at)])
+
+/**
+ * A private read-only link a guardian sends to an adult they manage, so that person can see what is done in their
+ * name and stop it. Only a hash of the token is stored; the address it was sent to is not kept.
+ */
+export const profileViewLinks = pgTable('profile_view_links', {
+  tokenHash: text('token_hash').primaryKey(),
+  userId: text('user_id').notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: ms('created_at').notNull(),
+  expiresAt: ms('expires_at').notNull(),
+  lastViewedAt: ms('last_viewed_at'),
+  /** The person asked, through the link, for everything to stop. */
+  stoppedAt: ms('stopped_at'),
+}, (t) => [index('profile_view_links_user').on(t.userId)])

@@ -1,0 +1,202 @@
+// Email from Sepia to the customer about their own account. Two kinds, kept apart:
+//
+// - Progress (a person can turn these off in Settings): "something needs you" (at most one a day, however many cards
+//   appear), the first confirmed deletion, and a weekly summary when anything changed.
+// - Security (always sent): a sign-in from a device not seen before, a download of the data export, a withdrawn
+//   authorization, a changed legal name. Someone with access to the inbox or an unlocked phone cannot do these quietly.
+//
+// Every email goes to the login's own sign-in address, from the notify domain, never from a customer mailbox. They
+// carry counts and what to do next, not broker replies, listings or other people's names. A dependent has no login:
+// what concerns them goes to the adults who manage them. Self mode sends none (the app runs on the person's own
+// machine, and their mailbox is for broker letters).
+
+import type { Task, Totals } from '@sepia/contracts'
+import { describeDevice } from './profile.ts'
+import { toRow, totalsFor } from './views.ts'
+import type { Deps } from './wiring.ts'
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+/** At most one "needs you" email in this long, whatever number of cards arrive. */
+export const NEEDS_YOU_EVERY_MS = 20 * HOUR
+export const DIGEST_EVERY_MS = 7 * DAY
+const SUPPORT = 'privacy@sepiaprivacy.com'
+
+type NoticeDeps = Pick<Deps, 'env' | 'store' | 'mail' | 'log'>
+
+const firstName = (legalName: string | null | undefined) => (legalName ?? '').trim().split(/\s+/)[0] ?? ''
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+const stamp = (ms: number) => new Date(ms).toUTCString().replace(':00 GMT', ' UTC').replace(' GMT', ' UTC')
+
+/** The logins that answer for a profile: the person themselves, or the owner and admins of a dependent's household. */
+export async function loginsFor(deps: Pick<Deps, 'store'>, profileId: string): Promise<string[]> {
+  if (await deps.store.getUser(profileId)) return [profileId]
+  const m = await deps.store.membershipOf(profileId)
+  if (!m || m.kind !== 'dependent') return []
+  return (await deps.store.listMembers(m.householdId)).filter((x) => x.kind === 'adult' && x.status === 'active' && (x.role === 'owner' || x.role === 'admin')).map((x) => x.profileId)
+}
+
+async function send(deps: NoticeDeps, loginId: string, subject: string, lines: string[], kind: 'progress' | 'security'): Promise<boolean> {
+  if (deps.env.mode === 'self') return false
+  const user = await deps.store.getUser(loginId)
+  if (!user?.email) return false
+  if (kind === 'progress' && (await deps.store.getNoticeState(loginId)).emailOff) return false
+  const footer = kind === 'progress' ? `You can turn these emails off in Settings: ${deps.env.appUrl}/settings` : `You get this email because it is about the security of your account. Questions: ${SUPPORT}`
+  try {
+    await deps.mail.send({ from: `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`, to: user.email, subject, text: [...lines, '', footer].join('\n') })
+    return true
+  } catch (err) {
+    // A notice that cannot be sent never fails the action that caused it.
+    deps.log.warn('notice not sent', { kind, err })
+    return false
+  }
+}
+
+/** A new card in "Needs you". One email covers every card that appears in the next day. */
+export async function noticeTaskCreated(deps: NoticeDeps, profileId: string, task: Pick<Task, 'kind'>, now = Date.now()): Promise<number> {
+  // Asked while the person is in the app setting things up: no email.
+  if (task.kind === 'approve_first_letters') return 0
+  let sent = 0
+  for (const loginId of await loginsFor(deps, profileId)) {
+    const state = await deps.store.getNoticeState(loginId)
+    if (state.emailOff || (state.needsYouAt ?? 0) > now - NEEDS_YOU_EVERY_MS) continue
+    // Marked first, so cards arriving together cause one email, not one each.
+    await deps.store.setNoticeState(loginId, { needsYouAt: now })
+    const whose = loginId === profileId ? 'your' : 'a family member’s'
+    if (await send(deps, loginId, 'Sepia needs you for a moment', [`Something in ${whose} Sepia account needs a decision only you can make.`, '', `Open Sepia: ${deps.env.appUrl}/home`, '', 'Everything else keeps running while you decide.'], 'progress')) sent++
+  }
+  return sent
+}
+
+interface Progress {
+  profileId: string
+  who: string
+  totals: Totals
+  needsYou: number
+  listings: { found: number; sent: number; gone: number }
+}
+
+async function progressOf(deps: NoticeDeps, profileId: string, own: boolean, now: number): Promise<Progress | null> {
+  const customer = await deps.store.getCustomer(profileId)
+  if (!customer?.legalName) return null
+  const [requests, tasks, listings] = await Promise.all([deps.store.listRequests(profileId), deps.store.listTasks(profileId, 'open'), deps.store.listListings(profileId)])
+  if (!requests.length && !listings.length) return null
+  const mine = listings.filter((l) => l.status !== 'rejected' && (l.verdict === 'match' || l.approved))
+  return {
+    profileId,
+    who: own ? 'you' : firstName(customer.legalName) || 'a family member',
+    totals: totalsFor(requests.map((r) => toRow(r, now))),
+    needsYou: tasks.length,
+    listings: { found: mine.length, sent: mine.filter((l) => ['submitted', 'awaiting_email', 'opted_out'].includes(l.status)).length, gone: mine.filter((l) => l.status === 'removed').length },
+  }
+}
+
+/** What a progress summary says for one person. "No data held" is listed apart from deletions. */
+export function progressLines(p: Progress): string[] {
+  const t = p.totals
+  const lines = [
+    `For ${p.who}:`,
+    `  Confirmed deleted: ${t.confirmedDeleted}`,
+    `  Said they hold no data: ${t.noRecord}`,
+    `  Opted out: ${t.optedOut}`,
+    `  Waiting for an answer: ${t.waiting}`,
+    `  With Sepia (forms and confirmations in progress): ${t.withSepia ?? 0}`,
+    `  Could not be reached or refused: ${(t.unreachable ?? 0) + (t.escalated ?? 0)}`,
+    `  Not sent yet: ${t.queued}`,
+  ]
+  if (p.listings.found) lines.push(`  People-search listings: ${p.listings.found} found, ${p.listings.sent} opt-out${p.listings.sent === 1 ? '' : 's'} sent, ${p.listings.gone} checked gone`)
+  if (p.needsYou) lines.push(`  Needs you: ${plural(p.needsYou, 'thing')}`)
+  return lines
+}
+
+/** The people a login sees in the app: themselves, then the dependents they manage. */
+async function profilesOf(deps: NoticeDeps, loginId: string): Promise<{ id: string; own: boolean }[]> {
+  const out = [{ id: loginId, own: true }]
+  const m = await deps.store.membershipOf(loginId)
+  if (m?.status === 'active' && (m.role === 'owner' || m.role === 'admin')) {
+    for (const d of await deps.store.listMembers(m.householdId)) if (d.kind === 'dependent' && d.status === 'active') out.push({ id: d.profileId, own: false })
+  }
+  return out
+}
+
+/**
+ * The daily pass over every login: the first-deletion milestone (once), and the weekly summary when something
+ * changed since the last one or something is waiting for the person. Returns how many emails went out.
+ */
+export async function sendProgressNotices(deps: NoticeDeps, now = Date.now()): Promise<{ milestones: number; digests: number }> {
+  const out = { milestones: 0, digests: 0 }
+  if (deps.env.mode === 'self') return out
+  const logins = new Set<string>()
+  for (const p of await deps.store.listActiveProfiles()) for (const l of await loginsFor(deps, p.userId)) logins.add(l)
+  for (const loginId of logins) {
+    try {
+      const state = await deps.store.getNoticeState(loginId)
+      if (state.emailOff) continue
+      const progress: Progress[] = []
+      for (const p of await profilesOf(deps, loginId)) {
+        const one = await progressOf(deps, p.id, p.own, now)
+        if (one) progress.push(one)
+      }
+      if (!progress.length) continue
+      const deleted = progress.reduce((n, p) => n + p.totals.confirmedDeleted, 0)
+      if (deleted > 0 && !state.firstDeletionAt) {
+        await deps.store.setNoticeState(loginId, { firstDeletionAt: now })
+        if (await send(deps, loginId, 'A data broker confirmed it deleted your data', ['The first data broker has confirmed in writing that it deleted the data it held.', '', `See which one, and its reply: ${deps.env.appUrl}/requests`, '', 'The other requests are still running. You do not need to do anything.'], 'progress')) out.milestones++
+      }
+      if ((state.digestAt ?? 0) > now - DIGEST_EVERY_MS) continue
+      const key = JSON.stringify(progress.map((p) => [p.profileId, p.totals.confirmedDeleted, p.totals.noRecord, p.totals.optedOut, p.totals.waiting, p.totals.stuck, p.totals.queued, p.listings]))
+      const needsYou = progress.reduce((n, p) => n + p.needsYou, 0)
+      if (key === state.digestKey && !needsYou) continue
+      await deps.store.setNoticeState(loginId, { digestAt: now, digestKey: key })
+      const lines = ['Where your removal requests stand today.', '', ...progress.flatMap((p) => [...progressLines(p), '']), needsYou ? `${plural(needsYou, 'thing')} need${needsYou === 1 ? 's' : ''} you: ${deps.env.appUrl}/home` : `Nothing needs you. Details: ${deps.env.appUrl}/home`]
+      if (await send(deps, loginId, 'Your Sepia progress this week', lines, 'progress')) out.digests++
+    } catch (err) {
+      deps.log.warn('progress notice failed', { err })
+    }
+  }
+  return out
+}
+
+// ───────────── security notices: always sent ─────────────
+
+/** A session was created. Mails the account when the device is not one that is already signed in. */
+export async function noticeSignIn(deps: NoticeDeps, s: { id: string; userId: string; userAgent?: string | null | undefined }, now = Date.now()): Promise<boolean> {
+  if (deps.env.mode === 'self') return false
+  const others = (await deps.store.listSessions(s.userId)).filter((x) => x.id !== s.id)
+  // The very first sign-in is the person creating the account.
+  if (!others.length && !(await deps.store.countEvents(s.userId, 'signed_in', 0))) {
+    await deps.store.addEvent(s.userId, { actor: 'user', kind: 'signed_in', ref: null, summary: 'You signed in for the first time.' })
+    return false
+  }
+  const device = describeDevice(s.userAgent ?? null)
+  await deps.store.addEvent(s.userId, { actor: 'user', kind: 'signed_in', ref: null, summary: `New sign-in: ${device}.` })
+  if (others.some((x) => (x.userAgent ?? '') === (s.userAgent ?? ''))) return false
+  return send(
+    deps,
+    s.userId,
+    'New sign-in to your Sepia account',
+    [`Your Sepia account was signed in to: ${device}, ${stamp(now)}.`, '', 'If this was you, there is nothing to do.', '', `If it was not: open Sepia, go to Settings, and choose "Sign out everywhere else" (${deps.env.appUrl}/settings). Then write to ${SUPPORT}.`],
+    'security',
+  )
+}
+
+export async function noticeExport(deps: NoticeDeps, loginId: string, dependent: boolean, now = Date.now()): Promise<boolean> {
+  return send(
+    deps,
+    loginId,
+    'Your Sepia data was downloaded',
+    [`A copy of ${dependent ? 'the data Sepia holds for someone you manage' : 'everything Sepia holds for you'} was downloaded from your account on ${stamp(now)}.`, '', 'If this was you, there is nothing to do.', '', `If it was not: open Sepia, go to Settings, and choose "Sign out everywhere else" (${deps.env.appUrl}/settings). Then write to ${SUPPORT}.`],
+    'security',
+  )
+}
+
+export async function noticeAccountChange(deps: NoticeDeps, profileId: string, what: 'authorization_revoked' | 'name_changed' | 'stopped_by_person', now = Date.now()): Promise<void> {
+  const text = {
+    authorization_revoked: ['The authorization that lets Sepia act was withdrawn', 'Nothing more is sent or submitted until a new one is signed in Settings.'],
+    name_changed: ['The legal name on a Sepia profile was changed', 'Letters sent from now on use the new name.'],
+    stopped_by_person: ['A person you manage asked Sepia to stop', 'They used their private link to stop everything done in their name. Their agent is paused. Please talk to them before starting it again.'],
+  }[what]
+  for (const loginId of await loginsFor(deps, profileId)) {
+    await send(deps, loginId, text[0]!, [`${text[0]} on ${stamp(now)}${loginId === profileId ? '' : ', for someone you manage'}.`, '', text[1]!, '', `If this was not you: open Sepia, go to Settings, and choose "Sign out everywhere else" (${deps.env.appUrl}/settings). Then write to ${SUPPORT}.`], 'security')
+  }
+}

@@ -12,6 +12,9 @@
 //      HMAC of the address only) so its mail is dropped and the address is never handed to someone else; a count-only
 //      row in deletion_log
 //   5. delete jobs again, in case something enqueued one in between
+//   6. a job that was still running when the profile was deleted (a scan can run for an hour) may write rows and
+//      screenshots under the deleted id afterwards. `sweepOrphans` deletes whatever has no profile behind it; it runs
+//      a few minutes and two hours after every deletion and once a day (account-tick.ts).
 //
 // PII is encrypted with one global key (ENCRYPTION_KEY), not per-profile keys, so there is no crypto-shredding: data
 // is gone when its rows and files are gone, and from backups when they expire (BACKUP_RETENTION_DAYS, 30).
@@ -22,7 +25,11 @@ import { law, type JurisdictionId } from '@sepia/core'
 import type { DeletionCounts, StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import type { Vars } from './tenancy.ts'
+import { peopleSearchSites } from '@sepia/broker-data/people-search'
+import { billingStatus } from './billing.ts'
 import { marketingExport } from './marketing.ts'
+import { noticeExport } from './notices.ts'
+import { describeDevice } from './profile.ts'
 import { BROKERS, toRow } from './views.ts'
 import type { Deps } from './wiring.ts'
 import { zipStream, type ZipEntry } from './zip.ts'
@@ -62,7 +69,24 @@ export async function deleteProfileEverywhere(deps: Deps, profileId: string, opt
   jobsDeleted += (await jobs.forget(profileId)).deleted
   const all = { ...counts, files: files + late, jobs: jobsDeleted }
   log.info('profile deleted', { kind: opts.kind, counts: all })
+  // Work that was still running writes under the deleted id after this point: sweep once it has ended.
+  for (const minutes of SWEEP_AFTER_MINUTES) await jobs.scheduleSweep(minutes * 60).catch((err) => log.warn('could not schedule the sweep after a deletion', { err }))
   return all
+}
+
+/** A running agent turn ends within 15 minutes, a scan within an hour (jobs.ts): one sweep after each. */
+const SWEEP_AFTER_MINUTES = [20, 125]
+
+/** Delete rows and files left under profiles that no longer exist. Counts only in the log. */
+export async function sweepOrphans(deps: Deps): Promise<{ rows: number; files: number }> {
+  const { profileIds, rows } = await deps.store.sweepOrphans()
+  let files = 0
+  for (const id of profileIds) {
+    files += await deps.store.deleteProfileFiles(id).catch(() => 0)
+    await deps.jobs.forget(id).catch(() => null)
+  }
+  if (rows || files) deps.log.info('orphans swept', { profiles: profileIds.length, rows, files })
+  return { rows, files }
 }
 
 // ───────────────────────────── export ─────────────────────────────
@@ -102,10 +126,14 @@ Everything Sepia holds about ${who}, exported ${new Date(p.at).toUTCString()}.
 What is in this archive
 -----------------------
 
+account.json        Your sign-in: the email address you sign in with, your name and picture if you signed in
+                    with Google, the devices signed in now (when, which browser or phone, the network address),
+                    phones registered for notifications, your plan, and your notification choices.
 profile.json        Your profile: legal name, where you live, phone, your Sepia mailbox, agent status, dates.
 emails.json         The email addresses brokers may know you by, and when each was confirmed.
-authorization.json  The authorization you signed letting Sepia act for you (name, time, IP, browser, version).
-                    For a dependent, the guardian's signature on their behalf.
+authorization.json  The authorization signed so Sepia may act for you: the exact text that was on screen, the name
+                    typed, time, IP address, browser and version. For a dependent, the guardian's signature on
+                    their behalf. The history lists every signature, replacement and withdrawal.
 requests.json       One line per data broker: where the request stands (${p.counts.requests ?? 0} requests).
 requests/           One file per request that has history: its timeline (every state change and action, oldest
                     first), the letters and replies in it, and any web forms the agent filled.
@@ -116,13 +144,21 @@ messages/index.txt  The same messages as a readable list (date, direction, broke
 form-runs/          Each time the agent filled a broker's web form (${p.counts.formRuns ?? 0}): outcome, notes and the
                     screenshot it took (.png) where there is one.
 tasks.json          Questions and cards the agent put in your "Needs you" queue, and your answers.
-people-search.json  People-search sites: every listing found that may be you (site, link, what it showed, why it
-                    matched, status), every opt-out attempt and its outcome, and the details you gave for matching.
-activity.json       The full activity feed: everything the agent, the system, brokers and you did (${p.counts.events ?? 0}).
+people-search.json  People-search sites: every listing found that may be you (site, link, what it showed, phone
+                    numbers on it, why it matched, status), every opt-out attempt and its outcome, every scan and
+                    what each site answered, and the details you gave for matching.
+people-search/      The screenshots: each listing as found (listings/), each site's results page (results/) and
+                    each opt-out attempt (opt-outs/). people-search.json names the file for each.
+activity.json       The full activity feed: everything the agent, the system, brokers and you did (${p.counts.events ?? 0}),
+                    with the detail stored for each entry.
 household.json      Your household membership, if any: household name, plan, your role. Other members' data is
                     never included.
 marketing.json      Product updates: whether they are on, every time you turned them on or off (when, where, the
                     wording you saw, your IP address and browser), and which product emails were sent to you.
+
+What is not in it, because Sepia does not hold it: the content of mail Sepia sent you about your account (sign-in
+links, notices), your payment details (they stay with the store you bought from), and anything about other members
+of your household.
 
 Dates are ISO 8601 in UTC. Times in .eml files are as sent or received.
 
@@ -134,7 +170,38 @@ this) from Settings > Your data in the app. Questions: privacy@sepiaprivacy.com.
 `
 }
 
-export async function* exportEntries(deps: Deps, profileId: string, dependent: boolean): AsyncGenerator<ZipEntry> {
+/**
+ * Every table that holds rows about a profile or a login, and the export file its rows appear in. A table added with
+ * a `user_id` or `profile_id` column and no entry here fails the test "the export covers every table that holds a
+ * person's data": the export stays "everything Sepia holds" by construction, not by remembering.
+ */
+export const EXPORT_COVERAGE: Record<string, string> = {
+  customers: 'profile.json, emails.json, authorization.json',
+  authorization_records: 'authorization.json (history)',
+  requests: 'requests.json, requests/',
+  messages: 'messages/',
+  form_runs: 'form-runs/',
+  tasks: 'tasks.json',
+  events: 'activity.json',
+  push_tokens: 'account.json (notificationDevices)',
+  household_members: 'household.json',
+  people_search_profiles: 'people-search.json (hints)',
+  people_search_scans: 'people-search.json (scans)',
+  people_search_results: 'people-search.json (siteResults), people-search/results/',
+  people_search_listings: 'people-search.json (listings), people-search/listings/',
+  people_search_opt_outs: 'people-search.json (optOuts), people-search/opt-outs/',
+  entitlements: 'account.json (plan)',
+  marketing_consents: 'marketing.json',
+  marketing_suppressions: 'marketing.json',
+  marketing_sends: 'marketing.json',
+  session: 'account.json (signedInDevices)',
+  account: 'account.json (signInMethods): which sign-in methods are linked, never their tokens',
+  // Held, but not about what the person gave or what was done for them:
+  billing_events: 'not exported: ids of payment notices already processed, kept only to ignore repeats',
+  profile_view_links: 'not exported: only a hash of the private link sent to a managed adult, which cannot be read back',
+}
+
+export async function* exportEntries(deps: Deps, profileId: string, dependent: boolean, userId: string = profileId): AsyncGenerator<ZipEntry> {
   const { store } = deps
   const at = Date.now()
   const now = new Date(at)
@@ -144,13 +211,32 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
     store.listMessages(profileId, { limit: 1_000_000 }),
     store.listAllFormRuns(profileId),
     store.listTasks(profileId),
-    store.listEvents(profileId, { limit: 1_000_000 }),
+    store.listEventsWithData(profileId),
     deps.env.mode === 'self' ? Promise.resolve(null) : store.membershipOf(profileId),
   ])
   const counts = { requests: list.length, messages: messages.length, formRuns: formRuns.length, events: events.length }
   const entry = (name: string, data: string | Uint8Array, mtime: Date = now): ZipEntry => ({ name: `sepia-export/${name}`, data, mtime })
 
   yield entry('README.txt', readme({ name: customer?.legalName ?? null, dependent, at, counts }).replace(/\n/g, '\r\n'))
+
+  // The login itself: only in your own export (a dependent has no login).
+  if (!dependent && deps.env.mode !== 'self') {
+    const [login, sessions, phones, billing, notices] = await Promise.all([store.getLoginRecord(userId), store.listSessions(userId), store.listPushTokens(userId), billingStatus(deps, userId, profileId, at), store.getNoticeState(userId)])
+    yield entry(
+      'account.json',
+      json({
+        signInEmail: login?.email ?? null,
+        name: login?.name ?? null,
+        picture: login?.image ?? null,
+        signInMethods: login?.signInMethods ?? [],
+        createdAt: iso(login?.createdAt),
+        signedInDevices: sessions.map((x) => ({ since: iso(x.createdAt), device: describeDevice(x.userAgent), userAgent: x.userAgent, ip: x.ip })),
+        notificationDevices: phones.map((x) => ({ platform: x.platform, token: x.token })),
+        plan: { plan: billing.plan, period: billing.period, status: billing.status, boughtFrom: billing.source, expiresAt: iso(billing.expiresAt), willRenew: billing.willRenew, removalIncluded: billing.removal, coveredBy: billing.coveredBy },
+        notifications: { emailAboutProgress: !notices.emailOff, lastWeeklySummaryAt: iso(notices.digestAt), lastNeedsYouEmailAt: iso(notices.needsYouAt) },
+      }),
+    )
+  }
 
   yield entry(
     'profile.json',
@@ -174,10 +260,11 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   )
   yield entry('emails.json', json((customer?.knownEmails ?? []).map((e) => ({ address: e.address, confirmedAt: iso(e.verifiedAt) }))))
   const a = customer?.authorization
+  const history = await store.listAuthorizationRecords(profileId)
   yield entry(
     'authorization.json',
-    json(
-      a
+    json({
+      inForce: a
         ? {
             signedName: a.signedName,
             signedAt: iso(a.signedAt),
@@ -185,9 +272,15 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
             ip: a.ip,
             userAgent: a.userAgent,
             ...(a.onBehalfOf ? { signedOnBehalfOf: a.onBehalfOf, relationship: a.relationship ?? null, signedBy: 'guardian' } : {}),
+            text: a.text ?? null,
+            ...(a.text ? {} : { note: 'Signed before Sepia stored the text with each signature.' }),
           }
         : null,
-    ),
+      withdrawnAt: a ? null : iso(customer?.authorizationRevokedAt),
+      history: history.map((h) => ({ what: h.kind, at: iso(h.at), version: h.version, ...(h.kind === 'signed' ? { signedName: h.signedName, signedOnBehalfOf: h.onBehalfOf, relationship: h.relationship, ip: h.ip, userAgent: h.userAgent, text: h.text } : {}) })),
+      // Kept at the top level too, as before the history was added.
+      ...(a ? { signedName: a.signedName, signedAt: iso(a.signedAt), version: a.version, ...(a.onBehalfOf ? { signedOnBehalfOf: a.onBehalfOf, relationship: a.relationship ?? null, signedBy: 'guardian' } : {}) } : {}),
+    }),
   )
 
   // messages: file names first, so requests/ and the index can point at them
@@ -280,16 +373,48 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   yield entry('form-runs/index.json', json(runs))
 
   yield entry('tasks.json', json(tasks.map((t) => ({ ...t, createdAt: iso(t.createdAt) }))))
-  const [listings, optOuts, hints] = await Promise.all([store.listListings(profileId), store.listOptOutRuns(profileId), store.getSearchHints(profileId)])
+  const [listings, optOuts, hints, scanHistory] = await Promise.all([store.listListings(profileId), store.listOptOutRuns(profileId), store.getSearchHints(profileId), store.listScanHistory(profileId)])
+  const siteName = new Map(peopleSearchSites.map((x) => [x.id, x.name]))
+  // The screenshots first, so the JSON can name the file that exists for each.
+  const shot = async function* (key: string | null, name: string, when: number): AsyncGenerator<ZipEntry, string | null> {
+    const png = key ? await store.readFile(key) : null
+    if (!png) return null
+    yield entry(name, png, new Date(when))
+    return name
+  }
+  const listingShot = new Map<string, string | null>()
+  for (const l of listings) listingShot.set(l.id, yield* shot(l.screenshotKey, `people-search/listings/${l.id}.png`, l.lastSeenAt))
+  const optOutShot = new Map<string, string | null>()
+  for (const o of optOuts) optOutShot.set(o.id, yield* shot(o.screenshotKey, `people-search/opt-outs/${o.id}.png`, o.at))
+  const resultShot = new Map<string, string | null>()
+  for (const r of scanHistory.results) resultShot.set(r.id, yield* shot(r.screenshotKey, `people-search/results/${r.id}_${slug(r.siteId)}.png`, r.at))
   yield entry(
     'people-search.json',
     json({
       hints,
-      listings: listings.map((l) => ({ site: l.siteId, listingUrl: l.listingUrl, name: l.name, age: l.age, locations: l.locations, relatives: l.relatives, verdict: l.verdict, reasons: l.reasons, status: l.status, needs: l.needs, firstSeen: iso(l.firstSeenAt), lastSeen: iso(l.lastSeenAt) })),
-      optOuts: optOuts.map((o) => ({ listing: listings.find((l) => l.id === o.listingId)?.listingUrl ?? null, kind: o.kind, outcome: o.outcome, dryRun: o.dryRun, notes: o.notes, at: iso(o.at) })),
+      listings: listings.map((l) => ({
+        site: siteName.get(l.siteId) ?? l.siteId,
+        listingUrl: l.listingUrl,
+        name: l.name,
+        age: l.age,
+        locations: l.locations,
+        relatives: l.relatives,
+        phones: l.phones,
+        verdict: l.verdict,
+        reasons: l.reasons,
+        status: l.status,
+        youSaidItIsYou: l.approved,
+        needs: l.needs,
+        firstSeen: iso(l.firstSeenAt),
+        lastSeen: iso(l.lastSeenAt),
+        screenshot: listingShot.get(l.id) ?? null,
+      })),
+      optOuts: optOuts.map((o) => ({ listing: listings.find((l) => l.id === o.listingId)?.listingUrl ?? null, kind: o.kind, outcome: o.outcome, dryRun: o.dryRun, notes: o.notes, finalUrl: o.finalUrl, at: iso(o.at), screenshot: optOutShot.get(o.id) ?? null })),
+      scans: scanHistory.scans.map((x) => ({ startedAt: iso(x.startedAt), finishedAt: iso(x.finishedAt), kind: x.trigger, mode: x.mode, status: x.status, sitesSearched: x.sitesSearched, sitesTotal: x.sitesTotal })),
+      siteResults: scanHistory.results.map((r) => ({ site: siteName.get(r.siteId) ?? r.siteId, at: iso(r.at), outcome: r.outcome, listingsRead: r.candidates, notes: r.notes, pageOpened: r.finalUrl, screenshot: resultShot.get(r.id) ?? null })),
     }),
   )
-  yield entry('activity.json', json([...events].sort((x, y) => x.at - y.at).map((e) => ({ at: iso(e.at), actor: e.actor, kind: e.kind, ref: e.ref, summary: e.summary }))))
+  yield entry('activity.json', json(events.map((e) => ({ at: iso(e.at), actor: e.actor, kind: e.kind, ref: e.ref, summary: e.summary, ...(e.data != null ? { detail: e.data } : {}) }))))
 
   let household: unknown = null
   if (membership && membership.status === 'active') {
@@ -328,8 +453,10 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
     await store.ensureCustomer(profileId)
     await store.addEvent(profileId, { actor: 'user', kind: 'data_exported', ref: null, summary: dependent ? "You exported this profile's data." : 'You exported your data.' })
     deps.log.info('data export', { dependent })
+    // The whole file leaves with one tap: the account is told every time (notices.ts), whoever was holding the phone.
+    void noticeExport(deps, userId, dependent)
 
-    const chunks = zipStream(exportEntries(deps, profileId, dependent))
+    const chunks = zipStream(exportEntries(deps, profileId, dependent, userId))
     const stream = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
@@ -380,6 +507,24 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
         )
       }
       householdToDelete = membership.householdId
+    }
+
+    // A subscription lives with the store it was bought in, and deleting the account does not cancel it. Nobody
+    // should find out from their card statement: they confirm they know, with the link to cancel in hand.
+    if (env.mode !== 'self' && body.subscriptionAcknowledged !== true) {
+      const billing = await billingStatus(deps, userId, userId)
+      if (billing.plan !== 'free' && billing.willRenew && billing.source !== 'promotional') {
+        return c.json(
+          {
+            error: 'subscription_active',
+            message: 'Your plan is set to renew. Deleting your account does not cancel it: cancel it where you bought it first, or confirm you want to delete anyway.',
+            managementUrl: billing.managementUrl,
+            source: billing.source,
+            expiresAt: billing.expiresAt,
+          },
+          409,
+        )
+      }
     }
 
     for (const d of dependents) await deleteProfileEverywhere(deps, d, { login: false, kind: 'dependent' })

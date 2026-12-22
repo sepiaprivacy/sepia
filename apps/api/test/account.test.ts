@@ -44,6 +44,9 @@ describe.skipIf(!DATABASE_URL)('your data: export and deletion', () => {
       await h.callAs(token, 'POST', '/api/onboarding/emails', { address: `${legalName.split(' ')[0]!.toLowerCase()}@kids.example` }, headers)
       const c = (await h.deps.store.getCustomer(profileId))!
       await h.deps.store.confirmEmailToken(c.knownEmails[0]!.token!)
+    } else {
+      // The sign-in email goes into letters only because the person adds it.
+      await h.callAs(token, 'POST', '/api/onboarding/emails', { address: `${legalName.split(' ')[0]!.toLowerCase()}@example.com` })
     }
     const me = (await h.callAs<Me>(token, 'POST', '/api/onboarding/authorize', { signedName, agree: true }, headers)).json
     expect(me.customer?.onboardingStep).toBe('approve')
@@ -56,7 +59,8 @@ describe.skipIf(!DATABASE_URL)('your data: export and deletion', () => {
     expect((await h.callAs(token, 'POST', '/api/dev/reply', { ref: req.ref, text: `We deleted ${legalName}. Ticket 4471.` }, headers)).json).toMatchObject({ status: 'stored' })
     formRun[profileId] = await h.deps.store.addFormRun(profileId, req.ref, { outcome: 'submitted', finalUrl: 'https://broker.example/done', screenshot: PNG.toString('base64'), notes: 'ok', steps: 3, model: 'm', seconds: 9 })
     await h.deps.store.addTask(profileId, { ref: req.ref, kind: 'question', title: `Question for ${legalName}`, body: 'b', options: ['Yes'] })
-    await h.callAs(token, 'POST', '/api/push-token', { token: `ExponentPushToken[${profileId}]`, platform: 'ios' }, headers)
+    // A phone belongs to the login (also when a dependent's profile is open), so the token names no profile.
+    await h.callAs(token, 'POST', '/api/push-token', { token: `ExponentPushToken[phone-of-${legalName.split(' ')[0]!.toLowerCase()}]`, platform: 'ios' }, headers)
     await h.deps.store.scheduleWake(profileId, Date.now() + 86_400_000, { type: 'deadline', ref: req.ref })
     mailbox[profileId] = c.mailbox!
     return req.ref

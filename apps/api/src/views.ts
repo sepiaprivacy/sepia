@@ -1,28 +1,34 @@
 // Turning stored rows into the contract shapes: Me, Dashboard, RequestDetail.
 
 import { brokers, type BrokerRecord } from '@sepia/broker-data'
-import type { ActivityItem, Dashboard, Group, Me, Mode, OnboardingStep, RequestDetail, RequestRow, Totals } from '@sepia/contracts'
+import type { ActivityItem, Dashboard, Group, Me, Mode, OnboardingStep, RequestDetail, RequestRow, RequestStanding, Totals } from '@sepia/contracts'
 import { law, type Request, type RequestState } from '@sepia/core'
 import type { Customer } from '@sepia/db'
+import { cardContext, presentTask } from './cards.ts'
 import type { Deps } from './wiring.ts'
 
 export const BROKERS: ReadonlyMap<string, BrokerRecord> = new Map(brokers.map((b) => [b.id, b]))
 
-export const STATES: Record<RequestState, { group: Group; label: string }> = {
-  draft: { group: 'queued', label: 'Queued' },
-  sent: { group: 'waiting', label: 'Request sent' },
-  acknowledged: { group: 'waiting', label: 'Broker acknowledged' },
-  answered: { group: 'waiting', label: 'We answered the broker' },
-  form_needed: { group: 'needs_you', label: 'Needs a web form' },
-  verify_needed: { group: 'needs_you', label: 'Needs a confirmation' },
-  complaint_ready: { group: 'stuck', label: 'Ready for a complaint' },
-  bounced: { group: 'stuck', label: 'Could not reach the broker' },
-  deleted: { group: 'removed', label: 'Deleted' },
-  no_record: { group: 'removed', label: 'No data held' },
-  opted_out: { group: 'removed', label: 'Opted out' },
-  skipped: { group: 'off', label: 'Skipped' },
-  not_a_broker: { group: 'off', label: 'Not a data broker' },
+export const STATES: Record<RequestState, { group: Group; label: string; standing: RequestStanding }> = {
+  draft: { group: 'queued', label: 'Queued', standing: 'queued' },
+  sent: { group: 'waiting', label: 'Request sent', standing: 'waiting' },
+  acknowledged: { group: 'waiting', label: 'Broker acknowledged', standing: 'waiting' },
+  answered: { group: 'waiting', label: 'We answered the broker', standing: 'waiting' },
+  // The agent's own work, not the person's: it fills the form or opens the link. An open card moves it to "needs you".
+  form_needed: { group: 'working', label: 'Sepia is filling their web form', standing: 'with_sepia' },
+  verify_needed: { group: 'working', label: 'Sepia is confirming the request', standing: 'with_sepia' },
+  complaint_ready: { group: 'stuck', label: 'Refused or ignored', standing: 'escalated' },
+  bounced: { group: 'stuck', label: 'Could not reach the broker', standing: 'unreachable' },
+  deleted: { group: 'removed', label: 'Deleted', standing: 'deleted' },
+  // Closed in the person's favour, but nothing was deleted: shown and counted apart from deletions.
+  no_record: { group: 'removed', label: 'No data held', standing: 'no_record' },
+  opted_out: { group: 'removed', label: 'Opted out', standing: 'opted_out' },
+  skipped: { group: 'off', label: 'Skipped', standing: 'off' },
+  not_a_broker: { group: 'off', label: 'Not a data broker', standing: 'off' },
 }
+
+/** Activity the person has no use for: the agent's own budget and guard-rail notes. Kept in the export. */
+const INTERNAL_EVENTS = new Set(['agent_budget', 'agent_error', 'agent.rejected', 'agent_no_plan'])
 
 export function brokerSite(b: BrokerRecord | undefined): string {
   if (!b) return ''
@@ -36,27 +42,35 @@ export function brokerSite(b: BrokerRecord | undefined): string {
   return b.domains[0] ?? ''
 }
 
-export function toRow(r: Request, now: number): RequestRow {
+/** `asked`: refs an open card asks the person about. Those requests wait on them, whatever their state. */
+export function toRow(r: Request, now: number, asked?: ReadonlySet<string>): RequestRow {
   const b = BROKERS.get(r.brokerId)
-  const { group, label } = STATES[r.state] ?? { group: 'off' as const, label: r.state }
+  const known = STATES[r.state] ?? { group: 'off' as const, label: r.state, standing: 'off' as const }
+  const waitsOnPerson = !!asked?.has(r.ref) && known.group !== 'removed' && known.group !== 'off'
+  const group = waitsOnPerson ? 'needs_you' : known.group
   return {
     ref: r.ref,
     brokerId: r.brokerId,
     broker: b?.name ?? r.brokerId,
     site: brokerSite(b),
     state: r.state,
-    label,
+    label: waitsOnPerson ? `Needs you: ${known.label.charAt(0).toLowerCase()}${known.label.slice(1)}` : known.label,
     group,
     channel: r.channel,
     sentAt: r.sentAt ?? null,
     dueAt: r.dueAt ?? null,
     overdue: group === 'waiting' && r.dueAt != null && r.dueAt < now,
+    standing: waitsOnPerson ? 'needs_you' : known.standing,
   }
 }
 
 export function onboardingStep(c: Customer, mode: Mode): OnboardingStep {
   if (!c.legalName || !c.jurisdiction) return 'profile'
-  if (!c.knownEmails.some((e) => e.verifiedAt != null)) return 'emails'
+  // Setup was finished once. Withdrawing the authorization later stops the work; it does not send the person back
+  // through setup (Me.customer.authorizationRevokedAt says so, and Settings offers to sign again).
+  if (c.firstLettersApprovedAt && c.mailbox) return 'done'
+  // No "emails" gate: which addresses go into letters is the person's choice, and none is a valid choice (a child
+  // often has no email at all). Letters list the confirmed ones at the moment they are sent.
   if (mode !== 'self' && !c.authorization) return 'authorize'
   if (!c.mailbox) return 'mailbox'
   if (!c.firstLettersApprovedAt) return 'approve'
@@ -65,10 +79,11 @@ export function onboardingStep(c: Customer, mode: Mode): OnboardingStep {
 
 /** `user` is the signed-in login; `customer` is the profile the request acts on (their own, or a dependent's). */
 export async function buildMe(deps: Deps, userId: string, profileId: string = userId): Promise<Me> {
-  const [u, c] = await Promise.all([deps.store.getUser(userId), deps.store.getCustomer(profileId)])
+  const [u, c, notices] = await Promise.all([deps.store.getUser(userId), deps.store.getCustomer(profileId), deps.store.getNoticeState(userId)])
   return {
     mode: deps.env.mode,
     user: u,
+    notifications: { email: !notices.emailOff },
     customer: c && {
       legalName: c.legalName,
       jurisdiction: c.jurisdiction,
@@ -81,6 +96,7 @@ export async function buildMe(deps: Deps, userId: string, profileId: string = us
       onboardingStep: onboardingStep(c, deps.env.mode),
       firstLettersApprovedAt: c.firstLettersApprovedAt,
       authorizedAt: c.authorization?.signedAt ?? null,
+      authorizationRevokedAt: c.authorization ? null : c.authorizationRevokedAt,
     },
   }
 }
@@ -88,6 +104,7 @@ export async function buildMe(deps: Deps, userId: string, profileId: string = us
 export function totalsFor(rows: RequestRow[]): Totals {
   const count = (g: Group) => rows.filter((r) => r.group === g).length
   const state = (s: RequestState) => rows.filter((r) => r.state === s).length
+  const standing = (s: RequestStanding) => rows.filter((r) => r.standing === s).length
   return {
     brokersKnown: BROKERS.size,
     contacted: rows.filter((r) => r.sentAt != null).length,
@@ -100,25 +117,33 @@ export function totalsFor(rows: RequestRow[]): Totals {
     confirmedDeleted: state('deleted'),
     noRecord: state('no_record'),
     optedOut: state('opted_out'),
+    withSepia: standing('with_sepia'),
+    unreachable: standing('unreachable'),
+    escalated: standing('escalated'),
   }
 }
 
+/** Refs that an open card asks the person about. */
+export const askedRefs = (tasks: { ref: string | null }[]): Set<string> => new Set(tasks.flatMap((t) => (t.ref ? [t.ref] : [])))
+
 export async function buildDashboard(deps: Deps, userId: string): Promise<Dashboard> {
   const now = Date.now()
-  const [list, tasks, activity, customer, working] = await Promise.all([
-    deps.store.listRequests(userId),
+  const [ctx, open, activity, customer, working] = await Promise.all([
+    cardContext(deps, userId),
     deps.store.listTasks(userId, 'open'),
-    deps.store.listEvents(userId, { limit: 50 }),
+    deps.store.listEvents(userId, { limit: 80 }),
     deps.store.getCustomer(userId),
     deps.jobs.isWorking(userId),
   ])
-  const requests = list.map((r) => toRow(r, now))
+  const asked = askedRefs(open)
+  const requests = [...ctx.requests.values()].map((r) => toRow(r, now, asked))
+  const tasks = await Promise.all(open.map((t) => presentTask(deps, userId, t, ctx)))
   return {
     generatedAt: now,
     totals: totalsFor(requests),
     requests,
     tasks,
-    activity,
+    activity: activity.filter((e) => !INTERNAL_EVENTS.has(e.kind)).slice(0, 50),
     agent: {
       lastRunAt: customer?.lastAgentRunAt ?? null,
       nextRunAt: customer?.nextAgentRunAt ?? null,
@@ -130,13 +155,17 @@ export async function buildDashboard(deps: Deps, userId: string): Promise<Dashbo
 export async function buildRequestDetail(deps: Deps, userId: string, ref: string): Promise<RequestDetail | null> {
   const r = await deps.store.getRequest(userId, ref)
   if (!r) return null
-  const [timeline, msgs, runs] = await Promise.all([
+  const [timeline, msgs, runs, open] = await Promise.all([
     deps.store.listEvents(userId, { ref, limit: 500 }),
     deps.store.listMessages(userId, { ref }),
     deps.store.listFormRuns(userId, ref),
+    deps.store.listTasks(userId, 'open'),
   ])
+  const l = law(r.jurisdiction)
+  const ctx = open.some((t) => t.ref === ref) ? await cardContext(deps, userId) : null!
   return {
-    request: { ...toRow(r, Date.now()), law: law(r.jurisdiction).name, escalation: r.escalation },
+    request: { ...toRow(r, Date.now(), askedRefs(open)), law: l.name, escalation: r.escalation, jurisdiction: r.jurisdiction, binding: l.binding, regulator: l.regulator },
+    tasks: await Promise.all(open.filter((t) => t.ref === ref).map((t) => presentTask(deps, userId, t, ctx))),
     timeline: [...timeline].sort((a: ActivityItem, b: ActivityItem) => a.at - b.at),
     messages: msgs.map((m) => ({ id: m.id, direction: m.direction, at: m.at, from: m.from, to: m.to, subject: m.subject, text: m.text, classifiedAs: m.classifiedAs })),
     formRuns: runs.map((f) => ({

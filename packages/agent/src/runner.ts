@@ -104,6 +104,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         title: 'A message we could not verify',
         body: `From ${m.mail.from}: "${subject}". It did not pass the sender check (${reason.replace(/_/g, ' ')}), so your agent did not act on it. Do not click links in it. If it really is from a broker, let us know.`,
         options: ['It is genuine', 'Ignore it'],
+        // So the person can read the message itself in the app, not only its subject.
+        messageId: m.id,
       })
       await store.markHandled(turn.userId, m.id)
       await store.addEvent(turn.userId, { actor: 'system', kind: 'mail_set_aside', ref: null, summary: `Set aside an unverified message from ${m.mail.from} (${reason.replace(/_/g, ' ')}).`, data: { messageId: m.id, reason } })

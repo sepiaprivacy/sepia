@@ -182,7 +182,12 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     const dana = await signUp(h, 'dana@example.com')
     await send(event(dana.id, 'INITIAL_PURCHASE'))
     expect(await h.deps.store.getEntitlement(dana.id)).not.toBeNull()
-    expect((await h.callAs(dana.token, 'DELETE', '/api/account', { confirm: 'DELETE' })).status).toBe(200)
+    // A plan set to renew is not cancelled by deleting the account: the person has to say they know.
+    const held = await h.callAs(dana.token, 'DELETE', '/api/account', { confirm: 'DELETE' })
+    expect(held.status).toBe(409)
+    expect(held.json).toMatchObject({ error: 'subscription_active', source: 'app_store' })
+    expect(await h.deps.store.getEntitlement(dana.id)).not.toBeNull()
+    expect((await h.callAs(dana.token, 'DELETE', '/api/account', { confirm: 'DELETE', subscriptionAcknowledged: true })).status).toBe(200)
     expect(await h.deps.store.getEntitlement(dana.id)).toBeNull()
   })
 })

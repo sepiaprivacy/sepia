@@ -8,6 +8,7 @@ import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
+import { loginsFor, noticeSignIn, noticeTaskCreated } from './notices.ts'
 import { createPush, type Push } from './push.ts'
 import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, type AgentHarness } from '@sepia/agent'
 import { createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MarketingSender } from '@sepia/mail'
@@ -56,17 +57,21 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const files = env.raw.S3_BUCKET ? createS3Files(env.raw.S3_BUCKET, env.raw.AWS_REGION || 'us-east-1') : createLocalFiles(env.filesDir)
   const jobs = createJobs(env.databaseUrl, log.child({ component: 'jobs' }))
 
+  const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)
   let store: AppStore | undefined
-  const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+  const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), loginsFor: (profileId) => loginsFor({ store: store! }, profileId), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
   store = createStore(db, {
     cipher: createCipher(env.encryptionKey),
     files,
     scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
-    onTaskCreated: (userId, task) => void push.notifyTask(userId, task),
+    // A new card: the person's phone (generic text) and, at most once a day, their email (notices.ts).
+    onTaskCreated: (userId, task) => {
+      void push.notifyTask(userId, task)
+      void noticeTaskCreated({ env, store: store!, mail, log }, userId, task).catch((err) => log.warn('needs-you notice failed', { err }))
+    },
     peopleSearchMode: envPeopleSearchMode(env.raw),
   })
 
-  const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   const browser: BrowserClient = overrides.browser ?? createBrowserClient(env.raw)
@@ -77,7 +82,18 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     : createAgentRunner({ store, mail, browser, env: env.raw, removal })
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
-  const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })
+  const auth =
+    env.mode === 'self'
+      ? null
+      : createAuth({
+          db,
+          mail,
+          env,
+          log: log.child({ component: 'auth' }),
+          onUserCreated: (userId) => store!.ensureCustomer(userId),
+          // A sign-in from a device not already signed in is mailed to the account (notices.ts).
+          onSessionCreated: (s) => noticeSignIn({ env, store: store!, mail, log }, s),
+        })
 
   return {
     env,

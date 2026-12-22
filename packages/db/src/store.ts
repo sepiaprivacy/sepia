@@ -11,6 +11,7 @@ import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, type HouseholdStore } from './households.ts'
+import { createAccountStore, type AccountStore } from './account.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
 import { billingEvents, brokerStats, customers, deletionLog, entitlements, events, formRuns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, tasks, waitlist } from './schema.ts'
@@ -57,6 +58,9 @@ export interface Authorization {
   onBehalfOf?: string
   signedByUserId?: string
   relationship?: 'child' | 'managed_adult'
+  /** The exact text that was on screen when it was signed, and its sha256 (hex). */
+  text?: string
+  textHash?: string
 }
 
 export interface Customer {
@@ -71,6 +75,8 @@ export interface Customer {
   mailbox: string | null
   status: 'onboarding' | 'active' | 'paused'
   authorization: Authorization | null
+  /** Set while the authorization is withdrawn. */
+  authorizationRevokedAt: number | null
   firstLettersApprovedAt: number | null
   lastAgentRunAt: number | null
   nextAgentRunAt: number | null
@@ -124,7 +130,7 @@ export interface StoredFormRun {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, AccountStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -219,8 +225,14 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     mailbox: row.mailbox,
     status: row.status,
     authorization: row.authorization
-      ? { ...row.authorization, signedName: cipher.decrypt(row.authorization.signedName), ...(row.authorization.onBehalfOf ? { onBehalfOf: cipher.decrypt(row.authorization.onBehalfOf) } : {}) }
+      ? {
+          ...row.authorization,
+          signedName: cipher.decrypt(row.authorization.signedName),
+          ...(row.authorization.onBehalfOf ? { onBehalfOf: cipher.decrypt(row.authorization.onBehalfOf) } : {}),
+          ...(row.authorization.text ? { text: cipher.decrypt(row.authorization.text) } : {}),
+        }
       : null,
+    authorizationRevokedAt: row.authorizationRevokedAt,
     firstLettersApprovedAt: row.firstLettersApprovedAt,
     lastAgentRunAt: row.lastAgentRunAt,
     nextAgentRunAt: row.nextAgentRunAt,
@@ -292,6 +304,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     options: row.options,
     status: row.status,
     createdAt: row.createdAt,
+    messageId: row.messageId,
   })
 
   const toFormRun = (row: typeof formRuns.$inferSelect): StoredFormRun => ({
@@ -364,6 +377,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile }, now, options.peopleSearchMode ?? 'dry_run')
   const marketing = createMarketingStore(db, cipher, now)
   const waitlistStore = createWaitlistStore(db, cipher, now)
+  const account = createAccountStore(db, cipher, now)
 
   const store: AppStore = {
     db,
@@ -372,6 +386,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...marketing,
     ...peopleSearch,
     ...waitlistStore,
+    ...account,
 
     // ───────────── contracts Store ─────────────
 
@@ -505,7 +520,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     },
 
     async addTask(userId, t) {
-      const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: t.title, body: t.body, options: t.options, status: 'open' as const, createdAt: now() }
+      const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: t.title, body: t.body, options: t.options, status: 'open' as const, messageId: t.messageId ?? null, createdAt: now() }
       await db.insert(tasks).values(row)
       if (options.onTaskCreated) {
         try {
@@ -568,8 +583,14 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if (patch.status) set.status = patch.status
       if ('authorization' in patch)
       set.authorization = patch.authorization
-        ? { ...patch.authorization, signedName: cipher.encrypt(patch.authorization.signedName), ...(patch.authorization.onBehalfOf ? { onBehalfOf: cipher.encrypt(patch.authorization.onBehalfOf) } : {}) }
+        ? {
+            ...patch.authorization,
+            signedName: cipher.encrypt(patch.authorization.signedName),
+            ...(patch.authorization.onBehalfOf ? { onBehalfOf: cipher.encrypt(patch.authorization.onBehalfOf) } : {}),
+            ...(patch.authorization.text ? { text: cipher.encrypt(patch.authorization.text) } : {}),
+          }
         : null
+      if ('authorizationRevokedAt' in patch) set.authorizationRevokedAt = patch.authorizationRevokedAt ?? null
       if ('firstLettersApprovedAt' in patch) set.firstLettersApprovedAt = patch.firstLettersApprovedAt ?? null
       if ('lastAgentRunAt' in patch) set.lastAgentRunAt = patch.lastAgentRunAt ?? null
       if ('nextAgentRunAt' in patch) set.nextAgentRunAt = patch.nextAgentRunAt ?? null
@@ -809,6 +830,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         await tx.delete(billingEvents).where(eq(billingEvents.userId, userId))
         // Marketing consent history, suppression and sends go with the account (docs/marketing.md).
         Object.assign(counts, await marketing.deleteMarketing(tx, userId))
+        Object.assign(counts, await account.deleteAccountRows(tx, userId))
         counts.customers = (await tx.delete(customers).where(eq(customers.userId, userId)).returning({ k: customers.userId })).length
         if (opts.login) {
           counts.sessions = (await tx.delete(session).where(eq(session.userId, userId)).returning({ k: session.id })).length
@@ -839,7 +861,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         await tx.update(householdMembers).set({ invitedBy: null }).where(eq(householdMembers.invitedBy, userId))
         await tx.update(households).set({ createdBy: gone }).where(eq(households.createdBy, userId))
 
-        if (cust?.mailbox) {
+        // tombstoneDays 0 (self mode): the mailbox is the person's own, nothing about it is kept.
+        if (cust?.mailbox && opts.tombstoneDays > 0) {
           const addressHash = cipher.digest(cust.mailbox.toLowerCase())
           const expiresAt = at + opts.tombstoneDays * 86_400_000
           await tx.insert(mailboxTombstones).values({ addressHash, deletedAt: at, expiresAt }).onConflictDoUpdate({ target: mailboxTombstones.addressHash, set: { deletedAt: at, expiresAt } })

@@ -28,6 +28,12 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
     return { status: 'unknown_mailbox' }
   }
   const userId = customer.userId
+  // A dependent removed from their household: the person who managed them said stop. Nothing new is collected about
+  // them while their data waits to be deleted or restored (household.ts).
+  if (deps.env.mode !== 'self' && userId.startsWith('prf_') && (await deps.store.isRemovedDependent(userId))) {
+    deps.log.info('inbound mail for a removed dependent dropped')
+    return { status: 'discarded' }
+  }
   const [sent, requests] = await Promise.all([deps.store.sentMessageIds(userId), deps.store.listRequests(userId)])
   const brokerOfRef = new Map(requests.map((r) => [r.ref, r.brokerId]))
   const brokerFor = (ref: string): Broker | undefined => {

@@ -21,7 +21,15 @@ export function trustedOrigins(env: Env): string[] {
 }
 
 /** `onUserCreated` gives every new login its own profile (profile id = user id) the moment it signs up. */
-export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logger; onUserCreated: (userId: string) => Promise<unknown> }) {
+export function createAuth(deps: {
+  db: Db
+  mail: MailDriver
+  env: Env
+  log: Logger
+  onUserCreated: (userId: string) => Promise<unknown>
+  /** Every new session (a sign-in on some device). Errors are logged, never thrown: they must not block signing in. */
+  onSessionCreated?: (session: { id: string; userId: string; userAgent?: string | null | undefined }) => Promise<unknown>
+}) {
   const { env, mail, log } = deps
   const google = env.googleClientId && env.googleClientSecret ? { google: { clientId: env.googleClientId, clientSecret: env.googleClientSecret } } : undefined
   // WAITLIST_MODE=on: existing accounts sign in as usual; no new account is created by any method, and an address
@@ -51,6 +59,13 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
           after: async (user) => {
             await deps.onUserCreated(user.id)
             log.info('user registered', { userId: user.id })
+          },
+        },
+      },
+      session: {
+        create: {
+          after: async (session) => {
+            await deps.onSessionCreated?.({ id: session.id, userId: session.userId, userAgent: session.userAgent }).catch((err) => log.warn('sign-in notice failed', { err }))
           },
         },
       },
