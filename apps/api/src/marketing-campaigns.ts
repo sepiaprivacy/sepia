@@ -42,7 +42,7 @@ export function isSendableAddress(deps: Pick<Deps, 'env'>, email: string): boole
 
 /** True when the account has removal through a paid plan (its own, or its household owner's Family). */
 async function paid(deps: Deps, userId: string): Promise<boolean> {
-  return (await removalAccess({ env: { mode: deps.env.mode, billingMode: 'live' }, store: deps.store }, userId)).removal
+  return (await removalAccess({ env: { ...deps.env, billingMode: 'live' }, store: deps.store }, userId)).removal
 }
 
 /**

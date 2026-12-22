@@ -1,0 +1,239 @@
+// Billing safety through the API with a database: test purchases never unlock the service where they do not count,
+// how the plan is paid reaches the agent, a paused or lapsed account still gets its mail filed and nothing else,
+// resuming does not force a model run, and deleting an account stops running work and says the subscription is not
+// cancelled. No network.
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import type { AccountDeleted, BillingStatus, Household, Me, RevenueCatEvent } from '@sepia/contracts'
+import { createFakeBrowser } from '@sepia/agent/testing'
+import { newRequest } from '@sepia/core'
+import { ProfileGoneError } from '@sepia/db'
+import { deleteProfileEverywhere } from '../src/account.ts'
+import { removalAccess } from '../src/billing.ts'
+import { runScan } from '../src/people-search.ts'
+import { runAgentTurn } from '../src/runtime.ts'
+import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+
+const AUTH = 'Bearer whsec_test_only'
+const DAY = 86_400_000
+
+let seq = 0
+function event(userId: string, type: string, over: Partial<RevenueCatEvent> = {}): RevenueCatEvent {
+  const now = Date.now()
+  return {
+    id: `evt_${now}_${++seq}`,
+    type,
+    app_user_id: userId,
+    original_app_user_id: userId,
+    aliases: [userId],
+    product_id: 'sepia_yearly',
+    entitlement_ids: ['sepia'],
+    event_timestamp_ms: now + seq,
+    purchased_at_ms: now,
+    expiration_at_ms: now + 365 * DAY,
+    environment: 'PRODUCTION',
+    store: 'APP_STORE',
+    ...over,
+  }
+}
+
+async function signUp(h: Harness, email: string, name = 'Test Person') {
+  const token = await h.signIn(email)
+  h.setToken(null)
+  const id = (await h.callAs<Me>(token, 'GET', '/api/me')).json.user!.id
+  await h.callAs(token, 'POST', '/api/onboarding/profile', { legalName: name, jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+  await h.deps.store.updateCustomer(id, { firstLettersApprovedAt: Date.now(), status: 'active' })
+  return { token, id }
+}
+
+describe.skipIf(!DATABASE_URL)('test purchases', () => {
+  let h: Harness
+  const send = async (ev: RevenueCatEvent) => (await h.callAs<{ outcome: string }>(null, 'POST', '/api/billing/revenuecat', { api_version: '1.0', event: ev }, { authorization: AUTH })).json
+  const status = async (who: { token: string }) => (await h.callAs<BillingStatus>(who.token, 'GET', '/api/billing/me')).json
+
+  beforeAll(async () => {
+    // As the hosted service runs: a store's sandbox does not count, except for the accounts named.
+    h = await setup('dev', { env: { BILLING_MODE: 'live', REVENUECAT_WEBHOOK_AUTH: AUTH, BILLING_SANDBOX: 'off', BILLING_SANDBOX_ALLOW: 'review@example.com' } })
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  it('a sandbox purchase is recorded but is not a plan: no removal, no agent, no family seats', async () => {
+    const tester = await signUp(h, 'tester@example.com')
+    expect(await send(event(tester.id, 'INITIAL_PURCHASE', { environment: 'SANDBOX', product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'] }))).toMatchObject({ outcome: 'applied' })
+    expect(await status(tester)).toMatchObject({ plan: 'free', sandbox: true, removal: false, coveredBy: null })
+    expect((await removalAccess(h.deps, tester.id)).removal).toBe(false)
+    await h.deps.jobs.drain('agent-turn')
+    expect(h.agent.calls.filter((c) => c.userId === tester.id)).toHaveLength(0)
+    expect((await h.deps.store.listEvents(tester.id, {})).some((e) => e.kind === 'plan_started')).toBe(false)
+    expect((await h.callAs<Household>(tester.token, 'POST', '/api/household', { name: 'Testers' })).json).toMatchObject({ seats: 1 })
+  })
+
+  it('the same purchase made for real is a plan', async () => {
+    const buyer = await signUp(h, 'buyer@example.com')
+    await send(event(buyer.id, 'INITIAL_PURCHASE'))
+    expect(await status(buyer)).toMatchObject({ plan: 'sepia', sandbox: false, removal: true, coveredBy: 'own' })
+  })
+
+  it('an account on the allow-list (App Review) is covered by its sandbox purchase', async () => {
+    const review = await signUp(h, 'review@example.com')
+    await send(event(review.id, 'INITIAL_PURCHASE', { environment: 'SANDBOX' }))
+    expect(await status(review)).toMatchObject({ plan: 'sepia', sandbox: true, removal: true })
+    await h.waitForTurn((c) => c.userId === review.id && c.trigger.type === 'tick')
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
+  let h: Harness
+  const send = async (ev: RevenueCatEvent) => (await h.callAs<{ outcome: string }>(null, 'POST', '/api/billing/revenuecat', { api_version: '1.0', event: ev }, { authorization: AUTH })).json
+  const turnsFor = (id: string) => h.agent.calls.filter((c) => c.userId === id)
+
+  beforeAll(async () => {
+    h = await setup('dev', { browser: createFakeBrowser(), env: { BILLING_MODE: 'live', REVENUECAT_WEBHOOK_AUTH: AUTH } })
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  it('how the plan is paid reaches the agent: monthly for the buyer and for the family it covers', async () => {
+    const yearly = await signUp(h, 'yearly@example.com')
+    const monthly = await signUp(h, 'monthly@example.com')
+    const free = await signUp(h, 'free@example.com')
+    await send(event(yearly.id, 'INITIAL_PURCHASE'))
+    await send(event(monthly.id, 'INITIAL_PURCHASE', { product_id: 'family_monthly', entitlement_ids: ['sepia', 'family'], expiration_at_ms: Date.now() + 30 * DAY }))
+    expect(await h.agentDeps.plan(yearly.id)).toEqual({ removal: true, period: 'yearly' })
+    expect(await h.agentDeps.plan(monthly.id)).toEqual({ removal: true, period: 'monthly' })
+    expect(await h.agentDeps.plan(free.id)).toEqual({ removal: false, period: null })
+    const hh = (await h.callAs<Household>(monthly.token, 'POST', '/api/household', { name: 'Monthly' })).json
+    expect(hh.seats).toBe(4)
+    const kid = (await h.callAs<Household>(monthly.token, 'POST', '/api/household/dependents', { legalName: 'Kid Person', relationship: 'child', attest: true })).json.members.find((m) => m.kind === 'dependent')!.profileId
+    expect(await h.agentDeps.plan(kid)).toEqual({ removal: true, period: 'monthly' })
+  })
+
+  it('paused: only new mail runs a turn (to be filed); ticks, deadlines and opt-out turns do not', async () => {
+    const p = await signUp(h, 'paused@example.com')
+    await send(event(p.id, 'INITIAL_PURCHASE'))
+    await h.waitForTurn((c) => c.userId === p.id)
+    expect((await h.callAs<Me>(p.token, 'POST', '/api/agent/pause')).json.customer?.status).toBe('paused')
+    const before = turnsFor(p.id).length
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'tick' } })
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'deadline', ref: 'req-00000000' } })
+    expect(turnsFor(p.id).length).toBe(before)
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'inbound', messageId: 'm1' } })
+    expect(turnsFor(p.id).length).toBe(before + 1)
+  })
+
+  it('resume queues an ordinary check, not a note that forces a model run', async () => {
+    const p = await signUp(h, 'resumer@example.com')
+    await send(event(p.id, 'INITIAL_PURCHASE'))
+    await h.waitForTurn((c) => c.userId === p.id)
+    await h.callAs(p.token, 'POST', '/api/agent/pause')
+    const before = turnsFor(p.id).length
+    expect((await h.callAs<Me>(p.token, 'POST', '/api/agent/resume')).json.customer?.status).toBe('active')
+    await h.waitForTurn((c) => c.userId === p.id && h.agent.calls.indexOf(c) >= 0 && turnsFor(p.id).length > before)
+    const turn = turnsFor(p.id).at(-1)!
+    expect(turn.trigger).toEqual({ type: 'tick' })
+  })
+
+  it('deleting an account with a renewing subscription says, in the answer and by email, that the store still charges', async () => {
+    const p = await signUp(h, 'leaving@example.com')
+    await send(event(p.id, 'INITIAL_PURCHASE'))
+    const res = await h.callAs<AccountDeleted>(p.token, 'DELETE', '/api/account', { confirm: 'DELETE' })
+    expect(res.status).toBe(200)
+    expect(res.json.subscription).toMatchObject({ store: 'app_store' })
+    expect(res.json.subscription!.message).toContain('does not cancel your subscription')
+    expect(res.json.subscription!.message).toContain('App Store')
+    const mail = h.mail.lastTo('leaving@example.com')!
+    expect(mail.subject).toContain('subscription still needs cancelling')
+    expect(mail.text).toContain('Settings, your name, Subscriptions')
+    expect(await h.deps.store.getEntitlement(p.id)).toBeNull()
+  })
+
+  it('deleting an account without a renewing subscription sends nothing and says nothing about one', async () => {
+    const p = await signUp(h, 'cancelled@example.com')
+    await send(event(p.id, 'INITIAL_PURCHASE'))
+    await send(event(p.id, 'CANCELLATION', { cancel_reason: 'UNSUBSCRIBE' }))
+    const sent = h.mail.outbox.length
+    const res = await h.callAs<AccountDeleted>(p.token, 'DELETE', '/api/account', { confirm: 'DELETE' })
+    expect(res.json).toMatchObject({ deleted: true })
+    expect(res.json.subscription).toBeUndefined()
+    expect(h.mail.outbox.length).toBe(sent)
+  })
+
+  it('a profile being deleted: no turn or scan runs, and nothing new is stored under its id', async () => {
+    const p = await signUp(h, 'going@example.com')
+    await send(event(p.id, 'INITIAL_PURCHASE'))
+    await h.waitForTurn((c) => c.userId === p.id)
+    const { store } = h.deps
+    await store.saveRequest(p.id, newRequest('req-0000dddd', 'acme', 'us-ca'))
+    await store.addSpend(p.id, { kind: 'form', model: 'vision', usd: 0.2, ref: 'req-0000dddd', target: 'acme' })
+    await store.updateCustomer(p.id, { status: 'deleting' }) // what deletion does first
+
+    const before = turnsFor(p.id).length
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'inbound', messageId: 'm1' } })
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'tick' } })
+    expect(turnsFor(p.id).length).toBe(before)
+    expect(await store.getProfile(p.id)).toBeNull() // the agent finds no one to work for
+    // Nothing puts it back to work: a pause or a resume arriving late changes nothing.
+    expect(await h.callAs(p.token, 'POST', '/api/agent/pause')).toMatchObject({ status: 410, json: { error: 'account_deleted' } })
+    await h.callAs(p.token, 'POST', '/api/agent/resume')
+    expect((await store.getCustomer(p.id))!.status).toBe('deleting')
+
+    // A browser run that was on a page when the person pressed delete comes back: its result is refused.
+    const run = { outcome: 'submitted' as const, finalUrl: null, screenshot: Buffer.from('png').toString('base64'), notes: '', steps: 5, model: 'vision', seconds: 9 }
+    await expect(store.addFormRun(p.id, 'req-0000dddd', run)).rejects.toBeInstanceOf(ProfileGoneError)
+    await expect(store.saveRequest(p.id, newRequest('req-0000eeee', 'other', 'us-ca'))).rejects.toBeInstanceOf(ProfileGoneError)
+    await expect(store.addEvent(p.id, { actor: 'agent', kind: 'x', ref: null, summary: 'x' })).rejects.toBeInstanceOf(ProfileGoneError)
+    await expect(store.addTask(p.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })).rejects.toBeInstanceOf(ProfileGoneError)
+    await expect(store.createScan(p.id, { trigger: 'manual', mode: 'dry_run', sitesTotal: 1 })).rejects.toBeInstanceOf(ProfileGoneError)
+    expect(await store.listFormRuns(p.id, 'req-0000dddd')).toEqual([])
+
+    await deleteProfileEverywhere(h.deps, p.id, { login: true, kind: 'account' })
+    // Gone for good, and still nothing can be written under the id afterwards.
+    await expect(store.addFormRun(p.id, 'req-0000dddd', run)).rejects.toBeInstanceOf(ProfileGoneError)
+    const left = await h.deps.db.$client`select (select count(*) from requests where user_id = ${p.id})::int + (select count(*) from form_runs where user_id = ${p.id})::int + (select count(*) from events where user_id = ${p.id})::int + (select count(*) from spend where user_id = ${p.id})::int as n`
+    expect(left[0]!.n).toBe(0)
+    // What the work cost is kept as a total, under no one's id and with no reference to the request.
+    const kept = await h.deps.db.$client`select user_id, ref, target, micro_usd from spend where target = 'acme'`
+    expect(kept).toEqual([{ user_id: 'deleted', ref: null, target: 'acme', micro_usd: '200000' }])
+    // A cost that arrives after the deletion is counted the same way.
+    await store.addSpend(p.id, { kind: 'form', model: 'vision', usd: 0.1, target: 'acme' })
+    expect(await store.spentSince(p.id, 0)).toBe(0)
+    expect(await store.spentSince('deleted', 0)).toBeCloseTo(0.3, 6)
+  })
+
+  it('a scan running when its profile is deleted stops searching and stores nothing', async () => {
+    const browser = h.deps.browser as ReturnType<typeof createFakeBrowser>
+    const p = await signUp(h, 'scanned@example.com')
+    const scanId = await h.deps.store.createScan(p.id, { trigger: 'manual', mode: 'dry_run', sitesTotal: 3 })
+    browser.searches.length = 0
+    // The person deletes their account while the first site is being searched.
+    const search = browser.search.bind(browser)
+    browser.search = async (req) => {
+      await h.deps.store.updateCustomer(p.id, { status: 'deleting' })
+      return search(req)
+    }
+    await runScan(h.deps, { userId: p.id, scanId, audit: true })
+    expect(browser.searches.length).toBeLessThanOrEqual(2) // the one in flight (one per worker), nothing after
+    const rows = await h.deps.db.$client`select count(*)::int as n from people_search_results where user_id = ${p.id}`
+    expect(rows[0]!.n).toBe(0)
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('resume on the hosted service', () => {
+  it('is limited to a few times a day', async () => {
+    const h = await setup('cloud', { env: { BETTER_AUTH_SECRET: 'x'.repeat(40), ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'), WAITLIST_ALLOW: 'example.com' } })
+    try {
+      const p = await signUp(h, 'looper@example.com')
+      const codes: number[] = []
+      for (let i = 0; i < 7; i++) {
+        await h.callAs(p.token, 'POST', '/api/agent/pause')
+        codes.push((await h.callAs(p.token, 'POST', '/api/agent/resume')).status)
+      }
+      expect(codes).toEqual([200, 200, 200, 200, 200, 429, 429])
+    } finally {
+      await h.close()
+    }
+  })
+})

@@ -15,7 +15,8 @@ describe('waitlist env', () => {
   it('is on in cloud and off in dev and self by default; SITE_ORIGIN adds origins', () => {
     const cloud = { MODE: 'cloud', BETTER_AUTH_SECRET: 'x'.repeat(32), ENCRYPTION_KEY: Buffer.alloc(32).toString('base64'), PUBLIC_URL: 'https://api.example.com', APP_URL: 'https://app.example.com' }
     expect(loadEnv(cloud).waitlistMode).toBe('on')
-    expect(loadEnv({ ...cloud, WAITLIST_MODE: 'off' }).waitlistMode).toBe('off')
+    // Opening sign-ups in cloud needs billing live or the explicit override (test/env.test.ts).
+    expect(loadEnv({ ...cloud, WAITLIST_MODE: 'off', ALLOW_OPEN_BETA: '1' }).waitlistMode).toBe('off')
     expect(loadEnv(cloud).siteOrigins).toEqual([SITE])
     expect(loadEnv({ ...cloud, SITE_ORIGIN: 'https://a.example/, https://b.example' }).siteOrigins).toEqual(['https://a.example', 'https://b.example'])
     expect(loadEnv({ MODE: 'dev' }).waitlistMode).toBe('off')

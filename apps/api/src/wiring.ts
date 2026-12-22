@@ -9,7 +9,7 @@ import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createPush, type Push } from './push.ts'
-import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, type AgentHarness } from '@sepia/agent'
+import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, readConfig, type AgentHarness, type PlanStanding } from '@sepia/agent'
 import { createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MarketingSender } from '@sepia/mail'
 
 export interface Deps {
@@ -41,7 +41,7 @@ export interface DepsOverrides {
   mailEvents?: MailEventSource | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
-  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean> }) => AgentRunner
+  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding> }) => AgentRunner
   harness?: AgentHarness
   log?: Logger
   fetch?: typeof fetch
@@ -64,17 +64,23 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
     onTaskCreated: (userId, task) => void push.notifyTask(userId, task),
     peopleSearchMode: envPeopleSearchMode(env.raw),
+    browserStepUsd: readConfig(env.raw).browserStepUsd,
   })
 
   const mail: MailDriver = overrides.mail ?? createMailDriver(env.raw)
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   const browser: BrowserClient = overrides.browser ?? createBrowserClient(env.raw)
-  // Billing is enforced inside the agent too: without a plan its removal tools refuse (apps/api/src/billing.ts).
-  const removal = async (profileId: string) => (await removalAccess({ env, store: store! }, profileId)).removal
+  // Billing is enforced inside the agent too: without a plan its removal tools refuse, and a plan paid by the month
+  // works at the monthly pace (apps/api/src/billing.ts).
+  const plan = async (profileId: string): Promise<PlanStanding> => {
+    const { removal, period } = await removalAccess({ env, store: store! }, profileId)
+    return { removal, period }
+  }
+  const removal = async (profileId: string) => (await plan(profileId)).removal
   const agent: AgentRunner = overrides.agent
-    ? overrides.agent({ store, mail, browser, env: env.raw, removal })
-    : createAgentRunner({ store, mail, browser, env: env.raw, removal })
+    ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan })
+    : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan })
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
   const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })

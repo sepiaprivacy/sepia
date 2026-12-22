@@ -12,13 +12,16 @@
 //   expiry takes effect without any job running.
 // - Who gets removal (`removalAccess`): everyone while BILLING_MODE=beta and in self mode; otherwise an account with
 //   its own paid plan, or any active member (adult or dependent) of a household whose owner has Family. Free accounts
-//   keep the audit: the people-search scan and the report.
+//   keep the audit: the people-search scan and the report. The answer carries how the plan is paid, which sets the
+//   pace of the work (docs/billing.md, "Pacing").
+// - A test purchase (a store's sandbox) is recorded like any other but is not a plan on the production service
+//   (`counted`): BILLING_SANDBOX, BILLING_SANDBOX_ALLOW.
 
 import { timingSafeEqual } from 'node:crypto'
 import { ENTITLEMENTS, productPlan, RevenueCatSubscriber, RevenueCatWebhook, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEntitlementInfo, type RevenueCatEvent } from '@sepia/contracts'
 import type { AppStore, EntitlementInput, EntitlementRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
-import type { Env } from './env.ts'
+import { listed, type Env } from './env.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
@@ -233,22 +236,38 @@ export function createRevenueCatClient(secretKey: string, fetchImpl: typeof fetc
 
 // ───────────── who gets what ─────────────
 
-export type Access = { removal: boolean; coveredBy: BillingStatus['coveredBy'] }
+/** `period`: how the covering plan is paid (null when no bought plan covers the profile: beta, self-hosted, free). */
+export type Access = { removal: boolean; coveredBy: BillingStatus['coveredBy']; period: BillingPeriod | null }
+
+type BillingDeps = { env: Pick<Env, 'mode' | 'billingMode' | 'billingSandbox' | 'billingSandboxAllow'>; store: AppStore }
+
+/**
+ * The account's entitlement as far as it counts here. A test purchase (a store's sandbox, Stripe test mode) is not a
+ * plan on the production service: anyone with a tester build would get the paid service for nothing. It counts where
+ * BILLING_SANDBOX is on (dev, staging) and for the accounts in BILLING_SANDBOX_ALLOW (App Review buys in the sandbox).
+ */
+export async function counted<E extends Pick<EntitlementInput, 'sandbox'>>(deps: BillingDeps, userId: string, e: E | null): Promise<E | null> {
+  if (!e || !e.sandbox || deps.env.billingSandbox) return e
+  if (!deps.env.billingSandboxAllow.length) return null
+  const email = (await deps.store.getUser(userId))?.email
+  return email && listed(email, deps.env.billingSandboxAllow) ? e : null
+}
 
 /** THE check: may Sepia remove this profile's data (letters, web forms, people-search opt-outs)? */
-export async function removalAccess(deps: { env: Pick<Env, 'mode' | 'billingMode'>; store: AppStore }, profileId: string, now = Date.now()): Promise<Access> {
-  if (deps.env.mode === 'self') return { removal: true, coveredBy: 'self' }
-  if (deps.env.billingMode === 'beta') return { removal: true, coveredBy: 'beta' }
-  if (isEntitled(await deps.store.getEntitlement(profileId), now)) return { removal: true, coveredBy: 'own' }
+export async function removalAccess(deps: BillingDeps, profileId: string, now = Date.now()): Promise<Access> {
+  if (deps.env.mode === 'self') return { removal: true, coveredBy: 'self', period: null }
+  if (deps.env.billingMode === 'beta') return { removal: true, coveredBy: 'beta', period: null }
+  const own = await counted(deps, profileId, await deps.store.getEntitlement(profileId))
+  if (isEntitled(own, now)) return { removal: true, coveredBy: 'own', period: own!.period }
   const m = await deps.store.membershipOf(profileId)
   if (m?.status === 'active') {
     const owner = (await deps.store.listMembers(m.householdId)).find((x) => x.role === 'owner' && x.status === 'active')
     if (owner && owner.profileId !== profileId) {
-      const e = await deps.store.getEntitlement(owner.profileId)
-      if (e?.plan === 'family' && isEntitled(e, now)) return { removal: true, coveredBy: 'household' }
+      const e = await counted(deps, owner.profileId, await deps.store.getEntitlement(owner.profileId))
+      if (e?.plan === 'family' && isEntitled(e, now)) return { removal: true, coveredBy: 'household', period: e.period }
     }
   }
-  return { removal: false, coveredBy: null }
+  return { removal: false, coveredBy: null, period: null }
 }
 
 /**
@@ -264,7 +283,7 @@ export function householdPlanFor(env: Pick<Env, 'familyBeta' | 'billingMode'>, o
 export async function billingStatus(deps: Deps, userId: string, profileId: string, now = Date.now()): Promise<BillingStatus> {
   const e = await deps.store.getEntitlement(userId)
   const access = await removalAccess(deps, profileId, now)
-  const on = isEntitled(e, now)
+  const on = isEntitled(await counted(deps, userId, e), now)
   const pending = e?.pendingProductId ? productPlan(e.pendingProductId) : null
   return {
     mode: deps.env.billingMode,
@@ -290,6 +309,25 @@ export async function billingStatus(deps: Deps, userId: string, profileId: strin
 const PLAN_NAME: Record<PaidPlan, string> = { sepia: 'Sepia Privacy', family: 'Sepia Family' }
 const STORE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'your Sepia billing page', promotional: 'Sepia', other: 'the store you bought it in' }
 
+const CANCEL_WHERE: Record<BillingSource, string> = {
+  app_store: 'It was bought in the App Store and renews there until you cancel it. On your iPhone: Settings, your name, Subscriptions.',
+  play_store: 'It was bought on Google Play and renews there until you cancel it. In the Play Store app: your profile picture, Payments and subscriptions, Subscriptions.',
+  web: 'It was bought on the web and renews until you cancel it. Use the Manage subscription link in the receipt email you got when you bought it.',
+  promotional: 'It renews until it is cancelled where it was set up.',
+  other: 'It renews in the store you bought it in until you cancel it there.',
+}
+
+/**
+ * Deleting an account deletes our record of the plan, not the subscription: Apple, Google and Stripe keep charging
+ * until it is cancelled with them, and Sepia cannot do that for the person. When a subscription is still renewing,
+ * this is what to tell them. Null when nothing will be charged again.
+ */
+export function subscriptionNotice(e: EntitlementInput | null, now: number): { store: BillingSource; managementUrl: string | null; message: string } | null {
+  if (!e || !isEntitled(e, now) || !e.willRenew || e.source === 'promotional') return null
+  const store = e.source ?? 'other'
+  return { store, managementUrl: e.managementUrl, message: `Deleting your Sepia account does not cancel your subscription. ${CANCEL_WHERE[store]}${e.managementUrl ? ` You can also manage it here: ${e.managementUrl}` : ''}` }
+}
+
 /** Profiles a paid plan covers: the account itself, and for a Family owner every active member and dependent. */
 async function coveredProfiles(deps: Deps, userId: string, plan: 'free' | PaidPlan): Promise<string[]> {
   const ids = [userId]
@@ -306,13 +344,14 @@ async function coveredProfiles(deps: Deps, userId: string, plan: 'free' | PaidPl
  */
 export async function applyEntitlement(deps: Deps, userId: string, prev: EntitlementRecord | null, next: EntitlementInput, now = Date.now()): Promise<EntitlementRecord> {
   const saved = await deps.store.saveEntitlement(userId, next)
-  const was = isEntitled(prev, now)
-  const is = isEntitled(saved, now)
+  const was = isEntitled(await counted(deps, userId, prev), now)
+  const live = await counted(deps, userId, saved)
+  const is = isEntitled(live, now)
 
   const m = await deps.store.membershipOf(userId)
   if (m?.role === 'owner' && m.status === 'active') {
     const h = await deps.store.getHousehold(m.householdId)
-    const want = householdPlanFor(deps.env, saved, now)
+    const want = householdPlanFor(deps.env, live, now)
     if (h && (h.plan !== want.plan || h.seats !== want.seats)) {
       await deps.store.setHouseholdPlan(h.id, want.plan, want.seats)
       deps.log.info('household plan changed', { householdId: h.id, plan: want.plan, seats: want.seats })
