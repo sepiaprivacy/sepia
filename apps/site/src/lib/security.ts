@@ -8,27 +8,34 @@ import { SIGN_IN_EMAIL_IN_LETTERS } from './audit'
 export const encrypted: { what: string; where: string }[] = [
   { what: 'Your legal name, city and state', where: 'packages/db/src/store.ts (customers)' },
   { what: 'The email addresses on your profile', where: 'packages/db/src/store.ts (knownEmails)' },
-  { what: 'The name you signed your authorization with', where: 'packages/db/src/store.ts (authorization.signedName)' },
+  { what: 'The name you signed your authorization with, the exact text you signed, and the IP address and browser recorded with the signature', where: 'packages/db/src/store.ts (authorization), packages/db/src/account.ts (authorization_records)' },
+  { what: 'If you act for someone else: the statement you agreed to, and the IP address recorded with it', where: 'packages/db/src/people-search.ts (dependent_attestations)' },
   { what: 'Optional matching details: birth year or date, other names, past cities, relatives’ names, phone numbers', where: 'packages/db/src/people-search.ts (hints)' },
-  { what: 'The subject and text of every letter and every reply, and the line the agent quoted from a reply', where: 'packages/db/src/store.ts (messages)' },
-  { what: 'People-search listings: the details read from a listing, its address, and scan and opt-out notes', where: 'packages/db/src/people-search.ts' },
+  { what: 'The subject and text of every letter and every reply, the from and to addresses of each message, the address a broker asked us to reply to, the names of attached files, and the line the agent quoted from a reply', where: 'packages/db/src/store.ts (messages, requests)' },
+  { what: 'Confirmation links a broker sent', where: 'packages/db/src/store.ts (requests.links)' },
+  { what: '“Needs you” cards and your answers', where: 'packages/db/src/store.ts (tasks)' },
+  { what: 'The activity log: each line and the detail kept with it', where: 'packages/db/src/store.ts (events)' },
+  { what: 'Web-form attempts: the notes, the address the form started and ended on, and the confirmation text read from the page', where: 'packages/db/src/store.ts (form runs)' },
+  { what: 'Complaint packets', where: 'packages/db/src/letters.ts (complaints)' },
+  { what: 'People-search listings: the details read from a listing, its address, the searches that were run, and scan and opt-out notes', where: 'packages/db/src/people-search.ts' },
   { what: 'Files: our copy of each raw email, and every screenshot', where: 'packages/db/src/store.ts (files.put)' },
   { what: 'Your household’s name, and the address an invitation was sent to', where: 'packages/db/src/households.ts' },
   { what: 'Your waitlist email address, and the IP address and browser recorded with your product-updates choice', where: 'packages/db/src/waitlist.ts, packages/db/src/marketing.ts' },
+  { what: 'If you sign in with Google: Google’s sign-in tokens (with the sign-in system’s own key)', where: 'apps/api/src/auth.ts (encryptOAuthTokens)' },
 ]
 
 /** Stored readable by anyone who can read the database or a backup of it. Disk and bucket encryption still apply. */
 export const notEncrypted: { what: string; where: string }[] = [
   { what: 'Your sign-in email address', where: 'packages/db/src/auth-schema.ts (user.email)' },
-  { what: 'If you sign in with Google: the name and picture link Google gives us, and Google’s sign-in tokens', where: 'packages/db/src/auth-schema.ts (user, account)' },
-  { what: 'The IP address and browser of each sign-in session, and of your signed authorization', where: 'packages/db/src/auth-schema.ts (session), packages/db/src/store.ts (authorization)' },
-  { what: 'Your Sepia mailbox address, which starts with the first two words of your name, and the from and to addresses of each message', where: 'apps/api/src/onboarding.ts, packages/db/src/store.ts' },
-  { what: '“Needs you” cards and your answers. A card about a listing can show the listing’s name, age and cities, and why it matched', where: 'packages/db/src/store.ts (tasks)' },
-  { what: 'The activity log, which can hold short quotes from broker replies', where: 'packages/db/src/store.ts (events)' },
-  { what: 'Notes from web-form attempts, and the address the form ended on', where: 'packages/db/src/store.ts (form runs)' },
-  { what: 'Where you live as a country and a law (for example “California”), which brokers were written to, request statuses and dates, what kind of answer each reply was, your plan, household roles, and notification tokens', where: 'packages/db/src/schema.ts' },
+  { what: 'If you sign in with Google: the name and picture link Google gives us, and your Google account id', where: 'packages/db/src/auth-schema.ts (user, account)' },
+  { what: 'For each sign-in session: a device label such as “Chrome on Mac” and the network part of the IP address. Never the full address or the browser’s own string', where: 'apps/api/src/auth.ts (session), apps/api/src/device.ts' },
+  { what: 'Your Sepia mailbox address. It is random and holds nothing of your name', where: 'apps/api/src/onboarding.ts' },
+  { what: 'Where you live as a country and a law (for example “California”), which brokers were written to, request statuses and dates, what kind of answer each reply was, your plan, household roles, notification tokens and your notification choices', where: 'packages/db/src/schema.ts' },
+  { what: 'For each web-form attempt: its outcome, a short reason code and which kinds of detail were filled in or missing. Never the values', where: 'packages/db/src/store.ts (form runs)' },
+  { what: 'Complaint packets: which regulator, which requests and whether you filed it. The packet itself is encrypted', where: 'packages/db/src/letters.ts (complaints)' },
   { what: 'Which people-search sites were searched, which of them showed a listing and its status. What the listing says is encrypted', where: 'packages/db/src/schema.ts (people_search tables)' },
-  { what: 'When each address on your profile was confirmed, your product-updates choice with the wording you saw, and which product emails were sent to you', where: 'packages/db/src/schema.ts (customers, marketing tables)' },
+  { what: 'What the AI work for your account cost: amounts, times, the model, and which request or site it was for', where: 'packages/db/src/spend.ts' },
+  { what: 'When each address on your profile was confirmed and whether letters list it, when you signed or withdrew your authorization and which version, your product-updates choice with the wording you saw, and which product emails were sent to you', where: 'packages/db/src/schema.ts (customers, authorization_records, marketing tables)' },
 ]
 
 /** Every outside company that receives customer data from the hosted service, what it gets and why. */
@@ -41,17 +48,17 @@ export const recipients: { who: string; gets: string; why: string }[] = [
   {
     who: 'OpenRouter, and the AI model providers it routes to',
     gets: 'The text of broker replies. The values typed into forms and searches: name, Sepia mailbox, emails confirmed for letters, city, state, country, and a birth year or date for a site that requires one. The text and screenshots of pages the agent opens, which can show other people’s listings.',
-    why: 'An AI model reads replies, searches sites, tells namesakes apart and fills forms. These companies handle the data under their own terms. We cannot promise how long they keep it, and we do not yet restrict which model providers are used.',
+    why: 'An AI model reads replies, searches sites, tells namesakes apart and fills forms. Every request asks OpenRouter to use only providers that do not collect prompts for training and that keep no copy of them; when none qualifies the request fails and nothing is sent elsewhere. These companies still handle the data under their own terms, and we cannot promise how long they keep it.',
   },
   {
     who: 'Postmark',
-    gets: 'Every email we send, with its content: letters to brokers, and sign-in links, confirmations and invitations to you.',
+    gets: 'Every email we send, with its content: letters to brokers, and sign-in links, confirmations, invitations and notices to you.',
     why: 'It delivers our email. Open and link tracking are switched off.',
   },
   {
     who: 'Amazon Web Services',
     gets: 'Everything we store (the database, files and backups), incoming email at your Sepia mailbox, and the pages opened in the remote browser.',
-    why: 'It hosts the service. Amazon’s mail service keeps its own original of each incoming email for up to 90 days, protected by Amazon’s storage encryption and not by our key.',
+    why: 'It hosts the service. Amazon’s mail service holds its own original of each incoming email, protected by Amazon’s storage encryption and not by our key, until we have stored our encrypted copy; then we delete it. One we could not handle is deleted by Amazon after 90 days at the latest.',
   },
   {
     who: 'RevenueCat, with Stripe, Apple or Google taking the payment',
@@ -60,7 +67,7 @@ export const recipients: { who: string; gets: string; why: string }[] = [
   },
   {
     who: 'Expo, with Apple and Google',
-    gets: 'If you turn notifications on: the title and the first part of a “Needs you” card, which can include a listing’s name, age and city.',
+    gets: 'If you turn notifications on: your phone’s notification token and one fixed line of text saying that something needs you. Never what the card says.',
     why: 'Phone notifications.',
   },
   {

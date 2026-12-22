@@ -25,8 +25,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
           <>
             <Headline size="display" text={`Let's take ${who.first}'s name off the market.`} highlight="off the market" />
             <Lead>
-              The same steps as yours. You answer for {who.first}, and you sign the authorization on their behalf. Brokers file children too, often from school, sports and family
-              records.
+              The same steps as yours. You answer for {who.first}, and you sign the authorization on their behalf.
             </Lead>
           </>
         ) : (

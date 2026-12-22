@@ -61,7 +61,9 @@ const STORED = 'Encrypted before it is stored. In your data export; deleted from
 /** For a detail that goes out in letters or forms: deleting the account cannot pull it back. */
 const SENT = `${STORED} Requests already sent cannot be recalled.`
 const NOT_SENT =
-  'Never sent to a data broker or a people-search site. Your agent compares it with listings on its own side. When it matches a listing, the “Is this you?” card says what matched, and a phone notification about that card can show part of it.'
+  'Never sent to a data broker or a people-search site. Your agent compares it with listings on its own side. When it matches a listing, the “Is this you?” card in your dashboard says what matched. A notification or an email about the card never shows it.'
+/** For a detail that is also compared with listings: what the person may see of it afterwards. */
+const MATCH_CARD = 'When it matches a listing, the “Is this you?” card in your dashboard says what matched. A notification or an email about the card never shows it.'
 /**
  * The AI providers, named on every field whose value is put in a model prompt: the values a form may be filled with
  * (`formValues`, the people-search opt-out values) and the values a model-driven search types.
@@ -153,6 +155,7 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       sentTo: [searching],
       required: false,
       withoutIt: 'Listings under another name are not looked for, and one that turns up may need your answer.',
+      storage: `${STORED} ${MATCH_CARD}`,
     }),
     pastCities: f({
       id: 'pastCities',
@@ -162,6 +165,7 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       sentTo: [searching],
       required: false,
       withoutIt: 'Listings at an old address are not looked for, and your agent asks you about more listings.',
+      storage: `${STORED} ${MATCH_CARD}`,
     }),
     relatives: f({
       id: 'relatives',

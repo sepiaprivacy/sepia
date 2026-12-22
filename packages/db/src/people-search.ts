@@ -629,12 +629,13 @@ export function createPeopleSearchStore(
       return (await db.delete(peopleSearchNames).where(lt(peopleSearchNames.lastAt, before)).returning({ k: peopleSearchNames.nameKey })).length
     },
     async saveAttestation(a) {
-      const row = { profileId: a.profileId, byUserId: a.byUserId, relationship: a.relationship, version: a.version, text: a.text, ip: a.ip, at: a.at }
+      // The words can name the person, and the address is where the adult was: both encrypted, like a signature's.
+      const row = { profileId: a.profileId, byUserId: a.byUserId, relationship: a.relationship, version: a.version, text: cipher.encrypt(a.text), ip: enc(a.ip), at: a.at }
       await db.insert(dependentAttestations).values(row).onConflictDoUpdate({ target: dependentAttestations.profileId, set: row })
     },
     async getAttestation(profileId) {
       const [row] = await db.select().from(dependentAttestations).where(eq(dependentAttestations.profileId, profileId))
-      return row ?? null
+      return row ? { ...row, text: cipher.decrypt(row.text), ip: dec(row.ip) } : null
     },
 
     async deletePeopleSearch(tx, userId) {
