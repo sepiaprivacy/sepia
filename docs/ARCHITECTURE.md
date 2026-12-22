@@ -119,6 +119,12 @@ blocked, or needs the customer) by broker and model, so the best model for forms
 | Receiving | Reply in Mailpit, or `pnpm reply <ref> "<text>"` | SES receive rule stores the mail in S3 and notifies the app's `/inbound` endpoint |
 | Safety | — | `MAIL_REDIRECT_TO=you@…` on staging sends every letter to you instead |
 
+Sending and receiving are configured apart: `MAIL_OUTBOUND_DRIVER=postmark` sends through Postmark's HTTP API while
+`MAIL_DRIVER=ses` keeps receiving (SES denied production sending; receiving is not limited by the sandbox).
+Postmark's bounce, spam-complaint and delivery webhooks arrive at `POST /api/mail/postmark` and are matched to the
+letter by our own Message-ID: a hard bounce (or a send refused because the address is inactive) moves the request
+to the broker's web form, or closes it as bounced. Setup: [deploy.md](deploy.md#switching-outbound-to-postmark).
+
 Both paths turn mail into the same format and go through the same anti-spoofing check, the same agent and the same
 `core`.
 

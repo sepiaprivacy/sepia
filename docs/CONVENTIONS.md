@@ -20,6 +20,10 @@
 | `SELF_MAILBOX` | mail (self) | The address letters are sent from in self mode |
 | `AWS_REGION`, `SES_INBOUND_BUCKET`, `SES_SNS_TOPIC_ARN`, `SES_EVENTS_TOPIC_ARN`, `SES_CONFIGURATION_SET` | mail (cloud) | |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | mail, api (cloud) | The app's IAM user keys (from OpenTofu output) |
+| `MAIL_OUTBOUND_DRIVER` | mail | `postmark` sends through Postmark while `MAIL_DRIVER` keeps receiving. Empty: `MAIL_DRIVER` sends too |
+| `POSTMARK_SERVER_TOKEN`, `POSTMARK_NOTIFY_SERVER_TOKEN` | mail (cloud) | Postmark server token; optional second server for customer email (defaults to the first) |
+| `POSTMARK_LETTERS_STREAM`, `POSTMARK_NOTIFY_STREAM` | mail (cloud) | Transactional stream ids: `broker-letters` (MAIL_DOMAIN), `outbound` (NOTIFY_DOMAIN) |
+| `POSTMARK_WEBHOOK_SECRET` | api, mail (cloud) | Basic auth password Postmark sends to `POST /api/mail/postmark` (24+ characters; required in cloud with Postmark) |
 | `MAIL_REDIRECT_TO` | mail | Staging safety: every outbound letter goes here instead |
 | `OPENROUTER_API_KEY` | agent, browser | |
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |

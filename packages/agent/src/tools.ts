@@ -6,7 +6,7 @@ import { CLOSED, formValues, law, linkAllowed, missingBirthDetail, newRef, newRe
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
-import { applyEffects, describeOutcomes, sendLetter } from './effects.ts'
+import { applyEffects, bounceRequest, describeOutcomes, isDeadRecipient, sendLetter } from './effects.ts'
 import { AWAITING_MAIL, handoffTask, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE } from './people-search.ts'
 import { applyReply, computeDue, describeDue, effectContext, formatInbox, formatPeopleSearchMail, quoteFound, type InboxItem, type Turn } from './turn.ts'
 
@@ -74,6 +74,7 @@ const sendLetters = tool({
     ].slice(0, n)
 
     const sent: string[] = []
+    const dead: string[] = []
     let failure: string | null = null
     for (const draft of queue) {
       const ctx = effectContext(turn, draft)
@@ -83,8 +84,15 @@ const sendLetters = tool({
       try {
         await sendLetter(ctx, 'request')
       } catch (err) {
-        failure = `${ctx.broker.name}: ${err instanceof Error ? err.message : String(err)}`
-        await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'letter_failed', ref: draft.ref, summary: `Could not send the deletion request to ${ctx.broker.name}.`, data: { error: failure } })
+        const reason = `${ctx.broker.name}: ${err instanceof Error ? err.message : String(err)}`
+        await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'letter_failed', ref: draft.ref, summary: `Could not send the deletion request to ${ctx.broker.name}.`, data: { error: reason } })
+        // The broker's address is dead (not our sending): handled like a bounce, and the next broker gets its letter.
+        if (isDeadRecipient(err)) {
+          await bounceRequest(ctx, reason)
+          dead.push(`${ctx.broker.name} (${draft.ref})`)
+          continue
+        }
+        failure = reason
         break
       }
       const t = transition(draft, { type: 'sent', at: turn.now, channel: 'email' })
@@ -96,9 +104,10 @@ const sendLetters = tool({
     const left = due.lettersLeftToday - sent.length
     const result =
       (sent.length ? `Sent ${sent.length} letter${sent.length === 1 ? '' : 's'}: ${sent.join(', ')}.` : 'Sent nothing.') +
+      (dead.length ? ` Address does not accept mail, moved to its web form or closed: ${dead.join(', ')}.` : '') +
       (failure ? ` Stopped after a sending error (${failure}); it will be retried later.` : '') +
       ` ${left} left today.`
-    return { ok: sent.length > 0 && !failure, result, summary: `Sent ${sent.length} deletion request${sent.length === 1 ? '' : 's'}${failure ? ' (sending then failed)' : ''}.` }
+    return { ok: (sent.length > 0 || dead.length > 0) && !failure, result, summary: `Sent ${sent.length} deletion request${sent.length === 1 ? '' : 's'}${failure ? ' (sending then failed)' : ''}.` }
   },
 })
 

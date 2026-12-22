@@ -71,6 +71,14 @@ export function messageIdList(value: string | string[] | undefined | null): stri
   return [...new Set(out)]
 }
 
+/** In-Reply-To (normalised) and References (deduplicated, ending with In-Reply-To) for an outgoing letter. */
+export function threadingOf(mail: Pick<OutboundMail, 'inReplyTo' | 'references'>): { inReplyTo: string | null; references: string[] } {
+  const inReplyTo = normalizeMessageId(mail.inReplyTo)
+  const references = messageIdList(mail.references ?? [])
+  if (inReplyTo && !references.includes(inReplyTo)) references.push(inReplyTo)
+  return { inReplyTo, references }
+}
+
 export interface ComposedMail {
   messageId: string
   /** Where SMTP actually delivers it (the redirect address on staging). */
@@ -88,9 +96,7 @@ const composer = nodemailer.createTransport({ streamTransport: true, buffer: tru
  */
 export async function compose(mail: OutboundMail, opts: { messageIdDomain: string; redirectTo?: string | undefined; date?: Date }): Promise<ComposedMail> {
   const messageId = newMessageId(opts.messageIdDomain)
-  const inReplyTo = normalizeMessageId(mail.inReplyTo)
-  const references = messageIdList(mail.references ?? [])
-  if (inReplyTo && !references.includes(inReplyTo)) references.push(inReplyTo)
+  const { inReplyTo, references } = threadingOf(mail)
   const redirect = opts.redirectTo?.trim()
   const to = redirect ? redirect : mail.to
   const headers: Record<string, string> = {}

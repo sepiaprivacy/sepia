@@ -1,0 +1,263 @@
+// Cloud outbound: Postmark's HTTP API (POST /email). Sends only: receiving stays with MAIL_DRIVER (SES in cloud).
+// Chosen with MAIL_OUTBOUND_DRIVER=postmark; createMailDriver() puts this `send` in front of the inbound driver.
+//
+// Two transactional message streams, one per sending domain, so broker letters (MAIL_DOMAIN) and customer email
+// (NOTIFY_DOMAIN: sign-in links, invites) never share a suppression list, bounce statistics, webhook or a sending
+// pause. Domain reputation is kept apart by the domains themselves: each has its own Postmark DKIM key and custom
+// Return-Path. Postmark servers are only "folders" (separate tokens and stats) and two transactional streams use the
+// same transactional IP pool either way, so one server with two streams is the default; giving customer email its
+// own server is one extra variable (POSTMARK_NOTIFY_SERVER_TOKEN). See docs/deploy.md "Switching outbound to Postmark".
+//
+// What the SES driver guarantees, kept: our own Message-ID (sent as a custom header, plus X-PM-KeepID so Postmark
+// does not replace it; the live test checks the message as Postmark sent it), In-Reply-To / References, plain text
+// only, no open or link tracking, the same sender check and MAIL_REDIRECT_TO.
+//
+// Errors become MailSendError. 406 (inactive recipient: it bounced hard or complained before) and an invalid To
+// address set `deadRecipient`, which the agent treats exactly like a hard bounce. HTTP 429 and 5xx are retried with
+// backoff, then reported as retryable.
+//
+// Webhooks (bounce, spam complaint, delivery) arrive at POST /api/mail/postmark, authenticated with HTTP Basic auth
+// (Postmark's webhook "HTTP Auth" setting) or an X-Postmark-Webhook-Token header, both checked against
+// POSTMARK_WEBHOOK_SECRET. Postmark does not sign webhooks. Events are matched to letters by our Message-ID, which
+// every message carries in its Metadata.
+
+import { createHash, timingSafeEqual } from 'node:crypto'
+import type { OutboundMail } from '@sepia/contracts'
+import { addressOf, assertOwnSender, domainOf, newMessageId, threadingOf } from './common.ts'
+import { WebhookError } from './sns.ts'
+import type { DriverDeps, Limiter, MailEvent, MailEventSource } from './types.ts'
+
+export const POSTMARK_API_URL = 'https://api.postmarkapp.com'
+/** Metadata keys on every message (Postmark: keys up to 20 characters, values up to 80). */
+export const META_MESSAGE_ID = 'sepia_message_id'
+export const META_FROM = 'sepia_from'
+
+export interface PostmarkStream {
+  token: string
+  stream: string
+}
+
+export interface PostmarkConfig {
+  /** MAIL_DOMAIN: broker letters. */
+  domain: string
+  /** NOTIFY_DOMAIN: customer email. */
+  notifyDomain?: string | undefined
+  letters: PostmarkStream
+  notify: PostmarkStream
+  redirectTo?: string | undefined
+  apiUrl?: string | undefined
+  /** Attempts on HTTP 429 / 5xx / network errors, first one included (default 3). */
+  attempts?: number
+}
+
+export type MailSendErrorCode = 'recipient_inactive' | 'invalid_address' | 'rate_limited' | 'unavailable' | 'rejected'
+
+/**
+ * A send the provider refused. `deadRecipient`: the recipient address will never take our mail, so the request moves
+ * on as if the letter had bounced (the agent checks this field, not the class, since it does not depend on this
+ * package). `retryable`: trying again later may work (rate limit, provider outage).
+ */
+export class MailSendError extends Error {
+  readonly deadRecipient: boolean
+  readonly retryable: boolean
+  readonly status: number | undefined
+  readonly providerCode: number | undefined
+  constructor(
+    message: string,
+    readonly code: MailSendErrorCode,
+    readonly recipient: string,
+    opts: { deadRecipient?: boolean; retryable?: boolean; status?: number; providerCode?: number } = {},
+  ) {
+    super(message)
+    this.name = 'MailSendError'
+    this.deadRecipient = opts.deadRecipient ?? false
+    this.retryable = opts.retryable ?? false
+    this.status = opts.status
+    this.providerCode = opts.providerCode
+  }
+}
+
+interface PostmarkResponse {
+  ErrorCode?: number
+  Message?: string
+  MessageID?: string
+}
+
+/** The JSON body of POST /email for one plain-text letter. Exported for tests. */
+export function postmarkBody(mail: OutboundMail, opts: { messageId: string; stream: string; redirectTo?: string | undefined }) {
+  const { inReplyTo, references } = threadingOf(mail)
+  const redirect = opts.redirectTo?.trim()
+  const headers: { Name: string; Value: string }[] = [
+    { Name: 'Message-ID', Value: opts.messageId },
+    { Name: 'X-PM-KeepID', Value: 'true' },
+  ]
+  if (inReplyTo) headers.push({ Name: 'In-Reply-To', Value: inReplyTo })
+  if (references.length) headers.push({ Name: 'References', Value: references.join(' ') })
+  if (redirect) headers.push({ Name: 'X-Original-To', Value: mail.to })
+  return {
+    From: mail.from,
+    To: redirect || mail.to,
+    Subject: mail.subject,
+    TextBody: mail.text,
+    MessageStream: opts.stream,
+    TrackOpens: false,
+    TrackLinks: 'None',
+    Headers: headers,
+    Metadata: { [META_MESSAGE_ID]: opts.messageId, [META_FROM]: addressOf(mail.from) },
+  }
+}
+
+function retryAfterMs(res: Response, attempt: number): number {
+  const s = Number(res.headers.get('retry-after'))
+  if (Number.isFinite(s) && s > 0) return Math.min(s * 1000, 30_000)
+  return 1000 * 2 ** attempt
+}
+
+export function createPostmarkSender(cfg: PostmarkConfig, limiter: Limiter, deps: DriverDeps = {}) {
+  const domain = cfg.domain.toLowerCase()
+  const notify = cfg.notifyDomain?.toLowerCase()
+  const canSendAs = (a: string) => domainOf(a) === domain || (!!notify && domainOf(a) === notify)
+  const fetchFn = deps.fetch ?? fetch
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const url = `${(cfg.apiUrl ?? POSTMARK_API_URL).replace(/\/$/, '')}/email`
+  const attempts = Math.max(1, cfg.attempts ?? 3)
+
+  async function post(token: string, body: ReturnType<typeof postmarkBody>): Promise<void> {
+    const recipient = addressOf(body.To)
+    const redirected = !!cfg.redirectTo?.trim()
+    for (let attempt = 0; ; attempt++) {
+      const last = attempt + 1 >= attempts
+      let res: Response
+      try {
+        res = await fetchFn(url, {
+          method: 'POST',
+          headers: { accept: 'application/json', 'content-type': 'application/json', 'x-postmark-server-token': token },
+          body: JSON.stringify(body),
+          redirect: 'error',
+        })
+      } catch (err) {
+        if (!last) {
+          await sleep(1000 * 2 ** attempt)
+          continue
+        }
+        throw new MailSendError(`mail: Postmark unreachable: ${err instanceof Error ? err.message : String(err)}`, 'unavailable', recipient, { retryable: true })
+      }
+      if ((res.status === 429 || res.status >= 500) && !last) {
+        await sleep(retryAfterMs(res, attempt))
+        continue
+      }
+      const json = (await res.json().catch(() => ({}))) as PostmarkResponse
+      const code = typeof json.ErrorCode === 'number' ? json.ErrorCode : undefined
+      if (res.ok && !code) return
+      const message = json.Message ?? `HTTP ${res.status}`
+      const info = { status: res.status, ...(code !== undefined ? { providerCode: code } : {}) }
+      if (res.status === 429) throw new MailSendError(`mail: Postmark rate limit, try again later (${message})`, 'rate_limited', recipient, { ...info, retryable: true })
+      if (res.status >= 500) throw new MailSendError(`mail: Postmark error ${res.status} (${message})`, 'unavailable', recipient, { ...info, retryable: true })
+      // A staging redirect address bouncing says nothing about the broker's address.
+      if (code === 406) throw new MailSendError(`mail: ${recipient} is inactive at Postmark (it bounced or complained before)`, 'recipient_inactive', recipient, { ...info, deadRecipient: !redirected })
+      if (code === 300 && /'to'/i.test(message)) throw new MailSendError(`mail: invalid recipient address ${recipient} (${message})`, 'invalid_address', recipient, { ...info, deadRecipient: !redirected })
+      throw new MailSendError(`mail: Postmark refused the message: ${message}${code !== undefined ? ` (ErrorCode ${code})` : ''}`, 'rejected', recipient, info)
+    }
+  }
+
+  return {
+    kind: 'postmark' as const,
+    async send(mail: OutboundMail): Promise<{ messageId: string }> {
+      assertOwnSender(mail.from, canSendAs)
+      const target = domainOf(mail.from) === domain ? cfg.letters : cfg.notify
+      const messageId = newMessageId(domainOf(mail.from))
+      const body = postmarkBody(mail, { messageId, stream: target.stream, redirectTo: cfg.redirectTo })
+      await limiter.run(() => post(target.token, body))
+      return { messageId }
+    },
+  }
+}
+
+// ───────────────────────────── webhooks ─────────────────────────────
+
+const digest = (s: string) => createHash('sha256').update(s).digest()
+const sameSecret = (a: string, b: string) => timingSafeEqual(digest(a), digest(b))
+
+/** Basic auth password (any user name) or X-Postmark-Webhook-Token, compared in constant time. */
+export function postmarkWebhookAuthorized(headers: Record<string, string>, secret: string | undefined): boolean {
+  if (!secret) return false
+  const h: Record<string, string> = {}
+  for (const [k, v] of Object.entries(headers ?? {})) h[k.toLowerCase()] = String(v)
+  const token = h['x-postmark-webhook-token']
+  if (token && sameSecret(token, secret)) return true
+  const basic = h.authorization?.match(/^Basic\s+([A-Za-z0-9+/=]+)\s*$/i)?.[1]
+  if (!basic) return false
+  const decoded = Buffer.from(basic, 'base64').toString('utf8')
+  const colon = decoded.indexOf(':')
+  return colon >= 0 && sameSecret(decoded.slice(colon + 1), secret)
+}
+
+/** Bounce types that mean the address is gone for good (Postmark bounce type names). */
+const DEAD_BOUNCES = new Set(['HardBounce', 'BadEmailAddress'])
+/** Deactivations that say nothing about the address itself. */
+const NOT_DEAD_INACTIVE = new Set(['SpamComplaint', 'ManuallyDeactivated'])
+
+interface PostmarkWebhook {
+  RecordType?: string
+  Type?: string
+  Description?: string
+  Details?: string
+  Email?: string
+  Recipient?: string
+  From?: string
+  Inactive?: boolean
+  BouncedAt?: string
+  DeliveredAt?: string
+  MessageStream?: string
+  Metadata?: Record<string, unknown>
+}
+
+const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
+
+/** One Postmark webhook payload as a MailEvent; null for record types we do not use (Open, Click, ...). */
+export function postmarkEvent(p: PostmarkWebhook, now: number): MailEvent | null {
+  const type = p.RecordType === 'Bounce' ? 'bounce' : p.RecordType === 'SpamComplaint' ? 'complaint' : p.RecordType === 'Delivery' ? 'delivery' : null
+  if (!type) return null
+  const meta = p.Metadata && typeof p.Metadata === 'object' ? p.Metadata : {}
+  const recipient = str(p.Email) ?? str(p.Recipient)
+  if (!recipient) throw new WebhookError('Postmark webhook without a recipient', 400)
+  const atRaw = Date.parse((type === 'delivery' ? p.DeliveredAt : p.BouncedAt) ?? '')
+  const from = str(meta[META_FROM]) ?? str(p.From)
+  const bounceType = str(p.Type) ?? ''
+  const permanent = type === 'bounce' && (DEAD_BOUNCES.has(bounceType) || (p.Inactive === true && !NOT_DEAD_INACTIVE.has(bounceType)))
+  return {
+    type,
+    provider: 'postmark',
+    messageId: str(meta[META_MESSAGE_ID]),
+    from: from ? addressOf(from) : null,
+    recipient: addressOf(recipient),
+    permanent,
+    at: Number.isFinite(atRaw) ? atRaw : now,
+    detail: [bounceType, str(p.Description) ?? str(p.Details)].filter(Boolean).join(': ').slice(0, 300),
+    stream: str(p.MessageStream),
+  }
+}
+
+export function createPostmarkEvents(cfg: { webhookSecret?: string | undefined }, deps: DriverDeps = {}): MailEventSource {
+  const now = deps.now ?? Date.now
+  return {
+    provider: 'postmark',
+    parse(body, headers) {
+      if (!postmarkWebhookAuthorized(headers, cfg.webhookSecret)) throw new WebhookError('Postmark webhook not authenticated', 401)
+      let payload: unknown = body
+      if (typeof body === 'string') {
+        try {
+          payload = JSON.parse(body)
+        } catch {
+          throw new WebhookError('Postmark webhook body is not JSON', 400)
+        }
+      }
+      if (!payload || typeof payload !== 'object') throw new WebhookError('Postmark webhook body is not an object', 400)
+      const items = (Array.isArray(payload) ? payload : [payload]) as PostmarkWebhook[]
+      return items.flatMap((p) => {
+        const e = postmarkEvent(p, now())
+        return e ? [e] : []
+      })
+    },
+  }
+}

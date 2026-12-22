@@ -73,11 +73,13 @@ output "ssh" {
 output "dns_records" {
   description = "Every DNS record the service needs. Created automatically only for zones you passed to OpenTofu."
   value = [
-    for r in concat(local.web_records, local.notify_records, local.mail_records) : "${r.name}  ${r.type}  ${join(" | ", r.values)}"
+    for r in concat(local.web_records, local.notify_records, local.mail_records, local.postmark_records) : "${r.name}  ${r.type}  ${join(" | ", r.values)}"
   ]
 }
 
 output "env_file" {
+  # The POSTMARK_* lines are placeholders: the token and webhook secret are filled in by hand on the server (docs/deploy.md
+  # "Switching outbound to Postmark") and never pass through OpenTofu.
   description = "Lines for /opt/sepia/.env (merge with deploy/production.env.example)."
   sensitive   = true
   value       = <<-EOT
@@ -98,5 +100,11 @@ output "env_file" {
     BACKUP_S3_URI=s3://${aws_s3_bucket.files.id}/backups
     BACKUP_AWS_ACCESS_KEY_ID=${var.create_access_keys ? aws_iam_access_key.backup[0].id : ""}
     BACKUP_AWS_SECRET_ACCESS_KEY=${var.create_access_keys ? aws_iam_access_key.backup[0].secret : ""}
+    MAIL_OUTBOUND_DRIVER=
+    POSTMARK_SERVER_TOKEN=
+    POSTMARK_NOTIFY_SERVER_TOKEN=
+    POSTMARK_LETTERS_STREAM=broker-letters
+    POSTMARK_NOTIFY_STREAM=outbound
+    POSTMARK_WEBHOOK_SECRET=
   EOT
 }

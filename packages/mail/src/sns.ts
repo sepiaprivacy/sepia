@@ -21,7 +21,7 @@ export class WebhookError extends Error {
   constructor(
     message: string,
     /** HTTP status the endpoint should answer with. */
-    readonly status: 400 | 403,
+    readonly status: 400 | 401 | 403,
   ) {
     super(message)
     this.name = 'WebhookError'

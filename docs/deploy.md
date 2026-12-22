@@ -47,6 +47,99 @@ builds the images, pushes them to GHCR and restarts the server.
    the first request; `https://api.<domain>/api/health` should answer within a minute.
 6. **SNS subscription:** [aws-setup.md](aws-setup.md) step 5.
 
+## Switching outbound to Postmark
+
+SES denied production sending, so letters and customer email go out through Postmark's HTTP API, while SES keeps
+**receiving** (receipt rule → S3 → SNS → `/api/inbound/ses`; the SES sandbox limits only sending). The two halves are
+set apart: `MAIL_DRIVER=ses` receives, `MAIL_OUTBOUND_DRIVER=postmark` sends. Inbound authenticity checks are
+unchanged, and mailboxes, MX and the SES receipt rule stay as they are.
+
+**One server, two transactional streams.** Broker letters (`mail.sepiaprivacy.com`) go on a stream called
+`broker-letters`; customer email (`notify.sepiaprivacy.com`: sign-in links, invites) on the server's default
+`outbound` stream. In Postmark, each stream has its own suppression list, statistics and webhooks, and can be paused
+on its own, so a broker that marks letters as spam never suppresses or pauses customer sign-in mail. Domain
+reputation is kept apart by the domains themselves (each has its own DKIM key and Return-Path). Postmark describes
+servers as folders for organizing sending (separate tokens and stats), and two transactional streams share the
+transactional sending pool whether they sit on one server or two, so a second server adds no reputation isolation.
+If you still want one (separate token, separate billing view), set `POSTMARK_NOTIFY_SERVER_TOKEN`; nothing else
+changes.
+
+**What is kept from the SES driver:** our own Message-ID (sent as a custom header with `X-PM-KeepID: true`; Postmark
+documents custom Message-IDs, and step 6 checks that it really keeps it), `In-Reply-To`/`References`, plain text
+only, `TrackOpens: false`, `TrackLinks: None`, the same sender-domain check, `MAIL_REDIRECT_TO`.
+
+**Bounces.** A hard bounce or invalid address reported by Postmark's webhook, or a send Postmark refuses because the
+recipient is inactive (error 406, after an earlier bounce or spam complaint), marks the broker's address dead:
+`core.transition()` moves the request to the broker's web form, or closes it as bounced. Soft bounces, spam
+complaints and deliveries are added to the request's timeline. HTTP 429 is retried with backoff.
+
+### DNS records Postmark asks for
+
+Add each domain under **Sender Signatures → Domains** in Postmark; its DNS Settings page shows the exact values.
+They have this shape:
+
+| Domain | Record | Name | Value | OpenTofu variable |
+|---|---|---|---|---|
+| `mail.sepiaprivacy.com` | TXT (DKIM) | `<selector>pm._domainkey.mail.sepiaprivacy.com` | `k=rsa;p=MIGf…` (from Postmark) | `postmark_dkim["mail.sepiaprivacy.com"]` |
+| `mail.sepiaprivacy.com` | CNAME (Return-Path) | `pm-bounces.mail.sepiaprivacy.com` | `pm.mtasv.net` | `postmark_return_path_domains` |
+| `notify.sepiaprivacy.com` | TXT (DKIM) | `<selector>pm._domainkey.notify.sepiaprivacy.com` | `k=rsa;p=MIGf…` (from Postmark) | `postmark_dkim["notify.sepiaprivacy.com"]` |
+| `notify.sepiaprivacy.com` | CNAME (Return-Path) | `pm-bounces.notify.sepiaprivacy.com` | `pm.mtasv.net` | `postmark_return_path_domains` |
+| `sepialetters.com` (later) | TXT (DKIM), CNAME (Return-Path) | the same two, on `sepialetters.com` | from Postmark | the same variables; listed in `tofu output dns_records`, created by hand until the zone is managed here |
+
+The Return-Path host must be entered in Postmark as `pm-bounces` (Domains → Return-Path → Edit) for the CNAME to
+verify. The custom Return-Path makes SPF pass and align with the From domain under DMARC's relaxed alignment
+(`aspf=r`), so no SPF change is needed; the existing `include:amazonses.com` records and the SES MAIL FROM records stay
+for SES. Both variables are empty by default, and a plan without them changes no resources.
+
+```hcl
+# infra/tofu/terraform.tfvars (not committed)
+postmark_dkim = {
+  "mail.sepiaprivacy.com"   = { selector = "20261221123456pm", value = "k=rsa;p=MIGf..." }
+  "notify.sepiaprivacy.com" = { selector = "20261221123457pm", value = "k=rsa;p=MIGf..." }
+}
+postmark_return_path_domains = ["mail.sepiaprivacy.com", "notify.sepiaprivacy.com"]
+```
+
+### Switch-over, step by step
+
+1. **Postmark account:** create the server (e.g. `sepia-production`), and in it a **Transactional** stream with the
+   ID `broker-letters`. The default `outbound` stream carries customer email. Request account approval: until
+   Postmark approves it, the server only sends to addresses on your own verified domains.
+2. **Domains:** add `mail.sepiaprivacy.com` and `notify.sepiaprivacy.com` under Sender Signatures → Domains, set the
+   Return-Path to `pm-bounces` on each, and copy their DKIM selector and value into `terraform.tfvars` as above.
+3. **DNS:** `tofu -chdir=infra/tofu plan` should show only the new `aws_route53_record.this["pm-…"]` records (or
+   create them at your DNS provider from `tofu output dns_records`). Apply, then press **Verify** for DKIM and
+   Return-Path in Postmark until both are green.
+4. **Webhook secret:** `openssl rand -hex 24`. In Postmark, on the `broker-letters` stream → Webhooks → Add webhook:
+   URL `https://api.sepiaprivacy.com/api/mail/postmark`, HTTP Auth username `postmark`, password the secret; events
+   **Bounce**, **Spam Complaint** and **Delivery** (leave Open and Click off). A webhook on `outbound` is optional: the
+   API acknowledges events it cannot match to a letter and changes nothing for them.
+5. **Server `.env`** (`/opt/sepia/.env`; never in the repo or OpenTofu). Keep `MAIL_DRIVER=ses` and the SES lines,
+   and add:
+   ```sh
+   MAIL_OUTBOUND_DRIVER=postmark
+   POSTMARK_SERVER_TOKEN=<Server → API Tokens>
+   POSTMARK_LETTERS_STREAM=broker-letters
+   POSTMARK_NOTIFY_STREAM=outbound
+   POSTMARK_WEBHOOK_SECRET=<the secret from step 4>
+   MAIL_REDIRECT_TO=you@yourmail   # first, so no letter reaches a broker while you check
+   ```
+   Then `./deploy.sh`. In cloud mode the API refuses to start with `MAIL_OUTBOUND_DRIVER=postmark` and no token or
+   a secret shorter than 24 characters.
+6. **Check Message-ID and threading** from your laptop, with the same token, before any broker gets a letter. The
+   test sends one message to Postmark's black-hole address and reads the raw message back from Postmark:
+   ```sh
+   POSTMARK_LIVE_TEST=1 POSTMARK_SERVER_TOKEN=… MAIL_DOMAIN=mail.sepiaprivacy.com \
+     pnpm vitest run packages/mail/test/postmark.live.test.ts
+   ```
+   If it fails on `Message-ID`, Postmark rewrote our header: stop here, because broker replies would not thread.
+7. **Staging round trip:** sign in (magic link from `notify.`), let a letter go out (redirected to you), reply to it
+   from your mailbox and check that the reply is matched to the request. In Postmark → Activity, the letter shows on
+   `broker-letters` and the webhook delivery shows as 200.
+8. **Go live:** remove `MAIL_REDIRECT_TO`, `./deploy.sh`.
+
+**Roll back:** empty `MAIL_OUTBOUND_DRIVER` and `./deploy.sh`; SES sends again (once it is out of the sandbox).
+
 ## Everyday operations
 
 All on the server, in `/opt/sepia`:

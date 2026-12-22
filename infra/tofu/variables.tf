@@ -72,6 +72,27 @@ variable "dmarc_policy" {
   default     = "v=DMARC1; p=quarantine; adkim=r; aspf=r; pct=100"
 }
 
+# ── Postmark (outbound mail) ──────────────────────────────────────────────────────────────────────
+# Optional DNS records Postmark asks for when MAIL_OUTBOUND_DRIVER=postmark (docs/deploy.md "Switching outbound to
+# Postmark"). Both default to empty: a plan without them changes nothing. Records for a domain under var.mail_domain
+# go to mail_route53_zone_id, under var.domain to route53_zone_id, anything else (sepialetters.com later) only to the
+# dns_records output until it has a zone here.
+
+variable "postmark_dkim" {
+  description = "Postmark DKIM TXT records by sending domain, copied from Postmark (Sender Signatures, Domains, DNS Settings). Example: { \"mail.sepiaprivacy.com\" = { selector = \"20261221123456pm\", value = \"k=rsa;p=MIGf...\" } }. The selector is the hostname part before ._domainkey."
+  type = map(object({
+    selector = string
+    value    = string
+  }))
+  default = {}
+}
+
+variable "postmark_return_path_domains" {
+  description = "Sending domains that get Postmark's custom Return-Path: CNAME pm-bounces.<domain> -> pm.mtasv.net. Example: [\"mail.sepiaprivacy.com\", \"notify.sepiaprivacy.com\"]."
+  type        = list(string)
+  default     = []
+}
+
 # ── Mail and storage ──────────────────────────────────────────────────────────────────────────────
 
 variable "subscribe_api_to_sns" {

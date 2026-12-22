@@ -58,11 +58,37 @@ locals {
     var.company_dmarc != "" ? [{ key = "company-dmarc", zone = "web", name = "_dmarc.${var.domain}", type = "TXT", ttl = 300, values = [var.company_dmarc] }] : [],
   )
 
+  # Postmark (optional, empty by default): DKIM TXT and custom Return-Path CNAME per sending domain. The zone follows
+  # the domain; a domain outside both zones is listed in dns_records only.
+  postmark_zone = { for d in distinct(concat(keys(var.postmark_dkim), var.postmark_return_path_domains)) : d => (
+    d == var.mail_domain || endswith(d, ".${var.mail_domain}") ? "mail" : d == var.domain || endswith(d, ".${var.domain}") ? "web" : "external"
+  ) }
+  postmark_records = concat(
+    [for d, k in var.postmark_dkim : {
+      key  = "pm-dkim-${d}"
+      zone = local.postmark_zone[d]
+      name = "${k.selector}._domainkey.${d}"
+      type = "TXT"
+      ttl  = 1800
+      # Route 53 takes at most 255 characters per TXT string: longer keys are split into several strings.
+      values = [replace(k.value, "/(.{255})/", "$1\"\"")]
+    }],
+    [for d in var.postmark_return_path_domains : {
+      key    = "pm-return-path-${d}"
+      zone   = local.postmark_zone[d]
+      name   = "pm-bounces.${d}"
+      type   = "CNAME"
+      ttl    = 300
+      values = ["pm.mtasv.net"]
+    }],
+  )
+
   route53_records = concat(
     [for r in local.company_email_records : r if var.route53_zone_id != ""],
     [for r in local.notify_records : r if var.route53_zone_id != ""],
     [for r in local.web_records : r if var.route53_zone_id != ""],
     [for r in local.mail_records : r if var.mail_route53_zone_id != ""],
+    [for r in local.postmark_records : r if(r.zone == "web" && var.route53_zone_id != "") || (r.zone == "mail" && var.mail_route53_zone_id != "")],
   )
 }
 

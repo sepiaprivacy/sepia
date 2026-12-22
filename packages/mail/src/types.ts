@@ -26,4 +26,32 @@ export interface DriverDeps {
   /** Poll state for the IMAP driver. */
   pollState?: PollStateStore
   now?: () => number
+  /** Waits before a retry (Postmark rate limits). Tests pass a no-op. */
+  sleep?: (ms: number) => Promise<void>
+}
+
+/**
+ * A delivery outcome reported by the sending provider (Postmark webhooks), matched to the letter by our own
+ * Message-ID. Not part of the MailDriver contract (packages/contracts): the API reads it through createMailEvents().
+ */
+export interface MailEvent {
+  type: 'bounce' | 'complaint' | 'delivery'
+  provider: 'postmark'
+  /** The Message-ID `send()` returned, from the metadata we attach to every message; null if missing. */
+  messageId: string | null
+  /** Our sending address (the customer's mailbox), from the same metadata or the provider's From. */
+  from: string | null
+  recipient: string
+  /** bounce only: the address will never accept mail (hard bounce, invalid address, deactivated by the provider). */
+  permanent: boolean
+  at: number
+  /** Provider's bounce type and description, for the activity feed and logs. */
+  detail: string
+  stream: string | null
+}
+
+/** Turns an authenticated provider webhook into events. Throws WebhookError (401 when not authenticated, 400 when malformed). */
+export interface MailEventSource {
+  readonly provider: 'postmark'
+  parse(body: unknown, headers: Record<string, string>): MailEvent[]
 }
