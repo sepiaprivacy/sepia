@@ -162,7 +162,7 @@ async def fill(monkeypatch, pg, html: str) -> tuple[bool, str]:
 	async def no_check(session):
 		return False
 
-	monkeypatch.setattr(prefill, '_evaluate', evaluate)
+	monkeypatch.setattr(prefill, 'evaluate', evaluate)
 	monkeypatch.setattr(prefill, 'challenge_present', no_check)
 	pg.html = html
 	await pg.goto('https://people.example/')

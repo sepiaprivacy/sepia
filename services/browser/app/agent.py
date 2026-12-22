@@ -22,7 +22,8 @@ from .models import FillRequest, FillResult, FormOutcome, SearchCandidate, Searc
 from .prefill import prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
-from .search import SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
+from .results import read_results
+from .search import CandidateReport, SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
 
 log = logging.getLogger('sepia.browser.agent')
 
@@ -304,6 +305,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	final_url: str | None = None
 	shot: str | None = None
 	captcha_on_page = False
+	read: list[CandidateReport] = []  # listings code read off the results page; the agent is then not needed
 	deadline = started + req.timeoutSeconds - _EVIDENCE_RESERVE
 	# One teardown for the whole job: whatever happens, the provider is closed (and the workdir removed) after
 	# the evidence and the listing screenshots, even on an error, a timeout or a cancellation.
@@ -316,32 +318,34 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			initial_actions = [{'navigate': {'url': req.url, 'new_tab': False}}]
 			if await _prepare_search_page(session, req):
 				initial_actions = []
-			agent = Agent(
-				task=build_search_task(req, settings.captcha_attempts, own_mode),
-				llm=llm,
-				browser_session=session,
-				tools=tools,
-				use_vision=True,
-				use_judge=False,
-				extend_system_message=search_system_extension(own_mode),
-				initial_actions=initial_actions,
-				directly_open_url=False,
-				max_failures=3,
-				max_actions_per_step=3,
-				llm_timeout=90,
-				step_timeout=120,
-				enable_signal_handler=False,
-				generate_gif=False,
-				file_system_path=str(workdir / 'agent-fs'),
-			)
-			agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
-			# Half the budget for searching; the rest is for the listing screenshots.
-			budget = JobBudget(max(10, int((deadline - time.monotonic()) * 0.6)))
-			tools.set_budget(budget)
-			try:
-				await _run_with_budget(agent.run(max_steps=min(settings.max_steps, 25)), budget)
-			except TimeoutError:
-				timed_out = True
+				read = await read_results(session, req)
+			if not read:
+				agent = Agent(
+					task=build_search_task(req, settings.captcha_attempts, own_mode),
+					llm=llm,
+					browser_session=session,
+					tools=tools,
+					use_vision=True,
+					use_judge=False,
+					extend_system_message=search_system_extension(own_mode),
+					initial_actions=initial_actions,
+					directly_open_url=False,
+					max_failures=3,
+					max_actions_per_step=3,
+					llm_timeout=90,
+					step_timeout=120,
+					enable_signal_handler=False,
+					generate_gif=False,
+					file_system_path=str(workdir / 'agent-fs'),
+				)
+				agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
+				# Half the budget for searching; the rest is for the listing screenshots.
+				budget = JobBudget(max(10, int((deadline - time.monotonic()) * 0.6)))
+				tools.set_budget(budget)
+				try:
+					await _run_with_budget(agent.run(max_steps=min(settings.max_steps, 25)), budget)
+				except TimeoutError:
+					timed_out = True
 		except Exception as e:
 			error = redact(f'{type(e).__name__}: {e}', settings)[:200]
 			if settings.provider == 'cdp':
@@ -351,7 +355,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 
 		final_url, shot, captcha_on_page = await _evidence(session)
 
-		report: SearchReport | None = None
+		report: SearchReport | None = SearchReport(outcome='found', candidates=read, notes='Read from the results page.') if read else None
 		if agent is not None:
 			try:
 				out = agent.history.get_structured_output(SearchReport)
