@@ -107,3 +107,41 @@ describe.skipIf(!DATABASE_URL)('web forms', () => {
     expect(text).toContain('5 form runs did not happen because our own browser or model was not available.')
   })
 })
+
+describe.skipIf(!DATABASE_URL)('a search our own side could not run', () => {
+  let h: Harness
+  beforeAll(async () => {
+    const browser = {
+      fill: async () => {
+        throw new Error('not used')
+      },
+      search: async () => {
+        throw new Error('Browser service unreachable: fetch failed')
+      },
+    }
+    h = await setup('dev', { browser, env: { PEOPLE_SEARCH_RETRY_DELAY_MS: '0', PEOPLE_SEARCH_AI: 'on' } })
+    await h.signIn('jordan@example.com')
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+  })
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  it('is kept off the sites\' record: an outage of ours must not make healthy sites look broken', async () => {
+    const me = (await h.call<Me>('GET', '/api/me')).json.user!.id
+    expect((await h.call('POST', '/api/people-search/scan')).status).toBe(200)
+    for (let i = 0; i < 100; i++) {
+      await h.deps.jobs.drain('people-search-scan')
+      if ((await h.deps.store.latestScan(me))?.status !== 'running') break
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    const results = await h.deps.store.latestSiteResults(me)
+    expect(results.length).toBeGreaterThan(0)
+    expect(results.every((r) => r.outcome === 'failed')).toBe(true)
+    const rows = await h.deps.store.db.$client`select distinct reason from people_search_results where user_id = ${me}`
+    expect(rows.map((r) => r.reason)).toEqual(['unreachable'])
+    // No failure was counted against any site, and none is "dead".
+    expect((await h.deps.store.removalHealth()).sites).toEqual([])
+    expect((await h.deps.store.deadEnds()).sites.size).toBe(0)
+  })
+})

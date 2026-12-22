@@ -251,6 +251,8 @@ export const peopleSearchResults = pgTable('people_search_results', {
   notes: text('notes').notNull(), // PII (the model's notes may name the person)
   finalUrl: text('final_url'), // PII (search URLs carry the name)
   screenshotKey: text('screenshot_key'),
+  /** Set when our side failed, not the site: the result is kept off the site's failure tally. */
+  reason: text('reason'),
   /** Model steps and spend (US dollars, as OpenRouter reported it) for this search, over every try. Null when unknown. */
   steps: integer('steps'),
   costUsd: doublePrecision('cost_usd'),

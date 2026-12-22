@@ -244,6 +244,8 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     await run(5, 'dead-form', 'submitted')
     expect((await store.deadEnds()).brokers.size).toBe(0)
     for (const [i, outcome] of (['failed', 'captcha_failed', 'blocked', 'failed'] as const).entries()) await store.addSiteResult('dead_user', `scan${i}`, 'dead-site', { outcome, candidates: 0, notes: '', finalUrl: null, screenshot: null })
+    // Searches our own side could not run say nothing about the site.
+    for (let i = 0; i < 4; i++) await store.addSiteResult('dead_user', `out${i}`, 'healthy-site', { outcome: 'failed', candidates: 0, notes: '', finalUrl: null, screenshot: null, reason: 'unreachable' })
     await store.addSiteResult('dead_user', 'scan9', 'good-site', { outcome: 'none', candidates: 0, notes: '', finalUrl: null, screenshot: null })
     expect([...(await store.deadEnds()).sites]).toEqual(['dead-site'])
   })
