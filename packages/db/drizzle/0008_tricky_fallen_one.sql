@@ -1,0 +1,1 @@
+ALTER TABLE "seat_log" ADD COLUMN "worked" boolean DEFAULT true NOT NULL;
