@@ -44,6 +44,20 @@ data "aws_iam_policy_document" "app" {
     resources = ["${aws_s3_bucket.files.arn}/files/*"]
   }
 
+  # Amazon's cloud browser (people-search sites and web forms). The API mints short-lived credentials limited to these
+  # three actions for the browser container, which never holds a key of its own (packages/agent/src/cloud-browser.ts).
+  statement {
+    sid       = "CloudBrowser"
+    actions   = ["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:StopBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream"]
+    resources = ["arn:aws:bedrock-agentcore:${var.region}:aws:browser/aws.browser.v1"]
+  }
+
+  statement {
+    sid       = "CloudBrowserCredentials"
+    actions   = ["sts:GetFederationToken"]
+    resources = ["arn:aws:sts::${data.aws_caller_identity.current.account_id}:federated-user/sepia-browser"]
+  }
+
   statement {
     sid       = "NoBackups"
     effect    = "Deny"

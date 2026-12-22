@@ -160,7 +160,7 @@ async def _run_job(job: str, monkeypatch, *, run, signing_error: bool = False):
 	client = FakeAgentCoreClient()
 	monkeypatch.setattr(providers, 'BrowserSession', FakeBrowserSession)
 	provider = AgentCoreBrowserProvider(base_settings(provider='agentcore'), client=client, credentials=fake_credentials())
-	monkeypatch.setattr(agent, 'make_provider', lambda settings: provider)
+	monkeypatch.setattr(agent, 'make_provider', lambda settings, credentials=None: provider)
 	monkeypatch.setattr(agent, 'Agent', fake_agent(run))
 	if signing_error:
 		monkeypatch.setattr(providers, '_sign_websocket_url', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('signing failed')))
@@ -316,7 +316,7 @@ async def test_cdp_connection_is_closed_after_a_job_error(job, monkeypatch):
 
 	monkeypatch.setattr(providers, 'BrowserSession', S)
 	provider = CdpBrowserProvider(base_settings(provider='cdp', cdp_url='wss://browser.example/devtools'))
-	monkeypatch.setattr(agent, 'make_provider', lambda settings: provider)
+	monkeypatch.setattr(agent, 'make_provider', lambda settings, credentials=None: provider)
 	monkeypatch.setattr(agent, 'Agent', fake_agent(boom))
 	settings = base_settings(provider='cdp', cdp_url='wss://browser.example/devtools')
 	if job == 'fill':
@@ -324,3 +324,27 @@ async def test_cdp_connection_is_closed_after_a_job_error(job, monkeypatch):
 	else:
 		await agent.run_search(SearchRequest(**SEARCH), settings, llm=object())
 	assert killed == [True]
+
+
+def test_a_jobs_own_credentials_reach_aws_and_never_a_log(monkeypatch):
+	import boto3
+
+	from app.models import CloudCredentials
+
+	seen = {}
+
+	class FakeSession:
+		def __init__(self, **kwargs):
+			seen.update(kwargs)
+
+		def client(self, name):
+			return object()
+
+		def get_credentials(self):
+			return object()
+
+	monkeypatch.setattr(boto3, 'Session', FakeSession)
+	job = CloudCredentials(accessKeyId='ASIAX', secretAccessKey='secret-x', sessionToken='token-x')
+	AgentCoreBrowserProvider(Settings(openrouter_api_key=None, model='m', headless=True, concurrency=1, queue_max=1, max_steps=1, executable_path=None, coordinate_clicks=False, captcha_attempts=1), job_credentials=job)._connect()
+	assert (seen['aws_access_key_id'], seen['aws_secret_access_key'], seen['aws_session_token']) == ('ASIAX', 'secret-x', 'token-x')
+	assert 'secret-x' not in repr(job) and 'token-x' not in str(job)

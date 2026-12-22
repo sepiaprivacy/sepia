@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 FormOutcome = Literal['submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed']
 OUTCOMES: tuple[FormOutcome, ...] = ('submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed')
@@ -18,6 +18,14 @@ def _http_url(v: str) -> str:
 	return v
 
 
+class CloudCredentials(BaseModel):
+	"""Expiring AWS credentials for the cloud browser, sent with a job so this service holds no key. Never logged."""
+
+	accessKeyId: SecretStr
+	secretAccessKey: SecretStr
+	sessionToken: SecretStr
+
+
 class FillRequest(BaseModel):
 	model_config = ConfigDict(extra='ignore', populate_by_name=True)
 
@@ -25,6 +33,7 @@ class FillRequest(BaseModel):
 	values: dict[str, str | list[str]]
 	goal: str
 	model: str | None = None
+	cloudCredentials: CloudCredentials | None = None
 	timeoutSeconds: int = Field(default=300, ge=30, le=900)
 
 	@field_validator('url')
@@ -73,6 +82,7 @@ class SearchRequest(BaseModel):
 	inputs: SearchInputs
 	maxCandidates: int = Field(default=5, ge=1, le=10)
 	model: str | None = None
+	cloudCredentials: CloudCredentials | None = None
 	timeoutSeconds: int = Field(default=240, ge=30, le=600)
 	useAi: bool = True
 	"""False: plain code only. No model is called, whatever happens; a page code cannot read ends as `failed`."""

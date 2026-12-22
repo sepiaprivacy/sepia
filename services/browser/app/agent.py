@@ -165,7 +165,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		return result('failed', f'Bad url: {e}')
 
 	workdir = Path(tempfile.mkdtemp(prefix='sepia-job-'))
-	provider = make_provider(settings)
+	provider = make_provider(settings, req.cloudCredentials)
 	session: BrowserSession | None = None
 	agent: Agent | None = None
 	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds)
@@ -296,7 +296,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		llm = make_llm(model, settings)
 
 	workdir = Path(tempfile.mkdtemp(prefix='sepia-search-'))
-	provider = make_provider(settings)
+	provider = make_provider(settings, req.cloudCredentials)
 	session: BrowserSession | None = None
 	agent: Agent | None = None
 	tools = GuardedTools(req.inputs.as_values(), output_model=SearchReport, url_guard=forbidden_for_search, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds)

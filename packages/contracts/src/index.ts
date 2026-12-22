@@ -192,6 +192,13 @@ export interface MailDriver {
 
 // ───────────────────────────── Browser service ─────────────────────────────
 
+/** Expiring AWS credentials for the cloud browser only. Sent with a job, never stored or logged. */
+export interface CloudCredentials {
+  accessKeyId: string
+  secretAccessKey: string
+  sessionToken: string
+}
+
 export const FormOutcome = z.enum(['submitted', 'blocked', 'needs_id', 'captcha_failed', 'not_found', 'failed'])
 export type FormOutcome = z.infer<typeof FormOutcome>
 

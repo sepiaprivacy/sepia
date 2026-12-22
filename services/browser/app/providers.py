@@ -20,6 +20,7 @@ from typing import Any, Callable, Protocol
 
 from browser_use import BrowserProfile, BrowserSession
 
+from .models import CloudCredentials
 from .config import DEFAULT_OWN_PROFILE_DIR, Settings
 
 log = logging.getLogger('sepia.browser.providers')
@@ -45,12 +46,12 @@ class BrowserProvider(Protocol):
 	async def close(self) -> None: ...
 
 
-def make_provider(settings: Settings) -> BrowserProvider:
+def make_provider(settings: Settings, cloud_credentials: CloudCredentials | None = None) -> BrowserProvider:
 	"""The provider named by `BROWSER_PROVIDER`. Settings already rejected anything else at startup."""
 	if settings.provider == 'local':
 		return LocalBrowserProvider(settings)
 	if settings.provider == 'agentcore':
-		return AgentCoreBrowserProvider(settings)
+		return AgentCoreBrowserProvider(settings, job_credentials=cloud_credentials)
 	if settings.provider == 'own':
 		return OwnBrowserProvider(settings)
 	if settings.provider == 'cdp':
@@ -243,9 +244,10 @@ class AgentCoreBrowserProvider:
 	`bedrock-agentcore`) and Browser Use connects to it as a remote browser. The session id is remembered as soon as it
 	exists, so `close` can stop the remote session even when signing failed or the job errored or timed out."""
 
-	def __init__(self, settings: Settings, *, client: Any | None = None, credentials: Any | None = None):
+	def __init__(self, settings: Settings, *, client: Any | None = None, credentials: Any | None = None, job_credentials: CloudCredentials | None = None):
 		self._settings = settings
 		self._client = client
+		self._job_credentials = job_credentials
 		self._credentials = credentials
 		self._session: BrowserSession | None = None
 		self._session_id: str | None = None
@@ -294,7 +296,13 @@ class AgentCoreBrowserProvider:
 		if client is None or credentials is None:
 			import boto3  # only when agentcore is chosen: the local provider never needs AWS
 
-			session = boto3.Session(region_name=self._settings.agentcore_region)
+			job = self._job_credentials
+			keys = {} if job is None else {
+				'aws_access_key_id': job.accessKeyId.get_secret_value(),
+				'aws_secret_access_key': job.secretAccessKey.get_secret_value(),
+				'aws_session_token': job.sessionToken.get_secret_value(),
+			}
+			session = boto3.Session(region_name=self._settings.agentcore_region, **keys)
 			client = client or session.client('bedrock-agentcore')
 			credentials = credentials or session.get_credentials()
 			if credentials is None:
