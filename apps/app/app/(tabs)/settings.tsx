@@ -126,7 +126,7 @@ export default function Settings() {
       </Section>
 
       <Section title="Privacy mailbox">
-        <Row icon="mail-outline" label={customer?.mailbox ?? 'Not created yet'} detail="Letters go out from here and replies come back here. Brokers never see your real inbox." selectable />
+        <Row icon="mail-outline" label={customer?.mailbox ?? 'Not created yet'} detail="Letters go out from here and ask brokers to reply here. Sepia never connects to your own inbox." selectable />
       </Section>
 
       <Section title="Emails brokers may know">
@@ -151,7 +151,7 @@ export default function Settings() {
       </Section>
 
       <Section title="Notifications">
-        <Row icon="notifications-outline" label={Platform.OS === 'web' ? 'Email alerts' : 'Push notifications'} detail={Platform.OS === 'web' ? 'In the browser we email you when something needs you.' : pushState ?? 'When a broker confirms deletion, or your agent needs you.'} />
+        <Row icon="notifications-outline" label={Platform.OS === 'web' ? 'Alerts' : 'Push notifications'} detail={Platform.OS === 'web' ? 'There are no alerts in the browser yet. Open Sepia to see whether your agent has a question for you.' : pushState ?? 'When your agent has a question that needs you.'} />
         {Platform.OS !== 'web' ? (
           <Button
             label="Turn on notifications"
@@ -188,7 +188,7 @@ export default function Settings() {
       </Section>
 
       <Section title={viewingName ? `${viewingName}'s data` : 'Your data'}>
-        <Row icon="document-text-outline" label="What we do with your information" detail="Every piece of information Sepia may ask for, what it is used for and exactly who receives it." />
+        <Row icon="document-text-outline" label="What we do with your information" detail="Every piece of information Sepia may ask for, what it is used for and who receives it." />
         <InformationLink label="Read it" />
         <Divider />
         <Row
