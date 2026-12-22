@@ -97,6 +97,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     await store.saveRequest(userId, sent)
     expect(await store.getRequest(userId, r0.ref)).toEqual(sent)
     expect(await store.getRequest('someone-else', r0.ref)).toBeNull()
+    await store.ensureCustomer('someone-else')
     await expect(store.saveRequest('someone-else', sent)).rejects.toThrow(/another user/)
     expect(await store.seedRequests(userId, [newRequest('req-0000bbbb', '01advertising-inc', 'us-ca'), newRequest('req-0000cccc', '33across-inc', 'us-ca')])).toBe(1)
     expect((await store.listRequests(userId)).map((r) => r.ref).sort()).toEqual(['req-0000aaaa', 'req-0000cccc'])
@@ -161,6 +162,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
   it('sums up how removal goes per broker, with nobody named', async () => {
     const other = 'user_health_test'
     const r = { ...newRequest('req-0000hhhh', 'health-broker', 'us-ca', 'form'), state: 'form_needed' as const }
+    await store.ensureCustomer(other)
     await store.saveRequest(other, r)
     for (const outcome of ['failed', 'captcha_failed', 'failed'] as const) await store.addFormRun(other, r.ref, { outcome, finalUrl: null, screenshot: null, notes: 'Jordan Lee', steps: 1, model: 'm', seconds: 1 })
     await store.addEvent(other, { actor: 'agent', kind: 'letter_failed', ref: r.ref, summary: 'x' })
@@ -173,6 +175,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
   it('leaves alone what fails for everyone, until a week passes or it works', async () => {
     const run = async (n: number, broker: string, outcome: 'failed' | 'submitted', model = 'm') => {
       const r = newRequest(`req-dead-${broker}-${n}`, broker, 'us-ca', 'form')
+      await store.ensureCustomer(`dead_user_${n}`)
       await store.saveRequest(`dead_user_${n}`, r)
       await store.addFormRun(`dead_user_${n}`, r.ref, { outcome, finalUrl: null, screenshot: null, notes: '', steps: 1, model, seconds: 1 })
       await new Promise((ok) => setTimeout(ok, 2))
@@ -186,6 +189,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect((await store.deadEnds(Date.now() + 8 * 86_400_000)).brokers.size).toBe(0)
     await run(5, 'dead-form', 'submitted')
     expect((await store.deadEnds()).brokers.size).toBe(0)
+    await store.ensureCustomer('dead_user')
     for (const [i, outcome] of (['failed', 'captcha_failed', 'blocked', 'failed'] as const).entries()) await store.addSiteResult('dead_user', `scan${i}`, 'dead-site', { outcome, candidates: 0, notes: '', finalUrl: null, screenshot: null })
     await store.addSiteResult('dead_user', 'scan9', 'good-site', { outcome: 'none', candidates: 0, notes: '', finalUrl: null, screenshot: null })
     expect([...(await store.deadEnds()).sites]).toEqual(['dead-site'])

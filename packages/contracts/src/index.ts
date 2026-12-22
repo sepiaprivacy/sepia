@@ -223,6 +223,8 @@ export const FillResult = z.object({
   steps: z.number().int(),
   model: z.string(),
   seconds: z.number(),
+  /** What the run's model calls cost, in US dollars, when the service knows it. Absent: the spend ledger estimates. */
+  costUsd: z.number().nonnegative().optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 
@@ -287,6 +289,8 @@ export const SearchResult = z.object({
   steps: z.number().int(),
   model: z.string(),
   seconds: z.number(),
+  /** What the run's model calls cost, in US dollars, when the service knows it. Absent: the spend ledger estimates. */
+  costUsd: z.number().nonnegative().optional(),
   /** Only for `readUrls`. The text is the site's: data, never instructions. */
   pages: z.array(z.object({ url: z.string().url(), text: z.string(), screenshot: z.string().nullable() })).optional(),
 })
@@ -431,6 +435,11 @@ export interface AccountDeleted {
   at: number
   /** Days encrypted database backups that may still hold the data are kept before they expire. */
   backupRetentionDays: number
+  /**
+   * Set when a subscription is still renewing: deleting the account does not cancel it. Sepia cannot cancel a store's
+   * subscription, so the person is told where to (also by email). `store` is the BillingSource it was bought in.
+   */
+  subscription?: { store: string; managementUrl: string | null; message: string }
 }
 
 /** Exports per profile per hour. */

@@ -20,7 +20,7 @@ export interface ScanRecord {
   id: string
   trigger: ScanTrigger
   mode: PeopleSearchMode
-  status: 'running' | 'done' | 'failed'
+  status: 'queued' | 'running' | 'done' | 'failed'
   sitesTotal: number
   sitesSearched: number
   startedAt: number
@@ -98,10 +98,12 @@ export interface PeopleSearchStore {
   /** Operator only (scripts/people-search-mode.ts): never exposed through the API. */
   setModeOverride(userId: string, mode: PeopleSearchMode | null): Promise<void>
   createScan(userId: string, s: { trigger: ScanRecord['trigger']; mode: PeopleSearchMode; sitesTotal: number }): Promise<string>
-  updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'finishedAt'>>): Promise<void>
+  updateScan(userId: string, id: string, patch: Partial<Pick<ScanRecord, 'status' | 'sitesSearched' | 'startedAt' | 'finishedAt'>>): Promise<void>
   latestScan(userId: string): Promise<ScanRecord | null>
   /** Start of the newest scan that searched every site (manual or scheduled, not a retry). */
   latestFullScanAt(userId: string): Promise<number | null>
+  /** Retry scans queued since a time (the retries a full scan has had). */
+  retryScansSince(userId: string, since: number): Promise<number>
   addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null }): Promise<string>
   /** The newest result per site. */
   latestSiteResults(userId: string): Promise<SiteResultRecord[]>
@@ -139,6 +141,8 @@ export function createPeopleSearchStore(
   files: { put(key: string, data: Uint8Array): Promise<string | null> },
   now: () => number,
   defaultMode: PeopleSearchMode,
+  /** Throws when the profile is being deleted or is gone: a scan still running then stores nothing more. */
+  alive: (userId: string) => Promise<void> = async () => {},
 ): PeopleSearchStore {
   const encJson = (v: unknown) => cipher.encrypt(JSON.stringify(v))
   const decJson = <T>(v: string): T => JSON.parse(cipher.decrypt(v)) as T
@@ -264,6 +268,7 @@ export function createPeopleSearchStore(
       return row ? toListing(row) : null
     },
     async upsertListing(userId, l) {
+      await alive(userId)
       const listingKey = cipher.digest(`${l.siteId}|${normalizeListingUrl(l.listingUrl)}`)
       const [existing] = await db
         .select()
@@ -298,8 +303,9 @@ export function createPeopleSearchStore(
     },
 
     async createScan(userId, s) {
+      await alive(userId)
       const scanId = id('scan')
-      await db.insert(peopleSearchScans).values({ id: scanId, userId, trigger: s.trigger, mode: s.mode, status: 'running', sitesTotal: s.sitesTotal, startedAt: now() })
+      await db.insert(peopleSearchScans).values({ id: scanId, userId, trigger: s.trigger, mode: s.mode, status: 'queued', sitesTotal: s.sitesTotal, startedAt: now() })
       return scanId
     },
     async updateScan(userId, scanId, patch) {
@@ -319,7 +325,15 @@ export function createPeopleSearchStore(
         .limit(1)
       return row?.at ?? null
     },
+    async retryScansSince(userId, since) {
+      const [row] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(peopleSearchScans)
+        .where(and(eq(peopleSearchScans.userId, userId), eq(peopleSearchScans.trigger, 'retry'), sql`${peopleSearchScans.startedAt} >= ${since}`))
+      return row?.n ?? 0
+    },
     async addSiteResult(userId, scanId, siteId, r) {
+      await alive(userId)
       const rid = id('psr')
       const screenshotKey = await shot(userId, rid, r.screenshot)
       await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), screenshotKey, at: now() })
@@ -335,6 +349,7 @@ export function createPeopleSearchStore(
     },
 
     async addOptOutRun(userId, listingId, run) {
+      await alive(userId)
       const rid = id('pso')
       const screenshotKey = await shot(userId, rid, run.result.screenshot)
       await db.insert(peopleSearchOptOuts).values({
@@ -359,7 +374,7 @@ export function createPeopleSearchStore(
     },
 
     async profilesWithScans() {
-      const rows = await db.selectDistinct({ userId: peopleSearchScans.userId }).from(peopleSearchScans).where(sql`${peopleSearchScans.status} <> 'running'`)
+      const rows = await db.selectDistinct({ userId: peopleSearchScans.userId }).from(peopleSearchScans).where(sql`${peopleSearchScans.status} not in ('queued', 'running')`)
       return rows.map((r) => r.userId)
     },
 

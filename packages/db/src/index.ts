@@ -5,6 +5,7 @@ export { createDb, closeDb, runMigrations, migrationsFolder, fullSchema, type Db
 export { createCipher, plaintextCipher, isEncrypted, parseKey, type Cipher } from './crypto.ts'
 export {
   createStore,
+  ProfileGoneError,
   referencesFromRaw,
   type AppStore,
   type Authorization,
@@ -23,3 +24,4 @@ export { HouseholdError, newProfileId, type HouseholdErrorCode, type HouseholdRe
 export { type CampaignRecord, type ConsentInput, type ConsentRecord, type ConsentSource, type FirstAudit, type MarketingRecipient, type MarketingStore, type SendRecord, type SendStatus, type SuppressionReason } from './marketing.ts'
 export { normalizeWaitlistEmail, type WaitlistCounts, type WaitlistPlan, type WaitlistRecord, type WaitlistStore } from './waitlist.ts'
 export { type BillingStore, type EntitlementInput, type EntitlementPeriod, type EntitlementPlan, type EntitlementRecord, type EntitlementSource, type EntitlementStatus } from './billing.ts'
+export { browserRunCost, DELETED_PROFILE, type BrowserRun, type SpendEntry, type SpendKind, type SpendReport, type SpendStore } from './spend.ts'
