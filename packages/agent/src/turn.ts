@@ -78,6 +78,11 @@ export interface Turn {
    * the API enforces billing: every removal tool then refuses (tools.ts `removalTool`).
    */
   removal: boolean
+  /**
+   * Asked before every tool that sends or submits: may the agent still act for this person? A turn can run for
+   * minutes, and the person may pause it, withdraw their authorization or delete their account meanwhile. Absent: yes.
+   */
+  stillAllowed?: () => Promise<boolean>
 }
 
 export const dayStart = (ms: number) => ms - (ms % DAY)

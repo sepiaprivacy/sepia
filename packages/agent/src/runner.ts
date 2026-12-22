@@ -29,6 +29,11 @@ export interface AgentRunnerDeps {
    * always (self-hosted, tests). Without it a turn only sets unverified mail aside, and every removal tool refuses.
    */
   removal?: (userId: string) => Promise<boolean>
+  /**
+   * May the agent still act for this person right now? Asked again before every sending tool, so pausing, withdrawing
+   * the authorization or deleting the account takes effect inside a running turn, not only before the next one.
+   */
+  active?: (userId: string) => Promise<boolean>
 }
 
 const HOUR = 3_600_000
@@ -159,6 +164,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         wakes: [],
         asked: 0,
         removal,
+        ...(deps.active ? { stillAllowed: () => deps.active!(userId) } : {}),
       }
 
       await setAsideUnverified(turn)

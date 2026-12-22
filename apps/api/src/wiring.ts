@@ -3,6 +3,7 @@
 import type { AgentRunner, BrowserClient, MailDriver } from '@sepia/contracts'
 import { closeDb, createCipher, createDb, createStore, type AppStore, type Db, type FileStore } from '@sepia/db'
 import { createAuth, type Auth } from './auth.ts'
+import { mayAct } from './authorization.ts'
 import { createRevenueCatClient, removalAccess, type RevenueCatClient } from './billing.ts'
 import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
@@ -50,6 +51,17 @@ export interface DepsOverrides {
 
 export const LOCAL_USER_ID = 'local'
 
+/**
+ * Asked by the agent before every tool that sends or submits: the profile still exists, is not paused, and (hosted)
+ * has an authorization in force. So "pause", "withdraw" and "delete my account" stop a turn that is already running.
+ */
+export function agentMayAct(deps: { env: Pick<Env, 'mode'>; store: Pick<AppStore, 'getCustomer'> }) {
+  return async (profileId: string): Promise<boolean> => {
+    const c = await deps.store.getCustomer(profileId)
+    return !!c && c.status !== 'paused' && mayAct({ env: deps.env as Env }, c)
+  }
+}
+
 export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: DepsOverrides = {}): Deps {
   const env = loadEnv(rawEnv)
   const log = overrides.log ?? createLogger({ service: 'api', mode: env.mode })
@@ -77,9 +89,10 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const browser: BrowserClient = overrides.browser ?? createBrowserClient(env.raw)
   // Billing is enforced inside the agent too: without a plan its removal tools refuse (apps/api/src/billing.ts).
   const removal = async (profileId: string) => (await removalAccess({ env, store: store! }, profileId)).removal
+  const active = agentMayAct({ env, store })
   const agent: AgentRunner = overrides.agent
     ? overrides.agent({ store, mail, browser, env: env.raw, removal })
-    : createAgentRunner({ store, mail, browser, env: env.raw, removal })
+    : createAgentRunner({ store, mail, browser, env: env.raw, removal, active })
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
   const auth =

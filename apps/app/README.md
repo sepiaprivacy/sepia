@@ -94,39 +94,51 @@ visitors go to `/register`, or `/sign-in` if this device has signed in before. R
 - **Switcher**: "Viewing: Maya ▾" at the top of Home when you manage dependents; other screens show a "viewing Maya"
   banner with "Back to me". Home shows the household card; Settings has a Family section.
 - **Dependent onboarding**: the same flow with their copy ("What's Maya's full legal name?"), without notifications
-  and plan; the guardian signs the authorization on their behalf with the guardian's own saved legal name.
+  and plan; the guardian signs the authorization on their behalf with the guardian's own saved legal name. A child
+  needs no email address.
+- **Removed dependents** stay listed for the owner and admins with "Restore" and "Delete permanently" until they are
+  deleted (automatically after 30 days). **An adult you manage** can be sent a private link (`/shared`).
 - API errors carry `{ error: code, message }`; `ApiError` maps each code to friendly copy (`src/api/types.ts`).
 
 ## Screens
 
-Onboarding (`src/onboarding`, one route, after registration; 15 screens in cloud mode, 14 in self mode, 13 for a
-dependent), in phases shown on the progress bar. Progress is saved per profile on the device:
+Onboarding (`src/onboarding`, one route, after registration; 14 screens in cloud mode, 12 in self mode, 12 for a
+dependent), in phases shown on the progress bar. Progress is saved on the device per account and per profile, cleared
+on sign-out, and trusted only as far as the server agrees with it (`reconcile` in `state.ts`):
 
-1. **Welcome** — "You're in. Now let's take your name back." (dependent: "Let's take Maya's name off the market.")
+1. **Welcome**
 2. **Full legal name** (used in letters; prefilled for a dependent)
-3. **Quiz:** how old is your main email address (dependent: "doesn't have one yet" option)
-4. **Quiz:** which of these have you done (multi-select)
-5. **Gut punch** — personal estimate of brokers holding a file on you (count-up), then the registry's own numbers:
-   the brokers that denied the most deletion requests last year, and the hours it would take to do it yourself
-6. **What your agent does** — letters, replies, forms, deadlines
-7. **Where you live** — jurisdiction picker from `core.LAWS`; continuing saves the profile (`POST /api/onboarding/profile`)
-8. **Known emails** — your sign-in email shows as already confirmed; others get a confirmation link (a dependent may
-   have none)
-9. **Authorization** (cloud) — the one-page text, typed full legal name + checkbox (guardian version for dependents)
-10. **Mailbox reveal** — "Your private privacy address is …" (waits for the server to create it)
-11. **First letter preview** — the real letter from `core.letter()` to Acxiom, in your name, from your mailbox
-12. **Approve first letters** — the first 20 brokers, `POST /api/onboarding/approve`
-13. **Notifications** — expo-notifications permission, Expo push token, `POST /api/push-token` (web: email copy)
-14. **Plan** — Free audit / Sepia Privacy / Sepia Family from `@sepia/brand`, all free during beta via `src/billing`;
-    choosing Family leads to creating the household after launch
-15. **Launch** — Sepia celebrating (a small static illustration)
+3. **Where you live** (jurisdiction from `core.LAWS`, optional city). Continuing saves the profile
+   (`POST /api/onboarding/profile`) and starts the free audit (`POST /api/people-search/scan`)
+4. **Your audit**: the real people-search results as they arrive. "Keep the free audit for now" leaves setup for
+   the dashboard here; the rest of the flow sets up removal
+5. **What your agent does**: letters, replies, forms, follow-up
+6. **Plan** (hosted only, never for a dependent): from `@sepia/brand` through `src/billing`. With plans enforced,
+   choosing the free audit ends setup here
+7. **Emails in your letters**: every address is a choice, the sign-in email too (one tap, no link); others get a
+   confirmation link; any can be removed; none is required (`src/profile/EmailList.tsx`, also used in Settings)
+8. **Details** (optional): what tells you apart from people with your name
+9. **Authorization** (cloud): the text from `GET /api/authorization`; signing sends back the hash of what was shown
+10. **Mailbox**: waits for the server to create it, and says so (with a way back) if a step before it is open
+11. **First letter**: the real letter from `core.letter()` to the first company `GET /api/onboarding/first-letters` names
+12. **Approve**: the companies and the number the server really sends on day one, and the emails each letter lists
+13. **Notifications**: what Sepia emails; on a phone, alerts (their text is fixed and names nothing)
+14. **Launch**
 
-App (tabs; a left rail on wide screens): **Home** (progress ring, waiting / needs you / overdue / escalate tiles,
-stacked bar by group, "Needs you" cards with answer buttons, live agent status, latest activity), **Requests**
-(search, status filters, list → **request detail** with facts, letters and replies, form runs with screenshots, and
-a timeline), **Activity** (the agent's feed by day), **Settings** (pause/resume, run now in dev/self, known emails,
-mailbox, notifications, **Your data**, appearance, sign out, reset demo). Pull to refresh everywhere;
-the dashboard refetches every 30 s while the app is in the foreground.
+App (tabs; a left rail on wide screens): **Home** (confirmed deletions, with "no data held" and opt-outs listed
+apart; waiting / with Sepia / needs you / stuck; "Needs you" cards; the audit; the mailbox; states for no plan,
+unfinished setup, a withdrawn authorization and a paused agent), **Requests** (search, status filters, list →
+**request detail** with what happens next, open cards, letters and replies with tappable links, form attempts with
+screenshots, a timeline, and where to complain yourself), **Activity**, **Settings** (edit name or place, family,
+pause, authorization, mailbox, emails, details, plan, email notices and phone alerts, signed-in devices, appearance,
+your data, help, sign out).
+
+Other screens: `/task/[id]` (one card: the message it is about, each choice and what follows), `/mailbox` and
+`/message/[id]` (everything sent and received, in full), `/authorization` (the text as signed, withdraw, sign again),
+`/edit-profile` (place; a name change with a new signature), `/plan` (buy, change, restore, cancel; self-hosted: no
+plans), `/people-search` (the audit with listing, results-page and opt-out screenshots), `/help`,
+`/email-confirmed` (where a confirmation link lands), `/shared?token=` (no sign-in: what an adult who is managed sees,
+with a stop button), `/your-information`.
 
 Also `/register`, `/sign-in`, `/invite`, `/family`, `/pricing`, `/delete-account`, `/goodbye` and `/auth/callback`.
 
@@ -143,11 +155,14 @@ Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
   (an owner with other adults or invites must remove them first, `owner_must_transfer_or_remove`; an owner whose
   household holds only dependents ticks a box to delete their data too, `deleteDependents: true`; a member is just
   removed), "Download my data first", and DELETE typed before the button works. `DELETE /api/account` never carries
-  `X-Sepia-Profile`. Afterwards the app forgets the session, active profile, cached queries, onboarding progress and
-  "this device has an account" (`session.forgetLocally()`), and shows `/goodbye`, which is outside the auth gate.
+  `X-Sepia-Profile`. A plan set to renew is shown with "Manage subscription" and a box to tick: deleting the account
+  does not cancel it (`subscription_active`). Afterwards the app forgets the session, active profile, cached queries,
+  onboarding progress and "this device has an account" (`session.forgetLocally()`), and shows `/goodbye`, which is
+  outside the auth gate.
 - **Viewing a dependent** (guardian): "Download Maya's data" and "Delete Maya's data permanently" →
   `/delete-account?profile=<id>` → `DELETE /api/household/members/:id?purge=1`, then back to your own profile and
-  `/family` with a notice. Plain "Remove" in Family only detaches a dependent and keeps their data.
+  `/family` with a notice. Plain "Remove" in Family detaches a dependent and keeps their data for 30 days; the same
+  delete screen works for someone removed earlier.
 
 Mock mode implements the same rules against the fixtures, including the 3-per-hour limit and both 409s. The mock has
 no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.json`, not a fake `.zip`.
@@ -173,23 +188,16 @@ icon, adaptive icon, splash and favicon PNGs (from `packages/brand/assets/logo-t
 ## What is stubbed
 
 - **Paywall:** free during beta (`src/billing/index.ts` documents where RevenueCat and Stripe plug in).
-- **Web push:** not implemented (needs a service worker and VAPID keys); web users are told they get email.
-- **Push tokens on devices** need an EAS project id (`extra.eas.projectId` in app config) once the app is on EAS.
-- **Authorization text** lives in `src/onboarding/authorizationText.ts` and needs legal review.
+- **Web push:** not implemented (needs a service worker and VAPID keys). Web users get email (apps/api notices.ts).
+- **iPhone and Android builds:** not shippable yet. There is no `eas.json`, no Expo project id and no build numbers,
+  so push tokens cannot be issued on a device and nothing has run on one. The app says nothing that needs them:
+  the feature table marks the store apps "coming soon".
+- **Mock export:** a JSON file, not the API's ZIP.
 
-## Needed from the API beyond today's contracts
+## What the app still needs from elsewhere
 
-- `GET /api/authorization` returning the versioned authorization text, so the server stores exactly what was signed
-  (today the app renders it locally and sends only `signedName` + `agree`).
-- `DELETE /api/onboarding/emails/:address` (remove a known email) and a "resend confirmation" route.
-- `Task` could carry the broker name; `ActivityItem` could carry the broker name and a screenshot URL so the feed
-  can show the "confirmation screenshot" inline.
-- `formRuns[].screenshotUrl` should be an absolute or API-relative URL the app can load with the session cookie
-  (the app prefixes relative paths with `EXPO_PUBLIC_API_URL`).
-- A way to tell when onboarding's email step is "done" (the contract has no call; the app moves on itself).
-- Better Auth server: `magicLink` plugin, `expo()` plugin, `trustedOrigins` with the web origin and `sepiaprivacy://`.
-- Households: `HouseholdMember` has no `relationship` (child / managed adult), so the authorization text can't say
-  which, and lists can't label "Child". No ownership-transfer route (an owner can't leave while others remain). No
-  route listing the auth providers configured (Google is a build flag). No plan/entitlement on `Me` and no billing
-  route, so the plan chosen in onboarding is kept on the device. `AuthorizeInput` has no field saying who signed for
-  a dependent (the server infers the guardian from the session). `core.letter()` has no guardian line for minors.
+- A request state for "complaint filed by the person" (`core`): today "I filed the complaint" is recorded on the
+  request's timeline and the request stays as it was.
+- Answering a broker in free text from the Sepia mailbox: replies are written by the agent from fixed templates.
+- No ownership-transfer route for households (an owner can't leave while others remain). No route listing the auth
+  providers configured (Google is a build flag).

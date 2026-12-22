@@ -55,7 +55,8 @@ export const FEATURES: Feature[] = [
 
   { group: 'Proof and control', label: 'Every letter, reply and screenshot, in your dashboard', plans: paid() },
   { group: 'Proof and control', label: 'Live feed of what your agent did', plans: paid() },
-  { group: 'Proof and control', label: 'iPhone, Android and web apps', plans: { free: true, sepia: true, family: true, self: 'web' } },
+  { group: 'Proof and control', label: 'Web app, on a phone or a computer', plans: all(true) },
+  { group: 'Proof and control', label: 'iPhone and Android apps', plans: { free: true, sepia: true, family: true, self: false }, soon: true },
   { group: 'Proof and control', label: 'People covered', plans: { free: '1', sepia: '1', family: 'Up to 4', self: 'You decide' } },
 ]
 
