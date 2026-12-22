@@ -33,8 +33,13 @@ describe.skipIf(!enabled)('postmark live', () => {
     }
     expect(postmarkId, 'message not found in Postmark activity').toBeTruthy()
 
-    const dump = (await (await api(`/messages/outbound/${postmarkId}/dump`)).json()) as { Body?: string }
-    const raw = dump.Body ?? ''
+    // The raw dump can lag the activity entry by a few seconds: wait until it has a body.
+    let raw = ''
+    for (let i = 0; i < 20 && !raw; i++) {
+      const dump = (await (await api(`/messages/outbound/${postmarkId}/dump`)).json()) as { Body?: string }
+      raw = dump.Body ?? ''
+      if (!raw) await new Promise((r) => setTimeout(r, 3000))
+    }
     const header = (name: string) => raw.match(new RegExp(`^${name}:\\s*(.+(?:\\r?\\n[ \\t].+)*)`, 'im'))?.[1]?.replace(/\s+/g, ' ').trim()
     expect(header('Message-ID')).toBe(messageId)
     expect(header('In-Reply-To')).toBe(parent)
