@@ -9,7 +9,7 @@
 // stays until a login check passes. And the card can be tapped away, so it is put back while the mailbox is broken.
 
 import type { MailProblem } from '@sepia/mail'
-import { LOCAL_USER_ID, type Deps } from './wiring.ts'
+import { ensureLocalUser, LOCAL_USER_ID, type Deps } from './wiring.ts'
 
 export interface MailHealth {
   /** The login check of the configured mailbox; null when there is none to check (Mailpit, SES). */
@@ -96,6 +96,8 @@ async function record(deps: Deps, problems: MailProblem[]): Promise<void> {
   if (changed) for (const p of problems) deps.log.error('mailbox problem', { side: p.side, kind: p.kind, message: p.message })
   // The card belongs to the one local person. Other modes have no person who could fix a mail setting.
   if (deps.env.mode !== 'self' || (h.ok && !changed)) return
+  // The check can run before anything else has (a fresh install): the store accepts no card for a profile it has not got.
+  await ensureLocalUser(deps)
   const open = (await deps.store.listTasks(LOCAL_USER_ID, 'open')).filter((t) => t.title === MAILBOX_TASK_TITLE)
   if (h.ok) {
     for (const t of open) await deps.store.resolveTask(LOCAL_USER_ID, t.id, 'Working again')

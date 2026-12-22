@@ -114,7 +114,8 @@ async def test_the_endpoint_key_is_sent_when_set(endpoint):
 
 async def test_a_form_job_says_which_setting_is_missing():
 	res = await run_fill(FillRequest(**GOOD), settings(model='', model_base_url='http://127.0.0.1:9/v1'))
-	assert res.outcome == 'failed' and 'BROWSER_MODEL is not set' in res.notes
+	# A missing setting is ours to fix, not the broker's form failing: the run is `unavailable`, and says which setting.
+	assert res.outcome == 'unavailable' and res.reason == 'no_model_key' and 'BROWSER_MODEL is not set' in res.notes
 
 
 async def test_health_reports_whether_the_model_can_be_used():
