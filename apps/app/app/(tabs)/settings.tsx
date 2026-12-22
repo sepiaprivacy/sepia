@@ -8,9 +8,9 @@ import { kv } from '../../src/lib/storage'
 import { router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { AddEmailInput } from '@sepia/contracts'
+import { AddEmailInput, MARKETING_CONSENT_WORDING } from '@sepia/contracts'
 import { LAWS } from '@sepia/core'
-import { api, queryKeys, useDashboard, useMe } from '../../src/api'
+import { api, queryKeys, useDashboard, useMarketingConsent, useMe } from '../../src/api'
 import { mockAuth } from '../../src/api/mock'
 import { useSession } from '../../src/auth/session'
 import { Screen } from '../../src/components/Screen'
@@ -163,6 +163,8 @@ export default function Settings() {
         ) : null}
       </Section>
 
+      {config.mode !== 'self' && !viewingName ? <ProductUpdates /> : null}
+
       <Section title="Appearance">
         <View style={{ flexDirection: 'row', gap: space.sm }} role="radiogroup" accessibilityLabel="Appearance">
           {(['system', 'light', 'dark'] as SchemePref[]).map((p) => (
@@ -263,6 +265,58 @@ export default function Settings() {
         Sepia · {config.mock ? 'demo data' : config.apiUrl}
       </Text>
     </Screen>
+  )
+}
+
+/**
+ * Product updates: the signed-in login's own opt-in (never a dependent's). Off unless turned on; every change is kept
+ * by the API as a consent record.
+ */
+function ProductUpdates() {
+  const { c } = useTheme()
+  const qc = useQueryClient()
+  const consent = useMarketingConsent()
+  const set = useMutation({
+    mutationFn: (optedIn: boolean) => api.setMarketingConsent({ optedIn, source: 'settings', wordingVersion: MARKETING_CONSENT_WORDING.version }),
+    onSuccess: (next) => {
+      qc.setQueryData(queryKeys.marketing, next)
+      haptics.success()
+    },
+  })
+  if (consent.data && !consent.data.available) return null
+  const on = set.isPending ? !!set.variables : !!consent.data?.optedIn
+  return (
+    <Section title="Email from Sepia">
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+        <Ionicons name="newspaper-outline" size={22} color={c.muted} />
+        <View style={{ flex: 1 }}>
+          <Text variant="bodyStrong">Product updates</Text>
+          <Text variant="caption" tone="muted">
+            {MARKETING_CONSENT_WORDING.text}
+          </Text>
+        </View>
+        <Switch
+          value={on}
+          disabled={consent.isPending || set.isPending}
+          onValueChange={(v) => set.mutate(v)}
+          accessibilityLabel={on ? 'Turn off product updates' : 'Turn on product updates'}
+          trackColor={{ true: c.accent, false: c.lineStrong }}
+          thumbColor={c.bg}
+          {...(Platform.OS === 'web' ? ({ activeThumbColor: c.bg } as object) : {})}
+        />
+      </View>
+      <Disclosure field="productUpdates" />
+      {consent.data?.suppressed && on ? (
+        <Notice tone="warn" icon="alert-circle-outline">
+          Mail to your sign-in address bounced or was marked as spam, so product updates are paused. Email about your account still tries to reach you.
+        </Notice>
+      ) : null}
+      {set.error ? (
+        <Notice tone="danger" icon="alert-circle-outline">
+          {set.error instanceof Error ? set.error.message : 'Could not save that. Try again.'}
+        </Notice>
+      ) : null}
+    </Section>
   )
 }
 

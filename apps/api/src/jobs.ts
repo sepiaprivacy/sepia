@@ -8,16 +8,18 @@
 //   people-search-tick  daily cron: first scans, monthly re-scans and retries of failed sites, per customer
 //   billing-reconcile   re-read one account from RevenueCat (after a webhook; singleton per account)
 //   billing-tick        daily cron: reconcile paid accounts about to expire or not read for a week
+//   marketing-tick      hourly cron, only with MARKETING_AUTOMATIONS=on: the lifecycle email (marketing-campaigns.ts)
 
 import { PgBoss } from 'pg-boss'
 import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
-export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick' } as const
+export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick' } as const
 export const TICK_CRON = '0 15 * * *' // daily, 15:00 UTC (morning in the US)
 export const PS_TICK_CRON = '0 9 * * *' // daily, 09:00 UTC (night in the US: quiet hours for the sites)
 export const POLL_CRON = '* * * * *'
 export const BILLING_TICK_CRON = '30 8 * * *' // daily, 08:30 UTC
+export const MARKETING_TICK_CRON = '40 * * * *' // hourly: the lifecycle email (MARKETING_AUTOMATIONS=on only)
 
 export interface TurnJob {
   userId: string
@@ -39,6 +41,8 @@ export interface JobHandlers {
   reconcileBilling?(userId: string): Promise<void>
   /** The daily billing tick: queues the reconciles that are due. */
   billingTick?(): Promise<void>
+  /** The hourly marketing tick (lifecycle email). Given only with MARKETING_AUTOMATIONS=on. */
+  marketingTick?(): Promise<void>
   /** User ids the daily tick wakes. */
   activeUserIds(): Promise<string[]>
   pollMail?(): Promise<void>
@@ -85,6 +89,8 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       await boss.createQueue(QUEUES.psTick, { policy: 'singleton', retryLimit: 1 })
       await boss.createQueue(QUEUES.billing, { policy: 'singleton', retryLimit: 5, retryDelay: 60, retryBackoff: true })
       await boss.createQueue(QUEUES.billingTick, { policy: 'singleton', retryLimit: 1 })
+      // Not retried: a failed send is retried by the next hourly run (the send row is left `failed`).
+      await boss.createQueue(QUEUES.marketing, { policy: 'singleton', retryLimit: 0, expireInSeconds: 30 * 60 })
     },
 
     async startWorkers(handlers, opts = {}) {
@@ -120,6 +126,10 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         const tick = handlers.billingTick
         await boss.work(QUEUES.billingTick, async () => tick())
       }
+      if (handlers.marketingTick) {
+        const tick = handlers.marketingTick
+        await boss.work(QUEUES.marketing, async () => tick())
+      }
       if (opts.pollMail && handlers.pollMail) {
         const poll = handlers.pollMail
         await boss.work(QUEUES.poll, { pollingIntervalSeconds: 5 }, async () => poll())
@@ -128,6 +138,9 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         await boss.schedule(QUEUES.tick, TICK_CRON, null, { tz: 'UTC' })
         if (handlers.peopleSearchTick) await boss.schedule(QUEUES.psTick, PS_TICK_CRON, null, { tz: 'UTC' })
         if (handlers.billingTick) await boss.schedule(QUEUES.billingTick, BILLING_TICK_CRON, null, { tz: 'UTC' })
+        // Switching MARKETING_AUTOMATIONS off removes the schedule on the next start.
+        if (handlers.marketingTick) await boss.schedule(QUEUES.marketing, MARKETING_TICK_CRON, null, { tz: 'UTC' })
+        else await boss.unschedule(QUEUES.marketing).catch(() => {})
         if (opts.pollMail) await boss.schedule(QUEUES.poll, POLL_CRON)
         else await boss.unschedule(QUEUES.poll).catch(() => {})
       }

@@ -22,6 +22,7 @@ import { law, type JurisdictionId } from '@sepia/core'
 import type { DeletionCounts, StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import type { Vars } from './tenancy.ts'
+import { marketingExport } from './marketing.ts'
 import { BROKERS, toRow } from './views.ts'
 import type { Deps } from './wiring.ts'
 import { zipStream, type ZipEntry } from './zip.ts'
@@ -120,6 +121,8 @@ people-search.json  People-search sites: every listing found that may be you (si
 activity.json       The full activity feed: everything the agent, the system, brokers and you did (${p.counts.events ?? 0}).
 household.json      Your household membership, if any: household name, plan, your role. Other members' data is
                     never included.
+marketing.json      Product updates: whether they are on, every time you turned them on or off (when, where, the
+                    wording you saw, your IP address and browser), and which product emails were sent to you.
 
 Dates are ISO 8601 in UTC. Times in .eml files are as sent or received.
 
@@ -305,6 +308,8 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
     }
   }
   yield entry('household.json', json(household))
+  // Marketing consent is the login's own, never a dependent's (they cannot have any).
+  if (!dependent && deps.env.mode !== 'self') yield entry('marketing.json', json(await marketingExport(deps, profileId)))
 }
 
 // ───────────────────────────── routes ─────────────────────────────

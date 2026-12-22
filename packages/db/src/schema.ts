@@ -302,6 +302,60 @@ export const entitlements = pgTable('entitlements', {
   updatedAt: ms('updated_at').notNull(),
 }, (t) => [index('entitlements_expires').on(t.expiresAt)])
 
+// ───────────── Marketing email: opt-in product updates (docs/marketing.md) ─────────────
+// Keyed by the login (Better Auth user id = the account's own profile id). Dependents have no login, so no rows.
+
+/**
+ * Proof of consent: one row per change, append-only (an UPDATE is refused by a trigger; rows go only with the
+ * account). The newest row is the person's current choice; no row means opted out.
+ */
+export const marketingConsents = pgTable('marketing_consents', {
+  id: text('id').primaryKey(),
+  userId: text('user_id').notNull(),
+  optedIn: boolean('opted_in').notNull(),
+  source: text('source').$type<'signup' | 'settings' | 'import' | 'unsubscribe_link' | 'postmark' | 'operator'>().notNull(),
+  /** The wording version shown (contracts MARKETING_CONSENT_WORDING), and its text at the time. */
+  wordingVersion: text('wording_version'),
+  wording: text('wording'),
+  ip: text('ip'), // PII
+  userAgent: text('user_agent'), // PII
+  /** Free-form context: a campaign id, a Postmark origin. Never personal. */
+  note: text('note'),
+  at: ms('at').notNull(),
+}, (t) => [index('marketing_consents_user_at').on(t.userId, t.at)])
+
+/** Accounts whose address bounced hard or complained on the broadcast stream: never sent to while the row exists. */
+export const marketingSuppressions = pgTable('marketing_suppressions', {
+  userId: text('user_id').primaryKey(),
+  reason: text('reason').$type<'hard_bounce' | 'spam_complaint' | 'manual'>().notNull(),
+  at: ms('at').notNull(),
+})
+
+/** A campaign (one markdown file) or a lifecycle email, recorded the first time it is sent. */
+export const marketingCampaigns = pgTable('marketing_campaigns', {
+  id: text('id').primaryKey(),
+  kind: text('kind').$type<'campaign' | 'lifecycle'>().notNull(),
+  subject: text('subject').notNull(),
+  segment: text('segment'),
+  /** sha256 of the rendered source, so a changed file under the same id is noticed. */
+  contentHash: text('content_hash').notNull(),
+  createdAt: ms('created_at').notNull(),
+  lastSentAt: ms('last_sent_at'),
+})
+
+/** One row per campaign and account: the unique key is what stops a second send of the same campaign. */
+export const marketingSends = pgTable('marketing_sends', {
+  id: text('id').primaryKey(),
+  campaignId: text('campaign_id').notNull(),
+  userId: text('user_id').notNull(),
+  status: text('status').$type<'sending' | 'sent' | 'failed'>().notNull(),
+  /** Postmark's MessageID (or the Mailpit Message-ID in dev). */
+  messageId: text('message_id'),
+  error: text('error'),
+  at: ms('at').notNull(),
+  updatedAt: ms('updated_at').notNull(),
+}, (t) => [uniqueIndex('marketing_sends_campaign_user').on(t.campaignId, t.userId), index('marketing_sends_user_at').on(t.userId, t.at)])
+
 /** Webhook events already processed, by RevenueCat's event id: a retried delivery is acknowledged and skipped. */
 export const billingEvents = pgTable('billing_events', {
   id: text('id').primaryKey(),

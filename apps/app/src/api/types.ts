@@ -1,8 +1,8 @@
-import type { AccountDeleted, AuthorizeInput, BillingStatus, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, Me, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizeInput, BillingStatus, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, Household, InviteInput, MarketingConsent, MarketingConsentInput, Me, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, Task } from '@sepia/contracts'
 import type { z } from 'zod'
 
 export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
-export type { AccountDeleted, ActivityItem, BillingStatus, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
+export type { AccountDeleted, ActivityItem, BillingStatus, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, Me, OnboardingStep, RequestDetail, RequestRow, Task, Totals } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
 
@@ -59,6 +59,10 @@ export interface Api {
   billing(): Promise<BillingStatus>
   /** Re-reads the plan from RevenueCat now: after a purchase or a restore. */
   syncBilling(): Promise<BillingStatus>
+
+  // Product updates (opt-in marketing email): always the signed-in login's own choice, never the active profile's.
+  marketingConsent(): Promise<MarketingConsent>
+  setMarketingConsent(input: z.infer<typeof MarketingConsentInput>): Promise<MarketingConsent>
 }
 
 /** Error codes the API returns as `{ error: code, message }`. */

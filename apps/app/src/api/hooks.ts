@@ -10,6 +10,13 @@ export const queryKeys = {
   hints: ['people-search-hints'] as const,
   /** Household queries are per user, not per profile: they survive a profile switch. */
   household: ['household'] as const,
+  /** The login's own product-updates choice: per user, kept across profile switches. */
+  marketing: ['marketing'] as const,
+}
+
+/** Product updates (opt-in email). Signed-in cloud/dev only; never per profile. */
+export function useMarketingConsent(enabled = true) {
+  return useQuery({ queryKey: queryKeys.marketing, queryFn: () => api.marketingConsent(), enabled: enabled && config.mode !== 'self' })
 }
 
 /** Query keys that belong to the active profile (cleared when you switch profiles). */

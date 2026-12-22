@@ -140,6 +140,10 @@ postmark_return_path_domains = ["mail.sepiaprivacy.com", "notify.sepiaprivacy.co
 
 **Roll back:** empty `MAIL_OUTBOUND_DRIVER` and `./deploy.sh`; SES sends again (once it is out of the sandbox).
 
+**Marketing email** (opt-in product updates) uses a third stream on the same server, the **Broadcast** stream
+`product-updates`, from `news.sepiaprivacy.com`. Its webhook (Bounce, Spam Complaint, Subscription Change) points at the
+same URL with the same secret. Setup, sending and the legal checklist: [marketing.md](marketing.md).
+
 ## Everyday operations
 
 All on the server, in `/opt/sepia`:

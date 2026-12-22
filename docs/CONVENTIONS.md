@@ -25,6 +25,11 @@
 | `POSTMARK_LETTERS_STREAM`, `POSTMARK_NOTIFY_STREAM` | mail (cloud) | Transactional stream ids: `broker-letters` (MAIL_DOMAIN), `outbound` (NOTIFY_DOMAIN) |
 | `POSTMARK_WEBHOOK_SECRET` | api, mail (cloud) | Basic auth password Postmark sends to `POST /api/mail/postmark` (24+ characters; required in cloud with Postmark) |
 | `MAIL_REDIRECT_TO` | mail | Staging safety: every outbound letter goes here instead |
+| `POSTMARK_BROADCAST_STREAM` | api, mail (cloud) | Postmark Broadcast stream for opt-in marketing email: `product-updates`. Must differ from the letters and notify streams. docs/marketing.md |
+| `MARKETING_DOMAIN`, `MARKETING_FROM` | api, mail | Marketing sending domain and From: `news.sepiaprivacy.com`, `Sepia Privacy <updates@news.sepiaprivacy.com>`. Must differ from `MAIL_DOMAIN` and `NOTIFY_DOMAIN` |
+| `COMPANY_POSTAL_ADDRESS` | api | Legal name and postal address in every marketing email (CAN-SPAM). Empty: marketing email refuses to send |
+| `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("Your audit found N listings"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
+| `MARKETING_BETA_FREE_SEGMENT` | api | Testing only. `1`: while `BILLING_MODE=beta`, accounts without a bought plan count as free for the `free_not_upgraded` segment |
 | `OPENROUTER_API_KEY` | agent, browser | |
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | OpenRouter model ids: cheap default / escalation |
 | `BROWSER_MODEL` | browser | Vision-capable OpenRouter model id for form filling |
@@ -54,6 +59,9 @@
 - `apps/api`: `pnpm --filter @sepia/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @sepia/api migrate` applies migrations
 - `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `POST /search`, `GET /health`
 - `apps/api`: `pnpm --filter @sepia/api people-search mode|scan <email or profile id> ...` (operator only)
+- `apps/api`: `pnpm --filter @sepia/api marketing preview|test|send|segments|status ...` (operator only, docs/marketing.md)
+- `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
+  Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
 - `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @sepia/app web` / `ios` / `android`; `expo export -p web` builds the static web app
 
 ## Rules

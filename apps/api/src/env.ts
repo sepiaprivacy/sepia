@@ -29,6 +29,17 @@ export interface Env {
   billingMode: 'beta' | 'live'
   revenuecatSecretKey: string | null
   revenuecatWebhookAuth: string | null
+  /** Opt-in product email (docs/marketing.md). */
+  marketing: {
+    /** COMPANY_POSTAL_ADDRESS: printed in every marketing email (CAN-SPAM). Empty: nothing is sent. */
+    postalAddress: string
+    /** MARKETING_AUTOMATIONS=on: the lifecycle email runs on the schedule. Default off. */
+    automations: boolean
+    /** MARKETING_BETA_FREE_SEGMENT=1: while BILLING_MODE=beta, count accounts without a paid plan as free (testing). */
+    betaFreeSegment: boolean
+    /** POSTMARK_BROADCAST_STREAM: webhook events from this stream are marketing events. */
+    broadcastStream: string
+  }
   /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
   raw: NodeJS.ProcessEnv
 }
@@ -70,6 +81,10 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     need('REVENUECAT_SECRET_KEY')
     need('REVENUECAT_WEBHOOK_AUTH')
   }
+  const postalAddress = (raw.COMPANY_POSTAL_ADDRESS ?? '').trim()
+  const automations = /^(on|1|true|yes)$/i.test(raw.MARKETING_AUTOMATIONS?.trim() ?? '')
+  if (automations && mode === 'self') throw new Error('MARKETING_AUTOMATIONS is for the hosted service only (there is no marketing email in self mode)')
+  if (automations && !postalAddress) throw new Error('MARKETING_AUTOMATIONS=on needs COMPANY_POSTAL_ADDRESS: every marketing email must carry the postal address')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
   if (!encryptionKey) {
     // dev: a fixed throwaway key. self: generate one on first boot and keep it next to the data it protects.
@@ -96,6 +111,12 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     billingMode: billingMode as Env['billingMode'],
     revenuecatSecretKey: raw.REVENUECAT_SECRET_KEY?.trim() || null,
     revenuecatWebhookAuth: raw.REVENUECAT_WEBHOOK_AUTH?.trim() || null,
+    marketing: {
+      postalAddress,
+      automations,
+      betaFreeSegment: raw.MARKETING_BETA_FREE_SEGMENT === '1' || raw.MARKETING_BETA_FREE_SEGMENT === 'true',
+      broadcastStream: raw.POSTMARK_BROADCAST_STREAM?.trim() || 'product-updates',
+    },
     raw,
   }
 }

@@ -14,6 +14,7 @@ import { billingRoutes, billingWebhookRoute } from './billing.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { handleMailEvent } from './mail-events.ts'
+import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
 import { applyListingTaskAnswer, peopleSearchRoutes } from './people-search.ts'
@@ -170,11 +171,18 @@ export function createApp(deps: Deps) {
       throw err
     }
     const outcomes = []
-    for (const event of events) outcomes.push((await handleMailEvent(deps, event)).status)
+    // The broadcast stream (marketing) is handled apart: it never touches letters or requests, and SubscriptionChange
+    // from any other stream changes nothing.
+    for (const event of events) {
+      if (isMarketingStream(deps, event.stream)) outcomes.push((await handleMarketingMailEvent(deps, event)).status)
+      else if (event.type === 'subscription') outcomes.push('ignored')
+      else outcomes.push((await handleMailEvent(deps, event)).status)
+    }
     return c.json({ ok: true, received: events.length, outcomes })
   })
 
   billingWebhookRoute(app, deps)
+  marketingPublicRoutes(app, deps)
 
   // ── signed in (self: the implicit local user), then scoped to exactly one profile (tenancy.ts) ──
   app.use('/api/*', async (c, next) => {
@@ -195,6 +203,7 @@ export function createApp(deps: Deps) {
   accountRoutes(app, deps, input, { onLocalUserDeleted: () => (localReady = null) })
   peopleSearchRoutes(app, deps, input)
   billingRoutes(app, deps)
+  marketingRoutes(app, deps, input)
 
   // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 

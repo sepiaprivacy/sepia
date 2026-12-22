@@ -113,16 +113,17 @@ function retryAfterMs(res: Response, attempt: number): number {
   return 1000 * 2 ** attempt
 }
 
-export function createPostmarkSender(cfg: PostmarkConfig, limiter: Limiter, deps: DriverDeps = {}) {
-  const domain = cfg.domain.toLowerCase()
-  const notify = cfg.notifyDomain?.toLowerCase()
-  const canSendAs = (a: string) => domainOf(a) === domain || (!!notify && domainOf(a) === notify)
+/**
+ * POST one message to Postmark's /email with retries on 429, 5xx and network errors; refusals become MailSendError.
+ * Returns Postmark's MessageID. Shared by the letters/notify sender and the marketing sender (marketing.ts).
+ */
+export function createPostmarkPoster(cfg: { apiUrl?: string | undefined; attempts?: number | undefined; redirectTo?: string | undefined }, deps: DriverDeps = {}) {
   const fetchFn = deps.fetch ?? fetch
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const url = `${(cfg.apiUrl ?? POSTMARK_API_URL).replace(/\/$/, '')}/email`
   const attempts = Math.max(1, cfg.attempts ?? 3)
 
-  async function post(token: string, body: ReturnType<typeof postmarkBody>): Promise<void> {
+  return async function post(token: string, body: { To: string } & Record<string, unknown>): Promise<string | null> {
     const recipient = addressOf(body.To)
     const redirected = !!cfg.redirectTo?.trim()
     for (let attempt = 0; ; attempt++) {
@@ -148,7 +149,7 @@ export function createPostmarkSender(cfg: PostmarkConfig, limiter: Limiter, deps
       }
       const json = (await res.json().catch(() => ({}))) as PostmarkResponse
       const code = typeof json.ErrorCode === 'number' ? json.ErrorCode : undefined
-      if (res.ok && !code) return
+      if (res.ok && !code) return typeof json.MessageID === 'string' ? json.MessageID : null
       const message = json.Message ?? `HTTP ${res.status}`
       const info = { status: res.status, ...(code !== undefined ? { providerCode: code } : {}) }
       if (res.status === 429) throw new MailSendError(`mail: Postmark rate limit, try again later (${message})`, 'rate_limited', recipient, { ...info, retryable: true })
@@ -159,6 +160,13 @@ export function createPostmarkSender(cfg: PostmarkConfig, limiter: Limiter, deps
       throw new MailSendError(`mail: Postmark refused the message: ${message}${code !== undefined ? ` (ErrorCode ${code})` : ''}`, 'rejected', recipient, info)
     }
   }
+}
+
+export function createPostmarkSender(cfg: PostmarkConfig, limiter: Limiter, deps: DriverDeps = {}) {
+  const domain = cfg.domain.toLowerCase()
+  const notify = cfg.notifyDomain?.toLowerCase()
+  const canSendAs = (a: string) => domainOf(a) === domain || (!!notify && domainOf(a) === notify)
+  const post = createPostmarkPoster(cfg, deps)
 
   return {
     kind: 'postmark' as const,
@@ -210,12 +218,46 @@ interface PostmarkWebhook {
   DeliveredAt?: string
   MessageStream?: string
   Metadata?: Record<string, unknown>
+  // SubscriptionChange (https://postmarkapp.com/developer/webhooks/subscription-change-webhook)
+  ChangedAt?: string
+  Origin?: string
+  SuppressSending?: boolean
+  SuppressionReason?: string | null
 }
 
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
 
+/**
+ * SubscriptionChange: { RecordType, MessageID, ServerID, MessageStream, ChangedAt, Recipient, Origin (Recipient |
+ * Customer | Admin), SuppressSending (true: suppressed, false: reactivated), SuppressionReason (HardBounce |
+ * SpamComplaint | ManualSuppression; null on reactivation), Tag, Metadata }.
+ */
+function subscriptionEvent(p: PostmarkWebhook, now: number): MailEvent {
+  const recipient = str(p.Recipient) ?? str(p.Email)
+  if (!recipient) throw new WebhookError('Postmark webhook without a recipient', 400)
+  if (typeof p.SuppressSending !== 'boolean') throw new WebhookError('Postmark SubscriptionChange without SuppressSending', 400)
+  const at = Date.parse(p.ChangedAt ?? '')
+  const reason = str(p.SuppressionReason)
+  const meta = p.Metadata && typeof p.Metadata === 'object' ? p.Metadata : {}
+  return {
+    type: 'subscription',
+    provider: 'postmark',
+    messageId: str(meta[META_MESSAGE_ID]),
+    from: null,
+    recipient: addressOf(recipient),
+    permanent: false,
+    at: Number.isFinite(at) ? at : now,
+    detail: [p.SuppressSending ? 'suppressed' : 'reactivated', reason, str(p.Origin)].filter(Boolean).join(': ').slice(0, 300),
+    stream: str(p.MessageStream),
+    suppress: p.SuppressSending,
+    suppressionReason: reason,
+    origin: str(p.Origin),
+  }
+}
+
 /** One Postmark webhook payload as a MailEvent; null for record types we do not use (Open, Click, ...). */
 export function postmarkEvent(p: PostmarkWebhook, now: number): MailEvent | null {
+  if (p.RecordType === 'SubscriptionChange') return subscriptionEvent(p, now)
   const type = p.RecordType === 'Bounce' ? 'bounce' : p.RecordType === 'SpamComplaint' ? 'complaint' : p.RecordType === 'Delivery' ? 'delivery' : null
   if (!type) return null
   const meta = p.Metadata && typeof p.Metadata === 'object' ? p.Metadata : {}

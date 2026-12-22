@@ -22,10 +22,12 @@ export type MailEventOutcome =
   | { status: 'recorded'; userId: string; ref: string; type: MailEvent['type'] }
   | { status: 'bounced'; userId: string; ref: string; state: string }
 
-const KIND: Record<MailEvent['type'], string> = { bounce: 'letter_soft_bounce', complaint: 'letter_complaint', delivery: 'letter_delivered' }
+const KIND: Record<Exclude<MailEvent['type'], 'subscription'>, string> = { bounce: 'letter_soft_bounce', complaint: 'letter_complaint', delivery: 'letter_delivered' }
 
 export async function handleMailEvent(deps: Deps, event: MailEvent): Promise<MailEventOutcome> {
   const { store, log } = deps
+  // Suppression-list changes belong to the marketing stream (marketing.ts); letters learn from bounces instead.
+  if (event.type === 'subscription') return { status: 'unmatched', reason: 'no_metadata' }
   const ctxLog = { provider: event.provider, type: event.type, permanent: event.permanent, recipientDomain: domainOf(event.recipient), stream: event.stream }
   if (!event.messageId || !event.from) {
     log.info('mail event without our metadata ignored', ctxLog)

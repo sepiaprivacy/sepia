@@ -8,7 +8,7 @@
 // MAIL_REDIRECT_TO (staging), and rate-limit sends per process (MAIL_MAX_PER_SECOND, default 5).
 
 import type { MailDriver } from '@sepia/contracts'
-import { addressOf, createRateLimiter, domainOf, intEnv, required } from './common.ts'
+import { addressOf, createRateLimiter, domainOf, intEnv, outboundDriverOf, required } from './common.ts'
 import { createMailpitDriver } from './mailpit.ts'
 import { createPostmarkEvents, createPostmarkSender, type PostmarkConfig } from './postmark.ts'
 import { createSesDriver } from './ses.ts'
@@ -20,13 +20,7 @@ function bool(v: string | undefined, fallback: boolean): boolean {
   return /^(1|true|yes|on)$/i.test(v.trim())
 }
 
-/** The outbound driver MAIL_OUTBOUND_DRIVER names, or null when MAIL_DRIVER also sends. */
-export function outboundDriverOf(env: NodeJS.ProcessEnv): 'postmark' | null {
-  const v = env.MAIL_OUTBOUND_DRIVER?.trim().toLowerCase()
-  if (!v || v === (env.MAIL_DRIVER ?? 'mailpit').trim().toLowerCase()) return null
-  if (v === 'postmark') return v
-  throw new Error(`mail: unknown MAIL_OUTBOUND_DRIVER "${env.MAIL_OUTBOUND_DRIVER}" (expected postmark, or empty to send with MAIL_DRIVER)`)
-}
+export { outboundDriverOf }
 
 export function postmarkConfigFrom(env: NodeJS.ProcessEnv): PostmarkConfig {
   const token = env.POSTMARK_SERVER_TOKEN?.trim()
@@ -131,3 +125,14 @@ export { parseInbound } from './parse.ts'
 export { verdictsFromAuthenticationResults, parseAuthenticationResults } from './auth-results.ts'
 export { slug, newMessageId } from './common.ts'
 export { MAILPIT_POLLED_TAG } from './mailpit.ts'
+export {
+  createMarketingSender,
+  marketingConfigFrom,
+  MarketingConfigError,
+  DEFAULT_BROADCAST_STREAM,
+  DEFAULT_MARKETING_DOMAIN,
+  POSTMARK_UNSUBSCRIBE_PLACEHOLDER,
+  type MarketingConfig,
+  type MarketingMail,
+  type MarketingSender,
+} from './marketing.ts'

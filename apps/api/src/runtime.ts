@@ -3,6 +3,7 @@
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { handleInbound } from './inbound.ts'
+import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { runScan, scheduleScans } from './people-search.ts'
 import type { TurnJob } from './jobs.ts'
 import type { Deps } from './wiring.ts'
@@ -68,6 +69,13 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
         const n = await scheduleScans(deps)
         deps.log.info('people-search tick', { scans: n })
       },
+      ...(deps.env.marketing.automations
+        ? {
+            marketingTick: async () => {
+              await runAuditLifecycle(deps)
+            },
+          }
+        : {}),
     },
     { schedules: opts.schedules ?? true, pollMail: deps.mail.kind !== 'ses' },
   )
