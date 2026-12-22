@@ -1,17 +1,33 @@
-// One agent turn: load the customer, do the deterministic work (unverified mail to the customer, passed deadlines),
-// let the model work through what is due with our tools, take a second reading of unclear replies with a stronger
-// model, then schedule the next wake-up.
+// One agent turn: load the customer, do the deterministic work (unverified mail to the customer, replies filed while
+// on hold, passed deadlines), let the model work through what is due with our tools, take a second reading of unclear
+// replies with a stronger model, then schedule the next wake-up.
+//
+// Three things can narrow a turn:
+// - On hold (the person paused the agent, or no plan covers removal): requests keep their state, replies are still
+//   filed by the cheap model, nothing is sent. See `fileReply` in turn.ts.
+// - Over a spend cap (budget.ts): no model and no browser; letters from templates and deadlines still go out.
+// - The profile was deleted while the turn ran: every further tool call stops.
 
 import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, MailDriver, Store } from '@sepia/contracts'
 import { CLOSED, DAY, transition } from '@sepia/core'
 import { z } from 'zod/v4'
 import { createBrokerDirectory, type BrokerDirectory } from './brokers.ts'
+import { checkBudget, noteBudgetStop } from './budget.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, describeOutcomes } from './effects.ts'
-import { createPiHarness, type AgentHarness, type HarnessResult, type HarnessTool } from './harness.ts'
+import { createPiHarness, type AgentHarness, type HarnessResult, type HarnessRun, type HarnessTool } from './harness.ts'
+import { isPeopleSearchRef } from './people-search.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
-import { ALL_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
+import { ALL_TOOLS, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
 import { applyReply, computeDue, dayStart, describeDue, effectContext, hasWork, type AgentStore, type Turn } from './turn.ts'
+
+/** What the customer's plan allows right now, as the API's billing check sees it. */
+export interface PlanStanding {
+  /** The plan includes removal: letters, web forms, opt-outs. */
+  removal: boolean
+  /** How the plan is paid. A monthly plan works at the monthly pace (config.ts); null (no bought plan) is the yearly pace. */
+  period: 'monthly' | 'yearly' | null
+}
 
 export interface AgentRunnerDeps {
   store: Store
@@ -26,9 +42,11 @@ export interface AgentRunnerDeps {
   now?: () => number
   /**
    * Does this profile's plan include removal? The API passes its billing check (apps/api/src/billing.ts). Absent:
-   * always (self-hosted, tests). Without it a turn only sets unverified mail aside, and every removal tool refuses.
+   * always (self-hosted, tests). Without it a turn only files what brokers answer, and every tool that sends refuses.
    */
   removal?: (userId: string) => Promise<boolean>
+  /** The same check with how the plan is paid, which sets the pace. Wins over `removal` when both are given. */
+  plan?: (userId: string) => Promise<PlanStanding>
 }
 
 const HOUR = 3_600_000
@@ -63,6 +81,11 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       description: d.description,
       schema: d.schema,
       async execute(raw: unknown): Promise<{ ok: boolean; result: string }> {
+        // The person deleted their account while this turn ran: stop here, start nothing, record nothing.
+        if (turn.gone || !(await store.getProfile(turn.userId))) {
+          turn.gone = true
+          return { ok: false, result: 'This customer no longer exists. Stop now.' }
+        }
         const parsed = d.schema.safeParse(raw ?? {})
         let out: ToolRun
         if (!parsed.success) {
@@ -111,10 +134,50 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
     }
   }
 
+  /**
+   * Replies filed while the agent was on hold are acted on first, by code and before any deadline: the letter, form
+   * or link the answer calls for. A filed `unclear` is left for the model to read again with the stronger model behind it.
+   */
+  async function applyFiled(turn: Turn) {
+    for (const m of await store.unhandledInbound(turn.userId)) {
+      if (!m.authentic || !m.ref || isPeopleSearchRef(m.ref) || !m.classifiedAs || m.classifiedAs === 'unclear') continue
+      try {
+        const r = await applyReply(turn, { id: m.id, ref: m.ref, mail: m.mail }, m.classifiedAs, m.quote ?? '')
+        await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_applied', ref: r.ref, summary: `${r.broker} had replied (${m.classifiedAs.replace(/_/g, ' ')}) while your agent was on hold. Request is now ${r.to.replace(/_/g, ' ')}.${r.outcome ? ' ' + r.outcome.charAt(0).toUpperCase() + r.outcome.slice(1) + '.' : ''}` })
+      } catch (err) {
+        // Its request or broker is gone (the list was refreshed): nothing to act on, and nothing to read again.
+        await store.markHandled(turn.userId, m.id)
+        await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_dropped', ref: m.ref, summary: 'A reply filed earlier could not be matched to a request any more.', data: { error: err instanceof Error ? err.message : String(err) } })
+      }
+    }
+  }
+
+  /** One model run, and its cost into the spend ledger. */
+  async function modelRun(turn: Turn, run: HarnessRun): Promise<HarnessResult> {
+    const res = await harness.run(run)
+    if (res.steps > 0 || res.costUsd > 0) await store.addSpend?.(turn.userId, { kind: 'turn', model: res.model, usd: res.costUsd, outcome: res.stop, steps: res.steps })
+    return res
+  }
+
+  /**
+   * When to try again after a turn was cut short (model error, step or cost limit): 1, 2, 4 hours and so on, and after
+   * `earlyStopsPerDay` in 24 hours not at all. The daily check is then the next try, so a stuck customer costs a few
+   * turns a day, not twenty-four.
+   */
+  async function retryAfterEarlyStop(turn: Turn): Promise<number | null> {
+    if (!store.countEvents) return turn.now + HOUR
+    const since = turn.now - DAY
+    const stops = (await store.countEvents(turn.userId, 'agent_error', since)) + (await store.countEvents(turn.userId, 'agent_budget', since))
+    if (stops >= config.earlyStopsPerDay) return null
+    return turn.now + HOUR * 2 ** Math.max(0, stops - 1)
+  }
+
   /** Passed deadlines: reminders, final notices and complaints come from `core`, not from the model. */
   async function runDeadlines(turn: Turn) {
+    // A broker whose reply is waiting to be read has answered: no reminder tells it that it did not.
+    const answered = new Set((await store.unhandledInbound(turn.userId)).filter((m) => m.authentic && m.ref).map((m) => m.ref))
     for (const r of await store.listRequests(turn.userId)) {
-      if (CLOSED.has(r.state) || r.dueAt === undefined || r.dueAt > turn.now) continue
+      if (CLOSED.has(r.state) || r.dueAt === undefined || r.dueAt > turn.now || answered.has(r.ref)) continue
       const t = transition(r, { type: 'deadline', at: turn.now })
       if (!t.effects.length) continue
       const ctx = effectContext(turn, r, false)
@@ -137,35 +200,60 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       if (!profile) throw new Error(`No customer ${userId}`)
       const toolCalls: AgentTurnResult['toolCalls'] = []
       const now = clock()
-      if (profile.paused) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
 
-      const removal = deps.removal ? await deps.removal(userId) : true
+      const plan: PlanStanding = deps.plan ? await deps.plan(userId) : { removal: deps.removal ? await deps.removal(userId) : true, period: null }
+      const hold = profile.paused ? 'paused' : plan.removal ? null : 'no_plan'
+      const removal = hold === null
+      const budget = () => checkBudget(store, config.caps, userId, clock())
       const turn: Turn = {
         userId,
         store,
         mail: deps.mail,
         browser: deps.browser,
         brokers,
-        config,
+        // A plan paid by the month works at the monthly pace (docs/billing.md, "Pacing").
+        config: plan.period === 'monthly' ? { ...config, lettersPerDay: config.lettersPerDayMonthly, formsPerDay: config.formsPerDayMonthly } : config,
         profile,
         now,
         seen: new Map(),
         handled: new Set(),
         setAside: {},
-        escalate: config.modelStrong !== config.model ? new Set() : null,
+        // The second reading by the stronger model is for a working agent; on hold the cheap model files and that is all.
+        escalate: removal && config.modelStrong !== config.model ? new Set() : null,
         only: null,
         wakes: [],
         asked: 0,
         removal,
+        ...(hold ? { hold } : {}),
+        overBudget: async () => (await budget()).stop !== null,
       }
 
       await setAsideUnverified(turn)
-      // No plan: no reminders, final notices or complaints (they are letters) and no model run. Nothing is lost:
-      // deadlines and approved opt-outs are still due when a plan starts (the API wakes the agent then).
-      if (!removal) {
-        await store.addEvent(userId, { actor: 'system', kind: 'agent_no_plan', ref: null, summary: 'Your agent did not send anything: removal needs a paid plan.' })
-        return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
+      const spent = await budget()
+      const ai = spent.stop === null
+      if (!ai) await noteBudgetStop(store, userId, spent, now)
+
+      // On hold: requests keep their state and nothing is sent. No reminders, final notices or complaints (they are
+      // letters), no forms, no opt-outs. What brokers answer is still filed, by the cheap model only, so the person
+      // sees the outcome of what was already sent; deadlines and approved opt-outs are due again when work resumes.
+      if (hold) {
+        const waiting = (await computeDue(turn)).inbox
+        if (!waiting || !ai) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
+        const res = await modelRun(turn, {
+          model: config.model,
+          system: systemPrompt(),
+          prompt: `New mail arrived. This customer's agent is on hold (${hold === 'paused' ? 'they paused it' : 'no plan covers removal'}), so nothing may be sent. ${waiting} verified broker ${waiting === 1 ? 'reply is' : 'replies are'} waiting: call read_inbox, then record_reply for each, then stop. Code files them and acts when work resumes.`,
+          tools: wrap(HOLD_TOOLS, turn, toolCalls),
+          maxSteps: Math.min(config.maxSteps, 4 + 2 * waiting),
+          maxToolCalls: Math.min(config.maxSteps, 4 + 2 * waiting),
+          maxCostUsd: config.maxCostUsd,
+          onRejected: rejected(turn, toolCalls),
+        })
+        await noteStop(turn, res)
+        return { userId, trigger, toolCalls, model: res.model, costUsd: res.costUsd, nextWakeAt: null }
       }
+
+      await applyFiled(turn)
       await runDeadlines(turn)
 
       const models: string[] = []
@@ -173,8 +261,13 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       let stoppedEarly = false
       const due = await computeDue(turn)
       const userNote = trigger.type === 'user' && !!trigger.note
-      if (hasWork(due) || userNote) {
-        const res = await harness.run({
+      if (!ai) {
+        // Over the spend cap: no model, no browser. First letters need neither (code picks the brokers and writes
+        // them), so they still go out; replies, forms and opt-outs wait for room under the cap.
+        const letters = due.approved ? Math.min(due.lettersLeftToday, due.notContacted + due.drafts.length) : 0
+        if (letters > 0) await wrap(ALL_TOOLS.filter((t) => t.name === 'send_letters'), turn, toolCalls)[0]!.execute({ count: letters })
+      } else if (hasWork(due) || userNote) {
+        const res = await modelRun(turn, {
           model: config.model,
           system: systemPrompt(),
           prompt: `${describeTrigger(trigger)}\n\nWhat is due now (the same as next_steps):\n${describeDue(turn, due)}`,
@@ -193,18 +286,18 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // Second reading of unclear replies by the stronger model; whatever is still unclear goes to the customer.
       const unclear = [...(turn.escalate ?? [])].filter((id) => !turn.handled.has(id))
       if (unclear.length) {
-        const budget = config.maxCostUsd - (costUsd ?? 0)
-        if (budget > 0) {
+        const left = config.maxCostUsd - (costUsd ?? 0)
+        if (left > 0 && !(await turn.overBudget!())) {
           turn.escalate = null
           turn.only = new Set(unclear)
-          const res = await harness.run({
+          const res = await modelRun(turn, {
             model: config.modelStrong,
             system: strongSystemPrompt(),
             prompt: `Read these ${unclear.length} repl${unclear.length === 1 ? 'y' : 'ies'} again: ${unclear.join(', ')}. Call read_inbox to see them.`,
             tools: wrap(STRONG_TOOLS, turn, toolCalls),
             maxSteps: Math.min(config.maxSteps, 4 + 3 * unclear.length),
             maxToolCalls: Math.min(config.maxSteps, 4 + 3 * unclear.length),
-            maxCostUsd: budget,
+            maxCostUsd: left,
             onRejected: rejected(turn, toolCalls),
           })
           models.push(res.model)
@@ -219,10 +312,13 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         }
       }
 
-      // Next wake-up: soon if the model was cut short, tomorrow morning if first letters remain.
+      // A reply read this turn may leave its request past due (an acknowledgement, then nothing): the deadline runs now.
+      await runDeadlines(turn)
+
+      // Next wake-up: soon if the model was cut short (backing off), tomorrow morning if first letters remain.
       const after = await computeDue(turn)
       let followUp: number | null = null
-      if (stoppedEarly) followUp = now + HOUR
+      if (stoppedEarly) followUp = await retryAfterEarlyStop(turn)
       else if (after.approved && after.notContacted + after.drafts.length + after.forms.length + after.formsWaiting > 0) followUp = dayStart(now) + DAY + DAILY_TICK_UTC_HOUR * HOUR
       if (followUp !== null && !turn.wakes.some((w) => w > now && w <= followUp!)) {
         await store.scheduleWake(userId, followUp, { type: 'tick' })

@@ -33,8 +33,29 @@ export function formRetryAt(attempts: readonly FormAttempt[], ref: string): numb
   return rounds === 0 ? null : last + FORM_RETRY_DAYS[Math.min(rounds, FORM_RETRY_DAYS.length) - 1]! * DAY
 }
 
+/** What the ledger takes for one model run or browser run (packages/db/src/spend.ts). */
+export interface SpendEntry {
+  kind: 'turn' | 'form' | 'scan' | 'research' | 'opt_out'
+  model: string
+  usd: number
+  estimated?: boolean
+  ref?: string | null
+  target?: string | null
+  outcome?: string | null
+  steps?: number
+}
+
 /** Optional store methods the agent uses when present. See the report: these belong in the Store contract. */
 export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
+  /** `classifiedAs` marks a reply filed while the agent was on hold: classified, its answer still to come. */
+  unhandledInbound(userId: string): Promise<{ id: string; ref: string | null; mail: InboundMail; authentic: boolean; reason?: string; classifiedAs?: ReplyKind; quote?: string }[]>
+  /** The spend ledger: what a model run cost, what a browser run cost, and the sums the caps are checked against. */
+  addSpend?(userId: string, e: SpendEntry): Promise<void>
+  addBrowserSpend?(userId: string, kind: SpendEntry['kind'], run: { outcome: string; model: string; steps: number; costUsd?: number | undefined }, extra?: { ref?: string | null; target?: string | null }): Promise<number>
+  spentSince?(userId: string, since: number): Promise<number>
+  spentByAllSince?(since: number): Promise<number>
+  /** Events of one kind for a profile since a time (how often a turn was cut short today). */
+  countEvents?(userId: string, kind: string, since: number): Promise<number>
   /** Save what an inbound message was classified as (and the quote that justifies it). */
   classifyMessage?(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
   /** Open "Needs you" tasks, so the agent does not retry what it already handed to the customer. */
@@ -74,10 +95,16 @@ export interface Turn {
   wakes: number[]
   asked: number
   /**
-   * The customer's plan includes removal (letters, web forms, people-search opt-outs). False without a paid plan when
-   * the API enforces billing: every removal tool then refuses (tools.ts `removalTool`).
+   * New work may be sent: letters, web forms, people-search opt-outs. False while the agent is on hold (`hold`): every
+   * tool that sends refuses (tools.ts `removalTool`), and `record_reply` only files what brokers answer.
    */
   removal: boolean
+  /** Why the agent is on hold, for the wording: the person paused it, or no plan covers removal. */
+  hold?: 'paused' | 'no_plan'
+  /** True when this profile, or the whole service today, is over its spend cap: no browser run is started. */
+  overBudget?: () => Promise<boolean>
+  /** Set when the profile was deleted while the turn ran: every further tool call stops at once. */
+  gone?: boolean
 }
 
 export const dayStart = (ms: number) => ms - (ms % DAY)
@@ -142,6 +169,9 @@ async function peopleSearchDue(turn: Turn, inbound: { id: string; ref: string | 
   return { psMode, optOuts, psMail }
 }
 
+/** On hold, a reply that was already classified waits for its answer: it is not read again until work resumes. */
+export const filedOnHold = (turn: Pick<Turn, 'removal'>, m: { classifiedAs?: ReplyKind }): boolean => !turn.removal && !!m.classifiedAs
+
 function hasFormUrl(turn: Turn, r: Request): boolean {
   const b = turn.brokers.get(r.brokerId)
   return !!(b?.privacyUrl ?? b?.website)
@@ -174,7 +204,7 @@ export async function computeDue(turn: Turn): Promise<Due> {
     lettersLeftToday: Math.max(0, turn.config.lettersPerDay - sent),
     notContacted: turn.brokers.emailable(turn.profile.jurisdiction).filter((b) => !contacted.has(b.id)).length,
     drafts: requests.filter((r) => r.state === 'draft' && r.channel === 'email'),
-    inbox: inbound.filter((m) => m.authentic && m.ref && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id)).length,
+    inbox: inbound.filter((m) => m.authentic && m.ref && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id) && !filedOnHold(turn, m)).length,
     forms,
     formsWaiting: approved ? firstForms.length + requests.filter((r) => r.state === 'form_needed').length : 0,
     verify: requests.filter((r) => r.state === 'verify_needed' && !waitingOnCustomer.has(r.ref)),
@@ -296,4 +326,26 @@ export async function applyReply(turn: Turn, item: InboxItem, kind: ReplyKind, q
   await turn.store.markHandled(turn.userId, item.id)
   turn.handled.add(item.id)
   return { ref: request.ref, broker: ctx.broker.name, from: request.state, to: t.request.state, outcome: describeOutcomes(outcomes) }
+}
+
+/**
+ * On hold (paused, or no plan): the reply is filed and nothing is sent. An answer that closes the request, or changes
+ * nothing, is recorded now. One that calls for a letter, a form, a link or the customer is kept with its
+ * classification and acted on by code the moment work resumes, before any deadline runs, so a broker that answered is
+ * never told it did not.
+ */
+export async function fileReply(turn: Turn, item: InboxItem, kind: ReplyKind, quote: string): Promise<ReplyApplied & { waiting: boolean }> {
+  const request = await turn.store.getRequest(turn.userId, item.ref)
+  if (!request) throw new Error(`No request ${item.ref} for this customer.`)
+  const ctx = effectContext(turn, request, false)
+  if (!ctx) throw new Error(`Unknown broker ${request.brokerId}.`)
+  const t = transition(request, { type: 'reply', at: turn.now, kind })
+  const quiet = t.effects.every((e) => e.type === 'schedule' || e.type === 'cancel_schedule')
+  await turn.store.classifyMessage?.(turn.userId, item.id, kind, quote)
+  turn.handled.add(item.id)
+  if (!quiet) return { ref: request.ref, broker: ctx.broker.name, from: request.state, to: request.state, outcome: '', waiting: true }
+  await turn.store.saveRequest(turn.userId, t.request)
+  const outcomes = await applyEffects(t.effects, { ...ctx, request: t.request })
+  await turn.store.markHandled(turn.userId, item.id)
+  return { ref: request.ref, broker: ctx.broker.name, from: request.state, to: t.request.state, outcome: describeOutcomes(outcomes), waiting: false }
 }

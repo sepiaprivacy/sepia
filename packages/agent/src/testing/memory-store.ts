@@ -3,7 +3,7 @@
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, SearchHintsInput, Task } from '@sepia/contracts'
 import { authenticate, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
 import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
-import type { AgentStore } from '../turn.ts'
+import type { AgentStore, SpendEntry } from '../turn.ts'
 
 export type StoredProfile = Profile & { userId: string; firstLettersApprovedAt: number | null; paused: boolean }
 
@@ -34,6 +34,8 @@ export interface MemoryStore extends AgentStore {
   tasks: (Task & { userId: string })[]
   events: StoredEvent[]
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
+  /** The spend ledger: one entry per model run and per browser run that used a model. */
+  spend: (SpendEntry & { userId: string; at: number })[]
   /** People-search: listings per user, opt-out runs, and the mode per user (default dry_run). */
   listings: (AgentListing & { userId: string; taskId?: string | null; needs?: ListingNeeds | null })[]
   optOutRuns: { id: string; userId: string; listingId: string; kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }[]
@@ -70,6 +72,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     tasks: [],
     events: [],
     wakes: [],
+    spend: [],
     listings: [],
     optOutRuns: [],
     siteStats: [],
@@ -155,7 +158,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     async unhandledInbound(userId) {
       return store.messages
         .filter((m) => m.userId === userId && m.direction === 'in' && !m.handled)
-        .map((m) => ({ id: m.id, ref: m.ref, mail: clone(m.mail as InboundMail), authentic: m.authentic, ...(m.reason ? { reason: m.reason } : {}) }))
+        .map((m) => ({ id: m.id, ref: m.ref, mail: clone(m.mail as InboundMail), authentic: m.authentic, ...(m.reason ? { reason: m.reason } : {}), ...(m.classifiedAs ? { classifiedAs: m.classifiedAs } : {}), ...(m.quote ? { quote: m.quote } : {}) }))
     },
     async markHandled(userId, messageId) {
       const m = store.messages.find((x) => x.userId === userId && x.id === messageId)
@@ -189,6 +192,25 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     },
     async scheduleWake(userId, at, trigger) {
       store.wakes.push({ userId, at, trigger: clone(trigger) })
+    },
+    async countEvents(userId, kind, since) {
+      return store.events.filter((e) => e.userId === userId && e.kind === kind && e.at >= since).length
+    },
+    async addSpend(userId, e) {
+      store.spend.push({ ...clone(e), userId, at: clock() })
+    },
+    async addBrowserSpend(userId, kind, run, extra = {}) {
+      // As packages/db/src/spend.ts: the run's own figure, else an estimate of 1 cent a model step.
+      if (!run.model || (run.costUsd === undefined && run.steps <= 0)) return 0
+      const usd = run.costUsd ?? run.steps * 0.01
+      store.spend.push({ kind, model: run.model, usd, estimated: run.costUsd === undefined, outcome: run.outcome, steps: run.steps, ...extra, userId, at: clock() })
+      return usd
+    },
+    async spentSince(userId, since) {
+      return store.spend.filter((x) => x.userId === userId && x.at >= since).reduce((n, x) => n + x.usd, 0)
+    },
+    async spentByAllSince(since) {
+      return store.spend.filter((x) => x.at >= since).reduce((n, x) => n + x.usd, 0)
     },
   }
   return store
