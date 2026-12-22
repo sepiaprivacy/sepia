@@ -15,8 +15,18 @@ export interface AgentConfig {
   /** FORMS_PER_DAY: broker web forms tried per customer per day, first contacts and retries together. */
   formsPerDay: number
   browserUrl: string
-  /** BROWSER_MODEL_STRONG: the browser model for the second try at a form that failed. Unset: the service's default. */
+  /**
+   * BROWSER_MODEL_STRONG: the browser model for the second try at a form that failed. Unset: there is no second try
+   * in the same turn for a broker form (the same model would only fail the same way).
+   */
   browserModelStrong: string | undefined
+  /** BROWSER_QUEUE_WAIT_SECONDS: how long the browser service lets a job wait for a browser (the same setting it reads). */
+  browserQueueWaitSeconds: number
+  /**
+   * AUTHORIZED_AGENT_NAME: who submits web forms for the customer, as their signed authorization names it. Undefined
+   * with MODE=self: someone running Sepia for themself signed nothing and submits as the consumer.
+   */
+  agentName: string | undefined
   openrouterApiKey: string | undefined
 }
 
@@ -42,6 +52,8 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
     formsPerDay: int(env.FORMS_PER_DAY, 5, 0, 100),
     browserUrl: (env.BROWSER_URL?.trim() || 'http://localhost:8790').replace(/\/+$/, ''),
     browserModelStrong: env.BROWSER_MODEL_STRONG?.trim() || undefined,
+    browserQueueWaitSeconds: int(env.BROWSER_QUEUE_WAIT_SECONDS, 120, 0, 3600),
+    agentName: env.MODE?.trim().toLowerCase() === 'self' ? undefined : env.AUTHORIZED_AGENT_NAME?.trim() || 'Sepia Privacy',
     openrouterApiKey: env.OPENROUTER_API_KEY?.trim() || undefined,
   }
 }

@@ -8,6 +8,7 @@ import { z } from 'zod/v4'
 import { createBrokerDirectory, type BrokerDirectory } from './brokers.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, describeOutcomes } from './effects.ts'
+import { settleForms } from './forms.ts'
 import { createPiHarness, type AgentHarness, type HarnessResult, type HarnessTool } from './harness.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
 import { ALL_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
@@ -149,6 +150,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         config,
         profile,
         now,
+        startedAt: Date.now(),
         seen: new Map(),
         handled: new Set(),
         setAside: {},
@@ -167,6 +169,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
       }
       await runDeadlines(turn)
+      // Stored confirmation links are opened and used-up form ladders are handed to the operator by code (forms.ts).
+      await settleForms(turn)
 
       const models: string[] = []
       let costUsd: number | null = null
