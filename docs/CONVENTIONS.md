@@ -44,6 +44,11 @@
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. Required in cloud when `BILLING_MODE=live` |
 | `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404. Required in cloud when live |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider |
+| `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. docs/deploy.md "Waitlist" |
+| `SITE_ORIGIN` | api | Marketing site origin(s) allowed to call `/api/waitlist`, comma-separated (default `https://sepiaprivacy.com`; plus localhost:4321 outside cloud) |
+| `PUBLIC_WAITLIST` | site (build) | `true` (default): sign-up CTAs open the waitlist form, Sign in hidden \| `false`: they link to the app |
+| `PUBLIC_API_URL` | site (build) | API the waitlist form posts to (default `https://api.sepiaprivacy.com`; `http://localhost:8787` in `astro dev`) |
+| `EXPO_PUBLIC_WAITLIST` | app | `true`: /register shows the waitlist without asking the API (otherwise `GET /api/waitlist/status` decides) |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
 | `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |
@@ -62,6 +67,7 @@
 - `apps/api`: `pnpm --filter @sepia/api marketing preview|test|send|segments|status ...` (operator only, docs/marketing.md)
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
+- `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
 - `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @sepia/app web` / `ios` / `android`; `expo export -p web` builds the static web app
 
 ## Rules

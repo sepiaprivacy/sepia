@@ -4,7 +4,7 @@ import PageHead from '../components/PageHead.astro'
 import Cta from '../components/Cta.astro'
 import GitHubMark from '../components/GitHubMark.astro'
 import { PLANS } from '@sepia/brand'
-import { REPO_URL, links } from '../lib/site'
+import { REPO_URL, cta } from '../lib/site'
 
 const single = PLANS.find((p) => p.id === 'sepia')!
 
@@ -21,7 +21,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
   <PageHead label="Self-host · MIT licensed" shape="terminal" title="Run the whole thing yourself. Free." lede="The agent, the letters, the deadline engine and the dashboard are open source under the MIT license. On your own computer, letters go out from your own mailbox, forms are filled from your own connection, and nobody else ever sees your data.">
     <div class="acts">
       <a class="btn btn--ink" href={REPO_URL} target="_blank" rel="noopener noreferrer"><GitHubMark size={15} />Get it on GitHub</a>
-      <a class="btn btn--ghost" href={links.audit}>Try the hosted audit</a>
+      <a class="btn btn--ghost" {...cta('site-self-host')}>Try the hosted audit</a>
     </div>
   </PageHead>
 

@@ -16,6 +16,21 @@ export const links = {
   repo: REPO_URL,
 }
 
+// ── Waitlist (docs/deploy.md "Waitlist") ──
+/** The API; the waitlist form posts to it. PUBLIC_API_URL wins; otherwise the dev server or production. */
+export const API_URL = (import.meta.env.PUBLIC_API_URL || (import.meta.env.DEV ? 'http://localhost:8787' : `https://api.${brand.domain}`)).replace(/\/$/, '')
+/** Sign-ups closed: every sign-up CTA opens the waitlist form and "Sign in" is hidden. PUBLIC_WAITLIST=false opens them. */
+export const WAITLIST = import.meta.env.PUBLIC_WAITLIST !== 'false'
+
+/**
+ * Attributes for a sign-up CTA (spread onto the <a>). Open: the app's register link. Waitlist: the /waitlist page,
+ * which components/Waitlist.astro opens as a dialog instead when JavaScript runs. `source` says where it was clicked.
+ */
+export function cta(source: string, plan?: PlanInfo['id']): Record<string, string> {
+  if (!WAITLIST || plan === 'self') return { href: plan ? links.register(plan) : links.audit }
+  return { href: `/waitlist${plan ? `?plan=${plan}` : ''}`, 'data-waitlist': source, ...(plan ? { 'data-plan': plan } : {}) }
+}
+
 export const nav = [
   { href: '/how-it-works', label: 'How it works' },
   { href: '/pricing', label: 'Pricing' },

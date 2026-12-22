@@ -7,10 +7,10 @@
 // Core does not depend on the catalog: callers pass the sites in (`@sepia/broker-data/people-search` `fieldSites()`,
 // or the app's generated copy).
 
-export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'birthYear' | 'birthDate' | 'inviteEmail' | 'productUpdates'
+export type PersonalFieldId = 'legalName' | 'emails' | 'place' | 'jurisdiction' | 'phones' | 'otherNames' | 'pastCities' | 'relatives' | 'birthYear' | 'birthDate' | 'inviteEmail' | 'productUpdates' | 'waitlistEmail'
 
 /** What a piece of information is used for. */
-export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'invitation' | 'product_updates'
+export type FieldUse = 'letters' | 'search' | 'matching' | 'opt_out_forms' | 'invitation' | 'product_updates' | 'waitlist'
 
 /**
  * A birth detail a people-search site's opt-out will not proceed without. `birthDate` means the full date; a site that
@@ -51,13 +51,14 @@ export const FIELD_USE_LABEL: Record<FieldUse, string> = {
   opt_out_forms: 'opt-out forms',
   invitation: 'your household invitation',
   product_updates: 'optional product updates',
+  waitlist: 'telling you when Sepia opens',
 }
 
 const STORED = 'Encrypted before it is stored. In your data export; deleted with your account.'
 const NOT_SENT = 'Never sent anywhere. Your agent compares it with listings on its own side.'
 
 /** The order fields appear in on the "What we do with your information" screen. */
-export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'birthYear', 'birthDate', 'inviteEmail', 'productUpdates']
+export const PERSONAL_FIELD_IDS: readonly PersonalFieldId[] = ['legalName', 'emails', 'place', 'jurisdiction', 'phones', 'otherNames', 'pastCities', 'relatives', 'birthYear', 'birthDate', 'inviteEmail', 'productUpdates', 'waitlistEmail']
 
 /** "A", "A and B", "A, B and C". */
 export function listNames(names: readonly string[]): string {
@@ -202,6 +203,16 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       required: false,
       withoutIt: 'You get no product email. Sign-in links and news about your own requests still arrive.',
       storage: 'Kept as proof of your choice: when and where you made it and the wording you saw. Encrypted where it holds your IP address and browser. In your data export; deleted with your account.',
+    }),
+    waitlistEmail: f({
+      id: 'waitlistEmail',
+      label: 'Waitlist email',
+      why: 'Used to tell you when Sepia opens. It is never sent to brokers.',
+      usedFor: ['waitlist'],
+      sentTo: [],
+      required: true,
+      withoutIt: 'Sepia cannot tell you when it opens.',
+      storage: 'Encrypted before it is stored. Deleted when you ask (privacy@sepiaprivacy.com), or with your account.',
     }),
   }
 }

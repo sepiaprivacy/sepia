@@ -724,3 +724,39 @@ export const MARKETING_ROUTES = {
   setMarketingConsent: 'POST /api/marketing/consent', // MarketingConsentInput -> MarketingConsent
   marketingUnsubscribe: 'POST /api/marketing/unsubscribe', // ?token= (no sign-in; GET too: the link in every email)
 } as const
+
+// ───────────────────────────── Waitlist: sign-ups closed until launch ─────────────────────────────
+//
+// WAITLIST_MODE (env): on (default in cloud) = new accounts cannot be created and the site and app collect emails
+// instead; off (default in dev and self) = sign-ups open. Both routes are public (no session). POST answers the same
+// `{ ok: true }` for a new address, an address already on the list and a filled honeypot, so it never reveals who is
+// on the list. Errors: `invalid_input` (400), `forbidden_origin` (403), `payload_too_large` (413), `rate_limited` (429).
+// A form post (application/x-www-form-urlencoded, the site without JavaScript) gets a 303 back to the site instead.
+
+export const WaitlistPlan = z.enum(['free', 'sepia', 'family'])
+export type WaitlistPlan = z.infer<typeof WaitlistPlan>
+
+export const WaitlistInput = z.object({
+  email: z.string().trim().max(254).email(),
+  /** The plan they were looking at, from a pricing CTA. */
+  plan: WaitlistPlan.optional(),
+  /** Where they signed up: `site-hero`, `site-pricing`, `app-register`… */
+  source: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional(),
+  /** Honeypot: hidden from people, filled by bots. Anything in it: accepted and dropped. */
+  website: z.string().max(2000).optional(),
+})
+export type WaitlistInput = z.infer<typeof WaitlistInput>
+
+export interface WaitlistJoined {
+  ok: true
+}
+
+export interface WaitlistStatus {
+  /** true: sign-ups are open (WAITLIST_MODE=off). false: show the waitlist form. */
+  open: boolean
+}
+
+export const WAITLIST_ROUTES = {
+  waitlistStatus: 'GET /api/waitlist/status', // -> WaitlistStatus (public)
+  joinWaitlist: 'POST /api/waitlist', // WaitlistInput -> WaitlistJoined (public; CORS: SITE_ORIGIN and the app)
+} as const

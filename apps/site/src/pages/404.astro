@@ -1,6 +1,6 @@
 ---
 import Base from '../layouts/Base.astro'
-import { links } from '../lib/site'
+import { cta } from '../lib/site'
 ---
 
 <Base title="Page not found" description="This page doesn't exist on Sepia Privacy." noindex>
@@ -10,7 +10,7 @@ import { links } from '../lib/site'
       <h1 class="h1">We looked everywhere. This page isn’t here.</h1>
       <p class="lede">Which, for once, is not what a broker told us about you. Try the home page, or start the free audit.</p>
       <div class="nf__acts">
-        <a class="btn btn--ink" href={links.audit}>Run free audit</a>
+        <a class="btn btn--ink" {...cta('site-404')}>Run free audit</a>
         <a class="btn btn--ghost" href="/">Home</a>
       </div>
     </div>

@@ -1,7 +1,7 @@
 ---
 import Mark from './Mark.astro'
 import GitHubMark from './GitHubMark.astro'
-import { links, nav } from '../lib/site'
+import { WAITLIST, cta, links, nav } from '../lib/site'
 import { coverage } from '../lib/registry'
 
 const year = new Date().getUTCFullYear()
@@ -19,13 +19,13 @@ const year = new Date().getUTCFullYear()
           <p class="label ftr__h">Product</p>
           <ul>
             {nav.map((n) => <li><a href={n.href}>{n.label}</a></li>)}
-            <li><a href={links.audit}>Free audit</a></li>
+            <li><a {...cta('site-footer')}>Free audit</a></li>
           </ul>
         </div>
         <div>
           <p class="label ftr__h">Account</p>
           <ul>
-            <li><a href={links.signIn}>Sign in</a></li>
+            {!WAITLIST && <li><a href={links.signIn}>Sign in</a></li>}
             <li><a href={links.repo} target="_blank" rel="noopener noreferrer" aria-label="GitHub (opens in a new tab)" class="ftr__gh"><GitHubMark size={14} />GitHub</a></li>
             <li><a href="/privacy">Privacy</a></li>
             <li><a href="/terms">Terms</a></li>

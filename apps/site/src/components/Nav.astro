@@ -3,7 +3,7 @@
 // shadow that reads on paper. Mark, mono links, GitHub, sign in, and the audit as the one primary action.
 import Mark from './Mark.astro'
 import GitHubMark from './GitHubMark.astro'
-import { links, nav } from '../lib/site'
+import { WAITLIST, cta, links, nav } from '../lib/site'
 import { repoStars, compact } from '../lib/github'
 
 // The star count appears once there is one worth showing; a fresh repo just says GitHub.
@@ -30,18 +30,18 @@ const current = (href: string) => (path === href ? 'page' : path.startsWith(`${h
       <a class="nav__gh" href={links.repo} target="_blank" rel="noopener noreferrer" aria-label={ghLabel}>
         <GitHubMark size={14} /><span class="nav__gh-l">GitHub</span>{stars !== null && <span class="nav__gh-n num">{compact(stars)}</span>}
       </a>
-      <a class="nav__signin" href={links.signIn}>Sign in</a>
-      <a class="btn btn--paper nav__cta" href={links.audit}>Free audit</a>
+      {!WAITLIST && <a class="nav__signin" href={links.signIn}>Sign in</a>}
+      <a class="btn btn--paper nav__cta" {...cta('site-nav')}>Free audit</a>
       <details class="nav__menu" data-menu>
         <summary aria-label="Menu"><span class="nav__menu-l">Menu</span><span class="nav__plus" aria-hidden="true"></span></summary>
         <div class="nav__sheet">
           <nav aria-label="Mobile">
             <a href="/" aria-current={path === '/' ? 'page' : undefined}>Home</a>
             {nav.map((n) => <a href={n.href} aria-current={current(n.href)}>{n.label}</a>)}
-            <a href={links.signIn}>Sign in</a>
+            {!WAITLIST && <a href={links.signIn}>Sign in</a>}
             <a href={links.repo} target="_blank" rel="noopener noreferrer" class="nav__sheet-gh" aria-label={ghLabel}><GitHubMark size={20} />GitHub{stars !== null && <span class="label num">{compact(stars)} stars</span>}</a>
           </nav>
-          <a class="btn btn--paper" href={links.audit}>Run free audit</a>
+          <a class="btn btn--paper" {...cta('site-nav')}>Run free audit</a>
         </div>
       </details>
     </div>

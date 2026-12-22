@@ -364,3 +364,23 @@ export const billingEvents = pgTable('billing_events', {
   at: ms('at').notNull(),
   receivedAt: ms('received_at').notNull(),
 }, (t) => [index('billing_events_user').on(t.userId)])
+
+// ───────────── Waitlist: sign-ups closed until launch (docs/deploy.md "Waitlist") ─────────────
+
+/**
+ * One row per email address that asked to be told when Sepia opens. The address is encrypted; `email_hash` (an HMAC
+ * of the trimmed, lower-cased address, crypto.ts `digest`) finds it again for dedupe and deletion without decrypting.
+ */
+export const waitlist = pgTable('waitlist', {
+  id: text('id').primaryKey(),
+  emailHash: text('email_hash').notNull(),
+  email: text('email').notNull(), // PII
+  plan: text('plan').$type<'free' | 'sepia' | 'family'>(),
+  /** Where they signed up: site-hero, site-pricing, app-register… */
+  source: text('source'),
+  createdAt: ms('created_at').notNull(),
+  /** When Sepia emailed this address about the waitlist ("you're on the list"). Unused until that email exists. */
+  notifiedAt: ms('notified_at'),
+  /** When the operator invited them (`pnpm --filter @sepia/api waitlist invite <n>`). Marks only; sends nothing yet. */
+  invitedAt: ms('invited_at'),
+}, (t) => [uniqueIndex('waitlist_email_hash').on(t.emailHash), index('waitlist_created').on(t.createdAt)])

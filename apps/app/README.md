@@ -18,6 +18,7 @@ EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app web        # http://localhost:80
 # (or open http://localhost:8081/?demo=dashboard on web)
 EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MOCK_START=dashboard pnpm --filter @sepia/app web
 # Try accepting an invite: http://localhost:8081/invite?token=demo-invite-7Kq2xP9mW4rT
+# The waitlist on /register (sign-ups closed): http://localhost:8081/register?waitlist=on (or EXPO_PUBLIC_WAITLIST=true)
 # Self-hosted mode: no sign-in, no authorization step
 EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MODE=self pnpm --filter @sepia/app web
 

@@ -10,6 +10,6 @@ export default defineConfig({
   server: { port: 4321 },
   devToolbar: { enabled: false },
   prefetch: false,
-  integrations: [sitemap({ filter: (page) => !/\/404$/.test(page) })],
+  integrations: [sitemap({ filter: (page) => !/\/(404|waitlist)$/.test(page) })],
   image: { responsiveStyles: false },
 })

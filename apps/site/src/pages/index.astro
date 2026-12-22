@@ -6,7 +6,7 @@ import Edge from '../components/Edge.astro'
 import PlanGrid from '../components/PlanGrid.astro'
 import Compare from '../components/Compare.astro'
 import AppUi from '../components/AppUi.astro'
-import { links, fmt, SITE_URL, yearlyPrice } from '../lib/site'
+import { cta, fmt, SITE_URL, yearlyPrice } from '../lib/site'
 import { registry, coverage, pct, CCPA_DAYS } from '../lib/registry'
 import { firstLetter, sentLabel, REF, profile, timeline } from '../lib/sample'
 import { faq } from '../lib/faq'
@@ -78,7 +78,7 @@ const subject = firstLetter.subject
           <h1 id="hero-h" class="hero__h">Disappear.<span>Let Sepia do the paperwork.</span></h1>
           <p class="lede hero__lede">Hundreds of companies buy and sell your name, address, phone number and relatives. Sepia is an AI agent that takes you off the market: legal letters from a private mailbox, broker forms filled, excuses answered, deadlines enforced. You get proof of every step.</p>
           <div class="hero__acts">
-            <a class="btn btn--ink" href={links.audit}>Run free audit</a>
+            <a class="btn btn--ink" {...cta('site-hero')}>Run free audit</a>
             <a class="btn btn--ghost" href="#how">How it works</a>
           </div>
         </div>
@@ -247,7 +247,7 @@ const subject = firstLetter.subject
       <h2 id="final-h" class="final__h">Be hard to find.</h2>
       <p class="lede">Start with the free audit. See every listing, with screenshots, before you pay anything.</p>
       <div class="final__acts">
-        <a class="btn btn--paper" href={links.audit}>Run free audit</a>
+        <a class="btn btn--paper" {...cta('site-final')}>Run free audit</a>
         <a class="btn btn--ghost" href="/pricing">See plans</a>
       </div>
     </div>

@@ -40,6 +40,10 @@ export interface Env {
     /** POSTMARK_BROADCAST_STREAM: webhook events from this stream are marketing events. */
     broadcastStream: string
   }
+  /** Waitlist (docs/deploy.md "Waitlist"). on: no new accounts, POST /api/waitlist collects emails. WAITLIST_MODE; on in cloud, off elsewhere. */
+  waitlistMode: 'on' | 'off'
+  /** Marketing site origins allowed to call /api/waitlist (SITE_ORIGIN, comma-separated; plus localhost outside cloud). */
+  siteOrigins: string[]
   /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
   raw: NodeJS.ProcessEnv
 }
@@ -85,6 +89,10 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   const automations = /^(on|1|true|yes)$/i.test(raw.MARKETING_AUTOMATIONS?.trim() ?? '')
   if (automations && mode === 'self') throw new Error('MARKETING_AUTOMATIONS is for the hosted service only (there is no marketing email in self mode)')
   if (automations && !postalAddress) throw new Error('MARKETING_AUTOMATIONS=on needs COMPANY_POSTAL_ADDRESS: every marketing email must carry the postal address')
+  const waitlistMode = raw.WAITLIST_MODE?.trim().toLowerCase() || (mode === 'cloud' ? 'on' : 'off')
+  if (waitlistMode !== 'on' && waitlistMode !== 'off') throw new Error(`WAITLIST_MODE must be on or off (got ${raw.WAITLIST_MODE})`)
+  const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
+  if (mode !== 'cloud') siteOrigins.push('http://localhost:4321', 'http://127.0.0.1:4321')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
   if (!encryptionKey) {
     // dev: a fixed throwaway key. self: generate one on first boot and keep it next to the data it protects.
@@ -117,6 +125,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
       betaFreeSegment: raw.MARKETING_BETA_FREE_SEGMENT === '1' || raw.MARKETING_BETA_FREE_SEGMENT === 'true',
       broadcastStream: raw.POSTMARK_BROADCAST_STREAM?.trim() || 'product-updates',
     },
+    waitlistMode: waitlistMode as Env['waitlistMode'],
+    siteOrigins,
     raw,
   }
 }

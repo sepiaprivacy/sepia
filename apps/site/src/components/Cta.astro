@@ -1,7 +1,7 @@
 ---
 // The close of an inner page: one line, two buttons, on ink.
 import Edge from './Edge.astro'
-import { links } from '../lib/site'
+import { cta } from '../lib/site'
 interface Props { title?: string; body?: string; secondary?: { href: string; label: string } }
 const {
   title = 'Start with the free audit.',
@@ -18,7 +18,7 @@ const {
       <p class="lede">{body}</p>
     </div>
     <div class="cta__acts">
-      <a class="btn btn--paper" href={links.audit}>Run free audit</a>
+      <a class="btn btn--paper" {...cta('site-cta')}>Run free audit</a>
       <a class="btn btn--ghost" href={secondary.href} {...(/^https?:/.test(secondary.href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{secondary.label}</a>
     </div>
   </div>
