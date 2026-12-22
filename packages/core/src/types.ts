@@ -59,6 +59,7 @@ export type RequestState =
   | 'form_needed' // broker insists on its web form
   | 'verify_needed' // broker sent a confirmation link or code
   | 'complaint_ready' // ignored or refused through every escalation
+  | 'stuck' // we could not finish this by ourselves; it is on the operator's list with a reason, not the person's
   | 'deleted' // broker confirmed deletion
   | 'no_record' // broker says it holds nothing on the person
   | 'opted_out' // broker opted the person out but did not confirm deletion
@@ -67,6 +68,22 @@ export type RequestState =
   | 'skipped' // the person chose not to write to this broker
 
 export const CLOSED: ReadonlySet<RequestState> = new Set(['deleted', 'no_record', 'not_a_broker', 'bounced', 'skipped'])
+
+/**
+ * Why a request is on the operator's list. Each is something Sepia could not do, said plainly: the person is not
+ * asked to do it, no deadline runs against the broker for it, and nothing is retried until the operator re-queues it.
+ */
+export type StuckReason =
+  | 'form_not_found' // no privacy request form at any address we have for the broker
+  | 'form_blocked' // the form wants a login, a payment or something else we do not give
+  | 'form_needs_detail' // the form requires a date of birth, phone number or address we were not given
+  | 'form_failing' // the form kept failing (a human check, site errors)
+  | 'form_unconfirmed' // sent more than once with no confirmation we could check
+  | 'id_demanded' // the form demands an identity document and the broker has no address to refuse it in writing
+  | 'verify_failed' // the broker's confirmation link could not be completed
+  | 'no_address' // the broker wants its form used and we have no address for one
+
+export const STUCK_REASONS: readonly StuckReason[] = ['form_not_found', 'form_blocked', 'form_needs_detail', 'form_failing', 'form_unconfirmed', 'id_demanded', 'verify_failed', 'no_address']
 
 /** The fixed set of things a broker reply can mean. The agent classifies; the code decides what happens. */
 export type ReplyKind =
@@ -102,6 +119,18 @@ export interface Request {
   /** Kinds of answer letters already sent, so the same excuse never gets the same answer twice. */
   answered: ReplyKind[]
   deletionChased: boolean
+  /** Set while `state` is `stuck`. */
+  stuckReason?: StuckReason
+  /**
+   * When the form or confirmation step last started over: the operator re-queued it, or the broker gave a new
+   * address. Tries before this are spent and do not count towards giving up.
+   */
+  retryFrom?: number
+  /**
+   * Addresses the broker itself gave in a verified reply for the next step (its form, or its confirmation link), best
+   * first. Each is https and on the broker's own domains; code checked that before it was stored.
+   */
+  links?: string[]
 }
 
 export type LetterKind =
@@ -115,17 +144,19 @@ export type LetterKind =
 
 export type Event =
   | { type: 'sent'; at: number; channel?: Channel }
-  | { type: 'reply'; at: number; kind: ReplyKind }
+  | { type: 'reply'; at: number; kind: ReplyKind; links?: string[] }
   | { type: 'bounced'; at: number; hasForm: boolean }
   | { type: 'form_submitted'; at: number }
   | { type: 'verified'; at: number }
   | { type: 'deadline'; at: number }
   | { type: 'skip'; at: number }
+  | { type: 'stuck'; at: number; reason: StuckReason }
+  | { type: 'retry'; at: number }
 
 export type Effect =
   | { type: 'send'; letter: LetterKind }
   | { type: 'schedule'; at: number }
   | { type: 'cancel_schedule' }
-  | { type: 'form'; reason: 'wants_form' | 'bounced' }
+  | { type: 'form'; reason: 'wants_form' | 'bounced' | 'retry' }
   | { type: 'verify' }
   | { type: 'task'; kind: 'unclear_reply' | 'complaint' | 'form_blocked'; note: string }

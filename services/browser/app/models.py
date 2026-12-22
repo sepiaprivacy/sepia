@@ -44,7 +44,7 @@ class FillRequest(BaseModel):
 	values: dict[str, str | list[str]]
 	goal: str
 	kind: JobKind = 'form'
-	jobKey: str | None = Field(default=None, min_length=8, max_length=120, pattern=r'^[A-Za-z0-9._:-]+$')
+	jobKey: str | None = Field(default=None, min_length=8, max_length=120, pattern=r'^[A-Za-z0-9_.:-]+$')
 	"""One key per attempt at one request. A second call with the same key joins the running job or gets its stored
 	result; it never starts the form again."""
 	model: str | None = None
