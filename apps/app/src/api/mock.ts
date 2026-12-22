@@ -144,7 +144,7 @@ const wait = (ms = 250 + Math.random() * 350) => new Promise((r) => setTimeout(r
 function ensureOwnProfile(email: string | null): ProfileState {
   const own = (state.profiles[MOCK_ME] ??= profileState(freshCustomer()))
   // Registration confirms the sign-in email: it is the first known email, already verified.
-  if (email && !own.customer.knownEmails.some((e) => e.address === email)) own.customer.knownEmails.unshift({ address: email, verifiedAt: Date.now() })
+  if (email && !own.customer.knownEmails.some((e) => e.address === email)) own.customer.knownEmails.unshift({ address: email, verifiedAt: Date.now(), letters: false })
   return own
 }
 
@@ -402,7 +402,7 @@ function profileOf(c: Customer): Profile {
   return {
     legalName: c.legalName ?? 'Your Name',
     replyTo: c.mailbox ?? 'you@sepia-mail.com',
-    knownEmails: c.knownEmails.filter((e) => e.verifiedAt).map((e) => e.address),
+    knownEmails: c.knownEmails.filter((e) => e.verifiedAt && e.letters !== false).map((e) => e.address),
     city: c.city ?? undefined,
     region: c.region ?? undefined,
     country: c.country ?? undefined,
@@ -589,13 +589,21 @@ export const mockApi: Api = {
     await save()
     return meOf()
   },
+  async setEmailLetters(address, letters) {
+    await load()
+    const e = requireCustomer().knownEmails.find((x) => x.address === address.trim().toLowerCase())
+    if (!e) throw new ApiError(404, 'No such address', 'not_found')
+    e.letters = letters
+    await save()
+    return meOf()
+  },
   async addEmail(address) {
     await load()
     await wait()
     const c = requireCustomer()
     const a = address.trim().toLowerCase()
     if (!c.knownEmails.some((e) => e.address === a)) {
-      c.knownEmails.push({ address: a, verifiedAt: null })
+      c.knownEmails.push({ address: a, verifiedAt: null, letters: true })
       // Pretend the person clicks the confirmation link a few seconds later.
       setTimeout(() => {
         const e = c.knownEmails.find((x) => x.address === a)

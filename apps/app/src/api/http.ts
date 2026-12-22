@@ -136,6 +136,7 @@ export const httpApi: Api = {
   me: () => call<Me>('me'),
   saveProfile: (input) => call<Me>('profile', { body: input }),
   addEmail: (address) => call<Me>('addEmail', { body: { address } }),
+  setEmailLetters: (address, letters) => call<Me>('emailLetters', { body: { address, letters } }),
   authorize: (input) => call<Me>('authorize', { body: input }),
   approveFirstLetters: () => call<Me>('approveFirstLetters'),
   dashboard: () => call<Dashboard>('dashboard'),

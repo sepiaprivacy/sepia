@@ -17,6 +17,8 @@ export interface Api {
   me(): Promise<Me>
   saveProfile(input: ProfileInput): Promise<Me>
   addEmail(address: string): Promise<Me>
+  /** Whether letters to brokers list this address. The sign-in address starts out of them. */
+  setEmailLetters(address: string, letters: boolean): Promise<Me>
   authorize(input: z.infer<typeof AuthorizeInput>): Promise<Me>
   approveFirstLetters(): Promise<Me>
   dashboard(): Promise<Dashboard>
