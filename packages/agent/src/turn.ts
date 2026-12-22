@@ -173,7 +173,8 @@ export async function computeDue(turn: Turn): Promise<Due> {
     sentToday: sent,
     lettersLeftToday: Math.max(0, turn.config.lettersPerDay - sent),
     notContacted: turn.brokers.emailable(turn.profile.jurisdiction).filter((b) => !contacted.has(b.id)).length,
-    drafts: requests.filter((r) => r.state === 'draft' && r.channel === 'email'),
+    // Queued during setup in no particular order: sent most-requested first, like brokers that were never queued.
+    drafts: turn.brokers.inLetterOrder(requests.filter((r) => r.state === 'draft' && r.channel === 'email')),
     inbox: inbound.filter((m) => m.authentic && m.ref && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id)).length,
     forms,
     formsWaiting: approved ? firstForms.length + requests.filter((r) => r.state === 'form_needed').length : 0,

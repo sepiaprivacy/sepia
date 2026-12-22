@@ -90,6 +90,17 @@ describe('pieces', () => {
     expect([...volumes].sort((a, b) => b - a)).toEqual(volumes)
   })
 
+  it('sends requests queued during setup in the same order: most-requested first, not by id', () => {
+    const dir = createBrokerDirectory(registry)
+    const list = dir.emailable('us-ca')
+    // Queued in id order, as the database returns them.
+    const queued = [...list].sort((a, b) => (a.id < b.id ? -1 : 1)).map((b) => ({ brokerId: b.id }))
+    expect(queued.slice(0, 20).map((r) => r.brokerId)).not.toEqual(list.slice(0, 20).map((b) => b.id))
+    expect(dir.inLetterOrder(queued).map((r) => r.brokerId)).toEqual(list.map((b) => b.id))
+    // A broker the directory does not know goes last instead of first.
+    expect(dir.inLetterOrder([{ brokerId: '000-unknown' }, { brokerId: list[0]!.id }]).map((r) => r.brokerId)).toEqual([list[0]!.id, '000-unknown'])
+  })
+
   it('documents every reply kind in SKILL.md', () => {
     for (const kind of REPLY_KINDS) expect(skill()).toContain(`\`${kind}\``)
     expect(skill()).not.toMatch(/^---/)
