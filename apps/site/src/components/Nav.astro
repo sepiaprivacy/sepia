@@ -3,7 +3,7 @@
 // shadow that reads on paper. Mark, mono links, GitHub, sign in, and the audit as the one primary action.
 import Mark from './Mark.astro'
 import GitHubMark from './GitHubMark.astro'
-import { WAITLIST, cta, links, nav } from '../lib/site'
+import { WAITLIST, cta, links, nav, ctaLabel } from '../lib/site'
 import { repoStars, compact } from '../lib/github'
 
 // The star count appears once there is one worth showing; a fresh repo just says GitHub.
@@ -31,7 +31,7 @@ const current = (href: string) => (path === href ? 'page' : path.startsWith(`${h
         <GitHubMark size={14} /><span class="nav__gh-l">GitHub</span>{stars !== null && <span class="nav__gh-n num">{compact(stars)}</span>}
       </a>
       {!WAITLIST && <a class="nav__signin" href={links.signIn}>Sign in</a>}
-      <a class="btn btn--paper nav__cta" {...cta('site-nav')}>Free audit</a>
+      <a class="btn btn--paper nav__cta" {...cta('site-nav')}>{ctaLabel('Free audit', 'Join waitlist')}</a>
       <details class="nav__menu" data-menu>
         <summary aria-label="Menu"><span class="nav__menu-l">Menu</span><span class="nav__plus" aria-hidden="true"></span></summary>
         <div class="nav__sheet">
@@ -41,7 +41,7 @@ const current = (href: string) => (path === href ? 'page' : path.startsWith(`${h
             {!WAITLIST && <a href={links.signIn}>Sign in</a>}
             <a href={links.repo} target="_blank" rel="noopener noreferrer" class="nav__sheet-gh" aria-label={ghLabel}><GitHubMark size={20} />GitHub{stars !== null && <span class="label num">{compact(stars)} stars</span>}</a>
           </nav>
-          <a class="btn btn--paper" {...cta('site-nav')}>Run free audit</a>
+          <a class="btn btn--paper" {...cta('site-menu')}>{ctaLabel('Run free audit')}</a>
         </div>
       </details>
     </div>

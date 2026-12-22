@@ -5,16 +5,18 @@
 // Mock mode keeps sign-ups open unless asked: EXPO_PUBLIC_WAITLIST=true, or `?waitlist=on` on web.
 
 import { useRef, useState, type ComponentRef } from 'react'
-import { View, type TextInput } from 'react-native'
-import Ionicons from '@expo/vector-icons/Ionicons'
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, ScrollView, TextInput, View, type TextStyle } from 'react-native'
+import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useQuery } from '@tanstack/react-query'
 import { WAITLIST_ROUTES, WaitlistInput, type WaitlistPlan, type WaitlistStatus } from '@sepia/contracts'
-import { Button, Field } from '../components/ui'
+import { LogoMark } from '../components/Logo'
+import { Button } from '../components/ui'
 import { Text } from '../components/Text'
 import { config } from '../lib/config'
 import { haptics } from '../lib/haptics'
-import { useTheme } from '../theme/ThemeProvider'
-import { radius, space } from '../theme/tokens'
+import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
+import { familyFor, night, space } from '../theme/tokens'
 
 const flag = process.env.EXPO_PUBLIC_WAITLIST
 const forced = flag === '1' || flag === 'true' || (config.mock && typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('waitlist=on'))
@@ -57,23 +59,39 @@ export function useWaitlistClosed(): boolean | null {
 
 const validEmail = (s: string) => WaitlistInput.safeParse({ email: s }).success
 
-export function WaitlistForm({ plan, onSignIn }: { plan?: WaitlistPlan | null; onSignIn?: () => void }) {
+/**
+ * The waitlist, as the shortest letter Sepia could send (the site's components/WaitlistForm.astro is the same letter):
+ * the visitor signs with their email. Once it is sent, the whole letter turns to ink and confirms.
+ */
+export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null; onSignIn?: () => void }) {
   const { c } = useTheme()
+  const { wide } = useLayout()
+  const insets = useSafeAreaInsets()
+  const reduced = useReducedMotion()
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
+  const [focused, setFocused] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const input = useRef<ComponentRef<typeof TextInput>>(null)
-  const valid = validEmail(email)
+  const pad = wide ? 40 : space.xl
+  const sheet = c.scheme === 'dark' ? c.surface : '#F7F5F0'
+  const big = { fontSize: wide ? 44 : 31, lineHeight: wide ? 47 : 33, letterSpacing: wide ? -1.3 : -0.9 }
 
   const submit = async () => {
-    if (!valid || busy) return
+    if (busy) return
+    if (!validEmail(email)) {
+      setError('Enter a valid email address.')
+      input.current?.focus()
+      return
+    }
     setBusy(true)
     setError(null)
     try {
       await join({ email: email.trim(), source: 'app-register', ...(plan ? { plan } : {}) })
       setDone(true)
       haptics.success()
+      AccessibilityInfo.announceForAccessibility('You’re on the list.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong. Try again.')
       input.current?.focus()
@@ -82,54 +100,112 @@ export function WaitlistForm({ plan, onSignIn }: { plan?: WaitlistPlan | null; o
     }
   }
 
-  if (done) {
-    return (
-      <View style={{ gap: space.lg }} aria-live="polite" role="status">
-        <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center' }}>
-          <View style={{ width: 44, height: 44, borderRadius: radius.md, backgroundColor: c.sunken, alignItems: 'center', justifyContent: 'center' }}>
-            <Ionicons name="checkmark" size={20} color={c.ink} />
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView
+        contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: space.xl, paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xl, paddingHorizontal: space.md }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={{ width: '100%', maxWidth: 660, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: c.line, backgroundColor: sheet }}>
+          <View aria-hidden={done} importantForAccessibility={done ? 'no-hide-descendants' : 'auto'}>
+            <View style={{ padding: pad, paddingBottom: pad + 4 }}>
+              <View style={{ marginLeft: -7, alignSelf: 'flex-start' }}>
+                <LogoMark size={34} />
+              </View>
+              <Text variant="display" style={[big, { marginTop: wide ? 52 : 36 }]}>
+                <Text variant="display" tone="faint" style={big}>
+                  To every company selling me:{'\n'}
+                </Text>
+                take me off the market.
+              </Text>
+              <View style={{ marginTop: wide ? 52 : 36, flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+                <Text style={{ fontSize: 20, lineHeight: 26 }} aria-hidden>
+                  Signed,
+                </Text>
+                <TextInput
+                  ref={input}
+                  value={email}
+                  onChangeText={(v) => {
+                    setEmail(v)
+                    if (error) setError(null)
+                  }}
+                  onSubmitEditing={() => void submit()}
+                  onFocus={() => setFocused(true)}
+                  onBlur={() => setFocused(false)}
+                  editable={!done}
+                  accessibilityLabel="Your email"
+                  placeholder="your email"
+                  placeholderTextColor={c.faint}
+                  selectionColor={c.brand}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoComplete="email"
+                  textContentType="emailAddress"
+                  autoCorrect={false}
+                  returnKeyType="send"
+                  maxLength={254}
+                  style={[
+                    { flex: 1, minWidth: 0, height: 48, padding: 0, fontFamily: familyFor(400), fontSize: 20, color: c.ink, borderBottomWidth: focused ? 2 : 1, borderBottomColor: focused ? c.brand : c.ink },
+                    Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null,
+                  ]}
+                />
+              </View>
+              {error ? (
+                <Text variant="callout" role="alert" accessibilityLiveRegion="polite" style={{ marginTop: space.md }}>
+                  {error}
+                </Text>
+              ) : null}
+            </View>
+            <PaletteOverride palette={night}>
+              <Foot wide={wide} pad={pad} busy={busy} onPress={() => void submit()} />
+            </PaletteOverride>
           </View>
-          <View style={{ flex: 1 }}>
-            <Text variant="headline">You’re on the list.</Text>
-            <Text tone="muted" variant="callout">
-              We’ll email <Text variant="callout" style={{ fontWeight: '600' }}>{email.trim()}</Text> once, when it’s your turn.
-            </Text>
-          </View>
+          {done ? (
+            <PaletteOverride palette={night}>
+              <Done pad={pad} big={big} still={reduced} />
+            </PaletteOverride>
+          ) : null}
         </View>
-        <Text tone="faint" variant="caption">
-          Nothing else: no newsletter, and your address is never sent to brokers.
+        {onSignIn ? (
+          <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+            <Text tone="muted" variant="callout">
+              Already have an account?
+            </Text>
+            <Button label="Sign in" variant="ghost" onPress={onSignIn} />
+          </View>
+        ) : null}
+      </ScrollView>
+    </KeyboardAvoidingView>
+  )
+}
+
+function Foot({ wide, pad, busy, onPress }: { wide: boolean; pad: number; busy: boolean; onPress: () => void }) {
+  const { c } = useTheme()
+  return (
+    <View style={{ backgroundColor: c.bg, borderTopWidth: 1, borderTopColor: c.line, paddingHorizontal: pad, paddingVertical: space.xl, flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'stretch', gap: wide ? space.xxl : space.lg }}>
+      <Text variant="callout" tone="muted" style={wide ? { flex: 1 } : undefined}>
+        Sepia opens in early 2027. We’ll email you once, when it’s your turn. This goes to us, never to a broker.
+      </Text>
+      <Button label="Join the waitlist" loading={busy} onPress={onPress} />
+    </View>
+  )
+}
+
+function Done({ pad, big, still }: { pad: number; big: TextStyle; still: boolean }) {
+  const { c } = useTheme()
+  return (
+    <Animated.View entering={still ? undefined : FadeIn.duration(420)} role="status" style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: c.bg, padding: pad, justifyContent: 'space-between' }}>
+      <View style={{ marginLeft: -7, alignSelf: 'flex-start' }}>
+        <LogoMark size={34} />
+      </View>
+      <View style={{ gap: space.md }}>
+        <Text variant="display" style={big}>
+          You’re on the list.
+        </Text>
+        <Text variant="callout" tone="muted">
+          One email from us, when it’s your turn. Until then, nothing.
         </Text>
       </View>
-    )
-  }
-
-  return (
-    <View style={{ gap: space.lg }}>
-      <Field
-        ref={input}
-        label="Email"
-        value={email}
-        onChangeText={setEmail}
-        onSubmitEditing={() => void submit()}
-        placeholder="you@example.com"
-        keyboardType="email-address"
-        autoCapitalize="none"
-        autoComplete="email"
-        textContentType="emailAddress"
-        autoCorrect={false}
-        returnKeyType="send"
-        error={error}
-        help="Sepia opens to new people in early 2027. We’ll email you once, when it’s your turn."
-      />
-      <Button label="Join the waitlist" size="lg" disabled={!valid} loading={busy} onPress={() => void submit()} />
-      {onSignIn ? (
-        <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-          <Text tone="muted" variant="callout">
-            Already have an account?
-          </Text>
-          <Button label="Sign in" variant="ghost" size="sm" onPress={onSignIn} />
-        </View>
-      ) : null}
-    </View>
+    </Animated.View>
   )
 }

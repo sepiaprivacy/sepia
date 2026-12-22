@@ -1,13 +1,15 @@
 ---
 // The close of an inner page: one line, two buttons, on ink.
 import Edge from './Edge.astro'
-import { cta } from '../lib/site'
+import { cta, ctaLabel, WAITLIST } from '../lib/site'
 interface Props { title?: string; body?: string; secondary?: { href: string; label: string } }
 const {
-  title = 'Start with the free audit.',
-  body = 'See every listing first, with screenshots. Decide about a plan afterwards, or never.',
+  title = WAITLIST ? 'Take yourself off the market.' : 'Start with the free audit.',
+  body = WAITLIST ? 'Sepia opens in early 2027. We’ll email you once, when it’s your turn.' : 'See every listing first, with screenshots. Decide about a plan afterwards, or never.',
   secondary = { href: '/pricing', label: 'See plans' },
 } = Astro.props
+// Which page the click came from: site-cta-security, site-cta-blog…
+const source = `site-cta-${Astro.url.pathname.split('/').filter(Boolean)[0]?.replace(/\.html$/, '') ?? 'home'}`
 ---
 
 <Edge from="paper" />
@@ -18,7 +20,7 @@ const {
       <p class="lede">{body}</p>
     </div>
     <div class="cta__acts">
-      <a class="btn btn--paper" {...cta('site-cta')}>Run free audit</a>
+      <a class="btn btn--paper" {...cta(source)}>{ctaLabel('Run free audit')}</a>
       <a class="btn btn--ghost" href={secondary.href} {...(/^https?:/.test(secondary.href) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{secondary.label}</a>
     </div>
   </div>

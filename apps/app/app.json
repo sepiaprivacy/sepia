@@ -13,8 +13,13 @@
     },
     "android": {
       "package": "com.sepiaprivacy.app",
-      "permissions": ["com.android.vending.BILLING"],
-      "adaptiveIcon": { "foregroundImage": "./assets/adaptive-icon.png", "backgroundColor": "#1F1B18" }
+      "permissions": [
+        "com.android.vending.BILLING"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1F1B18"
+      }
     },
     "web": {
       "bundler": "metro",
@@ -28,8 +33,24 @@
       "expo-router",
       "expo-secure-store",
       "expo-web-browser",
-      ["expo-notifications", { "color": "#1F1B18" }],
-      ["expo-splash-screen", { "backgroundColor": "#F1EEE7", "image": "./assets/splash-icon.png", "imageWidth": 96, "dark": { "backgroundColor": "#1F1B18" } }]
+      [
+        "expo-notifications",
+        {
+          "color": "#1F1B18"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#F1EEE7",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 96,
+          "dark": {
+            "backgroundColor": "#1F1B18"
+          }
+        }
+      ],
+      "expo-status-bar"
     ]
   }
 }
