@@ -26,6 +26,8 @@ export const WAITLIST_MAX_BODY = 4 * 1024
 export interface RateLimiter {
   /** Count one hit for `key`. `retryAfter` is in seconds, set when the hit is over the limit. */
   take(key: string): { ok: boolean; retryAfter: number }
+  /** Would one more hit for `key` be within the limit? Counts nothing. */
+  allows(key: string): boolean
 }
 
 /** Fixed window per key, in memory. Expired keys are swept when the map grows, so it cannot grow without bound. */
@@ -45,6 +47,10 @@ export function createRateLimiter(limit: number, windowMs: number, now: () => nu
       }
       h.n++
       return h.n <= limit ? { ok: true, retryAfter: 0 } : { ok: false, retryAfter: Math.max(1, Math.ceil((h.reset - t) / 1000)) }
+    },
+    allows(key) {
+      const h = hits.get(key)
+      return !h || h.reset <= now() || h.n < limit
     },
   }
 }

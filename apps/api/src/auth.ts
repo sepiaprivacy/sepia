@@ -15,6 +15,7 @@ import type { MailDriver } from '@sepia/contracts'
 import { betterAuth } from 'better-auth'
 import { eq } from 'drizzle-orm'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { APIError } from 'better-auth/api'
 import { bearer, magicLink } from 'better-auth/plugins'
 import type { Env } from './env.ts'
 import { forwardedIp, type Limits } from './limits.ts'
@@ -23,6 +24,9 @@ import type { Logger } from './log.ts'
 /** Origins the Expo app uses in development (Metro web, Expo Go). Only trusted outside cloud. */
 export const EXPO_DEV_ORIGINS = ['http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:19006', 'http://localhost:19000', 'exp://']
 export const APP_SCHEME = 'sepiaprivacy://'
+/** The `error` the app gets on its sign-in callback when the new-account limit refused the sign-up (auth/callback.tsx). */
+export const TOO_MANY_SIGNUPS = 'too_many_signups'
+const TOO_MANY_SIGNUPS_TEXT = 'Too many new accounts were started from this network today. Try again tomorrow.'
 
 export function trustedOrigins(env: Env): string[] {
   return [env.appUrl, APP_SCHEME, ...(env.mode === 'cloud' ? [] : EXPO_DEV_ORIGINS)]
@@ -60,10 +64,11 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
         create: {
           before: async (user, ctx) => {
             if (closed && !allowed(user.email)) return false
-            // New accounts per network address per day (limits.ts). Refused like a closed waitlist: no account.
+            // New accounts per network address per day (limits.ts). No account is made, and the app is told why, so
+            // the person is not shown "that link has expired" and sent round again.
             if (deps.limits && !deps.limits.signUp(forwardedIp(ctx?.request?.headers)).ok) {
               log.warn('sign-up rate limited')
-              return false
+              throw new APIError('TOO_MANY_REQUESTS', { code: TOO_MANY_SIGNUPS, message: TOO_MANY_SIGNUPS_TEXT })
             }
             return undefined
           },
@@ -80,9 +85,23 @@ export function createAuth(deps: { db: Db; mail: MailDriver; env: Env; log: Logg
         expiresIn: 15 * 60,
         storeToken: 'hashed',
         disableSignUp: closed && env.waitlistAllow.length === 0,
-        sendMagicLink: async ({ email, url }) => {
-          if (closed && !allowed(email) && !(await hasAccount(email))) {
+        sendMagicLink: async ({ email, url }, ctx) => {
+          const known = await hasAccount(email)
+          if (closed && !allowed(email) && !known) {
             log.info('magic link not sent: waitlist mode and no account')
+            return
+          }
+          // A new person on a network address that has used up today's new accounts: the link would only fail when
+          // opened. The email says so instead. The API answers the caller the same either way, so the answer never
+          // tells anyone whether an address has an account.
+          if (!known && deps.limits && !deps.limits.signUpAllowed(forwardedIp(ctx?.request?.headers))) {
+            await mail.send({
+              from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
+              to: email,
+              subject: 'Sepia could not start your account today',
+              text: `You asked to sign in to Sepia with this address.\n\n${TOO_MANY_SIGNUPS_TEXT} A different network also works, for example mobile data instead of Wi-Fi.\n\nIf you did not ask for this, ignore this email.`,
+            })
+            log.warn('sign-up rate limited: a notice was sent instead of a link')
             return
           }
           await mail.send({

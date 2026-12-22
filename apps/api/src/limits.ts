@@ -5,7 +5,9 @@
 // Why each limit exists:
 //   body size       the API container also runs every agent turn; a few huge requests must not exhaust its memory
 //   sign-in links   each one is an email to an address the caller chose: per address and per network address
-//   sign-ups        new accounts per network address per day (each account starts a scan and reserves a mailbox)
+//   sign-ups        new accounts per network address per day (each account starts a scan and reserves a mailbox).
+//                   A phone carrier, an office or a campus puts many real people behind one address, so the two
+//                   per-address numbers are set for a busy shared address, not for one household.
 //   adding emails   each one is a confirmation email to an address the caller chose: per login and per address
 //   scans           per login, over every profile it manages (the per-profile daily limit is in people-search.ts)
 
@@ -37,10 +39,10 @@ export interface RateLimits {
 export const DEFAULT_RATE_LIMITS: RateLimits = {
   /** Sign-in links to one address per 15 minutes. A link lasts 15 minutes, so more is never needed. */
   signInPerEmail: 5,
-  /** Sign-in links asked for from one network address per hour (a household or office shares one). */
-  signInPerIp: 30,
+  /** Sign-in links asked for from one network address per hour (a carrier or office shares one). */
+  signInPerIp: 60,
   /** New accounts from one network address per day. */
-  signUpsPerIp: 10,
+  signUpsPerIp: 50,
   /** Confirmation emails one login may cause per hour. */
   emailsPerLogin: 20,
   /** Confirmation emails to one address per day, whoever asks. */
@@ -71,7 +73,10 @@ export type LimitResult = { ok: true } | { ok: false; retryAfter: number }
 export interface Limits {
   /** A sign-in link asked for. `ip` null (no proxy header, no socket: only in-process calls) skips the per-IP count. */
   signIn(email: string, ip: string | null): LimitResult
+  /** A new account is being made: counts it. */
   signUp(ip: string | null): LimitResult
+  /** Could this network address still make a new account today? Counts nothing (asked before the link is emailed). */
+  signUpAllowed(ip: string | null): boolean
   addEmail(userId: string, address: string): LimitResult
   scan(userId: string): LimitResult
 }
@@ -96,6 +101,7 @@ export function createLimits(env: Pick<Env, 'raw'>, now: () => number = Date.now
   return {
     signIn: (email, ip) => all(signInEmail.take(keyOf(email)), ...(ip ? [signInIp.take(ip)] : [])),
     signUp: (ip) => (ip ? all(signUpIp.take(ip)) : { ok: true }),
+    signUpAllowed: (ip) => !ip || signUpIp.allows(ip),
     addEmail: (userId, address) => all(emailLogin.take(userId), emailAddress.take(keyOf(address))),
     scan: (userId) => all(scanLogin.take(userId)),
   }
