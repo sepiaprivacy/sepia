@@ -86,7 +86,14 @@ Containers restart on their own after a reboot once Docker is running (`restart:
 ## Privacy and safety
 
 - Everything listens on `127.0.0.1` only. Other devices on your network cannot reach the API, the web app or the
-  database.
+  database. There is no sign-in, so the API also refuses any request that is not addressed to `localhost` or
+  `127.0.0.1`, and any request sent by a page of another website. If you move the API to another host name, set
+  `PUBLIC_URL` to it.
+- The browser container, which opens people-search and broker pages, gets only the settings it reads (the AI key,
+  the model, where the browser runs). It never sees your mailbox password or the encryption key, and it runs with
+  every Linux capability dropped.
+- What goes to an AI provider is sent with the rules "no data collection" and "zero data retention only". Set
+  `OPENROUTER_PROVIDERS` in `.env` to allow only providers you choose.
 - Your data lives in Docker volumes on this computer (`sepia_pgdata`, `sepia_files`). Personal details are
   encrypted in the database with `ENCRYPTION_KEY` from `.env`: back up `.env` somewhere safe. Losing it means losing
   the encrypted data.
