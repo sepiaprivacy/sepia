@@ -9,11 +9,8 @@ import { WAITLIST, links } from '../lib/site'
 <Base title="Waitlist" description="Sepia Privacy opens to new people in early 2027. Leave your email and we'll tell you once, when it's your turn." noindex>
   <section class="wlp">
     <div class="wlp__copy">
-      <p class="label label--lg">Waitlist</p>
       {WAITLIST ? (
         <>
-          <h1 class="h1">Save your place.</h1>
-          <p class="lede">Sepia isn’t taking new people yet. Leave your email and your agent starts as soon as it’s your turn.</p>
           <div class="wlp__form">
             <p id="joined" class="wlp__flag" tabindex="-1"><strong>You’re on the list.</strong> We’ll email you once, when it’s your turn.</p>
             <p id="invalid" class="wlp__flag" tabindex="-1">That email address didn’t look right. Try again.</p>
@@ -37,9 +34,10 @@ import { WAITLIST, links } from '../lib/site'
 
 <style>
   .wlp { display: grid; min-height: min(100svh, 760px); }
-  .wlp__copy { padding: 140px var(--gutter) 56px; display: grid; gap: 22px; align-content: center; justify-items: start; }
+  .wlp__copy { padding: 120px var(--gutter) 56px; display: grid; gap: 22px; align-content: center; justify-items: start; }
   .wlp .h1 { max-width: 12em; }
-  .wlp__form { width: 100%; max-width: 30rem; display: grid; gap: 12px; margin-top: 6px; }
+  .wlp__form { width: 100%; max-width: 38rem; display: grid; gap: 12px; }
+  .wlp__form :global(form) { border: 1px solid var(--line); border-radius: 6px; }
   .wlp__flag { display: none; font-size: 0.9375rem; line-height: 1.5; padding: 12px 14px; border-radius: 4px; background: var(--paper-2); }
   .wlp__flag:target { display: block; }
   .wlp__flag strong { font-weight: 500; }
