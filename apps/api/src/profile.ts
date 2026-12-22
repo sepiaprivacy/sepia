@@ -18,6 +18,8 @@ import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { AuthorizationError, authorizationView, normName, revokeAuthorization, signAuthorization } from './authorization.ts'
 import { removalAccess } from './billing.ts'
+import { noticeAccountChange } from './notices.ts'
+import { describeDevice, ipHint } from './device.ts'
 import { draftsFor, sendEmailConfirmation } from './onboarding.ts'
 import { startScan } from './people-search.ts'
 import type { Vars } from './tenancy.ts'
@@ -52,6 +54,8 @@ async function countNameChange(deps: Deps, profileId: string) {
 /** The name on the profile changed: what was found under the old name says nothing about this person. Search again. */
 async function afterNameChange(deps: Deps, profileId: string, signed: boolean) {
   await deps.store.addEvent(profileId, { actor: 'user', kind: 'name_changed', ref: null, summary: signed ? 'You changed the legal name on this profile and signed a new authorization for it.' : 'You changed the legal name on this profile.' })
+  // Letters go out under this name from now on: whoever owns the account hears about it, whoever made the change.
+  await noticeAccountChange(deps, profileId, 'name_changed')
   await rescan(deps, profileId)
 }
 
@@ -168,24 +172,6 @@ export async function firstLetters(deps: Deps, profileId: string): Promise<First
   }
 }
 
-/** "Safari on iPhone", from a user agent. Never the raw string: it goes to the screen, not to a log. */
-export function describeDevice(userAgent: string | null): string {
-  const ua = userAgent ?? ''
-  if (!ua) return 'Unknown device'
-  if (/okhttp|Expo|CFNetwork|Darwin\//i.test(ua) && !/Mozilla/i.test(ua)) return /Darwin|CFNetwork/i.test(ua) ? 'Sepia app on iPhone' : 'Sepia app on Android'
-  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'A browser'
-  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : null
-  return os ? `${browser} on ${os}` : browser
-}
-
-/** "203.0.113.x": enough to recognise your own network, not a full address on screen. */
-export function ipHint(ip: string | null): string | null {
-  if (!ip) return null
-  if (ip.includes(':')) return ip.split(':').slice(0, 3).join(':') + ':…'
-  const parts = ip.split('.')
-  return parts.length === 4 ? `${parts.slice(0, 3).join('.')}.x` : null
-}
-
 /** The session token of this request (cookie or bearer), to tell "this device" from the others. */
 async function currentSessionToken(deps: Deps, c: Context): Promise<string | null> {
   if (!deps.auth) return null
@@ -267,7 +253,7 @@ export function profileRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts: {
   })
 
   app.post('/api/authorization/revoke', async (c) => {
-    await revokeAuthorization(deps, c.get('userId'), c.get('profileId'))
+    if (await revokeAuthorization(deps, c.get('userId'), c.get('profileId'))) await noticeAccountChange(deps, c.get('profileId'), 'authorization_revoked')
     return c.json(await me(c))
   })
 

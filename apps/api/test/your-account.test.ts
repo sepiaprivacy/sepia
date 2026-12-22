@@ -9,6 +9,7 @@ import { isEncrypted } from '@sepia/db'
 import { AUTHORIZATION_VERSION, authorizationText, sha256 } from '../src/authorization.ts'
 import { EMAIL_CONFIRMATIONS_PER_DAY } from '../src/profile.ts'
 import { runAgentTurn } from '../src/runtime.ts'
+import { StubBrowserClient } from '../src/stubs.ts'
 import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const as = (profileId: string) => ({ [PROFILE_HEADER]: profileId })
@@ -21,7 +22,7 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
   const auth = async (headers: Record<string, string> = {}) => (await h.callAs<AuthorizationView>(token, 'GET', '/api/authorization', undefined, headers)).json
 
   beforeAll(async () => {
-    h = await setup('dev')
+    h = await setup('dev', { browser: new StubBrowserClient() })
     token = await h.signIn('jordan@example.com')
     jordan = (await me()).user!.id
   })
@@ -134,6 +135,8 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect(now.current).toMatchObject({ signedName: 'Jordan Rivera', text: preview.text })
     expect(now.history.map((x) => x.kind)).toEqual(['signed', 'superseded', 'signed'])
     expect((await h.deps.store.getProfile(jordan))?.legalName).toBe('Jordan Rivera')
+    expect(h.mail.lastTo('jordan@example.com')!.subject).toMatch(/legal name .* was changed/)
+    expect(h.mail.lastTo('jordan@example.com')!.text).not.toMatch(/Rivera/)
     // The feed says what happened without printing either name.
     const events = await h.deps.store.listEvents(jordan, {})
     expect(events.find((e) => e.kind === 'name_changed')?.summary).not.toMatch(/Jordan|Rivera|Lee/)
@@ -193,6 +196,8 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect(view.revokedAt).toEqual(expect.any(Number))
     expect(view.history.at(-1)).toMatchObject({ kind: 'revoked' })
     expect((await h.deps.store.listEvents(jordan, {})).some((e) => e.kind === 'authorization_revoked')).toBe(true)
+    // The account is told by email, whoever was holding the device.
+    expect(h.mail.lastTo('jordan@example.com')!.subject).toMatch(/authorization .* was withdrawn/)
     // Queued and scheduled work is gone.
     const [jobs] = await h.deps.db.$client`select count(*)::int as n from pgboss.job where data->>'userId' = ${jordan} and state in ('created', 'retry')`
     expect(jobs!.n).toBe(0)
