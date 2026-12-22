@@ -1,6 +1,8 @@
 // Background work: what each pg-boss job does. Every agent turn goes through AgentRunner.runTurn here.
 
+import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { handleInbound } from './inbound.ts'
+import { runScan, scheduleScans } from './people-search.ts'
 import type { TurnJob } from './jobs.ts'
 import type { Deps } from './wiring.ts'
 
@@ -8,7 +10,9 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   const customer = await deps.store.getCustomer(userId)
   if (!customer) return deps.log.warn('turn for unknown customer', { userId })
   if (customer.status === 'paused') return deps.log.info('turn skipped: paused', { userId, trigger: trigger.type })
-  if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound') return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })
+  // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still checks).
+  const peopleSearch = trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
+  if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound' && !peopleSearch) return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })
 
   const started = Date.now()
   await deps.store.setAgentRun(userId, { lastRunAt: started })
@@ -48,6 +52,11 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       runTurn: (job) => runAgentTurn(deps, job),
       activeUserIds: () => deps.store.listActiveUserIds(),
       pollMail: () => pollMail(deps),
+      runScan: (job) => runScan(deps, job),
+      peopleSearchTick: async () => {
+        const n = await scheduleScans(deps)
+        deps.log.info('people-search tick', { scans: n })
+      },
     },
     { schedules: opts.schedules ?? true, pollMail: deps.mail.kind !== 'ses' },
   )

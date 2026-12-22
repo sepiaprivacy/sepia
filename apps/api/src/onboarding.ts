@@ -5,6 +5,7 @@
 import { brokers, lettersFor, type BrokerRecord } from '@sepia/broker-data'
 import { newRef, newRequest, type Request } from '@sepia/core'
 import type { Customer } from '@sepia/db'
+import { startScan } from './people-search.ts'
 import { onboardingStep } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -84,6 +85,8 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
   }
   await deps.store.addEvent(userId, { actor: 'user', kind: 'approved', ref: null, summary: 'You approved the first letters. Your agent is starting.' })
   await deps.jobs.enqueueTurn(userId, { type: 'tick' })
+  // The free audit: the first people-search scan starts now (then the daily tick keeps it monthly).
+  if (!(await deps.store.latestScan(userId))) await startScan(deps, userId, 'scheduled')
 }
 
 export async function sendEmailConfirmation(deps: Deps, userId: string, address: string): Promise<void> {

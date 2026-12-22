@@ -13,6 +13,8 @@ export interface AgentConfig {
   maxCostUsd: number
   lettersPerDay: number
   browserUrl: string
+  /** BROWSER_MODEL_STRONG: the browser model for the second try at a form that failed. Unset: the service's default. */
+  browserModelStrong: string | undefined
   openrouterApiKey: string | undefined
 }
 
@@ -36,6 +38,7 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
     maxCostUsd: num(env.AGENT_MAX_COST_USD, 0.25, 0, 50),
     lettersPerDay: int(env.LETTERS_PER_DAY, 20, 0, 500),
     browserUrl: (env.BROWSER_URL?.trim() || 'http://localhost:8790').replace(/\/+$/, ''),
+    browserModelStrong: env.BROWSER_MODEL_STRONG?.trim() || undefined,
     openrouterApiKey: env.OPENROUTER_API_KEY?.trim() || undefined,
   }
 }

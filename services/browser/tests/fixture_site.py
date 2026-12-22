@@ -43,7 +43,40 @@ FORM_HCAPTCHA = f"""<!doctype html><html><head><title>Acme Data - Privacy reques
   <button type="submit">Submit request</button>
 </form></body></html>"""
 
-PAGES = {'/form': FORM, '/form-dob': FORM_DOB, '/form-hcaptcha': FORM_HCAPTCHA}
+# A tiny people-search site: a search form, a results page, listing pages and an opt-out page a search must never use.
+PEOPLE_SEARCH = f"""<!doctype html><html><head><title>Acme People - Search</title>{_STYLE}</head><body>
+<h1>Find anyone</h1>
+<form action="/people/results" method="get">
+  <label>Name <input name="name" required></label>
+  <label>State <input name="state"></label>
+  <button type="submit">Search</button>
+</form>
+<p><a href="/optout">Remove my info</a></p></body></html>"""
+
+PEOPLE_RESULTS = f"""<!doctype html><html><head><title>Acme People - Results</title>{_STYLE}</head><body>
+<h1>2 results for Jane Q Public</h1>
+<div class="card"><h2><a href="/person/jane-q-public-oakland-ca">Jane Q Public, 38</a></h2>
+  <p>Lives in Oakland, CA. Used to live in Portland, OR.</p><p>Related to: Riley Public</p></div>
+<div class="card"><h2><a href="/person/jane-public-austin-tx">Jane Public, 71</a></h2>
+  <p>Lives in Austin, TX.</p></div>
+<p><a href="/optout">Remove my info</a> · <a href="/checkout?report=1">Full report $1</a></p></body></html>"""
+
+
+def _listing(name: str, age: int, place: str) -> str:
+	return (f'<!doctype html><html><head><title>{name} - Acme People</title>{_STYLE}</head><body>'
+		f'<h1>{name}</h1><p>Age {age}</p><p>{place}</p></body></html>')
+
+
+OPT_OUT = f"""<!doctype html><html><head><title>Acme People - Opt out</title>{_STYLE}</head><body>
+<h1>Opt out</h1><form action="/optout" method="post"><label>Listing URL <input name="listingUrl"></label>
+<label>Email <input name="email"></label><button type="submit">Remove</button></form></body></html>"""
+
+PAGES = {
+	'/form': FORM, '/form-dob': FORM_DOB, '/form-hcaptcha': FORM_HCAPTCHA,
+	'/people': PEOPLE_SEARCH, '/people/results': PEOPLE_RESULTS, '/optout': OPT_OUT,
+	'/person/jane-q-public-oakland-ca': _listing('Jane Q Public', 38, 'Oakland, CA'),
+	'/person/jane-public-austin-tx': _listing('Jane Public', 71, 'Austin, TX'),
+}
 
 
 @dataclass
@@ -56,6 +89,7 @@ class Submission:
 class FixtureSite:
 	base_url: str
 	submissions: list[Submission] = field(default_factory=list)
+	visits: list[str] = field(default_factory=list)
 	_server: http.server.ThreadingHTTPServer | None = None
 
 	def close(self) -> None:
@@ -77,6 +111,7 @@ def start_fixture_site(host: str = '127.0.0.1', port: int = 0) -> FixtureSite:
 			self.wfile.write(data)
 
 		def do_GET(self) -> None:  # noqa: N802
+			site.visits.append(self.path)
 			page = PAGES.get(self.path.split('?')[0])
 			if page is None:
 				self._send(404, '<h1>Not found</h1>')

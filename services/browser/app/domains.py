@@ -59,6 +59,22 @@ def host_allowed(url: str, form_url: str) -> bool:
 	return any(host == r or host.endswith('.' + r) for r in roots)
 
 
+def search_allowed_domains(domains: list[str]) -> list[str]:
+	"""Patterns for a people-search job: the site's own domains and the CAPTCHA widgets. No privacy vendors: a search
+	has no business there."""
+	patterns = [d if _is_ip_or_single_label(d) else f'*.{d}' for d in domains]
+	return patterns + CAPTCHA_PATTERNS
+
+
+def on_domains(url: str, domains: list[str]) -> bool:
+	"""True when the url is http(s) on one of `domains` (or a subdomain)."""
+	parsed = urlparse(url)
+	if parsed.scheme not in ('http', 'https'):
+		return False
+	host = (parsed.hostname or '').lower()
+	return any(host == d or host.endswith('.' + d) for d in domains)
+
+
 def _is_ip_or_single_label(host: str) -> bool:
 	try:
 		ipaddress.ip_address(host)

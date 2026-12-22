@@ -1,4 +1,4 @@
-import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail } from '@sepia/contracts'
+import type { BrowserClient, FillRequest, FillResult, InboundMail, MailDriver, OutboundMail, SearchRequest, SearchResult } from '@sepia/contracts'
 
 export interface FakeMail extends MailDriver {
   sent: (OutboundMail & { messageId: string })[]
@@ -26,19 +26,31 @@ export function createFakeMail(domain = 'mail.test'): FakeMail {
 
 export type FillScript = (req: FillRequest, call: number) => Partial<FillResult> & { outcome: FillResult['outcome'] }
 
+export type SearchScript = (req: SearchRequest, call: number) => Partial<SearchResult> & { outcome: SearchResult['outcome'] }
+
 export interface FakeBrowser extends BrowserClient {
   calls: FillRequest[]
   script: FillScript
+  searches: SearchRequest[]
+  searchScript: SearchScript
+  search(req: SearchRequest): Promise<SearchResult>
 }
 
-export function createFakeBrowser(script: FillScript = () => ({ outcome: 'submitted' })): FakeBrowser {
+export function createFakeBrowser(script: FillScript = () => ({ outcome: 'submitted' }), searchScript: SearchScript = () => ({ outcome: 'none' })): FakeBrowser {
   const browser: FakeBrowser = {
     calls: [],
     script,
+    searches: [],
+    searchScript,
     async fill(req) {
       browser.calls.push(structuredClone(req))
       const r = browser.script(req, browser.calls.length)
       return { finalUrl: req.url, screenshot: null, notes: '', steps: 3, model: 'fake-browser', seconds: 1, ...r }
+    },
+    async search(req) {
+      browser.searches.push(structuredClone(req))
+      const r = browser.searchScript(req, browser.searches.length)
+      return { candidates: [], finalUrl: req.url, screenshot: null, notes: '', steps: 3, model: 'fake-browser', seconds: 1, ...r }
     },
   }
   return browser

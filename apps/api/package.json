@@ -8,6 +8,7 @@
     "start": "tsx src/main.ts",
     "dev": "tsx watch src/main.ts",
     "migrate": "tsx src/migrate.ts",
+    "people-search": "tsx src/people-search-cli.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

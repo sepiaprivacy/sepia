@@ -16,10 +16,11 @@ from .config import OPENROUTER_BASE_URL, Settings
 from browser_use import Agent, BrowserProfile, BrowserSession
 from browser_use.llm.openrouter.chat import ChatOpenRouter
 
-from .domains import allowed_domains, host_allowed
+from .domains import allowed_domains, host_allowed, on_domains, search_allowed_domains
 from .guard import GuardedTools
-from .models import FillRequest, FillResult, FormOutcome
+from .models import FillRequest, FillResult, FormOutcome, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
 from .prompt import SYSTEM_EXTENSION, FormReport, build_task
+from .search import SEARCH_SYSTEM_EXTENSION, SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search
 
 log = logging.getLogger('sepia.browser.agent')
 
@@ -138,22 +139,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	timed_out = False
 	error: str | None = None
 	try:
-		profile = BrowserProfile(
-			headless=settings.headless,
-			executable_path=settings.executable_path,
-			# Fresh on-disk profile per job, deleted afterwards: nothing is shared between customers.
-			user_data_dir=str(workdir / 'profile'),
-			downloads_path=str(workdir / 'downloads'),
-			accept_downloads=False,
-			auto_download_pdfs=False,
-			allowed_domains=domains,
-			enable_default_extensions=False,
-			captcha_solver=False,  # that watchdog only waits on Browser Use Cloud's solver; we use none
-			keep_alive=True,  # we close it ourselves after taking the evidence screenshot
-			window_size={'width': 1280, 'height': 900},
-			viewport={'width': 1280, 'height': 900},
-		)
-		session = BrowserSession(browser_profile=profile)
+		session = _new_session(settings, workdir, domains)
 		await asyncio.wait_for(session.start(), timeout=60)
 		await _block_file_chooser(session)
 
@@ -207,6 +193,133 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 		)
 	)
 	return result(outcome, notes, final_url=final_url, shot=shot, steps=steps)
+
+
+def _new_session(settings: Settings, workdir: Path, allowed: list[str]) -> BrowserSession:
+	profile = BrowserProfile(
+		headless=settings.headless,
+		executable_path=settings.executable_path,
+		# Fresh on-disk profile per job, deleted afterwards: nothing is shared between customers.
+		user_data_dir=str(workdir / 'profile'),
+		downloads_path=str(workdir / 'downloads'),
+		accept_downloads=False,
+		auto_download_pdfs=False,
+		allowed_domains=allowed,
+		enable_default_extensions=False,
+		captcha_solver=False,  # that watchdog only waits on Browser Use Cloud's solver; we use none
+		keep_alive=True,  # we close it ourselves after taking the evidence screenshot
+		window_size={'width': 1280, 'height': 900},
+		viewport={'width': 1280, 'height': 900},
+	)
+	return BrowserSession(browser_profile=profile)
+
+
+# Pause before each listing screenshot: gentle on the site, and lets the page settle.
+LISTING_PAUSE_SECONDS = 2.0
+
+
+async def run_search(req: SearchRequest, settings: Settings, llm: Any | None = None) -> SearchResult:
+	"""Search one people-search site. Never raises. Never submits anything but the site's search; never types anything
+	but the search inputs; never leaves the site's domains; never visits opt-out, account or payment pages."""
+	started = time.monotonic()
+	model = req.model or settings.model
+
+	def result(outcome: SearchOutcome, notes: str, *, candidates: list[SearchCandidate] | None = None, final_url: str | None = None, shot: str | None = None, steps: int = 0) -> SearchResult:
+		return SearchResult(outcome=outcome, candidates=candidates or [], finalUrl=final_url, screenshot=shot, notes=notes[:_NOTES_MAX], steps=steps, model=model, seconds=round(time.monotonic() - started, 1))
+
+	if not on_domains(req.url, req.domains):
+		return result('failed', 'The search URL is not on the site\'s domains.')
+	if forbidden_for_search(req.url):
+		return result('failed', 'The search URL is an opt-out, account or payment page.')
+	if llm is None:
+		if not settings.openrouter_api_key:
+			return result('failed', 'OPENROUTER_API_KEY is not set on the browser service.')
+		llm = make_llm(model, settings)
+
+	workdir = Path(tempfile.mkdtemp(prefix='sepia-search-'))
+	session: BrowserSession | None = None
+	agent: Agent | None = None
+	tools = GuardedTools(req.inputs.as_values(), output_model=SearchReport, url_guard=forbidden_for_search)
+	timed_out = False
+	error: str | None = None
+	deadline = started + req.timeoutSeconds - _EVIDENCE_RESERVE
+	try:
+		session = _new_session(settings, workdir, search_allowed_domains(req.domains))
+		await asyncio.wait_for(session.start(), timeout=60)
+		await _block_file_chooser(session)
+		agent = Agent(
+			task=build_search_task(req, settings.captcha_attempts),
+			llm=llm,
+			browser_session=session,
+			tools=tools,
+			use_vision=True,
+			use_judge=False,
+			extend_system_message=SEARCH_SYSTEM_EXTENSION,
+			initial_actions=[{'navigate': {'url': req.url, 'new_tab': False}}],
+			directly_open_url=False,
+			max_failures=3,
+			max_actions_per_step=3,
+			llm_timeout=90,
+			step_timeout=120,
+			enable_signal_handler=False,
+			generate_gif=False,
+			file_system_path=str(workdir / 'agent-fs'),
+		)
+		agent.tools.set_coordinate_clicking(settings.coordinate_clicks)
+		# Half the budget for searching; the rest is for the listing screenshots.
+		budget = max(10, int((deadline - time.monotonic()) * 0.6))
+		try:
+			await asyncio.wait_for(agent.run(max_steps=min(settings.max_steps, 25)), timeout=budget)
+		except TimeoutError:
+			timed_out = True
+	except Exception as e:
+		log.exception('search job failed')
+		error = f'{type(e).__name__}: {e}'[:200]
+
+	final_url, shot, captcha_on_page = await _evidence(session)
+	report: SearchReport | None = None
+	if agent is not None:
+		try:
+			out = agent.history.get_structured_output(SearchReport)
+			report = out if isinstance(out, SearchReport) else None
+		except Exception:
+			report = None
+	steps = agent.history.number_of_steps() if agent is not None else 0
+	kept = clean_candidates(report.candidates, final_url or req.url, req.domains, req.maxCandidates) if report else []
+
+	# Code, not the model, opens each listing and takes its screenshot.
+	candidates: list[SearchCandidate] = []
+	for c in kept:
+		listing_shot: str | None = None
+		if session is not None and time.monotonic() < deadline - 10:
+			listing_shot = await _listing_screenshot(session, c.listing_url, req.domains)
+		candidates.append(SearchCandidate(listingUrl=c.listing_url, name=c.name, age=c.age, locations=c.locations, relatives=c.relatives, phones=c.phones, screenshot=listing_shot))
+
+	if session is not None:
+		try:
+			await asyncio.wait_for(session.kill(), timeout=15)
+		except Exception:
+			log.warning('browser kill failed', exc_info=True)
+	shutil.rmtree(workdir, ignore_errors=True)
+
+	outcome, notes = decide_search_outcome(report, len(candidates), captcha_on_page=captcha_on_page, timed_out=timed_out, error=error, refused=tools.blocked_inputs + tools.blocked_urls)
+	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps)
+
+
+async def _listing_screenshot(session: BrowserSession, url: str, domains: list[str]) -> str | None:
+	if not on_domains(url, domains) or forbidden_for_search(url):
+		return None
+	try:
+		await asyncio.sleep(LISTING_PAUSE_SECONDS)
+		await asyncio.wait_for(session.navigate_to(url), timeout=30)
+		landed = await asyncio.wait_for(session.get_current_page_url(), timeout=10)
+		if not on_domains(landed, domains) or forbidden_for_search(landed):
+			return None
+		png = await asyncio.wait_for(session.take_screenshot(format='png'), timeout=15)
+		return base64.b64encode(png).decode('ascii')
+	except Exception:
+		log.warning('could not screenshot a listing', exc_info=True)
+		return None
 
 
 def _report(agent: Agent | None) -> FormReport | None:

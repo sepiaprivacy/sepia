@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from typing import Any
 
 from . import config as _config  # noqa: F401  (sets Browser Use env vars before import)
 from browser_use import ActionResult, Tools
+from pydantic import BaseModel
 
 from .prompt import FormReport, allowed_texts, normalize
 
@@ -52,13 +54,22 @@ def keys_are_control_keys(keys: str) -> bool:
 	return has_named
 
 
-class GuardedTools(Tools):
-	"""Tools for one job. `values` are the only strings the model may type (outside a CAPTCHA answer box)."""
+UrlGuard = Callable[[str], 'str | None']
 
-	def __init__(self, values: dict[str, str | list[str]]):
-		super().__init__(exclude_actions=list(EXCLUDED_ACTIONS), output_model=FormReport)
+
+class GuardedTools(Tools):
+	"""Tools for one job. `values` are the only strings the model may type (outside a CAPTCHA answer box).
+
+	`url_guard` (search jobs) returns a reason when a URL may not be visited: a `navigate` there is refused, and a click
+	that lands there is undone by going back to the last allowed page."""
+
+	def __init__(self, values: dict[str, str | list[str]], *, output_model: type[BaseModel] = FormReport, url_guard: UrlGuard | None = None):
+		super().__init__(exclude_actions=list(EXCLUDED_ACTIONS), output_model=output_model)
 		self._allowed = allowed_texts(values)
+		self._url_guard = url_guard
+		self._last_ok_url: str | None = None
 		self.blocked_inputs = 0
+		self.blocked_urls = 0
 
 	async def act(self, action: Any, browser_session: Any, *args: Any, **kwargs: Any) -> ActionResult:
 		for name, params in action.model_dump(exclude_unset=True).items():
@@ -75,7 +86,36 @@ class GuardedTools(Tools):
 			if name == 'send_keys' and not keys_are_control_keys(str(params.get('keys', ''))):
 				self.blocked_inputs += 1
 				return ActionResult(error='send_keys may only press control keys (Enter, Tab, Escape, arrows, shortcuts). Use input with an allowed value to type text.')
-		return await super().act(action, browser_session, *args, **kwargs)
+			if name == 'navigate' and self._url_guard:
+				reason = self._url_guard(str(params.get('url', '')))
+				if reason:
+					self.blocked_urls += 1
+					return ActionResult(error=f'Refused to open that page. {reason}')
+		if self._url_guard is None:
+			return await super().act(action, browser_session, *args, **kwargs)
+		if self._last_ok_url is None:
+			self._last_ok_url = await _current_url(browser_session)
+		result = await super().act(action, browser_session, *args, **kwargs)
+		return await self._after(result, browser_session)
+
+	async def _after(self, result: ActionResult, browser_session: Any) -> ActionResult:
+		"""A click (or a script on the page) took us somewhere a search must not be: go back and say so."""
+		assert self._url_guard is not None
+		url = await _current_url(browser_session)
+		if url is None:
+			return result
+		reason = self._url_guard(url)
+		if not reason:
+			self._last_ok_url = url
+			return result
+		self.blocked_urls += 1
+		log.warning('search landed on a forbidden page; going back')
+		if self._last_ok_url:
+			try:
+				await browser_session.navigate_to(self._last_ok_url)
+			except Exception:
+				log.warning('could not go back after a forbidden page', exc_info=True)
+		return ActionResult(error=f'That led to a page a search must not use, so the browser went back. {reason}')
 
 	async def _check_input(self, params: dict[str, Any], browser_session: Any) -> str | None:
 		text = str(params.get('text', ''))
@@ -105,3 +145,10 @@ class GuardedTools(Tools):
 			node = getattr(node, 'parent_node', None)
 			depth += 1
 		return False
+
+
+async def _current_url(browser_session: Any) -> str | None:
+	try:
+		return await browser_session.get_current_page_url()
+	except Exception:
+		return None

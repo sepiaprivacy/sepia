@@ -26,7 +26,12 @@ a broker asks. You run in short turns. Each turn, do what is due now, then stop.
 3. If replies are waiting, call `read_inbox`, then `record_reply` once for every message.
 4. For every request in `form_needed`, call `fill_form`.
 5. When a reply was a `verify_link`, call `open_verification_link` with the link from that email.
-6. Stop with one short sentence saying what you did. Do not call `next_steps` again unless you are unsure what is left.
+6. For every people-search listing named under "People-search opt-outs", call `people_search_opt_out(listingId)`.
+   Code decides everything else (dry-run, retries, hand-offs, ID refusals); just call it once per listing.
+7. `read_inbox` may also show people-search confirmation emails, with the links code allows. They are not broker
+   replies: never `record_reply` them. Call `open_people_search_link(messageId, url)` with the one link that confirms
+   or finishes the removal; skip unsubscribe, privacy-policy and marketing links. Never open a link not listed.
+8. Stop with one short sentence saying what you did. Do not call `next_steps` again unless you are unsure what is left.
 
 ## Reading a reply: the kinds
 

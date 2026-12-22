@@ -13,6 +13,7 @@ import { accountRoutes } from './account.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { householdErrorResponse, householdRoutes } from './household.ts'
+import { applyListingTaskAnswer, peopleSearchRoutes } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
 import { applyTaskAnswer } from './answers.ts'
 import { advance, approveFirstLetters, AUTHORIZATION_VERSION, OnboardingError, sendEmailConfirmation } from './onboarding.ts'
@@ -165,6 +166,7 @@ export function createApp(deps: Deps) {
 
   householdRoutes(app, deps, input)
   accountRoutes(app, deps, input, { onLocalUserDeleted: () => (localReady = null) })
+  peopleSearchRoutes(app, deps, input)
 
   // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 
@@ -276,7 +278,8 @@ export function createApp(deps: Deps) {
     }
     const done = (await store.resolveTask(profileId, task.id, answer ?? null))!
     await store.addEvent(profileId, { actor: 'user', kind: 'task_resolved', ref: task.ref, summary: `You answered: ${task.title}`, data: { taskId: task.id, answer: answer ?? null } })
-    await applyTaskAnswer(deps, profileId, done, answer ?? null)
+    // People-search tasks belong to a listing ("Is this you?", a hand-off): applied there. Others: letters' answers.
+    if (!(await applyListingTaskAnswer(deps, profileId, done.id, answer ?? null))) await applyTaskAnswer(deps, profileId, done, answer ?? null)
     await deps.jobs.enqueueTurn(profileId, { type: 'task_resolved', taskId: task.id })
     return c.json(done)
   })

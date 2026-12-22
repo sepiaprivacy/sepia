@@ -14,6 +14,7 @@ import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
 import { kv } from '../lib/storage'
 import { getActiveProfile } from './profile'
+import { mockAnswerListing, mockPeopleSearchReport, mockRescan } from './mock-people-search'
 import { ApiError, type Api, type Customer } from './types'
 
 const HOUR = 3_600_000
@@ -880,6 +881,32 @@ export const mockApi: Api = {
     if (state.exports) delete state.exports[profileId]
     await save()
     return householdView()
+  },
+
+  // ── people-search ──
+
+  async peopleSearch() {
+    await load()
+    await wait()
+    const c = current().p.customer
+    return mockPeopleSearchReport(c.legalName, c.city, c.region)
+  },
+  async startScan() {
+    await load()
+    await wait(800)
+    mockRescan()
+    const c = current().p.customer
+    return mockPeopleSearchReport(c.legalName, c.city, c.region)
+  },
+  async confirmListing(id, isMe) {
+    await load()
+    await wait()
+    mockAnswerListing(id, isMe)
+    const c = current().p.customer
+    return mockPeopleSearchReport(c.legalName, c.city, c.region)
+  },
+  async saveSearchHints() {
+    await wait()
   },
 }
 

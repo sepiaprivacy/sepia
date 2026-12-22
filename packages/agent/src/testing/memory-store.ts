@@ -1,7 +1,8 @@
 // An in-memory Store for tests and local experiments. It runs the same authenticity check as the real inbound path.
 
-import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, Task } from '@sepia/contracts'
+import type { ActivityItem, AgentTrigger, FillResult, InboundMail, ListingNeeds, OutboundMail, PeopleSearchMode, Task } from '@sepia/contracts'
 import { authenticate, type Broker, type Profile, type ReplyKind, type Request } from '@sepia/core'
+import { PS_REF_PREFIX, type AgentListing } from '../people-search.ts'
 import type { AgentStore } from '../turn.ts'
 
 export type StoredProfile = Profile & { userId: string; firstLettersApprovedAt: number | null; paused: boolean }
@@ -33,6 +34,14 @@ export interface MemoryStore extends AgentStore {
   tasks: (Task & { userId: string })[]
   events: StoredEvent[]
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
+  /** People-search: listings per user, opt-out runs, and the mode per user (default dry_run). */
+  listings: (AgentListing & { userId: string; taskId?: string | null; needs?: ListingNeeds | null })[]
+  optOutRuns: { id: string; userId: string; listingId: string; kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }[]
+  siteStats: { siteId: string; outcome: string; model: string }[]
+  modes: Map<string, PeopleSearchMode>
+  addListing(userId: string, l: Omit<AgentListing, 'id' | 'attempts' | 'retryAt'> & { id?: string; attempts?: number; retryAt?: number | null }): string
+  /** Deliver mail tagged as a people-search confirmation for a listing (what the API's inbound path does). */
+  deliverPeopleSearch(userId: string, listingId: string, mail: InboundMail): string
   setProfile(p: StoredProfile): void
   /** Deliver inbound mail the way the mail pipeline does: authenticate it, then store it unhandled. Returns its id. */
   deliver(userId: string, mail: InboundMail): Promise<string>
@@ -59,6 +68,52 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     tasks: [],
     events: [],
     wakes: [],
+    listings: [],
+    optOutRuns: [],
+    siteStats: [],
+    modes: new Map(),
+    addListing(userId, l) {
+      const lid = l.id ?? id('lst')
+      store.listings.push({ attempts: 0, retryAt: null, ...clone(l), id: lid, userId })
+      return lid
+    },
+    deliverPeopleSearch(userId, listingId, mail) {
+      const mid = id('m')
+      store.messages.push({ id: mid, userId, ref: `${PS_REF_PREFIX}${listingId}`, direction: 'in', mail: clone(mail), messageId: mail.messageId, handled: false, authentic: true })
+      return mid
+    },
+    async peopleSearchMode(userId) {
+      return store.modes.get(userId) ?? 'dry_run'
+    },
+    async listListings(userId, statuses) {
+      return store.listings.filter((l) => l.userId === userId && (!statuses || statuses.includes(l.status))).map(({ userId: _u, ...l }) => clone(l))
+    },
+    async getListing(userId, lid) {
+      const l = store.listings.find((x) => x.userId === userId && x.id === lid)
+      if (!l) return null
+      const { userId: _u, ...rest } = l
+      return clone(rest)
+    },
+    async setListingStatus(userId, lid, status, extra = {}) {
+      const l = store.listings.find((x) => x.userId === userId && x.id === lid)
+      if (!l) return
+      l.status = status
+      if (extra.attempts !== undefined) l.attempts = extra.attempts
+      if (extra.retryAt !== undefined) l.retryAt = extra.retryAt
+      if (extra.needs !== undefined) l.needs = extra.needs
+    },
+    async setListingTask(userId, lid, taskId) {
+      const l = store.listings.find((x) => x.userId === userId && x.id === lid)
+      if (l) l.taskId = taskId
+    },
+    async recordSiteStat(siteId, outcome, model) {
+      store.siteStats.push({ siteId, outcome, model })
+    },
+    async addOptOutRun(userId, listingId, run) {
+      const rid = id('o')
+      store.optOutRuns.push({ id: rid, userId, listingId, ...clone(run) })
+      return rid
+    },
     setProfile(p) {
       store.profiles.set(p.userId, p)
     },

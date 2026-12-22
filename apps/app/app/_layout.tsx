@@ -59,6 +59,7 @@ function Navigator() {
         <Stack.Screen name="auth/callback" options={{ animation: 'fade' }} />
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
         <Stack.Screen name="request/[ref]" options={{ headerShown: true, title: '', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="people-search" options={{ headerShown: true, title: 'People-search scan', headerBackTitle: 'Back' }} />
       </Stack>
     </>
   )

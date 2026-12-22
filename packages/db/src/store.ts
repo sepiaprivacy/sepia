@@ -4,7 +4,8 @@
 
 import { randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
-import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, Store, Task } from '@sepia/contracts'
+import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
+import { createPeopleSearchStore, type PeopleSearchStore } from './people-search.ts'
 import type { JurisdictionId, Profile, ReplyKind, Request } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
@@ -33,6 +34,8 @@ export interface StoreOptions {
   /** Called after a task row is written (push notifications). Errors are swallowed. */
   onTaskCreated?: (userId: string, task: Task) => void | Promise<void>
   now?: () => number
+  /** PEOPLE_SEARCH_MODE: the default when a profile has no operator override. Defaults to dry_run. */
+  peopleSearchMode?: PeopleSearchMode
 }
 
 export interface KnownEmailRecord {
@@ -108,7 +111,7 @@ export interface StoredFormRun {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -336,9 +339,12 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     return { id: existing.id, duplicate: true }
   }
 
+  const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile }, now, options.peopleSearchMode ?? 'dry_run')
+
   const store: AppStore = {
     db,
     ...createHouseholdStore(db, cipher, now),
+    ...peopleSearch,
 
     // ───────────── contracts Store ─────────────
 
@@ -716,6 +722,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         counts.tasks = (await tx.delete(tasks).where(eq(tasks.userId, userId)).returning({ k: tasks.id })).length
         counts.events = (await tx.delete(events).where(eq(events.userId, userId)).returning({ k: events.id })).length
         counts.pushTokens = (await tx.delete(pushTokens).where(eq(pushTokens.userId, userId)).returning({ k: pushTokens.token })).length
+        Object.assign(counts, await peopleSearch.deletePeopleSearch(tx, userId))
         counts.householdMembers = (await tx.delete(householdMembers).where(eq(householdMembers.profileId, userId)).returning({ k: householdMembers.profileId })).length
         counts.customers = (await tx.delete(customers).where(eq(customers.userId, userId)).returning({ k: customers.userId })).length
         if (opts.login) {

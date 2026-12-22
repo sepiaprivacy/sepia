@@ -115,6 +115,8 @@ messages/index.txt  The same messages as a readable list (date, direction, broke
 form-runs/          Each time the agent filled a broker's web form (${p.counts.formRuns ?? 0}): outcome, notes and the
                     screenshot it took (.png) where there is one.
 tasks.json          Questions and cards the agent put in your "Needs you" queue, and your answers.
+people-search.json  People-search sites: every listing found that may be you (site, link, what it showed, why it
+                    matched, status), every opt-out attempt and its outcome, and the details you gave for matching.
 activity.json       The full activity feed: everything the agent, the system, brokers and you did (${p.counts.events ?? 0}).
 household.json      Your household membership, if any: household name, plan, your role. Other members' data is
                     never included.
@@ -275,6 +277,15 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   yield entry('form-runs/index.json', json(runs))
 
   yield entry('tasks.json', json(tasks.map((t) => ({ ...t, createdAt: iso(t.createdAt) }))))
+  const [listings, optOuts, hints] = await Promise.all([store.listListings(profileId), store.listOptOutRuns(profileId), store.getSearchHints(profileId)])
+  yield entry(
+    'people-search.json',
+    json({
+      hints,
+      listings: listings.map((l) => ({ site: l.siteId, listingUrl: l.listingUrl, name: l.name, age: l.age, locations: l.locations, relatives: l.relatives, verdict: l.verdict, reasons: l.reasons, status: l.status, needs: l.needs, firstSeen: iso(l.firstSeenAt), lastSeen: iso(l.lastSeenAt) })),
+      optOuts: optOuts.map((o) => ({ listing: listings.find((l) => l.id === o.listingId)?.listingUrl ?? null, kind: o.kind, outcome: o.outcome, dryRun: o.dryRun, notes: o.notes, at: iso(o.at) })),
+    }),
+  )
   yield entry('activity.json', json([...events].sort((x, y) => x.at - y.at).map((e) => ({ at: iso(e.at), actor: e.actor, kind: e.kind, ref: e.ref, summary: e.summary }))))
 
   let household: unknown = null

@@ -85,6 +85,8 @@ customers fit on one server.
 | `record_reply(ref, kind, quote)` | Says what a reply means | `kind` must be one of the fixed list, `quote` must appear in the mail, and `core` decides what follows |
 | `fill_form(ref)` | Sends the browser service to the broker's form with the allowed values | Values come only from `core.formValues`; no ID uploads; screenshot required |
 | `open_verification_link(ref, url)` | Confirms a broker's "verify your request" email | Only `https` links on the broker's own domain |
+| `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then backoff; phone/account steps become resumable blockers; ID demands are refused through the letters |
+| `open_people_search_link(message, url)` | Opens the confirmation link in a people-search site's email and finishes the removal | Only `https` links on that site's own domains, only in mail tagged to a pending opt-out on that site |
 | `ask_customer(question)` | Puts a card in the customer's "Needs you" queue | Used for decisions, or a form that keeps failing |
 | `schedule(when, why)` | Wakes the agent later | — |
 
@@ -232,6 +234,50 @@ dependents, the household and the account are deleted. A member or admin is just
   Deletion is row and file deletion. Per-profile keys would let deletion make backup copies unreadable at once.
 
 ---
+
+## 6e. People-search sites: the audit scan and opt-outs
+
+People-search sites (Spokeo, Whitepages, FastPeopleSearch, ...) publish a page per person, and most opt-outs need that
+page's URL. So Sepia searches first, matches, then submits each site's own opt-out, then clicks the emailed
+confirmation, and re-checks monthly.
+
+- **Catalog:** `packages/broker-data/data/people-search.json` (loader `@sepia/broker-data/people-search`): 47 sites with
+  their search URL template, opt-out URL, whether the opt-out takes the listing URL, how it is confirmed (email link,
+  phone, none), whether it needs an account, the company family, and where each fact came from (`source`, `checkedAt`,
+  `sources`). Unverified facts are `unknown`. Sites link to registry brokers by domain at runtime (`registryBrokerFor`).
+- **Search:** `POST /search` on the browser service (same queue, limits and guard as `/fill`). It opens the site's
+  results page, may type only the person's name, city and state, never leaves the site's domains, never visits opt-out,
+  account, sign-up or payment pages (refused, or undone by going back), and returns candidates as validated
+  structured output. Code, not the model, then opens each listing and screenshots it.
+- **Matching:** `core.matchListing()` scores each candidate against the profile and optional hints (birth year, past
+  cities, relatives, phones, other names): `match`, `possible` or `no`, with reasons. No model decides.
+- **Scan job** (`apps/api/src/people-search.ts`, pg-boss `people-search-scan`, one scan per customer at a time, two
+  sites at a time): searches every searchable site, retries a failed search once on `BROWSER_MODEL_STRONG`, opens a
+  `possible` listing's own page to compare more detail (a "deep check"), stores results (`people_search_*` tables, PII
+  encrypted, screenshots under `screenshots/<profile>/ps/`), records `broker_stats` per site (`ps:<site>`).
+- **Schedule:** a daily `people-search-tick` queues each customer's first scan, the monthly re-scan, and a daily retry
+  of sites whose search failed in the last four days. The first scan also starts when first letters are approved.
+- **Modes** (`PEOPLE_SEARCH_MODE`, per-profile override by the operator only: `pnpm --filter @sepia/api people-search
+  mode <email> approve`):
+  - `auto` (the product): sure matches are removed without asking; a possible match gets a deep check first, and only
+    a still-ambiguous one becomes an "Is this you?" task. Everything else runs unattended: opt-out, confirmation
+    email, evidence, monthly re-scan, re-removal of a listing that comes back.
+  - `approve` (testing): every listing waits for the customer's "Yes, that's me".
+  - `dry_run` (default for now): search, match and screenshot only. A confirmed listing gets a written plan of what
+    would be submitted; nothing is ever sent to a site.
+- **Confirmation mail:** mail that names none of our requests is tagged `ps-<listing>` only if the sender is on that
+  site's domains, SPF or DKIM passed (neither failed), and the customer has an opt-out on that site waiting for mail.
+  The agent opens a link only from such mail, only on the site's own domains (`core.linkAllowed` on the site).
+- **Hand-offs, only when Sepia truly cannot:** a phone call or SMS (`needs: 'phone'`) or an account with a password
+  (`needs: 'account'`). These are resumable blockers: the listing keeps its approval, URL and evidence so a future
+  phone driver (per-customer numbers) or account driver (encrypted vault) can resume without re-searching. Until then
+  the customer gets one task with one button. After three failed rounds (six tries, backoff 1 h then 6 h) the customer
+  gets one task too. **An ID demand is never a hand-off:** it is refused in writing to the site's registry broker
+  through the letters' `refuse_id` → reminder → final notice → complaint path where a law applies, and recorded
+  otherwise.
+- **Today's split** (catalog of 2026-12-21): searchable without an account: 8 sites. Opt-out fully automatable: 39
+  sites with a known form, plus 5 where the agent starts from the home page. Needs a person for now: Whitepages and
+  411.com (phone confirmation). PeekYou no longer runs (its domain was taken over after a Daniel's Law settlement).
 
 ## 7. Repository
 

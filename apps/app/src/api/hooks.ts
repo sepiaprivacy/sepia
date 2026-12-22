@@ -6,12 +6,13 @@ export const queryKeys = {
   me: ['me'] as const,
   dashboard: ['dashboard'] as const,
   request: (ref: string) => ['request', ref] as const,
+  peopleSearch: ['people-search'] as const,
   /** Household queries are per user, not per profile: they survive a profile switch. */
   household: ['household'] as const,
 }
 
 /** Query keys that belong to the active profile (cleared when you switch profiles). */
-export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request'])
+export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'request', 'people-search'])
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })
@@ -24,6 +25,16 @@ export function useDashboard() {
 
 export function useRequestDetail(ref: string) {
   return useQuery({ queryKey: queryKeys.request(ref), queryFn: () => api.request(ref), enabled: !!ref })
+}
+
+/** The people-search report; polled every 5s while a scan runs. */
+export function usePeopleSearch() {
+  return useQuery({
+    queryKey: queryKeys.peopleSearch,
+    queryFn: () => api.peopleSearch(),
+    refetchInterval: (q) => (q.state.data?.scan?.status === 'running' ? 5_000 : config.refreshMs),
+    refetchIntervalInBackground: false,
+  })
 }
 
 /** Your household, or null. Never fetched in self mode. */

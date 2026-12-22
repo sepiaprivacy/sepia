@@ -92,6 +92,30 @@ Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded 
    with a CAPTCHA still on the page becomes `captcha_failed`; a timeout becomes `failed`. The final page is always
    screenshotted.
 
+## People-search: `POST /search`
+
+`POST /search` (`SearchRequest` / `SearchResult` in the contracts) looks a person up on one people-search site and
+returns the candidate listings, each with its own screenshot. It shares the `/fill` queue and limits. Read-only by
+construction:
+
+- Navigation is limited to the site's own `domains` (plus CAPTCHA widgets; no privacy vendors).
+- The only text it may type is `inputs` (name, city, state; age or phone only when given), as in `/fill`.
+- Opt-out, removal, account, sign-up, checkout and payment pages are refused (`app/search.py` `forbidden_for_search`):
+  a `navigate` there is refused, and a click that lands there is undone by going back.
+- The model's report is a pydantic `SearchReport`; listing links off the site's domains are dropped. Code, not the
+  model, then opens each listing (pausing between them) and takes its screenshot.
+- Logs carry the site's host only, never the search URL or inputs (they hold the person's name).
+
+```bash
+curl -s localhost:8790/search -H 'content-type: application/json' -d '{
+  "url": "https://www.example-people.com/find/jordan-testperson/ca/oakland",
+  "domains": ["example-people.com"],
+  "inputs": {"fullName": "Jordan Testperson", "city": "Oakland", "state": "CA"}
+}' | jq '{outcome, notes, candidates: [.candidates[] | {name, age, locations, listingUrl}]}'
+```
+
+Live test against the local fixture site (never a real site): `OPENROUTER_API_KEY=... uv run pytest -m llm -s tests/test_live_search.py`.
+
 ## Tests
 
 ```bash

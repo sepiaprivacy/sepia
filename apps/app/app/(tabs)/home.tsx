@@ -10,6 +10,7 @@ import { Text } from '../../src/components/Text'
 import { Button, Card, Dot, ErrorState, Loading, Ring, SectionTitle, StackBar } from '../../src/components/ui'
 import { Sepia } from '../../src/guide/Sepia'
 import { FamilyCard } from '../../src/family/FamilyCard'
+import { PeopleSearchCard } from '../../src/components/PeopleSearchCard'
 import { useProfile } from '../../src/profile/ProfileProvider'
 import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
 import { firstName, GROUPS, nf, pct } from '../../src/lib/format'
@@ -142,6 +143,10 @@ export default function Home() {
               </View>
             </Card>
           )}
+
+          <Animated.View entering={FadeIn.delay(100).duration(300)}>
+            <PeopleSearchCard />
+          </Animated.View>
 
           <Animated.View entering={FadeIn.delay(110).duration(300)}>
             <FamilyCard />
