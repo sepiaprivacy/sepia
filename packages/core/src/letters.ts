@@ -3,7 +3,13 @@
 
 import { citation, law, type Law } from './laws.ts'
 import { DAY, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS } from './machine.ts'
-import type { Broker, LetterKind, Profile, Request } from './types.ts'
+import type { Broker, LetterKind, Profile, Request, Voice } from './types.ts'
+
+/**
+ * Every letter speaks as the person, in the first person. A web form for the same reference must speak the same way
+ * (forms.ts `formVoice`): a broker never hears two stories about who is asking.
+ */
+export const LETTER_VOICE: Voice = 'consumer'
 
 export interface Letter {
   kind: LetterKind
