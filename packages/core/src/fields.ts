@@ -258,8 +258,30 @@ export function groupDisclosure(ds: readonly FieldDisclosure[]): FieldDisclosure
     sites: uniq(ds.flatMap((d) => d.sites)),
     required: ds.some((d) => d.required),
     withoutIt: uniq(ds.map((d) => d.withoutIt)).join(' '),
-    storage: ds.every((d) => d.storage === first.storage) ? first.storage : STORED,
+    storage: groupStorage(ds),
   }
+}
+
+/**
+ * One storage text for a group. Sentences every field shares are said once. A sentence only some fields have (one is
+ * encrypted, another is not) is said first and names the fields it is true for, so the group never claims for all
+ * what holds for some.
+ */
+function groupStorage(ds: readonly FieldDisclosure[]): string {
+  const parts = ds.map((d) => d.storage.split(/(?<=\.)\s+/))
+  const shared: string[] = []
+  // Sentences that hold for only some fields, keyed by which fields.
+  const some = new Map<string, string[]>()
+  for (const s of new Set(parts.flat())) {
+    const who = ds.filter((_, i) => parts[i]!.includes(s))
+    if (who.length === ds.length) shared.push(s)
+    else {
+      const key = listNames(who.map((d) => d.label.toLowerCase())).replace(/^./, (c) => c.toUpperCase())
+      some.set(key, [...(some.get(key) ?? []), s])
+    }
+  }
+  const named = [...some].map(([who, said]) => `${who}: ${said.join(' ').replace(/^./, (c) => c.toLowerCase())}`)
+  return [...named, ...shared].join(' ')
 }
 
 /** "Every data broker…" reads "Sent to every data broker…"; a site's name keeps its capital. */
