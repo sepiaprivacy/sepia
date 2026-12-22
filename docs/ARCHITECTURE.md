@@ -261,24 +261,56 @@ confirmation, and re-checks monthly.
   account, sign-up or payment pages (refused, or undone by going back), and returns candidates as validated
   structured output. Code, not the model, then opens each listing and screenshots it.
 - **Matching:** `core.matchListing()` scores each candidate against the profile and optional hints (birth year, past
-  cities, relatives, phones, other names): `match`, `possible` or `no`, with reasons. No model decides.
+  cities, relatives, phones, other names): `match`, `possible` or `no`, with reasons. No model decides. A sure match
+  needs the exact first and last name (the legal name, or one the person listed), something that tells them from a
+  relative with the same name (the age fits, an email of theirs, the same Jr/Sr) and something that tells them from a
+  stranger (a city, a relative, a phone). A different Jr/Sr/II/III is a different person. A phone never outweighs an
+  age that is off by three years or more. A nickname, an initial or half of a double surname is asked about, never
+  assumed. A relative shared with another listing only hints. Whether a name is common comes from a bundled
+  name-frequency list (`core/src/name-frequency.ts`) and from how many namesakes the result pages showed. The cases
+  that must never come out as a sure match (parent and child, spouse, twins, Jr/Sr, common and married names) are a
+  table in `packages/core/test/match.test.ts`.
+- **Who may be searched** (`apps/api/src/identity.ts`): the account holder, and dependents an adult vouched for (the
+  statement is stored as shown). The legal name locks once signed or searched; changing it takes a new signature,
+  deletes what was found under the old name, and is allowed once in 90 days. One account may have six different names
+  searched in a year. Removal needs a signature that names the profile as it is now. None of this applies in `self`.
 - **Scan job** (`apps/api/src/people-search.ts`, pg-boss `people-search-scan`, one scan per customer at a time, two
-  sites at a time): searches every searchable site, retries a failed search once on `BROWSER_MODEL_STRONG`, opens a
-  `possible` listing's own page to compare more detail (a "deep check"), stores results (`people_search_*` tables, PII
+  sites at a time): searches every searchable site under the legal name, then under the other names and past cities
+  the person listed (capped, and only where the first search got an answer), retries a failed search once on
+  `BROWSER_MODEL_STRONG`, opens a `possible` listing's own page to compare more detail (a "deep check", never in the
+  free audit; its spend is capped per scan and stored on the scan), stores results (`people_search_*` tables, PII
   encrypted, screenshots under `screenshots/<profile>/ps/`), records `broker_stats` per site (`ps:<site>`).
 - **Schedule:** a daily `people-search-tick` queues each customer's first scan, the monthly re-scan, and a daily retry
-  of sites whose search failed in the last four days. The first scan also starts when first letters are approved.
+  of sites whose search failed in the last four days. It also settles opt-outs whose confirmation email never came
+  (two days: sent again once, then marked failed) and deletes "possibly you" listings nobody answered in 30 days.
+  The first scan also starts when first letters are approved.
 - **Modes** (`PEOPLE_SEARCH_MODE`, per-profile override by the operator only: `pnpm --filter @sepia/api people-search
   mode <email> approve`):
-  - `auto` (the product): sure matches are removed without asking; a possible match gets a deep check first, and only
-    a still-ambiguous one becomes an "Is this you?" task. Everything else runs unattended: opt-out, confirmation
-    email, evidence, monthly re-scan, re-removal of a listing that comes back.
-  - `approve` (testing): every listing waits for the customer's "Yes, that's me".
-  - `dry_run` (default for now): search, match and screenshot only. A confirmed listing gets a written plan of what
-    would be submitted; nothing is ever sent to a site.
+  - `approve` (the hosted default): every listing waits for the customer's "Yes, that's me". Then Sepia does the
+    rest: opt-out, confirmation email, evidence, re-scan, re-removal of a listing that comes back.
+  - `dry_run` (the default in `dev` and `self`): search, match and screenshot only. A confirmed listing gets a written
+    plan of what would be submitted; nothing is ever sent to a site.
+  - `auto` (operator only, one profile at a time, never an environment default): sure matches are approved without
+    asking, whenever they are seen unanswered; a possible match still asks.
+- **The record acted on:** where an opt-out form lists several people, the browser gets what the approved listing
+  showed (name, age, places, relatives) as read-only facts it can never type, and reports the record it chose. Code
+  checks that record (`agent/src/people-search.ts checkPick`: the listing's own link, or a match by
+  `core.matchListing()`). More than one fitting record, an unconfirmed one, or no report on a form known to make you
+  choose stops the opt-out (`needs: pick`) and asks the customer; a form already sent is not counted and its
+  confirmation is not opened.
+- **"Removed" needs proof:** `submitted` and `opted_out` (the site confirmed the request) are shown as sent, not as
+  removed. A listing becomes `removed` only when a scan opened its own page and the page says, in the site's words,
+  that the record is not there and no longer names the person (`apps/api/src/people-search-proof.ts`; a site's own
+  wording can be added as `goneText` in the catalog). A block page, an error, a blank page or the home page proves
+  nothing. A removed listing seen again is opened again; one still up a week after the opt-out counts as a failed try.
 - **Confirmation mail:** mail that names none of our requests is tagged `ps-<listing>` only if the sender is on that
   site's domains, SPF or DKIM passed (neither failed), and the customer has an opt-out on that site waiting for mail.
-  The agent opens a link only from such mail, only on the site's own domains (`core.linkAllowed` on the site).
+  Each waiting listing gets its own email (an email that contains a listing's link is that listing's; otherwise in
+  the order the opt-outs were sent), also across brands that share a mail domain. The agent opens a link only from
+  such mail, only on the site's own domains (`core.linkAllowed` on the site).
+- **"Not me":** the listing's name, places, reasons and screenshot are deleted; its phones and relatives are kept
+  only to stop asking again and to count against other listings that show them. It never ties another listing to the
+  customer.
 - **Hand-offs, only when Sepia truly cannot:** a phone call or SMS (`needs: 'phone'`) or an account with a password
   (`needs: 'account'`). These are resumable blockers: the listing keeps its approval, URL and evidence so a future
   phone driver (per-customer numbers) or account driver (encrypted vault) can resume without re-searching. Until then
@@ -296,9 +328,12 @@ confirmation, and re-checks monthly.
 - **What people are told:** `core/src/fields.ts` is the registry of every personal field (label, why, used for, sent
   to, required, storage). "Sent to" is computed from the catalog. Every app form shows its line and "Why?" from it, and
   so does the "What we do with your information" screen.
-- **Today's split** (catalog of 2026-12-21): searchable without an account: 8 sites. Opt-out fully automatable: 39
-  sites with a known form, plus 5 where the agent starts from the home page. Needs a person for now: Whitepages and
-  411.com (phone confirmation). PeekYou no longer runs (its domain was taken over after a Daniel's Law settlement).
+- **Today's split:** counted from the catalog by `auditFacts()` (`@sepia/broker-data/people-search`): how many sites
+  are listed, how many can be searched, and which ones the free audit reads. No opt-out has been proven on a real
+  site yet (docs/ROADMAP.md, M0). Whitepages and 411.com need a person for now (phone confirmation). PeekYou no
+  longer runs (its domain was taken over after a Daniel's Law settlement).
+- **What the operator sees:** `pnpm --filter @sepia/api removals` prints, per site and over all customers, searches
+  by outcome (the free audit's too), opt-outs and why they failed, and where listings are stuck.
 
 ## 7. Repository
 
