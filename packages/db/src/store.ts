@@ -601,7 +601,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if ('country' in patch) set.country = patch.country ?? null
       if ('phone' in patch) set.phone = enc(patch.phone)
       if ('mailbox' in patch) set.mailbox = patch.mailbox ? patch.mailbox.toLowerCase() : null
-      if (patch.status) set.status = patch.status
+      // Deleting is final: nothing (a pause, an approval arriving late) puts the profile back to work.
+      if (patch.status) set.status = sql`case when ${customers.status} = 'deleting' then 'deleting' else ${patch.status} end` as unknown as Customer['status']
       if ('authorization' in patch)
       set.authorization = patch.authorization
         ? { ...patch.authorization, signedName: cipher.encrypt(patch.authorization.signedName), ...(patch.authorization.onBehalfOf ? { onBehalfOf: cipher.encrypt(patch.authorization.onBehalfOf) } : {}) }
