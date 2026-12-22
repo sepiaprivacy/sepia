@@ -28,9 +28,9 @@ describe('waitlist env', () => {
     // The site's own switch (PUBLIC_WAITLIST) is not what creates accounts: this one is, so it carries the same rule.
     expect(() => loadEnv({ ...cloud, WAITLIST_MODE: 'off' })).toThrow(/WAITLIST_MODE=off opens sign-ups.*COMPANY_POSTAL_ADDRESS/)
     expect(() => loadEnv({ ...cloud, WAITLIST_MODE: 'off', COMPANY_POSTAL_ADDRESS: '  ' })).toThrow(/COMPANY_POSTAL_ADDRESS/)
-    // Closed sign-ups need no company yet; a self-hoster and a developer never do.
+    // Closed sign-ups need no company yet. Outside cloud mode the rule does not apply (self mode shares that branch;
+    // it is not loaded here because loading it writes a key file).
     expect(loadEnv(cloud).waitlistMode).toBe('on')
-    expect(loadEnv({ MODE: 'self' }).waitlistMode).toBe('off')
     expect(loadEnv({ MODE: 'dev', WAITLIST_MODE: 'off' }).waitlistMode).toBe('off')
   })
 
