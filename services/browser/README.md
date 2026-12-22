@@ -46,6 +46,28 @@ uv run uvicorn app.main:app --port 8790
 - **No disguise:** no stealth plugins, no changed user agent, no spoofed fingerprint, no proxy. All the other safety
   rules (allowed domains, typing guard, downloads off, no extensions, private-address check) still apply.
 
+## Point it at a hosted CDP browser
+
+`BROWSER_PROVIDER=cdp` connects to any hosted browser that gives out a Chrome DevTools websocket address, so a new
+cloud browser company only needs settings, not code.
+
+```bash
+cd services/browser
+export BROWSER_PROVIDER=cdp
+export BROWSER_CDP_URL='wss://browser.example/devtools/browser/abc?token=...'
+# optional, when the endpoint wants headers:
+# export BROWSER_CDP_HEADERS='{"Authorization": "Bearer ..."}'
+uv run uvicorn app.main:app --port 8790
+```
+
+- **Address:** `BROWSER_CDP_URL` must be `wss://`; `ws://` is accepted only for localhost. A missing or bad address
+  stops the service at startup.
+- **Secret:** the address and every header value usually hold an API key, so they are never logged; the errors the
+  service reports are redacted (`app/config.py` `redact`).
+- **Teardown:** the CDP connection is closed after every job, including after an error or a timeout.
+- **Same rules:** allowed domains, typing guard, downloads off, private-address check and the rest of the profile are
+  identical to the other providers.
+
 ```bash
 curl -s localhost:8790/health
 curl -s localhost:8790/fill -H 'content-type: application/json' -d '{
@@ -95,7 +117,10 @@ always headless, healthcheck on `/health`. In compose give the service `shm_size
 | `BROWSER_COORDINATE_CLICKS` | `true` | Let the model click by screen coordinates (needed for image-grid challenges). |
 | `BROWSER_EXECUTABLE_PATH` | Playwright's Chromium | Set in Docker to the bundled Chromium. With `own`, it picks the browser instead of discovery. |
 | `BROWSER_OWN_PROFILE_DIR` | `~/.sepia/browser-profile` | `own` only: Sepia's own profile folder, kept between jobs. Never the person's normal profile. |
-| `BROWSER_PERSON_WAIT_SECONDS` | `180` | `own` only: how long `wait_for_person` waits for the person to pass a human check (minimum 10). |
+| `BROWSER_PERSON_WAIT_SECONDS` | `180` | `own` only: how long `wait_for_person` waits for the person to pass a human check (minimum 10). The queue's hard cap exempts this time. |
+| `BROWSER_SEARCH_FALLBACKS` | none | Browsers a search tries next, in order, when a site turns the first one away, e.g. `agentcore,cdp`. All attempts share the one time budget. |
+| `BROWSER_CDP_URL` | — | `cdp` only: the `wss://` Chrome DevTools address of the hosted browser (`ws://` only for localhost). Secret: never logged, redacted in errors. |
+| `BROWSER_CDP_HEADERS` | — | `cdp` only: optional JSON object of headers the endpoint wants. Secret: never logged, redacted in errors. |
 | `BROWSER_USE_LOGGING_LEVEL` | `warning` | `info` logs every step, **including the typed personal data**. Local debugging only. |
 
 Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded extensions are disabled.
@@ -131,6 +156,10 @@ construction:
 - The only text it may type is `inputs` (name, city, state; age or phone only when given), as in `/fill`.
 - Opt-out, removal, account, sign-up, checkout and payment pages are refused (`app/search.py` `forbidden_for_search`):
   a `navigate` there is refused, and a click that lands there is undone by going back.
+- Before the agent runs, code tries the site's own search form itself: it fills the first/last (or full) name, city and
+  state fields from `inputs` and submits. If the fields are not clearly a people search, or a challenge page is showing,
+  or the form would post to an opt-out, account or payment page, it does nothing and the agent starts as usual. The
+  agent then reads the results page (`app/prefill.py`).
 - The model's report is a pydantic `SearchReport`; listing links off the site's domains are dropped. Code, not the
   model, then opens each listing (pausing between them) and takes its screenshot.
 - Logs carry the site's host only, never the search URL or inputs (they hold the person's name).

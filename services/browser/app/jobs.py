@@ -10,7 +10,9 @@ from collections.abc import Awaitable, Callable
 from typing import TypeVar
 from urllib.parse import urlparse
 
+from .config import DEFAULT_PERSON_WAIT_SECONDS
 from .models import FillRequest, FillResult, SearchRequest, SearchResult
+from .waits import start_person_wait
 
 log = logging.getLogger('sepia.browser.jobs')
 
@@ -30,9 +32,17 @@ class QueueFull(Exception):
 class JobQueue:
 	"""At most `concurrency` jobs run at once; up to `queue_max` more wait in FIFO order; beyond that, QueueFull."""
 
-	def __init__(self, runner: Runner, concurrency: int, queue_max: int, search_runner: SearchRunner | None = None):
+	def __init__(
+		self,
+		runner: Runner,
+		concurrency: int,
+		queue_max: int,
+		search_runner: SearchRunner | None = None,
+		person_wait_seconds: int = DEFAULT_PERSON_WAIT_SECONDS,
+	):
 		self._runner = runner
 		self._search_runner = search_runner
+		self._person_wait_seconds = max(0, int(person_wait_seconds))
 		self._sem = asyncio.Semaphore(concurrency)
 		self.concurrency = concurrency
 		self.queue_max = queue_max
@@ -67,12 +77,37 @@ class JobQueue:
 			self.waiting -= 1
 		self.running += 1
 		started = time.monotonic()
+		# Time a person spends passing a human check (`own` mode) does not count against the hard cap, and neither does
+		# it count twice: each wait is recorded once, capped at BROWSER_PERSON_WAIT_SECONDS.
+		tracker = start_person_wait(self._person_wait_seconds)
+		task = asyncio.ensure_future(job())
 		try:
-			return await asyncio.wait_for(job(), timeout=timeout + HARD_CAP_GRACE)
+			while True:
+				# Active time is everything except the time a person spent on a human check. A task that finished only
+				# after working past the cap is abandoned (as wait_for used to do); one that finished while a person was
+				# waiting is not.
+				active = time.monotonic() - started - tracker.waited
+				if task.done():
+					if active > timeout + HARD_CAP_GRACE:
+						raise TimeoutError
+					return task.result()
+				if tracker.waiting:
+					await asyncio.sleep(0.1)
+					continue
+				remaining = timeout + HARD_CAP_GRACE - active
+				if remaining <= 0:
+					raise TimeoutError
+				done, _ = await asyncio.wait({task}, timeout=remaining)
 		except TimeoutError:
 			log.error('job exceeded hard cap: %s', label)
 			return abandoned(round(time.monotonic() - started, 1))
 		finally:
+			if not task.done():
+				task.cancel()
+				try:
+					await task
+				except (asyncio.CancelledError, Exception):
+					pass
 			self.running -= 1
 			self.completed += 1
 			self._sem.release()

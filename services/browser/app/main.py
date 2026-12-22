@@ -34,7 +34,7 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 
 			return await run_search(req, settings)
 
-	queue = JobQueue(runner, settings.concurrency, settings.queue_max, search_runner)
+	queue = JobQueue(runner, settings.concurrency, settings.queue_max, search_runner, settings.person_wait_seconds)
 
 	@asynccontextmanager
 	async def lifespan(_: FastAPI):
