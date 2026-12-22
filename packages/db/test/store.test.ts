@@ -150,6 +150,21 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     const listed = await store.listMessages(userId, { ref: 'req-0000aaaa' })
     expect(listed.map((m) => m.id)).toEqual([outId, first.id])
     expect((await store.lastOutbound(userId, 'req-0000aaaa'))?.messageId).toBe('<letter-1@mail.localhost>')
+    // The mailbox reads the newest first, one message by its id, and a card's reply without loading any text.
+    expect((await store.listMessages(userId, { newestFirst: true, limit: 1 })).map((m) => m.id)).toEqual([first.id])
+    expect(await store.getMessage(userId, first.id)).toMatchObject({ id: first.id, text: 'We deleted Jordan Lee.' })
+    expect(await store.getMessage('someone_else', first.id)).toBeNull()
+    expect(await store.latestInboundId(userId, 'req-0000aaaa')).toBe(first.id)
+    expect(await store.latestInboundId(userId, 'req-none')).toBeNull()
+  })
+
+  it('deletes only never-sent drafts of the named brokers', async () => {
+    const u = 'user_drafts'
+    const sent = transition(newRequest('req-0000dd01', 'broker-sent', 'us-ca'), { type: 'sent', at: Date.now() }).request
+    await store.seedRequests(u, [newRequest('req-0000dd02', 'broker-draft', 'us-ca'), newRequest('req-0000dd03', 'broker-kept', 'us-ca'), sent])
+    expect(await store.deleteDrafts(u, ['broker-draft', 'broker-sent'])).toBe(1)
+    expect((await store.listRequests(u)).map((r) => r.brokerId).sort()).toEqual(['broker-kept', 'broker-sent'])
+    expect(await store.deleteDrafts(u, [])).toBe(0)
   })
 
   it('records form runs with an encrypted screenshot', async () => {
@@ -316,6 +331,9 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(tasksCreated).toContain(taskId)
     expect(await store.listTasks(userId, 'open')).toMatchObject([{ id: taskId, options: ['Yes', 'No'], status: 'open' }])
     expect(await store.resolveTask(userId, taskId, 'Yes')).toMatchObject({ status: 'done' })
+    // A second answer to the same card changes nothing and says so.
+    expect(await store.resolveTask(userId, taskId, 'No')).toBeNull()
+    expect((await db.$client`select answer from tasks where id = ${taskId}`)[0]!.answer).toBe('Yes')
 
     await store.addEvent(userId, { actor: 'agent', kind: 'sent', ref: 'req-0000aaaa', summary: 'Sent', data: { a: 1 } })
     expect((await store.listEvents(userId, { ref: 'req-0000aaaa' }))[0]).toMatchObject({ actor: 'agent', kind: 'sent', summary: 'Sent' })
@@ -330,6 +348,12 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     await store.addPushToken(userId, 'ExponentPushToken[abc]', 'ios')
     await store.addPushToken(userId, 'ExponentPushToken[abc]', 'android')
     expect(await store.listPushTokens(userId)).toEqual([{ token: 'ExponentPushToken[abc]', platform: 'android' }])
+    // Another login cannot take this phone off; its own login can.
+    await store.removePushToken('someone_else', 'ExponentPushToken[abc]')
+    expect(await store.listPushTokens(userId)).toHaveLength(1)
+    await store.removePushToken(userId, 'ExponentPushToken[abc]')
+    expect(await store.listPushTokens(userId)).toEqual([])
+    await store.addPushToken(userId, 'ExponentPushToken[abc]', 'ios')
     await store.removePushTokens(['ExponentPushToken[abc]'])
     expect(await store.listPushTokens(userId)).toEqual([])
   })

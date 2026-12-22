@@ -11,6 +11,7 @@ import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, seatWorked, type HouseholdStore } from './households.ts'
+import { createAccountStore, type AccountStore } from './account.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
 import { createLettersStore, senderDomain, type LettersStore } from './letters.ts'
@@ -79,8 +80,9 @@ export interface Authorization {
   onBehalfOf?: string
   signedByUserId?: string
   relationship?: 'child' | 'managed_adult'
-  /** The authorization exactly as it was shown and signed, when it is stored with the signature. */
+  /** The exact text that was on screen when it was signed, and its sha256 (hex). */
   text?: string
+  textHash?: string
 }
 
 export interface Customer {
@@ -95,6 +97,8 @@ export interface Customer {
   mailbox: string | null
   status: 'onboarding' | 'active' | 'paused' | 'deleting'
   authorization: Authorization | null
+  /** Set while the authorization is withdrawn. */
+  authorizationRevokedAt: number | null
   firstLettersApprovedAt: number | null
   lastAgentRunAt: number | null
   nextAgentRunAt: number | null
@@ -195,7 +199,7 @@ export interface StuckRequest {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore {
   readonly db: Db
   // users and customers
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
@@ -216,9 +220,15 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   // requests
   /** Insert requests that do not exist yet (by ref, or by user + broker). Returns how many were inserted. */
   seedRequests(userId: string, list: Request[]): Promise<number>
+  /** Delete never-sent drafts for these brokers (after a move they no longer apply). Returns how many. */
+  deleteDrafts(userId: string, brokerIds: string[]): Promise<number>
   // messages
   addInbound(userId: string, m: { mail: InboundMail; ref: string | null; authentic: boolean; reason?: string }): Promise<{ id: string; duplicate: boolean }>
-  listMessages(userId: string, opts?: { ref?: string; limit?: number }): Promise<StoredMessage[]>
+  /** Oldest first, or with `newestFirst` the newest `limit` (the mailbox: a long history must not hide today's mail). */
+  listMessages(userId: string, opts?: { ref?: string; limit?: number; newestFirst?: boolean }): Promise<StoredMessage[]>
+  getMessage(userId: string, id: string): Promise<StoredMessage | null>
+  /** The id of the newest stored mail that came in for a request (or a `ps-…` ref). Reads no message text. */
+  latestInboundId(userId: string, ref: string): Promise<string | null>
   lastOutbound(userId: string, ref: string): Promise<StoredMessage | null>
   // form runs, tasks, events
   listFormRuns(userId: string, ref: string): Promise<StoredFormRun[]>
@@ -245,6 +255,10 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   /** Record what the agent decided an inbound message means (accepts our row id or the RFC Message-ID). */
   classifyMessage(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
   getTask(userId: string, id: string): Promise<Task | null>
+  /**
+   * Close an open task. Returns null when the task is unknown or already closed, so an answer posted twice is applied
+   * once: whoever gets the task back applies it.
+   */
   resolveTask(userId: string, id: string, answer: string | null, status?: 'done' | 'dismissed'): Promise<Task | null>
   /** A task with the answer the person gave, for the agent's next turn. */
   taskAnswer(userId: string, id: string): Promise<(Task & { answer: string | null }) | null>
@@ -266,6 +280,9 @@ export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, Bill
   listPushTokens(userId: string): Promise<{ token: string; platform: string }[]>
   /** Signing out: forget every device this sign-in session registered, for every profile. Returns how many. */
   removeSessionPushTokens(sessionId: string): Promise<number>
+  /** One login's own phone (sign-out). */
+  removePushToken(userId: string, token: string): Promise<void>
+  /** Tokens Expo says are dead, wherever they are stored. Never called with a token a client sent. */
   removePushTokens(tokens: string[]): Promise<void>
   // files
   readFile(key: string): Promise<Buffer | null>
@@ -329,8 +346,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
           ip: dec(row.authorization.ip),
           userAgent: dec(row.authorization.userAgent),
           ...(row.authorization.onBehalfOf ? { onBehalfOf: cipher.decrypt(row.authorization.onBehalfOf) } : {}),
+          ...(row.authorization.text ? { text: cipher.decrypt(row.authorization.text) } : {}),
         }
       : null,
+    authorizationRevokedAt: row.authorizationRevokedAt,
     firstLettersApprovedAt: row.firstLettersApprovedAt,
     lastAgentRunAt: row.lastAgentRunAt,
     nextAgentRunAt: row.nextAgentRunAt,
@@ -422,6 +441,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     options: row.options,
     status: row.status,
     createdAt: row.createdAt,
+    messageId: row.messageId,
   })
 
   const toFormRun = (row: typeof formRuns.$inferSelect): StoredFormRun => ({
@@ -520,6 +540,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   const marketing = createMarketingStore(db, cipher, now)
   const waitlistStore = createWaitlistStore(db, cipher, now)
   const letters = createLettersStore(db, cipher, now)
+  const account = createAccountStore(db, cipher, now)
 
   const store: AppStore = {
     db,
@@ -534,6 +555,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...letters,
     ...spendStore,
     ...createHealthStore(db, now),
+    ...account,
 
     // ───────────── contracts Store ─────────────
 
@@ -706,7 +728,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async addTask(userId, t, opts) {
       await alive(userId)
-      const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: cipher.encrypt(t.title), body: cipher.encrypt(t.body), options: t.options, status: 'open' as const, createdAt: now() }
+      const row = { id: id('task'), userId, ref: t.ref, kind: t.kind, title: cipher.encrypt(t.title), body: cipher.encrypt(t.body), options: t.options, status: 'open' as const, messageId: t.messageId ?? null, createdAt: now() }
       await db.insert(tasks).values(row)
       if (options.onTaskCreated && !opts?.quiet) {
         try {
@@ -780,8 +802,11 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
               ip: enc(patch.authorization.ip),
               userAgent: enc(patch.authorization.userAgent),
               ...(patch.authorization.onBehalfOf ? { onBehalfOf: cipher.encrypt(patch.authorization.onBehalfOf) } : {}),
+              // The text exactly as it was shown and signed names the person: encrypted like the names in it.
+              ...(patch.authorization.text ? { text: cipher.encrypt(patch.authorization.text) } : {}),
             }
           : null
+      if ('authorizationRevokedAt' in patch) set.authorizationRevokedAt = patch.authorizationRevokedAt ?? null
       if ('firstLettersApprovedAt' in patch) set.firstLettersApprovedAt = patch.firstLettersApprovedAt ?? null
       if ('lastAgentRunAt' in patch) set.lastAgentRunAt = patch.lastAgentRunAt ?? null
       if ('nextAgentRunAt' in patch) set.nextAgentRunAt = patch.nextAgentRunAt ?? null
@@ -871,6 +896,15 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return inserted
     },
 
+    async deleteDrafts(userId, brokerIds) {
+      if (!brokerIds.length) return 0
+      const rows = await db
+        .delete(requests)
+        .where(and(eq(requests.userId, userId), eq(requests.state, 'draft'), isNull(requests.sentAt), inArray(requests.brokerId, brokerIds)))
+        .returning({ ref: requests.ref })
+      return rows.length
+    },
+
     async addInbound(userId, m) {
       const extra: { authentic: boolean; reason?: string } = { authentic: m.authentic }
       if (m.reason) extra.reason = m.reason
@@ -879,8 +913,23 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
 
     async listMessages(userId, opts = {}) {
       const where = opts.ref ? and(eq(messages.userId, userId), eq(messages.ref, opts.ref)) : eq(messages.userId, userId)
-      const rows = await db.select().from(messages).where(where).orderBy(asc(messages.at)).limit(opts.limit ?? 500)
+      const rows = await db.select().from(messages).where(where).orderBy(opts.newestFirst ? desc(messages.at) : asc(messages.at)).limit(opts.limit ?? 500)
       return rows.map(toMessage)
+    },
+
+    async getMessage(userId, messageRowId) {
+      const [row] = await db.select().from(messages).where(and(eq(messages.userId, userId), eq(messages.id, messageRowId)))
+      return row ? toMessage(row) : null
+    },
+
+    async latestInboundId(userId, ref) {
+      const [row] = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.userId, userId), eq(messages.ref, ref), eq(messages.direction, 'in')))
+        .orderBy(desc(messages.at))
+        .limit(1)
+      return row?.id ?? null
     },
 
     async lastOutbound(userId, ref) {
@@ -1030,7 +1079,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       const [row] = await db
         .update(tasks)
         .set({ status, answer: enc(answer), resolvedAt: now() })
-        .where(and(eq(tasks.userId, userId), eq(tasks.id, taskId)))
+        .where(and(eq(tasks.userId, userId), eq(tasks.id, taskId), eq(tasks.status, 'open')))
         .returning()
       return row ? toTask(row) : null
     },
@@ -1086,6 +1135,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     async removeSessionPushTokens(sessionId) {
       const rows = await db.delete(pushTokens).where(eq(pushTokens.sessionId, sessionId)).returning({ k: pushTokens.token })
       return rows.length
+    },
+
+    async removePushToken(userId, token) {
+      await db.delete(pushTokens).where(and(eq(pushTokens.userId, userId), eq(pushTokens.token, token)))
     },
 
     async removePushTokens(list) {
@@ -1150,6 +1203,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         await tx.delete(billingEvents).where(eq(billingEvents.userId, userId))
         // Marketing consent history, suppression and sends go with the account (docs/marketing.md).
         Object.assign(counts, await marketing.deleteMarketing(tx, userId))
+        Object.assign(counts, await account.deleteAccountRows(tx, userId))
         counts.customers = (await tx.delete(customers).where(eq(customers.userId, userId)).returning({ k: customers.userId })).length
         if (opts.login) {
           counts.sessions = (await tx.delete(session).where(eq(session.userId, userId)).returning({ k: session.id })).length
@@ -1197,7 +1251,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         await tx.update(householdMembers).set({ invitedBy: null }).where(eq(householdMembers.invitedBy, userId))
         await tx.update(households).set({ createdBy: gone }).where(eq(households.createdBy, userId))
 
-        if (cust?.mailbox) {
+        // tombstoneDays 0 (self mode): the mailbox is the person's own, nothing about it is kept.
+        if (cust?.mailbox && opts.tombstoneDays > 0) {
           const addressHash = cipher.digest(cust.mailbox.toLowerCase())
           const expiresAt = at + opts.tombstoneDays * 86_400_000
           await tx.insert(mailboxTombstones).values({ addressHash, deletedAt: at, expiresAt }).onConflictDoUpdate({ target: mailboxTombstones.addressHash, set: { deletedAt: at, expiresAt } })

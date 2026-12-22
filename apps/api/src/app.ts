@@ -3,9 +3,8 @@
 
 import { randomUUID } from 'node:crypto'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { AddEmailInput, AuthorizeInput, DevReplyInput, EmailLettersInput, PROFILE_HEADER, ProfileInput, PushTokenInput, ResolveTaskInput } from '@sepia/contracts'
-import { ProfileGoneError, type Authorization } from '@sepia/db'
-import { LAWS } from '@sepia/core'
+import { AddEmailInput, AuthorizeInput, DevReplyInput, EmailLettersInput, LISTING_ANSWERS, PROFILE_HEADER, ProfileInput, PushTokenInput, RequestAnswerInput, ResolveTaskInput } from '@sepia/contracts'
+import { ProfileGoneError } from '@sepia/db'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
@@ -21,14 +20,18 @@ import { mailHealthView } from './mail-health.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
-import { identityRoutes, refuseNameEdit } from './identity.ts'
-import { applyListingTaskAnswer, peopleSearchRoutes } from './people-search.ts'
+import { identityRoutes } from './identity.ts'
+import { applyListingTaskAnswer, peopleSearchRoutes, wakeAgentIfDue } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
 import { waitlistRoutes } from './waitlist.ts'
-import { applyTaskAnswer } from './answers.ts'
+import { answerStartsWork, applyRequestAnswer, applyTaskAnswer, workRefusal } from './answers.ts'
 import { complaintRoutes } from './complaints.ts'
 import { mailboxRoutes } from './mailbox.ts'
-import { advance, approveFirstLetters, AUTHORIZATION_VERSION, letterPreview, OnboardingError, sendEmailConfirmation } from './onboarding.ts'
+import { advance, approveFirstLetters, letterPreview, OnboardingError } from './onboarding.ts'
+import { AuthorizationError, signAuthorization, withdrawn, WITHDRAWN } from './authorization.ts'
+import { acceptsAnswer, cardContext, cardRoutes, presentTask } from './cards.ts'
+import { addEmail, profileRoutes, requireAuthorization, saveProfile } from './profile.ts'
+import { sharedViewRoutes } from './shared-view.ts'
 import { buildDashboard, buildMe, buildRequestDetail } from './views.ts'
 import { ensureLocalUser, LOCAL_USER_ID, type Deps } from './wiring.ts'
 
@@ -50,9 +53,6 @@ async function input<T>(c: Context, schema: Parser<T>): Promise<T> {
   if (!r.success) throw new HTTPException(400, { res: c.json({ error: 'invalid_input', issues: r.error.issues }, 400) })
   return r.data
 }
-
-const MAX_KNOWN_EMAILS = 10
-const normName = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
 
 export function clientIp(c: Context): string | null {
   const xff = c.req.header('x-forwarded-for')
@@ -155,12 +155,14 @@ export function createApp(deps: Deps) {
     app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
   }
 
+  // Lands on its own small page, signed in or not: the link is often opened on another device, and a customer who
+  // finished setup long ago must not be dropped into onboarding.
   app.get('/api/emails/confirm', async (c) => {
     const confirmed = await store.confirmEmailToken(c.req.query('token') ?? '')
-    if (!confirmed) return c.redirect(`${env.appUrl}/onboarding?email=invalid`)
+    if (!confirmed) return c.redirect(`${env.appUrl}/email-confirmed?status=invalid`)
     await store.addEvent(confirmed.userId, { actor: 'user', kind: 'email_confirmed', ref: null, summary: 'You confirmed an email address.' })
     await advance(deps, confirmed.userId)
-    return c.redirect(`${env.appUrl}/onboarding?email=confirmed`)
+    return c.redirect(`${env.appUrl}/email-confirmed?status=ok`)
   })
 
   app.post('/api/inbound/ses', async (c) => {
@@ -234,6 +236,7 @@ export function createApp(deps: Deps) {
   billingWebhookRoute(app, deps)
   marketingPublicRoutes(app, deps)
   waitlistRoutes(app, deps, { originAllowed: waitlistOrigin, clientIp })
+  sharedViewRoutes(app, deps)
 
   // ── signed in (self: the implicit local user), then scoped to exactly one profile (tenancy.ts) ──
   app.use('/api/*', async (c, next) => {
@@ -260,7 +263,11 @@ export function createApp(deps: Deps) {
     const rate = deps.limits.scan(c.get('userId'))
     return rate.ok ? next() : tooMany(c, rate, 'You have started several scans today. Try again tomorrow.')
   })
+  // Withdrawn authorization: every route that would start work in the person's name refuses.
+  app.use('/api/*', requireAuthorization(deps))
 
+  profileRoutes(app, deps, input, { clientIp })
+  cardRoutes(app, deps)
   householdRoutes(app, deps, input)
   accountRoutes(app, deps, input, { onLocalUserDeleted: () => (localReady = null) })
   peopleSearchRoutes(app, deps, input)
@@ -280,28 +287,7 @@ export function createApp(deps: Deps) {
 
   app.post('/api/onboarding/profile', async (c) => {
     const profileId = c.get('profileId')
-    const p = await input(c, ProfileInput)
-    if (!(p.jurisdiction in LAWS)) return c.json({ error: 'invalid_input', issues: [{ path: ['jurisdiction'], message: 'Unknown jurisdiction' }] }, 400)
-    // A signed or searched profile keeps its legal name: changing it takes a new signature (POST /api/profile/legal-name).
-    const locked = await refuseNameEdit(deps, profileId, p.legalName)
-    if (locked) return c.json({ error: locked.error, message: locked.message }, locked.status)
-    await store.ensureCustomer(profileId)
-    await store.updateCustomer(profileId, {
-      legalName: p.legalName.trim(),
-      jurisdiction: p.jurisdiction,
-      city: p.city ?? null,
-      region: p.region ?? null,
-      country: p.country ?? null,
-      phone: p.phone ?? null,
-    })
-    await store.addEvent(profileId, { actor: 'user', kind: 'profile_saved', ref: null, summary: 'You saved your profile.' })
-    // The sign-in email is already proven (the magic link was opened), so it is the first known email, confirmed.
-    // It is not put into letters: no broker is told it unless the person switches that on for this address.
-    const user = deps.env.mode === 'self' ? null : await store.getUser(profileId)
-    if (user?.email) {
-      const { token } = await store.addKnownEmail(profileId, user.email, { letters: false })
-      if (token) await store.confirmEmailToken(token)
-    }
+    await saveProfile(deps, profileId, await input(c, ProfileInput))
     await advance(deps, profileId)
     return c.json(await me(c))
   })
@@ -310,16 +296,15 @@ export function createApp(deps: Deps) {
     const profileId = c.get('profileId')
     const { address, letters } = await input(c, AddEmailInput)
     const customer = await store.ensureCustomer(profileId)
-    const exists = customer.knownEmails.some((e) => e.address.toLowerCase() === address.toLowerCase())
-    if (!exists && customer.knownEmails.length >= MAX_KNOWN_EMAILS) return c.json({ error: `At most ${MAX_KNOWN_EMAILS} addresses` }, 400)
+    const known = customer.knownEmails.find((e) => e.address.toLowerCase() === address.toLowerCase())
     // Each call can send a confirmation email to an address the caller chose (an already confirmed one sends nothing).
-    if (!customer.knownEmails.some((e) => e.address.toLowerCase() === address.toLowerCase() && e.verifiedAt != null)) {
+    if (known?.verifiedAt == null) {
       const rate = deps.limits.addEmail(c.get('userId'), address)
       if (!rate.ok) return tooMany(c, rate, 'Too many confirmation emails were asked for. Try again later.')
     }
     // An address added here is one brokers may hold: it goes into letters unless the person says otherwise.
-    if (exists && letters !== undefined) await store.setEmailLetters(profileId, address, letters)
-    await sendEmailConfirmation(deps, profileId, address, { letters: letters ?? true })
+    if (known && letters !== undefined) await store.setEmailLetters(profileId, address, letters)
+    await addEmail(deps, c.get('userId'), profileId, address, letters ?? true)
     await advance(deps, profileId)
     return c.json(await me(c))
   })
@@ -336,33 +321,16 @@ export function createApp(deps: Deps) {
   app.post('/api/onboarding/authorize', async (c) => {
     const userId = c.get('userId')
     const profileId = c.get('profileId')
-    if (env.mode === 'self') return c.json({ error: 'No authorization is needed when you run Sepia yourself' }, 409)
-    const { signedName } = await input(c, AuthorizeInput)
-    const customer = await store.ensureCustomer(profileId)
-    if (!customer.legalName) throw new OnboardingError('Finish the "profile" step first')
-    const base = { signedName: signedName.trim(), signedAt: Date.now(), ip: clientIp(c), userAgent: c.req.header('user-agent') ?? null, version: AUTHORIZATION_VERSION }
-    let authorization: Authorization
-    if (profileId === userId) {
-      // An adult signs their own authorization, with their own legal name.
-      if (normName(signedName) !== normName(customer.legalName)) throw new OnboardingError('Sign with your legal name as it appears on your profile', 400)
-      authorization = base
-    } else {
-      // A dependent (profileScope already proved the caller manages it): the guardian signs with their own legal name.
-      const guardian = await store.getCustomer(userId)
-      if (!guardian?.legalName) throw new OnboardingError('Add your own legal name (your "profile" step) first: you sign as their guardian')
-      if (normName(signedName) !== normName(guardian.legalName)) throw new OnboardingError('Sign with your own legal name: you sign on their behalf', 400)
-      const relationship = (await store.membershipOf(profileId))?.relationship
-      authorization = { ...base, onBehalfOf: customer.legalName, signedByUserId: userId, ...(relationship ? { relationship } : {}) }
+    const { signedName, textHash } = await input(c, AuthorizeInput)
+    try {
+      await signAuthorization(deps, { userId, profileId, signedName, textHash, ip: clientIp(c), userAgent: c.req.header('user-agent') ?? null })
+    } catch (err) {
+      if (err instanceof AuthorizationError) return c.json(err.code === 'authorization_changed' ? { error: err.code, message: err.message } : { error: err.message }, err.status)
+      throw err
     }
-    await store.updateCustomer(profileId, { authorization })
-    await store.addEvent(profileId, {
-      actor: 'user',
-      kind: 'authorized',
-      ref: null,
-      summary: profileId === userId ? `You signed the authorization (version ${AUTHORIZATION_VERSION}).` : `Signed by a guardian on this person's behalf (version ${AUTHORIZATION_VERSION}).`,
-      ...(profileId === userId ? {} : { data: { signedByUserId: userId } }),
-    })
     await advance(deps, profileId)
+    // Listings confirmed during the free audit were waiting for this signature.
+    await wakeAgentIfDue(deps, profileId)
     return c.json(await me(c))
   })
 
@@ -396,19 +364,43 @@ export function createApp(deps: Deps) {
   app.post('/api/tasks/:id/resolve', async (c) => {
     const profileId = c.get('profileId')
     const { answer } = await input(c, ResolveTaskInput)
-    const task = await store.getTask(profileId, c.req.param('id'))
-    if (!task) return c.json({ error: 'not_found' }, 404)
-    if (task.status !== 'open') return c.json(task)
-    if (task.kind === 'approve_first_letters') {
+    const stored = await store.getTask(profileId, c.req.param('id'))
+    if (!stored) return c.json({ error: 'not_found' }, 404)
+    if (stored.status !== 'open') return c.json(stored)
+    if (stored.kind === 'approve_first_letters') {
       await approveFirstLetters(deps, profileId)
-      return c.json((await store.getTask(profileId, task.id))!)
+      return c.json((await store.getTask(profileId, stored.id))!)
     }
-    const done = (await store.resolveTask(profileId, task.id, answer ?? null))!
+    // The card as the person saw it: its choices (cards.ts) and the message it is about.
+    const task = await presentTask(deps, profileId, stored, await cardContext(deps, profileId))
+    if (!acceptsAnswer(task, answer ?? null) && !stored.options.includes(answer ?? '')) return c.json({ error: 'invalid_input', message: 'That is not one of the choices on this card.' }, 400)
+    // Some answers start work in the person's name, here and now, outside an agent turn: a letter to the broker, or
+    // an opt-out for a listing. They are refused while Sepia may not act, and the card stays open. Answers that only
+    // close or record are always taken.
+    if (stored.kind === 'confirm_listing' && answer === LISTING_ANSWERS.yes && withdrawn(deps, await store.getCustomer(profileId))) return c.json(WITHDRAWN, 409)
+    if (await answerStartsWork(deps, profileId, task, answer ?? null)) {
+      const refusal = await workRefusal(deps, profileId)
+      if (refusal) return c.json(refusal, 409)
+    }
+    // Claimed in one statement: the same answer posted twice is applied once. Whoever loses gets the card as it is.
+    const done = await store.resolveTask(profileId, task.id, answer ?? null)
+    if (!done) return c.json((await store.getTask(profileId, stored.id)) ?? stored)
     await store.addEvent(profileId, { actor: 'user', kind: 'task_resolved', ref: task.ref, summary: `You answered: ${task.title}`, data: { taskId: task.id, answer: answer ?? null } })
     // People-search tasks belong to a listing ("Is this you?", a hand-off): applied there. Others: letters' answers.
-    if (!(await applyListingTaskAnswer(deps, profileId, done.id, answer ?? null))) await applyTaskAnswer(deps, profileId, done, answer ?? null)
+    if (!(await applyListingTaskAnswer(deps, profileId, done.id, answer ?? null))) await applyTaskAnswer(deps, profileId, task, answer ?? null)
     await deps.jobs.enqueueTurn(profileId, { type: 'task_resolved', taskId: task.id })
     return c.json(done)
+  })
+
+  // From the request page: an answer that reached the person some other way, or a complaint they filed themselves.
+  // Only what views.ts lists in RequestDetail.answers is accepted, and none of it sends anything.
+  app.post('/api/requests/:ref/answer', async (c) => {
+    const profileId = c.get('profileId')
+    const ref = c.req.param('ref')
+    const { answer } = await input(c, RequestAnswerInput)
+    if (!(await store.getRequest(profileId, ref))) return c.json({ error: 'not_found' }, 404)
+    if (!(await applyRequestAnswer(deps, profileId, ref, answer))) return c.json({ error: 'invalid_input', message: 'That cannot be recorded for this request now.' }, 400)
+    return c.json((await buildRequestDetail(deps, profileId, ref))!)
   })
 
   app.post('/api/agent/pause', async (c) => {
@@ -445,9 +437,20 @@ export function createApp(deps: Deps) {
     return c.json({ queued: true, jobId })
   })
 
+  // A phone belongs to the login, not to whichever profile was open: it is told about every profile that login
+  // manages (push.ts). Signing out takes the phone off again.
   app.post('/api/push-token', async (c) => {
     const { token, platform } = await input(c, PushTokenInput)
-    await store.addPushToken(c.get('profileId'), token, platform, c.get('sessionId') ?? null)
+    // Registered to the login, so the adults who manage a dependent hear about that dependent's cards, and tied to
+    // the sign-in that registered it, so signing out (or someone else signing in on the phone) ends it.
+    await store.addPushToken(c.get('userId'), token, platform, c.get('sessionId') ?? null)
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/push-token/remove', async (c) => {
+    const { token } = await input(c, PushTokenInput.pick({ token: true }))
+    // Only the caller's own phone: a token is not a secret between accounts on one device.
+    await store.removePushToken(c.get('userId'), token)
     return c.json({ ok: true })
   })
 

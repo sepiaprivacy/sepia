@@ -1,4 +1,5 @@
-// Onboarding: profile → emails (each confirmed by a link) → authorize (cloud/dev) → mailbox → approve → done.
+// Onboarding: profile → authorize (cloud/dev) → mailbox → approve → done. Emails are added at any point, each
+// confirmed by a link (the sign-in email needs none), and are never required: letters list the confirmed ones.
 // The mailbox step needs no input: once everything before it is done, `advance` provisions the mailbox, writes a
 // draft request for every broker and puts the "approve your first letters" card in the person's queue.
 
@@ -9,12 +10,11 @@ import type { LetterPreview } from '@sepia/contracts'
 import { letter, newRef, newRequest, type Request } from '@sepia/core'
 import type { Customer } from '@sepia/db'
 import { removalAccess } from './billing.ts'
-import { startScan } from './people-search.ts'
+import { scanMayUseAi, startScan } from './people-search.ts'
 import { BROKERS, brokerSite, onboardingStep } from './views.ts'
 import type { Deps } from './wiring.ts'
 
-/** Version of the authorization text the person signs; bump when the text changes. */
-export const AUTHORIZATION_VERSION = '2026-12-01'
+export { AUTHORIZATION_VERSION } from './authorization.ts'
 
 export class OnboardingError extends Error {
   constructor(
@@ -112,8 +112,10 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
   }
   await deps.store.addEvent(userId, { actor: 'user', kind: 'approved', ref: null, summary: 'You approved the first letters. Your agent is starting.' })
   await deps.jobs.enqueueTurn(userId, { type: 'tick' })
-  // The free audit: the first people-search scan starts now (then the daily tick keeps it monthly).
-  if (!(await deps.store.latestScan(userId))) await startScan(deps, userId, 'scheduled')
+  // The audit ran when the profile was saved (profile.ts). A plan that searches more sites gets its full scan now,
+  // not at the next daily tick; a profile never scanned gets its first.
+  const last = await deps.store.latestScan(userId)
+  if (!last || (last.trigger === 'audit' && last.status !== 'running' && (await scanMayUseAi(deps, userId)))) await startScan(deps, userId, 'scheduled')
 }
 
 export async function sendEmailConfirmation(deps: Deps, userId: string, address: string, opts: { letters?: boolean } = {}): Promise<void> {

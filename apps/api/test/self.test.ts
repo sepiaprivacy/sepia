@@ -47,26 +47,29 @@ describe.skipIf(!DATABASE_URL)('self mode', () => {
     expect((await h.call('POST', '/api/onboarding/emails', { address: 'not-an-email' })).status).toBe(400)
   })
 
-  it('onboards: profile → emails → (no authorize) → mailbox → approve → done', async () => {
+  it('onboards: profile → (no authorize) → mailbox → approve → done; emails are a choice, confirmed by a link', async () => {
     let me = (await h.call<Me>('POST', '/api/onboarding/profile', { legalName: 'Jordan Lee', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })).json
-    expect(me.customer).toMatchObject({ legalName: 'Jordan Lee', jurisdiction: 'us-ca', onboardingStep: 'emails' })
+    // No address is required: the mailbox is ready as soon as there is a name and a place.
+    expect(me.customer).toMatchObject({ legalName: 'Jordan Lee', jurisdiction: 'us-ca', onboardingStep: 'approve', knownEmails: [] })
+    expect(me.customer?.mailbox).toBe('me@example.com') // SELF_MAILBOX
 
     me = (await h.call<Me>('POST', '/api/onboarding/emails', { address: 'jordan@example.com' })).json
     expect(me.customer?.knownEmails).toEqual([{ address: 'jordan@example.com', verifiedAt: null, letters: true }])
-    expect(me.customer?.onboardingStep).toBe('emails') // unverified addresses do not count
+    // Unverified addresses never reach a letter.
+    expect((await h.deps.store.getProfile('local'))?.knownEmails).toEqual([])
     // The own-mailbox driver sends as SELF_MAILBOX only, so the confirmation must come from it.
     expect(h.mail.lastTo('jordan@example.com')?.from).toBe('Sepia Privacy <me@example.com>')
 
     const res = await h.app.request(confirmLink(h.mail, 'jordan@example.com'))
     expect(res.status).toBe(302)
-    expect(res.headers.get('location')).toBe('http://localhost:8081/onboarding?email=confirmed')
+    expect(res.headers.get('location')).toBe('http://localhost:8081/email-confirmed?status=ok')
 
     me = (await h.call<Me>('GET', '/api/me')).json
     expect(me.customer?.knownEmails[0]?.verifiedAt).toEqual(expect.any(Number))
-    expect(me.customer?.mailbox).toBe('me@example.com') // SELF_MAILBOX
+    expect((await h.deps.store.getProfile('local'))?.knownEmails).toEqual(['jordan@example.com'])
     expect(me.customer?.onboardingStep).toBe('approve')
     expect(me.customer?.authorizedAt).toBeNull()
-    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true })).status).toBe(409)
+    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Jordan Lee', agree: true, textHash: 'a'.repeat(64) })).status).toBe(409)
 
     const dash = (await h.call<Dashboard>('GET', '/api/dashboard')).json
     expect(dash.totals.queued).toBeGreaterThan(500)

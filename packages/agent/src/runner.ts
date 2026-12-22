@@ -28,7 +28,7 @@ import { createPiHarness, providerPreferences, type AgentHarness, type HarnessRe
 import { isPeopleSearchRef } from './people-search.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
 import { ALL_TOOLS, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
-import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, ledger, sentToday, type AgentStore, type Turn } from './turn.ts'
+import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, ledger, sentToday, stopped, type AgentStore, type Turn } from './turn.ts'
 
 /** What the customer's plan allows right now, as the API's billing check sees it. */
 export interface PlanStanding {
@@ -63,6 +63,11 @@ export interface AgentRunnerDeps {
    * changes a request or sends something. Absent: never.
    */
   held?: () => Promise<boolean>
+  /**
+   * May the agent still act for this person right now? Asked again before every sending tool, so pausing, withdrawing
+   * the authorization or deleting the account takes effect inside a running turn, not only before the next one.
+   */
+  active?: (userId: string) => Promise<boolean>
 }
 
 export type HaltReason = 'held' | 'aborted'
@@ -190,6 +195,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
             title: `A message that may be from ${broker.name}`,
             body: `It names your request to ${broker.name} but did not pass the sender check, so your agent did not act on it. You can read it on the request page. Do not click links in it. If you are sure it is from ${broker.name}, say so and your agent will read it.`,
             options: [...VOUCH_OPTIONS],
+            // So the person can read the message itself in the app.
+            messageId: m.id,
           })
         }
         await store.addEvent(turn.userId, { actor: 'system', kind: 'mail_set_aside', ref: request.ref, summary: `Set aside a message that names your request to ${broker.name} but did not pass the sender check (${reason.replace(/_/g, ' ')}).`, data: { messageId: m.id, reason } })
@@ -269,9 +276,10 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
 
   /**
    * Passed deadlines: reminders, final notices and the end of the line come from `core`, not from the model. A step
-   * is recorded only when its letter has gone, so a failed send is tried again and never counted as sent.
+   * is recorded only when its letter has gone, so a failed send is tried again and never counted as sent. Returns
+   * false when the person stopped Sepia meanwhile (asked before every overdue request).
    */
-  async function runDeadlines(turn: Turn, guard: Guard) {
+  async function runDeadlines(turn: Turn, guard: Guard): Promise<boolean> {
     // A broker whose reply is waiting to be read has answered: no reminder tells it that it did not.
     const answered = new Set((await store.unhandledInbound(turn.userId)).filter((m) => m.authentic && m.ref).map((m) => m.ref))
     for (const r of await store.listRequests(turn.userId)) {
@@ -282,6 +290,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       if (!ctx) continue
       const t = transition(r, { type: 'deadline', at: turn.now, canEmail: !!letterRecipient(ctx.broker, r) })
       if (!t.effects.length && t.request.state === r.state) continue
+      // The person stopped Sepia meanwhile (paused, withdrew, deleted): the rest is left for a later turn.
+      if (await stopped(turn)) return false
       // Before the step is taken: a reminder the hold would refuse must stay due, not be tried and counted.
       await guard.check()
       const done = await applyTransition(ctx, t)
@@ -292,6 +302,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const what = linkExpired ? 'the confirmation link was not opened in time' : 'the deadline passed'
       await store.addEvent(turn.userId, { actor: 'system', kind: 'deadline', ref: r.ref, summary: `${ctx.broker.name}: ${what}. ${out.charAt(0).toUpperCase() + out.slice(1)}.` })
     }
+    return true
   }
 
   /**
@@ -311,6 +322,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       if (left <= 0) break
       const ctx = effectContext(turn, r, false)
       if (!ctx || !letterRecipient(ctx.broker, r)) continue
+      if (await stopped(turn)) return
       await guard.check()
       try {
         const sent = await sendLetter(ctx, 'rerequest')
@@ -327,6 +339,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         break
       }
     }
+    return true
   }
 
   async function noteStop(turn: Turn, res: HarnessResult) {
@@ -385,6 +398,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         removal,
         logError: (msg, err) => (deps.log ?? { error: (m: string, f?: Record<string, unknown>) => console.error(m, f) }).error(msg, { err }),
         overBudget: async () => (await budget()).stop !== null,
+        ...(deps.active ? { stillAllowed: () => deps.active!(userId) } : {}),
       }
 
       await setAsideUnverified(turn)
@@ -399,7 +413,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // resumes.
       if (removal) {
         await finishClassified(turn)
-        await runDeadlines(turn, guard)
+        // Stopped by the person while the reminders were going out: no model run is paid for, and nothing is scheduled.
+        if (!(await runDeadlines(turn, guard))) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
         // Stored confirmation links are opened, and used-up form and link ladders are ended, by code (forms.ts).
         await guard.check()
         await settleForms(turn)

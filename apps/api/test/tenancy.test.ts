@@ -35,7 +35,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
   /** Profile + authorization: lands on the 'approve' step with a mailbox and seeded requests. */
   async function onboardSelf(name: string, legalName: string) {
     await h.callAs(t[name]!, 'POST', '/api/onboarding/profile', { legalName, jurisdiction: 'us-ca' })
-    const me = (await h.callAs<Me>(t[name]!, 'POST', '/api/onboarding/authorize', { signedName: legalName, agree: true })).json
+    const me = (await h.authorize<Me>(legalName, t[name]!)).json
     expect(me.customer?.onboardingStep).toBe('approve')
   }
 
@@ -102,7 +102,8 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     }
     const alice = (await h.deps.store.getCustomer(id.alice!))!
     expect(alice).toMatchObject({ legalName: 'Alice Lee', status: 'onboarding', firstLettersApprovedAt: null })
-    expect(alice.knownEmails.map((e) => e.address)).toEqual(['alice@example.com'])
+    // Nothing bob tried added an address, and alice's sign-in email is not in her letters unless she adds it.
+    expect(alice.knownEmails.map((e) => e.address)).toEqual([])
     expect(await h.deps.store.listPushTokens(id.alice!)).toEqual([])
     expect((await h.deps.store.getTask(id.alice!, aliceTask.id))?.status).toBe('open')
     // Your own id in the header is just your own profile.
@@ -138,15 +139,17 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
 
     me = (await h.callAs<Me>(t.alice!, 'POST', '/api/onboarding/profile', { legalName: 'Sam Lee', jurisdiction: 'us-ca' }, S)).json
     expect(me.customer?.knownEmails).toEqual([]) // alice's sign-in email is not added to Sam
-    expect(me.customer?.onboardingStep).toBe('emails')
-    await h.callAs(t.alice!, 'POST', '/api/onboarding/emails', { address: 'sam@kids.example' }, S)
-    expect((await h.app.request(confirmLink(h.mail, 'sam@kids.example'))).status).toBe(302)
-    me = (await h.callAs<Me>(t.alice!, 'GET', '/api/me', undefined, S)).json
+    // A child with no email address is set up all the same: no address is required to go on.
     expect(me.customer?.onboardingStep).toBe('authorize')
+    // The guardian's own sign-in email is not "already proven" for the child: it gets a link like any other.
+    me = (await h.callAs<Me>(t.alice!, 'POST', '/api/onboarding/emails', { address: 'alice@example.com' }, S)).json
+    expect(me.customer?.knownEmails).toEqual([{ address: 'alice@example.com', verifiedAt: null }])
+    me = (await h.callAs<Me>(t.alice!, 'POST', '/api/emails/remove', { address: 'alice@example.com' }, S)).json
+    expect(me.customer?.knownEmails).toEqual([])
 
     // The guardian signs with their own legal name, on Sam's behalf.
-    expect((await h.callAs(t.alice!, 'POST', '/api/onboarding/authorize', { signedName: 'Sam Lee', agree: true }, S)).status).toBe(400)
-    me = (await h.callAs<Me>(t.alice!, 'POST', '/api/onboarding/authorize', { signedName: 'Alice Lee', agree: true }, S)).json
+    expect((await h.authorize('Sam Lee', t.alice!, S)).status).toBe(400)
+    me = (await h.authorize<Me>('Alice Lee', t.alice!, S)).json
     expect(me.customer).toMatchObject({ onboardingStep: 'approve', authorizedAt: expect.any(Number), mailbox: expect.stringMatching(/^m[0-9a-f]{10}\.[0-9a-f]{4}@mail\.localhost$/) })
     expect((await h.deps.store.getCustomer(id.sam))!.authorization).toMatchObject({ signedName: 'Alice Lee', onBehalfOf: 'Sam Lee', signedByUserId: id.alice, relationship: 'child' })
     const [raw] = await h.deps.db.$client`select "authorization" from customers where user_id = ${id.sam}`
@@ -166,8 +169,10 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     expect((await h.callAs<Me>(t.alice!, 'POST', '/api/agent/pause', undefined, S)).json.customer?.status).toBe('paused')
     expect((await h.deps.store.getCustomer(id.alice!))!.status).toBe('onboarding')
     expect((await h.callAs<Me>(t.alice!, 'POST', '/api/agent/resume', undefined, S)).json.customer?.status).toBe('active')
+    // A phone belongs to the login, whichever profile is open: alice is told about Sam's cards on her own phone.
     expect((await h.callAs(t.alice!, 'POST', '/api/push-token', { token: 'ExponentPushToken[alice-phone]', platform: 'ios' }, S)).json).toEqual({ ok: true })
-    expect((await h.deps.store.listPushTokens(id.sam)).map((x) => x.token)).toEqual(['ExponentPushToken[alice-phone]'])
+    expect(await h.deps.store.listPushTokens(id.sam)).toEqual([])
+    expect((await h.deps.store.listPushTokens(id.alice!)).map((x) => x.token)).toEqual(['ExponentPushToken[alice-phone]'])
 
     // Bob cannot reach Sam.
     for (const [m, p] of [['GET', '/api/me'], ['GET', '/api/dashboard'], ['POST', '/api/agent/pause']] as const) expect((await h.callAs(t.bob!, m, p, undefined, S)).status).toBe(403)
@@ -229,7 +234,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
 
     const hh = (await household('alice'))!
     const carol = hh.members.find((m) => m.profileId === id.carol)!
-    expect(carol).toMatchObject({ name: 'Carol Diaz', kind: 'adult', canManage: false, inviteEmail: null, onboardingStep: 'approve', totals: { contacted: 1, removed: 0, waiting: 1, needsYou: 0 } })
+    expect(carol).toMatchObject({ name: 'Carol Diaz', kind: 'adult', canManage: false, inviteEmail: null, onboardingStep: 'approve', totals: { contacted: 1, removed: 0, waiting: 0, needsYou: 2 } }) // her question card and her "approve your first letters" card
     expect(JSON.stringify(hh)).not.toContain('secret')
 
     const C = as(id.carol!)
@@ -243,8 +248,12 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
 
     // Carol (member, not admin) sees no one else's progress and cannot open Sam either way round.
     const carolView = (await household('carol'))!
-    expect(carolView.members.find((m) => m.profileId === id.alice)).toMatchObject({ totals: null, onboardingStep: null, canManage: false })
-    expect(carolView.members.find((m) => m.profileId === id.sam)).toMatchObject({ totals: null, canManage: false })
+    expect(carolView.members.find((m) => m.profileId === id.alice)).toMatchObject({ totals: null, onboardingStep: null, canManage: false, name: null })
+    expect(carolView.members.find((m) => m.profileId === id.sam)).toMatchObject({ totals: null, canManage: false, name: null })
+    // Legal names are for the person, the owner and admins: a plain member sees roles, not names.
+    expect(JSON.stringify(carolView)).not.toMatch(/Alice Lee|Sam Lee/)
+    expect(carolView.members.find((m) => m.isMe)?.name).toBe('Carol Diaz')
+    expect(carolView.removed).toBeUndefined()
     expect((await h.callAs(t.carol!, 'GET', '/api/dashboard', undefined, as(id.sam!))).status).toBe(403)
     expect((await h.callAs(t.carol!, 'GET', '/api/dashboard', undefined, as(id.alice!))).status).toBe(403)
     // ...and her own data is all hers.
@@ -318,8 +327,31 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     expect((await h.callAs(t.alice!, 'GET', '/api/dashboard', undefined, as(id.sam!))).status).toBe(403)
     expect(await h.deps.store.listActiveUserIds()).not.toContain(id.sam)
 
-    // With only pending invites left the owner still cannot leave; revoke them, then leaving deletes the household.
+    // Sam is still listed for the owner, with the day the data is deleted if nothing is done.
+    expect(hh.removed).toEqual([{ profileId: id.sam, name: 'Sam Lee', removedAt: expect.any(Number), deleteAt: expect.any(Number) }])
+    expect(hh.removed![0]!.deleteAt - hh.removed![0]!.removedAt).toBe(30 * 86_400_000)
+
+    // With only pending invites left the owner still cannot leave; revoke them.
     for (const m of (await household('alice'))!.members.filter((x) => x.status === 'invited')) await h.callAs(t.alice!, 'DELETE', `/api/household/invites/${m.profileId}`)
+    // Closing the household now would leave Sam's data with nobody able to delete it: refused until Sam is
+    // restored or deleted.
+    const blocked = await h.callAs(t.alice!, 'POST', '/api/household/leave')
+    expect(blocked.status).toBe(409)
+    expect(blocked.json).toMatchObject({ error: 'removed_dependents_remain' })
+    expect((await h.deps.store.getCustomer(id.sam!))?.legalName).toBe('Sam Lee')
+
+    // Restore: Sam is a member again, still paused; then removed and deleted for good.
+    expect((await h.callAs(t.carol!, 'POST', `/api/household/members/${id.sam}/restore`)).status).toBe(404) // carol left: no household
+    const back = (await h.callAs<Household>(t.alice!, 'POST', `/api/household/members/${id.sam}/restore`)).json
+    expect(back.members.find((m) => m.profileId === id.sam)).toMatchObject({ kind: 'dependent', status: 'active', canManage: true })
+    expect(back.removed).toEqual([])
+    expect((await h.callAs<Me>(t.alice!, 'GET', '/api/me', undefined, as(id.sam!))).json.customer?.status).toBe('paused')
+    expect((await h.callAs(t.alice!, 'POST', `/api/household/members/${id.sam}/restore`)).json).toMatchObject({ error: 'not_removed' })
+    await h.callAs(t.alice!, 'DELETE', `/api/household/members/${id.sam}`)
+    expect((await h.callAs<Household>(t.alice!, 'DELETE', `/api/household/members/${id.sam}?purge=1`, { confirm: 'DELETE' })).json.removed).toEqual([])
+    expect(await h.deps.store.getCustomer(id.sam!)).toBeNull()
+
+    // Alone now: leaving deletes the household.
     expect((await h.callAs(t.alice!, 'POST', '/api/household/leave')).json).toBeNull()
     expect(await household('alice')).toBeNull()
     expect((await h.callAs<Me>(t.alice!, 'GET', '/api/me')).json.customer?.legalName).toBe('Alice Lee')

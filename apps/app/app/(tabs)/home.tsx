@@ -3,17 +3,20 @@ import { Pressable, View } from 'react-native'
 import { router } from 'expo-router'
 import Animated, { FadeIn } from 'react-native-reanimated'
 import type { Group } from '@sepia/contracts'
+import Ionicons from '@expo/vector-icons/Ionicons'
 import { useDashboard, useMe } from '../../src/api'
+import { useBilling } from '../../src/billing/useBilling'
+import { config } from '../../src/lib/config'
 import { ActivityRow, AgentStatus, TaskCard } from '../../src/components/dashboard'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Button, Card, Dot, ErrorState, Loading, Ring, SectionTitle, StackBar } from '../../src/components/ui'
+import { Button, Card, Dot, ErrorState, Loading, Notice, Ring, SectionTitle, StackBar } from '../../src/components/ui'
 import { Sepia } from '../../src/guide/Sepia'
 import { FamilyCard } from '../../src/family/FamilyCard'
 import { PeopleSearchCard } from '../../src/components/PeopleSearchCard'
 import { useProfile } from '../../src/profile/ProfileProvider'
 import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
-import { firstName, GROUPS, nf, pct } from '../../src/lib/format'
+import { firstName, GROUPS, nf } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
@@ -23,8 +26,10 @@ export default function Home() {
   const { wide } = useLayout()
   const me = useMe()
   const q = useDashboard()
+  const billing = useBilling()
   const d = q.data
-  const name = firstName(me.data?.customer?.legalName)
+  const customer = me.data?.customer
+  const name = firstName(customer?.legalName)
   const { activeId } = useProfile()
   const counts = useMemo(() => {
     const out: Partial<Record<Group, number>> = {}
@@ -36,133 +41,183 @@ export default function Home() {
     router.push({ pathname: '/requests', params: { filter } })
   }
 
-  if (q.isPending) return <Loading label="Loading your dashboard" />
+  if (q.isPending || me.isPending) return <Loading label="Loading your dashboard" />
+
+  const setupDone = customer?.onboardingStep === 'done'
+  const revoked = customer?.authorizationRevokedAt != null
+  const paused = customer?.status === 'paused'
+  // With plans enforced and none on this profile, nothing is sent: say so, and say where to change it.
+  const noPlan = config.mode !== 'self' && billing.status?.mode === 'live' && billing.status.removal === false
+  const t = d?.totals
+  const whose = activeId ? `${name || 'their'}'s` : 'your'
 
   return (
     <Screen
-      onRefresh={() => q.refetch()}
+      onRefresh={() => Promise.all([q.refetch(), me.refetch()])}
       top={<ProfileSwitcher />}
       title={activeId ? `${name || 'Their'}'s dashboard` : name ? `Hi, ${name}` : 'Your dashboard'}
-      subtitle={d ? `${nf(d.totals.brokersKnown)} brokers on the registries` : undefined}
-      right={d ? <AgentStatus agent={d.agent} /> : undefined}
+      subtitle={d && setupDone ? `${nf(d.requests.length)} companies on ${whose} list` : undefined}
+      right={d && setupDone ? <AgentStatus agent={d.agent} /> : undefined}
     >
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
-      {d && d.totals.contacted === 0 && d.requests.length === 0 ? (
-        <Card style={{ alignItems: 'center', gap: space.md, paddingVertical: space.xxl }}>
-          <Sepia pose="thinking" size={120} />
-          <Text variant="headline" center>
-            Your agent is getting started
+
+      {revoked ? (
+        <Notice tone="warn" icon="hand-left-outline" action={<Button label="Read it and sign again" size="sm" variant="secondary" onPress={() => router.push('/authorization')} style={{ alignSelf: 'flex-start' }} />}>
+          The authorization is withdrawn. Nothing is sent, submitted or searched in {whose} name. Everything done so far is still here.
+        </Notice>
+      ) : paused && setupDone ? (
+        <Notice tone="warn" icon="pause-circle-outline" action={<Button label="Open Settings" size="sm" variant="secondary" onPress={() => router.push('/settings')} style={{ alignSelf: 'flex-start' }} />}>
+          {activeId ? 'This agent' : 'Your agent'} is paused. No letters, replies or forms until it is resumed.
+        </Notice>
+      ) : null}
+
+      {noPlan ? (
+        <Card style={{ gap: space.md }}>
+          <Text variant="headline">You are on the free audit</Text>
+          <Text tone="muted">
+            Sepia searches people-search sites and shows what it finds. It sends no letters and no opt-outs without a plan{t && t.queued ? `, so ${nf(t.queued)} requests are written and waiting` : ''}.
           </Text>
-          <Text tone="muted" center>
-            The first letters go out shortly. Pull down to refresh.
-          </Text>
+          <Button label="See plans" icon="arrow-forward" onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />
         </Card>
       ) : null}
-      {d && d.requests.length > 0 ? (
-        <>
-          <Animated.View entering={FadeIn.duration(300)} style={{ flexDirection: wide ? 'row' : 'column', gap: space.lg }}>
-            <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.xl, flex: wide ? 1 : undefined, minWidth: wide ? 340 : undefined }}>
-              <Ring value={d.totals.removed} total={d.totals.contacted}>
-                <Text variant="number" accessibilityLabel={`${pct(d.totals.removed, d.totals.contacted)} percent removed`}>
-                  {pct(d.totals.removed, d.totals.contacted)}%
-                </Text>
-                <Text variant="caption" tone="muted">
-                  removed
-                </Text>
-              </Ring>
-              <View style={{ flex: 1, gap: 4 }}>
-                <Text variant="display" style={{ fontVariant: ['tabular-nums'] }}>
-                  {d.totals.removed}
-                </Text>
-                <Text tone="muted">of {d.totals.contacted} brokers contacted</Text>
-                {/* The two lines add up to the number above. "No record found" is the broker's word, not a removal, so it is not here: it has its own group, Closed. */}
-                <View style={{ marginTop: space.sm, gap: 2 }}>
-                  <Text variant="caption" tone="muted">
-                    <Text variant="caption" style={{ fontWeight: '700' }}>
-                      {d.totals.confirmedDeleted}
-                    </Text>{' '}
-                    say they deleted your data
-                  </Text>
-                  <Text variant="caption" tone="muted">
-                    <Text variant="caption" style={{ fontWeight: '700' }}>
-                      {d.totals.optedOut}
-                    </Text>{' '}
-                    opted you out
-                  </Text>
-                  {d.totals.noRecord ? (
-                    <Text variant="caption" tone="faint" style={{ marginTop: space.xs }}>
-                      Not counted: {d.totals.noRecord} said they found no record of you.
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
-            </Card>
-            <Card style={{ gap: space.lg, flex: wide ? 1.6 : undefined }}>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
-                <Tile label="Waiting" value={d.totals.waiting} group="waiting" sub="legal clock running" onPress={() => openRequests('waiting')} />
-                <Tile label="Needs you" value={d.tasks.length} group="needs_you" sub="decisions" onPress={() => openRequests('needs_you')} />
-                <Tile label="Overdue" value={d.totals.overdue} group="stuck" sub={d.totals.overdue ? 'reminders sent' : 'none late'} warn={d.totals.overdue > 0} onPress={() => openRequests('overdue')} />
-                <Tile label="Escalate" value={d.totals.stuck} group="stuck" sub="regulator next" onPress={() => openRequests('stuck')} />
-              </View>
-              <View style={{ gap: space.sm }}>
-                <StackBar counts={counts} onPick={(g) => openRequests(g)} />
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg, rowGap: 4 }}>
-                  {GROUPS.filter((g) => counts[g.id]).map((g) => (
-                    <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Dot group={g.id} />
-                      <Text variant="caption" tone="muted">
-                        {g.label}{' '}
-                        <Text variant="caption" style={{ fontWeight: '700' }}>
-                          {counts[g.id]}
-                        </Text>
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            </Card>
-          </Animated.View>
 
-          {d.tasks.length > 0 ? (
-            <Animated.View entering={FadeIn.delay(80).duration(300)}>
-              <SectionTitle title="Needs you" note="Only a person can answer these. Everything else is handled." />
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
-                {d.tasks.map((t) => (
-                  <TaskCard key={t.id} task={t} />
+      {!setupDone ? (
+        <Card style={{ gap: space.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
+            <Sepia pose="neutral" size={72} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text variant="headline">Removal is not set up yet</Text>
+              <Text tone="muted" variant="callout">
+                {noPlan
+                  ? 'Your audit below is free and stays here. To have Sepia ask the brokers to delete your data, choose a plan and finish setup.'
+                  : `Your audit is below. To have Sepia ask the brokers to delete ${activeId ? 'their' : 'your'} data, finish setup: a few steps, and nothing is sent until you approve it.`}
+              </Text>
+            </View>
+          </View>
+          <Button label="Set up removal" icon="arrow-forward" variant={noPlan ? 'secondary' : 'primary'} onPress={() => router.push('/onboarding')} style={{ alignSelf: 'flex-start' }} />
+        </Card>
+      ) : null}
+
+      {d && t && setupDone ? (
+        <Animated.View entering={FadeIn.duration(300)} style={{ flexDirection: wide ? 'row' : 'column', gap: space.lg }}>
+          <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.xl, flex: wide ? 1 : undefined, minWidth: wide ? 340 : undefined }}>
+            <Ring value={t.confirmedDeleted} total={t.contacted}>
+              <Text variant="number" accessibilityLabel={`${t.confirmedDeleted} brokers say they deleted your data`}>
+                {t.confirmedDeleted}
+              </Text>
+              <Text variant="caption" tone="muted" center style={{ maxWidth: 84 }}>
+                say they deleted
+              </Text>
+            </Ring>
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text tone="muted">of {nf(t.contacted)} companies written to so far</Text>
+              <View style={{ marginTop: space.sm, gap: 2 }}>
+                <Line n={t.noRecord} label="said they found no record of you (not counted as a removal)" />
+                <Line n={t.optedOut} label="opted you out without confirming deletion" />
+                <Line n={t.queued} label="not written to yet" />
+              </View>
+              {t.contacted === 0 ? (
+                <Text variant="caption" tone="faint" style={{ marginTop: space.sm }}>
+                  {paused || noPlan ? 'No letters have gone out.' : 'The first letters go out shortly.'}
+                </Text>
+              ) : null}
+            </View>
+          </Card>
+          <Card style={{ gap: space.lg, flex: wide ? 1.6 : undefined }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
+              <Tile label="Waiting" value={t.waiting} group="waiting" sub={t.overdue ? `${t.overdue} past the date an answer was due` : 'for the broker to answer'} warn={t.overdue > 0} onPress={() => openRequests('waiting')} />
+              <Tile label="With Sepia" value={t.withSepia ?? 0} group="working" sub="forms and confirmations in progress" onPress={() => openRequests('working')} />
+              <Tile label="Needs you" value={d.tasks.length} group="needs_you" sub={d.tasks.length ? 'see the cards below' : 'nothing right now'} onPress={() => openRequests('needs_you')} />
+              <Tile label="Stuck" value={t.stuck} group="stuck" sub={t.stuck ? `${t.unreachable ?? 0} unreachable, ${t.escalated ?? 0} refused or silent` : 'none'} onPress={() => openRequests('stuck')} />
+            </View>
+            <View style={{ gap: space.sm }}>
+              <StackBar counts={counts} onPick={(g) => openRequests(g)} />
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg, rowGap: 4 }}>
+                {GROUPS.filter((g) => counts[g.id]).map((g) => (
+                  <View key={g.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Dot group={g.id} />
+                    <Text variant="caption" tone="muted">
+                      {g.label}{' '}
+                      <Text variant="caption" style={{ fontWeight: '700' }}>
+                        {counts[g.id]}
+                      </Text>
+                    </Text>
+                  </View>
                 ))}
               </View>
-            </Animated.View>
-          ) : (
-            <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
-              <Sepia pose="camouflage" size={72} />
-              <View style={{ flex: 1 }}>
-                <Text variant="bodyStrong">Nothing needs you.</Text>
-                <Text tone="muted" variant="callout">
-                  Your agent is handling everything. We'll notify you if that changes.
+            </View>
+          </Card>
+        </Animated.View>
+      ) : null}
+
+      {d && d.tasks.length > 0 ? (
+        <Animated.View entering={FadeIn.delay(80).duration(300)}>
+          <SectionTitle title="Needs you" note="Each card can be dealt with here: read what it is about, then answer." />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
+            {d.tasks.map((task) => (
+              <TaskCard key={task.id} task={task} />
+            ))}
+          </View>
+        </Animated.View>
+      ) : d && setupDone ? (
+        <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
+          <Sepia pose="camouflage" size={72} />
+          <View style={{ flex: 1 }}>
+            <Text variant="bodyStrong">Nothing needs you.</Text>
+            <Text tone="muted" variant="callout">
+              {config.mode === 'self' ? 'When something does, a card appears here.' : 'When something does, a card appears here and we email you.'}
+            </Text>
+          </View>
+        </Card>
+      ) : null}
+
+      <Animated.View entering={FadeIn.delay(100).duration(300)}>
+        <PeopleSearchCard />
+      </Animated.View>
+
+      {customer?.mailbox ? (
+        <Pressable role="link" accessibilityLabel="Open the mailbox: every letter and reply" onPress={() => router.push('/mailbox')}>
+          {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => (
+            <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg, backgroundColor: pressed || hovered ? c.sunken : c.surface }}>
+              <Ionicons name="mail-open-outline" size={30} color={c.brand} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text variant="bodyStrong">Mailbox</Text>
+                <Text variant="callout" tone="muted">
+                  Every letter sent in {whose} name and every reply, in full.
                 </Text>
               </View>
+              <Ionicons name="chevron-forward" size={18} color={c.faint} />
             </Card>
           )}
+        </Pressable>
+      ) : null}
 
-          <Animated.View entering={FadeIn.delay(100).duration(300)}>
-            <PeopleSearchCard />
-          </Animated.View>
+      <Animated.View entering={FadeIn.delay(110).duration(300)}>
+        <FamilyCard />
+      </Animated.View>
 
-          <Animated.View entering={FadeIn.delay(110).duration(300)}>
-            <FamilyCard />
-          </Animated.View>
-
-          <Animated.View entering={FadeIn.delay(140).duration(300)}>
-            <SectionTitle title={activeId ? `Latest from ${name ? `${name}'s` : 'their'} agent` : 'Latest from your agent'} right={<Button label="See all" size="sm" variant="ghost" onPress={() => router.push('/activity')} />} />
-            <Card style={{ paddingVertical: space.sm }}>
-              {d.activity.slice(0, 6).map((a) => (
-                <ActivityRow key={a.id} item={a} />
-              ))}
-            </Card>
-          </Animated.View>
-        </>
+      {d && d.activity.length ? (
+        <Animated.View entering={FadeIn.delay(140).duration(300)}>
+          <SectionTitle title={activeId ? `Latest from ${name ? `${name}'s` : 'their'} agent` : 'Latest from your agent'} right={<Button label="See all" size="sm" variant="ghost" onPress={() => router.push('/activity')} />} />
+          <Card style={{ paddingVertical: space.sm }}>
+            {d.activity.slice(0, 6).map((a) => (
+              <ActivityRow key={a.id} item={a} />
+            ))}
+          </Card>
+        </Animated.View>
       ) : null}
     </Screen>
+  )
+}
+
+function Line({ n, label }: { n: number; label: string }) {
+  return (
+    <Text variant="caption" tone="muted">
+      <Text variant="caption" style={{ fontWeight: '700' }}>
+        {n}
+      </Text>{' '}
+      {label}
+    </Text>
   )
 }
 

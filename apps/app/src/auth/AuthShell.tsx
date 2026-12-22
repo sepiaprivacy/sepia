@@ -96,8 +96,8 @@ function InkPanel({ aside }: { aside?: ReactNode }) {
         </Text>
         {aside ?? (
           <View style={{ gap: space.md, borderTopWidth: 1, borderTopColor: c.line, paddingTop: space.xl }}>
-            <Fact text="Legal deletion letters to every registered data broker." />
-            <Fact text="A private mailbox, so brokers never see your inbox." />
+            <Fact text="A free search of people-search sites, with a screenshot of each listing found." />
+            <Fact text="Deletion letters to the registered data brokers, from a private mailbox that replies come back to." />
             <Fact text="Never sends your ID. You approve before anything goes out." />
           </View>
         )}

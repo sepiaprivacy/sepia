@@ -3,6 +3,7 @@
 import type { AgentRunner, BrowserClient, MailDriver } from '@sepia/contracts'
 import { closeDb, createCipher, createDb, createStore, type AppStore, type Db, type FileStore } from '@sepia/db'
 import { createAuth, type Auth } from './auth.ts'
+import { mayAct } from './authorization.ts'
 import { createRevenueCatClient, removalAccess, type RevenueCatClient } from './billing.ts'
 import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
@@ -11,6 +12,7 @@ import { createInboundCopies, type InboundCopies } from './inbound-copy.ts'
 import { createLimits, type Limits } from './limits.ts'
 import { createLogger, type Logger } from './log.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
+import { loginsFor, noticeSignIn, noticeTaskCreated } from './notices.ts'
 import { createPush, type Push } from './push.ts'
 import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding } from '@sepia/agent'
 import { createMailCheck, createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MailProblem, type MarketingSender } from '@sepia/mail'
@@ -56,13 +58,24 @@ export interface DepsOverrides {
   mailCheck?: (() => Promise<MailProblem[]>) | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
-  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; held: () => Promise<boolean> }) => AgentRunner
+  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; held: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
   harness?: AgentHarness
   log?: Logger
   fetch?: typeof fetch
 }
 
 export const LOCAL_USER_ID = 'local'
+
+/**
+ * Asked by the agent before every tool that sends or submits: the profile still exists, is not paused, and (hosted)
+ * has an authorization in force. So "pause", "withdraw" and "delete my account" stop a turn that is already running.
+ */
+export function agentMayAct(deps: { env: Pick<Env, 'mode'>; store: Pick<AppStore, 'getCustomer'> }) {
+  return async (profileId: string): Promise<boolean> => {
+    const c = await deps.store.getCustomer(profileId)
+    return !!c && c.status !== 'paused' && mayAct({ env: deps.env as Env }, c)
+  }
+}
 
 export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: DepsOverrides = {}): Deps {
   const env = loadEnv(rawEnv)
@@ -72,20 +85,24 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const jobs = createJobs(env.databaseUrl, log.child({ component: 'jobs' }))
 
   let store: AppStore | undefined
-  const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
-  store = createStore(db, {
-    cipher: createCipher(env.encryptionKey),
-    files,
-    scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
-    onTaskCreated: (userId, task) => void push.notifyTask(userId, task),
-    peopleSearchMode: envPeopleSearchMode(env.raw),
-    browserStepUsd: readConfig(env.raw).browserStepUsd,
-  })
-
   const limits = createLimits(env)
   const outbound = createOutboundHold({ env, store: () => store! })
   // Every letter passes the hold switch, whoever sends it (the agent, code effects, a turn already running).
   const mail: MailDriver = holdLetters(overrides.mail ?? createMailDriver(env.raw), outbound, env.notifyDomain)
+  const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), loginsFor: (profileId) => loginsFor({ store: store! }, profileId), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+  store = createStore(db, {
+    cipher: createCipher(env.encryptionKey),
+    files,
+    scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
+    // A new card: the person's phone (generic text) and, at most once a day, their email (notices.ts).
+    onTaskCreated: (userId, task) => {
+      void push.notifyTask(userId, task)
+      void noticeTaskCreated({ env, store: store!, mail, log }, userId, task).catch((err) => log.warn('needs-you notice failed', { err }))
+    },
+    peopleSearchMode: envPeopleSearchMode(env.raw),
+    browserStepUsd: readConfig(env.raw).browserStepUsd,
+  })
+
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   // Every form too. A scan only searches, so it is not held.
@@ -99,12 +116,26 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const removal = async (profileId: string) => (await plan(profileId)).removal
   // A turn already running asks `held` before each step, so it stops at the next one when the switch is thrown.
   const held = () => outbound.paused()
+  // And asks `active` before each letter and form try: the person may pause, withdraw or delete meanwhile.
+  const active = agentMayAct({ env, store })
   const agent: AgentRunner = overrides.agent
-    ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, held })
-    : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, held, log: log.child({ component: 'agent' }) })
+    ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, held, active })
+    : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, held, active, log: log.child({ component: 'agent' }) })
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
-  const auth = env.mode === 'self' ? null : createAuth({ db, mail, env, limits, log: log.child({ component: 'auth' }), onUserCreated: (userId) => store!.ensureCustomer(userId) })
+  const auth =
+    env.mode === 'self'
+      ? null
+      : createAuth({
+          db,
+          mail,
+          env,
+          limits,
+          log: log.child({ component: 'auth' }),
+          onUserCreated: (userId) => store!.ensureCustomer(userId),
+          // A sign-in from a device not already signed in is mailed to the account (notices.ts).
+          onSessionCreated: (s) => noticeSignIn({ env, store: store!, mail, log }, s),
+        })
 
   return {
     env,

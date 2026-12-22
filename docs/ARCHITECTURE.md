@@ -109,8 +109,19 @@ works best per broker is not chosen from this data yet.
 
 ## 4. A customer's life
 
-1. **Sign up:** magic link. Profile: legal name, every email brokers may know (each confirmed by a link), and state.
-2. **Authorize:** a one-page signed authorization letting us act for them.
+1. **Sign up:** magic link. Profile: legal name and state (city optional). The free people-search audit starts here.
+   Email addresses are a choice: each one listed in letters is confirmed by a link (the sign-in address needs none),
+   any can be removed, and none is required.
+2. **Authorize:** a one-page authorization, written by the API (`apps/api/src/authorization.ts`) and stored exactly as
+   signed. A signature carries the hash of the text that was on screen; one without it, or on other words, is
+   refused. Before it is signed nothing is done in the person's name: no agent turn runs, and "that's me" on an audit
+   listing is recorded and waits. It can be withdrawn in Settings: that pauses the agent, deletes queued work and
+   refuses everything that would start work until a new one is signed. That includes a card answer that would make
+   Sepia write to a broker (`apps/api/src/answers.ts` `workRefusal`: the same locks as an agent turn, so also while
+   paused and without a plan). Answers that only close or record are always taken. The legal name is locked once
+   signed and changes only with a new signature on the text for the new name. After a name change, listings found
+   under the old name that have no opt-out out are no longer treated as the person's, a scan still running is ended,
+   and the search runs again and asks again.
 3. **Mailbox:** a random address such as `m4c9e1a07b2.k7x2@yourbrand-mail.com` is created, with nothing of the
    person's name in it. Everything with brokers goes through it.
 4. **Agent starts:**
@@ -283,9 +294,15 @@ and keys change.
 - **The single check:** `apps/api/src/tenancy.ts` resolves the profile each request acts on, from the session plus an
   optional `X-Sepia-Profile` header. It allows only your own profile or a dependent you manage; anything else gets
   403 `profile_forbidden`. `apps/api/test/tenancy.test.ts` proves every rule.
-- **Removing a dependent:** this detaches and pauses the profile but keeps its data. A guardian (owner or admin)
-  deletes it permanently with `DELETE /api/household/members/:profileId?purge=1` and `{ "confirm": "DELETE" }`,
-  which also works on a dependent removed earlier (section 6d).
+- **Removing a dependent:** this detaches and pauses the profile, deletes its queued work and stops storing mail for
+  it. Its data is kept for 30 days: the owner and admins still see it listed (`Household.removed`) and can restore it
+  (`POST /api/household/members/:profileId/restore`) or delete it for good (`DELETE
+  /api/household/members/:profileId?purge=1` with `{ "confirm": "DELETE" }`, section 6d). After 30 days the daily
+  account tick deletes it. An owner cannot close a household while a removed dependent's data is still held.
+- **An adult who is managed** has no login. The person managing them can mail them a private link
+  (`POST /api/household/members/:profileId/share`); the page behind it (`POST /api/shared`, no session) shows who
+  acts for them, the authorization signed in their name and every request made, and has one button that stops it all
+  (`apps/api/src/shared-view.ts`). Only a hash of the link's token is stored.
 
 ## 6d. Your data: export and deletion
 
@@ -293,11 +310,17 @@ and keys change.
 
 **Export** (`GET /api/account/export`): a ZIP streamed as it is built, for the profile the request acts on (your own,
 or a dependent you manage through `X-Sepia-Profile`; never another adult). Inside `sepia-export/`: `README.txt`,
-`profile.json`, `emails.json`, `authorization.json`, `requests.json`, `requests/<ref>_<broker>.json` (timeline,
-messages, form runs per request), `messages/*.eml` (replies byte for byte as received; letters rebuilt from the stored
-text, since no raw copy of outgoing mail is kept) with `messages/index.txt` and `index.json`, `form-runs/` (index and
-screenshots), `tasks.json`, `activity.json` and `household.json` (your membership only). Three exports per profile
-per hour; each writes "You exported your data." to the activity feed.
+`account.json` (the login: sign-in email, name and picture from Google, signed-in devices, phones registered for
+alerts, plan, notice choices; not in a dependent's export), `profile.json`, `emails.json`, `authorization.json` (the
+text exactly as signed, and every signature, replacement and withdrawal), `requests.json`,
+`requests/<ref>_<broker>.json` (timeline, messages, form runs per request), `messages/*.eml` (replies byte for byte
+as received; letters rebuilt from the stored text, since no raw copy of outgoing mail is kept) with
+`messages/index.txt` and `index.json`, `form-runs/` (index and screenshots), `tasks.json`, `people-search.json`
+(listings with the phone numbers on them, opt-outs, every scan and site result) with `people-search/` (listing,
+results-page and opt-out screenshots), `activity.json` (with the detail stored per entry), `household.json` (your
+membership only) and `marketing.json`. `EXPORT_COVERAGE` in account.ts maps every table that holds a person's rows to
+its export file, and a test fails when a new such table is not in it. Three exports per profile per hour; each writes
+"You exported your data." to the activity feed and is emailed to the account.
 
 **Deletion** (`DELETE /api/account` with `{ "confirm": "DELETE" }`): the signed-in login's own account only, whatever
 the header says. One routine (`deleteProfileEverywhere`) serves accounts and dependents:
@@ -315,6 +338,12 @@ the header says. One routine (`deleteProfileEverywhere`) serves accounts and dep
    address to anyone else. Self mode never tombstones (the mailbox is the person's own).
 5. `deletion_log` gets one row: time, kind (`account` / `dependent`) and row counts. No ids, names or addresses. Logs
    carry the same counts only.
+6. A job that was still running (a scan can run for an hour) may write rows and screenshots under the deleted id
+   afterwards. An orphan sweep deletes every row and file that has no profile behind it. It runs 20 minutes and
+   about two hours after each deletion (a delayed job that names no profile) and once a day.
+
+A plan set to renew is not cancelled by deleting the account: `DELETE /api/account` answers 409
+`subscription_active` (with where to cancel) until the person sends `"subscriptionAcknowledged": true`.
 
 Households: an owner with other adults or pending invites gets 409 `owner_must_transfer_or_remove` (there is no
 ownership transfer yet: remove them first). An owner whose household holds only dependents they manage (active or
@@ -323,6 +352,10 @@ dependents, the household and the account are deleted. A member or admin is just
 
 **What deletion cannot reach, stated honestly:**
 
+- **Work in flight.** A web form the browser is filling at the very moment of deletion is not cancelled: it may still
+  be submitted. Nothing new starts after it: the agent asks "may I still act?" before every letter, every reminder
+  and every form try (`packages/agent` `stopped`), not once per turn. What the job writes is swept. Cancelling a
+  running browser job needs a cancel call the browser service does not have yet.
 - **Database backups.** The nightly `pg_dump` in `s3://<files bucket>/backups/` is kept for 30 days
   (`backup_retention_days`) and is not edited: deleted data leaves backups when they expire, 30 days after deletion
   at most. Dumps are encrypted with `BACKUP_PASSPHRASE` before they leave the server. If a backup is restored,

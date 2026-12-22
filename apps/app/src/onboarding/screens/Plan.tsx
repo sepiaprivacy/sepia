@@ -14,10 +14,10 @@ import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
 const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
-  { icon: 'mail-outline', title: 'Letters', body: `Sends a legal deletion letter to every broker, ${PACE.yearly.lettersPerDay} a day on a yearly plan and ${PACE.monthly.lettersPerDay} a day on a monthly plan, from a private address we host for you.` },
-  { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads every answer, pushes back on excuses, and never sends a broker your ID.' },
-  { icon: 'browsers-outline', title: 'Forms', body: "Fills in brokers' web forms itself, CAPTCHAs included, and keeps a screenshot as proof." },
-  { icon: 'alarm-outline', title: 'Deadlines', body: 'Chases every legal deadline with reminders and final notices, then prepares a regulator complaint packet for you to file.' },
+  { icon: 'mail-outline', title: 'Letters', body: `Sends a deletion letter to each broker on the list, up to ${PACE.yearly.lettersPerDay} a day on a yearly plan and ${PACE.monthly.lettersPerDay} a day on a monthly plan, from a private address we host for you.` },
+  { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads every answer and responds to it. It never sends a broker your ID.' },
+  { icon: 'browsers-outline', title: 'Forms', body: "Fills in brokers' web forms where it can and keeps a screenshot as proof. A form it cannot complete is tracked and tried again." },
+  { icon: 'alarm-outline', title: 'Follow-up', body: 'Keeps track of when each answer is due and sends a reminder. If a broker bound by a law refuses or stays silent, it prepares a complaint packet for you to file with the regulator yourself.' },
 ]
 
 export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
@@ -28,7 +28,7 @@ export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
         <Sepia pose="writing" size={110} />
         <View style={{ flex: 1 }}>
-          <Headline text={`That's what ${who.your} agent is for.`} highlight={`${who.your} agent`} />
+          <Headline text={`Removal is ${who.your} agent's job.`} highlight={`${who.your} agent's job`} />
         </View>
       </View>
       <View style={{ gap: space.md }}>
@@ -49,7 +49,7 @@ export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
         ))}
       </View>
       <Reveal delay={1100}>
-        <Lead>It works around the clock and only asks you when it truly needs a person.</Lead>
+        <Lead>It runs on its own and asks you only when a person is needed. What it could not do is shown, not hidden.</Lead>
       </Reveal>
     </Step>
   )
@@ -85,7 +85,7 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
     <Step footer={<Cta label="Continue" disabled={!selected} loading={saving} onPress={onContinue} />}>
       <View style={{ gap: space.md }}>
         {who.dep ? <Headline text={`Where does ${who.first} live?`} highlight="live" /> : <Headline text="Where do you live?" highlight="live" />}
-        <Lead>Your law decides what brokers must do, and how fast.</Lead>
+        <Lead>The law where {who.dep ? `${who.first} lives` : 'you live'} decides what brokers have to do. The place also helps find the right listings.</Lead>
         <Disclosure field="jurisdiction" />
       </View>
       {law ? (
@@ -98,8 +98,8 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
               </Text>
               <Text variant="callout" tone="muted">
                 {law.binding
-                  ? `Brokers must answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent holds them to it.`
-                  : 'Your letters ask politely. No law makes a broker answer here, so there is one reminder and no threat. Some brokers honor every US resident; some will not answer.'}
+                  ? `This law gives a right to have personal data deleted, with a set time for the business to answer (${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}).`
+                  : 'No law here gives a right to deletion, so your letters are polite requests: one reminder and no threat. A broker may say no or not answer, and Sepia will tell you when one does.'}
               </Text>
             </View>
           </View>
@@ -113,7 +113,7 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
       </View>
       {selected ? (
         <View style={{ gap: space.sm }}>
-          <Field label="City (optional)" value={ctl.data.city} onChangeText={(city) => ctl.update({ city })} placeholder="Helps brokers find your records" autoComplete="postal-address-locality" textContentType="addressCity" />
+          <Field label="City (optional)" value={ctl.data.city} onChangeText={(city) => ctl.update({ city })} placeholder="Tells you apart from people with your name" autoComplete="postal-address-locality" textContentType="addressCity" />
           <Disclosure field="place" />
         </View>
       ) : null}

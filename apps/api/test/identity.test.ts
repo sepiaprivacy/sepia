@@ -6,9 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PROFILE_HEADER, type Household, type Me, type PeopleSearchReport } from '@sepia/contracts'
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { transition } from '@sepia/core'
-import { allowRemoval, allowSearch, ATTESTATION_TEXT, NAME_CHANGE_INTERVAL_MS, namesPerYear } from '../src/identity.ts'
+import { allowRemoval, allowSearch, ATTESTATION_TEXT, namesPerYear } from '../src/identity.ts'
 import { startScan } from '../src/people-search.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, eventsOf, setup, type Harness } from './helpers.ts'
 
 const as = (profileId: string) => ({ [PROFILE_HEADER]: profileId })
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
@@ -46,42 +46,52 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     expect((await h.deps.store.getCustomer(me))!.legalName).toBe('Alex Quillfeather')
   })
 
-  it('the first scan locks the name: the profile form keeps working for everything else, but not for another name', async () => {
+  it('after the first scan the profile form keeps working: the same name with a new city is an ordinary edit', async () => {
     expect((await scanNow()).status).toBe(200)
     expect((await h.deps.store.listListings(me)).map((l) => l.siteId)).toEqual(['spokeo'])
-    const refused = await profile('Morgan Stranger')
-    expect(refused.status).toBe(409)
-    expect(refused.json).toMatchObject({ error: 'name_locked' })
-    expect((await h.deps.store.getCustomer(me))!.legalName).toBe('Alex Quillfeather')
-    // The same name (spacing and case aside) with a new city is an ordinary edit.
+    // The same name (spacing and case aside) with a new city is an ordinary edit, not a name change.
     expect((await profile('alex  quillfeather', { city: 'Dayton' })).status).toBe(200)
-    expect((await h.deps.store.getCustomer(me))!.city).toBe('Dayton')
+    expect((await h.deps.store.getCustomer(me))!).toMatchObject({ legalName: 'Alex Quillfeather', city: 'Dayton' })
+    expect((await h.deps.store.listListings(me)).map((l) => l.status)).toEqual(['found'])
   })
 
-  it('removal needs a signature, and the signature has to name the profile as it is now', async () => {
+  it('"that is me" before anything is signed is kept and waits; removal needs a signature that names the profile as it is now', async () => {
     const [listing] = await h.deps.store.listListings(me)
-    const early = await h.call('POST', `/api/people-search/listings/${listing!.id}/confirm`, { isMe: true })
-    expect(early.status).toBe(403)
-    expect(early.json).toMatchObject({ error: 'authorization_required' })
-    expect((await h.deps.store.getListing(me, listing!.id))!).toMatchObject({ status: 'found', approved: false })
-    expect((await allowRemoval(h.deps, me)).ok).toBe(false)
-
-    expect((await h.call('POST', '/api/onboarding/authorize', { signedName: 'Alex Quillfeather', agree: true })).status).toBe(200)
-    expect((await allowRemoval(h.deps, me)).ok).toBe(true)
-    expect((await h.call('POST', `/api/people-search/listings/${listing!.id}/confirm`, { isMe: true })).status).toBe(200)
+    const confirm = () => h.call('POST', `/api/people-search/listings/${listing!.id}/confirm`, { isMe: true })
+    const turns = h.agent.calls.length
+    // The audit runs before the signature: the answer is taken, and nothing is asked of the site.
+    expect((await confirm()).status).toBe(200)
     expect((await h.deps.store.getListing(me, listing!.id))!).toMatchObject({ status: 'confirmed', approved: true })
-    // A signature that names somebody else (however the row came to differ) does not carry over.
+    expect((await eventsOf(h, me, 'ps_listing_confirmed')).at(-1)!.summary).toMatch(/once you sign the authorization/)
+    expect((await allowRemoval(h.deps, me)).ok).toBe(false)
+    expect(h.agent.calls.length).toBe(turns)
+
+    expect((await h.authorize('Alex Quillfeather')).status).toBe(200)
+    expect((await allowRemoval(h.deps, me)).ok).toBe(true)
+    // A signature that names somebody else (however the row came to differ) does not carry over: nothing is removed
+    // on it, and a new "that is me" is refused instead of looking like consent.
     const signed = (await h.deps.store.getCustomer(me))!.authorization!
     await h.deps.store.updateCustomer(me, { authorization: { ...signed, signedName: 'Morgan Stranger' } })
     expect((await allowRemoval(h.deps, me)).ok).toBe(false)
+    await h.deps.store.reopenListing(me, listing!.id, [])
+    const refused = await confirm()
+    expect(refused.status).toBe(403)
+    expect(refused.json).toMatchObject({ error: 'authorization_required' })
+    expect((await h.deps.store.getListing(me, listing!.id))!).toMatchObject({ status: 'found', approved: false })
     await h.deps.store.updateCustomer(me, { authorization: signed })
+    expect((await confirm()).status).toBe(200)
+    expect((await h.deps.store.getListing(me, listing!.id))!).toMatchObject({ status: 'confirmed', approved: true })
   })
 
-  it('changing a locked name takes a new signature, deletes what was found under the old name, and is allowed once in 90 days', async () => {
-    const change = (body: object) => h.call('POST', '/api/profile/legal-name', body)
-    expect((await change({ legalName: 'Alex Rivera', signedName: 'Alex Rivera' })).status).toBe(400) // agree missing
-    const wrong = await change({ legalName: 'Alex Rivera', signedName: 'Alex Quillfeather', agree: true })
-    expect(wrong.status).toBe(400) // the signature must be the new name
+  it('changing a signed name takes a new signature on the text for the new name, puts what was found under the old name back to not confirmed, and is allowed only a few times', async () => {
+    const textFor = async (legalName: string) => (await h.call<{ textHash: string }>('POST', '/api/authorization/preview', { legalName })).json.textHash
+    const change = async (legalName: string, signedName?: string) => h.call('POST', '/api/profile/name', { legalName, ...(signedName ? { signedName, agree: true, textHash: await textFor(legalName) } : {}) })
+    // The profile form does not change a signed name, and the name route does not without a signature.
+    expect((await profile('Alex Rivera')).json).toMatchObject({ error: 'name_locked' })
+    expect((await change('Alex Rivera')).json).toMatchObject({ error: 'name_locked' })
+    // The signature must be the new name.
+    expect((await change('Alex Rivera', 'Alex Quillfeather')).status).toBe(400)
+    expect((await h.deps.store.getCustomer(me))!.legalName).toBe('Alex Quillfeather')
     expect((await h.deps.store.listListings(me)).length).toBe(1)
 
     // An open question about a listing found under the old name, and one already answered: both still describe it.
@@ -95,8 +105,7 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     await h.deps.store.saveRequest(me, transition(draft, { type: 'sent', at: Date.now() }).request)
 
     const before = (await h.deps.store.getCustomer(me))!.authorization!
-    const ok = await change({ legalName: 'Alex Rivera', signedName: 'alex rivera', agree: true })
-    expect(ok.json).toMatchObject({ ok: true, changed: true, openRequests: 1, message: expect.stringMatching(/1 request already sent to brokers under the old name stays open/) })
+    expect((await change('Alex Rivera', 'alex rivera')).status).toBe(200)
     // Questions and hand-offs about the old name's listings are closed, and no card still describes one.
     // (Read as the app reads them: the table itself holds ciphertext, which would pass this check whatever it hid.)
     const cards = (await h.deps.store.listTasks(me)).filter((t) => [answered.id, open, handOff].includes(t.id))
@@ -105,22 +114,24 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     expect(cards.filter((t) => t.id !== handOff).every((t) => !/Quillfeather|Columbus/.test(t.body))).toBe(true)
     const after = (await h.deps.store.getCustomer(me))!
     expect(after.legalName).toBe('Alex Rivera')
-    expect(after.authorization).toMatchObject({ signedName: 'alex rivera' })
+    expect(after.authorization).toMatchObject({ signedName: 'alex rivera', text: expect.stringContaining('Alex Rivera') })
     expect(after.authorization!.signedAt).toBeGreaterThanOrEqual(before.signedAt)
     expect((await allowRemoval(h.deps, me)).ok).toBe(true)
-    // The other name's listings, scans and screenshots are gone: nothing approved under the old name can be acted on.
-    expect(await h.deps.store.listListings(me)).toEqual([])
-    expect(await h.deps.store.latestScan(me)).toBeNull()
-    expect((await h.deps.db.$client`select kind from events where user_id = ${me} and kind = 'legal_name_changed'`).length).toBe(1)
+    // Nothing approved under the old name can be acted on: the listing is back to "found, not confirmed".
+    expect((await h.deps.store.listListings(me)).map((l) => ({ status: l.status, approved: l.approved, verdict: l.verdict }))).toEqual([{ status: 'found', approved: false, verdict: 'possible' }])
+    // The person is told what happens to letters already out.
+    const told = await eventsOf(h, me, 'name_changed')
+    expect(told.at(-1)!.summary).toMatch(/signed a new authorization/)
+    expect(told.at(-1)!.summary).toMatch(/1 request already sent to brokers under the old name stays open/)
 
-    const again = await change({ legalName: 'Alex Stone', signedName: 'Alex Stone', agree: true })
+    // Only a few changes in 90 days (NAME_CHANGES_PER_90_DAYS, 2 by default): this profile has had its two.
+    expect(told).toHaveLength(2)
+    const again = await change('Alex Stone', 'Alex Stone')
     expect(again.status).toBe(429)
     expect(again.json).toMatchObject({ error: 'name_change_limit' })
     expect((await h.deps.store.getCustomer(me))!.legalName).toBe('Alex Rivera')
-    // Ninety days on it is allowed again.
-    await h.deps.store.setNameChangedAt(me, Date.now() - NAME_CHANGE_INTERVAL_MS - 1000)
-    expect((await change({ legalName: 'Alex Quillfeather', signedName: 'Alex Quillfeather', agree: true })).json).toMatchObject({ ok: true, changed: true })
-    expect((await change({ legalName: 'Alex Quillfeather', signedName: 'Alex Quillfeather', agree: true })).json).toEqual({ ok: true, changed: false })
+    // The same name again is no change.
+    expect((await change('Alex Rivera')).status).toBe(200)
   })
 
   it('a dependent is searched only on the stored statement of the adult who added them, kept exactly as shown', async () => {
@@ -205,8 +216,10 @@ describe.skipIf(!DATABASE_URL)('identity: self-hosted', () => {
       // An authorization on file (kept from a hosted account, say) is not wiped by the name-change route.
       const signed = { signedName: 'Jordan T. Person', signedAt: 1, ip: null, userAgent: null, version: 'v1' }
       await h.deps.store.updateCustomer(me, { authorization: signed })
-      expect((await h.call('POST', '/api/profile/legal-name', { legalName: 'Jordan Person', signedName: 'Jordan Person', agree: true })).json).toMatchObject({ ok: true, changed: true })
+      expect((await h.call('POST', '/api/profile/name', { legalName: 'Jordan Person' })).status).toBe(200)
       expect(await h.deps.store.getCustomer(me)).toMatchObject({ legalName: 'Jordan Person', authorization: signed })
+      // And no count of changes.
+      for (const legalName of ['Jordan A', 'Jordan B', 'Jordan C']) expect((await h.call('POST', '/api/profile/name', { legalName })).status).toBe(200)
     } finally {
       await h.close()
     }

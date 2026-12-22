@@ -7,7 +7,7 @@ import { PROFILE_HEADER, type BillingStatus, type Household, type Me, type Reven
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { runAgentTurn } from '../src/runtime.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, setup, signed, type Harness } from './helpers.ts'
 
 const AUTH = 'Bearer whsec_test_only'
 const DAY = 86_400_000
@@ -63,7 +63,7 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     for (const [who, name] of [[alice, 'Alice Lee'], [bob, 'Bob Lee'], [carol, 'Carol Free']] as const) {
       await h.callAs(who.token, 'POST', '/api/onboarding/profile', { legalName: name, jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
       // Approved, as after onboarding (approving here would also start the audit scan; that is tested below).
-      await h.deps.store.updateCustomer(who.id, { firstLettersApprovedAt: Date.now(), status: 'active' })
+      await h.deps.store.updateCustomer(who.id, { firstLettersApprovedAt: Date.now(), status: 'active', ...signed(name) })
     }
   })
   afterAll(async () => {
@@ -182,7 +182,12 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     const dana = await signUp(h, 'dana@example.com')
     await send(event(dana.id, 'INITIAL_PURCHASE'))
     expect(await h.deps.store.getEntitlement(dana.id)).not.toBeNull()
-    expect((await h.callAs(dana.token, 'DELETE', '/api/account', { confirm: 'DELETE' })).status).toBe(200)
+    // A plan set to renew is not cancelled by deleting the account: the person has to say they know.
+    const held = await h.callAs(dana.token, 'DELETE', '/api/account', { confirm: 'DELETE' })
+    expect(held.status).toBe(409)
+    expect(held.json).toMatchObject({ error: 'subscription_active', source: 'app_store' })
+    expect(await h.deps.store.getEntitlement(dana.id)).not.toBeNull()
+    expect((await h.callAs(dana.token, 'DELETE', '/api/account', { confirm: 'DELETE', subscriptionAcknowledged: true })).status).toBe(200)
     expect(await h.deps.store.getEntitlement(dana.id)).toBeNull()
   })
 })
@@ -268,7 +273,7 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=beta, the default)', () =>
     const u = await signUp(h, 'free@example.com')
     expect((await h.callAs<BillingStatus>(u.token, 'GET', '/api/billing/me')).json).toMatchObject({ mode: 'beta', plan: 'free', removal: true, coveredBy: 'beta' })
     await h.callAs(u.token, 'POST', '/api/onboarding/profile', { legalName: 'Free Person', jurisdiction: 'us-ca' })
-    await h.deps.store.updateCustomer(u.id, { firstLettersApprovedAt: Date.now(), status: 'active' })
+    await h.deps.store.updateCustomer(u.id, { firstLettersApprovedAt: Date.now(), status: 'active', ...signed('Free Person') })
     await runAgentTurn(h.deps, { userId: u.id, trigger: { type: 'tick' } })
     expect(h.agent.calls.some((c) => c.userId === u.id && c.trigger.type === 'tick')).toBe(true)
     expect((await h.callAs(null, 'POST', '/api/billing/revenuecat', { event: event(u.id, 'TEST') }, { authorization: AUTH })).status).toBe(404)

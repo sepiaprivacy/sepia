@@ -7,18 +7,25 @@
 //   (requests, letters, replies) stays until someone explicitly deletes it. Nobody can open the profile afterwards.
 // - `?purge=1` with { confirm: 'DELETE' } permanently deletes a dependent (active or already removed) instead:
 //   account.ts deleteProfileEverywhere, the same routine as account deletion.
-// - The owner cannot leave while anyone else (member, invite or dependent) is in the household; when they are alone,
-//   leaving deletes the household. There is no ownership transfer route yet.
+// - A removed dependent stays listed for the owner and admins (`removed`) with two choices: restore, or delete for
+//   good. One left alone is deleted automatically after REMOVED_DEPENDENT_DAYS (account-tick.ts). No new mail is
+//   stored for it meanwhile (inbound.ts).
+// - The owner cannot leave while anyone else (member, invite, dependent, or a removed dependent whose data is still
+//   held) is in the household; when they are alone, leaving deletes the household. There is no ownership transfer
+//   route yet.
+// - A managed adult has no login: the person managing them can send them a private link to see what is done in
+//   their name and to stop it (shared-view.ts).
 
 import { createHash, randomBytes } from 'node:crypto'
-import { AcceptInviteInput, CreateHouseholdInput, DependentInput, InviteInput, PurgeProfileInput, type Household, type HouseholdMember } from '@sepia/contracts'
+import { AcceptInviteInput, CreateHouseholdInput, DependentInput, InviteInput, PurgeProfileInput, REMOVED_DEPENDENT_DAYS, ShareViewInput, type Household, type HouseholdMember } from '@sepia/contracts'
 import { HouseholdError, newProfileId, type MemberRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { deleteProfileEverywhere } from './account.ts'
 import { counted, householdPlanFor } from './billing.ts'
 import { clientIp, recordAttestation } from './identity.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, visibility, type Vars } from './tenancy.ts'
-import { onboardingStep, toRow, totalsFor } from './views.ts'
+import { sendViewLink, VIEW_LINKS_PER_DAY } from './shared-view.ts'
+import { askedRefs, onboardingStep, toRow, totalsFor } from './views.ts'
 import type { Deps } from './wiring.ts'
 
 type Input = <T>(c: Context, schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: unknown[] } } }) => Promise<T>
@@ -41,6 +48,9 @@ const ERRORS: Record<string, { status: 400 | 403 | 404 | 409 | 410 | 429; messag
   use_account_deletion: { status: 400, message: 'To delete your own data, delete your account (DELETE /api/account).' },
   not_a_dependent: { status: 409, message: 'Only a dependent can be deleted this way. Adults delete their own accounts.' },
   owner_cannot_leave: { status: 409, message: 'Remove everyone else first: the owner cannot leave a household with other people in it.' },
+  removed_dependents_remain: { status: 409, message: 'You removed someone whose data is still held. Delete it or restore them first, so nobody is left behind with no one able to delete their data.' },
+  not_removed: { status: 409, message: 'That person is not waiting to be restored or deleted.' },
+  not_a_managed_adult: { status: 409, message: 'A private link is for an adult you manage. A child is managed by their parent or guardian.' },
 }
 
 class Refused extends Error {}
@@ -68,12 +78,16 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
       const customer = m.status === 'active' ? await deps.store.getCustomer(m.profileId) : null
       let totals: HouseholdMember['totals'] = null
       if (v.progress) {
-        const t = totalsFor((await deps.store.listRequests(m.profileId)).map((r) => toRow(r, now)))
-        totals = { contacted: t.contacted, removed: t.removed, waiting: t.waiting, needsYou: t.needsYou }
+        const [requests, open] = await Promise.all([deps.store.listRequests(m.profileId), deps.store.listTasks(m.profileId, 'open')])
+        const asked = askedRefs(open)
+        const t = totalsFor(requests.map((r) => toRow(r, now, asked)))
+        // What needs the person is their open cards, whether or not a card is about a request.
+        totals = { contacted: t.contacted, removed: t.removed, waiting: t.waiting, needsYou: open.length }
       }
       return {
         profileId: m.profileId,
-        name: customer?.legalName ?? null,
+        // A legal name is shown to the person themselves and to the owner and admins, not to every member.
+        name: v.isMe || v.progress ? (customer?.legalName ?? null) : null,
         role: m.role,
         kind: m.kind,
         status: m.status,
@@ -82,10 +96,19 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
         canManage: v.canManage,
         onboardingStep: v.progress && customer ? onboardingStep(customer, deps.env.mode) : null,
         totals,
+        ...(v.canManage && m.kind === 'dependent' ? { relationship: m.relationship } : {}),
       }
     }),
   )
-  return { id: household.id, name: household.name, plan: household.plan, seats: household.seats, members: out }
+  const admin = canAddPeople(me)
+  const removed = admin
+    ? await Promise.all(
+        (await deps.store.listDependents(household.id))
+          .filter((d) => d.removedAt != null)
+          .map(async (d) => ({ profileId: d.profileId, name: (await deps.store.getCustomer(d.profileId))?.legalName ?? null, removedAt: d.removedAt!, deleteAt: d.removedAt! + REMOVED_DEPENDENT_DAYS * 86_400_000 })),
+      )
+    : []
+  return { id: household.id, name: household.name, plan: household.plan, seats: household.seats, members: out, ...(admin ? { removed } : {}) }
 }
 
 export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
@@ -218,7 +241,9 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
       await store.markDependentRemoved(actor.householdId, target.profileId)
       const customer = await store.getCustomer(target.profileId)
       if (customer && customer.status !== 'paused') await store.updateCustomer(target.profileId, { status: 'paused' })
-      await store.addEvent(target.profileId, { actor: 'user', kind: 'dependent_removed', ref: null, summary: 'Removed from the household. The agent is stopped; the data is kept until it is deleted.', data: { removedBy: userId } })
+      // Nothing queued or scheduled runs for them any more.
+      await deps.jobs.forget(target.profileId)
+      await store.addEvent(target.profileId, { actor: 'user', kind: 'dependent_removed', ref: null, summary: `Removed from the household. The agent is stopped. The data is kept for ${REMOVED_DEPENDENT_DAYS} days, then deleted, unless it is deleted or restored sooner.`, data: { removedBy: userId } })
     } else {
       await store.deleteMember(actor.householdId, target.profileId)
       if (target.status === 'active') await store.addEvent(target.profileId, { actor: 'system', kind: 'household_removed', ref: null, summary: 'You were removed from a household. Your own data is unchanged.' })
@@ -226,10 +251,42 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     return view(c)
   })
 
+  /** POST /api/household/members/:profileId/restore: a removed dependent comes back (their agent stays paused). */
+  app.post('/api/household/members/:profileId/restore', async (c) => {
+    const userId = c.get('userId')
+    const actor = await actorOf(c)
+    if (!canAddPeople(actor)) refuse('forbidden')
+    const targetId = c.req.param('profileId')
+    const target = await store.dependentIn(actor.householdId, targetId)
+    if (!target) refuse('not_found')
+    if (target!.removedAt == null) refuse('not_removed')
+    const household = await store.getHousehold(actor.householdId)
+    const taken = (await store.listMembers(actor.householdId)).filter((m) => !(m.status === 'invited' && (m.inviteExpiresAt ?? 0) < Date.now())).length
+    if (!household || taken >= household.seats) refuse('seats_full')
+    await store.restoreDependent(actor.householdId, targetId)
+    await store.addEvent(targetId, { actor: 'user', kind: 'dependent_restored', ref: null, summary: 'Restored to the household. The agent stays paused until it is resumed in Settings.', data: { restoredBy: userId } })
+    return view(c)
+  })
+
+  /** POST /api/household/members/:profileId/share: mail a managed adult the private link to their own page. */
+  app.post('/api/household/members/:profileId/share', async (c) => {
+    const userId = c.get('userId')
+    const actor = await actorOf(c)
+    if (!canAddPeople(actor)) refuse('forbidden')
+    const { email } = await input(c, ShareViewInput)
+    const target = await targetOf(actor, c.req.param('profileId'))
+    if (target.kind !== 'dependent' || target.relationship !== 'managed_adult') refuse('not_a_managed_adult')
+    if ((await store.countEvents(target.profileId, 'view_link_sent', Date.now() - 86_400_000)) >= VIEW_LINKS_PER_DAY) refuse('rate_limited')
+    await sendViewLink(deps, { profileId: target.profileId, createdBy: userId, email })
+    return c.json({ ok: true })
+  })
+
   async function leave(actor: MemberRecord) {
     if (actor.role === 'owner') {
       const others = (await store.listMembers(actor.householdId)).filter((m) => m.profileId !== actor.profileId && !(m.status === 'invited' && (m.inviteExpiresAt ?? 0) < Date.now()))
       if (others.length) refuse('owner_cannot_leave')
+      // Deleting the household would delete the last link to a removed dependent's data: nobody could erase it then.
+      if ((await store.listDependents(actor.householdId)).some((d) => d.removedAt != null)) refuse('removed_dependents_remain')
       await store.deleteHousehold(actor.householdId)
     } else {
       await store.deleteMember(actor.householdId, actor.profileId)

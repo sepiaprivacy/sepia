@@ -3,7 +3,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { mockAuth } from '../api/mock'
 import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
-import { registerPushIfGranted } from '../lib/push'
+import { forgetPush, registerPushIfGranted } from '../lib/push'
+import { clearAllOnboarding } from '../onboarding/state'
 import { authCallbackURL, authClient, clearLocalAuth } from './client'
 import { memory } from './memory'
 
@@ -75,10 +76,14 @@ function NoSignIn({ children }: { children: ReactNode }) {
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
 }
 
-/** Everything that belongs to the signed-in person on this device goes on sign-out. */
+/**
+ * Everything that belongs to the signed-in person on this device goes on sign-out, their setup answers included
+ * (a legal name and a city must not greet the next person who uses this browser).
+ */
 async function forgetUser() {
   await setActiveProfile(null)
   await memory.setReturnTo(null)
+  await clearAllOnboarding()
 }
 
 /** The account is gone: this device should greet the next person as new (/register, not /sign-in). */
@@ -165,6 +170,8 @@ function LiveSession({ children }: { children: ReactNode }) {
           }
         : undefined,
       signOut: async () => {
+        // While still signed in: this phone stops getting alerts for the account that is leaving it.
+        await forgetPush()
         await authClient.signOut()
         await forgetUser()
         qc.clear()

@@ -3,13 +3,18 @@ import { Pressable, View } from 'react-native'
 import { ApiImage } from '../../src/components/ApiImage'
 import { Stack, useLocalSearchParams } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { LAWS, type JurisdictionId } from '@sepia/core'
+import { LAWS } from '@sepia/core'
 import type { FormOutcome } from '@sepia/contracts'
-import { useRequestDetail, type RequestDetail } from '../../src/api'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { api, queryKeys, useRequestDetail, type RequestDetail } from '../../src/api'
 import { MOCK_SCREENSHOT } from '../../src/api/mock'
+import { useConfirm } from '../../src/components/Confirm'
+import { TaskCard } from '../../src/components/dashboard'
+import { Linked, LinkRow } from '../../src/components/Linked'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Card, Chip, ErrorState, Loading, Pill, SectionTitle } from '../../src/components/ui'
+import { Button, Card, Chip, ErrorState, Loading, Pill, SectionTitle } from '../../src/components/ui'
+import { haptics } from '../../src/lib/haptics'
 
 import { longDate, relative, shortDate, time } from '../../src/lib/format'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
@@ -19,8 +24,8 @@ const OUTCOME: Record<FormOutcome, { label: string; tone: 'good' | 'warn' | 'bad
   submitted: { label: 'Submitted', tone: 'good' },
   unconfirmed: { label: 'May have been sent, not confirmed', tone: 'warn' },
   blocked: { label: 'Blocked', tone: 'warn' },
-  needs_id: { label: 'Wanted ID, refused', tone: 'warn' },
-  captcha_failed: { label: 'Human check not passed', tone: 'bad' },
+  needs_id: { label: 'Wanted an ID: refused', tone: 'warn' },
+  captcha_failed: { label: 'Stopped by a human check', tone: 'bad' },
   not_found: { label: 'Form not found', tone: 'bad' },
   failed: { label: 'Failed', tone: 'bad' },
   unavailable: { label: 'Our browser was not available', tone: 'warn' },
@@ -62,15 +67,48 @@ export default function RequestScreen() {
   )
 }
 
+/** What a state means for the person, in a sentence, so the page says what happens next. */
+function nextStep(d: RequestDetail): string {
+  const r = d.request
+  const binding = r.binding !== false
+  switch (r.standing ?? r.group) {
+    case 'deleted':
+      return 'The broker confirmed in writing that it deleted your data. Its reply is below.'
+    case 'no_record':
+      return 'The broker says it holds no data on you. Nothing was deleted, because there was nothing to delete.'
+    case 'opted_out':
+      return 'The broker opted you out of selling or sharing your data, but did not confirm deleting it.'
+    case 'waiting':
+      return r.overdue
+        ? binding
+          ? 'The date an answer was due has passed. Your agent sends a reminder.'
+          : 'No answer yet. Your agent asks once more. Where no law requires an answer, a broker may stay silent.'
+        : 'Sent. Your agent reads the answer when it comes and you do not need to do anything.'
+    case 'with_sepia':
+      return 'Your agent has the next step. It tries again by itself if it does not work the first time.'
+    case 'needs_you':
+      return 'A card below asks you about this request.'
+    case 'unreachable':
+      return 'The address on the registry does not accept mail and the company has no web form we could use. Nothing more can be sent to it.'
+    case 'escalated':
+      return 'The broker refused or did not answer after a reminder and a final notice. Nothing has been filed anywhere. You can file a complaint yourself, with the record on this page.'
+    case 'queued':
+      return 'Written and waiting its turn. About 20 letters go out a day.'
+    default:
+      return 'Nothing more is sent to this company.'
+  }
+}
+
 function Header({ d }: { d: RequestDetail }) {
   const { c } = useTheme()
   const r = d.request
-  const law = LAWS[r.law as JurisdictionId]
+  const law = r.jurisdiction ? LAWS[r.jurisdiction] : undefined
+  const binding = r.binding !== false
   const info: [string, string, boolean?][] = [
     ['Sent', r.sentAt ? longDate(r.sentAt) : 'Not yet'],
-    ['Legal deadline', r.dueAt ? `${shortDate(r.dueAt)} (${relative(r.dueAt)})` : '—', r.overdue],
-    ['Law', law ? (law.short === 'request' ? 'Request (no state law)' : `${law.short} · ${law.place}`) : r.law],
-    ['Escalation', ['First letter', 'Reminder sent', 'Final notice sent'][r.escalation] ?? '—'],
+    [binding ? 'Answer due' : 'Asked to answer by', r.dueAt ? `${shortDate(r.dueAt)} (${relative(r.dueAt)})` : '—', r.overdue],
+    ['Basis', law ? (binding ? `${law.short} · ${law.place}` : `A request: no law with a right to deletion in ${law.place}`) : r.law],
+    ['Follow-up', ['First letter', 'Reminder sent', 'Final notice sent'][r.escalation] ?? '—'],
   ]
   return (
     <View style={{ gap: space.lg }}>
@@ -82,6 +120,7 @@ function Header({ d }: { d: RequestDetail }) {
           {r.site ? <Chip label={r.site} icon="globe-outline" /> : null}
           <Chip label={r.ref} icon="pricetag-outline" />
         </View>
+        <Text tone="muted">{nextStep(d)}</Text>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
         {info.map(([k, v, warn]) => (
@@ -95,6 +134,77 @@ function Header({ d }: { d: RequestDetail }) {
           </View>
         ))}
       </View>
+      {d.tasks?.length ? (
+        <View>
+          <SectionTitle title="Needs you" />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
+            {d.tasks.map((t) => (
+              <TaskCard key={t.id} task={t} />
+            ))}
+          </View>
+        </View>
+      ) : null}
+      {(r.standing ?? '') === 'escalated' && r.regulator && /^https:/.test(r.regulator.url) ? (
+        <Card style={{ gap: space.md }}>
+          <Text variant="bodyStrong">If you want to complain</Text>
+          <Text variant="callout" tone="muted">
+            You file it yourself with the {r.regulator.name}. Sepia never files in your name. What they will ask for is on this page: who the broker is, each letter with its date, and each reply. Your data export holds the same as files.
+          </Text>
+          <LinkRow label={`${r.regulator.name}: file a complaint`} url={r.regulator.url} />
+          <RecordAnswer d={d} only={FILED} />
+        </Card>
+      ) : null}
+      {Object.keys(d.answers ?? {}).some((a) => a !== FILED) ? (
+        <Card style={{ gap: space.md }}>
+          <Text variant="bodyStrong">Did {r.broker} answer you some other way?</Text>
+          <Text variant="callout" tone="muted">
+            A broker sometimes answers by post, by phone or to your own inbox. Record what it said and Sepia stops waiting for it. Recording sends nothing to the broker.
+          </Text>
+          <RecordAnswer d={d} />
+        </Card>
+      ) : null}
+    </View>
+  )
+}
+
+const FILED = 'I filed the complaint'
+
+/**
+ * The answers the API offers for this request (RequestDetail.answers), each with what follows. `only`: just that one
+ * (the complaint card); otherwise every other one. Recording is final, so it asks first.
+ */
+function RecordAnswer({ d, only }: { d: RequestDetail; only?: string }) {
+  const qc = useQueryClient()
+  const confirm = useConfirm()
+  const ref = d.request.ref
+  const record = useMutation({
+    mutationFn: (answer: string) => api.requestAnswer(ref, answer),
+    onSuccess: (next) => {
+      haptics.success()
+      qc.setQueryData(queryKeys.request(ref), next)
+      void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+    },
+  })
+  const offered = Object.entries(d.answers ?? {}).filter(([a]) => (only ? a === only : a !== FILED))
+  if (!offered.length) return null
+  const ask = async (answer: string, what: string) => {
+    if (await confirm({ title: answer, message: `${what} You cannot change this afterwards.`, confirmLabel: 'Record it' })) record.mutate(answer)
+  }
+  return (
+    <View style={{ gap: space.md }}>
+      {offered.map(([answer, what]) => (
+        <View key={answer} style={{ gap: 4 }}>
+          <Button label={answer} variant="secondary" size="sm" loading={record.isPending && record.variables === answer} disabled={record.isPending} onPress={() => void ask(answer, what)} style={{ alignSelf: 'flex-start' }} />
+          <Text variant="caption" tone="muted">
+            {what}
+          </Text>
+        </View>
+      ))}
+      {record.error ? (
+        <Text variant="caption" tone="danger" role="alert">
+          {record.error instanceof Error ? record.error.message : 'Could not record it. Try again.'}
+        </Text>
+      ) : null}
     </View>
   )
 }
@@ -105,7 +215,7 @@ function Messages({ d }: { d: RequestDetail }) {
       <SectionTitle title="Letters and replies" note={d.messages.length ? `${d.messages.length} message${d.messages.length > 1 ? 's' : ''}` : undefined} />
       {d.messages.length === 0 ? (
         <Card>
-          <Text tone="muted">{d.request.channel === 'form' ? 'This broker takes requests through its web form only — see the form runs below.' : 'Nothing sent yet. This letter is queued.'}</Text>
+          <Text tone="muted">{d.request.channel === 'form' ? 'This broker takes requests through its web form only. The attempts are below.' : 'Nothing sent yet. This letter is queued.'}</Text>
         </Card>
       ) : (
         <View style={{ gap: space.md }}>
@@ -150,9 +260,7 @@ function Message({ m, initiallyOpen }: { m: RequestDetail['messages'][number]; i
             From {m.from} to {m.to}
           </Text>
           <View style={{ backgroundColor: c.sunken, borderRadius: radius.md, padding: space.md }}>
-            <Text variant="callout" selectable style={{ lineHeight: 22 }}>
-              {m.text}
-            </Text>
+            <Linked text={m.text} />
           </View>
         </View>
       ) : null}
@@ -164,7 +272,7 @@ function FormRuns({ d }: { d: RequestDetail }) {
   const { c } = useTheme()
   return (
     <View>
-      <SectionTitle title="Form runs" note="Your agent fills the broker's form itself and keeps proof" />
+      <SectionTitle title="Web form attempts" note="Each try, what happened, and the screenshot your agent kept" />
       <View style={{ gap: space.md }}>
         {d.formRuns.map((f) => (
           <Card key={f.id} style={{ gap: space.md }}>
@@ -174,9 +282,7 @@ function FormRuns({ d }: { d: RequestDetail }) {
                 {shortDate(f.at)} {time(f.at)}
               </Text>
             </View>
-            <Text tone="muted" variant="callout">
-              {f.notes}
-            </Text>
+            <Linked text={f.notes} tone="muted" />
             {f.screenshotUrl ? (
               <View style={{ borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: c.line }}>
                 <ApiImage path={f.screenshotUrl} fallback={f.screenshotUrl === MOCK_SCREENSHOT ? MOCK_IMAGE : undefined} style={{ width: "100%", aspectRatio: 16 / 10, backgroundColor: c.sunken }} accessibilityLabel={`Screenshot of ${d.request.broker}'s confirmation page`} />

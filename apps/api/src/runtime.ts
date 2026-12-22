@@ -2,8 +2,11 @@
 
 import { PEOPLE_SEARCH_TURN_NOTE, readConfig, TurnHalted } from '@sepia/agent'
 import { createPinnedConnection, ProfileGoneError } from '@sepia/db'
+import { mayAct } from './authorization.ts'
 import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { refreshComplaints } from './complaints.ts'
+import { sweepOrphans } from './account.ts'
+import { runAccountTick } from './account-tick.ts'
 import { handleInbound } from './inbound.ts'
 import { collectUnhandled } from './inbound-copy.ts'
 import { mailPolled } from './mail-health.ts'
@@ -118,6 +121,9 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   // Paused by the person: a full stop, as the app and the site say. Nothing runs and no model reads their mail; it
   // waits unread, and the turn that resuming queues reads it before any reminder goes out.
   if (customer.status === 'paused') return deps.log.info('turn skipped: paused', { userId, trigger: trigger.type })
+  // No authorization in force (never signed, or withdrawn): nothing is done in the person's name, and no model run
+  // is paid for. Withdrawing also pauses the profile; this is the second lock, should the status change some other way.
+  if (!mayAct(deps, customer)) return deps.log.info('turn skipped: no authorization', { userId, trigger: trigger.type })
   // On hold (no plan covers removal with BILLING_MODE=live): requests keep their state and nothing is sent. Only new
   // mail still runs a turn, and that turn only files it: unverified mail is set aside for the person, a broker's
   // answer is recorded (the agent refuses every step that sends).
@@ -225,6 +231,12 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       },
       retention: async () => {
         await runRetention(deps)
+      },
+      accountTick: async () => {
+        deps.log.info('account tick', await runAccountTick(deps))
+      },
+      sweepOrphans: async () => {
+        await sweepOrphans(deps)
       },
       ...(deps.env.marketing.automations
         ? {

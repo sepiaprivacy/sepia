@@ -91,7 +91,7 @@ export default function Invite() {
     <AuthShell eyebrow="You're invited" title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the family plan that invited you.`} aside={<Privacy />}>
       <View style={{ gap: space.md }}>
         <Text variant="bodyStrong">What the household can see</Text>
-        <Text tone="muted">The owner and admins see your progress totals: how many brokers were contacted, how many removed, and how many need you.</Text>
+        <Text tone="muted">The owner and admins see your name and your progress totals: how many companies were written to, how many requests are closed, and how many things need you.</Text>
         <Text tone="muted">They never see your letters, replies, emails, mailbox or tasks. You sign your own authorization, and you can leave at any time.</Text>
       </View>
       {error ? (

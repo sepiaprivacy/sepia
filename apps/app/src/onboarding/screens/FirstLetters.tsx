@@ -1,10 +1,9 @@
-import { View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, queryKeys } from '../../api'
+import { api, queryKeys, useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
-import { Button } from '../../components/ui'
-import { COVERAGE_LABEL } from '../../data/brokerFacts'
+import { Button, Notice } from '../../components/ui'
 import { Sepia } from '../../guide/Sepia'
 import { brandName, firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
@@ -21,12 +20,6 @@ import { useWho } from '../subject'
  */
 function usePreview() {
   return useQuery({ queryKey: queryKeys.letterPreview, queryFn: () => api.letterPreview(), staleTime: 0 })
-}
-
-/** How many letters go out on the first day, once the server has said. Null until then. */
-export function useFirstBatch(): number | null {
-  const preview = usePreview().data
-  return preview ? Math.min(preview.perDay, preview.total) : null
 }
 
 /** The first letter, exactly as it will go out. */
@@ -93,17 +86,18 @@ function MetaLine({ k, v, strong }: { k: string; v: string; strong?: boolean }) 
   )
 }
 
+/**
+ * Approval. The companies named are the ones the server sends to first, in its sending order, and the number on the
+ * button is the number that goes on day one.
+ */
 export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
   const { c } = useTheme()
   const qc = useQueryClient()
   const first = firstName(ctl.data.legalName)
   const who = useWho(ctl.data.legalName)
-  const preview = usePreview()
-  // The brokers the first day's letters really go to, in the order they are sent.
-  const batch = preview.data?.first ?? []
+  const q = useFirstLetters()
+  const batch = q.data?.first ?? []
   const n = batch.length
-  const perDay = preview.data?.perDay ?? 0
-  const letters = `${n} ${n === 1 ? 'letter' : 'letters'}`
   const approve = useMutation({
     mutationFn: () => api.approveFirstLetters(),
     onSuccess: (me) => {
@@ -117,7 +111,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
     <Step
       footer={
         <>
-          <Cta label={n ? `Approve and send ${letters}` : 'Approve and start'} icon="paper-plane" loading={approve.isPending} disabled={!preview.data} onPress={() => approve.mutate()} />
+          <Cta label={n ? `Approve and send ${n} letter${n === 1 ? '' : 's'}` : 'Approve and start'} icon="paper-plane" disabled={!q.data} loading={approve.isPending} onPress={() => approve.mutate()} />
           {approve.error ? (
             <Text tone="danger" variant="caption" center role="alert">
               {approve.error instanceof Error ? approve.error.message : 'Could not approve. Try again.'}
@@ -130,23 +124,21 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
         <Sepia pose="neutral" size={96} />
         <View style={{ flex: 1 }}>
           {who.dep ? (
-            <Headline text={n ? `Ready to send ${who.first}'s first ${n}?` : `Ready to start for ${who.first}?`} highlight={n ? `first ${n}` : 'start'} />
+            <Headline text={`Ready to send ${who.first}'s first letters?`} highlight="first letters" />
           ) : (
-            <Headline text={n ? `${first ? `${first}, ready` : 'Ready'} to send the first ${n}?` : `${first ? `${first}, ready` : 'Ready'} to start?`} highlight={n ? `first ${n}` : 'start'} />
+            <Headline text={`${first ? `${first}, ready` : 'Ready'} to send the first letters?`} highlight="first letters" />
           )}
         </View>
       </View>
-      <Lead>
-        Your agent starts with people-search sites, then the brokers with the most deletion requests on record.{perDay ? ` It sends ${perDay} letters a day until all ${COVERAGE_LABEL} brokers have heard from you.` : ''}
-      </Lead>
-      {n ? (
+      {q.data ? (
         <>
-          <Text variant="caption" tone="muted">
-            The first {letters} go to these, in this order:
-          </Text>
+          <Lead>
+            Your agent starts with people-search sites, then the brokers with the most deletion requests on record. These {n} go first, today. After that up to {q.data.perDay} a day, until all {q.data.byEmail} companies that take requests by email have heard from {who.dep ? who.first : 'you'}.
+            {q.data.byForm ? ` Another ${q.data.byForm} only take a web form: your agent tries those a few a day.` : ''}
+          </Lead>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }} accessibilityLabel={`First letters go to ${batch.map((b) => brandName(b.name)).join(', ')}`}>
             {batch.map((b, i) => (
-              <Reveal key={b.id} delay={i * 40}>
+              <Reveal key={b.brokerId} delay={i * 40}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
                   <Ionicons name="mail-outline" size={13} color={c.brand} />
                   <Text variant="caption">{brandName(b.name)}</Text>
@@ -154,15 +146,23 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
               </Reveal>
             ))}
           </View>
+          {q.data.emails.length ? (
+            <Notice icon="at-outline">Each letter lists: {q.data.emails.join(', ')}.</Notice>
+          ) : (
+            <Notice tone="warn" icon="alert-circle-outline">
+              {q.data.unconfirmed.length
+                ? `No email address is confirmed yet, so these letters carry the name and place only. ${q.data.unconfirmed.join(', ')} will be listed once its confirmation link is opened.`
+                : 'You chose no email address, so these letters carry the name and place only. Some brokers will not find a record that way.'}
+            </Notice>
+          )}
         </>
-      ) : preview.error ? (
-        <View style={{ gap: space.sm }}>
-          <Text tone="danger" role="alert">
-            {preview.error instanceof Error ? preview.error.message : 'Could not load the list.'}
-          </Text>
-          <Button size="sm" variant="ghost" label="Try again" onPress={() => void preview.refetch()} />
-        </View>
-      ) : null}
+      ) : q.error ? (
+        <Notice tone="danger" icon="alert-circle-outline">
+          The list could not be loaded. Check your connection and try again.
+        </Notice>
+      ) : (
+        <ActivityIndicator color={c.brand} />
+      )}
       <Text variant="caption" tone="faint">
         You can pause your agent at any time in Settings.
       </Text>

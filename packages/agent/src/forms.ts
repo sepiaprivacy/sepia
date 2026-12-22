@@ -15,7 +15,7 @@ import { DAY, deliveredByForm, formValues, formVoice, letterRecipient, linkAllow
 import { applyEffects, applyTransition, describeOutcomes, isHeld, LETTER_LABEL, type EffectContext } from './effects.ts'
 import { addressesWithoutForm, formLadder, linkLadder, OUTAGE_ALERT_AFTER, outageWakeAt, type FormAttempt } from './form-ladder.ts'
 import type { ToolRun } from './tools.ts'
-import { browserGate, effectContext, gateRefusal, iso, ledger, type SpendEntry, type Turn } from './turn.ts'
+import { browserGate, effectContext, gateRefusal, iso, ledger, stopped, STOPPED, type SpendEntry, type Turn } from './turn.ts'
 
 export const FORM_GOAL =
   "Submit a request to delete the consumer's personal information and to opt out of its sale or sharing. Type only the values provided; leave other fields empty unless required, and never invent values. Never upload a file or identity document: if the form demands one, stop and report it."
@@ -273,6 +273,9 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
       const out = describeOutcomes(await applyEffects(t.effects, { ...ctx, request: t.request }))
       return { ok: true, result: `Submitted ${broker.name}'s form for ${ref}; its page confirmed it. ${out}.`, summary: `Submitted ${broker.name}'s web form. Their page confirmed it.`, ref }
     }
+    // A form can take minutes. The person stopped Sepia meanwhile (paused, withdrew, deleted): no second try, no
+    // letter, no card. What was tried is recorded above.
+    if (await stopped(turn)) return fail(STOPPED, `Held fill form: the customer stopped the agent.`, ref)
     if (result.outcome === 'needs_id') return refuseIdOnForm(turn, request, ctx, result)
     // A second try at once only when it can differ and cannot send twice: a plain failure, no button pressed, and
     // a stronger model to try with.
