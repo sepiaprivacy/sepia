@@ -8,7 +8,7 @@ const { rows, tone = 'ink' } = Astro.props
 
 <figure class:list={['cmp', `cmp--${tone}`]}>
   <figcaption class="cmp__cap">
-    <span class="label">Compared · cheapest removal plan, per person, per year</span>
+    The cheapest removal plan at each service, per person, per year
   </figcaption>
   <div class="cmp__scroll" tabindex="0" role="region" aria-label="Comparison with other data removal services">
     <table>
@@ -18,7 +18,7 @@ const { rows, tone = 'ink' } = Astro.props
       <tbody>
         {rows.map((c, i) => (
           <tr class:list={[i === 0 && 'us']}>
-            <th scope="row">{i === 0 && <span class="dot" aria-hidden="true"></span>}{c.name}</th>
+            <th scope="row">{c.name}</th>
             <td class="num">{c.price}</td>
             <td>{c.coverage}</td>
             <td>{c.family}</td>
@@ -35,7 +35,7 @@ const { rows, tone = 'ink' } = Astro.props
 <style>
   .cmp { margin: 72px 0 0; --fg: var(--on-ink); --mute: var(--on-ink-muted); --ln: var(--line-ink); --bg: var(--ink); }
   .cmp--paper { --fg: var(--ink); --mute: var(--muted); --ln: var(--line); --bg: var(--paper); }
-  .cmp__cap { color: var(--mute); padding-bottom: 14px; }
+  .cmp__cap { font-size: 1.125rem; font-weight: 500; letter-spacing: -0.01em; color: var(--fg); padding-bottom: 14px; }
   .cmp__scroll { overflow-x: auto; }
   table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 0.875rem; }
   th, td { text-align: left; vertical-align: top; padding: 14px 20px 14px 0; border-top: 1px solid var(--ln); }
@@ -44,7 +44,6 @@ const { rows, tone = 'ink' } = Astro.props
   td { color: var(--mute); }
   td.num { font-family: var(--f-mono); font-size: 0.8125rem; color: var(--fg); }
   tr.us th, tr.us td { color: var(--fg); }
-  tr.us th { display: flex; align-items: center; gap: 8px; }
   tbody th, thead th:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
   tbody tr:last-child th, tbody tr:last-child td { border-bottom: 1px solid var(--ln); }
   .cmp__src { margin-top: 16px; max-width: 56em; }

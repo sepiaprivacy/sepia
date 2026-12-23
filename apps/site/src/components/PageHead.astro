@@ -1,13 +1,12 @@
 ---
 // The top of an inner page: the home hero's split, quieter. Words on paper; an ink panel with a shape drawn in legal
-// vocabulary (src/scripts/field.ts). The panel is decoration.
-interface Props { label: string; title: string; lede?: string; shape: string }
-const { label, title, lede, shape } = Astro.props
+// vocabulary (src/scripts/field.ts). The panel is decoration. The heading says what the page is: no label above it.
+interface Props { title: string; lede?: string; shape: string }
+const { title, lede, shape } = Astro.props
 ---
 
 <header class="ph">
   <div class="ph__copy">
-    <p class="label label--lg ph__label">{label}</p>
     <h1 class="h1" set:html={title} />
     {lede && <p class="lede ph__lede">{lede}</p>}
     <slot />
@@ -19,16 +18,14 @@ const { label, title, lede, shape } = Astro.props
 
 <style>
   .ph { display: grid; min-height: min(100svh, 760px); }
-  .ph__copy { padding: 148px var(--gutter) 56px; display: flex; flex-direction: column; justify-content: center; }
-  .ph__label { margin-bottom: 24px; }
+  .ph__copy { padding: 128px var(--gutter) 56px; display: flex; flex-direction: column; justify-content: center; }
   .ph .h1 { max-width: 13em; }
   .ph__lede { margin-top: 24px; }
   .ph__panel { min-height: 300px; position: relative; overflow: hidden; }
   .ph__panel canvas { position: absolute; inset: 0; }
   @media (min-width: 900px) {
     .ph { grid-template-columns: 1fr 1fr; }
-    .ph__copy { padding: 140px 56px 72px var(--gutter); }
+    .ph__copy { padding: 140px 56px 72px var(--edge); }
     .ph__copy > * { max-width: 560px; }
   }
-  @media (min-width: 1500px) { .ph__copy { padding-left: calc((100vw - var(--max)) / 2 + var(--gutter)); } }
 </style>
