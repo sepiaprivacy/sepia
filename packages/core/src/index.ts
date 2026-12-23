@@ -6,6 +6,7 @@ export * from './forms.ts'
 export * from './mail.ts'
 export * from './match.ts'
 export * from './fields.ts'
+export * from './words.ts'
 
 /**
  * A request reference: unguessable, and easy to spot in a subject line. 64 random bits, because the reference is

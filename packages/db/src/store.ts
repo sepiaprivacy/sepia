@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
 import { createPeopleSearchStore, type PeopleSearchStore } from './people-search.ts'
-import type { JurisdictionId, Profile, ReplyKind, Request, StuckReason } from '@sepia/core'
+import { oneFullStop, type JurisdictionId, type Profile, type ReplyKind, type Request, type StuckReason } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
@@ -742,8 +742,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       return row.id
     },
 
-    async addEvent(userId, e) {
+    async addEvent(userId, event) {
       await alive(userId)
+      const e = { ...event, summary: oneFullStop(event.summary) }
       await db.insert(events).values({ id: id('evt'), userId, ref: e.ref, actor: e.actor, kind: e.kind, summary: cipher.encrypt(e.summary), data: sealData(e.data), at: now() })
     },
 
