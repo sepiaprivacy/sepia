@@ -2,7 +2,7 @@
 // change and letter, and returns a short line for the model plus a human-readable summary for the activity feed.
 
 import type { FillResult, ListingNeeds, SearchHintsInput } from '@sepia/contracts'
-import { CLOSED, CLOSING_KINDS, DAY, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, transition, type ReplyKind, type Request } from '@sepia/core'
+import { CLOSED, CLOSING_KINDS, DAY, law, linkAllowed, missingBirthDetail, newRef, newRequest, REPLY_KINDS, REPLY_WORDS, STATE_WORDS, transition, type ReplyKind, type Request } from '@sepia/core'
 import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
@@ -22,6 +22,8 @@ export interface ToolRun {
   result: string
   /** For the customer's activity feed. */
   summary: string
+  /** The summary is the model's own refusal text, nothing a person needs: kept in the export, not shown in the feed. */
+  internal?: boolean
   ref?: string | null
 }
 
@@ -45,24 +47,30 @@ const removalTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
   tool({
     ...t,
     run: async (args, turn) => {
-      if (!turn.removal) return fail(NO_PLAN, `Held ${t.name.replace(/_/g, ' ')}: removal needs a paid plan.`)
+      if (!turn.removal) return fail(NO_PLAN, `Did not ${DOING[t.name] ?? 'go on'}: removal needs a paid plan.`)
       // The person stopped Sepia while this turn was running: nothing more goes out in their name.
       if (await stopped(turn)) return stoppedRun(t.name)
       return t.run(args, turn)
     },
   })
 
+/** What a sending tool was about to do, for "Did not ...". */
+const DOING: Record<string, string> = { send_letters: 'send letters', fill_form: 'fill in a web form', open_verification_link: 'open a confirmation link', people_search_opt_out: "submit a people-search site's opt-out", open_people_search_link: "open a people-search site's confirmation link" }
+
 /** What a tool answers once the person paused, withdrew or deleted during the turn. */
-const stoppedRun = (name: string, ref: string | null = null): ToolRun => fail(STOPPED, `Held ${name.replace(/_/g, ' ')}: the customer stopped the agent.`, ref)
+const stoppedRun = (name: string, ref: string | null = null): ToolRun => fail(STOPPED, `Did not ${DOING[name] ?? 'go on'}: the agent was stopped.`, ref)
 
 /**
  * A removal tool that runs the browser's model, the expensive part. Refused when the profile, or the whole service
  * today, is over its spend cap, before anything is recorded: a run that never started is not a failed try.
  */
 const browserTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
-  removalTool({ ...t, run: async (args, turn) => ((await turn.overBudget?.()) ? fail(OVER_BUDGET, `Held ${t.name.replace(/_/g, ' ')}: the spend cap for AI work is reached.`) : t.run(args, turn)) })
+  removalTool({ ...t, run: async (args, turn) => ((await turn.overBudget?.()) ? fail(OVER_BUDGET, `Did not ${DOING[t.name] ?? 'go on'}: the spend cap for AI work is reached.`) : t.run(args, turn)) })
 
-const fail = (result: string, summary = result, ref: string | null = null): ToolRun => ({ ok: false, result, summary, ref })
+const fail = (result: string, summary?: string, ref: string | null = null): ToolRun => ({ ok: false, result, summary: summary ?? result, ref, ...(summary === undefined ? { internal: true } : {}) })
+
+/** The model asked for something code does not allow or need: told to the model and written down, not shown in the feed. */
+const refuse = (result: string, summary: string, ref: string | null = null): ToolRun => ({ ...fail(result, summary, ref), internal: true })
 
 const MAX_ASKS_PER_TURN = 2
 const URL_LIKE = /\b(?:https?:\/\/|www\.)\S+/gi
@@ -87,7 +95,7 @@ const sendLetters = removalTool({
     "Send the next first letters (deletion and opt-out requests) from the customer's mailbox. Code picks the brokers (people-search sites first, then the most-requested) and writes every letter from fixed legal templates. Capped by today's letter budget.",
   schema: z.object({ count: z.number().int().min(1).max(100).describe('How many letters to send now. Use the number next_steps suggests.') }),
   async run({ count }, turn) {
-    if (turn.profile.firstLettersApprovedAt === null) return fail('First letters are held until the customer approves them. Nothing was sent.', 'Letters held: waiting for the customer to approve the first letters.')
+    if (turn.profile.firstLettersApprovedAt === null) return fail('First letters are held until the customer approves them. Nothing was sent.', 'Letters held: waiting for you to approve the first letters.')
     const requests = await turn.store.listRequests(turn.userId)
     const due = await computeDue(turn)
     const n = Math.min(count, due.lettersLeftToday)
@@ -138,7 +146,7 @@ const sendLetters = removalTool({
       (dead.length ? ` Address does not accept mail, moved to its web form or closed: ${dead.join(', ')}.` : '') +
       (failure ? ` Stopped after a sending error (${failure}); it will be retried later.` : '') +
       (halted ? ` ${STOPPED}` : ` ${left} left today.`)
-    return { ok: (sent.length > 0 || dead.length > 0) && !failure && !halted, result, summary: `Sent ${sent.length} deletion request${sent.length === 1 ? '' : 's'}${failure ? ' (sending then failed)' : ''}${halted ? ', then stopped: the customer stopped the agent' : ''}.` }
+    return { ok: (sent.length > 0 || dead.length > 0) && !failure && !halted, result, summary: `Sent ${sent.length} deletion request${sent.length === 1 ? '' : 's'}${failure ? ' (sending then failed)' : ''}${halted ? ' and then stopped, because the agent was stopped' : ''}.` }
   },
 })
 
@@ -223,23 +231,23 @@ const recordReply = tool({
     if (isPeopleSearchRef(item.ref)) return fail(`Message ${messageId} is a people-search confirmation, not a broker reply. Use open_people_search_link.`, 'Rejected a classification of a people-search confirmation email.')
     if (turn.handled.has(messageId) || turn.deferred.has(messageId) || turn.escalate?.has(messageId)) return fail(`Message ${messageId} is already recorded.`, 'Rejected a duplicate classification.', item.ref)
     const problem = quoteProblem(item.mail, kind, quote)
-    if (problem) return fail(`Rejected: ${problem}.`, `Rejected a classification whose quote did not hold up.`, item.ref)
+    if (problem) return fail(`Rejected: ${problem}.`, `Your agent's reading of a reply was turned down: its quote did not hold up. It reads the reply again.`, item.ref)
     if (kind === 'unclear' && turn.escalate) {
       turn.escalate.add(messageId)
-      return { ok: true, result: `Message ${messageId} gets a second reading after you finish. Move on.`, summary: `A reply on ${item.ref} was unclear; it gets a second reading.`, ref: item.ref }
+      return { ok: true, result: `Message ${messageId} gets a second reading after you finish. Move on.`, summary: 'One reply was not clear, so your agent reads it a second time.', ref: item.ref }
     }
     // A reply that closes a request is never believed on one reading.
     if (CLOSING_KINDS.has(kind) && turn.escalate) {
       turn.escalate.add(messageId)
-      return { ok: true, result: `"${kind}" closes the request, so message ${messageId} is read a second time before anything changes. Move on.`, summary: `A reply on ${item.ref} looks like "${kind.replace(/_/g, ' ')}"; it is read a second time before the request is closed.`, ref: item.ref }
+      return { ok: true, result: `"${kind}" closes the request, so message ${messageId} is read a second time before anything changes. Move on.`, summary: `A reply seems to say that ${REPLY_WORDS[kind]}. Your agent reads it a second time before the request is closed.`, ref: item.ref }
     }
     if (!turn.removal) {
       // On hold: file what the broker said. Whatever it calls for is done by code when work resumes.
       const f = await fileReply(turn, item, kind, quote)
       const cut = quote.length > 120 ? quote.slice(0, 117) + '…' : quote
-      const told = `${f.broker} replied: ${kind.replace(/_/g, ' ')}${cut ? ` ("${cut}")` : ''}.`
+      const told = `${f.broker} replied: ${REPLY_WORDS[kind]}${cut ? ` ("${cut}")` : ''}.`
       if (f.waiting) return { ok: true, result: `Filed ${kind} for ${f.ref} (${f.broker}). Nothing is sent while the agent is on hold; code acts on it when work resumes.`, summary: `${told} Filed. Your agent acts on it when it is working again.`, ref: f.ref }
-      return { ok: true, result: `Recorded ${kind} for ${f.ref} (${f.broker}): ${f.from} → ${f.to}.`, summary: `${told} Request is now ${f.to.replace(/_/g, ' ')}.`, ref: f.ref }
+      return { ok: true, result: `Recorded ${kind} for ${f.ref} (${f.broker}): ${f.from} → ${f.to}.`, summary: `${told} ${STATE_WORDS[f.to]}`.trim(), ref: f.ref }
     }
     // The address the broker pointed to is kept with the request: its form is opened there first, and its
     // confirmation link can be opened in any later turn. Only https links on the broker's own domains, in this mail.
@@ -256,7 +264,7 @@ const recordReply = tool({
     }
     const r = await applyReply(turn, item, kind, quote, links)
     const short = quote.length > 120 ? quote.slice(0, 117) + '…' : quote
-    const said = `${r.broker} replied: ${kind.replace(/_/g, ' ')}${short ? ` ("${short}")` : ''}.`
+    const said = `${r.broker} replied: ${REPLY_WORDS[kind]}${short ? ` ("${short}")` : ''}.`
     if (r.held) return { ok: true, result: `Recorded ${kind} for ${r.ref} (${r.broker}), ${r.outcome}.`, summary: `${said} It came from an address not seen for them before, so the request stays open until Sepia has checked that address.`, ref: r.ref }
     if (!r.applied) return fail(`Recorded ${kind} for ${r.ref} (${r.broker}), but the answer could not be sent (${r.outcome}). Code sends it on a later run; do not record this message again.`, `${said} The answer could not be sent yet; your agent will try again.`, r.ref)
     if (r.to === 'verify_needed') {
@@ -268,7 +276,7 @@ const recordReply = tool({
     return {
       ok: true,
       result: `Recorded ${kind} for ${r.ref} (${r.broker}): ${r.from} → ${r.to}.${r.outcome ? ' ' + r.outcome + '.' : ''}${url && !links.includes(url) ? ' The url was not used: it is not an https link on the broker\'s own domains in this email.' : ''}`,
-      summary: `${said} Request is now ${r.to.replace(/_/g, ' ')}.${r.outcome ? ' ' + r.outcome.charAt(0).toUpperCase() + r.outcome.slice(1) + '.' : ''}`,
+      summary: [said, STATE_WORDS[r.to], r.told].filter(Boolean).join(' '),
       ref: r.ref,
     }
   },
@@ -290,7 +298,7 @@ const fillForm = browserTool({
     if (!due.forms.some((r) => r.ref === ref)) {
       // Say why when it is ours (our browser is down, or the spend cap), so the model stops asking this turn.
       const held = gateRefusal(turn, due.gate, `${ctx.broker.name}'s web form`)
-      return held ? fail(held.result, held.summary, ref) : fail(`${ref} (${request.state}) has no web form due now. Nothing to fill.`, `Skipped a form: ${ref} has none due.`, ref)
+      return held ? fail(held.result, held.summary, ref) : refuse(`${ref} (${request.state}) has no web form due now. Nothing to fill.`, `Skipped a form: ${ref} has none due.`, ref)
     }
     return runForm(turn, request, ctx)
   },
@@ -306,7 +314,7 @@ const openVerificationLink = browserTool({
   async run({ ref, url }, turn) {
     const request = await turn.store.getRequest(turn.userId, ref)
     if (!request) return fail(`No request ${ref}.`)
-    if (request.state !== 'verify_needed') return fail(`${ref} is ${request.state}, not waiting for a confirmation link. Record the reply as verify_link first.`, `Refused to open a link: ${ref} is not waiting for confirmation.`, ref)
+    if (request.state !== 'verify_needed') return refuse(`${ref} is ${request.state}, not waiting for a confirmation link. Record the reply as verify_link first.`, `Refused to open a link: ${ref} is not waiting for confirmation.`, ref)
     const ctx = effectContext(turn, request)
     if (!ctx) return fail(`Unknown broker for ${ref}.`)
     const { broker } = ctx
@@ -422,7 +430,7 @@ async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string,
     summary: `Stopped ${site.name}'s opt-out: ${what}.${submitted ? ' The form had been sent, so a request may have gone out for another person\'s record. It is not counted, and its confirmation is not opened.' : ' Nothing was sent.'}`,
     data: { listingId, siteId: site.id, reason: pick.reason, submitted },
   })
-  return fail(`Stopped: ${pick.detail} Asked the customer; do not retry this listing.`, `Stopped ${site.name}'s opt-out: ${what}. Asked the customer.`)
+  return fail(`Stopped: ${pick.detail} Asked the customer; do not retry this listing.`, `Stopped ${site.name}'s opt-out: ${what}. A card asks you about it.`)
 }
 
 /** What a passed check of the form step leaves on the listing, for the check of the page behind the site's link. */
@@ -465,7 +473,7 @@ const peopleSearchOptOut = browserTool({
       // A resumable blocker: the listing keeps its approval and data; a phone or account driver can pick it up later.
       await s.setListingStatus(turn.userId, listingId, 'manual', { needs: blocker, retryAt: null })
       await handOff(blocker)
-      return fail(`${site.name}'s opt-out needs ${NEEDS_LABEL[blocker]}. Asked the customer.`, `${site.name}'s opt-out needs the customer; asked them.`)
+      return fail(`${site.name}'s opt-out needs ${NEEDS_LABEL[blocker]}. Asked the customer.`, `${site.name}'s opt-out needs a step only you can take. A card says what to do.`)
     }
     if (!urlOnSite(listing.listingUrl, site)) return fail(`The listing URL is not on ${site.name}'s domains.`)
 
@@ -476,7 +484,7 @@ const peopleSearchOptOut = browserTool({
     if (missing) {
       await s.setListingStatus(turn.userId, listingId, 'manual', { needs: missing, retryAt: null })
       await handOff(missing)
-      return fail(`${site.name}'s opt-out requires ${NEEDS_LABEL[missing]}, which the customer has not given. Asked them.`, `${site.name}'s opt-out needs ${NEEDS_LABEL[missing]}; asked the customer.`)
+      return fail(`${site.name}'s opt-out requires ${NEEDS_LABEL[missing]}, which the customer has not given. Asked them.`, `${site.name}'s opt-out needs ${NEEDS_LABEL[missing]}. A card asks you for it.`)
     }
     const values = optOutValues(turn.profile, listing.listingUrl, site, hints)
     // What the approved listing showed, so the right record is recognised where the form lists several. Never typed.
@@ -627,7 +635,7 @@ const openPeopleSearchLink = browserTool({
     }
     const taskId = await turn.store.addTask(turn.userId, { ref: null, kind: 'verify_email', title: `Click ${site.name}'s confirmation link`, body: `${site.name} emailed a confirmation link to your Sepia mailbox and the browser could not open it (${result?.outcome ?? 'failed'}). Open that email and click its link; that finishes the removal.`, options: ['I did it'] })
     await s.setListingTask?.(turn.userId, listing.id, taskId)
-    return fail(`Could not confirm (${result?.outcome ?? 'failed'}). Asked the customer.`, `Could not confirm the removal with ${site.name}; asked the customer.`)
+    return fail(`Could not confirm (${result?.outcome ?? 'failed'}). Asked the customer.`, `Could not confirm the removal with ${site.name}. A card says what to do.`)
   },
 })
 
@@ -643,13 +651,13 @@ const askCustomer = tool({
     ref: z.string().optional().describe('The request this is about, if any.'),
   }),
   async run({ title, body, options, ref }, turn) {
-    if (turn.asked >= MAX_ASKS_PER_TURN) return fail('You already asked the customer enough this turn.', 'Held back an extra question to the customer.')
+    if (turn.asked >= MAX_ASKS_PER_TURN) return fail('You already asked the customer enough this turn.', 'Held back an extra question to you.')
     // Links never reach the customer through the agent: a hijacked model could use this to phish.
     const clean = (s: string) => s.replace(URL_LIKE, '[link removed]')
     const known = ref ? await turn.store.getRequest(turn.userId, ref) : null
     await turn.store.addTask(turn.userId, { ref: known ? known.ref : null, kind: 'question', title: clean(title), body: clean(body), options: options.map(clean) })
     turn.asked += 1
-    return { ok: true, result: 'Asked the customer. Their answer will wake you.', summary: `Asked the customer: ${clean(title)}`, ref: known?.ref ?? null }
+    return { ok: true, result: 'Asked the customer. Their answer will wake you.', summary: `Asked you: ${clean(title)}`, ref: known?.ref ?? null }
   },
 })
 
