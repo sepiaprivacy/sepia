@@ -12,7 +12,7 @@
 import type { FillRequest, FillResult, InboundMail, Task } from '@sepia/contracts'
 import type { AgentTrigger } from '@sepia/contracts'
 import { DAY, deliveredByForm, formValues, formVoice, letterRecipient, linkAllowed, STUCK_FOR_GOOD, transition, type Broker, type Profile, type Request, type StuckReason } from '@sepia/core'
-import { applyEffects, applyTransition, describeOutcomes, isHeld, LETTER_LABEL, type EffectContext } from './effects.ts'
+import { applyEffects, applyTransition, describeOutcomes, isHeld, LETTER_LABEL, tellOutcomes, type EffectContext } from './effects.ts'
 import { addressesWithoutForm, formLadder, linkLadder, OUTAGE_ALERT_AFTER, outageWakeAt, type FormAttempt } from './form-ladder.ts'
 import type { ToolRun } from './tools.ts'
 import { browserGate, effectContext, gateRefusal, iso, ledger, stopped, STOPPED, type SpendEntry, type Turn } from './turn.ts'
@@ -34,7 +34,6 @@ const MAX_LINKS = 3
 const HOUR = 3_600_000
 
 const fail = (result: string, summary = result, ref: string | null = null): ToolRun => ({ ok: false, result, summary, ref })
-const sentence = (text: string) => (text ? text.charAt(0).toUpperCase() + text.slice(1) + '.' : '')
 
 // ───────────────────────────── text from a page ─────────────────────────────
 
@@ -199,7 +198,7 @@ export async function markStuck(turn: Turn, ctx: EffectContext, reason: StuckRea
   if (t.request.state !== 'stuck') {
     // By letter instead. If the letter could not go either, nothing changed and the next run comes back here.
     const how = request.state === 'verify_needed' ? `${broker.name}'s confirmation link could not be completed` : `${broker.name}'s web form could not be completed`
-    const summary = done.applied ? `${how}, so your agent went on by email. ${sentence(describeOutcomes(done.outcomes))}` : `${how}. Your agent will go on by email as soon as the letter can be sent.`
+    const summary = done.applied ? `${how}, so your agent went on by email. ${tellOutcomes(done.outcomes)}`.trim() : `${how}. Your agent will go on by email as soon as the letter can be sent.`
     if (announce) await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'form_by_letter', ref: request.ref, summary, data: { reason, outcome: last?.outcome ?? null, why: last?.reason ?? null } })
     return fail(`${request.ref} (${broker.name}): ${reason}${last ? ` (last run: ${last.outcome}${last.reason ? `, ${last.reason}` : ''})` : ''}. ${done.applied ? `Code went on by letter: ${describeOutcomes(done.outcomes)}` : 'Code goes on by letter on a later run'}. Nothing more to do for it.`, summary, request.ref)
   }
@@ -275,7 +274,7 @@ export async function runForm(turn: Turn, request: Request, ctx: EffectContext):
     }
     // A form can take minutes. The person stopped Sepia meanwhile (paused, withdrew, deleted): no second try, no
     // letter, no card. What was tried is recorded above.
-    if (await stopped(turn)) return fail(STOPPED, `Held fill form: the customer stopped the agent.`, ref)
+    if (await stopped(turn)) return fail(STOPPED, `Did not fill in ${broker.name}'s web form: the agent was stopped.`, ref)
     if (result.outcome === 'needs_id') return refuseIdOnForm(turn, request, ctx, result)
     // A second try at once only when it can differ and cannot send twice: a plain failure, no button pressed, and
     // a stronger model to try with.

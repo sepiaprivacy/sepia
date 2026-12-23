@@ -624,7 +624,7 @@ describe('confirmation links never stick', () => {
   it('a confirmation email with no link we may open is answered at once by letter, not left waiting for ever', async () => {
     const s = setup()
     const res = await asked(s, 'Please confirm your request: https://click.mailtracker.example/c/abc123')
-    expect(res.toolCalls.find((c) => c.tool === 'record_reply')!.summary).toContain('Request is now answered. Sent letter confirming the request in place of their link')
+    expect(res.toolCalls.find((c) => c.tool === 'record_reply')!.summary).toBe('Big Broker replied: they want the request confirmed with a link ("confirm your request"). Sent letter confirming the request in place of their link; next check 2027-02-18.')
     const after = await s.requestFor('bigbroker')
     expect(after).toMatchObject({ state: 'answered' })
     expect(after.links).toBeUndefined()

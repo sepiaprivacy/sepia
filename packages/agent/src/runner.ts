@@ -16,12 +16,12 @@
 // - The profile was deleted while the turn ran: every further tool call stops.
 
 import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, MailDriver, Store } from '@sepia/contracts'
-import { CLOSED, DAY, letterRecipient, transition } from '@sepia/core'
+import { CLOSED, DAY, letterRecipient, REPLY_WORDS, STATE_WORDS, transition } from '@sepia/core'
 import { z } from 'zod/v4'
 import { createBrokerDirectory, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
 import { checkBudget, noteBudgetStop } from './budget.ts'
 import { readConfig, type AgentConfig } from './config.ts'
-import { applyEffects, applyTransition, describeOutcomes, isHeld, sendLetter, VOUCH_OPTIONS } from './effects.ts'
+import { applyEffects, applyTransition, isHeld, sendLetter, tellOutcomes, VOUCH_OPTIONS } from './effects.ts'
 import { modelSettings } from './endpoint.ts'
 import { settleForms } from './forms.ts'
 import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessRun, type HarnessTool } from './harness.ts'
@@ -139,7 +139,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         const parsed = d.schema.safeParse(raw ?? {})
         let out: ToolRun
         if (!parsed.success) {
-          out = { ok: false, result: `Invalid arguments for ${d.name}: ${z.prettifyError(parsed.error)}`, summary: `Rejected a ${d.name} call with invalid arguments.`, ref: null }
+          out = { ok: false, result: `Invalid arguments for ${d.name}: ${z.prettifyError(parsed.error)}`, summary: `Rejected a ${d.name} call with invalid arguments.`, ref: null, internal: true }
         } else {
           try {
             out = await d.run(parsed.data, turn)
@@ -150,11 +150,11 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
               return stop
             }
             const msg = err instanceof Error ? err.message : String(err)
-            out = { ok: false, result: `${d.name} failed: ${msg}`, summary: `${d.name} failed: ${msg}`, ref: null }
+            out = { ok: false, result: `${d.name} failed: ${msg}`, summary: `${d.name} failed: ${msg}`, ref: null, internal: true }
           }
         }
         log.push({ tool: d.name, ok: out.ok, summary: out.summary })
-        await store.addEvent(turn.userId, { actor: 'agent', kind: `agent.${d.name}`, ref: out.ref ?? null, summary: out.summary, data: { args: parsed.success ? parsed.data : raw, ok: out.ok } })
+        await store.addEvent(turn.userId, { actor: 'agent', kind: out.internal ? 'agent.rejected' : `agent.${d.name}`, ref: out.ref ?? null, summary: out.summary, data: { ...(out.internal ? { tool: d.name } : {}), args: parsed.success ? parsed.data : raw, ok: out.ok } })
         return { ok: out.ok, result: out.result }
       },
     }))
@@ -221,7 +221,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       if (!m.authentic || !m.ref || !m.classifiedAs || isPeopleSearchRef(m.ref)) continue
       try {
         const r = await applyReply(turn, { id: m.id, ref: m.ref, mail: m.mail, ...(m.provisional ? { provisional: true } : {}) }, m.classifiedAs, m.quote ?? '')
-        if (r.applied) await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_applied', ref: r.ref, summary: `${r.broker} had replied (${m.classifiedAs.replace(/_/g, ' ')}), and your agent has now acted on it. Request is now ${r.to.replace(/_/g, ' ')}.${r.outcome ? ' ' + r.outcome.charAt(0).toUpperCase() + r.outcome.slice(1) + '.' : ''}` })
+        if (r.applied) await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_applied', ref: r.ref, summary: [`${r.broker} had replied: ${REPLY_WORDS[m.classifiedAs]}. Your agent has now acted on it.`, STATE_WORDS[r.to], r.told].filter(Boolean).join(' ') })
       } catch (err) {
         // The operator's hold refused the answer letter: the reply stays unhandled and is finished after the hold.
         if (isHeld(err)) throw err
@@ -265,7 +265,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         if (!turn.removal) await fileReply(turn, item, 'unclear', '')
         else {
           const r = await applyReply(turn, item, 'unclear', '')
-          await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_unclear', ref: r.ref, summary: `${r.broker} sent a reply with no text to read (it may be an attachment); asked the customer.` })
+          await store.addEvent(turn.userId, { actor: 'system', kind: 'reply_unclear', ref: r.ref, summary: `${r.broker} sent a reply with no text to read (it may be an attachment). A card asks you about it.` })
         }
       } catch (err) {
         if (isHeld(err)) throw err
@@ -302,9 +302,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // Sending itself is failing (the provider, not this broker): the rest would fail the same way. The requests
       // stay due, and the wake-up in an hour tries them all again.
       if (done.sendingDown) break
-      const out = describeOutcomes(done.outcomes)
       const what = linkExpired ? 'the confirmation link was not opened in time' : 'the deadline passed'
-      await store.addEvent(turn.userId, { actor: 'system', kind: 'deadline', ref: r.ref, summary: `${ctx.broker.name}: ${what}. ${out.charAt(0).toUpperCase() + out.slice(1)}.` })
+      await store.addEvent(turn.userId, { actor: 'system', kind: 'deadline', ref: r.ref, summary: `${ctx.broker.name}: ${what}. ${tellOutcomes(done.outcomes)}`.trim() })
     }
     return true
   }
