@@ -122,6 +122,7 @@ export async function buildMe(deps: Deps, userId: string, profileId: string = us
       firstLettersApprovedAt: c.firstLettersApprovedAt,
       authorizedAt: c.authorization?.signedAt ?? null,
       authorizationRevokedAt: c.authorization ? null : c.authorizationRevokedAt,
+      stoppedByPersonAt: c.stoppedByPersonAt ?? null,
     },
   }
 }

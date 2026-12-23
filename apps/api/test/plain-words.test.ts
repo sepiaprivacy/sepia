@@ -86,6 +86,10 @@ describe.skipIf(!DATABASE_URL)('plain and true words', () => {
 
   it('a listing proven gone is counted as gone, and its site neither as found nor as not found', async () => {
     await h.authorize('Jordan Testperson')
+    // Withdrawn: "yes" is refused, and the card does not pretend it would be kept.
+    await h.call('POST', '/api/authorization/revoke')
+    expect((await listingCard()).outcomes?.[LISTING_ANSWERS.yes]).toBe('This answer cannot be taken now. Sepia asks Spokeo to remove a listing only once a new authorization is signed.')
+    await h.authorize('Jordan Testperson')
     const card = await listingCard()
     expect(card.body).toMatch(/we ask Spokeo to remove it\.$/)
     await h.call('POST', `/api/tasks/${card.id}/resolve`, { answer: LISTING_ANSWERS.yes })
