@@ -15,7 +15,7 @@ const steps = [
   { t: 'Clone and start', b: 'The first run creates your settings file with fresh secrets and tells you what’s missing. Fill it in and run the same command again.' },
   { t: 'Open the app', b: 'The web app runs on your machine at localhost:8081. The setup steps are the same as the hosted version, without sign-in or the authorization page.' },
 ]
-const needs = ['A computer that is on most of the day (macOS, Linux, or Windows with WSL 2)', 'Docker Desktop, or Docker Engine with Compose 2.24+', '4 GB of free memory and 5 GB of disk', 'git, openssl and curl']
+const needs = ['A computer that is on most of the day (macOS, Linux, or Windows with WSL 2)', 'Docker Desktop, or Docker Engine with Compose 2.24+', '4 GB of free memory and 15 GB of disk', 'git, openssl and curl']
 ---
 
 <Base title="Open-source data broker removal" og="self-host" description="Run Sepia Privacy yourself, free: the same data broker removal agent on your own computer, with your own mailbox and model. Open source on GitHub.">
@@ -61,7 +61,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
       </div>
       <div class="prose">
         <h3>Same agent, different trade-offs</h3>
-        <p>Self-hosted Sepia uses the same letters, rules and dashboard as the hosted plans. What you don’t get: the private mailbox we host (you use your own) and our servers running around the clock (your computer has to be awake). One install covers one person today: households are a hosted feature. It is a web app; there are no phone apps for either version yet.</p>
+        <p>Self-hosted Sepia uses the same letters, rules and dashboard as the hosted plans. What you don’t get: the private mailbox we host (you use your own) and our servers running around the clock (your computer has to be awake). One install covers one person. A household can run one install per person on the same computer; the shared household view is a hosted feature. It is a web app; there are no phone apps for either version yet.</p>
         <h3>What still leaves your computer</h3>
         <p>Your requests go to the brokers, and your name is searched on people-search sites. Unless you use a local model, broker replies, your details and images of web pages go to OpenRouter and the company behind the model you pick. Nothing goes to us.</p>
         <h3>What works out of the box, and what does not</h3>

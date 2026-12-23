@@ -47,7 +47,7 @@ Read this before you rely on it.
 - Some broker forms stop an automated browser with a human check. When the agent cannot finish a form, the request
   goes on by letter where the broker has an address, and otherwise onto the operator's list. People-search opt-outs
   that need a phone call or an account are handed to the person.
-- Self-hosting is for one person per install, web app only, and a local model is experimental.
+- Self-hosting is for one person per install (a household runs one install each), web app only, and a local model is experimental.
 - The hosted service is not open for sign-ups yet.
 
 ## Run it yourself
@@ -95,7 +95,8 @@ scripts/smoke-self.sh                            # the self-host path, start to 
 - No test calls a model provider, a mail provider or a real broker site. The few that would are marked `live` or
   `llm` and are off unless you turn them on with your own keys.
 - `scripts/smoke-self.sh` needs a checkout without a `.env`. It builds the self-host stack as its own Docker project,
-  sets it up through the API against a throwaway mail server, and removes it again.
+  sets it up through the API against a throwaway mail server, sends the first letters there, answers one, has a
+  stand-in model read the answer, restarts the stack and removes it again.
 
 ### Layout
 

@@ -9,6 +9,7 @@ that need it.
 | Variable | Used by | Values / example |
 |---|---|---|
 | `MODE` | all | `dev` \| `self` \| `cloud` |
+| `COMPOSE_PROJECT_NAME` | docker compose, `scripts/dev.sh` | Name of this install in Docker (default `sepia`): prefix of its containers, volumes and images. One per install on a computer, never changed later. `scripts/dev.sh` refuses a name that belongs to another folder |
 | `HOST`, `PORT` | api | Where the API listens. `HOST` unset: `127.0.0.1` in self mode, `0.0.0.0` otherwise. The Docker image sets `0.0.0.0`; compose publishes the port on `API_BIND` (127.0.0.1) only |
 | `SELF_API_TOKEN` | api (self) | Secret. Self mode has no sign-in, so every request carries `Authorization: Bearer <token>` (`apps/api/src/local-guard.ts`, which also checks Host and Origin). `scripts/dev.sh` generates it; unset, one is created under `FILES_DIR`. The web build gets it as `EXPO_PUBLIC_SELF_TOKEN` |
 | `DATABASE_URL` | api, agent | `postgres://sepia:sepia@localhost:5432/sepia` |
