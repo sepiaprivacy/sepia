@@ -16,7 +16,7 @@ import { Actions, Button, Chip, ErrorState, Loading, Meta, Notice, Section, Sect
 import { DetailsForm } from '../src/profile/DetailsForm'
 import { haptics } from '../src/lib/haptics'
 import { relative, shortDate } from '../src/lib/format'
-import { AUDIT_ONLY_NOTE, foldListings, listingBadge, optionLabel, siteGone, tooManyMaybes } from '../src/lib/words'
+import { AUDIT_ONLY_NOTE, auditConfirmedNote, foldListings, listingBadge, optionLabel, siteGone, tooManyMaybes } from '../src/lib/words'
 import { useDependentName } from '../src/profile/ProfileProvider'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
 import { radius, space } from '../src/theme/tokens'
@@ -348,8 +348,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
           {listing.listingUrl.replace(/^https:\/\/(www\.)?/, '')}
         </Text>
         <Text variant="callout">
-          {auditOnly && listing.status === 'confirmed' ? `You said it is you. Nothing is sent${site.optOutUrl ? '. You can ask the site yourself' : ''}` : LISTING_STATUS[listing.status]}
-          {listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}.
+          {auditOnly && listing.status === 'confirmed' ? auditConfirmedNote(site) : `${LISTING_STATUS[listing.status]}${listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}.`}
         </Text>
         {listing.status === 'manual' && isAddDetail(listing.needs) ? (
           <Button label={listing.needs === 'birthYear' ? 'Add your birth year' : 'Add your date of birth'} size="sm" onPress={() => onAdd(listing.needs as AddDetail)} style={{ alignSelf: 'flex-start' }} />
