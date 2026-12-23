@@ -21,7 +21,6 @@ export const ProfileInput = z.object({
   city: z.string().max(80).optional(),
   region: z.string().max(80).optional(),
   country: z.string().max(80).optional(),
-  phone: z.string().max(40).optional(),
 })
 export type ProfileInput = z.infer<typeof ProfileInput>
 
@@ -199,6 +198,12 @@ export interface RequestDetail {
    * broker gave them some other way, or a complaint they filed themselves. None of them sends anything.
    */
   answers?: Record<string, string>
+  /**
+   * The complaint packet this request is in, while it waits to be filed: opened at GET /api/complaints/:id/document
+   * and marked filed at POST /api/complaints/:id/filed. Its card on Home can be hidden for weeks, so the request
+   * page offers both too. Null when the request is in no open packet.
+   */
+  complaint?: { id: string; companies: number } | null
   timeline: ActivityItem[]
   messages: {
     id: string
@@ -436,6 +441,8 @@ export const FillResult = z.object({
    * namesakes. Null or absent when it is not known (a page of the run could not be read): never read that as 0.
    */
   sameNameShown: z.number().int().nullable().optional(),
+  /** Clicks the service refused because they were inside the row or card of somebody other than the approved listing. They did not happen. */
+  otherRecordClicks: z.number().int().optional(),
 })
 export type FillResult = z.infer<typeof FillResult>
 
@@ -447,7 +454,6 @@ export const SearchInputs = z.object({
   city: z.string().max(80).optional(),
   state: z.string().max(40).optional(),
   age: z.string().max(10).optional(),
-  phone: z.string().max(40).optional(),
 })
 export type SearchInputs = z.infer<typeof SearchInputs>
 
@@ -626,13 +632,25 @@ export interface Household {
 export const CreateHouseholdInput = z.object({ name: z.string().min(1).max(80) })
 export const InviteInput = z.object({ email: z.string().email(), role: z.enum(['admin', 'member']).default('member') })
 export const AcceptInviteInput = z.object({ token: z.string().min(16) })
+/**
+ * The statement an adult agrees to when they add someone they act for. One text, here, for the app (which shows it)
+ * and the API (which stores it): what is kept as "what was agreed to" is never words a client sent. Change the
+ * wording only together with the version.
+ */
+export const ATTESTATION_VERSION = '2026-12-22'
+export const ATTESTATION_TEXT: Record<'child' | 'managed_adult', string> = {
+  child: "I am this child's parent or legal guardian, and I have the legal right to ask companies to delete their personal information on their behalf. I understand Sepia will act in their name based on this statement, and that making it falsely may be unlawful.",
+  managed_adult:
+    'I am legally authorized to act for this adult (for example under a power of attorney or guardianship), or this adult has asked me in writing to manage this for them. I understand Sepia will act in their name based on this statement, and that making it falsely may be unlawful.',
+}
+
 export const DependentInput = z.object({
   legalName: z.string().min(2).max(120),
   relationship: z.enum(['child', 'managed_adult']),
   /** The guardian/manager confirms they have the right to act for this person. */
   attest: z.literal(true),
-  /** The statement exactly as the app showed it, so what is stored is what was agreed to. */
-  statement: z.string().min(40).max(1000).optional(),
+  /** Which version of `ATTESTATION_TEXT` the client showed. The API stores its own text, and refuses another version. */
+  statementVersion: z.string().min(1).max(40),
 })
 
 export const HOUSEHOLD_ROUTES = {
@@ -823,7 +841,7 @@ export interface SharedView {
   authorization: { signedAt: number; signedBy: string; text: string | null } | null
   totals: Pick<Totals, 'contacted' | 'confirmedDeleted' | 'noRecord' | 'optedOut' | 'waiting'>
   requests: { broker: string; label: string; sentAt: number | null }[]
-  /** Set once the person asked for everything to stop through this link. */
+  /** Set while the person's own stop stands: they asked for everything to stop, and have not allowed it again. */
   stoppedAt: number | null
   expiresAt: number
 }
@@ -852,7 +870,8 @@ export const PROFILE_ROUTES = {
   restoreDependent: 'POST /api/household/members/:profileId/restore', // -> Household (owner/admin)
   shareView: 'POST /api/household/members/:profileId/share', // ShareViewInput -> { ok: true } (emails a private read-only link)
   sharedView: 'POST /api/shared', // ShareTokenInput -> SharedView (no sign-in: the token is the key)
-  sharedStop: 'POST /api/shared/stop', // ShareTokenInput -> SharedView (pauses everything done in their name)
+  sharedStop: 'POST /api/shared/stop', // ShareTokenInput -> SharedView (stops everything done in their name; nobody else can restart it)
+  sharedStart: 'POST /api/shared/start', // ShareTokenInput -> SharedView (the person lifts their own stop; a new signature is still needed)
 } as const
 
 // ───────────────────────────── People-search: audit scan and opt-outs ─────────────────────────────
@@ -864,9 +883,9 @@ export const PROFILE_ROUTES = {
 // PEOPLE_SEARCH_MODE (env; the operator can override it per profile with a script, customers cannot):
 //   approve  the hosted default: the customer confirms "that's me" for each listing, then Sepia submits the opt-out,
 //            opens the confirmation link, keeps evidence, and re-scans. A person is asked beyond that only for a step
-//            Sepia cannot do yet (a phone call/SMS, an account: `needs`), when several records on a site could be
-//            them (`needs: pick`), or after retries are used up. An ID demand is never a hand-off: it is refused in
-//            writing and escalated like a letter's.
+//            Sepia cannot do yet (a phone call/SMS, an account: `needs`) or when several records on a site could be
+//            them (`needs: pick`). An opt-out that keeps failing goes to the operator, not to the person. An ID
+//            demand is never a hand-off: it is refused in writing and escalated like a letter's.
 //   dry_run  the default outside the hosted service: search and screenshot; never submit anything
 //   auto     operator only, one profile at a time, never an environment default: sure matches are approved without
 //            asking; everything else as in approve.
@@ -885,9 +904,9 @@ export const LISTING_STATUSES = ['found', 'confirmed', 'rejected', 'submitted', 
  * not yet proof that the listing is gone. removed: proven gone (its own page was read and no longer shows the
  * person). reappeared: found again after it was removed (re-submitted, already approved). manual: blocked on a step Sepia cannot
  * do yet, named in `needs` (phone, account), or waiting for a detail the site's opt-out requires and the person has not
- * given (birthYear, birthDate); the listing keeps its approval and data so it resumes once that is solved. failed: retries
- * used up; handed to the customer, except when the opt-out may have been sent and was never confirmed (no card: the
- * customer knows no more than we do, and the next scan shows whether the listing is gone). id_refused: the site demanded an ID document; refused
+ * given (birthYear, birthDate); the listing keeps its approval and data so it resumes once that is solved. failed: Sepia
+ * gave up (the form kept failing, the site never confirmed, or the listing stayed up). Never a card for the customer:
+ * the operator is alerted, and a scan still reads the listing's page to see whether it is gone. id_refused: the site demanded an ID document; refused
  * in writing and escalated through the letters where a law applies, otherwise recorded.
  */
 export type ListingStatus = (typeof LISTING_STATUSES)[number]

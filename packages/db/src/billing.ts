@@ -42,6 +42,8 @@ export interface BillingStore {
    * or not refreshed since `staleBefore`.
    */
   listEntitlementsToRefresh(expiringBefore: number, staleBefore: number, limit?: number): Promise<string[]>
+  /** Paid accounts still marked as on (not expired, refunded or none) whose expiry and grace both passed before `before`. */
+  listLapsedEntitlements(before: number, limit?: number): Promise<string[]>
   /** Set a household's plan and seats (the owner's entitlement changed). Members already in keep their rows. */
   setHouseholdPlan(householdId: string, plan: EntitlementPlan, seats: number): Promise<void>
 }
@@ -84,6 +86,15 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
             or(and(isNotNull(entitlements.expiresAt), lt(entitlements.expiresAt, expiringBefore)), isNull(entitlements.refreshedAt), lt(entitlements.refreshedAt, staleBefore)),
           ),
         )
+        .limit(limit)
+      return rows.map((r) => r.userId)
+    },
+
+    async listLapsedEntitlements(before, limit = 500) {
+      const rows = await db
+        .select({ userId: entitlements.userId })
+        .from(entitlements)
+        .where(and(ne(entitlements.plan, 'free'), notInArray(entitlements.status, ['expired', 'refunded', 'none']), isNotNull(entitlements.expiresAt), lt(entitlements.expiresAt, before), or(isNull(entitlements.graceExpiresAt), lt(entitlements.graceExpiresAt, before))))
         .limit(limit)
       return rows.map((r) => r.userId)
     },

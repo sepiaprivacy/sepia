@@ -92,13 +92,14 @@ export interface Customer {
   city: string | null
   region: string | null
   country: string | null
-  phone: string | null
   knownEmails: KnownEmailRecord[]
   mailbox: string | null
   status: 'onboarding' | 'active' | 'paused' | 'deleting'
   authorization: Authorization | null
   /** Set while the authorization is withdrawn. */
   authorizationRevokedAt: number | null
+  /** Set when a managed adult stopped everything from their own page. Only they, or the operator, clear it. */
+  stoppedByPersonAt: number | null
   firstLettersApprovedAt: number | null
   lastAgentRunAt: number | null
   nextAgentRunAt: number | null
@@ -335,7 +336,6 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     city: dec(row.city),
     region: dec(row.region),
     country: row.country,
-    phone: dec(row.phone),
     knownEmails: row.knownEmails.map((e) => ({ ...e, address: cipher.decrypt(e.address) })),
     mailbox: row.mailbox,
     status: row.status,
@@ -350,6 +350,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         }
       : null,
     authorizationRevokedAt: row.authorizationRevokedAt,
+    stoppedByPersonAt: row.stoppedByPersonAt,
     firstLettersApprovedAt: row.firstLettersApprovedAt,
     lastAgentRunAt: row.lastAgentRunAt,
     nextAgentRunAt: row.nextAgentRunAt,
@@ -586,7 +587,6 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if (c.city) profile.city = c.city
       if (c.region) profile.region = c.region
       if (c.country) profile.country = c.country
-      if (c.phone) profile.phone = c.phone
       return profile
     },
 
@@ -791,7 +791,6 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       if ('city' in patch) set.city = enc(patch.city)
       if ('region' in patch) set.region = enc(patch.region)
       if ('country' in patch) set.country = patch.country ?? null
-      if ('phone' in patch) set.phone = enc(patch.phone)
       if ('mailbox' in patch) set.mailbox = patch.mailbox ? patch.mailbox.toLowerCase() : null
       // Deleting is final: nothing (a pause, an approval arriving late) puts the profile back to work.
       if (patch.status) set.status = sql`case when ${customers.status} = 'deleting' then 'deleting' else ${patch.status} end` as unknown as Customer['status']
@@ -809,6 +808,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
             }
           : null
       if ('authorizationRevokedAt' in patch) set.authorizationRevokedAt = patch.authorizationRevokedAt ?? null
+      if ('stoppedByPersonAt' in patch) set.stoppedByPersonAt = patch.stoppedByPersonAt ?? null
       if ('firstLettersApprovedAt' in patch) set.firstLettersApprovedAt = patch.firstLettersApprovedAt ?? null
       if ('lastAgentRunAt' in patch) set.lastAgentRunAt = patch.lastAgentRunAt ?? null
       if ('nextAgentRunAt' in patch) set.nextAgentRunAt = patch.nextAgentRunAt ?? null

@@ -4,6 +4,7 @@
 import { randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { closeDb, createCipher, createDb, createStore, isEncrypted, type AppStore, type Db, type FileStore } from '../src/index.ts'
+import { createBackfillStore } from '../src/backfill.ts'
 import { createTestDatabase } from '../src/testing.ts'
 
 const DATABASE_URL = process.env.DATABASE_URL
@@ -180,13 +181,24 @@ describe.skipIf(!DATABASE_URL)('at rest (Postgres)', () => {
     await sql`insert into events (id, user_id, actor, kind, summary, at) values ('evt_unsealed_nodata', ${who}, 'system', 'deadline', 'Acme: the deadline passed', 1)`
     await sql`insert into form_runs (id, user_id, ref, outcome, model, steps, seconds, final_url, notes, at) values ('form_unsealed', ${who}, 'req-old', 'submitted', 'm', 1, 1, 'https://broker.example/done?email=robin@example.com', 'Typed Robin Vale', 1)`
     await sql`insert into messages (id, user_id, direction, message_id, from_addr, to_addr, subject, text, at) values ('msg_unsealed', ${who}, 'in', '<old@broker.example>', 'privacy@broker.example', 'robin.vale.k1@mail.example', ${createCipher(KEY).encrypt('Re: request')}, ${createCipher(KEY).encrypt('Done.')}, 1)`
-    const secrets = ['Elm Street', 'Robin Vale', '2019', 'robin@example.com', 'robin.vale', 'privacy@broker.example', '203.0.113.7', 'OldPhone']
-    const everything = async () => (await Promise.all(['tasks', 'events', 'form_runs', 'messages', 'customers'].map(dump))).join('\n')
+    // A sign-in session from before sessions were shortened on creation: the full address and the browser's own string.
+    const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    await sql`insert into "user" (id, name, email) values (${who}, '', 'old-rows@example.com')`
+    await sql`insert into session (id, expires_at, token, ip_address, user_agent, user_id) values ('sess_old', now() + interval '1 day', 'tok_old', '198.51.100.24', ${UA}, ${who})`
+    await sql`insert into session (id, expires_at, token, ip_address, user_agent, user_id) values ('sess_new', now() + interval '1 day', 'tok_new', '198.51.100.x', 'Firefox on Linux', ${who})`
+    const secrets = ['Elm Street', 'Robin Vale', '2019', 'robin@example.com', 'robin.vale', 'privacy@broker.example', '203.0.113.7', 'OldPhone', '198.51.100.24', 'AppleWebKit']
+    const everything = async () => (await Promise.all(['tasks', 'events', 'form_runs', 'messages', 'customers', 'session'].map(dump))).join('\n')
     for (const secret of secrets) expect(await everything()).toContain(secret)
 
     const counts = await store.encryptExisting(2)
     // At least these rows (other cases in this file leave old plain rows of their own).
     for (const [table, n] of Object.entries({ tasks: 1, events: 2, formRuns: 1, messages: 1, authorizations: 1 })) expect(counts[table as keyof typeof counts]).toBeGreaterThanOrEqual(n)
+    // The old session keeps a device label and the network part of the address; the one already shortened is untouched.
+    expect(counts.sessions).toBe(1)
+    expect(await sql`select id, ip_address, user_agent from session where user_id = ${who} order by id`).toEqual([
+      { id: 'sess_new', ip_address: '198.51.100.x', user_agent: 'Firefox on Linux' },
+      { id: 'sess_old', ip_address: '198.51.100.x', user_agent: 'Chrome on Mac' },
+    ])
     const after = await everything()
     for (const secret of secrets) expect(after).not.toContain(secret)
     const [task] = await sql`select title, body, answer from tasks where id = 'task_unsealed'`
@@ -203,8 +215,41 @@ describe.skipIf(!DATABASE_URL)('at rest (Postgres)', () => {
 
     // A second run finds nothing, and changes nothing.
     const before = await everything()
-    expect(await store.encryptExisting()).toEqual({ tasks: 0, events: 0, formRuns: 0, messages: 0, authorizations: 0 })
+    expect(await store.encryptExisting()).toEqual({ tasks: 0, events: 0, formRuns: 0, messages: 0, authorizations: 0, sessions: 0 })
     expect(await everything()).toBe(before)
+  })
+
+  it('`encryptExisting` while the API is running: a row changed between its read and its write keeps the change', async () => {
+    const sql = db.$client
+    const who = 'user_racing_rows'
+    const cipher = createCipher(KEY)
+    const auth = { signedName: cipher.encrypt('Robin Vale'), signedAt: 1, ip: '203.0.113.9', userAgent: 'OldPhone/2.0', version: 'v1' }
+    await sql`insert into customers (user_id, created_at, "authorization") values (${who}, 1, ${JSON.stringify(auth)}::jsonb)`
+    await sql`insert into tasks (id, user_id, kind, title, body, options, status, created_at) values ('task_racing', ${who}, 'question', 'Is 9 Oak Road yours?', 'A broker asks.', '[]'::jsonb, 'open', 1)`
+    // An empty value is a value: it is sealed like any other, not selected again for ever.
+    const empty = { signedName: cipher.encrypt('Sam Reed'), signedAt: 1, ip: null, userAgent: null, version: 'v1', onBehalfOf: '' }
+    await sql`insert into customers (user_id, created_at, "authorization") values ('user_empty_behalf', 1, ${JSON.stringify(empty)}::jsonb)`
+
+    // The API acts between the backfill's read and its write: the person withdraws the authorization and answers the card.
+    let raced = false
+    const racing = createBackfillStore(db, cipher, {
+      afterRead: async () => {
+        if (raced) return
+        raced = true
+        await store.updateCustomer(who, { authorization: null, authorizationRevokedAt: 5 })
+        await store.resolveTask(who, 'task_racing', 'No, never')
+      },
+    })
+    await racing.encryptExisting()
+    expect(raced).toBe(true)
+    // The withdrawal stands: the old authorization was not written back.
+    expect(await store.getCustomer(who)).toMatchObject({ authorization: null, authorizationRevokedAt: 5 })
+    // The answer stands, and the columns nobody touched are sealed.
+    expect(await store.taskAnswer(who, 'task_racing')).toMatchObject({ status: 'done', answer: 'No, never', title: 'Is 9 Oak Road yours?' })
+    const [task] = await sql`select title, body, answer from tasks where id = 'task_racing'`
+    expect(isEncrypted(task!.title) && isEncrypted(task!.body) && isEncrypted(task!.answer)).toBe(true)
+    expect((await store.getCustomer('user_empty_behalf'))!.authorization).toMatchObject({ signedName: 'Sam Reed', onBehalfOf: '' })
+    expect(await store.encryptExisting()).toEqual({ tasks: 0, events: 0, formRuns: 0, messages: 0, authorizations: 0, sessions: 0 })
   })
 
   describe('people-search: a listing the person said is not them', () => {
