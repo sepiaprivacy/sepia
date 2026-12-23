@@ -21,6 +21,7 @@ export const memory = {
   async forgetAccount() {
     await kv.remove(HAS_ACCOUNT)
     await kv.remove(INTENT)
+    await kv.remove(RETURN_TO)
   },
   /** Only in-app paths ("/invite?token=…"), never full URLs. */
   async setReturnTo(path: string | null) {
@@ -56,6 +57,9 @@ export const memory = {
     return v === 'audit' || v === 'protect' || v === 'family' ? v : null
   },
 }
+
+/** Where to go back to after signing in. Not the pages a signed-out person passes on the way ("your account is deleted"). */
+export const worthReturningTo = (path: string | null | undefined): path is string => !!path && !['/', '/home', '/goodbye', '/delete-account'].includes(path)
 
 /** A same-app path: starts with one slash, no scheme, no protocol-relative "//". */
 export function isSafePath(path: string): boolean {

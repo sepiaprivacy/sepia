@@ -3,7 +3,7 @@ import { View } from 'react-native'
 import { Redirect, usePathname } from 'expo-router'
 import { Loading } from '../components/ui'
 import { needsSignIn } from '../lib/config'
-import { memory } from './memory'
+import { memory, worthReturningTo } from './memory'
 import { useSession } from './session'
 
 /**
@@ -17,7 +17,7 @@ export function useAuthGate(): ReactElement | null {
   const signedOut = needsSignIn && session.status === 'signedOut'
   useEffect(() => {
     // Come back here after signing in (deep links into /requests, /family, …).
-    if (signedOut && pathname && pathname !== '/' && pathname !== '/home') void memory.setReturnTo(pathname)
+    if (signedOut && worthReturningTo(pathname)) void memory.setReturnTo(pathname)
   }, [signedOut, pathname])
   if (!needsSignIn) return null
   if (session.status === 'loading' || (signedOut && session.hasAccount === undefined)) {

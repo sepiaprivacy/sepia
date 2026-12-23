@@ -236,7 +236,7 @@ const REPLY_OUTCOMES: Record<string, string> = {
   'They want their web form used': "Sepia fills in the broker's form itself.",
   'Skip this broker': 'Sepia stops writing to this company.',
 }
-const REPLY_STATE: Record<string, RequestState> = { 'They deleted my data': 'deleted', 'They hold nothing on me': 'no_record', 'They refused': 'answered', 'They want more information': 'answered', 'They want an ID document': 'answered', 'They want their web form used': 'form_needed', 'Skip this broker': 'skipped', 'I submitted it myself': 'sent', 'I filed the complaint': 'complaint_ready' }
+const REPLY_STATE: Record<string, RequestState> = { 'They deleted my data': 'deleted', 'They hold nothing on me': 'no_record', 'They refused': 'answered', 'They want more information': 'answered', 'They want an ID document': 'answered', 'They want their web form used': 'form_needed', 'Skip this broker': 'skipped', 'I submitted it myself': 'sent', 'I filed it': 'complaint_filed' }
 
 /** Answers that make Sepia write to the broker at once. The API refuses them while it may not act (answers.ts). */
 const SENDS = new Set(['They refused', 'They want more information', 'They want an ID document', 'They want their web form used'])
@@ -328,8 +328,9 @@ function buildFixture(customer: Customer): Fixture {
     let label = label0
     let group = group0
     let standing = standing0
-    // An open card about a request is what makes it wait on the person.
-    if (s.task === 'form_blocked' || s.task === 'unclear_reply' || s.state === 'complaint_ready') {
+    // An open card about a request is what makes it wait on the person. The complaint card is about a packet, not one
+    // request, so (as on the server) a refused request stays with the stuck ones.
+    if (s.task === 'form_blocked' || s.task === 'unclear_reply') {
       group = 'needs_you'
       standing = 'needs_you'
       label = `Needs you: ${label0.charAt(0).toLowerCase()}${label0.slice(1)}`
@@ -340,7 +341,7 @@ function buildFixture(customer: Customer): Fixture {
     states.set(ref, s.state)
 
     if (sentAt && channel === 'email') ev(sentAt, 'agent', 'letter_sent', ref, `Sent the deletion letter to ${name}`)
-    if (sentAt && channel === 'form') ev(sentAt, 'agent', 'form_started', ref, `${name} only takes requests through its web form — filling it`)
+    if (sentAt && channel === 'form') ev(sentAt, 'agent', 'form_started', ref, `${name} only takes requests through its web form. Your agent fills it in.`)
     const replyAt = sentAt && s.reply !== undefined ? sentAt + s.reply * DAY + 3 * HOUR : null
     if (replyAt) {
       const says: Partial<Record<RequestState, string>> = {
@@ -348,18 +349,18 @@ function buildFixture(customer: Customer): Fixture {
         no_record: 'says it found no record of you',
         opted_out: 'opted you out (deletion still asked)',
         acknowledged: 'acknowledged the request',
-        answered: 'asked for ID — the agent refused and answered',
+        answered: 'asked for ID. Your agent refused and answered',
         complaint_ready: 'refused twice',
         bounced: 'address bounced',
         not_a_broker: 'says it is not a data broker',
       }
       if (channel === 'form' && s.state === 'deleted') {
-        ev(sentAt! + DAY, 'agent', 'form_submitted', ref, `Filled ${name}'s form — confirmation screenshot saved`)
+        ev(sentAt! + DAY, 'agent', 'form_submitted', ref, `Submitted ${name}'s web form. Their page confirmed it.`)
       }
       const line = says[s.state]
       if (line) ev(replyAt, 'broker', 'reply', ref, `${name}: ${line}`)
     }
-    if (s.overdue && dueAt) ev(dueAt + HOUR, 'agent', 'reminder_sent', ref, `${name} missed the legal deadline — reminder sent`)
+    if (s.overdue && dueAt) ev(dueAt + HOUR, 'agent', 'reminder_sent', ref, `${name}: the deadline passed. Sent reminder.`)
     if (s.task === 'form_blocked') {
       ev((sentAt ?? approvedAt) + 2 * DAY, 'agent', 'form_failed', ref, `${name}'s form could not be completed. Asked you.`)
       tasks.push({
@@ -423,7 +424,7 @@ function buildFixture(customer: Customer): Fixture {
 /** The fixture's rows after the person's answers: an answered card changes its request as the API would. */
 function rowsOf(p: ProfileState, f: Fixture): RequestRow[] {
   return f.rows.map((row) => {
-    const task = f.tasks.find((t) => t.ref === row.ref)
+    const task = f.tasks.find((t) => t.ref === row.ref || t.id === `task-complaint-${row.ref}`)
     const recorded = p.recorded?.[row.ref]?.find((x) => x.answer in CLOSING)?.answer
     if (!recorded && (!task || (p.taskStatus[task.id] ?? task.status) === 'open')) return row
     const next = REPLY_STATE[recorded ?? p.answers[task?.id ?? ''] ?? ''] ?? row.state
@@ -637,9 +638,10 @@ function totalsFor(profileId: string): Totals4 | null {
   const p = state.profiles[profileId]
   if (!p?.customer.firstLettersApprovedAt) return p ? { contacted: 0, removed: 0, waiting: 0, needsYou: 0 } : null
   const f = fixture(p.customer)
-  const open = f.tasks.filter((t) => (p.taskStatus[t.id] ?? t.status) === 'open').length
-  const t = totalsOf(f.rows, open)
-  return { contacted: t.contacted, removed: t.removed, waiting: t.waiting, needsYou: t.needsYou }
+  const open = f.tasks.filter((t) => (p.taskStatus[t.id] ?? t.status) === 'open').length + mockPeopleSearchTasks(p.customer.firstLettersApprovedAt).length
+  const t = totalsOf(rowsOf(p, f), open)
+  // As the API counts it: open cards, whatever they are about.
+  return { contacted: t.contacted, removed: t.removed, waiting: t.waiting, needsYou: open }
 }
 
 /** The household as the caller may see it: totals only for other adults, invite emails only for owner/admin. */
@@ -1269,9 +1271,10 @@ export const mockApi: Api = {
     await wait(500)
     const v = mockSharedView(token)
     if (state.viewLink && !state.viewLink.stoppedAt) {
-      state.viewLink.stoppedAt = Date.now()
+      const at = Date.now()
+      state.viewLink.stoppedAt = at
       const own = state.profiles[state.viewLink.profileId]
-      if (own) own.customer.status = 'paused'
+      if (own) Object.assign(own.customer, { status: 'paused', authorizedAt: null, authorizationRevokedAt: at, stoppedByPersonAt: at })
       await save()
     }
     return { ...v, status: 'paused', stoppedAt: state.viewLink?.stoppedAt ?? Date.now() }
@@ -1282,6 +1285,8 @@ export const mockApi: Api = {
     const v = mockSharedView(token)
     if (state.viewLink?.stoppedAt) {
       state.viewLink.stoppedAt = null
+      const own = state.profiles[state.viewLink.profileId]
+      if (own) own.customer.stoppedByPersonAt = null
       await save()
     }
     return { ...v, stoppedAt: null }
@@ -1302,6 +1307,13 @@ export const mockApi: Api = {
   async complaintFiled(packetId) {
     await load()
     await wait()
+    // Filed from a request's page: the same as answering the card, which goes with it.
+    const { p } = current()
+    for (const t of fixture(p.customer).tasks.filter((t) => t.kind === 'complaint')) {
+      p.taskStatus[t.id] = 'done'
+      p.answers[t.id] = 'I filed it'
+    }
+    await save()
     const now = Date.now()
     return { id: packetId, regulator: REGULATOR.name, filingUrl: REGULATOR.url, status: 'filed', brokers: [], createdAt: now, updatedAt: now, filedAt: now }
   },

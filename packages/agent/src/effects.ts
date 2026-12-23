@@ -44,7 +44,10 @@ export interface EffectContext {
 export interface EffectOutcome {
   effect: Effect['type']
   ok: boolean
+  /** For the model and the logs. */
   note: string
+  /** For the person, when the note is not written for them. Empty: nothing to tell. */
+  tell?: string
 }
 
 export const LETTER_LABEL: Record<LetterKind, string> = {
@@ -190,7 +193,7 @@ export async function applyTransition(ctx: EffectContext, t: Transition): Promis
       if (isHeld(err)) throw err
       const reason = err instanceof Error ? err.message : String(err)
       await store.addEvent(userId, { actor: 'system', kind: 'letter_failed', ref: before.ref, summary: `Could not send a ${label} to ${broker.name}. Your agent will try again.`, data: { letter: effect.letter, error: reason } })
-      outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}` })
+      outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}`, tell: `could not send the ${label} yet, so your agent tries again` })
       if (isDeadRecipient(err)) {
         outcomes.push(...((await bounceRequest({ ...ctx, request: before }, reason)) ?? []))
         return { applied: false, request: before, outcomes }
@@ -246,7 +249,7 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
           }
           const reason = err instanceof Error ? err.message : String(err)
           await store.addEvent(userId, { actor: 'system', kind: 'letter_failed', ref, summary: `Could not send a ${label} to ${broker.name}: ${reason}`, data: { letter: effect.letter } })
-          outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}` })
+          outcomes.push({ effect: 'send', ok: false, note: `could not send ${label}: ${reason}`, tell: `could not send the ${label} yet, so your agent tries again` })
           if (isDeadRecipient(err)) outcomes.push(...((await bounceRequest(ctx, reason)) ?? []))
         }
         break
@@ -263,11 +266,11 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
         break
       case 'form':
         if (!ctx.agentRunning) await wake(ctx.now)
-        outcomes.push({ effect: 'form', ok: true, note: ctx.agentRunning ? `form needed: call fill_form("${ref}")` : 'form needed: agent woken to fill it' })
+        outcomes.push({ effect: 'form', ok: true, note: ctx.agentRunning ? `form needed: call fill_form("${ref}")` : 'form needed: agent woken to fill it', tell: '' })
         break
       case 'verify': {
         await store.addEvent(userId, { actor: 'system', kind: 'verify_needed', ref, summary: `${broker.name} asked to confirm the request by a link. Your agent will open it.` })
-        outcomes.push({ effect: 'verify', ok: true, note: `confirmation needed: call open_verification_link("${ref}"); code stored the link from the broker's email and opens it by itself if you do not` })
+        outcomes.push({ effect: 'verify', ok: true, note: `confirmation needed: call open_verification_link("${ref}"); code stored the link from the broker's email and opens it by itself if you do not`, tell: '' })
         break
       }
       case 'hold':
@@ -290,7 +293,7 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
         const open = (await (store as EffectStore).openTasks?.(userId)) ?? []
         // One card per request and kind: a second unclear reply does not stack a second card.
         if (!open.some((t) => t.ref === ref && t.kind === kind && t.status === 'open')) await store.addTask(userId, { ref, kind, title: text.title, body: text.body || effect.note, options: text.options })
-        outcomes.push({ effect: 'task', ok: true, note: `asked the customer: ${text.title}` })
+        outcomes.push({ effect: 'task', ok: true, note: `asked the customer: ${text.title}`, tell: 'a card asks you about it' })
         break
       }
     }
@@ -300,4 +303,10 @@ export async function applyEffects(effects: readonly Effect[], ctx: EffectContex
 
 export function describeOutcomes(outcomes: readonly EffectOutcome[]): string {
   return outcomes.filter((o) => o.effect !== 'cancel_schedule').map((o) => (o.ok ? o.note : `FAILED: ${o.note}`)).join('; ')
+}
+
+/** The same for the person's activity feed and the request's timeline: no tool names, no error text, nothing that is not theirs. */
+export function tellOutcomes(outcomes: readonly EffectOutcome[]): string {
+  const told = outcomes.filter((o) => o.effect !== 'cancel_schedule').map((o) => o.tell ?? o.note).filter(Boolean).join('; ')
+  return told ? told.charAt(0).toUpperCase() + told.slice(1) + '.' : ''
 }

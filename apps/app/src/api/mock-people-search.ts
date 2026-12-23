@@ -45,10 +45,13 @@ const SCAN_MS = 7000
 /** MyLife's approved listing waits on the birth year until it is given. */
 const mylifeNeeds = (): BirthDetail | null => (state.mylifeDone ? null : missingBirthDetail(MYLIFE, state.hints))
 
+/** Asked to remove it, and a later scan read its page: gone. */
+const GONE = new Set(['mock-lst-0004'])
+
 function listing(id: string, siteId: string, verdict: 'match' | 'possible', name: string, city: string, age: number, reasons: string[], approved = false): PeopleSearchListing {
   const answer = state.answers[id] ?? (approved ? 'yes' : undefined)
   const needs = siteId === 'mylife' && answer === 'yes' ? mylifeNeeds() : null
-  const status: ListingStatus = answer === 'no' ? 'rejected' : needs ? 'manual' : siteId === 'mylife' && state.mylifeDone ? 'submitted' : answer === 'yes' ? 'submitted' : 'found'
+  const status: ListingStatus = GONE.has(id) ? 'removed' : answer === 'no' ? 'rejected' : needs ? 'manual' : siteId === 'mylife' && state.mylifeDone ? 'submitted' : answer === 'yes' ? 'submitted' : 'found'
   const at = state.scannedAt ?? Date.now()
   return {
     id,
@@ -81,12 +84,16 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
     spokeo: [listing('mock-lst-0001', 'spokeo', 'match', name, where, 38, ['Name matches.', `Lists your city (${where}).`, 'Age 38 fits your birth year.'])],
     searchpeoplefree: [listing('mock-lst-0002', 'searchpeoplefree', 'possible', name, `Fresno, ${region || 'CA'}`, 41, ['Name matches.', 'Lists your state but not your city.', 'Not enough to be sure it is you.'])],
     mylife: [listing('mock-lst-0003', 'mylife', 'match', name, where, 38, ['Name matches.', `Lists your city (${where}).`, 'Lists a relative you named.'], true)],
+    // An established account has one that is already proven gone.
+    ...(config.mockStart === 'dashboard' ? { peoplesearchnow: [listing('mock-lst-0004', 'peoplesearchnow', 'match', name, where, 38, ['Name matches.', `Lists your city (${where}).`], true)] } : {}),
   }
   let reached = 0
   const sites: PeopleSearchSiteRow[] = SITES.map((s) => {
     const done = s.searchable ? reached++ < searched : state.scannedAt != null && !running
     const listings = done ? (all[s.siteId] ?? []).filter((l) => l.status !== 'rejected') : []
-    const status: PeopleSearchSiteRow['status'] = !done && s.searchable ? 'pending' : listings.some((l) => l.verdict === 'match' || l.status === 'confirmed') ? 'found' : listings.length ? 'possible' : s.searchable ? 'not_found' : 'skipped'
+    // As the API: a listing proven gone is not where the person is listed.
+    const up = listings.filter((l) => l.status !== 'removed')
+    const status: PeopleSearchSiteRow['status'] = !done && s.searchable ? 'pending' : up.some((l) => l.verdict === 'match' || l.status !== 'found') ? 'found' : up.length ? 'possible' : s.searchable ? 'not_found' : 'skipped'
     return {
       siteId: s.siteId,
       name: s.name,
@@ -111,7 +118,9 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
       sites: sites.filter((s) => s.status !== 'skipped').length,
       found: sites.filter((s) => s.status === 'found').length,
       possible: sites.filter((s) => s.status === 'possible').length,
-      notFound: sites.filter((s) => s.status === 'not_found').length,
+      notFound: sites.filter((s) => s.status === 'not_found' && !s.listings.length).length,
+      removed: listings.filter((l) => l.status === 'removed').length,
+      checking: listings.filter((l) => l.status === 'submitted' || l.status === 'awaiting_email' || l.status === 'opted_out').length,
       optedOut: listings.filter((l) => l.status === 'opted_out' || l.status === 'removed').length,
     },
     sites,

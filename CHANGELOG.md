@@ -33,6 +33,14 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   claims "a reminder and a final notice".
 - A plan that ends at its normal expiry is now announced in the feed and by email.
 - A confirmation link that simply confirms is counted again (the browser service now reports the page it read).
+- Every US state can be chosen as the place you live, also one with no privacy law on file. The state now goes into
+  the letters and the searches. If you picked "Another US state" before, choose your state under Settings, Edit name
+  or place.
+- The activity feed, the timeline and the complaint packet no longer show the agent's own commands and codes.
+- Taking all optional details out again during setup now deletes them. Before, that step was skipped and they stayed.
+- Reloading the web page while a family member's profile is open keeps that profile open.
+- A listing that is proven gone is no longer counted as found.
+- `scripts/reply.sh` works again in dev mode: it answers through Mailpit.
 
 ### For operators
 

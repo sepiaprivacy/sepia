@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import { Text } from '../components/Text'
 import { Avatar, Button, Card, SectionTitle } from '../components/ui'
 import { nf, pct } from '../lib/format'
+import { householdLine } from '../lib/words'
 import { useProfile } from '../profile/ProfileProvider'
 import { useTheme } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
@@ -14,10 +15,9 @@ export function FamilyCard() {
   const { household } = useProfile()
   if (!household) return null
   const people = household.members.filter((m) => m.status === 'active')
-  const pending = household.members.length - people.length
   return (
     <View>
-      <SectionTitle title={household.name} note={`${people.length} protected${pending ? ` · ${pending} invite${pending === 1 ? '' : 's'} pending` : ''}`} right={<Button label="Manage" size="sm" variant="ghost" onPress={() => router.push('/family')} />} />
+      <SectionTitle title={household.name} note={householdLine(household.members)} right={<Button label="Manage" size="sm" variant="ghost" onPress={() => router.push('/family')} />} />
       <Card padded={false}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
           {people.map((m) => {

@@ -1,12 +1,12 @@
 import { Linking, Platform, Pressable, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
+import { splitLinks } from '../lib/words'
 import { useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { useConfirm } from './Confirm'
 import { Text } from './Text'
 import type { TypeVariant } from '../theme/tokens'
 
-const URL = /(https:\/\/[^\s<>"'`)\]]+)/g
 const hostOf = (url: string) => {
   try {
     return new globalThis.URL(url).hostname.replace(/^www\./, '')
@@ -41,12 +41,12 @@ export function useOpenLink() {
 export function Linked({ text, variant = 'callout', tone, caution }: { text: string; variant?: TypeVariant; tone?: 'ink' | 'muted' | 'faint'; caution?: boolean }) {
   const { c } = useTheme()
   const open = useOpenLink()
-  const parts = text.split(URL)
+  const parts = splitLinks(text)
   return (
     <Text variant={variant} tone={tone} selectable style={{ lineHeight: variant === 'callout' ? 22 : undefined }}>
       {parts.map((part, i) =>
         i % 2 === 1 ? (
-          <Text key={i} variant={variant} color={c.brand} role="link" accessibilityLabel={`Link to ${hostOf(part)}`} onPress={() => void open(part.replace(/[.,;:!?]+$/, ''), { caution })} style={{ textDecorationLine: 'underline' }}>
+          <Text key={i} variant={variant} color={c.brand} role="link" accessibilityLabel={`Link to ${hostOf(part)}`} onPress={() => void open(part, { caution })} style={{ textDecorationLine: 'underline' }}>
             {part}
           </Text>
         ) : (

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
-import { Platform, View } from 'react-native'
+import { Platform, Pressable, View } from 'react-native'
+import Ionicons from '@expo/vector-icons/Ionicons'
 import { Stack } from 'expo-router/stack'
 import { router } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
@@ -19,6 +20,19 @@ import { fonts } from '../src/theme/tokens'
 
 configureForegroundNotifications()
 void SplashScreen.preventAutoHideAsync().catch(() => {})
+
+/**
+ * On the web a page can be opened directly: from an email, a bookmark, or by reloading it. There is then nothing to go
+ * back to, and these pages have no tab bar, so there the arrow leads to the dashboard instead of being absent.
+ */
+function WebBack() {
+  const { c } = useTheme()
+  return (
+    <Pressable role="link" accessibilityLabel="Back" hitSlop={12} onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} style={{ marginLeft: 12, marginRight: 8 }}>
+      <Ionicons name="arrow-back" size={24} color={c.ink} />
+    </Pressable>
+  )
+}
 
 function Navigator() {
   const { c } = useTheme()
@@ -47,6 +61,7 @@ function Navigator() {
       <StatusBar style={c.scheme === 'dark' ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
+          ...(Platform.OS === 'web' ? { headerLeft: () => <WebBack /> } : {}),
           headerShown: false,
           contentStyle: { backgroundColor: c.bg },
           headerStyle: { backgroundColor: c.bg },

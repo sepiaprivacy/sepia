@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -55,7 +55,12 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
   const qc = useQueryClient()
   const me = useMe()
   const last = (me.data?.customer?.legalName ?? '').trim().split(/\s+/).slice(-1)[0]
-  const [name, setName] = useState(last ? `The ${last} family` : '')
+  const [name, setName] = useState('')
+  const [touched, setTouched] = useState(false)
+  // Your name may arrive after the screen does (a reload, a link): the suggestion waits for it, and never overwrites.
+  useEffect(() => {
+    if (last && !touched) setName(`The ${last} family`)
+  }, [last, touched])
   const create = useMutation({
     mutationFn: () => api.createHousehold({ name: name.trim() }),
     onSuccess: (h) => {
@@ -77,7 +82,7 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
             </Text>
           </View>
         </View>
-        <Field label="Household name" value={name} onChangeText={setName} placeholder="The Rivera family" autoFocus={autoFocus} maxLength={80} onSubmitEditing={() => valid && create.mutate()} error={errorText(create.error)} />
+        <Field label="Household name" value={name} onChangeText={(v) => (setTouched(true), setName(v))} placeholder="The Rivera family" autoFocus={autoFocus} maxLength={80} onSubmitEditing={() => valid && create.mutate()} error={errorText(create.error)} />
         <Button label="Create household" size="lg" disabled={!valid} loading={create.isPending} onPress={() => create.mutate()} />
         <Text variant="caption" tone="faint">
           {beta ? "Sepia Family covers up to 4 people. It is free while we're in beta." : 'Sepia Family is $149/year for up to 4 people. You choose it under Plan in Settings.'}
@@ -323,7 +328,7 @@ function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy }: { m: H
           {canAdminister && !m.isMe && m.role !== 'owner' ? <Button label="Remove" size="sm" variant="ghost" loading={busy} onPress={onRemove} accessibilityLabel={`Remove ${m.name ?? 'member'}`} /> : null}
         </View>
       </View>
-      {m.totals ? <TotalsLine totals={m.totals} who={m.isMe ? 'you' : 'them'} /> : !m.isMe && m.kind === 'adult' ? <Text variant="caption" tone="faint">Progress is private.</Text> : null}
+      {m.totals ? <TotalsLine totals={m.totals} who={m.isMe || m.canManage ? 'you' : 'them'} /> : !m.isMe && m.kind === 'adult' ? <Text variant="caption" tone="faint">Progress is private.</Text> : null}
       {canOpen && m.relationship === 'managed_adult' && m.onboardingStep === 'done' ? <ShareLink m={m} /> : null}
       {canOpen && !ownProfileReady && m.onboardingStep !== 'done' ? (
         <Text variant="caption" tone="warn">

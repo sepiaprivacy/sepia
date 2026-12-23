@@ -69,7 +69,8 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
             return (
               <View key={e.address} style={{ padding: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, gap: space.sm }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-                  <Ionicons name={e.verifiedAt ? 'checkmark-circle' : 'time-outline'} size={22} color={e.verifiedAt ? c.group.removed : c.warn} />
+                  {/* The tick means "in your letters", so an address left out of them does not carry it. */}
+                  <Ionicons name={!e.verifiedAt ? 'time-outline' : e.letters === false ? 'remove-circle-outline' : 'checkmark-circle'} size={22} color={!e.verifiedAt ? c.warn : e.letters === false ? c.faint : c.group.removed} />
                   <View style={{ flex: 1 }}>
                     <Text variant="bodyStrong" numberOfLines={1} selectable>
                       {e.address}
