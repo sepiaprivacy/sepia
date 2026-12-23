@@ -88,10 +88,8 @@ export function letter(root: HTMLElement) {
 /** The app preview's activity feed ticks while it's on screen: the newest entry slides in at the top. */
 export function feed(root: HTMLElement) {
   const list = root.querySelector<HTMLElement>('[data-feed]')
-  const progress = root.querySelector<HTMLElement>('[data-removed]')
   if (!list || !motion) return
   let next = performance.now() + 1800
-  let removed = Number(progress?.textContent ?? 0)
   whileVisible(root, (time) => {
     if (time < next) return
     next = time + 2600
@@ -101,7 +99,6 @@ export function feed(root: HTMLElement) {
     lastItem.classList.remove('is-new')
     void lastItem.offsetWidth
     lastItem.classList.add('is-new')
-    if (lastItem.dataset.tone === 'ok' && progress) progress.textContent = String(++removed)
   })
 }
 
@@ -144,8 +141,7 @@ export function emptyGlobe(canvas: HTMLCanvasElement) {
     // The one thing still moving: Sepia, keeping watch.
     const a = t * 0.35
     const ox = Math.cos(a) * R * 1.18, oy = Math.sin(a) * R * 0.34
-    const front = Math.sin(a) > 0
-    ctx.globalAlpha = front || Math.hypot(ox, oy) > R ? 1 : 0.25
+    ctx.globalAlpha = Math.abs(ox) > R * 0.9 ? 1 : 0.2 // bright at the limb, faint where it crosses the words
     ctx.fillStyle = SEPIA_HI
     ctx.beginPath()
     ctx.arc((cx + ox) * dpr, (cy + oy - R * 0.1) * dpr, 4 * dpr, 0, Math.PI * 2)
@@ -153,7 +149,7 @@ export function emptyGlobe(canvas: HTMLCanvasElement) {
     ctx.globalAlpha = 1
   }
   monoReady.then(() => {
-    ctx = fit(canvas, (nw, nh, nd) => { w = nw; h = nh; dpr = nd; if (!motion) draw(4000) }, 2)
+    ctx = fit(canvas, (nw, nh, nd) => { w = nw; h = nh; dpr = nd; if (!motion) draw(17000) }, 2)
     whileVisible(canvas, draw)
   })
 }
