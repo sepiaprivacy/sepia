@@ -73,7 +73,7 @@ that need it.
 | `PEOPLE_SEARCH_MODE` | api, agent | `approve` (the customer confirms "that's me", then Sepia submits the opt-out) \| `dry_run` (search and screenshot, never submit). Unset: `approve` when `MODE=cloud`, `dry_run` in `dev` and `self`. A value that is not recognised is `dry_run`. `auto` (sure matches removed without asking) is never a default: here it reads as `approve`, and the operator sets it for one profile with `pnpm --filter @sepia/api people-search mode <email> auto` |
 | `PEOPLE_SEARCH_EXTRA_SEARCHES` | api | Searches per site beyond the first, for the other names and past cities the person listed (default 3, 0 = off). Plain code only: they never call the model |
 | `PEOPLE_SEARCH_EXTRA_AI_SEARCHES` | api | The same on sites only the model can read (default 0, at most 2). Each is a paid model run on every scan, and no per-profile cap covers searches yet |
-| `PEOPLE_SEARCH_NAMES_PER_YEAR` | api | Different names one account may have searched in a year, its own and its dependents' (default 6). Not applied in `self` |
+| `PEOPLE_SEARCH_NAMES_PER_YEAR` | api | Different names one account may have searched in a year: its own, its dependents', and every "other name" listed on those profiles (default 6). An other name must also share the first name or the surname of the legal name. Not applied in `self` |
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
 | `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides. Never in the free audit. What a scan spent is stored on the scan (`people_search_scans.cost_micros`) |
@@ -128,12 +128,12 @@ that need it.
   and what is stuck by state and age; then all time, what is failing per broker and people-search per site (searches
   by outcome, opt-outs and why they failed, listings stuck); the stuck list with reasons, a stuck run's screenshot,
   re-queueing after a fix; and the sender domains waiting for a decision)
-- `apps/api`: `pnpm --filter @sepia/api people-search mode|scan <email or profile id> ...` (operator only)
+- `apps/api`: `pnpm --filter @sepia/api people-search mode|scan <email or profile id> ... | retry <site id>` (operator only; `retry` puts every opt-out Sepia gave up on for that site back to work after a fix)
 - `apps/api`: `pnpm --filter @sepia/api marketing preview|test|send|segments|status ...` (operator only, docs/marketing.md)
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
 - `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
-- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing`
+- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing|clear-stop <profile id>`
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser

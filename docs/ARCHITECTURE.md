@@ -81,12 +81,12 @@ customers fit on one server.
 | Tool | What it does | Guardrail |
 |---|---|---|
 | `next_steps` | What is due for this customer now | Computed by `core` |
-| `send_letters(count)` | Sends the next first letters, written by code from fixed templates, from the customer's mailbox | The agent never writes legal text; code picks the brokers (people-search sites first, then the most requested) and keeps to `LETTERS_PER_DAY` |
+| `send_letters(count)` | Sends the next first letters, written by code from fixed templates, from the customer's mailbox | The agent never writes legal text; code picks the brokers (people-search sites first, then the most requested) and keeps to `LETTERS_PER_DAY`. The runner calls it by code at the start of every turn, before any model runs: the day's letters never depend on a model choosing to send them |
 | `read_inbox` | Unread broker mail for this customer | Only mail that passed the sender check (section 5a); the text is fenced as untrusted data |
 | `record_reply(messageId, kind, quote, url?)` | Says what a reply means | `kind` is one of the fixed list; `quote` must be in the mail; a kind that closes the request needs a whole phrase of the broker's own and a second reading (by `AGENT_MODEL_STRONG`; with one model configured it reads twice); `url` is the link to the form or the confirmation, kept only if code finds it in that mail on the broker's own domains; `core` decides what follows |
 | `fill_form(ref)` | Sends the browser service to the broker's form (the address the broker gave first) with the allowed values | Values come only from `core.formValues`; no ID uploads; "submitted" only with a confirmation found in the visible text of the final page, new since the button press, and a screenshot; otherwise `unconfirmed` (or `failed` when no button was pressed); a few rounds, then by letter where the broker takes email, else the operator's list |
 | `open_verification_link(ref)` | Opens a broker's "confirm your request" link | Only `https` links on the broker's own domains, stored when the reply was recorded (the model's pick and links whose path says "confirm"; never a cancel or "not me" link); each opened once; code opens it if the model does not; when no link works within three days the request is confirmed by letter |
-| `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then backoff; a submit the page did not confirm waits five days for the site's email and is tried once more; phone/account steps become resumable blockers; ID demands are refused through the letters |
+| `people_search_opt_out(listing)` | Submits a people-search site's own opt-out form for one approved listing | Never in `dry_run`; only approved listings; values from code; two tries (second on the stronger model), then again after 1, 3 and 7 days, then `failed` for the operator, with no card; a submit the page did not confirm waits five days for the site's email and is tried once more; every run that may have been sent is checked for the right record; phone/account steps become resumable blockers; ID demands are refused through the letters |
 | `open_people_search_link(message, url)` | Opens the confirmation link in a people-search site's email and finishes the removal | Only `https` links on that site's own domains, only in mail tagged to a pending opt-out on that site |
 | `ask_customer(question)` | Puts a card in the customer's "Needs you" queue | For decisions only they can make; their answer is shown to the agent at its next turn. A form or link that does not work is never the customer's job |
 | `schedule_wake(at, reason)` | Wakes the agent later | — |
@@ -151,9 +151,14 @@ its time is up, with three exceptions that wait on someone:
   The operator's `removals` report lists the broker until the form is fixed.
 - **A complaint packet the person does not file.** The request stays "in your complaint packet". The card comes
   back every 30 days; only the person can file, so only they can end it ("I filed it", or skip the broker).
-- **A held reply nobody decides about.** The request itself goes on after 14 days (reminders resume), but the reply
-  stays held until the operator approves or rejects its sender domain. `removals senders` lists it, also when the
-  domain is approved and an answer could not be sent yet.
+- **A held reply nobody decides about.** The broker may have answered, so its request stands still while the reply
+  is held: no reminder, no final notice, no complaint packet. The operator approves or rejects the sender domain
+  (`removals senders` lists it, also when the domain is approved and an answer could not be sent yet); rejected,
+  the chase goes on from where it stopped. The health check emails the operator once a reply has been held for
+  three days.
+
+The health check also says when requests have sat on the stuck list, or people-search listings in `failed`, for
+three days (`apps/api/src/ops.ts`): nothing else moves those.
 
 | Ending | When | Shown as |
 |---|---|---|
@@ -219,7 +224,7 @@ Both paths turn mail into the same format and go through the same sender check, 
 | Mail | What happens |
 |---|---|
 | Signed (SPF or DKIM, aligned with From), on our thread or naming one reference, from a domain accepted for that broker | Verified. The agent reads it |
-| Signed and on our thread, from a domain not seen for that broker (a helpdesk, a parent company) | Provisional. The agent reads it. Anything that would close the request, open a link or move a deadline is held, and the chase pauses for 14 days. The operator approves or rejects the domain once, for every customer (`removals senders`, `removals approve <broker id> <domain>`); approving applies the held replies by code |
+| Signed and on our thread, from a domain not seen for that broker (a helpdesk, a parent company) | Provisional. The agent reads it. Anything that would close the request, open a link or move a deadline is held, and the chase stands still until the sender is decided (the health check alerts after three days). The operator approves or rejects the domain once, for every customer (`removals senders`, `removals approve <broker id> <domain>`); approving applies the held replies by code |
 | Signed, from a broker's own domain, no reference | A reply to that customer's one open request for that broker in two cases: the request is with the broker's web form or confirmation link (a form cannot carry our reference), or the subject reads like a privacy desk's ("request", "ticket", a case number). The agent reads it. The broker's newsletters and offers are junk like any other: no model reads them |
 | Names one of the customer's requests but fails the check | Kept under that request, marked "not verified". The agent never sees it. One card asks the customer; "It is genuine" puts it in the agent's inbox on their word |
 | Anything else (ads, newsletters, automatic replies) | Stored so the customer can read it (`GET /api/mailbox`). No card, no notification, no agent run. One line in the activity feed a week |
@@ -303,7 +308,11 @@ and keys change.
 - **An adult who is managed** has no login. The person managing them can mail them a private link
   (`POST /api/household/members/:profileId/share`); the page behind it (`POST /api/shared`, no session) shows who
   acts for them, the authorization signed in their name and every request made, and has one button that stops it all
-  (`apps/api/src/shared-view.ts`). Only a hash of the link's token is stored.
+  (`apps/api/src/shared-view.ts`). Only a hash of the link's token is stored. The stop is theirs, not a pause: the
+  authorization signed for them is withdrawn and recorded, queued work is deleted, and `customers.stopped_by_person_at`
+  is set. While it stands nobody can sign for them, resume the agent or start a scan (409 `stopped_by_person`), and
+  a new link does not clear it. Only they lift it, from their page (`POST /api/shared/start`), or the operator at
+  their request (`ops clear-stop <profile id>`); a new signature is still needed after that.
 
 ## 6d. Your data: export and deletion
 
@@ -432,10 +441,13 @@ confirmation, and re-checks monthly.
   that must never come out as a sure match (parent and child, spouse, twins, Jr/Sr, common and married names) are a
   table in `packages/core/test/match.test.ts`.
 - **Who may be searched** (`apps/api/src/identity.ts`): the account holder, and dependents an adult vouched for (the
-  statement is stored as shown, encrypted). The legal name locks once the authorization is signed; changing it takes
+  statement stored is always the server's own text, `contracts ATTESTATION_TEXT`, encrypted; the client only says
+  which version it showed, and another version is refused). The legal name locks once the authorization is signed; changing it takes
   a new signature on the text for the new name (`apps/api/src/profile.ts`), puts what was found under the old name
   back to "not confirmed", searches again, and is allowed twice in 90 days (`NAME_CHANGES_PER_90_DAYS`). One account
-  may have six different names searched in a year. "That's me" before anything is signed is kept and waits; removal
+  may have six different names searched in a year, and that counts every name a search runs for: each profile's
+  legal name and each "other name" listed on it. An other name must keep the first name (or a nickname of it) or the
+  surname of the legal name, or be a name the account already had searched (`allowOtherNames`). "That's me" before anything is signed is kept and waits; removal
   needs a signature that names the profile as it is now. None of this applies in `self`.
 - **Scan job** (`apps/api/src/people-search.ts`, pg-boss `people-search-scan`, one scan per customer at a time, two
   sites at a time): searches every searchable site under the legal name, then under the other names and past cities
@@ -468,11 +480,22 @@ confirmation, and re-checks monthly.
   reported record was on a page and is the listing (its own link, or a match by `core.matchListing()`), or no page
   of the run showed anyone of that surname (a form that only takes an email address). The page behind a confirmation
   link may name one person without a report only if the form before it told the site which record
-  (`people_search_listings.record_known`). More than one fitting record, an unconfirmed one, or nothing to go by
+  (`people_search_listings.record_known`), and may name nobody only if the form before it passed this check
+  (`pick_checked`). Every run that may have been sent is checked, also one the page did not confirm. The service
+  also refuses a click inside another person's row or card before it happens (`seen.py another_record`: the
+  listing's link decides; without it, a record with another first name, an age more than a year off, or places of
+  which none is the listing's). More than one fitting record, an unconfirmed one, or nothing to go by
   stops the opt-out (`needs: pick`) and asks the customer once; the rule is the same on every site, whatever the
-  catalog says about its form. A form already sent is not counted and its confirmation is not opened: the email is
-  still tied to that listing (for a week) so it is not taken for the next listing's, and closed unopened. Adding a
-  birth year, a relative or a past city tries a stopped opt-out again, as one more of its three rounds.
+  catalog says about its form. A form already sent is not counted and its confirmation is not opened: for a week
+  every email from that site that names no listing is tied to the stopped listing and closed unopened, by code,
+  whatever order the emails arrive in. Another listing waiting on that site waits the week out and is then sent
+  again. Adding a birth year, a relative or a past city tries a stopped opt-out again, as one more of its four
+  rounds.
+- **An address is not a person:** a listing the customer approved is trusted at its address only while the address
+  still shows that record (`core.sameRecord`: the same name, an age within two years, no other middle name or
+  suffix, a shared place or relative where both show any). A site can put the next namesake at the same address.
+  When it shows somebody else, the approval is dropped, nothing is sent or sent again, and the customer is asked
+  "Is this you?" about what the address shows now.
 - **"Removed" needs proof:** `submitted` and `opted_out` (the site confirmed the request) are shown as sent, not as
   removed. A listing becomes `removed` only when a scan opened its own page, the browser ended on that address, and
   the page says that the record is not there and no longer names the person
@@ -482,7 +505,9 @@ confirmation, and re-checks monthly.
   to the catalog as `goneText` once it has been read on the site. A block or firewall page, an error, a blank page,
   the home page, a search page or a page that mentions "404" or "removed" in passing proves nothing; the listing
   then stays "sent, checking". A removed listing seen again is opened again; one still up a week after the opt-out
-  counts as a failed try, and the third such round ends in `failed` with one task.
+  counts as a failed try, and the fourth such round ends in `failed`: no card, a line in the feed, and the
+  operator's alert. A `failed` listing whose form went out is still read by later scans, and becomes `removed` if
+  its page says so.
 - **Confirmation mail:** mail that names none of our requests is tagged `ps-<listing>` only if the sender is on that
   site's domains, SPF or DKIM passed (neither failed), and the customer has an opt-out on that site waiting for mail.
   Each waiting listing gets its own email (an email that contains a listing's link is that listing's; otherwise in
@@ -497,8 +522,10 @@ confirmation, and re-checks monthly.
 - **Hand-offs, only when Sepia truly cannot:** a phone call or SMS (`needs: 'phone'`) or an account with a password
   (`needs: 'account'`). These are resumable blockers: the listing keeps its approval, URL and evidence so a future
   phone driver (per-customer numbers) or account driver (encrypted vault) can resume without re-searching. Until then
-  the customer gets one task with one button. After three failed rounds (six tries, backoff 1 h then 6 h) the customer
-  gets one task too. **An ID demand is never a hand-off:** it is refused in writing to the site's registry broker
+  the customer gets one task with one button. An opt-out that keeps failing is not a hand-off: after four failed
+  rounds (two tries each, 1, 3 and 7 days apart) the listing is `failed`, the feed says it is on our list, and the
+  operator is alerted; `people-search retry <site id>` puts every such listing on a site back to work after a fix.
+  **An ID demand is never a hand-off:** it is refused in writing to the site's registry broker
   through the letters' `refuse_id` → reminder → final notice → complaint path where a law applies, and recorded
   otherwise.
 - **Birth details:** a site whose opt-out will not proceed without a birth year or date of birth lists it in the

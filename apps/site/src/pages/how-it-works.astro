@@ -57,7 +57,7 @@ const toc = [
 ]
 ---
 
-<Base title="How data broker removal works" og="how-it-works" description={`How Sepia Privacy asks data brokers to delete you: a free audit of ${audit.count} people-search sites, letters from a private mailbox, a deadline on every request, and a plain list of what it cannot do yet.`}>
+<Base title="How data broker removal works" og="how-it-works" description={`How Sepia Privacy asks data brokers to delete you: a free audit that searches ${audit.count} people-search sites, letters from a private mailbox, a deadline on every request, and a plain list of what it cannot do yet.`}>
   <PageHead label="How it works" shape="envelope" title="Letters, replies, deadlines. Every step on record." lede="Sepia is an agent with one job, asking the companies that sell your data to delete it, and a short list of allowed moves. Here is every step, what it does at each, what is still in testing, and what it will never do." />
 
   <div class="wrap doc">
@@ -70,7 +70,7 @@ const toc = [
       <section id="authorize" class="s">
         <h2 class="s__h">Authorization</h2>
         <div class="prose">
-          <p>Setup starts with your name, your state, and your city if you like. Before the audit runs or any letter goes out, you sign a one-page authorization that lets Sepia send deletion and opt-out requests in your name and handle the replies. The letters themselves are written in your name.</p>
+          <p>Setup starts with your name, your state, and your city if you like. Before any letter, form or opt-out goes out, you sign a one-page authorization that lets Sepia send deletion and opt-out requests in your name and handle the replies. The letters themselves are written in your name.</p>
           <p>Every email address is confirmed before it can appear in a letter{SIGN_IN_EMAIL_IN_LETTERS ? ': your sign-in address when you sign in, any other with a link. Your sign-in address is always on the list today' : ', with a link sent to that address. The address you sign in with needs no link, and it is listed only if you add it'}. You can pause the agent in Settings at any time, which stops all sending. You can also withdraw the authorization there: that stops all new work at once, and it is recorded.</p>
         </div>
       </section>
@@ -87,8 +87,8 @@ const toc = [
       <section id="audit" class="s">
         <h2 class="s__h">The audit</h2>
         <div class="prose">
-          <p>The audit starts as soon as you give your name and where you live, before you sign anything. Sepia searches with your name and state, and your city if you gave one. It reads {audit.count} people-search sites with plain code: {audit.list}. It saves a screenshot of each results page, and shows you a screenshot of up to {LISTING_SHOTS} listings per site that may be you.{AUDIT_MAY_USE_AI && ' If a listing is unclear, an AI model may open it to tell people with your name apart.'}</p>
-          <p>Sepia’s catalog has {audit.catalog} people-search sites. The audit does not read the other {audit.notScanned}: plain code cannot read them, and most turn automated browsers away. Your report names every one and says “not scanned”, so a clean audit is not mistaken for proof that you are not listed. With a plan, Sepia also tries those sites with an AI-driven browser. That search is in testing and many sites turn it away.</p>
+          <p>The audit starts as soon as you give your name and where you live, before you sign anything. Sepia searches with your name and state, and your city if you gave one. It searches {audit.count} people-search sites with plain code: {audit.list}. A site that turns the search away is shown as could not be read. It saves a screenshot of each results page, and shows you a screenshot of up to {LISTING_SHOTS} listings per site that may be you.{AUDIT_MAY_USE_AI && ' If a listing is unclear, an AI model may open it to tell people with your name apart.'}</p>
+          <p>Sepia’s catalog has {audit.catalog} people-search sites. The audit does not search the other {audit.notScanned}: plain code cannot search them, and most turn automated browsers away. Your report names every one and says “not scanned”, so a clean audit is not mistaken for proof that you are not listed. With a plan, Sepia also tries those sites with an AI-driven browser. That search is in testing and many sites turn it away.</p>
           <p>The audit is free and doesn’t ask for a card.</p>
         </div>
       </section>

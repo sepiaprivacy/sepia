@@ -6,12 +6,12 @@ import { peopleSearchSites, searchable, siteNeeds } from '@sepia/broker-data/peo
 import { listNames } from '@sepia/core'
 import { coverage } from './registry'
 
-/** The same rule as the API's `auditSites()` (apps/api/src/people-search.ts): searchable and read by plain code. */
+/** The same rule as the API's `auditSites()` (apps/api/src/people-search.ts): searchable, and searched by plain code. */
 const read = peopleSearchSites.filter((s) => searchable(s) && s.plainSearch)
 const active = peopleSearchSites.filter((s) => s.active)
 
 export const audit = {
-  /** People-search sites the free audit reads today. */
+  /** People-search sites the free audit searches today. How many of them let the search through is not measured. */
   count: read.length,
   names: read.map((s) => s.name),
   /** "Spokeo, MyLife and 411.com" */
@@ -35,7 +35,7 @@ export const LISTING_SHOTS = 3
  */
 export const SIGN_IN_EMAIL_IN_LETTERS = false
 /**
- * Can the scan of a free audit call an AI model? No: an audit reads only the sites plain code can read, and the
+ * Can the scan of a free audit call an AI model? No: an audit searches only the sites marked for plain code, and the
  * research step that opens an unclear listing returns at once for an audit (apps/api/src/people-search.ts
  * `research`). The same test holds this switch to that code.
  */

@@ -6,10 +6,13 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { comparison, FEATURES, LIMITS, optOutsSoon, PLANS } from '@sepia/brand'
-import { DAY, letter, type LetterKind, type Profile, type Request } from '@sepia/core'
+import { comparison, COUNSEL_REVIEWED, FEATURES, LIMITS, optOutsSoon, PLANS } from '@sepia/brand'
+import { ProfileInput, SearchInputs } from '../../../packages/contracts/src/index.ts'
+import { DAY, LAWS, letter, type LetterKind, type Profile, type Request } from '@sepia/core'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
+import { EXPORT_COVERAGE } from '../../api/src/account.ts'
 import { auditSites as apiAuditSites } from '../../api/src/people-search.ts'
+import { PUSH_TEXT } from '../../api/src/push.ts'
 import { readConfig } from '../../../packages/agent/src/config.ts'
 import { envPeopleSearchMode, searchFor } from '../../../packages/agent/src/people-search.ts'
 import { AUDIT_SITES, CATALOG_SITE_COUNT } from '../../app/src/data/fieldSites.ts'
@@ -113,9 +116,32 @@ describe('numbers in the copy come from the data and the code', () => {
 
   it('says the number of audit sites in the FAQ', () => {
     const answer = faq.find((f) => /free audit/i.test(f.q))!.a
-    expect(answer).toContain(`reads ${audit.count} people-search sites`)
+    expect(answer).toContain(`searches ${audit.count} people-search sites`)
     for (const name of audit.names) expect(answer).toContain(name)
     expect(answer).toMatch(/does not prove you are not listed/)
+  })
+
+  it('says the audit searches its sites, and that a site can turn the search away, wherever the number is given', () => {
+    // The number is how many sites are searched. How many of them let the hosted browser read them is not measured:
+    // the repo's own record is 1 of 7 from the Docker browser (README, docs/ROADMAP.md "Find your listing"). So no
+    // page says the audit "reads" them (the banned phrases below), and the pages that explain the audit say what
+    // happens when a site refuses. Lift this only with a measured hosted read rate on file in docs/ROADMAP.md.
+    const hedge = 'A site that turns the search away is shown as could not be read.'
+    for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/pricing.astro', 'apps/site/src/pages/how-it-works.astro', 'apps/site/src/lib/faq.ts', 'apps/app/app/pricing.tsx']) expect(read(path), path).toContain(hedge)
+    // The app shows that state under these words.
+    expect(read('apps/app/src/onboarding/screens/Audit.tsx')).toMatch(/error: \{ label: 'Could not be read'/)
+    expect(read('docs/ROADMAP.md')).toMatch(/Find your listing/)
+  })
+
+  it('says how many listings get a screenshot wherever the app mentions listing screenshots', () => {
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/auth/AuthShell.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
+  })
+
+  it('says which sites the free audit covers the way the code picks them: plain code, not "no account"', () => {
+    // 43 catalog sites can be searched without an account; the audit covers the ones marked plainSearch.
+    expect(apiAuditSites().length).toBeLessThan(peopleSearchSites.filter((s) => s.active && typeof s.searchUrl === 'string' && s.searchUrl !== 'unknown' && s.needsAccount !== true).length)
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toMatch(/Sepia can search with plain code/)
+    expect(FEATURES[0]!.label).toBe('Audit of the people-search sites Sepia can search with plain code')
   })
 })
 
@@ -145,6 +171,15 @@ describe('claims the product cannot keep are not made anywhere', () => {
     [/to an answer|until (it is|they are) answered/i, 'a broker may never answer; Sepia follows up, it cannot promise an answer'],
     [/you picked .* kinds? of record/i, 'no quiz result: the answers fed nothing'],
     [/school, camps or sports leagues|enrolment data/i, 'no unsourced claim about what brokers hold on children'],
+    [/\breads? (\$?\{[\w.]+\}|\d+) (people-search )?sites|sites (it|Sepia) can read\b|sites read, \d/i, 'no measured hosted read rate is on file: the audit searches a site, and the site may turn it away'],
+    [/(read|searched) without an account/i, 'the free audit covers the sites marked for plain code, not every site with a no-account search'],
+    [/every listing|each listing found|Each listing, with/i, 'a scan screenshots at most 3 listings per site'],
+    [/takes a minute|Nothing is sent to anyone until you approve/i, 'the audit sends the name and place to the sites before any approval, and its time is not measured'],
+    [/Before the audit runs/i, 'the audit runs before the authorization is signed'],
+    [/first part of the card|can see each other.s names|see each other.s totals|within about 90 days|we keep those too/i, 'the privacy policy says what the code does: fixed push text, names for owner and admins only, a "not me" listing emptied at once, inbound originals deleted on handling'],
+    [/sessions with IP address and browser|its IP address and its browser|does not yet include people-search screenshots/i, 'sessions keep a device label and the network part of the address; the export holds screenshots, devices and the plan'],
+    [/a right to (have personal data deleted|deletion)|is the strongest for this|makes registered brokers publish/i, 'no unreviewed statement of what a law gives or requires'],
+    [/kept failing\. Open|Remove your \$\{[\w.]+\} listing yourself|over several hours/i, 'a failed opt-out goes to the operator, not to the customer as a chore'],
   ]
 
   it('scans the site, the app, the plan table, the field disclosures, product emails and the owned docs', () => {
@@ -263,8 +298,14 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     expect(home.indexOf("t: 'Audit'")).toBeLessThan(home.indexOf("t: 'Set up'"))
     expect(home).toMatch(/As soon as you give your name and where you live, Sepia runs a free check/)
     expect(faq.find((f) => /free audit/i.test(f.q))!.a).toMatch(/starts as soon as you give your name and where you live, before you sign anything/)
-    expect(read('apps/site/src/pages/how-it-works.astro')).toMatch(/The audit starts as soon as you give your name and where you live, before you sign anything/)
+    const how = read('apps/site/src/pages/how-it-works.astro')
+    expect(how).toMatch(/The audit starts as soon as you give your name and where you live, before you sign anything/)
+    // The same page may not say the opposite further down: the signature comes before anything is sent, not before the audit.
+    expect(how).toMatch(/Before any letter, form or opt-out goes out, you sign a one-page authorization/)
+    expect(how).not.toMatch(/Before the audit runs/)
     expect(read('apps/app/app/register.tsx')).toMatch(/starts as soon as you give your name and where you live, before you sign anything/)
+    // The first screen of setup says what the audit sends, and what waits for approval.
+    expect(read('apps/app/src/onboarding/screens/Hook.tsx')).toContain('The audit is free. It searches people-search sites for your name and place. No letter or opt-out is sent until you approve it.')
   })
 
   it('prints the one list of limits wherever the plans are sold, word for word', () => {
@@ -291,21 +332,56 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     }
   })
 
-  it('keeps phone numbers out of letters and searches the only way it can today: the app never saves one on the profile', () => {
-    // The profile route still accepts `phone`, and core would put a stored one in two letters and in a search that
-    // takes it. Until that path is removed, the claim "phone numbers are not sent to a broker or a site" rests on
-    // the app's one saveProfile call. The phone numbers a person adds for matching are kept elsewhere (the hints).
-    const callers = [...files('apps/app/app', /\.tsx$/), ...files('apps/app/src', /\.tsx?$/, /apps\/app\/src\/api\//)].filter((path) => read(path).includes('api.saveProfile('))
-    expect(callers).toEqual(['apps/app/src/onboarding/Flow.tsx'])
-    const call = read(callers[0]!).match(/api\.saveProfile\(\{[^\n]*\}\)/)![0]
-    expect(call).not.toMatch(/phone/i)
-    // A profile as that call saves it: no letter and no search carries a phone.
-    const saved: Profile = { legalName: 'Jordan Kim', jurisdiction: 'us-ca', knownEmails: ['jordan@example.com'], replyTo: 'jordan.k7x2@mail.example.com', city: 'Oakland', region: 'California', country: 'United States' }
-    const kinds: LetterKind[] = ['request', 'reminder', 'final_notice', 'refuse_id', 'more_info', 'refusal_response', 'deletion_followup']
+  it('keeps phone numbers out of letters and searches by having nowhere to put one', () => {
+    // A profile holds no phone number: the route's input has no such field, the stored profile no such column, and
+    // the search inputs no such value. The phone numbers a person adds for matching are kept elsewhere (the hints)
+    // and never leave Sepia.
+    expect(Object.keys(ProfileInput.shape)).not.toContain('phone')
+    expect(Object.keys(SearchInputs.shape)).not.toContain('phone')
+    expect(read('packages/db/src/schema.ts').match(/export const customers = pgTable[\s\S]*?\n\}, /)![0]).not.toMatch(/phone/i)
+    // And one smuggled into the object is read by nothing: no letter of any kind and no search carries it.
+    const saved = { legalName: 'Jordan Kim', jurisdiction: 'us-ca', knownEmails: ['jordan@example.com'], replyTo: 'jordan.k7x2@mail.example.com', city: 'Oakland', region: 'California', country: 'United States', phone: '+1 510 555 0100' } as Profile
+    const kinds: LetterKind[] = ['request', 'reminder', 'final_notice', 'refuse_id', 'more_info', 'refusal_response', 'deletion_followup', 'confirm_by_reply', 'form_fallback', 'rerequest']
     const sent = Date.UTC(2026, 10, 2)
     const request: Request = { ref: sample.REF, brokerId: sample.broker.id, jurisdiction: 'us-ca', channel: 'email', state: 'sent', escalation: 0, refusals: 0, sentAt: sent, dueAt: sent + 45 * DAY, answered: [], deletionChased: false }
-    for (const kind of kinds) expect(letter({ kind, profile: saved, broker: sample.broker, request, now: sent + 50 * DAY }).body, kind).not.toMatch(/phone/i)
-    for (const site of peopleSearchSites.filter((s) => s.searchInputs.includes('phone'))) expect(searchFor(site, saved)?.inputs ?? {}).not.toHaveProperty('phone')
+    for (const kind of kinds) expect(letter({ kind, profile: saved, broker: sample.broker, request, now: sent + 50 * DAY }).body, kind).not.toMatch(/phone|555/i)
+    const takesPhone = peopleSearchSites.filter((s) => s.searchInputs.includes('phone'))
+    expect(takesPhone.length).toBeGreaterThan(0)
+    for (const site of takesPhone) {
+      const search = searchFor(site, saved)
+      expect(search?.inputs ?? {}).not.toHaveProperty('phone')
+      expect(JSON.stringify(search ?? {}), site.id).not.toMatch(/555/)
+    }
+  })
+
+  it('tells buyers that AI work has a limit per person, for as long as the caps exist', () => {
+    const caps = readConfig({}).caps
+    const capped = caps.monthUsd > 0 || caps.yearUsd > 0
+    const line = LIMITS.find((l) => /limit on AI use per person/.test(l))
+    expect(!!line).toBe(capped)
+    if (!capped) return
+    expect(line).toBe('It works within a limit on AI use per person. If your account reaches it, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.')
+    // What the line promises is what the code does: the activity line exists, and letters still go out over the cap.
+    expect(read('packages/agent/src/budget.ts')).toMatch(/Your agent paused the work that uses AI: reading replies, web forms and scans\./)
+    expect(read('apps/site/src/pages/terms.astro')).toMatch(/AI work has a limit per person/)
+    // The self-host page names both caps, with the defaults the code uses.
+    expect(read('apps/site/src/pages/self-host.astro')).toContain(`$${caps.monthUsd} of model calls in any 30 days and $${caps.yearUsd} in any 365 days`)
+  })
+
+  it('names a law without saying what it gives, until a lawyer has reviewed the law table', () => {
+    if (COUNSEL_REVIEWED) return
+    expect(Object.values(LAWS).some((l) => l.verified)).toBe(false)
+    expect(read('apps/app/app/edit-profile.tsx')).toMatch(/Your letters name the \$\{law\.name\}\.\$\{COUNSEL_REVIEWED \? '' : ' A lawyer has not reviewed Sepia’s law table yet\.'\}/)
+    expect(read('apps/app/app/edit-profile.tsx')).toContain('Sepia has no privacy law on file for this place, so letters are polite requests.')
+    expect(read('apps/app/app/(tabs)/settings.tsx')).toContain("'no privacy law on file'")
+    // The hero attributes the figures to the registry that publishes them.
+    expect(read('apps/site/src/pages/index.astro')).toContain('California’s data broker registry publishes these figures. They are the brokers’ own.')
+  })
+
+  it('says the self-hosted audit needs what the start command really asks for', () => {
+    // scripts/dev.sh --self refuses to start without a mailbox and a model, so the page may not say the audit runs without a key.
+    expect(read('scripts/dev.sh')).toMatch(/self mode needs these in \.env/)
+    expect(read('apps/site/src/pages/self-host.astro')).not.toMatch(/runs without a key/i)
   })
 })
 
@@ -392,6 +468,38 @@ describe('the security and privacy pages list the facts', () => {
     expect(`${hosted.BROWSER_PROVIDER ?? ''} ${hosted.BROWSER_SEARCH_FALLBACKS ?? ''} ${hosted.BROWSER_CDP_URL ?? ''}`).not.toMatch(/cdp|wss?:/)
     // Nor a model server other than OpenRouter: the page names OpenRouter as the one that gets what the model reads.
     expect(hosted.MODEL_BASE_URL ?? '').toBe('')
+  })
+
+  it('the privacy policy says what a notification carries, who sees a name, what happens to a "not me" listing and to mail originals', () => {
+    // Push: fixed words only (apps/api/src/push.ts), never a card's title or body.
+    expect(PUSH_TEXT.own).toBe('Something in your account needs you.')
+    expect(read('apps/api/src/push.ts')).toMatch(/body: mine \? PUSH_TEXT\.own : PUSH_TEXT\.other|PUSH_TEXT\.(own|other)/)
+    expect(privacy).toContain('A notification carries one fixed line saying something needs you, and ids the app uses to open the right card. Never what the card says.')
+    // Household: a legal name goes to the person and to the owner and admins (who see progress), not to every member.
+    expect(read('apps/api/src/household.ts')).toMatch(/name: v\.isMe \|\| v\.progress \? \(customer\?\.legalName \?\? null\) : null/)
+    expect(privacy).toContain('The owner and admins of a household see each member’s name and progress totals. Other members do not.')
+    // "Not me": emptied when the person says so (people-search.ts answerListing calls forgetListing at once).
+    expect(read('apps/api/src/people-search.ts')).toMatch(/setListingStatus\(userId, listingId, 'rejected'\)[\s\S]{0,200}forgetListing\(userId, listingId\)/)
+    expect(privacy).toContain('A listing you say is not you is emptied at once, with its screenshot. Only a scrambled record that cannot be read back is kept')
+    // Inbound originals: deleted on handling; the bucket rule is the outer limit, in days.
+    const days = Number(read('infra/tofu/variables.tf').match(/variable "inbound_retention_days" \{[\s\S]*?default\s*=\s*(\d+)/)![1])
+    expect(days).toBeGreaterThan(0)
+    expect(privacy).toContain(`One we could not read or handle is deleted by a storage rule after ${days} days.`)
+  })
+
+  it('the security page says what the export holds and what it leaves out, as the code lists it', () => {
+    const left = Object.entries(EXPORT_COVERAGE).filter(([, where]) => where.startsWith('not exported'))
+    expect(left.map(([table]) => table).sort()).toEqual(['billing_events', 'held_turns', 'profile_view_links', 'spend'])
+    const said = security.match(/It leaves out (\w+) internal records: ([^<]+)/)!
+    expect(said[1]).toBe('four')
+    for (const words of [/AI work for your account cost/, /operator hold put aside/, /payment notices already processed/, /private link sent to an adult you manage/]) expect(said[2]).toMatch(words)
+    // What it holds: screenshots of people-search too, the devices and the plan (account.ts).
+    for (const table of ['people_search_listings', 'session', 'entitlements']) expect(EXPORT_COVERAGE[table], table).not.toMatch(/^not exported/)
+    for (const words of [/your sign-in and devices/, /your plan/, /every screenshot/, /the people-search results/]) expect(security).toMatch(words)
+    // Sessions: a label and the network part, in the table at the top of the page and in the app.
+    expect(security).toContain('for each sign-in session a device label such as “Chrome on Mac” and the network part of the IP address')
+    expect(read('apps/app/app/your-information.tsx')).toContain('a device label such as “Chrome on Mac” and the network part of its IP address')
+    expect(read('apps/api/src/auth.ts')).toMatch(/ipAddress: ipHint\(session\.ipAddress \?\? null\), userAgent: session\.userAgent \? describeDevice\(session\.userAgent\) : null/)
   })
 
   it('makes the never-sell commitment a standing one in the terms and the policy', () => {

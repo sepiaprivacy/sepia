@@ -19,7 +19,7 @@ const packet = packetSoon()
 export const faq = [
   {
     q: 'Is this legal?',
-    a: `Asking a company to delete your data is legal everywhere. What the company must do depends on where you live. California’s law is the strongest for this. For ${usStates} US states, the EU, the UK and Canada, Sepia’s letters name the privacy law it relies on.${review} Everywhere else in the US the letter is a polite request, and a broker may decline it. Sepia sends each request in your name, with your signed permission. Sepia is not a law firm and this is not legal advice.`,
+    a: `Asking a company to delete your data is legal everywhere. What the company must do depends on where you live. For ${usStates} US states, the EU, the UK and Canada, Sepia’s letters name the privacy law it relies on.${review} Everywhere else in the US the letter is a polite request, and a broker may decline it. Sepia sends each request in your name, with your signed permission. Sepia is not a law firm and this is not legal advice.`,
   },
   {
     q: 'What is an authorized agent?',
@@ -47,7 +47,7 @@ export const faq = [
   },
   {
     q: 'What does the free audit check?',
-    a: `It starts as soon as you give your name and where you live, before you sign anything. It reads ${audit.count} people-search sites with plain code: ${audit.list}. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you.${AUDIT_MAY_USE_AI ? ' If a listing is unclear, an AI model may open it to tell people with your name apart.' : ' No AI model is used for the free audit.'} Your report also names the other ${audit.notScanned} sites in Sepia’s catalog and says they were not scanned. A clean result does not prove you are not listed anywhere.`,
+    a: `It starts as soon as you give your name and where you live, before you sign anything. It searches ${audit.count} people-search sites with plain code: ${audit.list}. A site that turns the search away is shown as could not be read. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you.${AUDIT_MAY_USE_AI ? ' If a listing is unclear, an AI model may open it to tell people with your name apart.' : ' No AI model is used for the free audit.'} Your report also names the other ${audit.notScanned} sites in Sepia’s catalog and says they were not scanned. A clean result does not prove you are not listed anywhere.`,
   },
   {
     q: 'What can’t Sepia do yet?',
