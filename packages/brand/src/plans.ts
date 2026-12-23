@@ -26,7 +26,7 @@ export interface PlanInfo {
 export const HIGHLIGHT_LABEL = 'Removal included'
 
 export const PLANS: PlanInfo[] = [
-  { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'Search the people-search sites plain code can search for listings about you.', people: 'You', cta: 'Run my free audit' },
+  { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'Search for listings about you on the people-search sites Sepia can search with plain code.', people: 'You', cta: 'Run my free audit' },
   { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'billed yearly', tagline: 'Sepia writes to the brokers on its list and follows up on each request.', people: 'You', cta: 'Start removal', highlight: true },
   { id: 'family', name: 'Sepia Family', price: '$149/year', priceNote: 'billed yearly', tagline: 'Everything in Sepia Privacy, for your household.', people: 'Up to 4 people', cta: 'Cover my family' },
   { id: 'self', name: 'Self-hosted', price: 'Free', priceNote: 'open source', tagline: 'Run the whole thing yourself. Your machine, your keys.', people: 'You', cta: 'Get the code' },
