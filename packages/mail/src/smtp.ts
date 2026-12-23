@@ -5,8 +5,9 @@
 //
 // The first read of a folder returns what arrived since Sepia first started, not what was there before, unless
 // IMAP_BACKFILL_DAYS is set. That moment is written down before the first login is tried: letters can go out while
-// reading still fails (a wrong IMAP setting), and their answers must not be skipped once it works. If the server resets UIDVALIDITY, mail since the previous poll (minus a day) is re-read;
-// callers should de-duplicate on messageId.
+// reading still fails (a wrong IMAP setting), and their answers must not be skipped once it works.
+// If the server resets UIDVALIDITY, mail since the previous poll (minus a day) is re-read; callers should de-duplicate
+// on messageId.
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -180,7 +181,9 @@ export function createSmtpDriver(cfg: SmtpConfig, limiter: Limiter, deps: Driver
             if (!prev && cfg.backfillDays <= 0) notBefore = sinceMs
             // IMAP searches by whole day, in the server's time zone: ask from the day before, and check the time below.
             const found = await client.search({ since: new Date(sinceMs - (notBefore ? 86_400_000 : 0)) }, { uid: true })
-            uids = Array.isArray(found) ? found : []
+            // imapflow answers a refused search with false. That is not "no mail": going on would skip what is there.
+            if (!Array.isArray(found)) throw new Error(`the mail server refused to search ${path}`)
+            uids = found
             lastUid = 0
           }
           let maxUid = lastUid
