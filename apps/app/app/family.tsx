@@ -9,7 +9,7 @@ import { useConfirm } from '../src/components/Confirm'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
 import { Disclosure } from '../src/components/Disclosure'
-import { Button, Card, Checkbox, Divider, ErrorState, Field, Loading, Notice, Segmented } from '../src/components/ui'
+import { Actions, Button, Checkbox, ErrorState, Field, Loading, Notice, Row, Rows, Section, Segmented } from '../src/components/ui'
 import { MemberIdentity, TotalsLine } from '../src/family/components'
 import { Sepia } from '../src/guide/Sepia'
 import { familiesEnabled } from '../src/lib/config'
@@ -17,7 +17,7 @@ import { useBilling } from '../src/billing/useBilling'
 import { longDate, shortDate } from '../src/lib/format'
 import { haptics } from '../src/lib/haptics'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
-import { useLayout } from '../src/theme/ThemeProvider'
+import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : e ? 'Something went wrong. Try again.' : null)
@@ -30,7 +30,6 @@ export default function Family() {
   const gate = useAuthGate()
   const params = useLocalSearchParams<{ create?: string; joined?: string; purged?: string }>()
   const q = useHousehold()
-  const { wide } = useLayout()
   if (!familiesEnabled) return <Redirect href="/settings" />
   if (gate) return gate
   if (q.isPending) return <Loading label="Loading your family" />
@@ -38,15 +37,15 @@ export default function Family() {
   return (
     <Screen
       width="column"
+      topInset={false}
       title={h ? h.name : 'Sepia Family'}
-      subtitle={h ? `Sepia Family · ${h.members.length} of ${h.seats} ${h.seats === 1 ? 'seat' : 'seats'} used` : 'Protect up to 4 people under one plan.'}
-      right={<Button label="Done" variant="secondary" size="sm" onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} />}
+      subtitle={h ? `Sepia Family. ${h.members.length} of ${h.seats} ${h.seats === 1 ? 'seat' : 'seats'} used.` : 'Protect up to 4 people under one plan.'}
       onRefresh={() => q.refetch()}
     >
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
-      {params.purged ? <Notice icon="checkmark-circle-outline">{params.purged}'s data is permanently deleted from Sepia, and their mailbox is closed.</Notice> : null}
-      {params.joined && h ? <Notice icon="checkmark-circle-outline">You've joined {h.name}. Your own letters, replies and emails stay private to you.</Notice> : null}
-      {h ? <HouseholdView h={h} wide={wide} /> : !q.error ? <CreateHousehold autoFocus={!!params.create} /> : null}
+      {params.purged ? <Notice>{params.purged}'s data is permanently deleted from Sepia, and their mailbox is closed.</Notice> : null}
+      {params.joined && h ? <Notice>You've joined {h.name}. Your own letters, replies and emails stay private to you.</Notice> : null}
+      {h ? <HouseholdView h={h} /> : !q.error ? <CreateHousehold autoFocus={!!params.create} /> : null}
     </Screen>
   )
 }
@@ -72,36 +71,35 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
   const beta = useBilling().status?.mode !== 'live'
   return (
     <>
-      <Card style={{ gap: space.lg }}>
-        <View style={{ flexDirection: 'row', gap: space.lg, alignItems: 'center' }}>
-          <Sepia pose="shield" size={88} />
-          <View style={{ flex: 1, gap: space.xs }}>
-            <Text variant="headline">One plan for your household</Text>
-            <Text tone="muted" variant="callout">
-              Each person gets their own agent, mailbox and letters. Adults join with their own login; children and people you care for are managed by you.
-            </Text>
-          </View>
+      <Section title="One plan for your household">
+        <View style={{ flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' }}>
+          <Text tone="muted" style={{ flex: 1 }}>
+            Each person gets their own agent, mailbox and letters. Adults join with their own login; children and people you care for are managed by you.
+          </Text>
+          <Sepia pose="shield" size={80} />
         </View>
         <Field label="Household name" value={name} onChangeText={(v) => (setTouched(true), setName(v))} placeholder="The Rivera family" autoFocus={autoFocus} maxLength={80} onSubmitEditing={() => valid && create.mutate()} error={errorText(create.error)} />
-        <Button label="Create household" size="lg" disabled={!valid} loading={create.isPending} onPress={() => create.mutate()} />
-        <Text variant="caption" tone="faint">
+        <Button label="Create household" disabled={!valid} loading={create.isPending} onPress={() => create.mutate()} style={{ alignSelf: 'flex-start' }} />
+        <Text variant="caption" tone="muted">
           {beta ? "Sepia Family covers up to 4 people. It is free while we're in beta." : 'Sepia Family is $149/year for up to 4 people. You choose it under Plan in Settings.'}
         </Text>
-      </Card>
-      <Card style={{ gap: space.sm }}>
-        <Text variant="bodyStrong">What family members can see</Text>
+      </Section>
+      <Section title="What family members can see">
         <Text tone="muted" variant="callout">
           The owner and admins see each adult's name and progress totals: how many companies were written to and how many requests are closed. Never letters, replies, emails or tasks.
+        </Text>
+        <Text tone="muted" variant="callout">
           Other members see only who is in the household, not names. You open a dependent's full profile only if you manage them.
         </Text>
-      </Card>
+      </Section>
     </>
   )
 }
 
-function HouseholdView({ h, wide }: { h: Household; wide: boolean }) {
+function HouseholdView({ h }: { h: Household }) {
   const qc = useQueryClient()
   const confirm = useConfirm()
+  const { c } = useTheme()
   const { canAdminister, meMember, activeId, switchTo } = useProfile()
   const [error, setError] = useState<string | null>(null)
   const full = h.members.length >= h.seats
@@ -196,111 +194,69 @@ function HouseholdView({ h, wide }: { h: Household; wide: boolean }) {
   return (
     <>
       {error ? (
-        <Notice tone="danger" icon="alert-circle-outline">
+        <Notice tone="danger">
           {error}
         </Notice>
       ) : null}
-      <View style={{ gap: space.sm }}>
-        <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-          People
-        </Text>
-        <Card padded={false}>
+      <Section title="People" note="Other adults' letters, replies and emails are private to them. The owner and admins see their totals only.">
+        <Rows>
           {active.map((m, i) => (
-            <View key={m.profileId}>
-              {i > 0 ? <Divider /> : null}
-              <MemberRow m={m} canAdminister={canAdminister} ownProfileReady={ownProfileReady} onRemove={() => void askRemove(m)} busy={remove.isPending && remove.variables?.profileId === m.profileId} />
-            </View>
+            <MemberRow key={m.profileId} m={m} canAdminister={canAdminister} ownProfileReady={ownProfileReady} onRemove={() => void askRemove(m)} busy={remove.isPending && remove.variables?.profileId === m.profileId} last={i === active.length - 1} />
           ))}
-        </Card>
-        <Text variant="caption" tone="faint">
-          Other adults' letters, replies and emails are private to them. The owner and admins see their totals only.
-        </Text>
-      </View>
+        </Rows>
+      </Section>
 
       {invited.length ? (
-        <View style={{ gap: space.sm }}>
-          <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-            Pending invites
-          </Text>
-          <Card padded={false}>
+        <Section title="Pending invites" note="They join when they open the email, create their account and accept.">
+          <Rows>
             {invited.map((m, i) => (
-              <View key={m.profileId}>
-                {i > 0 ? <Divider /> : null}
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg }}>
-                  <MemberIdentity m={m} />
-                  {canAdminister ? <Button label="Revoke" size="sm" variant="secondary" loading={remove.isPending && remove.variables?.profileId === m.profileId} onPress={() => void askRemove(m)} /> : null}
-                </View>
+              <View key={m.profileId} style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, borderBottomWidth: i === invited.length - 1 ? 0 : 1, borderBottomColor: c.line }}>
+                <MemberIdentity m={m} />
+                {canAdminister ? <Button label="Revoke" size="sm" variant="secondary" loading={remove.isPending && remove.variables?.profileId === m.profileId} onPress={() => void askRemove(m)} /> : null}
               </View>
             ))}
-          </Card>
-          <Text variant="caption" tone="faint">
-            They join when they open the email, create their account and accept.
-          </Text>
-        </View>
+          </Rows>
+        </Section>
       ) : null}
 
       {h.removed?.length ? (
-        <View style={{ gap: space.sm }}>
-          <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-            Removed, data still held
-          </Text>
-          <Card padded={false}>
+        <Section title="Removed, data still held" note={full ? 'Every seat is taken, so nobody can be restored right now.' : undefined}>
+          <Rows>
             {h.removed.map((r, i) => (
-              <View key={r.profileId}>
-                {i > 0 ? <Divider /> : null}
-                <View style={{ padding: space.lg, gap: space.md }}>
-                  <View style={{ gap: 2 }}>
-                    <Text variant="bodyStrong">{r.name ?? 'A dependent'}</Text>
-                    <Text variant="caption" tone="muted">
-                      Removed {shortDate(r.removedAt)}. Their agent is stopped. Their data is deleted automatically on {longDate(r.deleteAt)} unless you restore them or delete it sooner.
-                    </Text>
-                  </View>
-                  <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-                    <Button label="Restore" size="sm" variant="secondary" icon="arrow-undo-outline" disabled={full} loading={restore.isPending && restore.variables === r.profileId} onPress={() => restore.mutate(r.profileId)} />
-                    <Button label="Delete permanently" size="sm" variant="danger" icon="trash-outline" onPress={() => router.push({ pathname: '/delete-account', params: { profile: r.profileId } })} />
-                  </View>
-                  {full ? (
-                    <Text variant="caption" tone="faint">
-                      Every seat is taken, so they cannot be restored right now.
-                    </Text>
-                  ) : null}
-                </View>
-              </View>
+              <Row key={r.profileId} label={r.name ?? 'A dependent'} detail={`Removed ${shortDate(r.removedAt)}. Their agent is stopped. Their data is deleted automatically on ${longDate(r.deleteAt)} unless you restore them or delete it sooner.`} last={i === h.removed!.length - 1}>
+                <Actions>
+                  <Button label="Restore" size="sm" variant="secondary" disabled={full} loading={restore.isPending && restore.variables === r.profileId} onPress={() => restore.mutate(r.profileId)} />
+                  <Button label="Delete permanently" size="sm" variant="danger" onPress={() => router.push({ pathname: '/delete-account', params: { profile: r.profileId } })} />
+                </Actions>
+              </Row>
             ))}
-          </Card>
-        </View>
+          </Rows>
+        </Section>
       ) : null}
 
-      {canAdminister ? (
-        <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.lg, alignItems: 'stretch' }}>
-          {/* Side by side on wide screens; stacked at natural height on phones (flex: 1 would collapse them). */}
-          <View style={wide ? { flex: 1 } : undefined}>
-            <InviteAdult full={full} onDone={apply} />
-          </View>
-          <View style={wide ? { flex: 1 } : undefined}>
-            <AddDependent full={full} ownProfileReady={ownProfileReady} onDone={apply} />
-          </View>
-        </View>
+      {!canAdminister ? (
+        <Notice>Only the owner or an admin can invite people or add dependents.</Notice>
+      ) : full ? (
+        <Section title="Add someone">
+          <Text tone="muted">Every seat is taken. Remove someone to invite another adult or add a dependent.</Text>
+        </Section>
       ) : (
-        <Notice icon="information-circle-outline">Only the owner or an admin can invite people or add dependents.</Notice>
+        <>
+          <InviteAdult onDone={apply} />
+          <AddDependent ownProfileReady={ownProfileReady} onDone={apply} />
+        </>
       )}
 
-      <View style={{ gap: space.sm }}>
-        <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-          Leave
-        </Text>
-        <Card style={{ gap: space.md }}>
-          <Text tone="muted" variant="callout">
-            {meMember?.role === 'owner' ? 'As the owner, you can leave once everyone else has been removed.' : 'Leaving takes you off the family plan. Your own profile and data stay with you.'}
-          </Text>
-          <Button label={meMember?.role === 'owner' ? 'Leave and close household' : 'Leave household'} variant="danger" size="sm" icon="exit-outline" loading={leave.isPending} onPress={() => void askLeave()} style={{ alignSelf: 'flex-start' }} />
-        </Card>
-      </View>
+      <Section title={meMember?.role === 'owner' ? 'Close the household' : 'Leave'}>
+        <Text tone="muted">{meMember?.role === 'owner' ? 'As the owner, you can leave once everyone else has been removed.' : 'Leaving takes you off the family plan. Your own profile and data stay with you.'}</Text>
+        <Button label={meMember?.role === 'owner' ? 'Leave and close household' : 'Leave household'} variant="danger" size="sm" loading={leave.isPending} onPress={() => void askLeave()} style={{ alignSelf: 'flex-start' }} />
+      </Section>
     </>
   )
 }
 
-function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy }: { m: HouseholdMember; canAdminister: boolean; ownProfileReady: boolean; onRemove: () => void; busy: boolean }) {
+function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy, last }: { m: HouseholdMember; canAdminister: boolean; ownProfileReady: boolean; onRemove: () => void; busy: boolean; last: boolean }) {
+  const { c } = useTheme()
   const { activeId, switchTo } = useProfile()
   const viewingThis = m.isMe ? !activeId : activeId === m.profileId
   const canOpen = m.canManage && !m.isMe && m.kind === 'dependent'
@@ -309,7 +265,7 @@ function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy }: { m: H
     router.replace('/')
   }
   return (
-    <View style={{ padding: space.lg, gap: space.md }}>
+    <View style={{ paddingVertical: space.lg, gap: space.md, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' }}>
         <MemberIdentity m={m} />
         <View style={{ flexDirection: 'row', gap: space.sm }}>
@@ -318,7 +274,6 @@ function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy }: { m: H
               label={viewingThis ? 'Viewing' : m.onboardingStep === 'done' ? 'Open' : 'Set up'}
               size="sm"
               variant={viewingThis ? 'ghost' : 'secondary'}
-              icon={viewingThis ? 'eye-outline' : 'arrow-forward'}
               disabled={viewingThis || (!ownProfileReady && m.onboardingStep !== 'done')}
               accessibilityHint={`Switch to ${memberFirstName(m)}'s profile`}
               onPress={() => void open()}
@@ -328,10 +283,10 @@ function MemberRow({ m, canAdminister, ownProfileReady, onRemove, busy }: { m: H
           {canAdminister && !m.isMe && m.role !== 'owner' ? <Button label="Remove" size="sm" variant="ghost" loading={busy} onPress={onRemove} accessibilityLabel={`Remove ${m.name ?? 'member'}`} /> : null}
         </View>
       </View>
-      {m.totals ? <TotalsLine totals={m.totals} who={m.isMe || m.canManage ? 'you' : 'them'} /> : !m.isMe && m.kind === 'adult' ? <Text variant="caption" tone="faint">Progress is private.</Text> : null}
+      {m.totals ? <TotalsLine totals={m.totals} who={m.isMe || m.canManage ? 'you' : 'them'} /> : !m.isMe && m.kind === 'adult' ? <Text variant="caption" tone="muted">Progress is private.</Text> : null}
       {canOpen && m.relationship === 'managed_adult' && m.onboardingStep === 'done' ? <ShareLink m={m} /> : null}
       {canOpen && !ownProfileReady && m.onboardingStep !== 'done' ? (
-        <Text variant="caption" tone="warn">
+        <Text variant="caption">
           Finish your own setup first: you sign {memberFirstName(m)}'s authorization with your own saved legal name.
         </Text>
       ) : null}
@@ -364,7 +319,7 @@ function ShareLink({ m }: { m: HouseholdMember }) {
         {first} has no login. Send {first} a private link to see what Sepia does in their name, and to stop it if they want.
       </Text>
       {sentTo ? (
-        <Text variant="caption" tone="brand" aria-live="polite">
+        <Text variant="caption" aria-live="polite">
           Link sent to {sentTo}. It works for 90 days.
         </Text>
       ) : null}
@@ -372,18 +327,18 @@ function ShareLink({ m }: { m: HouseholdMember }) {
         <>
           <Field label={`${first}'s email`} value={email} onChangeText={setEmail} placeholder="name@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="off" autoCorrect={false} error={errorText(send.error)} help="Used once to send the link. Sepia does not keep it." />
           <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-            <Button label="Send the link" size="sm" icon="paper-plane-outline" disabled={!valid} loading={send.isPending} onPress={() => send.mutate()} />
+            <Button label="Send the link" size="sm" disabled={!valid} loading={send.isPending} onPress={() => send.mutate()} />
             <Button label="Cancel" size="sm" variant="ghost" onPress={() => setOpen(false)} />
           </View>
         </>
       ) : (
-        <Button label={sentTo ? 'Send a new link' : `Send ${first} their link`} size="sm" variant="secondary" icon="link-outline" onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start' }} />
+        <Button label={sentTo ? 'Send a new link' : `Send ${first} their link`} size="sm" variant="secondary" onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start' }} />
       )}
     </View>
   )
 }
 
-function InviteAdult({ full, onDone }: { full: boolean; onDone: (h: Household) => void }) {
+function InviteAdult({ onDone }: { onDone: (h: Household) => void }) {
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<'member' | 'admin'>('member')
   const [sentTo, setSentTo] = useState<string | null>(null)
@@ -398,15 +353,11 @@ function InviteAdult({ full, onDone }: { full: boolean; onDone: (h: Household) =
   })
   const valid = InviteInput.safeParse({ email: email.trim(), role }).success
   return (
-    <Card style={{ flexGrow: 1, gap: space.md }}>
-      <Text variant="headline">Invite an adult</Text>
-      <Text tone="muted" variant="callout">
-        They get an email, create their own account and sign their own authorization. You'll see their totals only.
-      </Text>
+    <Section title="Invite an adult" note="They get an email, create their own account and sign their own authorization. You'll see their totals only.">
       <Field label="Their email" value={email} onChangeText={setEmail} placeholder="name@example.com" keyboardType="email-address" autoCapitalize="none" autoComplete="off" autoCorrect={false} error={errorText(invite.error)} />
       <Disclosure field="inviteEmail" />
       <View style={{ gap: 6 }}>
-        <Text variant="caption" tone="muted" style={{ fontWeight: '600' }}>
+        <Text variant="micro" tone="muted">
           Role
         </Text>
         <Segmented
@@ -418,21 +369,21 @@ function InviteAdult({ full, onDone }: { full: boolean; onDone: (h: Household) =
             { id: 'admin', label: 'Admin' },
           ]}
         />
-        <Text variant="caption" tone="faint">
+        <Text variant="caption" tone="muted">
           {role === 'admin' ? 'Admins can invite people and manage dependents.' : 'Members have their own protection and can leave at any time.'}
         </Text>
       </View>
       {sentTo ? (
-        <Text variant="caption" tone="brand" aria-live="polite">
+        <Text variant="callout" aria-live="polite">
           Invite sent to {sentTo}.
         </Text>
       ) : null}
-      <Button label={full ? 'All seats are taken' : 'Send invite'} icon="paper-plane-outline" disabled={!valid || full} loading={invite.isPending} onPress={() => invite.mutate()} />
-    </Card>
+      <Button label="Send invite" disabled={!valid} loading={invite.isPending} onPress={() => invite.mutate()} style={{ alignSelf: 'flex-start' }} />
+    </Section>
   )
 }
 
-function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownProfileReady: boolean; onDone: (h: Household) => void }) {
+function AddDependent({ ownProfileReady, onDone }: { ownProfileReady: boolean; onDone: (h: Household) => void }) {
   const [legalName, setLegalName] = useState('')
   const [relationship, setRelationship] = useState<'child' | 'managed_adult'>('child')
   const [attest, setAttest] = useState(false)
@@ -451,16 +402,12 @@ function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownPro
   const valid = attest && words.length >= 2 && DependentInput.safeParse({ legalName: legalName.trim(), relationship, attest: true, statementVersion: ATTESTATION_VERSION }).success
   const statement = ATTESTATION_TEXT[relationship]
   return (
-    <Card style={{ flexGrow: 1, gap: space.md }}>
-      <Text variant="headline">Add a dependent</Text>
-      <Text tone="muted" variant="callout">
-        A child, or an adult you care for who doesn't have their own login. You manage their profile and sign for them.
-      </Text>
-      {!ownProfileReady ? <Notice tone="warn" icon="alert-circle-outline">Finish setting up your own profile first. You sign a dependent's authorization with your own saved legal name.</Notice> : null}
+    <Section title="Add a dependent" note="A child, or an adult you care for who doesn't have their own login. You manage their profile and sign for them.">
+      {!ownProfileReady ? <Notice tone="warn">Finish setting up your own profile first. You sign a dependent's authorization with your own saved legal name.</Notice> : null}
       <Field label="Their full legal name" value={legalName} onChangeText={setLegalName} placeholder="e.g. Maya Grace Rivera" autoCapitalize="words" autoCorrect={false} autoComplete="off" maxLength={120} error={errorText(add.error)} />
       <Disclosure field="legalName" />
       <View style={{ gap: 6 }}>
-        <Text variant="caption" tone="muted" style={{ fontWeight: '600' }}>
+        <Text variant="micro" tone="muted">
           Relationship
         </Text>
         <Segmented
@@ -476,7 +423,7 @@ function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownPro
       <Checkbox checked={attest} onChange={setAttest} label="Legal confirmation">
         <Text variant="callout">{statement}</Text>
       </Checkbox>
-      <Button label={full ? 'All seats are taken' : 'Add dependent'} icon="person-add-outline" disabled={!valid || full || !ownProfileReady} loading={add.isPending} onPress={() => add.mutate()} />
-    </Card>
+      <Button label="Add dependent" disabled={!valid || !ownProfileReady} loading={add.isPending} onPress={() => add.mutate()} style={{ alignSelf: 'flex-start' }} />
+    </Section>
   )
 }

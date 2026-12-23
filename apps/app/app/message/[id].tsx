@@ -3,7 +3,7 @@ import { useMessage } from '../../src/api'
 import { useAuthGate } from '../../src/auth/guard'
 import { MessageBody } from '../../src/components/MessageBody'
 import { Screen } from '../../src/components/Screen'
-import { Button, Card, ErrorState, Loading } from '../../src/components/ui'
+import { ArrowLink, ErrorState, Loading } from '../../src/components/ui'
 
 /** One message from the profile's Sepia mailbox, in full. */
 export default function MessageScreen() {
@@ -17,14 +17,12 @@ export default function MessageScreen() {
       {q.isPending ? (
         <Loading label="Loading the message" />
       ) : (
-        <Screen width="column" topInset={false} onRefresh={() => q.refetch()}>
+        <Screen width="reading" topInset={false} title={q.data ? q.data.subject || '(no subject)' : undefined} onRefresh={() => q.refetch()}>
           {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
           {q.data ? (
             <>
-              <Card>
-                <MessageBody m={q.data} />
-              </Card>
-              {q.data.ref ? <Button label="Open the request this belongs to" variant="secondary" icon="arrow-forward" onPress={() => router.push(`/request/${q.data!.ref}`)} style={{ alignSelf: 'flex-start' }} /> : null}
+              <MessageBody m={q.data} />
+              {q.data.ref ? <ArrowLink label="Open the request this belongs to" onPress={() => router.push(`/request/${q.data!.ref}`)} /> : null}
             </>
           ) : null}
         </Screen>

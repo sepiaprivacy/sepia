@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { View } from 'react-native'
+import { ScrollView, View } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { COUNSEL_REVIEWED } from '@sepia/brand'
@@ -9,15 +9,13 @@ import { useAuthGate } from '../src/auth/guard'
 import { Disclosure } from '../src/components/Disclosure'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
-import { Button, Card, Checkbox, Field, Loading, Notice, SectionTitle } from '../src/components/ui'
+import { Actions, Button, Checkbox, Field, Loading, Notice, Row, Rows, Section, Sheet } from '../src/components/ui'
 import { needsAuthorization } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
-import { Option } from '../src/onboarding/components'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
 import { ViewingBanner } from '../src/profile/ProfileSwitcher'
-import { useTheme } from '../src/theme/ThemeProvider'
-import { radius, space } from '../src/theme/tokens'
+import { space } from '../src/theme/tokens'
 
 const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 const tidy = (s: string) => s.trim().replace(/\s+/g, ' ')
@@ -76,48 +74,48 @@ function Place({ city: savedCity, jurisdiction: saved, region: savedRegion, who 
   const moved = place?.key !== placeFor(saved, savedRegion)?.key
   const changed = moved || city.trim() !== savedCity.trim()
   return (
-    <View>
-      <SectionTitle title={who ? `Where ${who} lives` : 'Where you live'} />
-      <Card style={{ gap: space.md }}>
+    <Section title={who ? `Where ${who} lives` : 'Where you live'}>
         <Field label="City (optional)" value={city} onChangeText={setCity} placeholder="e.g. Springfield" help={`Tells ${who ?? 'you'} apart from people with the same name.`} autoComplete="postal-address-locality" textContentType="addressCity" />
-        <View style={{ gap: space.sm }}>
-          <Text variant="caption" tone="muted">
-            State or country
-          </Text>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' }}>
-            <Text variant="bodyStrong" style={{ flexShrink: 1 }}>
-              {place?.label ?? law.place}
-            </Text>
-            <Button label={picking ? 'Done' : 'Change'} size="sm" variant="secondary" onPress={() => setPicking(!picking)} />
-          </View>
-          <Text variant="caption" tone="muted">
-            {law.binding ? `Your letters name the ${law.name}.${COUNSEL_REVIEWED ? '' : ' A lawyer has not reviewed Sepia’s law table yet.'}` : 'Sepia has no privacy law on file for this place, so letters are polite requests.'}
-          </Text>
-        </View>
+        <Row
+          role="button"
+          label={place?.label ?? law.place}
+          detail={law.binding ? `Your letters name the ${law.name}.${COUNSEL_REVIEWED ? '' : ' A lawyer has not reviewed Sepia’s law table yet.'}` : 'Sepia has no privacy law on file for this place, so letters are polite requests.'}
+          value={picking ? 'Close' : 'Change'}
+          accessibilityLabel={`State or country: ${place?.label ?? law.place}. ${picking ? 'Close the list' : 'Change'}`}
+          onPress={() => setPicking(!picking)}
+          last
+        />
         {picking ? (
-          <View style={{ gap: space.sm }}>
+          <View style={{ gap: space.md }}>
             <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" />
-            <View style={{ gap: space.sm, maxHeight: 320, overflow: 'scroll' as 'hidden' }} role="radiogroup" accessibilityLabel="Where you live">
-              {list.map((l) => (
-                <Option
-                  key={l.key}
-                  label={l.label}
-                  detail={l.detail}
-                  selected={place?.key === l.key}
-                  onPress={() => {
-                    setJurisdiction(l.jurisdiction)
-                    setRegion(l.region)
-                    setPicking(false)
-                  }}
-                />
-              ))}
+            <ScrollView nestedScrollEnabled style={{ maxHeight: 320 }} role="radiogroup" accessibilityLabel="Where you live">
+              <Rows>
+                {list.map((l) => {
+                  const on = place?.key === l.key
+                  return (
+                    <Row
+                      key={l.key}
+                      role="radio"
+                      checked={on}
+                      label={l.label}
+                      detail={l.detail}
+                      value={on ? 'Current' : undefined}
+                      onPress={() => {
+                        setJurisdiction(l.jurisdiction)
+                        setRegion(l.region)
+                        setPicking(false)
+                      }}
+                    />
+                  )
+                })}
+              </Rows>
               {list.length ? null : <Text tone="muted">No place by that name. Try the full name of the state or country.</Text>}
-            </View>
+            </ScrollView>
           </View>
         ) : null}
         <Disclosure field={['place', 'jurisdiction']} />
         {moved ? (
-          <Notice icon="swap-horizontal-outline">Letters not sent yet will go under the rules of the new place. Letters already sent stay as they were sent.</Notice>
+          <Notice>Letters not sent yet will go under the rules of the new place. Letters already sent stay as they were sent.</Notice>
         ) : null}
         <Button label="Save" disabled={!changed} loading={save.isPending} onPress={() => save.mutate()} style={{ alignSelf: 'flex-start' }} />
         {save.isSuccess && !changed ? (
@@ -130,13 +128,11 @@ function Place({ city: savedCity, jurisdiction: saved, region: savedRegion, who 
             {save.error instanceof Error ? save.error.message : 'Could not save. Try again.'}
           </Text>
         ) : null}
-      </Card>
-    </View>
+    </Section>
   )
 }
 
 function Name({ current, signed, who }: { current: string; signed: boolean; who: string | null }) {
-  const { c } = useTheme()
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState(current)
@@ -176,9 +172,7 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
     onSuccess: () => setFormerNote(null),
   })
   return (
-    <View>
-      <SectionTitle title="Legal name" />
-      <Card style={{ gap: space.md }}>
+    <Section title="Legal name">
         <Text variant="bodyStrong" selectable>
           {current}
         </Text>
@@ -189,7 +183,7 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
         </Text>
         {formerNote ? (
           <Notice
-            icon="checkmark-circle-outline"
+           
             action={
               <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
                 <Button label="Yes, keep it as a former name" size="sm" variant="secondary" loading={keepFormer.isPending} onPress={() => keepFormer.mutate(formerNote)} />
@@ -202,7 +196,7 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
           </Notice>
         ) : null}
         {!open ? (
-          <Button label="Change the legal name" size="sm" variant="secondary" icon="create-outline" onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start' }} />
+          <Button label="Change the legal name" size="sm" variant="secondary" onPress={() => setOpen(true)} style={{ alignSelf: 'flex-start' }} />
         ) : (
           <View style={{ gap: space.md }}>
             <Field label="New full legal name" value={name} onChangeText={setName} autoCapitalize="words" autoCorrect={false} help="As on official records, with the last name." />
@@ -212,14 +206,14 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
                   <Text variant="caption" tone="muted">
                     The authorization for the new name. It replaces the one in force when you sign.
                   </Text>
-                  <View style={{ borderRadius: radius.md, backgroundColor: c.sunken, padding: space.md }}>
-                    <Text variant="callout" selectable style={{ lineHeight: 22 }}>
+                  <Sheet>
+                    <Text variant="callout" selectable>
                       {preview.data.text}
                     </Text>
-                  </View>
+                  </Sheet>
                   <Field label={who ? 'Type your own full legal name to sign' : 'Type the new name to sign'} value={typed} onChangeText={setTyped} placeholder={signer} autoCapitalize="words" autoCorrect={false} error={typed.length > 3 && !matches ? `Type it exactly as: ${signer}` : null} />
                   <Checkbox checked={agree} onChange={setAgree}>
-                    <Text>I have read this authorization and I sign it electronically.</Text>
+                    <Text variant="callout">I have read this authorization and I sign it electronically.</Text>
                   </Checkbox>
                 </>
               ) : preview.error ? (
@@ -229,7 +223,7 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
               )
             ) : null}
             <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-              <Button label={signed ? 'Sign and change the name' : 'Change the name'} icon="create-outline" disabled={!valid || !matches || (signed && (!agree || !preview.data))} loading={change.isPending} onPress={() => change.mutate()} />
+              <Button label={signed ? 'Sign and change the name' : 'Change the name'} disabled={!valid || !matches || (signed && (!agree || !preview.data))} loading={change.isPending} onPress={() => change.mutate()} />
               <Button
                 label="Cancel"
                 variant="ghost"
@@ -240,13 +234,12 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
               />
             </View>
             {change.error ? (
-              <Notice tone="danger" icon="alert-circle-outline">
+              <Notice tone="danger">
                 {change.error instanceof Error ? change.error.message : 'Could not change the name. Try again.'}
               </Notice>
             ) : null}
           </View>
         )}
-      </Card>
-    </View>
+    </Section>
   )
 }

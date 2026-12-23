@@ -27,7 +27,7 @@ export function Text({ variant = 'body', tone = 'ink', color, center, mono, styl
   return (
     <RNText
       role={isHeading ? 'heading' : undefined}
-      maxFontSizeMultiplier={maxFontSizeMultiplier ?? (variant === 'display' || variant === 'number' ? 1.6 : 2.2)}
+      maxFontSizeMultiplier={maxFontSizeMultiplier ?? (variant === 'figure' ? 1.2 : variant === 'display' || variant === 'number' ? 1.6 : 2.2)}
       style={[type[variant], { color: color ?? toneColor }, center && { textAlign: 'center' }, style, { fontFamily, fontWeight: 'normal' }]}
       {...rest}
     />
