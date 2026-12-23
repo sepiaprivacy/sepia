@@ -41,7 +41,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
   const text = !d?.scan
     ? `Searching for ${who.dep ? who.first : 'you'}.`
     : running
-      ? `Searching ${d.scan.sitesTotal} people-search sites.`
+      ? `Searching ${d.scan.sitesTotal} sites.`
       : hits
         ? `${who.dep ? who.first : 'You'} may be listed on ${hits} people-search ${hits === 1 ? 'site' : 'sites'}.`
         : 'No clear listing on the sites we could read.'
