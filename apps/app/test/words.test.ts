@@ -3,11 +3,12 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { LISTING_ANSWERS, type PeopleSearchReport, type RequestRow } from '@sepia/contracts'
-import { LAWS } from '@sepia/core'
-import { stateCode } from '../../../packages/broker-data/src/people-search.ts'
+import { disclosureLine, LAWS } from '@sepia/core'
+import { peopleSearchSites, stateCode } from '../../../packages/broker-data/src/people-search.ts'
 import { isSafePath, worthReturningTo } from '../src/auth/memory'
 import { brandName, dueDate } from '../src/lib/format'
 import { byInterest, foldListings, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks, tooManyMaybes } from '../src/lib/words'
+import { disclosureFor } from '../src/privacy/fields'
 import { mayKeepProfile } from '../src/profile/keep'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
 import { AUDIT_STEPS, EMPTY, isFinishing, reconcile, stepsFor } from '../src/onboarding/state'
@@ -175,6 +176,24 @@ describe('many people with one name', () => {
     expect(tooManyMaybes(report(66), { birthYear: 1961, pastCities: [{ city: 'Evanston' }] }, null)).toMatch(/To narrow it down, add relatives or phone numbers, which move the listings that fit to the top\.$/)
     expect(tooManyMaybes(report(66), { birthYear: 1961, pastCities: [{ city: 'Evanston' }], relatives: ['Mary Smith'], phones: ['3125550142'] }, null)).toMatch(/what is left needs a look from you\.$/)
     expect(tooManyMaybes(report(9), {}, 'Maya')).toContain("9 listings could be Maya. Many people share this name, and the strongest come first. To narrow it down, add Maya's birth year")
+  })
+})
+
+describe('what an audit-only install says it does with a detail', () => {
+  it('names no letter, form or AI model, and calls a site a receiver only where the search types it in', () => {
+    const ids = ['legalName', 'place', 'jurisdiction', 'birthYear', 'pastCities', 'relatives', 'otherNames', 'phones'] as const
+    for (const id of ids) {
+      const d = disclosureFor(id, true)
+      const { usedFor, sentTo } = disclosureLine(d)
+      expect(`${usedFor} ${sentTo} ${d.why} ${d.withoutIt}`, id).not.toMatch(/letter|opt-out|form|OpenRouter|AI model|every data broker|delete/i)
+    }
+    // The sites the audit reads are never given an age, so the birth year stays on this computer.
+    const read = peopleSearchSites.filter((s) => s.plainSearch)
+    expect(read.length).toBeGreaterThan(0)
+    expect(read.some((s) => s.searchInputs.includes('age'))).toBe(false)
+    expect([disclosureFor('birthYear', true).sentTo, disclosureFor('relatives', true).sentTo, disclosureFor('phones', true).sentTo]).toEqual([[], [], []])
+    // The full install still says everything.
+    expect(disclosureLine(disclosureFor('legalName')).usedFor).toMatch(/letters/)
   })
 })
 

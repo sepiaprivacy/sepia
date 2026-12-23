@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { router } from 'expo-router'
 import { disclosureLine, type PersonalFieldId } from '@sepia/core'
+import { useAuditOnly } from '../api'
 import { disclosureFor } from '../privacy/fields'
 import { haptics } from '../lib/haptics'
 import { useTheme } from '../theme/ThemeProvider'
@@ -17,7 +18,7 @@ import { Text } from './Text'
 export function Disclosure({ field, open: initiallyOpen = false }: { field: PersonalFieldId | readonly PersonalFieldId[]; open?: boolean }) {
   const { c } = useTheme()
   const [open, setOpen] = useState(initiallyOpen)
-  const d = disclosureFor(field)
+  const d = disclosureFor(field, useAuditOnly(false))
   const line = disclosureLine(d)
   return (
     <View style={{ gap: space.xs }}>
@@ -47,10 +48,14 @@ export function Disclosure({ field, open: initiallyOpen = false }: { field: Pers
   )
 }
 
-/** The full explanation: why, who receives it, what happens without it, how it is kept. */
-export function DisclosureDetail({ field, heading }: { field: PersonalFieldId | readonly PersonalFieldId[]; heading?: boolean }) {
+/**
+ * The full explanation: why, who receives it, what happens without it, how it is kept. `everything`: also what an
+ * audit-only install leaves off.
+ */
+export function DisclosureDetail({ field, heading, everything = false }: { field: PersonalFieldId | readonly PersonalFieldId[]; heading?: boolean; everything?: boolean }) {
   const { c } = useTheme()
-  const d = disclosureFor(field)
+  const auditOnly = useAuditOnly(false)
+  const d = disclosureFor(field, auditOnly && !everything)
   return (
     <View style={{ gap: space.sm, paddingVertical: space.sm, paddingLeft: space.md, borderLeftWidth: 2, borderLeftColor: c.lineStrong, borderRadius: radius.sm }}>
       {heading ? (

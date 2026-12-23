@@ -34,9 +34,12 @@ export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })
 }
 
-/** Self mode started with scripts/dev.sh --audit: Sepia searches and shows, and the API can send or submit nothing. */
-export function useAuditOnly(): boolean {
-  return useMe().data?.auditOnly === true
+/**
+ * Self mode started with scripts/dev.sh --audit: Sepia searches and shows, and the API can send or submit nothing.
+ * `fetch: false` only reads what is already known (for a part that is also shown before sign-in).
+ */
+export function useAuditOnly(fetch = true): boolean {
+  return useMe(fetch).data?.auditOnly === true
 }
 
 /** The dashboard, refreshed every 30s while the app is in the foreground (focusManager pauses it otherwise). */

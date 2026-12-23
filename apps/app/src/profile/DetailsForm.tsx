@@ -3,7 +3,7 @@ import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SearchHintsInput } from '@sepia/contracts'
 import { validBirthDate } from '@sepia/core'
-import { api, queryKeys } from '../api'
+import { api, queryKeys, useAuditOnly } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
 import { Button, Field } from '../components/ui'
@@ -34,6 +34,7 @@ const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/
  */
 export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYear' | 'birthDate'; onDone?: () => void; setup?: boolean }) {
   const qc = useQueryClient()
+  const auditOnly = useAuditOnly()
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const [birthYear, setBirthYear] = useState('')
   const [birthDate, setBirthDate] = useState('')
@@ -104,7 +105,8 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
 
   return (
     <View style={{ gap: space.lg }}>
-      {setup ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
+      {/* A full date of birth is only for a site's opt-out form, and an audit submits none. */}
+      {setup || auditOnly ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
         <Field label="Places you lived before" value={pastCities} onChangeText={setPastCities} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
         <Disclosure field="pastCities" />
