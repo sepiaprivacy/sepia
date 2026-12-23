@@ -9,7 +9,7 @@
 // Check the domain before approving: is it the broker's helpdesk, parent company or privacy vendor? A rejected
 // domain's held replies are dropped, and the requests go on as if they had never arrived.
 
-import { applyTransition, linksIn } from '@sepia/agent'
+import { applyTransition, linksIn, tellOutcomes } from '@sepia/agent'
 import { CLOSED, domainMatches, domainOf, linkAllowed, senderAccepted, STATE_WORDS, transition, type Event } from '@sepia/core'
 import { withApproved } from './inbound.ts'
 import { BROKERS } from './views.ts'
@@ -74,7 +74,7 @@ export async function decideSenderDomain(deps: Deps, brokerId: string, rawDomain
       actor: 'system',
       kind: 'reply_released',
       ref: h.ref,
-      summary: `Sepia checked the address ${broker.name}'s reply came from (${domainOf(h.from)}): it is theirs. The reply now counts${h.quote ? `: "${h.quote.slice(0, 160)}"` : ''}.${STATE_WORDS[done.request.state] ? ` ${STATE_WORDS[done.request.state]}` : ''}`,
+      summary: [`Sepia checked the address ${broker.name}'s reply came from (${domainOf(h.from)}): it is theirs. The reply now counts${h.quote ? `: "${h.quote.slice(0, 160)}"` : ''}.`, STATE_WORDS[done.request.state], tellOutcomes(done.outcomes)].filter(Boolean).join(' '),
       data: { messageId: h.id, kind: h.kind },
     })
     // A confirmation link is opened by the agent: wake it.

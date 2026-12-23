@@ -227,9 +227,9 @@ const recordReply = tool({
   }),
   async run({ messageId, kind, quote = '', url }, turn) {
     const item = turn.seen.get(messageId)
-    if (!item) return fail(`Unknown message ${messageId}. Use an id shown by read_inbox.`, `Rejected a classification for an unknown message.`)
-    if (isPeopleSearchRef(item.ref)) return fail(`Message ${messageId} is a people-search confirmation, not a broker reply. Use open_people_search_link.`, 'Rejected a classification of a people-search confirmation email.')
-    if (turn.handled.has(messageId) || turn.deferred.has(messageId) || turn.escalate?.has(messageId)) return fail(`Message ${messageId} is already recorded.`, 'Rejected a duplicate classification.', item.ref)
+    if (!item) return refuse(`Unknown message ${messageId}. Use an id shown by read_inbox.`, `Rejected a classification for an unknown message.`)
+    if (isPeopleSearchRef(item.ref)) return refuse(`Message ${messageId} is a people-search confirmation, not a broker reply. Use open_people_search_link.`, 'Rejected a classification of a people-search confirmation email.')
+    if (turn.handled.has(messageId) || turn.deferred.has(messageId) || turn.escalate?.has(messageId)) return refuse(`Message ${messageId} is already recorded.`, 'Rejected a duplicate classification.', item.ref)
     const problem = quoteProblem(item.mail, kind, quote)
     if (problem) return fail(`Rejected: ${problem}.`, `Your agent's reading of a reply was turned down: its quote did not hold up. It reads the reply again.`, item.ref)
     if (kind === 'unclear' && turn.escalate) {

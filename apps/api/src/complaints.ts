@@ -73,8 +73,11 @@ async function entryFor(deps: Deps, userId: string, request: Request): Promise<E
   }
 }
 
-/** The agent's own reading steps (a second reading, a quote that did not hold up) say nothing about what the company did. */
-const READING_STEP = /^(A reply seems to say that|One reply was not clear|Your agent's reading of a reply)/
+/**
+ * The agent's own reading steps (a second reading, a quote that did not hold up) say nothing about what the company
+ * did. "Rejected a ..." is how a repeated reading was written down before it became an `agent.rejected` event.
+ */
+const READING_STEP = /^(A reply seems to say that|One reply was not clear|Your agent's reading of a reply|Rejected a )/
 const RECORDED = new Set(['letter_sent', 'letter_delivered', 'letter_soft_bounce', 'letter_bounced', 'letter_failed', 'letter_complaint', 'deadline', 'complaint_ready', 'mail_received', 'agent.send_letters', 'agent.record_reply', 'agent.fill_form'])
 
 /** Who signed for the person, when it was not the person: the packet then speaks as that guardian, about them by name. */

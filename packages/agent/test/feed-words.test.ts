@@ -52,6 +52,32 @@ describe('the feed is written for the person', () => {
     expect(wrong.map((e) => [e.kind, (e.data as { tool?: string }).tool])).toEqual([['agent.rejected', 'fill_form']])
   })
 
+  it('a reading of a message that is unknown, a people-search confirmation or already recorded is not in the feed either', async () => {
+    const s = setup({ env: { FORMS_PER_DAY: '0' } })
+    await firstLetters(s, 1)
+    s.advance(DAY)
+    const m = await s.replyFrom('bigbroker', 'We received your request.')
+    const read = call('record_reply', { messageId: m, kind: 'acknowledged', quote: 'We received your request' })
+    s.model.queue(call('read_inbox'), read, read, call('record_reply', { messageId: 'nope', kind: 'unclear' }), say('Done.'))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    const rejected = s.store.events.filter((e) => e.summary.startsWith('Rejected a '))
+    expect(rejected.map((e) => [e.kind, e.summary])).toEqual([['agent.rejected', 'Rejected a duplicate classification.'], ['agent.rejected', 'Rejected a classification for an unknown message.']])
+    expect(s.store.events.filter((e) => e.kind === 'agent.record_reply')).toHaveLength(1)
+  })
+
+  it('a second refusal says once that it goes into the packet, and for whom', async () => {
+    const s = setup({ env: { FORMS_PER_DAY: '0' } })
+    await firstLetters(s, 1)
+    for (const text of ['We refuse your request.', 'We still refuse your request.']) {
+      s.advance(DAY)
+      const m = await s.replyFrom('bigbroker', text)
+      s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'refused', quote: text.replace(/\.$/, '') }), say('Done.'))
+      await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    }
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'complaint_ready' })
+    expect(s.store.events.filter((e) => e.kind === 'agent.record_reply').at(-1)!.summary).toBe('Big Broker replied: they refused ("We still refuse your request"). Added to the complaint packet for the California Privacy Protection Agency.')
+  })
+
   it('every reply kind has words, and none of them is the code for it', () => {
     for (const k of REPLY_KINDS) expect(REPLY_WORDS[k]).not.toMatch(/_|wants /)
     for (const w of Object.values(STATE_WORDS)) expect(w).not.toMatch(/_|—/)

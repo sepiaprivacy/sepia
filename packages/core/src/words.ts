@@ -21,7 +21,10 @@ export const REPLY_WORDS: Record<ReplyKind, string> = {
   unclear: 'not clear what it means',
 }
 
-/** What a request is now, after a reply, in a sentence. Empty where the reply itself says it all. */
+/**
+ * What a request is now, after a reply, in a sentence. Empty where the reply itself says it all, and for the complaint
+ * packet, which `tellOutcomes` (@sepia/agent) names together with its regulator.
+ */
 export const STATE_WORDS: Record<RequestState, string> = {
   draft: '',
   sent: '',
@@ -30,7 +33,7 @@ export const STATE_WORDS: Record<RequestState, string> = {
   form_needed: 'Your agent fills in their web form next.',
   verify_needed: 'Your agent opens their confirmation link next.',
   stuck: 'Sepia could not finish this one.',
-  complaint_ready: 'It goes into your complaint packet.',
+  complaint_ready: '',
   complaint_filed: 'The request is closed: you filed a complaint.',
   bounced: 'The request is closed: their address does not take mail.',
   deleted: 'The request is closed as deleted.',

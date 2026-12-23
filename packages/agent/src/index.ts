@@ -1,7 +1,7 @@
 export { createAgentRunner, TurnHalted, type AgentRunnerDeps, type HaltReason, type PlanStanding } from './runner.ts'
 export { checkBudget, checkScanBudget, describeStop, noteBudgetStop, noteScanShare, CAP_MONTH_MS, CAP_YEAR_MS, SCAN_CAP_EVENT, SCAN_KINDS, SPEND_CAP_EVENT, type Budget, type BudgetStop, type ScanBudget, type SpendReader } from './budget.ts'
 export { createBrowserClient, type BrowserClientOptions } from './browser.ts'
-export { applyEffects, applyTransition, bounceRequest, brokerHasForm, isDeadRecipient, isHeld, sendLetter, LETTER_LABEL, UNCLEAR_OPTIONS, VOUCH_OPTIONS, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
+export { applyEffects, applyTransition, bounceRequest, brokerHasForm, isDeadRecipient, isHeld, sendLetter, tellOutcomes, LETTER_LABEL, UNCLEAR_OPTIONS, VOUCH_OPTIONS, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
 export { createPiHarness, openrouterModel, providerPreferences, type AgentHarness, type HarnessRun, type HarnessResult, type HarnessTool, type PiHarnessOptions, type ProviderPreferences } from './harness.ts'
 export { modelConfigured, modelSettings, type ModelSettings } from './endpoint.ts'
 export { createBrokerDirectory, letterOrder, letterQueue, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
