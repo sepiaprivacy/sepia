@@ -19,7 +19,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
 ---
 
 <Base title="Open-source data broker removal" og="self-host" description="Run Sepia Privacy yourself, free: the same data broker removal agent on your own computer, with your own mailbox and model. Open source on GitHub.">
-  <PageHead label="Self-host · MIT licensed" shape="terminal" title="Run the whole thing yourself. Free." lede="The agent, the letters, the deadline engine and the dashboard are open source under the MIT license. On your own computer, letters go out from your own mailbox and nothing is sent to Sepia. Others still see data: your mail provider carries the letters, and the AI provider you choose sees what the agent reads, unless you run the model on your own computer.">
+  <PageHead shape="terminal" title="Run the whole thing yourself. Free." lede="The agent, the letters, the deadline engine and the dashboard are open source under the MIT license. On your own computer, letters go out from your own mailbox and nothing is sent to Sepia. Others still see data: your mail provider carries the letters, and the AI provider you choose sees what the agent reads, unless you run the model on your own computer.">
     <div class="acts">
       <a class="btn btn--ink" href={REPO_URL} target="_blank" rel="noopener noreferrer"><GitHubMark size={15} />Get it on GitHub</a>
       <a class="btn btn--ghost" {...cta('site-self-host')}>{ctaLabel('Try the hosted audit', 'Join the hosted waitlist')}</a>
@@ -39,7 +39,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
 <span class="c"># 2. first run: writes .env, then lists what to fill in</span>
 <span class="p">$</span> scripts/dev.sh --self
 
-<span class="c"># 3. add your mailbox + model key to .env, run again</span>
+<span class="c"># 3. add your mailbox and model key to .env, run again</span>
 <span class="p">$</span> scripts/dev.sh --self
 <span class="o">Sepia is running</span>
 <span class="o">  Web app      http://localhost:8081</span></code></pre>
@@ -48,33 +48,54 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
       <ol class="steps">
         {steps.map((s, i) => (
           <li>
-            <h3 class="label label--lg">Step {i + 1} / {s.t}</h3>
-            <p class="muted">{s.b}</p>
+            <span class="label num steps__n">{i + 1}</span>
+            <div>
+              <h3 class="h3">{s.t}</h3>
+              <p class="muted">{s.b}</p>
+            </div>
           </li>
         ))}
       </ol>
     </section>
 
-    <section class="qs" aria-labelledby="need">
-      <div>
-        <h2 id="need" class="h2">You’ll need</h2>
-        <ul class="needs">{needs.map((n) => <li>{n}</li>)}</ul>
-      </div>
-      <div class="prose">
-        <h3>Same agent, different trade-offs</h3>
-        <p>Self-hosted Sepia uses the same letters, rules and dashboard as the hosted plans. What you don’t get: the private mailbox we host (you use your own) and our servers running around the clock (your computer has to be awake). One install covers one person. A household can run one install per person on the same computer; the shared household view is a hosted feature. It is a web app; there are no phone apps for either version yet.</p>
-        <h3>What still leaves your computer</h3>
-        <p>Your requests go to the brokers, and your name is searched on people-search sites. Unless you use a local model, broker replies, your details and images of web pages go to OpenRouter and the company behind the model you pick. Nothing goes to us.</p>
-        <h3>What works out of the box, and what does not</h3>
-        <p><strong>Letters and replies</strong> work once your mailbox and model are set. <strong>The people-search audit</strong> searches {audit.count} sites with plain code, but most of those sites turn away the browser inside Docker. To read them, run the browser service on your own computer with a visible browser, and pass each site’s human check yourself when one appears. The guide says how.</p>
-        <p><strong>People-search opt-outs</strong> follow <code>PEOPLE_SEARCH_MODE</code> in your <code>.env</code>: <code>dry_run</code> searches and plans but submits nothing, <code>approve</code> submits only the listings you confirmed. Check which one your file has. Opt-outs and broker web forms are in testing and will fail on some sites. Nothing has run start to finish against real brokers yet, so we can’t tell you a success rate.</p>
-        <p>If you would rather not run Docker, the hosted plan is {single.price.replace('/year', ' a year')}: <a href="/pricing">see plans</a>.</p>
-        <h3>The license, and the name</h3>
-        <p>The code is MIT-licensed: use it, change it, run it for yourself. The name Sepia Privacy and the cuttlefish aren’t part of the license. Running it for yourself as it is, is fine. If you offer a copy to other people, please give it your own name and art.</p>
-        <h3>Contributing</h3>
-        <p>Issues and pull requests are welcome on GitHub, especially corrections to broker contacts, broken forms and the law table. CONTRIBUTING.md in the repository says how, and SECURITY.md says how to report a vulnerability.</p>
-      </div>
-    </section>
+    <div class="rows">
+      <section class="row">
+        <h2 class="h3">What you need</h2>
+        <ul class="rules needs">{needs.map((n) => <li>{n}</li>)}</ul>
+      </section>
+      <section class="row">
+        <h2 class="h3">Same agent, different trade-offs</h2>
+        <div class="prose">
+          <p>Self-hosted Sepia uses the same letters, rules and dashboard as the hosted plans. What you don’t get: the private mailbox we host (you use your own) and our servers running around the clock (your computer has to be awake). One install covers one person. A household can run one install per person on the same computer; the shared household view is a hosted feature. It is a web app; there are no phone apps for either version yet.</p>
+        </div>
+      </section>
+      <section class="row">
+        <h2 class="h3">What still leaves your computer</h2>
+        <div class="prose">
+          <p>Your requests go to the brokers, and your name is searched on people-search sites. Unless you use a local model, broker replies, your details and images of web pages go to OpenRouter and the company behind the model you pick. Nothing goes to us.</p>
+        </div>
+      </section>
+      <section class="row">
+        <h2 class="h3">What works out of the box, and what does not</h2>
+        <div class="prose">
+          <p><strong>Letters and replies</strong> work once your mailbox and model are set. <strong>The people-search audit</strong> searches {audit.count} sites with plain code, but most of those sites turn away the browser inside Docker. To read them, run the browser service on your own computer with a visible browser, and pass each site’s human check yourself when one appears. The guide says how.</p>
+          <p><strong>People-search opt-outs</strong> follow <code>PEOPLE_SEARCH_MODE</code> in your <code>.env</code>: <code>dry_run</code> searches and plans but submits nothing, <code>approve</code> submits only the listings you confirmed. Check which one your file has. Opt-outs and broker web forms are in testing and will fail on some sites. Nothing has run start to finish against real brokers yet, so we can’t tell you a success rate.</p>
+          <p>If you would rather not run Docker, the hosted plan is {single.price.replace('/year', ' a year')}: <a href="/pricing">see plans</a>.</p>
+        </div>
+      </section>
+      <section class="row">
+        <h2 class="h3">The license, and the name</h2>
+        <div class="prose">
+          <p>The code is MIT-licensed: use it, change it, run it for yourself. The name Sepia Privacy and the cuttlefish aren’t part of the license. Running it for yourself as it is, is fine. If you offer a copy to other people, please give it your own name and art.</p>
+        </div>
+      </section>
+      <section class="row">
+        <h2 class="h3">Contributing</h2>
+        <div class="prose">
+          <p>Issues and pull requests are welcome on GitHub, especially corrections to broker contacts, broken forms and the law table. CONTRIBUTING.md in the repository says how, and SECURITY.md says how to report a vulnerability.</p>
+        </div>
+      </section>
+    </div>
   </div>
 
   <Cta title="Rather not run Docker?" body={WAITLIST ? 'We plan to open the hosted version in early 2027 and to email you once when sign-ups open.' : `The hosted audit is free and searches ${audit.count} people-search sites, with screenshots of what it finds.`} secondary={{ href: REPO_URL, label: 'GitHub' }} />
@@ -87,12 +108,22 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
   .qs > * { min-width: 0; }
   .qs .lede { margin-top: 14px; }
   @media (min-width: 1000px) { .qs { grid-template-columns: 7fr 5fr; gap: 72px; } }
-  .term { margin: 28px 0 14px; border-radius: 8px; padding: 24px; font: 0.8125rem/1.75 var(--f-mono); overflow-x: auto; white-space: pre; }
+  .term { margin: 28px 0 14px; border-radius: 8px; padding: 24px; font-size: 0.8125rem; line-height: 1.75; overflow-x: auto; white-space: pre; }
+  @media (max-width: 599px) {
+    .term { padding: 20px; font-size: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .acts .btn { flex: 1 1 auto; }
+  }
   .term .c { color: var(--on-ink-faint); }
-  .term .p { color: #b07a55; user-select: none; }
+  .term .p { color: var(--sepia-on-ink); user-select: none; }
   .term .o { color: var(--on-ink); }
-  .steps { list-style: none; display: grid; gap: 28px; align-content: start; }
+  .steps { list-style: none; display: grid; gap: 0; align-content: start; }
+  .steps li { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: baseline; padding: 20px 0; border-top: 1px solid var(--line); }
+  .steps__n { color: var(--sepia); }
   .steps p { margin-top: 8px; }
-  .needs { list-style: none; margin-top: 24px; }
-  .needs li { padding: 12px 0; border-top: 1px dashed var(--line); }
+  /* One question per row: the heading on the left, the full answer beside it. */
+  .row { display: grid; gap: 16px; padding: 32px 0; border-top: 1px solid var(--line); }
+  .rows .prose { max-width: 40em; }
+  .needs { max-width: 40em; }
+  .needs > li:first-child { border-top: 0; padding-top: 0; }
+  @media (min-width: 900px) { .row { grid-template-columns: 5fr 7fr; gap: 72px; padding: 44px 0; } }
 </style>

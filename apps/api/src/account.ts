@@ -555,8 +555,8 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
         .send({
           from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
           to: login.email,
-          subject: 'Your Sepia account is deleted. Your subscription still needs cancelling',
-          text: `Your Sepia account and its data are deleted.\n\n${subscription.message}\n\nWe no longer hold your details, so we cannot cancel it for you and will not write to you again.`,
+          subject: 'Your Sepia Privacy account is deleted. Your subscription still needs canceling',
+          text: `Your Sepia Privacy account and its data are deleted.\n\n${subscription.message}\n\nWe no longer hold your details, so we cannot cancel it for you and will not write to you again.`,
         })
         .catch((err) => deps.log.warn('subscription notice not sent', { err }))
     }

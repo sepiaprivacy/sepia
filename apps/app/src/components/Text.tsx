@@ -1,4 +1,4 @@
-import { StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
+import { Platform, StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
 import { useTheme } from '../theme/ThemeProvider'
 import { familyFor, MONO_VARIANTS, type, type TypeVariant } from '../theme/tokens'
 
@@ -27,9 +27,15 @@ export function Text({ variant = 'body', tone = 'ink', color, center, mono, styl
   return (
     <RNText
       role={isHeading ? 'heading' : undefined}
-      maxFontSizeMultiplier={maxFontSizeMultiplier ?? (variant === 'display' || variant === 'number' ? 1.6 : 2.2)}
+      maxFontSizeMultiplier={maxFontSizeMultiplier ?? (variant === 'figure' ? 1.2 : variant === 'display' || variant === 'number' ? 1.6 : 2.2)}
       style={[type[variant], { color: color ?? toneColor }, center && { textAlign: 'center' }, style, { fontFamily, fontWeight: 'normal' }]}
       {...rest}
     />
   )
 }
+
+/** A letter is a plain email: its lines run full, as they would in a mail client, never evened out by the browser. */
+export const fullLines = (Platform.OS === 'web' ? { textWrap: 'wrap' } : {}) as TextStyle
+
+/** Headings break into even lines on the web, as on the site. Phones have no equivalent and ignore it. */
+export const balanced = (Platform.OS === 'web' ? { textWrap: 'balance' } : {}) as TextStyle

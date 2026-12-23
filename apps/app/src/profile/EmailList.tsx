@@ -1,16 +1,14 @@
 import { useState } from 'react'
 import { Pressable, View } from 'react-native'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AddEmailInput } from '@sepia/contracts'
 import { api, queryKeys, useMe, type Me } from '../api'
 import { useSession } from '../auth/session'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
-import { Button, Field } from '../components/ui'
+import { Button, Chip, Field, Row, Rows } from '../components/ui'
 import { haptics } from '../lib/haptics'
-import { useTheme } from '../theme/ThemeProvider'
-import { radius, space } from '../theme/tokens'
+import { space } from '../theme/tokens'
 
 const valid = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).success
 
@@ -22,7 +20,6 @@ const valid = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).succ
  * `signInOffer`: show "Use my sign-in email". Only for your own profile: a dependent's letters are not about you.
  */
 export function EmailList({ signInOffer }: { signInOffer: boolean }) {
-  const { c } = useTheme()
   const qc = useQueryClient()
   const session = useSession()
   const me = useMe()
@@ -61,51 +58,55 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
   const error = [remove.error, resend.error, inLetters.error].find((e) => e instanceof Error) as Error | undefined
 
   return (
-    <View style={{ gap: space.md }}>
-      {emails.length ? (
-        <View style={{ gap: space.sm }}>
-          {emails.map((e) => {
+    <View style={{ gap: space.xl }}>
+      {emails.length || offerSignIn ? (
+        <Rows>
+          {emails.map((e, i) => {
             const isSignIn = signInOffer && e.address === signInEmail
+            const state = !e.verifiedAt ? 'Not confirmed' : e.letters === false ? 'Left out' : 'In letters'
             return (
-              <View key={e.address} style={{ padding: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, gap: space.sm }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-                  {/* The tick means "in your letters", so an address left out of them does not carry it. */}
-                  <Ionicons name={!e.verifiedAt ? 'time-outline' : e.letters === false ? 'remove-circle-outline' : 'checkmark-circle'} size={22} color={!e.verifiedAt ? c.warn : e.letters === false ? c.faint : c.group.removed} />
-                  <View style={{ flex: 1 }}>
-                    <Text variant="bodyStrong" numberOfLines={1} selectable>
-                      {e.address}
-                    </Text>
-                    <Text variant="caption" tone="muted">
-                      {e.verifiedAt
-                        ? e.letters === false
-                          ? `${isSignIn ? 'Your sign-in email' : 'Confirmed'} · not in letters, so no broker is told it`
-                          : isSignIn
-                            ? 'Your sign-in email · listed in your letters'
-                            : 'Confirmed · listed in letters'
-                        : sent === e.address
-                          ? 'A new confirmation link is on its way. Check that inbox.'
-                          : 'Not in letters yet: open the confirmation link we sent to this address'}
-                    </Text>
+              <Row
+                key={e.address}
+                label={e.address}
+                selectable
+                last={i === emails.length - 1 && !offerSignIn}
+                detail={
+                  e.verifiedAt
+                    ? e.letters === false
+                      ? `${isSignIn ? 'Your sign-in email' : 'Confirmed'}. No broker is told it.`
+                      : isSignIn
+                        ? 'Your sign-in email. Listed in your letters.'
+                        : 'Confirmed. Listed in letters.'
+                    : sent === e.address
+                      ? 'A new confirmation link is on its way. Check that inbox.'
+                      : 'Not in letters yet: open the confirmation link we sent to this address.'
+                }
+                trailing={
+                  <View style={{ paddingTop: 4 }}>
+                    <Chip label={state} tone={!e.verifiedAt ? 'warn' : e.letters === false ? 'neutral' : 'good'} />
                   </View>
+                }
+              >
+                <View style={{ flexDirection: 'row', gap: space.xl, flexWrap: 'wrap', marginTop: -space.sm, marginBottom: -space.sm }}>
+                  {!e.verifiedAt ? <TextAction label="Send the link again" busy={busy === e.address && resend.isPending} disabled={!!busy} onPress={() => resend.mutate(e.address)} /> : null}
+                  {e.verifiedAt ? <TextAction label={e.letters === false ? 'Put in letters' : 'Leave out of letters'} busy={busy === e.address && inLetters.isPending} disabled={!!busy} onPress={() => inLetters.mutate({ address: e.address, letters: e.letters === false })} /> : null}
+                  <TextAction label="Remove" accessibilityLabel={`Remove ${e.address}`} busy={busy === e.address && remove.isPending} disabled={!!busy} onPress={() => remove.mutate(e.address)} />
                 </View>
-                <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-                  {!e.verifiedAt ? <Button label="Send the link again" size="sm" variant="secondary" icon="mail-outline" loading={busy === e.address && resend.isPending} disabled={!!busy} onPress={() => resend.mutate(e.address)} /> : null}
-                  {e.verifiedAt ? (
-                    <Button
-                      label={e.letters === false ? 'Put in letters' : 'Leave out of letters'}
-                      size="sm"
-                      variant="ghost"
-                      loading={busy === e.address && inLetters.isPending}
-                      disabled={!!busy}
-                      onPress={() => inLetters.mutate({ address: e.address, letters: e.letters === false })}
-                    />
-                  ) : null}
-                  <Button label="Remove" size="sm" variant="ghost" icon="close" accessibilityLabel={`Remove ${e.address}`} loading={busy === e.address && remove.isPending} disabled={!!busy} onPress={() => remove.mutate(e.address)} />
-                </View>
-              </View>
+              </Row>
             )
           })}
-        </View>
+          {offerSignIn ? (
+            <Row
+              role="button"
+              label={`List ${signInEmail}`}
+              detail="Your sign-in email is not in your letters unless you add it. No confirmation needed."
+              value={add.isPending ? 'Adding' : 'Add'}
+              accessibilityLabel={`List my sign-in email ${signInEmail} in my letters`}
+              onPress={() => (add.isPending ? undefined : add.mutate(signInEmail))}
+              last
+            />
+          ) : null}
+        </Rows>
       ) : null}
       {error ? (
         <Text variant="caption" tone="danger" role="alert">
@@ -113,27 +114,7 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
         </Text>
       ) : null}
 
-      {offerSignIn ? (
-        <Pressable
-          role="button"
-          accessibilityLabel={`List my sign-in email ${signInEmail} in my letters`}
-          disabled={add.isPending}
-          onPress={() => add.mutate(signInEmail)}
-          style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, borderWidth: 1, borderStyle: 'dashed', borderColor: c.lineStrong, backgroundColor: pressed || hovered ? c.sunken : 'transparent' })}
-        >
-          <Ionicons name="add-circle-outline" size={22} color={c.brand} />
-          <View style={{ flex: 1 }}>
-            <Text variant="bodyStrong" numberOfLines={1}>
-              List {signInEmail}
-            </Text>
-            <Text variant="caption" tone="muted">
-              Your sign-in email is not in your letters unless you add it. No confirmation needed.
-            </Text>
-          </View>
-        </Pressable>
-      ) : null}
-
-      <View style={{ gap: space.sm }}>
+      <View style={{ gap: space.md }}>
         <Field
           label={emails.length || offerSignIn ? 'Add another email' : 'Email address'}
           value={draft}
@@ -148,8 +129,19 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
           error={duplicate ? 'Already added.' : add.error instanceof Error ? add.error.message : null}
         />
         <Disclosure field="emails" />
-        <Button label="Add and send confirmation" icon="add" variant="secondary" size="sm" disabled={!canAdd} loading={add.isPending} onPress={() => add.mutate(draft.trim())} style={{ alignSelf: 'flex-start' }} />
+        <Button label="Add and send confirmation" variant="secondary" disabled={!canAdd} loading={add.isPending} onPress={() => add.mutate(draft.trim())} style={{ alignSelf: 'flex-start' }} />
       </View>
     </View>
+  )
+}
+
+/** A small thing to do to the line above it: underlined words, not one more button. */
+function TextAction({ label, onPress, busy, disabled, accessibilityLabel }: { label: string; onPress: () => void; busy: boolean; disabled: boolean; accessibilityLabel?: string }) {
+  return (
+    <Pressable role="button" accessibilityLabel={accessibilityLabel ?? label} aria-busy={busy} disabled={disabled} onPress={onPress} style={{ minHeight: 44, justifyContent: 'center', opacity: disabled ? 0.5 : 1 }}>
+      <Text variant="caption" style={{ textDecorationLine: 'underline' }}>
+        {label}
+      </Text>
+    </Pressable>
   )
 }

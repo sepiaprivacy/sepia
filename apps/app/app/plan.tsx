@@ -4,16 +4,16 @@ import { router, Stack } from 'expo-router'
 import type { BillingStatus } from '@sepia/contracts'
 import { useAuditOnly } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
-import { billing, PLAN_RANK, type PaidPlan } from '../src/billing'
-import { sourceHere, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
+import { billing, PLAN_RANK, shortPrice, type PaidPlan } from '../src/billing'
+import { sourceHere, sourceAt, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
-import { Button, Card, Loading, Notice, SectionTitle } from '../src/components/ui'
+import { ArrowLink, Button, Loading, Notice, Section } from '../src/components/ui'
 import { config } from '../src/lib/config'
 import { longDate } from '../src/lib/format'
 import { AUDIT_ONLY_NOTE } from '../src/lib/words'
-import { space } from '../src/theme/tokens'
 import { useTheme } from '../src/theme/ThemeProvider'
+import { space } from '../src/theme/tokens'
 
 const NAME: Record<'free' | PaidPlan, string> = { free: 'Free audit', sepia: 'Sepia Privacy', family: 'Sepia Family' }
 
@@ -27,8 +27,8 @@ function describe(s: BillingStatus): { headline: string; detail: string; warn?: 
     if (s.status === 'refunded') return { headline: 'No plan', detail: 'Your plan was refunded. The free audit continues.' }
     return { headline: 'Free audit', detail: 'Sepia searches people-search sites and shows what it finds. It sends no letters and no opt-outs. Removal needs a plan.' }
   }
-  if (s.status === 'billing_issue') return { headline: NAME[s.plan], detail: `A payment failed. Update it in ${where}${until ? `: your plan stays on until ${until}` : ''}.`, warn: true }
-  if (s.status === 'cancelled' || s.status === 'paused' || !s.willRenew) return { headline: NAME[s.plan], detail: until ? `Cancelled. It stays on until ${until} and does not renew.` : 'Cancelled. It does not renew.' }
+  if (s.status === 'billing_issue') return { headline: NAME[s.plan], detail: `A payment failed. Update it ${sourceAt(s.source ?? 'other')}${until ? `: your plan stays on until ${until}` : ''}.`, warn: true }
+  if (s.status === 'cancelled' || s.status === 'paused' || !s.willRenew) return { headline: NAME[s.plan], detail: until ? `Canceled. It stays on until ${until} and does not renew.` : 'Canceled. It does not renew.' }
   return { headline: NAME[s.plan], detail: `${s.period === 'monthly' ? 'Monthly' : 'Yearly'}${until ? `, renews ${until}` : ''}. Billed through ${where}.` }
 }
 
@@ -75,11 +75,10 @@ export default function PlanScreen() {
       setNote({ tone: 'brand', text: s.plan !== 'free' ? `Restored: ${NAME[s.plan]}.` : 'No purchase was found for this account.' })
     })
 
-  const back = <Button label="Back" variant="secondary" size="sm" onPress={() => (router.canGoBack() ? router.back() : router.replace('/settings'))} />
   if (config.mode === 'self') {
     return (
-      <Screen width="column" title="Plan" right={back}>
-        <Notice icon="server-outline">You run Sepia yourself. There are no plans and nothing to pay. {auditOnly ? AUDIT_ONLY_NOTE : 'Everything the software can do is on. The cost is your own mailbox and your own AI key.'}</Notice>
+      <Screen width="column" topInset={false} title="Plan">
+        <Notice>You run Sepia yourself. There are no plans and nothing to pay{auditOnly ? `. ${AUDIT_ONLY_NOTE}` : ': everything the software can do is on. The cost is your own mailbox and your own AI key.'}</Notice>
       </Screen>
     )
   }
@@ -96,99 +95,95 @@ export default function PlanScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'Plan' }} />
-      <Screen width="column" title="Your plan" right={back}>
+      <Screen width="column" topInset={false} title="Your plan">
         {beta ? (
-          <>
-            <Card style={{ gap: space.sm }}>
-              <Text variant="headline">Free during the beta</Text>
-              <Text tone="muted">Removal is on for your account and nothing is charged. When paid plans start we ask first, and nothing already done is undone.</Text>
-            </Card>
-            <Button label="See what each plan will include" variant="secondary" icon="open-outline" onPress={() => router.push('/pricing')} style={{ alignSelf: 'flex-start' }} />
-          </>
+          <Section title="Free during the beta">
+            <Text tone="muted">Removal is on for your account and nothing is charged. When paid plans start we ask first, and nothing already done is undone.</Text>
+            <ArrowLink label="See what each plan will include" onPress={() => router.push('/pricing')} />
+          </Section>
         ) : (
           <>
-            <Card style={{ gap: space.sm, borderColor: d.warn ? c.warn : c.line }}>
-              <Text variant="micro" tone="faint">
-                NOW
-              </Text>
-              <Text variant="headline">{d.headline}</Text>
-              <Text tone={d.warn ? 'warn' : 'muted'}>{d.detail}</Text>
+            <Section title={d.headline}>
+              <Text tone={d.warn ? 'ink' : 'muted'}>{d.detail}</Text>
               {s.pending ? (
-                <Text variant="caption" tone="faint">
+                <Text variant="callout" tone="muted">
                   Changes to {NAME[s.pending.plan]}
                   {s.pending.period ? `, ${s.pending.period}` : ''} at the next renewal.
                 </Text>
               ) : null}
-              <Text variant="caption" tone="faint">
+              <Text variant="callout" tone="muted">
                 Removal (letters, forms and opt-outs) is {s.removal ? 'on' : 'off'} for this profile.
               </Text>
-            </Card>
-            {note ? <Notice tone={note.tone} icon={note.tone === 'brand' ? 'checkmark-circle-outline' : 'alert-circle-outline'}>{note.text}</Notice> : null}
+            </Section>
+            {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
 
             {s.coveredBy === 'household' ? null : (
-              <View>
-                <SectionTitle title={paid ? 'Change plan' : 'Choose a plan'} />
+              <Section title={paid ? 'Change plan' : 'Choose a plan'}>
                 {elsewhere ? (
-                  <Notice icon="swap-horizontal-outline">This plan was bought in {SOURCE_NAME[s.source!]}. Change it there, so you are not charged twice.</Notice>
+                  <Notice>This plan was bought {sourceAt(s.source!)}. Change it there, so you are not charged twice.</Notice>
                 ) : !hasPrices ? (
-                  <Notice tone="warn" icon="alert-circle-outline">
-                    Plans cannot be bought on this device yet. Your audit and everything already done stay as they are.
-                  </Notice>
+                  <Notice tone="warn">Plans cannot be bought on this device yet. Your audit and everything already done stay as they are.</Notice>
                 ) : (
-                  <View style={{ gap: space.md }}>
-                    {(['sepia', 'family'] as const).map((id) => {
+                  <>
+                    {(['sepia', 'family'] as const).map((id, i) => {
                       const p = store.get(id)
                       const price = p?.yearly
                       const current = s.plan === id && s.period === 'yearly'
                       // The same plan on another period (an older purchase): the yearly one replaces it.
                       const label = current ? 'Your plan' : !price ? 'Not available here yet' : !paid ? `Choose ${NAME[id]}` : s.plan === id ? 'Switch to yearly' : PLAN_RANK[id] > PLAN_RANK[s.plan] ? `Upgrade to ${NAME[id]}` : `Switch to ${NAME[id]}`
                       return (
-                        <Card key={id} style={{ gap: space.sm }}>
+                        <View key={id} style={{ gap: space.md, paddingBottom: space.xl, borderBottomWidth: i === 0 ? 1 : 0, borderBottomColor: c.line, marginBottom: i === 0 ? space.md : 0 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md, flexWrap: 'wrap' }}>
-                            <Text variant="headline">{NAME[id]}</Text>
-                            <Text variant="bodyStrong">{price ? `${price.price} / year` : (p?.price ?? '')}</Text>
+                            <Text variant="bodyStrong">{NAME[id]}</Text>
+                            <Text variant="number">
+                              {price ? shortPrice(price.price) : (p?.price ?? '')}
+                              {price ? (
+                                <Text variant="micro" tone="muted">
+                                  {'  '}per year
+                                </Text>
+                              ) : null}
+                            </Text>
                           </View>
                           <Text variant="callout" tone="muted">
-                            {p?.tagline} {p?.people ? `· ${p.people}` : ''}
+                            {p?.tagline} {p?.people && id === 'family' ? `${p.people}.` : ''}
                           </Text>
-                          <Button label={label} variant={current || !price ? 'secondary' : 'primary'} disabled={current || !price} loading={busy === id} onPress={() => void buy(id)} style={{ alignSelf: 'flex-start' }} />
-                        </Card>
+                          <Button label={label} variant={current || !price || (!paid && id === 'family') ? 'secondary' : 'primary'} disabled={current || !price} loading={busy === id} onPress={() => void buy(id)} style={{ alignSelf: 'flex-start' }} />
+                        </View>
                       )
                     })}
-                    <Text variant="caption" tone="faint">
+                    <Text variant="caption" tone="muted">
                       {Platform.OS === 'ios'
                         ? 'Payment is charged to your Apple ID. A plan renews until you cancel it, at least 24 hours before the period ends.'
                         : Platform.OS === 'android'
                           ? 'Payment is charged to your Google account. A plan renews until you cancel it in Google Play.'
                           : 'A plan renews until you cancel it. You can cancel here at any time.'}
                     </Text>
-                  </View>
+                  </>
                 )}
-              </View>
+                <ArrowLink label="Compare every feature" onPress={() => router.push('/pricing')} />
+              </Section>
             )}
 
-            <View>
-              <SectionTitle title="Cancel, restore" />
-              <Card style={{ gap: space.md }}>
-                {paid || s.managementUrl ? (
-                  <>
-                    <Text variant="callout" tone="muted">
-                      Cancelling takes one step, in {SOURCE_NAME[s.source ?? sourceHere()]}, where the plan was bought. It stays on until the period you paid for ends. What Sepia already did stays done, and your letters and proof stay yours to export.
-                    </Text>
-                    <Button label="Manage or cancel subscription" icon="open-outline" variant="secondary" loading={busy === 'manage'} onPress={() => void run('manage', b.manage)} style={{ alignSelf: 'flex-start' }} />
-                  </>
-                ) : (
+            <Section title="Cancel">
+              {paid || s.managementUrl ? (
+                <>
                   <Text variant="callout" tone="muted">
-                    You have no subscription, so there is nothing to cancel.
+                    Canceling takes one step, {sourceAt(s.source ?? sourceHere())}, where the plan was bought. It stays on until the period you paid for ends. What Sepia already did stays done, and your letters and proof stay yours to export.
                   </Text>
-                )}
+                  <Button label="Manage or cancel subscription" size="sm" variant="secondary" loading={busy === 'manage'} onPress={() => void run('manage', b.manage)} style={{ alignSelf: 'flex-start' }} />
+                </>
+              ) : (
                 <Text variant="callout" tone="muted">
-                  Bought a plan before, on another device or after reinstalling? Restore it to this account.
+                  You have no subscription, so there is nothing to cancel.
                 </Text>
-                <Button label="Restore purchases" icon="refresh" variant="ghost" loading={busy === 'restore'} onPress={() => void restore()} style={{ alignSelf: 'flex-start' }} />
-              </Card>
-            </View>
-            <Button label="Compare every feature" variant="ghost" size="sm" icon="open-outline" onPress={() => router.push('/pricing')} style={{ alignSelf: 'flex-start' }} />
+              )}
+            </Section>
+            <Section title="Restore">
+              <Text variant="callout" tone="muted">
+                Bought a plan before, on another device or after reinstalling? Restore it to this account.
+              </Text>
+              <Button label="Restore purchases" size="sm" variant="secondary" loading={busy === 'restore'} onPress={() => void restore()} style={{ alignSelf: 'flex-start' }} />
+            </Section>
           </>
         )}
       </Screen>

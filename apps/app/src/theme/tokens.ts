@@ -27,11 +27,13 @@ export interface Palette {
   accentInk: string
   /** Hover fill for the primary action. */
   accentSoft: string
-  /** Sepia: highlights, links, selection, quiet emphasis. */
+  /** Sepia: dots, references, links, focus rings, selection. */
   brand: string
+  /** What is picked, or needs a second look: a quiet fill, never a second accent. */
   brandSoft: string
   danger: string
   dangerSoft: string
+  /** Something to look at. The accent again: there is one. */
   warn: string
   overlay: string
   group: Record<Group, string>
@@ -52,20 +54,22 @@ export const light: Palette = {
   accentInk: brand.onInk,
   accentSoft: brand.ink3,
   brand: brand.sepia,
-  brandSoft: '#E8DED2',
+  brandSoft: brand.paper2,
   danger: brand.alert,
   dangerSoft: '#EEDDD6',
-  warn: '#85581A',
+  warn: brand.sepia,
   overlay: 'rgba(31,27,24,0.45)',
+  // Status dots and the progress bar. One accent, so what is under way is a step of ink (as in the site's dashboard
+  // drawing); green, sepia and red are kept for what the person should notice. Every step is 3:1 or more on paper.
   group: {
     removed: brand.success,
-    waiting: '#3C5F80',
-    queued: '#6A625B',
-    working: '#5B5F8A',
-    needs_you: '#8A5A1E',
+    waiting: '#6E665F',
+    queued: '#8F8780',
+    working: '#4F4741',
+    needs_you: brand.sepia,
     stuck: brand.alert,
-    closed: '#5C6670',
-    off: '#7A736C',
+    closed: '#7D756E',
+    off: '#8F8780',
   },
 }
 
@@ -87,21 +91,21 @@ export const dark: Palette = {
   accent: brand.paper,
   accentInk: brand.ink,
   accentSoft: brand.paper2,
-  brand: '#C99B76',
-  brandSoft: '#3A2F27',
+  brand: brand.sepiaOnInk,
+  brandSoft: brand.ink3,
   danger: '#E8907E',
   dangerSoft: '#3D2620',
-  warn: '#D9AE6A',
+  warn: brand.sepiaOnInk,
   overlay: 'rgba(0,0,0,0.6)',
   group: {
     removed: '#7DBF9C',
-    waiting: '#8FB0D6',
-    queued: '#ADA79F',
-    working: '#A9ADDA',
-    needs_you: '#D9AE6A',
+    waiting: '#A39D95',
+    queued: '#7F7871',
+    working: '#D0CAC0',
+    needs_you: brand.sepiaOnInk,
     stuck: '#E8907E',
-    closed: '#A3ADB8',
-    off: '#958F88',
+    closed: '#928B84',
+    off: '#7F7871',
   },
 }
 
@@ -127,6 +131,8 @@ export const fonts = {
 
 /** Type scale, after the site: headings in Geist 500 with tight tracking, labels in Geist Mono caps. */
 export const type = {
+  /** The one figure a page is about, set large as on the site. */
+  figure: { fontSize: 104, lineHeight: 104, fontWeight: '500' as const, letterSpacing: -5, fontVariant: ['tabular-nums' as const] },
   display: { fontSize: 36, lineHeight: 40, fontWeight: '500' as const, letterSpacing: -1 },
   title: { fontSize: 28, lineHeight: 32, fontWeight: '500' as const, letterSpacing: -0.7 },
   headline: { fontSize: 19, lineHeight: 24, fontWeight: '500' as const, letterSpacing: -0.2 },
@@ -157,3 +163,7 @@ export function familyFor(weight: string | number | undefined, mono = false): st
 export const breakpoints = { wide: 900, xwide: 1200 } as const
 export const maxContentWidth = 1120
 export const maxColumnWidth = 560
+/** Pages made of sections: a heading column and a text column beside it on wide screens. */
+export const maxSectionWidth = 920
+/** One column of text: a letter, a question. */
+export const maxReadingWidth = 680

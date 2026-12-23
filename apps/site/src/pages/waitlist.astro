@@ -2,6 +2,7 @@
 // The waitlist as a page: where every sign-up CTA links (the dialog opens over the page instead when JavaScript runs),
 // and where the API sends a form post made without JavaScript: #joined, #invalid or #busy shows by :target.
 import Base from '../layouts/Base.astro'
+import Mark from '../components/Mark.astro'
 import WaitlistForm from '../components/WaitlistForm.astro'
 import { WAITLIST, links } from '../lib/site'
 ---
@@ -12,7 +13,13 @@ import { WAITLIST, links } from '../lib/site'
       {WAITLIST ? (
         <>
           <div class="wlp__form">
-            <p id="joined" class="wlp__flag" tabindex="-1"><strong>You’re on the list.</strong> We plan to email you once, when sign-ups open.</p>
+            <div id="joined" class="wlp__joined ink" tabindex="-1">
+              <Mark size={34} />
+              <div>
+                <p class="h2">You’re on the list.</p>
+                <p class="wlp__joined-b">We plan to send one email, when sign-ups open. Until then, nothing.</p>
+              </div>
+            </div>
             <p id="invalid" class="wlp__flag" tabindex="-1">That email address didn’t look right. Try again.</p>
             <p id="busy" class="wlp__flag" tabindex="-1">Too many sign-ups from this network. Try again in a little while.</p>
             <WaitlistForm id="wlp" source="site-waitlist" />
@@ -38,14 +45,18 @@ import { WAITLIST, links } from '../lib/site'
   .wlp .h1 { max-width: 12em; }
   .wlp__form { width: 100%; max-width: 38rem; display: grid; gap: 12px; }
   .wlp__form :global(form) { border: 1px solid var(--line); border-radius: 6px; }
-  .wlp__flag { display: none; font-size: 0.9375rem; line-height: 1.5; padding: 12px 14px; border-radius: 4px; background: var(--paper-2); }
+  .wlp__flag { display: none; font-size: 0.9375rem; line-height: 1.5; color: var(--alert); outline: none; }
   .wlp__flag:target { display: block; }
-  .wlp__flag strong { font-weight: 500; }
+  /* The same ink confirmation the form gives with JavaScript. */
+  .wlp__joined { display: none; min-height: 420px; padding: 34px 40px 38px; border-radius: 6px; outline: none; }
+  .wlp__joined:target { display: flex; flex-direction: column; justify-content: space-between; }
+  .wlp__joined > :global(svg) { margin-left: -7px; }
+  .wlp__joined-b { margin-top: 12px; font-size: 0.9375rem; color: var(--on-ink-muted); }
   /* Back from a form post without JavaScript: once joined, the form has done its job. */
   #joined:target ~ :global(form) { display: none; }
   .wlp__panel { position: relative; min-height: 320px; }
   .wlp__panel canvas { position: absolute; inset: 0; }
-  @media (min-width: 900px) { .wlp { grid-template-columns: 1fr 1fr; } .wlp__copy { padding-right: 56px; } }
+  @media (min-width: 900px) { .wlp { grid-template-columns: 1fr 1fr; } .wlp__copy { padding: 120px 56px 56px var(--edge); } }
 </style>
 
 <script>

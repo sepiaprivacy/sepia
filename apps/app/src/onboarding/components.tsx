@@ -1,15 +1,19 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
 import { Button, type ButtonProps } from '../components/ui'
-import { Text } from '../components/Text'
+import { balanced, fullLines, Text } from '../components/Text'
+import { Sepia, type SepiaPose } from '../guide/Sepia'
 import { haptics } from '../lib/haptics'
-import { useTheme } from '../theme/ThemeProvider'
-import { maxColumnWidth, radius, space } from '../theme/tokens'
+import { useLayout, useTheme } from '../theme/ThemeProvider'
+import { maxColumnWidth, space } from '../theme/tokens'
 
-/** Thin sepia progress rule with the phase name, plus a back chevron. */
+/** The column every step is set in, header included, so all edges line up. */
+export const stepColumn = { width: '100%', maxWidth: maxColumnWidth + space.xl * 2, alignSelf: 'center', paddingHorizontal: space.xl } as const
+
+/** Back, the phase name, and one thin rule that fills as setup goes on. */
 export function ProgressHeader({ progress, phase, onBack }: { progress: number; phase: string; onBack?: () => void }) {
   const { c } = useTheme()
   const reduced = useReducedMotion()
@@ -19,72 +23,65 @@ export function ProgressHeader({ progress, phase, onBack }: { progress: number; 
   }, [progress, w, reduced])
   const bar = useAnimatedStyle(() => ({ width: `${Math.round(w.value * 1000) / 10}%` }))
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, height: 48 }}>
-      <Pressable
-        onPress={onBack}
-        disabled={!onBack}
-        role="button"
-        accessibilityLabel="Back"
-        aria-hidden={!onBack}
-        hitSlop={12}
-        style={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center', opacity: onBack ? 1 : 0 }}
-      >
-        <Ionicons name="chevron-back" size={24} color={c.muted} />
-      </Pressable>
-      <View style={{ flex: 1 }}>
-        <View
-          style={{ height: 4, borderRadius: 4, backgroundColor: c.line, overflow: 'hidden' }}
-          role="progressbar"
-          accessibilityLabel={`${phase}, ${Math.round(progress * 100)} percent`}
-          aria-valuenow={Math.round(progress * 100)}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <Animated.View style={[{ height: 4, borderRadius: 4, backgroundColor: c.brand }, bar]} />
-        </View>
+    <View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 48 }}>
+        {onBack ? (
+          <Pressable onPress={onBack} role="button" accessibilityLabel="Back" style={{ width: 44, height: 44, marginLeft: -12, alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name="arrow-back" size={20} color={c.ink} />
+          </Pressable>
+        ) : (
+          <View />
+        )}
+        <Text variant="micro" tone="muted" maxFontSizeMultiplier={1.3}>
+          {phase}
+        </Text>
       </View>
-      <Text variant="micro" tone="faint" style={{ minWidth: 32, textAlign: 'right', textTransform: 'uppercase' }} maxFontSizeMultiplier={1.3}>
-        {phase}
-      </Text>
+      <View
+        style={{ height: 2, backgroundColor: c.line }}
+        role="progressbar"
+        accessibilityLabel={`${phase}, ${Math.round(progress * 100)} percent`}
+        aria-valuenow={Math.round(progress * 100)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        <Animated.View style={[{ height: 2, backgroundColor: c.brand }, bar]} />
+      </View>
     </View>
   )
 }
 
-/** One onboarding screen: scrolling content in a centred column, the CTA pinned to the bottom. */
-export function Step({ children, footer, center = false }: { children: ReactNode; footer?: ReactNode; center?: boolean }) {
+/**
+ * One onboarding screen. Phones: scrolling content with the actions pinned at the bottom, in reach of a thumb. Wide
+ * screens: the actions follow the content, side by side, as on the site.
+ */
+export function Step({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   const insets = useSafeAreaInsets()
+  const { wide } = useLayout()
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingHorizontal: space.xl, paddingTop: space.lg, paddingBottom: space.xl }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <View style={{ flexGrow: 1, width: '100%', maxWidth: maxColumnWidth, alignSelf: 'center', justifyContent: center ? 'center' : 'flex-start', gap: space.xl }}>{children}</View>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: wide ? space.xxxl : space.xxl, paddingBottom: wide ? space.xxxl * 2 : space.xl }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+        <View style={[stepColumn, { gap: space.xl }]}>
+          {children}
+          {wide && footer ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: space.sm }}>{footer}</View> : null}
+        </View>
       </ScrollView>
-      {footer ? <View style={{ paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.lg) + space.sm, width: '100%', maxWidth: maxColumnWidth + space.xl * 2, alignSelf: 'center', gap: space.sm }}>{footer}</View> : null}
+      {!wide && footer ? <View style={[stepColumn, { paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.lg) + space.sm, gap: space.sm }]}>{footer}</View> : null}
     </KeyboardAvoidingView>
   )
 }
 
-/** Headline in Geist with one phrase set in muted ink, like the second line of the site's hero. */
-export function Headline({ text, highlight, size = 'title' }: { text: string; highlight?: string; size?: 'title' | 'display' }) {
-  const { c } = useTheme()
-  const parts = useMemo(() => {
-    if (!highlight) return null
-    const i = text.indexOf(highlight)
-    return i < 0 ? null : [text.slice(0, i), highlight, text.slice(i + highlight.length)]
-  }, [text, highlight])
+/** The question of the screen. `quiet` is a second line in faint ink, like the second line of the site's hero. */
+export function Headline({ text, quiet, size = 'title' }: { text: string; quiet?: string; size?: 'title' | 'display' }) {
   return (
-    <Text variant={size}>
-      {parts ? (
-        <>
-          {parts[0]}
-          {/* An inline span inside the heading, not a second heading. */}
-          <Text variant={size} color={c.muted} role={undefined}>
-            {parts[1]}
-          </Text>
-          {parts[2]}
-        </>
-      ) : (
-        text
-      )}
+    <Text variant={size} style={balanced}>
+      {text}
+      {quiet ? (
+        // An inline span inside the heading, not a second heading.
+        <Text variant={size} tone="faint" role={undefined}>
+          {'\n'}
+          {quiet}
+        </Text>
+      ) : null}
     </Text>
   )
 }
@@ -102,11 +99,21 @@ export function Cta(props: ButtonProps) {
 }
 
 export function SecondaryCta({ label, onPress }: { label: string; onPress: () => void }) {
-  return <Button size="md" variant="ghost" label={label} onPress={onPress} />
+  return <Button size="lg" variant="ghost" label={label} onPress={onPress} />
 }
 
-/** A selectable answer row (single or multi select). Selection is an ink outline. */
-export function Option({ label, detail, icon, selected, onPress, multi }: { label: string; detail?: string; icon?: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void; multi?: boolean }) {
+/** The mark on a choice: a filled square or circle once it is taken. */
+export function ChoiceMark({ on, multi }: { on: boolean; multi?: boolean }) {
+  const { c } = useTheme()
+  return (
+    <View style={{ width: 20, height: 20, borderRadius: multi ? 4 : 10, borderWidth: 1.5, borderColor: on ? c.ink : c.lineStrong, backgroundColor: on && multi ? c.ink : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+      {on ? multi ? <Ionicons name="checkmark" size={14} color={c.bg} /> : <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.ink }} /> : null}
+    </View>
+  )
+}
+
+/** A selectable answer (single or multi select): one row of a list ruled by hairlines, not a box of its own. */
+export function Option({ label, detail, icon, selected, onPress, multi, last }: { label: string; detail?: string; icon?: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void; multi?: boolean; last?: boolean }) {
   const { c } = useTheme()
   return (
     <Pressable
@@ -122,40 +129,49 @@ export function Option({ label, detail, icon, selected, onPress, multi }: { labe
         flexDirection: 'row',
         alignItems: 'center',
         gap: space.md,
-        minHeight: 56,
-        paddingHorizontal: space.lg - (selected ? 1 : 0),
-        paddingVertical: space.md,
-        borderRadius: radius.md,
-        borderWidth: selected ? 2 : 1,
-        borderColor: selected ? c.ink : hovered ? c.lineStrong : c.line,
-        backgroundColor: selected ? c.brandSoft : c.surface,
-        opacity: pressed ? 0.85 : 1,
+        minHeight: 52,
+        paddingVertical: space.sm,
+        borderTopWidth: 1,
+        borderBottomWidth: last ? 1 : 0,
+        borderColor: c.line,
+        backgroundColor: pressed || hovered ? c.sunken : 'transparent',
       })}
     >
       {icon ? <Ionicons name={icon} size={20} color={selected ? c.ink : c.muted} /> : null}
-      <View style={{ flex: 1 }}>
-        <Text variant="bodyStrong">{label}</Text>
-        {detail ? (
-          <Text variant="caption" tone="muted">
-            {detail}
-          </Text>
-        ) : null}
-      </View>
-      <View
-        style={{
-          width: 22,
-          height: 22,
-          borderRadius: multi ? 6 : 11,
-          borderWidth: 2,
-          borderColor: selected ? c.ink : c.lineStrong,
-          backgroundColor: selected ? c.ink : 'transparent',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        {selected ? <Ionicons name="checkmark" size={15} color={c.bg} /> : null}
-      </View>
+      <Text style={{ flex: 1, fontWeight: '500' }}>{label}</Text>
+      {detail ? (
+        <Text variant="micro" tone="faint" style={{ flexShrink: 1, textAlign: 'right' }}>
+          {detail}
+        </Text>
+      ) : null}
+      {/* A long list of places reads better without sixty empty circles: a single choice is marked once it is made. */}
+      {multi || selected ? <ChoiceMark on={selected} multi={multi} /> : null}
     </Pressable>
+  )
+}
+
+/** Facts as a ruled table: what it is on the left in Geist Mono, what it says on the right. */
+export function Facts({ children }: { children: ReactNode }) {
+  const { c } = useTheme()
+  return <View style={{ borderBottomWidth: 1, borderBottomColor: c.line }}>{children}</View>
+}
+
+export function Fact({ k, children }: { k: string; children: ReactNode }) {
+  const { c } = useTheme()
+  const { width } = useLayout()
+  return (
+    <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md + 2, borderTopWidth: 1, borderTopColor: c.line }}>
+      <Text variant="micro" tone="faint" style={{ width: width < 480 ? 92 : 120, lineHeight: 22 }}>
+        {k}
+      </Text>
+      <View style={{ flex: 1, gap: space.xs }}>{typeof children === 'string' ? (
+          <Text variant="callout" style={fullLines}>
+            {children}
+          </Text>
+        ) : (
+          children
+        )}</View>
+    </View>
   )
 }
 
@@ -165,43 +181,16 @@ export function Reveal({ delay, children }: { delay: number; children: ReactNode
   return <Animated.View entering={reduced ? FadeIn.duration(1) : FadeIn.delay(delay).duration(400)}>{children}</Animated.View>
 }
 
-/** Counts a number up from zero. */
-export function CountUp({ to, duration = 1400, delay = 0, format = (n: number) => n.toLocaleString('en-US'), variant = 'display', color }: { to: number; duration?: number; delay?: number; format?: (n: number) => string; variant?: 'display' | 'title' | 'number'; color?: string }) {
-  const reduced = useReducedMotion()
-  const [n, setN] = useState(reduced ? to : 0)
-  useEffect(() => {
-    if (reduced) return setN(to)
-    let raf = 0
-    let start = 0
-    const timer = setTimeout(() => {
-      const tick = (t: number) => {
-        if (!start) start = t
-        const p = Math.min(1, (t - start) / duration)
-        setN(Math.round(to * (1 - Math.pow(1 - p, 3))))
-        if (p < 1) raf = requestAnimationFrame(tick)
-      }
-      raf = requestAnimationFrame(tick)
-    }, delay)
-    return () => {
-      clearTimeout(timer)
-      cancelAnimationFrame(raf)
-    }
-  }, [to, duration, delay, reduced])
+/** Sepia beside a line of its own, above the heading. The same size and place on every screen that has it. */
+export function Guide({ pose, children }: { pose: SepiaPose; children?: ReactNode }) {
   return (
-    <Text variant={variant} color={color} style={{ fontVariant: ['tabular-nums'], fontSize: variant === 'display' ? 72 : undefined, lineHeight: variant === 'display' ? 78 : undefined, letterSpacing: -2 }} accessibilityLabel={format(to)}>
-      {format(n)}
-    </Text>
-  )
-}
-
-/** A speech line from Sepia under the character. */
-export function SepiaSays({ children }: { children: ReactNode }) {
-  const { c } = useTheme()
-  return (
-    <View style={{ alignSelf: 'center', maxWidth: 340, backgroundColor: c.surface, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg, paddingHorizontal: space.lg, paddingVertical: space.md }}>
-      <Text variant="callout" center>
-        {children}
-      </Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, marginLeft: -space.xs }}>
+      <Sepia pose={pose} size={88} />
+      {children ? (
+        <Text variant="callout" tone="muted" style={{ flex: 1, maxWidth: 260 }}>
+          {children}
+        </Text>
+      ) : null}
     </View>
   )
 }

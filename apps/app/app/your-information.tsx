@@ -1,16 +1,14 @@
 import { View } from 'react-native'
 import { Stack } from 'expo-router'
-import Ionicons from '@expo/vector-icons/Ionicons'
-import { disclosureLine, PERSONAL_FIELD_IDS, type PersonalFieldId } from '@sepia/core'
+import { PERSONAL_FIELD_IDS, type PersonalFieldId } from '@sepia/core'
 import { useAuditOnly } from '../src/api'
-import { DisclosureDetail } from '../src/components/Disclosure'
+import { DisclosureEntry } from '../src/components/Disclosure'
 import { LinkRow } from '../src/components/Linked'
 import { config } from '../src/lib/config'
 import { PRIVACY_URL } from '../src/lib/links'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
-import { Card, Divider, Notice } from '../src/components/ui'
-import { FIELDS } from '../src/privacy/fields'
+import { Dashes, Notice, Row, Rows, Section } from '../src/components/ui'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
 
@@ -18,7 +16,7 @@ import { space } from '../src/theme/tokens'
 const GROUPS: { title: string; note: string; ids: PersonalFieldId[] }[] = [
   { title: 'What letters use', note: 'Sent to the data brokers Sepia writes to in your name.', ids: ['legalName', 'emails', 'place', 'jurisdiction'] },
   { title: 'What helps find your listings', note: 'Typed into people-search sites’ own search, like your name and city, to find listings under an old name or address.', ids: ['otherNames', 'pastCities'] },
-  { title: 'What helps recognise your listings', note: 'Compared with people-search listings on our side. Never sent to a broker or a site.', ids: ['phones', 'relatives'] },
+  { title: 'What helps recognize your listings', note: 'Compared with people-search listings on our side. Never sent to a broker or a site.', ids: ['phones', 'relatives'] },
   { title: 'Birth details', note: 'Optional. Sent only to a site that won’t remove you without them, and to the AI model that fills its form.', ids: ['birthYear', 'birthDate'] },
   { title: 'Family', note: 'Only when you invite someone to your household.', ids: ['inviteEmail'] },
   { title: 'Email from Sepia', note: 'Optional, and off unless you turn it on.', ids: ['productUpdates'] },
@@ -42,94 +40,49 @@ export default function YourInformation() {
   return (
     <>
       <Stack.Screen options={{ title: 'Your information' }} />
-      <Screen width="column" topInset={false} title="What we do with your information" subtitle="Everything Sepia may ask you for, what it is used for, and who receives it. The companies that run the service for us (hosting, email delivery, AI) are listed in the privacy policy.">
+      <Screen width="column" topInset={false} title="What we do with your information" subtitle="Everything Sepia may ask you for, what it is used for, and who receives it. The companies that run the service for us (hosting, email delivery, AI) are listed in the privacy policy. “Why?” opens the rest: what happens without it and how it is kept.">
         {auditOnly ? (
-          <Notice icon="search-outline">
+          <Notice>
             This page covers everything Sepia can do. Right now it is an audit only: your name, your place, and the other names and past cities you add are typed into the sites that are searched. Nothing else leaves this computer.
           </Notice>
         ) : null}
         {GROUPS.map((g) => (
-          <View key={g.title} style={{ gap: space.sm }}>
-            <View>
-              <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-                {g.title}
-              </Text>
-              <Text variant="caption" tone="muted">
-                {g.note}
-              </Text>
-            </View>
-            <Card style={{ gap: space.lg }}>
-              {g.ids.map((id, i) => (
-                <View key={id} style={{ gap: space.sm }}>
-                  {i > 0 ? <Divider /> : null}
-                  <DisclosureDetail field={id} heading everything />
-                  <Text variant="caption" tone="faint">
-                    {disclosureLine(FIELDS[id]).usedFor}.
-                  </Text>
-                </View>
-              ))}
-            </Card>
-          </View>
+          <Section key={g.title} title={g.title} note={g.note}>
+            {g.ids.map((id, i) => (
+              <View key={id} style={i > 0 ? { borderTopWidth: 1, borderTopColor: c.line, paddingTop: space.md } : undefined}>
+                <DisclosureEntry field={id} />
+              </View>
+            ))}
+          </Section>
         ))}
 
-        <View style={{ gap: space.sm }}>
-          <View>
-            <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-              What Sepia records without asking
-            </Text>
-            <Text variant="caption" tone="muted">
-              Not typed by you, but kept about you.
-            </Text>
-          </View>
-          <Card style={{ gap: space.md }}>
+        <Section title="What Sepia records without asking" note="Not typed by you, but kept about you.">
+          <Rows>
             {RECORDED.map((r, i) => (
-              <View key={r.what} style={{ gap: 4 }}>
-                {i > 0 ? <Divider /> : null}
-                <Text variant="bodyStrong">{r.what}</Text>
-                <Text variant="callout" tone="muted">
-                  {r.detail}
-                </Text>
-              </View>
+              <Row key={r.what} label={r.what} detail={r.detail} last={i === RECORDED.length - 1} />
             ))}
-          </Card>
-        </View>
+          </Rows>
+        </Section>
 
         {config.mode === 'self' ? null : (
-          <View style={{ gap: space.sm }}>
-            <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-              Companies that work for Sepia
+          <Section title="Companies that work for Sepia">
+            <Text variant="callout" tone="muted">
+              Besides the brokers and sites named above, a few companies process your details so that Sepia can work: the email provider that delivers your letters, the hosting provider, and the AI providers your agent uses to read a broker’s reply, to fill in a web form and to read a search page.
             </Text>
-            <Card style={{ gap: space.md }}>
-              <Text variant="callout" tone="muted">
-                Besides the brokers and sites named above, a few companies process your details so that Sepia can work: the email provider that delivers your letters, the hosting provider, and the AI
-                providers your agent uses to read a broker’s reply, to fill in a web form and to read a search page. They receive what that step needs (for a form: your name, place, your Sepia mailbox, the
-                emails in your letters, and a birth detail only for a site that requires it). The privacy policy names them.
-              </Text>
-              <LinkRow label="Privacy policy" url={PRIVACY_URL} />
-            </Card>
-          </View>
+            <Text variant="callout" tone="muted">
+              They receive what that step needs (for a form: your name, place, your Sepia mailbox, the emails in your letters, and a birth detail only for a site that requires it). The privacy policy names them.
+            </Text>
+            <LinkRow label="Privacy policy" url={PRIVACY_URL} last />
+          </Section>
         )}
 
-        <View style={{ gap: space.sm }}>
-          <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-            Never
-          </Text>
-          <Card style={{ gap: space.md, backgroundColor: c.sunken }}>
-            <Text variant="callout">Sepia never asks for these, never stores them, and never hands a site’s demand for them to you. When a broker or site asks, Sepia refuses in writing.</Text>
-            {NEVER.map((n) => (
-              <View key={n} style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
-                <Ionicons name="close-circle-outline" size={16} color={c.muted} />
-                <Text variant="callout" tone="muted">
-                  {n}
-                </Text>
-              </View>
-            ))}
-          </Card>
-        </View>
+        <Section title="Never">
+          <Text variant="callout">Sepia never asks for these, never stores them, and never hands a site’s demand for them to you. When a broker or site asks, Sepia refuses in writing.</Text>
+          <Dashes items={NEVER} />
+        </Section>
 
-        <Text variant="caption" tone="faint">
-          Each detail above says how it is stored. All of it is included when you download your data and deleted from Sepia with your account. Requests already sent cannot be
-          recalled. Sites named here come from the catalog your agent uses, so this page changes when a site’s form does.
+        <Text variant="caption" tone="muted" style={{ maxWidth: 680 }}>
+          “Why?” under each detail says how it is stored. All of it is included when you download your data and deleted from Sepia with your account. Requests already sent cannot be recalled. Sites named here come from the catalog your agent uses, so this page changes when a site’s form does.
         </Text>
       </Screen>
     </>

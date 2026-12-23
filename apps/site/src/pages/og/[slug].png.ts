@@ -4,7 +4,7 @@ import { posts } from '../../lib/blog'
 
 export const getStaticPaths: GetStaticPaths = async () => {
   const pages = Object.entries(CARDS).map(([slug, card]) => ({ params: { slug }, props: { card } }))
-  const blog = (await posts()).map((p) => ({ params: { slug: `blog-${p.id}` }, props: { card: { title: p.data.title, kicker: 'Blog' } } }))
+  const blog = (await posts()).map((p) => ({ params: { slug: `blog-${p.id}` }, props: { card: { title: p.data.title } } }))
   return [...pages, ...blog]
 }
 

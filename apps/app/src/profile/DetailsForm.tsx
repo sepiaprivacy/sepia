@@ -6,9 +6,10 @@ import { validBirthDate } from '@sepia/core'
 import { api, queryKeys, useAuditOnly } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
-import { Button, Field } from '../components/ui'
+import { Actions, Button, Field } from '../components/ui'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
+import { useLayout } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 
 const split = (s: string, sep: string) =>
@@ -27,13 +28,14 @@ export function parseBirthDate(input: string): string | null {
 const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '')
 
 /**
- * The optional people-search details: what helps your agent recognise your listings, and the birth details a few
+ * The optional people-search details: what helps your agent recognize your listings, and the birth details a few
  * sites' opt-outs require. Each field shows its disclosure from the field registry. `focus` opens with that field
  * first (from an "add your birth year" task). `setup` is the sign-up step: no full date of birth, and one button that
  * saves what was filled in and moves on.
  */
 export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYear' | 'birthDate'; onDone?: () => void; setup?: boolean }) {
   const qc = useQueryClient()
+  const { wide } = useLayout()
   const auditOnly = useAuditOnly()
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const [birthYear, setBirthYear] = useState('')
@@ -104,7 +106,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
   )
 
   return (
-    <View style={{ gap: space.lg }}>
+    <View style={{ gap: space.xxl }}>
       {/* A full date of birth is only for a site's opt-out form, and an audit submits none. */}
       {setup || auditOnly ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
@@ -116,7 +118,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="relatives" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="Your own maiden name, nickname or earlier name, separated by commas. Each must share your first name or your surname." autoCapitalize="words" />
+        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="A maiden name, nickname or earlier name of the same person, separated by commas. Each must share the first name or the surname." autoCapitalize="words" />
         <Disclosure field="otherNames" />
       </View>
       <View style={{ gap: space.sm }}>
@@ -124,20 +126,20 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="phones" />
       </View>
       {setup ? (
-        <Button label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
+        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'flex-start' } : undefined} />
       ) : (
-      <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-        <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} size="sm" loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
-        {onDone ? <Button label="Close" size="sm" variant="ghost" onPress={onDone} /> : null}
-      </View>
+        <Actions>
+          <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
+          {onDone ? <Button label="Close" variant="ghost" onPress={onDone} /> : null}
+        </Actions>
       )}
       {save.isSuccess && !setup ? (
-        <Text variant="caption" tone="muted" role="status">
+        <Text variant="callout" tone="muted" role="status">
           {save.data.ruledOut ? `${save.data.ruledOut} listing${save.data.ruledOut === 1 ? '' : 's'} did not fit and ${save.data.ruledOut === 1 ? 'is' : 'are'} gone from the report. ` : ''}The listings are in a new order now. Scan again to also search the places and names you added.
         </Text>
       ) : null}
       {save.error ? (
-        <Text variant="caption" tone="danger" role="alert">
+        <Text variant="callout" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save.'}
         </Text>
       ) : null}

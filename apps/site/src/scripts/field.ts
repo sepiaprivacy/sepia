@@ -110,7 +110,7 @@ export function field(canvas: HTMLCanvasElement, shapes: string[], opts: { x?: n
       }
     }
     // The vacancy left by a removed listing gets the one sepia dot.
-    const ringW = shapes[i1] === 'ring' ? mix : shapes[i0] === 'ring' ? 1 - mix : 0
+    const ringW = (shapes[i0] === 'ring' ? 1 - mix : 0) + (i1 !== i0 && shapes[i1] === 'ring' ? mix : 0)
     if (ringW > 0.01) {
       ctx.globalAlpha = ringW
       ctx.fillStyle = SEPIA_HI

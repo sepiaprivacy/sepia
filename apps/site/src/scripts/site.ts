@@ -12,15 +12,13 @@ fields()
 const hero = document.querySelector<HTMLElement>('[data-hero]')
 const steps = document.querySelector<HTMLElement>('[data-steps]')
 const letter = document.querySelector<HTMLElement>('[data-letter]')
-const app = document.querySelector<HTMLElement>('[data-app]')
 const globe = document.querySelector<HTMLCanvasElement>('canvas[data-globe]')
 
 if (hero) import('./hero').then((m) => m.hero(hero))
-if (steps || letter || app || globe) {
+if (steps || letter || globe) {
   import('./scenes').then((m) => {
     if (steps) m.steps(steps)
     if (letter) m.letter(letter)
-    if (app) m.feed(app)
     if (globe) m.emptyGlobe(globe)
   })
 }

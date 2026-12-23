@@ -314,7 +314,7 @@ const CANCEL_WHERE: Record<BillingSource, string> = {
   app_store: 'It was bought in the App Store and renews there until you cancel it. On your iPhone: Settings, your name, Subscriptions.',
   play_store: 'It was bought on Google Play and renews there until you cancel it. In the Play Store app: your profile picture, Payments and subscriptions, Subscriptions.',
   web: 'It was bought on the web and renews until you cancel it. Use the Manage subscription link in the receipt email you got when you bought it.',
-  promotional: 'It renews until it is cancelled where it was set up.',
+  promotional: 'It renews until it is canceled where it was set up.',
   other: 'It renews in the store you bought it in until you cancel it there.',
 }
 
@@ -385,14 +385,14 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
     const what = saved.status === 'refunded' ? 'Your plan was refunded and has ended.' : 'Your plan has ended.'
     await add(billed ? `${what} Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.` : what, 'plan_ended')
     await email(
-      'Your Sepia plan has ended',
+      'Your plan with Sepia Privacy has ended',
       `${what}\n\nWhat happens now: your agent sends nothing new. No new letters, web forms or opt-outs, and no reminders. Requests that were already sent keep their place, and what brokers answer is still filed, so you can see how each one ended. You can still run the free audit, and export or delete your data at any time.\n\nTo carry on with removal, choose a plan in the app: ${deps.env.appUrl}`,
     )
   } else if (is && saved.status === 'billing_issue' && prev?.status !== 'billing_issue') {
     const until = Math.max(saved.expiresAt ?? 0, saved.graceExpiresAt ?? 0)
     const fix = `Update it in ${STORE_NAME[saved.source ?? 'other']}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
     await add(`A payment for your plan failed. ${fix}`, 'plan_billing_issue')
-    await email('A payment for your Sepia plan failed', `We could not take the payment for your Sepia plan. ${fix}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
+    await email('A payment for your plan with Sepia Privacy failed', `We could not take the payment for your plan with Sepia Privacy. ${fix}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
   } else if (is && saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
     await add(`Your plan will not renew. It stays on until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}.`, 'plan_cancelled')
   }

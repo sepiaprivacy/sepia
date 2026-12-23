@@ -56,13 +56,17 @@ const jsonLd = [{
   .body :global(h2) { font-size: 1.5rem; line-height: 1.2; }
   .body :global(h3) { font-size: 1.1875rem; }
   .body :global(ol) { padding-left: 1.4em; display: grid; gap: 0.4em; }
-  .body :global(blockquote) { padding-left: 20px; border-left: 2px solid var(--sepia); color: var(--muted); }
+  .body :global(blockquote) { margin-block: 0.6em; padding-left: 1.4em; font-size: 1.25rem; line-height: 1.4; letter-spacing: -0.01em; color: var(--muted); }
   .body :global(img) { border-radius: 6px; }
   .body :global(hr) { width: 100%; border: 0; border-top: 1px solid var(--line); margin-block: 1em; }
   .body :global(code) { font-family: var(--f-mono); font-size: 0.875em; }
+  .body :global(pre code) { font-size: inherit; }
   .body :global(:not(pre) > code) { background: var(--paper-2); padding: 2px 5px; border-radius: 3px; }
-  .body :global(pre) { padding: 18px 20px; border-radius: 6px; overflow-x: auto; line-height: 1.6; }
+  /* The highlighter brings its own theme colours: the ink panel and paper text win over them. */
+  .body :global(pre) { font-size: 0.8125rem; padding: 20px 24px; border-radius: 8px; overflow-x: auto; line-height: 1.6; background: var(--ink) !important; color: var(--on-ink) !important; }
+  .body :global(pre span) { color: inherit !important; }
   .body :global(table) { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.9375rem; }
   .body :global(th), .body :global(td) { text-align: left; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); }
+  .body :global(thead th) { font-family: var(--f-mono); font-size: 0.75rem; font-weight: 400; text-transform: uppercase; color: var(--faint); }
   .body :global(iframe) { width: 100%; height: auto; aspect-ratio: 16 / 9; border: 0; border-radius: 6px; }
 </style>

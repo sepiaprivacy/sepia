@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react'
-import { View } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { acceptCallbackCookie } from '../../src/auth/client'
+import { AuthShell } from '../../src/auth/AuthShell'
 import { isSafePath, memory } from '../../src/auth/memory'
 import { useSession } from '../../src/auth/session'
 import { Button, Loading } from '../../src/components/ui'
-import { Text } from '../../src/components/Text'
-import { LogoMark } from '../../src/components/Logo'
-import { useTheme } from '../../src/theme/ThemeProvider'
-import { space } from '../../src/theme/tokens'
 
 /**
  * Where the magic link (or Google) lands. On phones the API redirects to sepiaprivacy://auth/callback?cookie=… (Better
@@ -16,14 +12,13 @@ import { space } from '../../src/theme/tokens'
  * invite), or the gate, which starts onboarding or opens the dashboard.
  */
 export default function AuthCallback() {
-  const { c } = useTheme()
   const params = useLocalSearchParams<{ cookie?: string; error?: string; next?: string }>()
   const session = useSession()
   // too_many_signups: the API's limit on new accounts from one network address in a day (apps/api/src/auth.ts). The
   // link itself was fine, so asking for another would only fail the same way.
   const tooMany = params.error === 'too_many_signups'
   const [failed, setFailed] = useState<string | null>(
-    tooMany ? 'Too many new accounts were started from this network today. Try again tomorrow, or on another network.' : params.error ? 'That sign-in link has expired or was already used.' : null,
+    tooMany ? 'Try again tomorrow, or on another network.' : params.error ? 'That sign-in link has expired or was already used.' : null,
   )
 
   useEffect(() => {
@@ -48,13 +43,9 @@ export default function AuthCallback() {
 
   if (failed) {
     return (
-      <View style={{ flex: 1, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', padding: space.xl, gap: space.lg }}>
-        <LogoMark size={40} />
-        <Text variant="title" center>
-          {failed}
-        </Text>
-        <Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} onPress={() => router.replace('/sign-in')} />
-      </View>
+      <AuthShell shape="ring" title={tooMany ? 'Too many new accounts from this network today.' : 'You are not signed in yet.'} lead={failed}>
+        <Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => router.replace('/sign-in')} style={{ alignSelf: 'flex-start' }} />
+      </AuthShell>
     )
   }
   return <Loading label="Signing you in" />

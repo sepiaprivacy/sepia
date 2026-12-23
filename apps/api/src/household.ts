@@ -160,7 +160,7 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     await deps.mail.send({
       from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
       to: address,
-      subject: `${inviter?.name || 'Someone'} invited you to their Sepia household`,
+      subject: `${inviter?.name || 'Someone'} invited you to their household on Sepia Privacy`,
       text:
         `You are invited to join the household "${household?.name ?? ''}" on Sepia Privacy, so your own agent can get your personal data deleted from data brokers.\n\n` +
         `Accept (sign in or create an account with any email):\n\n${link}\n\n` +

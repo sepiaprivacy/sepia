@@ -1,14 +1,22 @@
-import { useState, type ComponentRef, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
 import { RefreshControl, ScrollView, View, type StyleProp, type ViewStyle } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { haptics } from '../lib/haptics'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
-import { maxColumnWidth, maxContentWidth, space } from '../theme/tokens'
+import { maxContentWidth, maxReadingWidth, maxSectionWidth, space } from '../theme/tokens'
 import { Text } from './Text'
 
+const WIDTH = { wide: maxContentWidth, column: maxSectionWidth, reading: maxReadingWidth } as const
+
+/** Is the navigation rail showing? Set by the root layout. */
+export const RailContext = createContext(false)
+
+/** Beside the rail every page, and the way back over it, starts on one left edge. Without a rail a page is centred. */
+export const usePageEdge = () => ({ alignSelf: useContext(RailContext) ? 'flex-start' : 'center' }) as const
+
 /**
- * A scrolling page: safe areas, pull-to-refresh, and a centred column on wide screens
- * (`width="wide"` for the dashboard's two-column layout, `"column"` for reading pages).
+ * A scrolling page: safe areas, pull-to-refresh, and a width on wide screens: `wide` for the dashboard, `column` for
+ * pages made of sections, `reading` for one column of text.
  */
 export function Screen({
   children,
@@ -31,19 +39,20 @@ export function Screen({
   subtitle?: string
   right?: ReactNode
   onRefresh?: () => Promise<unknown>
-  width?: 'wide' | 'column'
+  width?: keyof typeof WIDTH
   contentStyle?: StyleProp<ViewStyle>
   topInset?: boolean
 }) {
   const { c } = useTheme()
   const insets = useSafeAreaInsets()
   const { wide } = useLayout()
+  const edge = usePageEdge()
   const [refreshing, setRefreshing] = useState(false)
   return (
     <ScrollView
       ref={scrollRef}
       style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ paddingTop: (topInset ? insets.top : 0) + (wide ? space.xxl : space.lg), paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxl : space.lg }}
+      contentContainerStyle={{ paddingTop: topInset ? insets.top + (wide ? space.xxxl : space.xl) : wide ? space.lg : space.sm, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}
       keyboardShouldPersistTaps="handled"
       refreshControl={
         onRefresh ? (
@@ -64,14 +73,14 @@ export function Screen({
         ) : undefined
       }
     >
-      <View style={[{ width: '100%', maxWidth: width === 'wide' ? maxContentWidth : maxColumnWidth + 120, alignSelf: 'center', gap: space.xl }, contentStyle]}>
+      <View style={[{ width: '100%', maxWidth: WIDTH[width], gap: space.xxl }, edge, contentStyle]}>
         {top}
         {title ? (
-          <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
+          <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
             <View style={{ flexShrink: 1 }}>
-              <Text variant="title">{title}</Text>
+              <Text variant={wide ? 'display' : 'title'}>{title}</Text>
               {subtitle ? (
-                <Text tone="muted" style={{ marginTop: 2 }}>
+                <Text tone="muted" style={{ marginTop: space.sm, maxWidth: 560 }}>
                   {subtitle}
                 </Text>
               ) : null}

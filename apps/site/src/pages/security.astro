@@ -8,7 +8,7 @@ import { encrypted, notEncrypted, recipients } from '../lib/security'
 const stored = [
   { what: 'Your legal name, city and state', why: 'Brokers need them to find your records. They go in every letter.' },
   { what: 'Email addresses confirmed for letters', why: 'Brokers match records by email. They go in every letter, so brokers see them.' },
-  { what: 'Phone numbers, other names, past cities, relatives’ names, if you add them', why: 'To recognise which listings are you. They are compared on our side and are not sent to a broker or a people-search site.' },
+  { what: 'Phone numbers, other names, past cities, relatives’ names, if you add them', why: 'To recognize which listings are you. They are compared on our side and are not sent to a broker or a people-search site.' },
   { what: 'Birth year or date of birth, only if you add it', why: 'Helps tell you apart from people with the same name. Sent only to a people-search site whose form requires it, at the precision that site needs, and to the AI model that fills that form.' },
   { what: 'Letters, broker replies, raw email', why: 'Your record, and how the agent knows what happened.' },
   { what: 'Screenshots of search results, listings and form attempts', why: 'Your record of what was found and what was sent. They can show other people with a similar name.' },
@@ -19,7 +19,7 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
 ---
 
 <Base title="How we protect your data" og="security" description="What Sepia Privacy stores, exactly what is encrypted and what is not, every outside company that receives your data and why, how to export or delete it, and how to run it all yourself.">
-  <PageHead label="Security" shape="lock" title="You’re trusting us with the thing you want hidden." lede="So here is how we handle it, including the parts that are not as strong as we want them to be. What we keep, what is encrypted and what is not, and every outside company that receives your data." />
+  <PageHead shape="lock" title="You’re trusting us with the thing you want hidden." lede="So here is how we handle it, including the parts that are not as strong as we want them to be. What we keep, what is encrypted and what is not, and every outside company that receives your data." />
 
   <div class="wrap sec">
     <section class="blk" aria-labelledby="stored">
@@ -40,27 +40,27 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
           <p>So Sepia doesn’t collect one, and when a broker asks, it refuses in writing and asks the broker to verify you with what it already holds.</p>
         </div>
       </div>
-      <ul class="nolist">{notStored.map((n) => <li>{n}</li>)}</ul>
+      <ul class="rules">{notStored.map((n) => <li>{n}</li>)}</ul>
     </section>
 
     <section class="blk" aria-labelledby="enc">
       <div class="blk__h">
         <h2 id="enc" class="h2">What is encrypted, and what is not</h2>
         <div class="prose">
-          <p>Some data is encrypted by the application with <strong>AES-256-GCM</strong> before it is written. A stolen copy of the database or of a backup does not reveal it without the key. The rest is stored readable, protected only by access controls and by the hosting provider’s disk encryption.</p>
+          <p>Some data is encrypted by the application with <strong class="nw">AES-256-GCM</strong> before it is written. A stolen copy of the database or of a backup does not reveal it without the key. The rest is stored readable, protected only by access controls and by the hosting provider’s disk encryption.</p>
           <p>The service holds the key, because the agent has to read your data to work. So this protects you from a leaked database, not from us. We do not read your mail or profile as routine. If support needs to look at a request, we ask you first.</p>
         </div>
       </div>
       <div class="lists">
-        <div>
-          <h3 class="label label--lg">Encrypted by the application</h3>
-          <ul class="plain">{encrypted.map((e) => <li>{e.what}</li>)}</ul>
-        </div>
-        <div>
-          <h3 class="label label--lg">Not encrypted by the application</h3>
-          <ul class="plain">{notEncrypted.map((e) => <li>{e.what}</li>)}</ul>
-          <p class="fine">Database backups hold all of the above in the same form. Connections use HTTPS. The browser that opens broker sites runs separately and is given no database, mail or storage credentials.</p>
-        </div>
+        <details class="fold" open>
+          <summary>Not encrypted by the application</summary>
+          <ul class="rules">{notEncrypted.map((e) => <li>{e.what}</li>)}</ul>
+        </details>
+        <details class="fold">
+          <summary>Encrypted by the application</summary>
+          <ul class="rules">{encrypted.map((e) => <li>{e.what}</li>)}</ul>
+        </details>
+        <p class="fine">Database backups hold everything on both lists in the same form. Connections use HTTPS. The browser that opens broker sites runs separately and is given no database, mail or storage credentials.</p>
       </div>
     </section>
 
@@ -70,16 +70,16 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
         <div class="prose"><p>Sepia does not sell your data or share it for advertising. These are the outside companies that receive some of it so the service can work. This is the full list today. If it changes, this page changes with it.</p></div>
       </div>
       <dl class="who">
-        {recipients.map((r) => <div><dt>{r.who}</dt><dd><strong>Gets:</strong> {r.gets}</dd><dd><strong>Why:</strong> {r.why}</dd></div>)}
+        {recipients.map((r) => <div><dt>{r.who}</dt><dd><span class="label">Gets</span>{r.gets}</dd><dd><span class="label">Why</span>{r.why}</dd></div>)}
       </dl>
     </section>
 
     <section class="blk" aria-labelledby="leave">
       <div class="blk__h"><h2 id="leave" class="h2">Take it with you, or erase it</h2></div>
-      <dl class="trio">
-        <div><dt class="label label--lg">Export</dt><dd>Download one archive: your sign-in and devices, your plan, your profile and emails, the authorization as signed, every request with its history, every letter and reply, every screenshot, the people-search results, tasks and activity. It leaves out four internal records: what the AI work for your account cost us, which agent runs an operator hold put aside, the ids of payment notices already processed, and the scrambled record of a private link sent to an adult you manage.</dd></div>
-        <div><dt class="label label--lg">Pause</dt><dd>One tap stops the agent. Nothing is sent until you resume.</dd></div>
-        <div><dt class="label label--lg">Delete</dt><dd>Deleting your account deletes your profile, mailbox, letters, replies and screenshots from Sepia. Backups expire within about 30 days. It cannot recall letters already sent, and the companies above keep their own records for their own retention periods.</dd></div>
+      <dl class="pairs">
+        <div><dt>Export</dt><dd>Download one archive: your sign-in and devices, your plan, your profile and emails, the authorization as signed, every request with its history, every letter and reply, every screenshot, the people-search results, tasks and activity. It leaves out four internal records: what the AI work for your account cost us, which agent runs an operator hold put aside, the ids of payment notices already processed, and the scrambled record of a private link sent to an adult you manage.</dd></div>
+        <div><dt>Pause</dt><dd>One tap stops the agent. Nothing is sent until you resume.</dd></div>
+        <div><dt>Delete</dt><dd>Deleting your account deletes your profile, mailbox, letters, replies and screenshots from Sepia. Backups expire within about 30 days. It cannot recall letters already sent, and the companies above keep their own records for their own retention periods.</dd></div>
       </dl>
     </section>
 
@@ -107,11 +107,12 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
   @media (min-width: 1000px) { .blk { grid-template-columns: 5fr 7fr; gap: 72px; } }
   .blk--ink { padding: 32px 24px; border-radius: 8px; }
   @media (min-width: 900px) { .blk--ink { padding: 48px; } }
+  .nw { white-space: nowrap; }
   .scroller { overflow-x: auto; }
   .tbl { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
   .tbl thead th { text-align: left; color: var(--faint); font-weight: 400; padding: 0 16px 10px 0; }
   .tbl tbody th, .tbl td { text-align: left; vertical-align: top; padding: 14px 16px 14px 0; border-top: 1px solid var(--line); }
-  .tbl tbody th { font-weight: 500; }
+  .tbl tbody th { font-weight: 500; text-wrap: pretty; }
   .tbl td { color: var(--muted); }
   .tbl td.label { color: var(--ink); padding-top: 17px; }
   @media (max-width: 639px) {
@@ -120,20 +121,19 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
     .tbl tbody th, .tbl td { padding: 0; border: 0; }
     .tbl td.label { padding-top: 4px; }
   }
-  .nolist { list-style: none; align-self: start; }
-  .nolist li { padding: 12px 0 12px 28px; border-top: 1px solid var(--line-ink); position: relative; }
-  .nolist li::before { content: '×'; position: absolute; left: 2px; top: 11px; font-family: var(--f-mono); color: var(--sepia); filter: brightness(1.5); }
-  .trio { margin: 0; display: grid; gap: 24px; }
-  .trio dd { margin: 8px 0 0; color: var(--muted); }
-  @media (min-width: 700px) { .trio { grid-template-columns: repeat(3, 1fr); } }
+  /* One row per term: the word on the left, the full answer beside it. */
+  .pairs { margin: 0; }
+  .pairs div { display: grid; gap: 6px; padding: 16px 0; border-top: 1px solid var(--line); }
+  .pairs dt { font-weight: 500; }
+  .pairs dd { margin: 0; color: var(--muted); text-wrap: pretty; }
+  @media (min-width: 640px) { .pairs div { grid-template-columns: 112px 1fr; gap: 24px; } }
   .links { display: flex; flex-wrap: wrap; gap: 24px; }
-  .lists { display: grid; gap: 40px; align-content: start; }
-  .plain { list-style: none; margin-top: 14px; }
-  .plain li { padding: 10px 0; border-top: 1px dashed var(--line); color: var(--muted); font-size: 0.9375rem; }
-  .lists .fine { margin-top: 14px; }
-  .who { margin: 0; display: grid; }
-  .who div { padding: 16px 0; border-top: 1px solid var(--line); display: grid; gap: 6px; }
-  .who dt { font-weight: 500; }
-  .who dd { margin: 0; color: var(--muted); font-size: 0.9375rem; }
-  .who dd strong { color: var(--ink); font-weight: 500; }
+  .lists { align-self: start; }
+  .lists .rules { padding-bottom: 20px; font-size: 0.9375rem; }
+  .lists .fine { margin-top: 20px; }
+  .who { margin: 0; display: grid; align-content: start; }
+  .who div { padding: 18px 0; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+  .who dt { font-weight: 500; font-size: 1.0625rem; letter-spacing: -0.01em; }
+  .who dd { margin: 0; display: grid; grid-template-columns: 48px 1fr; gap: 12px; align-items: baseline; color: var(--muted); font-size: 0.9375rem; text-wrap: pretty; }
+  .who dd .label { color: var(--faint); }
 </style>

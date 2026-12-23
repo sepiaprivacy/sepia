@@ -63,7 +63,7 @@ export const phaseOf = (s: StepId) => PHASES.find((p) => p.steps.includes(s))?.l
 /** Steps that would undo server work if you went back past them. */
 export const NO_BACK: ReadonlySet<StepId> = new Set(['welcome', 'mailbox', 'notifications', 'launch'])
 
-/** Screens drawn on the dark "deep water" palette. */
+/** Screens drawn on ink, whatever the system scheme, like the steps on the site's home page. */
 export const NIGHT: ReadonlySet<StepId> = new Set(['agent'])
 
 export interface OnboardingData {
