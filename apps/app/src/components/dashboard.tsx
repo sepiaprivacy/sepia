@@ -93,7 +93,7 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
                   haptics.select()
                   setOpen(!open)
                 }}
-                style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: space.xs }}
+                style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: 13, marginVertical: -space.sm }}
                 suppressHighlighting
               >
                 {open ? 'Show less' : 'Read all of it'}

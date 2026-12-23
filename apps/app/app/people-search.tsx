@@ -277,7 +277,7 @@ function Results({ site }: { site: PeopleSearchSiteRow }) {
   const [open, setOpen] = useState(false)
   return (
     <View style={{ gap: space.sm }}>
-      <Text variant="caption" role="button" aria-expanded={open} accessibilityLabel={`${open ? 'Hide' : 'See'} the results page we got from ${site.name}`} onPress={() => setOpen(!open)} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: space.xs }} suppressHighlighting>
+      <Text variant="caption" role="button" aria-expanded={open} accessibilityLabel={`${open ? 'Hide' : 'See'} the results page we got from ${site.name}`} onPress={() => setOpen(!open)} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: 13, marginVertical: -space.sm }} suppressHighlighting>
         {open ? 'Hide the results page' : 'See the results page we got'}
       </Text>
       {open ? <Shot path={site.resultsScreenshotUrl!} label={`Screenshot of ${site.name}'s results page for your search`} /> : null}
@@ -327,7 +327,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
         <Text variant="caption" tone="muted">
           {badge.label}.{badge.guess ? ` ${listing.reasons.join(' ')}` : ''}
         </Text>
-        <Text variant="caption" tone="brand" role="link" accessibilityLabel={`Open this listing on ${site.name}`} numberOfLines={1} onPress={() => void openLink(listing.listingUrl)} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', maxWidth: '100%', paddingVertical: space.xs }}>
+        <Text variant="caption" tone="brand" role="link" accessibilityLabel={`Open this listing on ${site.name}`} numberOfLines={1} onPress={() => void openLink(listing.listingUrl)} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', maxWidth: '100%', paddingVertical: 13, marginVertical: -space.sm }}>
           {listing.listingUrl.replace(/^https:\/\/(www\.)?/, '')}
         </Text>
         <Text variant="callout">

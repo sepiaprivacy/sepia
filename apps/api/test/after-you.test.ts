@@ -208,7 +208,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     // Only the person lifts it, from their own page. Nothing starts by that: someone has to sign for them again.
     const allowed = (await h.callAs<SharedView>(null, 'POST', '/api/shared/start', { token: newToken })).json
     expect(allowed).toMatchObject({ status: 'paused', stoppedAt: null, authorization: null })
-    expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/allowed Sepia to work for them again/)
+    expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/allowed Sepia Privacy to work for them again/)
     expect(await h.deps.store.getCustomer(rosa)).toMatchObject({ status: 'paused', authorization: null, stoppedByPersonAt: null })
     expect((await h.authorize('Alice Lee', token, as(rosa))).status).toBe(200)
     expect((await h.deps.store.getCustomer(rosa))!.authorization).toMatchObject({ signedName: 'Alice Lee', onBehalfOf: 'Rosa Lee' })
