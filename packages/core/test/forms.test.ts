@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { DAY, deliveredByForm, formValues, formVoice, LETTER_VOICE, letter, newRequest, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS, STUCK_FOR_GOOD, STUCK_REASONS, transition, type Event, type Profile, type Request } from '../src/index.ts'
 
 const T0 = Date.UTC(2026, 0, 5)
-const profile: Profile = { legalName: 'Jordan Avery Lee', replyTo: 'jordan.k7x2@mail.example', knownEmails: ['jordan@example.com'], city: 'Oakland', region: 'CA', country: 'US', phone: '+1 510 555 0100', jurisdiction: 'us-ca' }
+const profile: Profile = { legalName: 'Jordan Avery Lee', replyTo: 'jordan.k7x2@mail.example', knownEmails: ['jordan@example.com'], city: 'Oakland', region: 'CA', country: 'US', jurisdiction: 'us-ca' }
 
 function run(events: Event[], start: Request = newRequest('req-0000abcd', 'acme', 'us-ca')) {
   let r = start
@@ -84,6 +84,41 @@ describe('a reminder that has to go through the broker\'s web form', () => {
     expect(t.request.stuckReason).toBeUndefined()
     // A wake-up for the deadline it kept.
     expect(t.effects).toEqual([{ type: 'schedule', at: due + REMINDER_GRACE_DAYS * DAY }])
+  })
+
+  it('that is delivered gives the broker the grace of a reminder, not the whole response period again', () => {
+    const { due, waiting } = ignored()
+    // The form took the reminder two days after the deadline.
+    const reminded = transition(waiting, { type: 'form_submitted', at: due + 2 * DAY })
+    expect(reminded.request).toMatchObject({ state: 'sent', channel: 'form', escalation: 1, sentAt: T0, dueAt: due + (2 + REMINDER_GRACE_DAYS) * DAY })
+    // Then the final notice, the same way: its own, shorter grace.
+    const noticed = transition(reminded.request, { type: 'deadline', at: reminded.request.dueAt! })
+    expect(noticed.effects).toContainEqual({ type: 'send', letter: 'final_notice' })
+    const delivered = transition({ ...noticed.request, state: 'form_needed' }, { type: 'form_submitted', at: reminded.request.dueAt! + DAY })
+    expect(delivered.request).toMatchObject({ state: 'sent', escalation: 2, dueAt: reminded.request.dueAt! + (1 + NOTICE_GRACE_DAYS) * DAY })
+    const last = transition(delivered.request, { type: 'deadline', at: delivered.request.dueAt! })
+    expect(last.request.state).toBe('complaint_ready')
+    // From the first request to the packet: the response period, two graces and the three days the forms took. Not three response periods.
+    expect(delivered.request.dueAt! - T0).toBe((45 + REMINDER_GRACE_DAYS + NOTICE_GRACE_DAYS + 3) * DAY)
+    // A first submission still gets the whole period, also when the broker asked for the form after a letter.
+    expect(run([{ type: 'sent', at: T0 }, { type: 'reply', at: T0 + DAY, kind: 'wants_form' }, { type: 'form_submitted', at: T0 + 2 * DAY }]).r.dueAt).toBe(T0 + 47 * DAY)
+  })
+
+  it('says in the form what the visit is: a reminder, then a final notice, each with the day of the first request', () => {
+    const { waiting } = ignored()
+    const first = String(formValues(profile, { ...waiting, escalation: 0, state: 'draft', sentAt: undefined } as Request).requestText)
+    expect(first).toMatch(/^Please delete all personal information you hold about me/)
+    const reminder = String(formValues(profile, waiting).requestText)
+    expect(reminder).toBe(`This is a reminder of my request of 2026-01-05. ${first}`)
+    const notice = String(formValues(profile, { ...waiting, escalation: 2 }).requestText)
+    expect(notice).toBe(`This is my final notice about my request of 2026-01-05. ${first}`)
+    // As the authorized agent, never in the first person about the request.
+    expect(String(formValues(profile, waiting, { name: 'Sepia Privacy' }).requestText)).toMatch(/^This is a reminder of the request of 2026-01-05\. I am the authorized agent of Jordan Avery Lee/)
+    // Where no law binds the broker the second visit is the same polite request: no "final notice".
+    const polite = { ...waiting, jurisdiction: 'us-other' as const }
+    expect(String(formValues(profile, polite).requestText)).not.toMatch(/reminder|final notice/i)
+    // A form the broker asked for by email, after a reminder went by letter, is the request itself: not a form reminder.
+    expect(String(formValues(profile, { ...waiting, channel: 'email' }).requestText)).toBe(first)
   })
 
   it('still ends at the complaint when the final notice cannot be delivered either', () => {
@@ -216,7 +251,8 @@ describe('web form values', () => {
   it('never carries a phone number, a street address, a birth date or an ID', () => {
     const v = formValues(profile, request, { name: 'Sepia Privacy' })
     expect(Object.keys(v).sort()).toEqual(['agentEmail', 'agentName', 'city', 'country', 'email', 'firstName', 'fullName', 'lastName', 'otherEmails', 'reference', 'region', 'requestSubject', 'requestText', 'submitterRole'])
-    expect(JSON.stringify(v)).not.toContain('555')
+    // A profile has no phone number to give: the type holds none, and one smuggled in is not read.
+    expect(JSON.stringify(formValues({ ...profile, phone: '+1 510 555 0100' } as Profile, request, { name: 'Sepia Privacy' }))).not.toContain('555')
     expect([v.firstName, v.lastName]).toEqual(['Jordan', 'Avery Lee'])
   })
 })

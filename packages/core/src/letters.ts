@@ -67,12 +67,12 @@ function voice(p: Profile): Speaker {
 
 const residence = (l: Law) => (l.region === 'EU' || l.region === 'UK' ? `the ${l.place}` : l.place)
 
-function identifiers(p: Profile, extended = false): string {
+/** What a letter says to find the person by. Never a phone number: no letter carries one (fields.ts `phones`). */
+function identifiers(p: Profile): string {
   const lines = [`Name: ${p.legalName}`]
   if (p.knownEmails.length) lines.push(`Email ${p.knownEmails.length > 1 ? 'addresses' : 'address'}: ${p.knownEmails.join(', ')}`)
   const place = [p.city, p.region, p.country].filter(Boolean).join(', ')
   if (place) lines.push(`Location: ${place}`)
-  if (extended && p.phone) lines.push(`Phone: ${p.phone}`)
   return lines.map((line) => '  ' + line).join('\n')
 }
 
@@ -216,7 +216,7 @@ function refuseId(p: Profile, b: Broker, r: Request, l: Law, now: number): strin
     '',
     `You can verify the request against the details you already hold, listed below. ${optOut}If you believe you cannot verify it for deletion, please explain why the details below are not enough.`,
     '',
-    identifiers(p, true),
+    identifiers(p),
     '',
     ...(l.binding ? [`Please complete the request by ${isoDay(r.dueAt ?? now)}.`] : []),
     replyLine(p),
@@ -232,7 +232,7 @@ function moreInfo(p: Profile, b: Broker, r: Request): string {
     '',
     `You asked for more information to find ${v.my} records for request ${r.ref}. Here is everything I am willing to provide:`,
     '',
-    identifiers(p, true),
+    identifiers(p),
     '',
     `Please complete the deletion and opt-out and confirm in writing.`,
     replyLine(p),

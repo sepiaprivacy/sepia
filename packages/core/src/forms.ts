@@ -2,6 +2,7 @@
 
 import { citation, law } from './laws.ts'
 import { AGENT_NAME, LETTER_VOICE } from './letters.ts'
+import { deliveredByForm } from './machine.ts'
 import type { Broker, Profile, Request, Voice } from './types.ts'
 
 /**
@@ -35,6 +36,10 @@ export type FormValues = Record<string, string | string[]>
  *
  * `reference` and `requestSubject` hold the request reference so it lands in a field wherever the form has room for
  * one: a broker that answers by email then names the request it is answering.
+ *
+ * A broker with no email address gets its reminder and final notice through the same form. Those visits say what
+ * they are, with the day of the first request, so the record of a complaint can say a reminder was sent. Only where
+ * a law binds the broker: elsewhere the second visit is the same polite request.
  */
 export function formValues(profile: Profile, request: Request, agent?: FormAgent): FormValues {
   const l = law(request.jurisdiction)
@@ -62,6 +67,9 @@ export function formValues(profile: Profile, request: Request, agent?: FormAgent
   }
   // As in the first letter: on the hosted service the request is the person's own, sent for them by their agent.
   const sentBy = !agent && profile.agent ? ` This request is sent for ${guardian ? name : 'me'} by ${AGENT_NAME}, ${guardian ? 'the authorized agent I appointed' : 'my authorized agent'}.` : ''
+  const whose = agent ? 'the' : 'my'
+  const firstSent = new Date(request.sentAt ?? 0).toISOString().slice(0, 10)
+  const chase = l.binding && deliveredByForm(request) ? (request.escalation === 2 ? `This is ${whose} final notice about ${whose} request of ${firstSent}. ` : `This is a reminder of ${whose} request of ${firstSent}. `) : ''
   return {
     fullName: name,
     firstName: first,
@@ -75,6 +83,6 @@ export function formValues(profile: Profile, request: Request, agent?: FormAgent
     ...(agent ? { agentName: agent.name, agentEmail: profile.replyTo } : {}),
     reference: request.ref,
     requestSubject: `Personal data deletion and opt-out request [${request.ref}]`,
-    requestText: `${opening}${sentBy} Reference ${request.ref}.`,
+    requestText: `${chase}${opening}${sentBy} Reference ${request.ref}.`,
   }
 }

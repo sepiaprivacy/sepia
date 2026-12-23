@@ -251,6 +251,27 @@ function compareNames(profileName: string, listed: string): NameFit | null {
   return best
 }
 
+/**
+ * Could `other` be another name of the person whose legal name this is? It must keep something of it: the first name
+ * (or a nickname of it) or the surname. A maiden or married name keeps the first name, a nickname keeps the surname.
+ * A name that keeps neither is somebody else's. An initial alone keeps nothing: "A Stranger" is not "Alice Lee".
+ * A single word counts when it is the first name, a nickname of it, or a part of the surname.
+ */
+export function relatedName(legalName: string, other: string): boolean {
+  const word = normalizeText(other)
+  for (const p of nameReadings(legalName)) {
+    if (word && !word.includes(' ')) {
+      if (word.length > 1 && (word === p.first || nicknameOf(p.first, word) || p.last.includes(word))) return true
+      continue
+    }
+    for (const l of nameReadings(other)) {
+      const first = p.first.length > 1 && l.first.length > 1 && firstFit(p, l) !== 'none'
+      if (first || lastFit(p, l) !== 'none') return true
+    }
+  }
+  return false
+}
+
 /** Strength of a name match: 2 the same first and last name, 1 close (an initial, a nickname, half a double surname), 0 none. */
 export function nameStrength(profileName: string, listed: string): 0 | 1 | 2 {
   return compareNames(profileName, listed)?.strength ?? 0
@@ -469,4 +490,33 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
   if (!located || facts < 2) return ask('Not enough to be sure it is you.')
   if (common && !telling) return ask('Several people share this name, so city and age are not enough.')
   return { verdict: 'match', score, reasons }
+}
+
+/**
+ * Is what a listing's address shows now still the record it showed before? A site can reuse an address: the next
+ * person with that name moves into the slot once a record is removed, or the link only meant "third result". So an
+ * approval given for one record is never carried over to another. The earlier record stands in as the profile:
+ * a different name, an age three or more years off, another middle name or suffix means another person. Where that
+ * leaves it open, the two must share a city or a relative, unless one of them shows neither.
+ * `readAt` is when `before` was read, so its age is compared as a birth year.
+ */
+export function sameRecord(before: MatchCandidate, after: MatchCandidate, opts: { now?: number; readAt?: number } = {}): boolean {
+  const now = opts.now ?? Date.now()
+  if (nameStrength(before.name, after.name) < 2) return false
+  const places = (c: MatchCandidate) => c.locations.map(parsePlace).filter((p) => p.city)
+  const [home, ...older] = places(before)
+  const asProfile: MatchProfile = {
+    legalName: before.name,
+    birthYear: before.age ? new Date(opts.readAt ?? now).getUTCFullYear() - before.age : null,
+    city: home?.city ?? null,
+    region: home?.state ?? null,
+    pastCities: older.map((p) => ({ city: p.city!, region: p.state })),
+    relatives: before.relatives,
+  }
+  const m = matchListing(asProfile, after, { now, commonName: false })
+  if (m.verdict !== 'possible') return m.verdict === 'match'
+  const shows = (c: MatchCandidate) => places(c).length > 0 || c.relatives.length > 0
+  if (!shows(before) || !shows(after)) return true
+  const samePlace = places(after).some((p) => places(before).some((q) => p.city === q.city && (!p.state || !q.state || p.state === q.state)))
+  return samePlace || after.relatives.some((r) => before.relatives.some((k) => nameStrength(k, r) === 2))
 }
