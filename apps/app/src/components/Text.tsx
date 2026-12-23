@@ -1,4 +1,4 @@
-import { StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
+import { Platform, StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
 import { useTheme } from '../theme/ThemeProvider'
 import { familyFor, MONO_VARIANTS, type, type TypeVariant } from '../theme/tokens'
 
@@ -33,3 +33,6 @@ export function Text({ variant = 'body', tone = 'ink', color, center, mono, styl
     />
   )
 }
+
+/** Headings break into even lines on the web, as on the site. Phones have no equivalent and ignore it. */
+export const balanced = (Platform.OS === 'web' ? { textWrap: 'balance' } : {}) as TextStyle
