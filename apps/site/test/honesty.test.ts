@@ -298,7 +298,9 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     // The app starts the first scan in the step that saves the profile (name and place), and that step comes before
     // the authorization in setup.
     const flow = read('apps/app/src/onboarding/Flow.tsx')
-    expect(flow).toMatch(/api\.saveProfile\([\s\S]{0,600}api\.startScan\(\)/)
+    expect(flow).toMatch(/const startAudit = [\s\S]{0,200}api\.startScan\(\)/)
+    // (An audit-only install asks for the optional details in between. The site describes the hosted flow here.)
+    expect(flow).toMatch(/api\.saveProfile\([\s\S]{0,600}if \(!ctl\.auditOnly\) await startAudit\(\)/)
     const order = read('apps/app/src/onboarding/state.ts')
     expect(order.indexOf("'audit'")).toBeGreaterThan(order.indexOf("'jurisdiction'"))
     // And the API lets a scan run without a signature: searching needs none (identity.ts allowSearch), removal does.

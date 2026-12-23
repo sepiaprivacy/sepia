@@ -4,7 +4,7 @@
 // is scripts/smoke-self.sh.
 
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -33,6 +33,8 @@ echo '{"ok":true,"mode":"self","db":true,"mail":{"ok":true,"checkedAt":1,"proble
   // does when its port is taken.
   uv: `#!/bin/sh
 [ "$1" = run ] || exit 0
+# "uv run python -c ... find_own_browser": is there a browser this service can drive?
+[ "$2" != python ] || { [ -z "\${STUB_NO_BROWSER:-}" ]; exit; }
 echo "uv $* | MODE=\${MODE-unset} BLOCK_PRIVATE=\${BROWSER_BLOCK_PRIVATE-unset} PROFILE=\${BROWSER_OWN_PROFILE_DIR-unset}" >> "$STUB_LOG"
 [ -z "\${STUB_UV_EXITS:-}" ] || exit 1
 trap 'kill "$child" 2>/dev/null; exit 0' TERM INT
@@ -171,6 +173,93 @@ describe('scripts/dev.sh', () => {
     expect(res.code).toBe(0)
     expect(res.out).toMatch(/\.env\.example has settings your \.env does not: .*WEB_PORT/)
     expect(res.out).toMatch(/does not: .*PEOPLE_SEARCH_MODE/)
+  })
+
+  describe('--audit', () => {
+    // Linux asks for a screen before it shows a browser window; CI has none.
+    const screen = { DISPLAY: ':0' }
+
+    it('starts on the first run, with no mailbox and no model, reading sites with the browser of this computer', () => {
+      const s = sandbox()
+      const res = s.run(['--audit'], screen)
+      expect(res.code, res.out).toBe(0)
+      expect(res.out).toContain('Sepia is running, as an audit only')
+      expect(res.out).toContain('http://localhost:8081')
+      expect(res.out).toContain('Nothing is sent or submitted to anyone')
+      expect(res.out).not.toContain('Mailbox')
+      // The API reads the setting from .env, so it holds for every later start too. The rest is a self install.
+      expect(s.value('AUDIT_ONLY')).toBe('1')
+      expect([s.value('MODE'), s.value('PEOPLE_SEARCH_MODE'), s.value('SMTP_HOST'), s.value('OPENROUTER_API_KEY')]).toEqual(['self', 'approve', '', ''])
+      expect(s.value('SELF_API_TOKEN')).toMatch(/^[0-9a-f]{64}$/)
+      const up = s.calls().find((c) => c.startsWith('docker compose up'))!
+      expect(up).toContain('BROWSER_URL=http://host.docker.internal:8791')
+      expect(up).toContain('--no-deps postgres api web') // the browser image, by far the largest, is not built
+      s.run(['--down'])
+    })
+
+    it.each([
+      ['no supported browser', { STUB_NO_BROWSER: '1' }, /No supported browser was found on this computer\. Install Google Chrome/],
+      ['the person asks for it', {}, null],
+    ])('falls back to the browser inside Docker: %s', (_, extra, why) => {
+      const s = sandbox()
+      const res = s.run(why ? ['--audit'] : ['--audit', '--docker-browser'], { ...screen, ...extra })
+      expect(res.code, res.out).toBe(0)
+      if (why) {
+        expect(res.out).toMatch(why)
+        expect(res.out).toContain('Most of them turn that one away')
+      } else expect(res.out).not.toContain('note:')
+      expect(s.calls().some((c) => c.startsWith('uv run uvicorn'))).toBe(false)
+      const up = s.calls().find((c) => c.startsWith('docker compose up'))!
+      expect(up).toContain('BROWSER_URL=unset')
+      expect(up).not.toContain('--no-deps')
+    })
+
+    it('says what is missing when uv is not installed, and starts all the same', () => {
+      const s = sandbox()
+      rmSync(join(s.dir, 'bin/uv'))
+      // Only the tools the script needs, so a uv installed on this computer is not found.
+      const tools = join(s.dir, 'tools')
+      mkdirSync(tools)
+      for (const t of ['bash', 'sh', 'awk', 'sed', 'grep', 'cat', 'cp', 'rm', 'mv', 'mktemp', 'chmod', 'mkdir', 'openssl', 'tr', 'cut', 'tail', 'head', 'sort', 'comm', 'seq', 'sleep', 'uname', 'dirname', 'ps', 'git', 'nohup']) {
+        const at = spawnSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim()
+        if (at.startsWith('/')) symlinkSync(at, join(tools, t))
+      }
+      const res = s.run(['--audit'], { ...screen, PATH: `${join(s.dir, 'bin')}:${tools}` })
+      expect(res.code, res.out).toBe(0)
+      expect(res.out).toContain('uv is not installed. Install it (https://docs.astral.sh/uv/), then run this again.')
+    })
+
+    it('becomes the full install with --self once the settings are there, and not before', () => {
+      const s = sandbox()
+      s.run(['--audit', '--docker-browser'])
+      const key = s.value('ENCRYPTION_KEY')
+      const early = s.run(['--self'])
+      expect(early.code).not.toBe(0)
+      expect(early.out).toContain('scripts/dev.sh --audit needs none of them')
+      expect(s.value('AUDIT_ONLY')).toBe('1') // a restart of the audit stays an audit
+
+      s.fillIn(MAILBOX)
+      const full = s.run(['--self'])
+      expect(full.code, full.out).toBe(0)
+      expect(full.out).toContain('Removal is on from now')
+      expect([s.value('AUDIT_ONLY'), s.value('ENCRYPTION_KEY')]).toEqual(['', key])
+
+      // And back: the person is told that their letters stop.
+      const back = s.run(['--audit', '--docker-browser'])
+      expect(back.out).toContain('Letters, replies and forms stop until you run scripts/dev.sh --self again')
+      expect(s.value('AUDIT_ONLY')).toBe('1')
+    })
+
+    it('refuses flags that contradict it, and a dev start of an audit install', () => {
+      const s = sandbox()
+      expect(s.run(['--audit', '--self']).code).toBe(2)
+      expect(s.run(['--self', '--docker-browser']).code).toBe(2)
+      expect(existsSync(join(s.dir, '.env'))).toBe(false)
+      s.run(['--audit', '--docker-browser'])
+      const dev = s.run([])
+      expect(dev.code).not.toBe(0)
+      expect(dev.out).toContain('This install is an audit only')
+    })
   })
 
   describe('one install per person', () => {
