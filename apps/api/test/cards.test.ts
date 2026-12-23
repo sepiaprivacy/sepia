@@ -83,6 +83,16 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect(after.timeline.some((e) => e.kind === 'request_updated' && /you read their reply as saying your data is deleted/.test(e.summary))).toBe(true)
   })
 
+  it("the request page leaves out what is only for the agent and the operator, as Home does", async () => {
+    const { request } = await sentWithReply('We received your request.')
+    await h.deps.store.addEvent(jordan, { actor: 'agent', kind: 'agent.rejected', ref: request.ref, summary: `Skipped a form: ${request.ref} has none due.`, data: { tool: 'fill_form' } })
+    await h.deps.store.addEvent(jordan, { actor: 'system', kind: 'letter_sent', ref: request.ref, summary: 'Sent a reminder to them.' })
+    const { timeline } = (await h.call<RequestDetail>('GET', `/api/requests/${request.ref}`)).json
+    expect(timeline.map((e) => e.summary)).toContain('Sent a reminder to them.')
+    expect(timeline.filter((e) => e.kind === 'agent.rejected' || e.summary.includes('Skipped a form'))).toEqual([])
+    await h.deps.store.saveRequest(jordan, { ...(await h.deps.store.getRequest(jordan, request.ref))!, state: 'skipped' })
+  })
+
   it('"they hold nothing on me" closes the request as no record found, counted apart from deletions', async () => {
     const { request } = await sentWithReply('We have no record of you.')
     const taskId = await h.deps.store.addTask(jordan, { ref: request.ref, kind: 'unclear_reply', title: 'x', body: 'y', options: ['I dealt with it', 'Skip this broker'] })

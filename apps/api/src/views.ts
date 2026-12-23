@@ -197,7 +197,7 @@ export async function buildRequestDetail(deps: Deps, userId: string, ref: string
     tasks: await Promise.all(open.filter((t) => t.ref === ref).map((t) => presentTask(deps, userId, t, ctx))),
     answers: requestAnswers(r),
     complaint: packet ? { id: packet.id, companies: packet.refs.length } : null,
-    timeline: [...timeline].sort((a: ActivityItem, b: ActivityItem) => a.at - b.at),
+    timeline: timeline.filter((e) => !INTERNAL_EVENTS.has(e.kind)).sort((a: ActivityItem, b: ActivityItem) => a.at - b.at),
     messages: msgs.map((m) => ({
       id: m.id,
       direction: m.direction,

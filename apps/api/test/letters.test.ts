@@ -56,6 +56,23 @@ describe('the complaint packet, whoever files it', () => {
     }
   })
 
+  it("leaves the agent's own reading steps out of the timeline, and keeps what the company said", () => {
+    const at = T0 + DAY
+    const read = (summary: string, kind = 'agent.record_reply') => ({ at, kind, summary })
+    const said = 'Acme Data replied: they refused ("We refuse your request").'
+    const steps = [
+      read('A reply seems to say that the data is deleted. Your agent reads it a second time before the request is closed.'),
+      read('One reply was not clear, so your agent reads it a second time.'),
+      read("Your agent's reading of a reply was turned down: its quote did not hold up. It reads the reply again."),
+      read('Rejected a duplicate classification.', 'agent.rejected'),
+      // Written before a repeated reading had a kind of its own.
+      read('Rejected a duplicate classification.'),
+    ]
+    const doc = packetDocument({ ...base, jurisdiction: 'us-ca', entries: [{ ...entries[0]!, events: [...steps, read(said)] }] })
+    for (const s of steps) expect(doc).not.toContain(s.summary)
+    expect(doc).toContain(said)
+  })
+
   it('names every regulator with the right article, in the packet and on the card', () => {
     for (const jurisdiction of ['us-ca', 'us-co', 'us-ut', 'eu', 'uk', 'canada'] as const) {
       expect(packetDocument({ ...base, jurisdiction }), jurisdiction).not.toMatch(ARTICLE)
@@ -527,6 +544,21 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       const accepted = await handleInbound(h.deps, mail({ from: 'support@help.vendor-desk.example', inReplyTo: own!.messageId, references: [own!.messageId] }))
       expect(accepted).toMatchObject({ authentic: true })
       expect((accepted as { reason?: string }).reason).toBeUndefined()
+    })
+
+    it('says that a second refusal goes into the complaint packet, once the sender is approved', async () => {
+      const { request, letterId } = await sent(31)
+      const refused = 'We refuse to act on your request.'
+      const out = await handleInbound(h.deps, mail({ from: 'support@desk.refusing-vendor.example', subject: 'Re: your request', inReplyTo: letterId, references: [letterId], text: refused }))
+      const once = { ...request, refusals: 1 }
+      await h.deps.store.saveRequest(userId, transition(once, { type: 'reply', at: Date.now(), kind: 'refused', provisional: true }).request)
+      await h.deps.store.holdMessage(userId, (out as { id: string }).id, 'refused', refused)
+      await decideSenderDomain(h.deps, request.brokerId, 'refusing-vendor.example', 'approved')
+      expect((await get(request.ref)).state).toBe('complaint_ready')
+      const released = (await h.deps.store.listEvents(userId, { ref: request.ref })).find((e) => e.kind === 'reply_released')!
+      expect(released.summary).toMatch(/The reply now counts: "We refuse to act on your request\."\. Added to the complaint packet for the California Privacy Protection Agency\.$/)
+      // Closed again, so the packets of the other tests stay as they are.
+      await h.deps.store.saveRequest(userId, transition(await get(request.ref), { type: 'complaint_filed', at: Date.now() }).request)
     })
 
     it('stays on the operator’s list when the domain is approved but an answer could not be sent', async () => {
