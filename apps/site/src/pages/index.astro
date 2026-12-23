@@ -8,7 +8,7 @@ import Compare from '../components/Compare.astro'
 import AppUi from '../components/AppUi.astro'
 import { cta, fmt, SITE_URL, yearlyPrice, ctaLabel, WAITLIST } from '../lib/site'
 import { registry, coverage, pct, CCPA_DAYS } from '../lib/registry'
-import { firstLetter, sentLabel, REF, profile, timeline } from '../lib/sample'
+import { firstLetter, sentLabel, REF, SENT, profile, timeline } from '../lib/sample'
 import { audit, LETTERS_PER_DAY, LISTING_SHOTS, weeksToWriteAll } from '../lib/audit'
 import { COUNSEL_REVIEWED } from '../lib/legal'
 import { faq } from '../lib/faq'
@@ -110,7 +110,7 @@ const subject = firstLetter.subject
         <div class="reveal__in" data-reveal-in>
           <div class="reveal__main">
             <p class="reveal__big num" data-big={registry.denied} aria-describedby="big-cap">{fmt(registry.denied)}</p>
-            <p id="big-cap" class="reveal__cap">deletion requests that data brokers reported denying in their latest filings. A denial can mean a refusal, or a request the broker said it could not verify. <span>California’s data broker registry publishes these figures. They are the brokers’ own. Read in {registry.syncedLabel}.</span></p>
+            <p id="big-cap" class="reveal__cap">deletion requests that data brokers reported denying in their latest filings. A denial can mean a refusal, or a request the broker said it could not verify. <span>California’s data broker registry publishes these figures. They are the brokers’ own. We read them in {registry.syncedLabel}.</span></p>
             <dl class="reveal__facts label">
               <div><dt>Received</dt><dd class="num">{fmt(registry.requests)}</dd></div>
               <div><dt>Registered brokers</dt><dd class="num">{fmt(registry.brokers)}</dd></div>
@@ -140,7 +140,7 @@ const subject = firstLetter.subject
 
   <!-- Scene 2: four steps over a field of legal vocabulary; the field draws each step. -->
   <section id="how" class="steps ink" data-steps aria-labelledby="steps-h">
-    <div class="steps__bg" aria-hidden="true"><canvas data-art data-shapes="page,lens,envelope,ring"></canvas></div>
+    <div class="steps__bg" aria-hidden="true"><canvas data-art data-shapes="lens,page,envelope,ring"></canvas></div>
     <div class="wrap steps__in">
       <div class="steps__head">
         <h2 id="steps-h" class="h2">A few minutes from you.<br />Then it’s Sepia’s job.</h2>
@@ -168,13 +168,13 @@ const subject = firstLetter.subject
         <div class="letter__side">
           <h2 id="letter-h" class="h2">The letter, word for word.</h2>
           <p class="lede">From the same templates the product sends. The agent picks the letter; a fixed template supplies the words. The reference in the subject ties every reply to this request. The person and the broker here are made up.</p>
-          <div class="clock" data-clock>
+          <div class="clock" data-clock data-sent={SENT}>
             <p class="clock__day"><span class="label">Day</span><span class="num" data-day>{String(finalDay.day).padStart(2, '0')}</span><span class="label clock__date" data-date>{finalDay.date}</span></p>
             <div class="clock__wrap">
             <span class="clock__rail" aria-hidden="true"><span data-tl-fill></span></span>
             <ol class="clock__list">
               {timeline.map((t) => (
-                <li class="is-on" data-tl={t.day} data-date={t.date}>
+                <li class="is-on" data-tl={t.day}>
                   <span class="label clock__d num">Day {String(t.day).padStart(2, '0')}</span>
                   <span class="clock__t">{clockLabels[t.kind]}</span>
                 </li>
@@ -197,7 +197,7 @@ const subject = firstLetter.subject
   </section>
 
   <!-- Scene 4: what you see. -->
-  <section class="app" data-app aria-labelledby="app-h">
+  <section class="app" aria-labelledby="app-h">
     <div class="wrap">
       <div class="app__head">
         <h2 id="app-h" class="h2">You see every step.</h2>
@@ -246,7 +246,7 @@ const subject = firstLetter.subject
     <canvas data-art data-globe aria-hidden="true"></canvas>
     <div class="final__in">
       <h2 id="final-h" class="final__h">Be hard to find.</h2>
-      <p class="lede">{WAITLIST ? 'Sepia is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `Start with the free audit. It searches ${audit.count} people-search sites. See what it finds, with screenshots, before you pay anything.`}</p>
+      <p class="lede">{WAITLIST ? 'Sepia Privacy is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `Start with the free audit. It searches ${audit.count} people-search sites. See what it finds, with screenshots, before you pay anything.`}</p>
       <div class="final__acts">
         <a class="btn btn--paper" {...cta('site-final')}>{ctaLabel('Run free audit')}</a>
         <a class="btn btn--ghost" href="/pricing">See plans</a>
@@ -402,6 +402,12 @@ const subject = firstLetter.subject
   :global(html.motion) .step__t { color: var(--on-ink-muted); transition: color 0.4s; }
   :global(html.motion) .step.is-on .step__t { color: var(--on-ink); }
   .steps__more { margin: 18vh 0 0 -22px; padding-inline: 22px; color: var(--on-ink); }
+  /* Phones: the patch runs edge to edge, so no stray letters show down the side of the words. */
+  @media (max-width: 899px) {
+    .steps__head, .step, .steps__more { margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); max-width: none; border-radius: 0; }
+    .steps__more { display: flex; }
+    .steps__head > *, .step > * { max-width: 34rem; }
+  }
   @media (min-width: 900px) {
     .step { margin-left: calc(var(--i) * 9% - 22px); }
     .steps__list { gap: 26vh; padding-bottom: 8vh; }
@@ -463,7 +469,7 @@ const subject = firstLetter.subject
   .qa__a { padding: 0 48px 28px 0; color: var(--muted); max-width: 40em; text-wrap: pretty; }
   @media (min-width: 900px) {
     .faq { grid-template-columns: 1fr 1.6fr; gap: 64px; }
-    .faq__head { position: sticky; top: 132px; align-self: start; }
+    .faq__head { position: sticky; top: 112px; align-self: start; }
   }
 
   /* ── Final ────────────────────────────────────────────── */

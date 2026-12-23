@@ -25,6 +25,8 @@ export const color = {
   faint: '#716A64',
   /** The one accent: dots, references, focus rings, selection. Never a button fill. */
   sepia: '#8A5A3B',
+  /** The same accent on ink, where the darker one is too dim to read (--sepia-on-ink). */
+  sepiaOnInk: '#C99B76',
   /** Text on ink (--on-ink, --on-ink-muted, --on-ink-faint). */
   onInk: '#F1EEE7',
   onInkMuted: 'rgba(241,238,231,0.62)',

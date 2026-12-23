@@ -4,7 +4,7 @@
 import { DAY, LAWS, letter, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS, type Broker, type Profile, type Request } from '@sepia/core'
 
 export const REF = 'req-1a2b3c4d'
-const SENT = Date.UTC(2026, 10, 2, 9, 14)
+export const SENT = Date.UTC(2026, 10, 2, 9, 14)
 const ca = LAWS['us-ca']
 
 export const profile: Profile = {

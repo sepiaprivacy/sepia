@@ -36,7 +36,6 @@ const self = PLANS.find((p) => p.id === 'self')!
           <p class="label plan__note">{people(p)}</p>
           <p class="plan__tag">{p.tagline}</p>
           <ul class="plan__list">
-            {p.id === 'family' && <li>Everything in Sepia Privacy</li>}
             {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' && f.label !== 'People covered' ? `${f.label} (${f.plans[p.id]})` : f.label === 'People covered' ? `${f.plans[p.id]} people` : f.label}</li>)}
           </ul>
           <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} {...cta('site-pricing', p.id)}>{ctaLabel(p.cta)}</a>

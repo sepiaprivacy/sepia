@@ -60,6 +60,7 @@ const jsonLd = [{
   .body :global(img) { border-radius: 6px; }
   .body :global(hr) { width: 100%; border: 0; border-top: 1px solid var(--line); margin-block: 1em; }
   .body :global(code) { font-family: var(--f-mono); font-size: 0.875em; }
+  .body :global(pre code) { font-size: inherit; }
   .body :global(:not(pre) > code) { background: var(--paper-2); padding: 2px 5px; border-radius: 3px; }
   /* The highlighter brings its own theme colours: the ink panel and paper text win over them. */
   .body :global(pre) { font-size: 0.8125rem; padding: 20px 24px; border-radius: 8px; overflow-x: auto; line-height: 1.6; background: var(--ink) !important; color: var(--on-ink) !important; }

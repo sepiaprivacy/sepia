@@ -9,11 +9,11 @@ const all = await posts()
 
 <Base title="Data broker and privacy blog" og="blog" description="Notes from Sepia Privacy on data brokers, people-search sites and keeping your personal information yours.">
   <PageHead shape="page" title="Notes on not being sold." lede="Data brokers, people-search sites, and what we learn asking them to delete people.">
-    <p class="feed"><a class="arrow-link" href="/rss.xml">RSS</a></p>
+    {all.length > 0 && <p class="feed"><a class="arrow-link" href="/rss.xml">RSS</a></p>}
   </PageHead>
 
   <section class="wrap list" aria-label="Posts">
-    {all.length === 0 && <p class="lede">The first post is on its way.</p>}
+    {all.length === 0 && <p class="lede">Nothing is published yet.</p>}
     <ol>
       {all.map((p) => (
         <li>
