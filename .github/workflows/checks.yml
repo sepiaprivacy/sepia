@@ -64,8 +64,9 @@ jobs:
       - name: typecheck (app)
         run: pnpm --filter @sepia/app exec tsc --noEmit
 
+      # The same limits as ci.yml: a hosted runner is slower than a laptop, and the 5 second default ran out there.
       - name: test
-        run: pnpm -s vitest run
+        run: pnpm -s vitest run --maxWorkers=4 --testTimeout=30000
 
       - name: build the site (type check and static build)
         run: pnpm --filter @sepia/site build
