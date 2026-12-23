@@ -100,8 +100,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      # A pinned version (0.11.0): the runner's own is older and does not know busybox, the shell of the backup image.
       - name: shellcheck
-        run: shellcheck scripts/*.sh deploy/*.sh deploy/backup/*.sh
+        run: docker run --rm -v "$PWD:/mnt:ro" koalaman/shellcheck@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d scripts/*.sh deploy/*.sh deploy/backup/*.sh
 
       - name: Compose files keep secrets away from the browser and require the backup passphrase
         run: scripts/check-compose.sh
