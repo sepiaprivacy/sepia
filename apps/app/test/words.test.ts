@@ -7,7 +7,7 @@ import { LAWS } from '@sepia/core'
 import { stateCode } from '../../../packages/broker-data/src/people-search.ts'
 import { isSafePath, worthReturningTo } from '../src/auth/memory'
 import { brandName, dueDate } from '../src/lib/format'
-import { byInterest, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone } from '../src/lib/words'
+import { byInterest, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks } from '../src/lib/words'
 import { mayKeepProfile } from '../src/profile/keep'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
 
@@ -110,6 +110,14 @@ describe('where a person lives', () => {
   })
   it('a profile saved before states were asked for is still a place', () => {
     expect(placeFor('us-other', null)).toMatchObject({ label: 'Elsewhere in the US', region: null })
+  })
+})
+
+describe('web addresses in a text', () => {
+  it('leaves the full stop of the sentence out of the address', () => {
+    expect(splitLinks('File it at https://cppa.ca.gov/webapplications/complaint. Then tell us.')).toEqual(['File it at ', 'https://cppa.ca.gov/webapplications/complaint', '. Then tell us.'])
+    expect(splitLinks('https://a.example/x?y=1, or (https://b.example/)')).toEqual(['', 'https://a.example/x?y=1', ', or (', 'https://b.example/', ')'])
+    expect(splitLinks('No address here.')).toEqual(['No address here.'])
   })
 })
 
