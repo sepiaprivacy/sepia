@@ -298,6 +298,7 @@ describe('the record an opt-out acts on', () => {
     ['the same, when it is not known whether the form was checked', { picked: null, typedKeys: [], sameNameShown: 0 }, 'link', false],
     ['exactly what the browser service returns for a link that simply confirms', { picked: null, fitting: 0, typedKeys: [], pickedOnPage: false, sameNameShown: 0, otherRecordClicks: 0 }, 'link', true, true, true],
     ['the link typed and a list of namesakes shown: the service refused every click in another record before it happened', { typedKeys: ['listingUrl'], sameNameShown: 5, otherRecordClicks: 2 }, 'form', true],
+    ['the same from a service that says nothing about clicks: a list was shown and nothing shows what was chosen', { picked: null, typedKeys: ['listingUrl'], sameNameShown: 5 }, 'form', false],
     ['a confirmation page naming the one record the form was told about', { typedKeys: [], sameNameShown: 1 }, 'link', true, true],
     ['a page naming one person, after a form that never said which record', { typedKeys: ['email'], sameNameShown: 1 }, 'link', false, false],
     ['a confirmation page that lists two people with the name, no word', { typedKeys: [], sameNameShown: 2 }, 'link', false, true],
