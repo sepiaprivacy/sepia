@@ -183,7 +183,7 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
       why:
         'Listings show an age, so your birth year tells you apart from people with the same name.' +
         (yearSites.length
-          ? ` ${listNames(yearSites)} also won’t remove a listing without it. Of all the sites and brokers, only ${yearSites.length === 1 ? 'that one gets' : 'those get'} it, and only the year. The AI model that fills that form sees it too.`
+          ? ` ${listNames(yearSites)} also won’t remove a listing without it. Of all the sites and brokers, only ${yearSites.length === 1 ? 'that one gets' : 'those get'} it, and only the year. The AI model that fills that form sees it too.${ageSearch.length ? ` ${listNames(ageSearch)} ${ageSearch.length === 1 ? 'gets' : 'get'} your age, not the year, typed into the search.` : ''}`
           : ' It is not sent to any broker or site.'),
       usedFor: ['matching', ...(ageSearch.length ? (['search'] as const) : []), ...(yearSites.length ? (['opt_out_forms'] as const) : [])],
       sentTo: [
