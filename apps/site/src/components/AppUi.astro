@@ -1,8 +1,8 @@
 ---
 // An example of the dashboard, redrawn in the site's paper and ink. It is an illustration, not a result: the page says
 // so next to it, the broker names are fictional, and every line in the feed is something the product does today
-// (nothing from the rows marked "in testing" or "soon" in @sepia/brand FEATURES). The activity log ticks while it's on
-// screen (src/scripts/scenes.ts).
+// (nothing from the rows marked "in testing" or "soon" in @sepia/brand FEATURES). The log stands still, newest first:
+// it is a dated record.
 import Mark from './Mark.astro'
 import { optOutsSoon } from '@sepia/brand'
 import { coverage } from '../lib/registry'
@@ -21,52 +21,47 @@ const queued = total - groups.reduce((s, g) => s + g.n, 0)
 const all = [...groups, { key: 'queued', label: 'Queued', n: queued }]
 
 const feed = [
-  { t: '13:05', what: 'Litware Marketing passed its deadline. Reminder sent', ref: 'req-b71a92d3', tone: '' },
-  { t: '11:40', what: 'Tailspin Lookup confirmed deletion in writing', ref: 'req-3e8f6c21', tone: 'ok' },
-  { t: '10:02', what: 'Contoso Records asked for a photo ID. Refused in writing', ref: 'req-55d2a0fe', tone: 'warn' },
-  { t: '09:21', what: 'Proseware Data replied that it found no record of Jordan', ref: 'req-9c04e7b1', tone: 'ok' },
-  { t: '09:14', what: `CCPA request sent to ${broker.name.replace(', Inc.', '')}`, ref: REF, tone: '' },
-  { t: '08:52', what: `Monthly check: ${audit.count} people-search sites searched, 1 possible listing`, ref: 'people-search', tone: '', shot: true },
-  { t: '08:30', what: 'Wingtip Data confirmed deletion in writing', ref: 'req-c2e95f08', tone: 'ok' },
+  { t: '13:05', what: 'Litware Marketing passed its deadline. Reminder sent', ref: 'req-b71a92d3' },
+  { t: '11:40', what: 'Tailspin Lookup confirmed deletion in writing', ref: 'req-3e8f6c21' },
+  { t: '10:02', what: 'Contoso Records asked for a photo ID. Refused in writing', ref: 'req-55d2a0fe' },
+  { t: '09:21', what: 'Proseware Data replied that it found no record of Jordan', ref: 'req-9c04e7b1' },
+  { t: '09:14', what: `CCPA request sent to ${broker.name.replace(', Inc.', '')}`, ref: REF },
+  { t: '08:52', what: `Monthly check: ${audit.count} people-search sites searched, 1 possible listing`, ref: 'people-search', shot: true },
+  { t: '08:30', what: 'Wingtip Data confirmed deletion in writing', ref: 'req-c2e95f08' },
 ]
 ---
 
 <div class="ui" role="img" aria-label={`An example of the Sepia Privacy dashboard with made-up numbers: ${answered} of ${total} brokers answered, 297 waiting, one question for you, and a log of what the agent did today.`}>
   <div class="ui__bar" aria-hidden="true">
-    <span class="ui__brand"><Mark size={18} /> Sepia</span>
+    <span class="ui__brand"><Mark size={22} /> Sepia Privacy</span>
     <span class="label ui__url">Example</span>
-    <span class="label ui__who">Jordan K.</span>
+    <span class="ui__who">Jordan Kim</span>
   </div>
   <div class="ui__body" aria-hidden="true">
     <div class="ui__main">
-      <div class="ui__hello">
-        <p class="ui__h">Good afternoon, Jordan</p>
-        <span class="label ui__live"><span class="dot"></span>Agent working</span>
-      </div>
-      <div class="card">
-        <div class="card__row"><p class="label">Progress</p><p class="label">{total} brokers</p></div>
-        <p class="ui__big"><span class="num" data-removed>{answered}</span> answered</p>
+      <div class="ui__part">
+        <p class="ui__big"><span class="num">{answered}</span> of {total} brokers answered</p>
         <div class="seg">{all.map((g) => <span class={`seg--${g.key}`} style={`flex:${g.n}`} />)}</div>
-        <ul class="legend label">
-          {all.map((g) => <li><span class={`sw seg--${g.key}`} />{g.label}<b class="num">{g.n}</b></li>)}
+        <ul class="legend">
+          {all.map((g) => <li><span class={`sw seg--${g.key}`} />{g.label}<b class="mono num">{g.n}</b></li>)}
         </ul>
       </div>
-      <div class="card card--needs">
-        <p class="label needs__l"><span class="dot"></span>Needs you · 1</p>
+      <div class="ui__part">
+        <p class="label ui__l needs__l">Needs you</p>
         <p class="needs__t">Is this you on Fabrikam People Search?</p>
         <p class="needs__b">Fabrikam People Search lists Jordan Kim, 41 (Oakland, CA). Name matches. Lists your city. {optOutsSoon() ? 'Your answer tells Sepia which listings are yours.' : 'If it is you, we ask Fabrikam People Search to remove it.'}</p>
         <div class="needs__acts"><span class="b b--ink">Yes, that’s me</span><span class="b">Not me</span></div>
       </div>
     </div>
-    <div class="card ui__side">
-      <div class="card__row"><p class="label">Activity</p><p class="label">Today</p></div>
-      <ol class="feed" data-feed>
+    <div class="ui__part ui__side">
+      <p class="label ui__l">Today</p>
+      <ol class="feed">
         {feed.map((f) => (
-          <li class="feed__i" data-tone={f.tone}>
+          <li class="feed__i">
             <span class="label feed__t">{f.t}</span>
             <div>
-              <p class="feed__w">{f.tone === 'warn' && <span class="dot"></span>}{f.what}</p>
-              <p class="label feed__ref">{f.ref}{f.shot && <span class="shot">Screenshot</span>}</p>
+              <p>{f.what}</p>
+              <p class="mono feed__ref">{f.ref}{f.shot && ', with a screenshot'}</p>
             </div>
           </li>
         ))}
@@ -76,56 +71,50 @@ const feed = [
 </div>
 
 <style>
-  .ui { background: #f7f5f0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 14px; line-height: 1.45; }
-  .ui__bar { display: flex; align-items: center; gap: 16px; height: 44px; padding: 0 16px; border-bottom: 1px solid var(--line); }
-  .ui__brand { display: inline-flex; align-items: center; gap: 8px; font-family: var(--f-mono); font-size: 12px; text-transform: uppercase; }
+  /* One sheet, divided by hairlines: no cards inside the frame. */
+  .ui { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font-size: 0.9375rem; line-height: 1.45; }
+  .ui__bar { display: flex; align-items: center; gap: 16px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); }
+  .ui__brand { display: inline-flex; align-items: center; gap: 8px; margin-left: -4px; font-weight: 500; letter-spacing: -0.015em; }
   .ui__url { margin-inline: auto; color: var(--faint); }
   .ui__who { color: var(--muted); }
-  .ui__body { display: grid; gap: 12px; padding: 12px; }
-  .ui__main { display: grid; gap: 12px; align-content: start; }
-  .ui__hello { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 6px 4px; }
-  .ui__h { font-size: 1.375rem; font-weight: 500; letter-spacing: -0.02em; }
-  .ui__live { display: inline-flex; align-items: center; gap: 8px; height: 28px; padding: 0 10px; border-radius: 4px; background: var(--paper-2); }
-  @media (prefers-reduced-motion: no-preference) { .ui__live .dot { animation: pulse 1.6s ease-in-out infinite alternate; } }
-  @keyframes pulse { to { opacity: 0.2; } }
-  .card { background: #fbfaf7; border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
-  .card__row { display: flex; justify-content: space-between; color: var(--faint); }
-  .ui__big { margin-top: 8px; color: var(--muted); font-size: 15px; }
-  .ui__big .num { font-size: 40px; font-weight: 500; letter-spacing: -0.04em; color: var(--ink); margin-right: 6px; }
-  .seg { display: flex; gap: 2px; height: 12px; margin-top: 14px; border-radius: 2px; overflow: hidden; }
+  .ui__part { padding: 24px 20px; min-width: 0; }
+  .ui__part + .ui__part, .ui__side { border-top: 1px solid var(--line); }
+  .ui__l { color: var(--faint); }
+  .ui__big { font-weight: 500; letter-spacing: -0.01em; }
+  .ui__big .num { font-size: 3.25rem; line-height: 1; letter-spacing: -0.045em; margin-right: 4px; }
+  .seg { display: flex; gap: 2px; height: 10px; margin-top: 20px; }
   .seg span { min-width: 3px; }
   .seg--removed { background: var(--ink); }
-  .seg--waiting { background: #8f8780; }
+  .seg--waiting { background: color-mix(in srgb, var(--ink) 45%, var(--paper)); }
   .seg--needs { background: var(--sepia); }
-  .seg--escalating { background: #4f4741; }
+  .seg--escalating { background: var(--muted); }
   .seg--queued { background: var(--paper-3); }
-  .legend { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 20px; margin-top: 14px; color: var(--muted); }
-  .legend li { display: flex; align-items: center; gap: 8px; }
-  .legend b { margin-left: auto; font-weight: 400; color: var(--ink); }
-  .sw { width: 8px; height: 8px; border-radius: 1px; flex: none; }
-  .card--needs { border-color: color-mix(in srgb, var(--sepia) 45%, transparent); }
-  .needs__l { color: var(--sepia); display: flex; align-items: center; gap: 8px; }
-  .needs__t { font-weight: 500; font-size: 15px; margin-top: 10px; }
-  .needs__b { color: var(--muted); margin-top: 4px; font-size: 13px; }
-  .needs__acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
-  .b { height: 32px; padding: 0 12px; border-radius: 4px; display: inline-flex; align-items: center; font-family: var(--f-mono); font-size: 11px; text-transform: uppercase; background: var(--paper-2); }
+  .legend { list-style: none; margin-top: 18px; color: var(--muted); font-size: 0.875rem; }
+  .legend li { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
+  .legend b { margin-left: auto; font-weight: 400; font-size: 0.8125rem; color: var(--ink); }
+  .sw { width: 8px; height: 8px; flex: none; }
+  .needs__l { color: var(--sepia); }
+  .needs__t { font-weight: 500; font-size: 1.125rem; letter-spacing: -0.01em; line-height: 1.3; margin-top: 10px; }
+  .needs__b { color: var(--muted); margin-top: 6px; font-size: 0.875rem; max-width: 44em; text-wrap: pretty; }
+  .needs__acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .b { height: 36px; padding: 0 14px; border-radius: 4px; display: inline-flex; align-items: center; font-family: var(--f-mono); font-size: 0.75rem; text-transform: uppercase; background: var(--paper-2); }
   .b--ink { background: var(--ink); color: var(--on-ink); }
-  .feed { list-style: none; margin-top: 8px; max-height: 420px; overflow: hidden; }
-  .feed__i { display: grid; grid-template-columns: 44px 1fr; gap: 10px; padding: 11px 0; border-top: 1px dashed var(--line); font-size: 13px; }
+  .feed { list-style: none; margin-top: 8px; }
+  .feed__i { display: grid; grid-template-columns: 48px 1fr; gap: 12px; padding: 12px 0; border-top: 1px dashed var(--line); font-size: 0.875rem; }
   .feed__i:first-child { border-top: 0; }
-  .feed__t { color: var(--faint); padding-top: 1px; }
-  .feed__w { display: flex; gap: 8px; align-items: baseline; }
-  .feed__w .dot { transform: translateY(-2px); }
-  .feed__i[data-tone='ok'] .feed__w { font-weight: 500; }
-  .feed__ref { color: var(--faint); margin-top: 3px; display: flex; gap: 8px; text-transform: none; }
-  .shot { text-transform: uppercase; font-size: 11px; padding: 0 5px; border-radius: 2px; background: var(--paper-2); color: var(--muted); }
-  .feed__i:global(.is-new) { animation: arrive 1.2s var(--ease); }
-  @keyframes arrive { from { background: var(--paper-2); clip-path: inset(0 100% 0 0); } 40% { clip-path: inset(0 0 0 0); background: var(--paper-2); } to { background: transparent; } }
-  @media (max-width: 599px) { .ui__url, .ui__who { display: none; } .ui__bar { justify-content: space-between; } }
+  .feed__t { color: var(--faint); padding-top: 2px; }
+  .feed__ref { color: var(--faint); font-size: 0.75rem; margin-top: 2px; }
+  .feed__i:nth-child(n + 7) { display: none; }
+  @media (max-width: 899px) {
+    .ui__url, .ui__who { display: none; }
+    .feed__i:nth-child(n + 5) { display: none; }
+  }
   @media (min-width: 900px) {
-    .ui__body { grid-template-columns: 1.15fr 1fr; padding: 16px; gap: 16px; }
-    .card { padding: 20px; }
-    .ui__h { font-size: 1.625rem; }
-    .ui__hello { padding: 12px 8px 6px; }
+    .ui__body { grid-template-columns: 1.1fr 1fr; display: grid; }
+    .ui__bar { padding: 0 28px; }
+    .ui__part { padding: 28px; }
+    .ui__side { border-top: 0; border-left: 1px solid var(--line); }
+    .legend { columns: 2; column-gap: 40px; }
+    .legend li { break-inside: avoid; }
   }
 </style>

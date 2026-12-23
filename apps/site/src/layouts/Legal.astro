@@ -3,32 +3,48 @@
 // (src/lib/legal.ts). Until all three are set the page carries a notice that it is not yet in force.
 import Base from './Base.astro'
 import PageHead from '../components/PageHead.astro'
+import Toc from '../components/Toc.astro'
 import { COUNSEL_REVIEWED, legal } from '../lib/legal'
 
 interface Props { title: string; description: string; lede: string }
 const { title, description, lede } = Astro.props
+
+// The text is written as plain numbered <h2> headings; each gets an id here ("5. Who receives…" is #s5), and the list
+// of contents is made from the same headings. The words are not touched.
+const toc: { id: string; label: string }[] = []
+const text = (await Astro.slots.render('default')).replace(/<h2([^>]*)>(\d+)\.\s*([\s\S]*?)<\/h2>/g, (_all, attrs: string, n: string, label: string) => {
+  toc.push({ id: `s${n}`, label: label.replace(/<[^>]+>/g, '').trim() })
+  return `<h2${attrs} id="s${n}"><span class="n">${n}.</span> ${label}</h2>`
+})
 ---
 
 <Base title={title} og="legal" description={description}>
-  <PageHead label="Legal" shape="page" title={title} lede={lede}>
+  <PageHead shape="page" title={title} lede={lede}>
     {legal.effective && <p class="label eff">Effective {legal.effective}</p>}
   </PageHead>
-  <article class="wrap legal">
-    <div class="prose">
+  <div class="wrap legal">
+    <Toc items={toc} />
+    <article class="legal__text">
       {(!legal.complete || !COUNSEL_REVIEWED) && (
         <p class="draft" role="note">
           {!legal.complete && <><strong>Not in force yet.</strong> Sepia Privacy is not open for sign-ups. Before it opens, this page will name the company that runs the service, its postal address and the date this text takes effect. Until then, a waitlist email address is kept only to tell you when sign-ups open, and is deleted when you ask at {legal.email}. </>}
           {!COUNSEL_REVIEWED && 'A lawyer has not reviewed this text yet.'}
         </p>
       )}
-      <slot />
-    </div>
-  </article>
+      <div class="prose" set:html={text} />
+    </article>
+  </div>
 </Base>
 
 <style>
   .eff { margin-top: 24px; color: var(--faint); }
-  .draft { border: 1px solid var(--line); border-radius: 6px; padding: 16px 18px; }
-  .legal { padding-block: 72px 112px; }
-  .legal .prose { margin-inline: auto; max-width: 44em; }
+  .legal { display: grid; gap: 40px; padding-block: 56px 112px; }
+  .legal__text { min-width: 0; max-width: 44em; }
+  .draft { border-block: 1px solid var(--line); padding-block: 18px; margin-bottom: 40px; text-wrap: pretty; }
+  .draft strong { display: block; margin-bottom: 4px; }
+  .legal .prose { max-width: none; }
+  .legal .prose :global(h2) { font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.02em; margin-top: 1.6em; scroll-margin-top: 112px; }
+  .legal .prose :global(h2 .n) { color: var(--faint); }
+  @media (max-width: 999px) { .legal { gap: 0; } .draft { border-top: 0; } }
+  @media (min-width: 1000px) { .legal { grid-template-columns: 220px 1fr; gap: 80px; padding-block: 72px 128px; } }
 </style>

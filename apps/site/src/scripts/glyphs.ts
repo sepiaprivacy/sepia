@@ -1,11 +1,13 @@
 // Shared drawing kit for the character fields: a glyph atlas (every character pre-rendered once per colour, then
 // stamped with drawImage, which is far cheaper than fillText thousands of times a frame) and a small value noise.
 
+import { color } from '@sepia/brand'
+
 export const PAPER = '#f1eee7'
 export const INK = '#1f1b18'
 export const SEPIA = '#8a5a3b'
-/** The ink at its densest: still sepia, a little lighter so it reads on the dark panel. */
-export const SEPIA_HI = '#b07a55'
+/** The ink at its densest, and the one dot: the accent as it is on dark panels (--sepia-on-ink). */
+export const SEPIA_HI = color.sepiaOnInk
 
 /** Light to dense, for ink. */
 export const RAMP = '·:;-=+*x%#@'

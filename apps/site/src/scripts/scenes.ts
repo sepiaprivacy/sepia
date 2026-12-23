@@ -1,5 +1,5 @@
-// The smaller scroll scenes on the home page: the four steps, the letter typing itself, the request's clock, the live
-// activity feed, and the empty globe at the end. Each falls back to its finished state without motion.
+// The smaller scroll scenes on the home page: the four steps, the letter typing itself, the request's clock, and the
+// empty globe at the end. Each falls back to its finished state without motion.
 
 import { box, clamp, fit, lerp, monoReady, motion, passProgress, seg, sy, trackProgress, vh, whileVisible } from './engine'
 import { field } from './field'
@@ -38,6 +38,8 @@ export function letter(root: HTMLElement) {
   const clock = root.querySelector<HTMLElement>('[data-clock]')!
   const track = root.querySelector<HTMLElement>('[data-track]')!
   const last = Number(tl[tl.length - 1]?.dataset.tl ?? 0)
+  const sent = Number(clock.dataset.sent)
+  const dayLabel = (d: number) => new Date(sent + d * 86_400_000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
   if (!motion) return
 
   // The untyped rest of the letter stays in the layout, invisible, so the sheet never changes size while it types.
@@ -77,32 +79,12 @@ export function letter(root: HTMLElement) {
     if (day !== lastDay) {
       lastDay = day
       if (dayEl) dayEl.textContent = String(day).padStart(2, '0')
-      let cur = 0
-      tl.forEach((el, i) => { const on = day >= Number(el.dataset.tl) && pl > 0; el.classList.toggle('is-on', on); if (on) cur = i })
-      if (dateEl) dateEl.textContent = tl[cur]?.dataset.date ?? ''
+      tl.forEach((el) => el.classList.toggle('is-on', day >= Number(el.dataset.tl) && pl > 0))
+      // The day being counted, not the last thing that happened.
+      if (dateEl) dateEl.textContent = dayLabel(day)
     }
     if (fill && pl !== lastFill) { lastFill = pl; fill.style.transform = `scaleY(${pl.toFixed(4)})` }
   }, '0px')
-}
-
-/** The app preview's activity feed ticks while it's on screen: the newest entry slides in at the top. */
-export function feed(root: HTMLElement) {
-  const list = root.querySelector<HTMLElement>('[data-feed]')
-  const progress = root.querySelector<HTMLElement>('[data-removed]')
-  if (!list || !motion) return
-  let next = performance.now() + 1800
-  let removed = Number(progress?.textContent ?? 0)
-  whileVisible(root, (time) => {
-    if (time < next) return
-    next = time + 2600
-    const items = list.children
-    const lastItem = items[items.length - 1] as HTMLElement
-    list.prepend(lastItem)
-    lastItem.classList.remove('is-new')
-    void lastItem.offsetWidth
-    lastItem.classList.add('is-new')
-    if (lastItem.dataset.tone === 'ok' && progress) progress.textContent = String(++removed)
-  })
 }
 
 /** The globe again, with nothing on it: dotted latitudes and one sepia dot in orbit. */
@@ -144,8 +126,7 @@ export function emptyGlobe(canvas: HTMLCanvasElement) {
     // The one thing still moving: Sepia, keeping watch.
     const a = t * 0.35
     const ox = Math.cos(a) * R * 1.18, oy = Math.sin(a) * R * 0.34
-    const front = Math.sin(a) > 0
-    ctx.globalAlpha = front || Math.hypot(ox, oy) > R ? 1 : 0.25
+    ctx.globalAlpha = Math.abs(ox) > R * 0.9 ? 1 : 0.2 // bright at the limb, faint where it crosses the words
     ctx.fillStyle = SEPIA_HI
     ctx.beginPath()
     ctx.arc((cx + ox) * dpr, (cy + oy - R * 0.1) * dpr, 4 * dpr, 0, Math.PI * 2)
@@ -153,7 +134,7 @@ export function emptyGlobe(canvas: HTMLCanvasElement) {
     ctx.globalAlpha = 1
   }
   monoReady.then(() => {
-    ctx = fit(canvas, (nw, nh, nd) => { w = nw; h = nh; dpr = nd; if (!motion) draw(4000) }, 2)
+    ctx = fit(canvas, (nw, nh, nd) => { w = nw; h = nh; dpr = nd; if (!motion) draw(17000) }, 2)
     whileVisible(canvas, draw)
   })
 }

@@ -58,7 +58,7 @@ export const recipients: { who: string; gets: string; why: string }[] = [
   {
     who: 'Amazon Web Services',
     gets: 'Everything we store (the database, files and backups), incoming email at your Sepia mailbox, and the pages opened in the remote browser.',
-    why: 'It hosts the service. Amazon’s mail service holds its own original of each incoming email, protected by Amazon’s storage encryption and not by our key, until we have stored our encrypted copy; then we delete it. One we could not handle is deleted by Amazon after 90 days at the latest.',
+    why: 'It hosts the service. Amazon’s mail service holds its own original of each incoming email, protected by Amazon’s storage encryption and not by our key, until we have stored our encrypted copy; then we delete it. One we could not handle is deleted by Amazon after 7 days.',
   },
   {
     who: 'RevenueCat, with Stripe, Apple or Google taking the payment',

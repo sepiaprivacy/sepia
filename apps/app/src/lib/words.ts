@@ -21,11 +21,14 @@ export function needsYouNote(tasks: readonly Pick<Task, 'ref'>[]): string {
   const refs = tasks.flatMap((t) => (t.ref ? [t.ref] : []))
   const companies = new Set(refs).size
   if (!n) return 'nothing right now'
-  if (!refs.length) return 'see the cards below'
-  if (refs.length < n) return `cards below: ${refs.length} about a company, ${n - refs.length} about something else`
-  if (companies < n) return `cards below, about ${companies} ${companies === 1 ? 'company' : 'companies'}`
-  return n === 1 ? 'one company, card below' : 'one company each, cards below'
+  if (!refs.length) return n === 1 ? 'see the question below' : 'see the questions below'
+  if (refs.length < n) return `questions below: ${refs.length} about a company, ${n - refs.length} about something else`
+  if (companies < n) return `questions below, about ${companies} ${companies === 1 ? 'company' : 'companies'}`
+  return n === 1 ? 'one company, question below' : 'one company each, questions below'
 }
+
+/** Who a plan is for, in the site's words. The price beside it says the rest. */
+export const forWhom = (p: { people: string }) => (p.people === 'You' ? 'For one person' : p.people)
 
 const ORDER: Record<RequestRow['group'], number> = { needs_you: 0, stuck: 1, working: 2, waiting: 3, removed: 4, closed: 5, queued: 6, off: 7 }
 

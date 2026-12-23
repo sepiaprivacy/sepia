@@ -1,21 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Image, Platform, Pressable, View } from 'react-native'
 import { router } from 'expo-router'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import { FEATURES } from '@sepia/brand'
 import { useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
-import { Button, Notice } from '../../components/ui'
-import { Sepia } from '../../guide/Sepia'
-import { billing, type BillablePlanId } from '../../billing'
+import { ArrowLink, Notice } from '../../components/ui'
+import { billing, shortPrice, type BillablePlanId } from '../../billing'
 import { useBilling } from '../../billing/useBilling'
 import { config } from '../../lib/config'
 import { firstName } from '../../lib/format'
+import { forWhom } from '../../lib/words'
 import { haptics } from '../../lib/haptics'
 import { enablePush } from '../../lib/push'
-import { useLayout, useTheme } from '../../theme/ThemeProvider'
+import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
-import { Cta, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
+import { ChoiceMark, Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -25,18 +24,18 @@ function MockNotification({ title, body, delay }: { title: string; body: string;
   const { c } = useTheme()
   return (
     <Reveal delay={delay}>
-      <View style={{ flexDirection: 'row', gap: space.md, padding: space.md, borderRadius: radius.lg, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
-        <Image source={APP_ICON} style={{ width: 36, height: 36, borderRadius: 9 }} accessible={false} />
+      <View style={{ flexDirection: 'row', gap: space.md, padding: space.md, borderRadius: radius.md, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }}>
+        <Image source={APP_ICON} style={{ width: 36, height: 36, borderRadius: radius.md }} accessible={false} />
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-            <Text variant="caption" style={{ fontWeight: '700' }}>
-              Sepia
+            <Text variant="caption" style={{ fontWeight: '500' }}>
+              Sepia Privacy
             </Text>
             <Text variant="caption" tone="faint">
               now
             </Text>
           </View>
-          <Text variant="callout" style={{ fontWeight: '600' }}>
+          <Text variant="callout" style={{ fontWeight: '500' }}>
             {title}
           </Text>
           <Text variant="caption" tone="muted">
@@ -78,7 +77,7 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
           <Cta label="Continue" onPress={ctl.next} />
         ) : (
           <>
-            <Cta label={done === 'granted' ? 'Notifications are on' : 'Turn on notifications'} icon="notifications-outline" loading={busy} onPress={() => void enable()} />
+            <Cta label={done === 'granted' ? 'Notifications are on' : 'Turn on notifications'} loading={busy} onPress={() => void enable()} />
             <SecondaryCta
               label="Not now"
               onPress={() => {
@@ -90,9 +89,9 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
         )
       }
     >
-      <Sepia pose="envelope" size={96} />
+      <Guide pose="envelope" />
       <View style={{ gap: space.md }}>
-        <Headline text="How you hear from me." highlight="hear from me" />
+        <Headline text="How you hear from me." />
         <Lead>
           {selfMode
             ? 'You run Sepia yourself, so it does not email you. Open the dashboard to see what needs you.'
@@ -103,14 +102,14 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
       </View>
       {web ? null : (
         <View style={{ gap: space.sm }}>
-          <MockNotification delay={200} title="Sepia" body="Something in your account needs you." />
-          <Text variant="caption" tone="faint">
+          <MockNotification delay={200} title="Sepia Privacy" body="Something in your account needs you." />
+          <Text variant="callout" tone="muted">
             That is all an alert ever says. Names, brokers and listings stay inside the app.
           </Text>
         </View>
       )}
       {failed ? (
-        <Notice tone="warn" icon="alert-circle-outline">
+        <Notice tone="warn">
           Notifications are allowed, but this phone could not be registered. Try again, or carry on: email still reaches you.
         </Notice>
       ) : null}
@@ -119,9 +118,10 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
 }
 
 /** What each plan adds, from the shared feature table. */
-function highlights(id: BillablePlanId): string[] {
-  if (id === 'free') return ['Search of the people-search sites Sepia can search with plain code', 'A screenshot of up to 3 listings per site', 'No letters or opt-outs are sent']
-  if (id === 'family') return ['Everything in Sepia Privacy', 'Up to 4 people, each with their own agent', 'Children and adults you care for']
+function highlights(id: BillablePlanId, beta: boolean): string[] {
+  // During the beta this plan includes removal too, so it does not say that nothing is sent.
+  if (id === 'free') return ['Search of the people-search sites Sepia can search with plain code', 'A screenshot of up to 3 listings per site', ...(beta ? [] : ['No letters or opt-outs are sent'])]
+  if (id === 'family') return ['Up to 4 people, each with their own agent', 'Children and adults you care for']
   return FEATURES.filter((f) => f.group === 'Remove it' && f.plans.sepia === true && f.plans.free === false)
     .slice(0, 3)
     .map((f) => f.label)
@@ -134,7 +134,6 @@ function highlights(id: BillablePlanId): string[] {
  */
 export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; onAuditOnly: () => void }) {
   const { c } = useTheme()
-  const { wide } = useLayout()
   const { plans, status, live, sync } = useBilling()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -144,11 +143,20 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   const cannotBuy = !beta && !live
   const chosen = cannotBuy ? 'free' : (ctl.data.plan ?? 'sepia')
   const plan = plans.find((p) => p.id === chosen)
+  const offered = plans.filter((p) => !cannotBuy || p.id === 'free')
+  const note =
+    chosen === 'family'
+      ? "Next, you'll name your household and invite the people you live with."
+      : chosen !== 'free'
+        ? null
+        : beta
+          ? 'During the beta every plan includes removal, this one too. You can change plans in Settings.'
+          : 'The free audit searches and reports. Nothing is sent to anyone. You can start removal later from Settings or your dashboard.'
   return (
     <Step
       footer={
         <Cta
-          label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : chosen === 'family' ? `Continue with ${plan.name}` : beta ? `Continue with ${plan.name}: free` : `Choose ${plan.name}`}
+          label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : chosen === 'family' ? `Continue with ${plan.name}` : beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`}
           loading={busy}
           disabled={!plan}
           onPress={async () => {
@@ -177,17 +185,19 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
       }
     >
       <View style={{ gap: space.md }}>
-        <Headline text="Choose your plan." highlight="your plan" />
+        <Headline text="Choose your plan." />
         <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : 'Removal needs a paid plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
       </View>
       {cannotBuy ? (
-        <Notice tone="warn" icon="alert-circle-outline">
+        <Notice tone="warn">
           Paid plans cannot be bought on this device yet. You can keep the free audit, and choose a plan later from Settings on a device that can.
         </Notice>
       ) : null}
-      <View style={{ gap: space.md }} role="radiogroup" accessibilityLabel="Plans">
-        {plans.filter((p) => !cannotBuy || p.id === 'free').map((p) => {
+      <View role="radiogroup" accessibilityLabel="Plans" style={{ borderWidth: 1, borderColor: c.lineStrong, borderRadius: radius.lg, overflow: 'hidden' }}>
+        {offered.map((p, i) => {
           const on = p.id === chosen
+          const price = !beta && p.yearly ? `${shortPrice(p.yearly.price)}/year` : p.price
+          const was = beta && p.id !== 'free'
           return (
             <Pressable
               key={p.id}
@@ -199,67 +209,55 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                 haptics.select()
                 ctl.update({ plan: p.id })
               }}
-              style={({ hovered }: { pressed: boolean; hovered?: boolean }) => ({
-                borderRadius: radius.lg,
-                borderWidth: on ? 2 : 1,
-                borderColor: on ? c.ink : hovered ? c.lineStrong : c.line,
-                backgroundColor: on ? c.surface : c.surface,
-                padding: space.lg - (on ? 1 : 0),
-                gap: space.md,
-              })}
+              style={{
+                borderTopWidth: i ? 1 : 0,
+                borderTopColor: c.line,
+                backgroundColor: on ? c.sunken : 'transparent',
+                padding: space.lg + space.xs,
+                gap: space.sm,
+              }}
             >
-              <View style={{ flexDirection: wide ? 'row' : 'row', alignItems: 'flex-start', gap: space.md }}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
-                    <Text variant="headline">{p.name}</Text>
-                    {p.highlight ? (
-                      <View style={{ backgroundColor: c.brandSoft, borderRadius: radius.sm, paddingHorizontal: 7, paddingVertical: 2 }}>
-                        <Text variant="micro" tone="brand" style={{ textTransform: 'uppercase' }}>
-                          Removal
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+                <ChoiceMark on={on} />
+                <Text variant="headline" role={undefined} style={{ flex: 1 }}>
+                  {p.name}
+                </Text>
+                <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was ? `Normally ${p.price}` : (p.priceNow ?? p.price)}>
+                  {price}
+                </Text>
+              </View>
+              <View style={{ paddingLeft: 20 + space.md, gap: space.sm }}>
+                <Text variant="micro" tone="muted">
+                  {beta && p.id !== 'free' ? 'Free in beta · ' : ''}
+                  {forWhom(p)}
+                </Text>
+                <Text variant="callout" tone={on ? 'ink' : 'muted'}>
+                  {p.tagline}
+                </Text>
+                {on ? (
+                  <View style={{ gap: space.xs, paddingTop: space.xs }}>
+                    {highlights(p.id, beta).map((f) => (
+                      <View key={f} style={{ flexDirection: 'row', gap: 9 }}>
+                        <View style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.muted }} />
+                        <Text variant="callout" tone="muted" style={{ flex: 1 }}>
+                          {f}
                         </Text>
                       </View>
-                    ) : null}
+                    ))}
                   </View>
-                  <Text variant="callout" tone="muted">
-                    {p.tagline} · {p.people}
-                  </Text>
-                </View>
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text variant="headline" style={beta && p.id !== 'free' ? { textDecorationLine: 'line-through', color: c.faint } : undefined} accessibilityLabel={beta && p.id !== 'free' ? `Normally ${p.price}` : (p.priceNow ?? p.price)}>
-                    {!beta && p.yearly ? `${p.yearly.price}/year` : p.price}
-                  </Text>
-                  <Text variant="caption" tone={beta ? 'brand' : 'faint'} style={{ fontWeight: '600' }}>
-                    {beta ? (p.id === 'free' ? 'always free' : 'free in beta') : p.priceNote}
-                  </Text>
-                </View>
-                <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: on ? c.ink : c.lineStrong, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>
-                  {on ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.ink }} /> : null}
-                </View>
+                ) : null}
               </View>
-              {on ? (
-                <View style={{ gap: space.sm, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: c.line }}>
-                  {highlights(p.id).map((f) => (
-                    <View key={f} style={{ flexDirection: 'row', gap: space.sm, alignItems: 'flex-start' }}>
-                      <Ionicons name="checkmark" size={18} color={c.group.removed} style={{ marginTop: 2 }} />
-                      <Text variant="callout" style={{ flex: 1 }}>
-                        {f}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
             </Pressable>
           )
         })}
       </View>
-      {chosen === 'family' ? <Notice icon="people-outline">Next, you'll name your household and invite the people you live with.</Notice> : null}
-      {chosen === 'free' ? (
-        <Notice icon="information-circle-outline">
-          {beta ? 'During the beta every plan includes removal, this one too. You can change plans in Settings.' : 'The free audit searches and reports. Nothing is sent to anyone. You can start removal later from Settings or your dashboard.'}
-        </Notice>
+      {note ? (
+        <Text variant="callout" tone="muted">
+          {note}
+        </Text>
       ) : null}
-      {error ? <Notice tone="danger" icon="alert-circle-outline">{error}</Notice> : null}
-      <Button label="Compare every feature" variant="ghost" size="sm" icon="open-outline" onPress={() => router.push('/pricing')} style={{ alignSelf: 'flex-start' }} />
+      {error ? <Notice tone="danger">{error}</Notice> : null}
+      <ArrowLink label="Compare every feature" onPress={() => router.push('/pricing')} />
     </Step>
   )
 }
@@ -278,37 +276,30 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
   const letters = useFirstLetters(!auditOnly)
   const sending = letters.data ? Math.min(letters.data.perDay, letters.data.first.length || letters.data.perDay) : 0
   return (
-    <View style={{ flex: 1 }}>
-      <Step center footer={<Cta label={family ? 'Set up my family' : who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} icon="arrow-forward" onPress={onFinish} />}>
-        <View style={{ alignItems: 'center', gap: space.lg }}>
-          <Sepia pose="celebrating" size={200} />
-          <Reveal delay={200}>
-            <Text variant="display" center>
-              {who.dep ? `${who.first} is set up.` : `You're all set, ${first}.`}
+    <Step footer={<Cta label={family ? 'Set up my family' : who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} onPress={onFinish} />}>
+      <Guide pose="celebrating" />
+      <View style={{ gap: space.md }}>
+        <Headline size="display" text={who.dep ? `${who.first} is set up.` : `You're all set, ${first}.`} />
+        <Lead>
+          {auditOnly
+            ? 'Your free audit is on your dashboard, with a screenshot of up to 3 listings per site. Choose a plan in Settings when you want them removed.'
+            : who.dep
+              ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.`
+              : 'Your agent is sending its first letters now. Every letter and every reply will be on your dashboard.'}
+        </Lead>
+      </View>
+      {auditOnly || !sending ? null : (
+        <Reveal delay={300}>
+          <View style={{ borderTopWidth: 1, borderTopColor: c.line, paddingTop: space.lg, gap: space.xs }}>
+            <Text variant="micro" tone="muted">
+              {sending === 1 ? 'Letter going out today' : 'Letters going out today'}
             </Text>
-          </Reveal>
-          <Reveal delay={450}>
-            <Lead>
-              {auditOnly
-                ? 'Your free audit is on your dashboard, with a screenshot of up to 3 listings per site. Choose a plan in Settings when you want them removed.'
-                : who.dep
-                  ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.`
-                  : 'Your agent is sending its first letters now. Every letter and every reply will be on your dashboard.'}
-            </Lead>
-          </Reveal>
-          {auditOnly || !sending ? null : (
-            <Reveal delay={700}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.lg, paddingVertical: space.sm, borderRadius: radius.sm, backgroundColor: c.brandSoft }}>
-                <Ionicons name="paper-plane-outline" size={18} color={c.brand} />
-                <Text variant="headline" tone="brand">
-                  {sending}
-                </Text>
-                <Text tone="muted">{sending === 1 ? 'letter goes out today' : 'letters go out today'}</Text>
-              </View>
-            </Reveal>
-          )}
-        </View>
-      </Step>
-    </View>
+            <Text variant="number" mono style={{ fontSize: 44, lineHeight: 50, letterSpacing: -1.8, fontWeight: '400' }}>
+              {sending}
+            </Text>
+          </View>
+        </Reveal>
+      )}
+    </Step>
   )
 }

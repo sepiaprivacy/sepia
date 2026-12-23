@@ -1,31 +1,23 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Pressable, View } from 'react-native'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import { router } from 'expo-router'
-import Animated, { FadeOut, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
+import Animated, { FadeOut } from 'react-native-reanimated'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, queryKeys, type ActivityItem, type Dashboard, type RequestRow, type Task } from '../api'
 import { haptics } from '../lib/haptics'
 import { brandName, relative, shortDate, time } from '../lib/format'
 import { optionLabel } from '../lib/words'
 import { useDependentName } from '../profile/ProfileProvider'
-import { useTheme } from '../theme/ThemeProvider'
-import { radius, space } from '../theme/tokens'
+import { useLayout, useTheme } from '../theme/ThemeProvider'
+import { space } from '../theme/tokens'
 import { Text } from './Text'
 import { Linked } from './Linked'
-import { Button, Card, Pill, type IconName } from './ui'
+import { Actions, ArrowLink, Button, Pill, PulseDot, standing } from './ui'
 
-/** "Working…" with a pulsing dot, "Idle · next run in 3h", or "Paused". */
+/** "Agent working…" with a breathing dot, "Agent idle · next run in 3h", or "Agent paused". */
 export function AgentStatus({ agent }: { agent: Dashboard['agent'] }) {
   const { c } = useTheme()
-  const reduced = useReducedMotion()
-  const pulse = useSharedValue(1)
   const working = agent.status === 'working'
-  useEffect(() => {
-    pulse.value = working && !reduced ? withRepeat(withTiming(0.25, { duration: 700 }), -1, true) : 1
-  }, [working, reduced, pulse])
-  const dot = useAnimatedStyle(() => ({ opacity: pulse.value }))
-  const color = agent.status === 'paused' ? c.warn : working ? c.group.removed : c.group.queued
   const label =
     agent.status === 'paused'
       ? 'Agent paused'
@@ -33,35 +25,30 @@ export function AgentStatus({ agent }: { agent: Dashboard['agent'] }) {
         ? 'Agent working…'
         : `Agent idle${agent.nextRunAt ? ` · next run ${relative(agent.nextRunAt)}` : ''}`
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, minHeight: 32, borderRadius: radius.sm, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, alignSelf: 'flex-start' }} accessibilityLabel={label} accessibilityLiveRegion="polite" aria-live="polite">
-      <Animated.View style={[{ width: 8, height: 8, borderRadius: 4, backgroundColor: color }, dot]} />
-      <Text variant="caption" tone="muted">
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24, alignSelf: 'flex-start' }} accessibilityLabel={label} accessibilityLiveRegion="polite" aria-live="polite">
+      <PulseDot on={working} color={agent.status === 'paused' || working ? c.brand : c.faint} />
+      <Text variant="micro" tone="muted">
         {label}
       </Text>
     </View>
   )
 }
 
-const TASK_ICON: Record<Task['kind'], IconName> = {
-  approve_first_letters: 'paper-plane-outline',
-  unclear_reply: 'help-circle-outline',
-  form_blocked: 'browsers-outline',
-  complaint: 'megaphone-outline',
-  question: 'chatbubble-ellipses-outline',
-  verify_email: 'mail-unread-outline',
-  confirm_listing: 'person-circle-outline',
-  add_detail: 'calendar-outline',
-}
+/** Longer card texts open with their first lines; the rest is one tap away, in place. */
+const LONG = 220
 
 /**
- * A "Needs you" card: the question, then a way to deal with it without leaving the app. A card about a message, or
- * with more than two choices, opens its own page (the message in full, every choice with what follows). A simple
- * yes/no is answered right here.
+ * One thing that needs the person: the question, then a way to deal with it without leaving the app. A card about a
+ * message, or with more than two choices, opens its own page (the message in full, every choice with what follows). A
+ * simple yes/no is answered right here.
  */
-export function TaskCard({ task }: { task: Task }) {
+export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
   const { c } = useTheme()
+  const { wide } = useLayout()
   const qc = useQueryClient()
   const [picked, setPicked] = useState<string | null>(null)
+  const long = task.body.length > LONG
+  const [open, setOpen] = useState(!long)
   const resolve = useMutation({
     mutationFn: (answer: string | undefined) => api.resolveTask(task.id, answer),
     onMutate: (answer) => setPicked(answer ?? 'ok'),
@@ -76,139 +63,156 @@ export function TaskCard({ task }: { task: Task }) {
   })
   // The complaint card: the packet is a file to read and file with the regulator. Sepia never files it.
   const packet = useMutation({ mutationFn: () => api.complaintPacket(task.id) })
-  const color = c.group.needs_you
   const dependent = useDependentName()
   // "MyLife won't remove you without your birth year. Add it?": the answer is the detail itself, in the details form.
   const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
-  const open = () => router.push(`/task/${task.id}`)
+  const openPage = () => router.push(`/task/${task.id}`)
   const needsPage = !!task.messageId || task.options.length > 2
   const picks = task.options.length ? task.options : [undefined]
+  const error = resolve.error ?? packet.error
   return (
-    <Animated.View exiting={FadeOut.duration(200)} style={{ flexGrow: 1, flexBasis: 300 }}>
-      <Card style={{ gap: space.md, height: '100%' }}>
-        <View style={{ flexDirection: 'row', gap: space.md }}>
-          <View style={{ width: 36, height: 36, borderRadius: 10, backgroundColor: color + '22', alignItems: 'center', justifyContent: 'center' }}>
-            <Ionicons name={TASK_ICON[task.kind]} size={20} color={color} />
+    <Animated.View exiting={FadeOut.duration(200)}>
+      <View style={{ flexDirection: wide ? 'row' : 'column', columnGap: space.xxxl, rowGap: space.sm, paddingTop: space.lg, paddingBottom: last ? 0 : space.lg, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+        {/* The same two columns as a <Section>, so every text on the page starts on one line. */}
+        <View style={{ width: wide ? 240 : undefined, gap: space.xs }}>
+          <Text variant="bodyStrong">{task.title}</Text>
+          <Text variant="micro" tone="muted">
+            {relative(task.createdAt)}
+          </Text>
+        </View>
+        <View style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: space.md }}>
+          <View style={{ gap: space.xs }}>
+            {/* A card about mail that failed the sender check quotes its sender and subject: links in it get the warning. */}
+            <Linked text={task.body} tone="muted" caution={task.kind === 'unclear_reply' && !task.ref} numberOfLines={open ? undefined : 3} />
+            {long ? (
+              <Text
+                variant="caption"
+                role="button"
+                aria-expanded={open}
+                accessibilityLabel={open ? 'Show less' : `Read all of it: ${task.title}`}
+                onPress={() => {
+                  haptics.select()
+                  setOpen(!open)
+                }}
+                style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: 13, marginVertical: -space.sm }}
+                suppressHighlighting
+              >
+                {open ? 'Show less' : 'Read all of it'}
+              </Text>
+            ) : null}
           </View>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text variant="bodyStrong">{task.title}</Text>
-            <Text variant="caption" tone="faint">
-              {relative(task.createdAt)}
+          <Actions>
+            {addDetail ? <Button size="sm" label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} /> : null}
+            {task.kind === 'complaint' ? <Button size="sm" label="Open the packet" loading={packet.isPending} onPress={() => packet.mutate()} /> : null}
+            {needsPage ? (
+              <Button size="sm" label={task.messageId ? 'Read it and answer' : 'See the choices'} onPress={openPage} />
+            ) : (
+              picks.map((opt, i) => (
+                <Button
+                  key={opt ?? 'ack'}
+                  size="sm"
+                  variant={i === 0 && !addDetail && task.kind !== 'complaint' ? 'primary' : 'secondary'}
+                  label={opt ? optionLabel(opt, dependent) : 'Got it'}
+                  loading={resolve.isPending && picked === (opt ?? 'ok')}
+                  disabled={resolve.isPending}
+                  onPress={() => resolve.mutate(opt)}
+                />
+              ))
+            )}
+            {needsPage ? null : <ArrowLink label="What happens next" onPress={openPage} />}
+          </Actions>
+          {error ? (
+            <Text variant="caption" tone="danger" role="alert">
+              {error instanceof Error ? error.message : 'That did not work. Try again.'}
             </Text>
-          </View>
+          ) : null}
         </View>
-        {/* A card about mail that failed the sender check quotes its sender and subject: links in it get the warning. */}
-        <Linked text={task.body} tone="muted" caution={task.kind === 'unclear_reply' && !task.ref} />
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
-          {addDetail ? <Button size="sm" icon="add" label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} /> : null}
-          {task.kind === 'complaint' ? <Button size="sm" icon="document-text-outline" label="Open the packet" loading={packet.isPending} onPress={() => packet.mutate()} /> : null}
-          {needsPage ? (
-            <Button size="sm" icon={task.messageId ? 'mail-open-outline' : 'arrow-forward'} label={task.messageId ? 'Read it and answer' : 'See the choices'} onPress={open} />
-          ) : (
-            picks.map((opt, i) => (
-              <Button
-                key={opt ?? 'ack'}
-                size="sm"
-                variant={i === 0 && !addDetail && task.kind !== 'complaint' ? 'primary' : 'secondary'}
-                label={opt ? optionLabel(opt, dependent) : 'Got it'}
-                loading={resolve.isPending && picked === (opt ?? 'ok')}
-                disabled={resolve.isPending}
-                onPress={() => resolve.mutate(opt)}
-              />
-            ))
-          )}
-          {needsPage ? null : <Button size="sm" variant="ghost" label="What happens next" onPress={open} />}
-        </View>
-        {resolve.error ? (
-          <Text variant="caption" tone="danger" role="alert">
-            {resolve.error instanceof Error ? resolve.error.message : 'Could not send your answer.'}
-          </Text>
-        ) : null}
-        {packet.error ? (
-          <Text variant="caption" tone="danger" role="alert">
-            {packet.error instanceof Error ? packet.error.message : 'Could not open the packet.'}
-          </Text>
-        ) : null}
-      </Card>
+      </View>
     </Animated.View>
   )
 }
 
-/** One row of the request list. */
+/** One line of the request list: the company, where it stands, and the date that matters. */
 export function RequestRowItem({ row }: { row: RequestRow }) {
   const { c } = useTheme()
+  const { wide } = useLayout()
   const deadline = row.group === 'waiting' && row.dueAt ? (row.overdue ? `${relative(row.dueAt).replace(' ago', '')} late` : `due ${relative(row.dueAt)}`) : row.sentAt ? `sent ${shortDate(row.sentAt)}` : 'not sent yet'
+  const site = `${row.site || row.ref}${row.channel === 'form' ? ' · web form' : ''}`
+  const date = (
+    <Text variant="micro" color={row.overdue ? c.danger : c.muted} style={{ lineHeight: 24 }}>
+      {deadline} →
+    </Text>
+  )
   return (
-    <Pressable
-      role="link"
-      accessibilityLabel={`${row.broker}, ${row.label}, ${deadline}`}
-      onPress={() => router.push(`/request/${row.ref}`)}
-      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: space.md,
-        paddingVertical: space.md,
-        paddingHorizontal: space.lg,
-        backgroundColor: pressed || hovered ? c.sunken : 'transparent',
-      })}
-    >
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text variant="bodyStrong" numberOfLines={1}>
-          {brandName(row.broker)}
-        </Text>
-        <Text variant="caption" tone="faint" numberOfLines={1}>
-          {row.site || row.ref}
-          {row.channel === 'form' ? ' · web form' : ''}
-        </Text>
-      </View>
-      <View style={{ alignItems: 'flex-end', gap: 4, maxWidth: '55%' }}>
-        <Pill group={row.group} label={row.label} />
-        <Text variant="caption" color={row.overdue ? c.danger : c.faint} style={row.overdue ? { fontWeight: '700' } : undefined}>
-          {deadline}
-        </Text>
-      </View>
-      <Ionicons name="chevron-forward" size={16} color={c.faint} />
+    <Pressable role="link" accessibilityLabel={`${row.broker}, ${standing(row.group, row.label)}, ${deadline}`} onPress={() => router.push(`/request/${row.ref}`)}>
+      {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => {
+        const name = (
+          <Text variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 0, maxWidth: '100%', textDecorationLine: pressed || hovered ? 'underline' : 'none' }}>
+            {brandName(row.broker)}
+          </Text>
+        )
+        const domain = (
+          <Text variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
+            {site}
+          </Text>
+        )
+        return wide ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 52, borderBottomWidth: 1, borderBottomColor: c.line }}>
+            <View style={{ flex: 5, flexDirection: 'row', alignItems: 'baseline', gap: space.md, minWidth: 0 }}>
+              {name}
+              {domain}
+            </View>
+            <View style={{ flex: 3, minWidth: 0 }}>
+              <Pill group={row.group} label={row.label} />
+            </View>
+            <View style={{ width: 148, alignItems: 'flex-end' }}>{date}</View>
+          </View>
+        ) : (
+          <View style={{ paddingVertical: space.md, gap: space.xs, borderBottomWidth: 1, borderBottomColor: c.line }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space.md }}>
+              <View style={{ flex: 1, flexDirection: 'row', alignItems: 'baseline', gap: space.sm, minWidth: 0, overflow: 'hidden' }}>
+                {name}
+                {domain}
+              </View>
+              {date}
+            </View>
+            <Pill group={row.group} label={row.label} />
+          </View>
+        )
+      }}
     </Pressable>
   )
 }
 
-const ACTIVITY_ICON: Record<string, IconName> = {
-  letter_sent: 'mail-outline',
-  batch: 'paper-plane-outline',
-  reply: 'chatbubble-outline',
-  form_submitted: 'camera-outline',
-  form_failed: 'alert-circle-outline',
-  form_started: 'browsers-outline',
-  reminder_sent: 'alarm-outline',
-  approved: 'checkmark-done-outline',
-  answered: 'person-outline',
-}
+const ACTOR: Record<ActivityItem['actor'], string> = { agent: 'Your agent', broker: 'Broker', user: 'You', system: 'Sepia' }
 
-/** One line of the agent's feed. */
-export function ActivityRow({ item, showTime = true }: { item: ActivityItem; showTime?: boolean }) {
+/** One line of the agent's feed, as the site draws it: the time, what happened, whose move it was. */
+export function ActivityRow({ item, last, when }: { item: ActivityItem; last?: boolean; /** In a feed that is not grouped by day, the day instead of the hour. */ when?: string }) {
   const { c } = useTheme()
-  const tone = item.actor === 'broker' ? c.group.waiting : item.actor === 'user' ? c.group.needs_you : c.brand
-  const icon = ACTIVITY_ICON[item.kind] ?? (item.actor === 'broker' ? 'business-outline' : 'document-text-outline')
-  const body = (
-    <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start', paddingVertical: space.sm }}>
-      <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: tone + '1F', alignItems: 'center', justifyContent: 'center' }}>
-        <Ionicons name={icon} size={16} color={tone} />
-      </View>
+  const body = (hot: boolean) => (
+    <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+      <Text variant="micro" tone="muted" style={{ width: 68, lineHeight: 22 }}>
+        {when ?? time(item.at)}
+      </Text>
       <View style={{ flex: 1, gap: 2 }}>
-        <Text variant="callout">{item.summary}</Text>
-        {showTime ? (
-          <Text variant="caption" tone="faint">
-            {time(item.at)} · {item.actor === 'agent' ? 'Your agent' : item.actor === 'broker' ? 'Broker' : item.actor === 'user' ? 'You' : 'Sepia'}
-          </Text>
-        ) : null}
+        <Text variant="callout" style={{ textDecorationLine: hot ? 'underline' : 'none' }}>
+          {item.summary}
+        </Text>
+        <Text variant="caption" tone="muted">
+          {ACTOR[item.actor] ?? 'Sepia'}
+        </Text>
       </View>
-      {item.ref ? <Ionicons name="chevron-forward" size={14} color={c.faint} style={{ marginTop: 8 }} /> : null}
+      {item.ref ? (
+        <Text variant="micro" tone="muted" style={{ lineHeight: 22 }} aria-hidden>
+          →
+        </Text>
+      ) : null}
     </View>
   )
-  if (!item.ref) return body
+  if (!item.ref) return body(false)
   return (
-    <Pressable role="link" accessibilityLabel={item.summary} onPress={() => router.push(`/request/${item.ref}`)} style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
-      {body}
+    <Pressable role="link" accessibilityLabel={item.summary} onPress={() => router.push(`/request/${item.ref}`)}>
+      {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => body(pressed || !!hovered)}
     </Pressable>
   )
 }

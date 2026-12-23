@@ -178,7 +178,7 @@ export function renderMarketingEmail(r: RenderInput): { html: string; text: stri
         case 'button': {
           const url = safeUrl(b.url!)
           if (!url) return `<p style="margin:0 0 16px;">${esc(b.text)}</p>`
-          return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px;"><tr><td style="background:${C.ink};border-radius:4px;"><a href="${esc(url)}" style="display:inline-block;padding:12px 20px;font-family:${MONO};font-size:13px;letter-spacing:0.02em;color:${C.paper};text-decoration:none;">${esc(b.text)}</a></td></tr></table>`
+          return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px;"><tr><td style="background:${C.ink};border-radius:4px;"><a href="${esc(url)}" style="display:inline-block;padding:12px 20px;font-family:${MONO};font-size:13px;letter-spacing:0.01em;text-transform:uppercase;color:${C.paper};text-decoration:none;">${esc(b.text)}</a></td></tr></table>`
         }
         case 'ul':
         case 'ol':

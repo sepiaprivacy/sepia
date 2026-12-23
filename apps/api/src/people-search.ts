@@ -986,7 +986,7 @@ export async function saveHints(deps: Deps, userId: string, input: SearchHintsIn
   const next = merged as SearchHintsInput
   if (next.birthDate) next.birthYear = Number(next.birthDate.slice(0, 4))
   await store.saveSearchHints(userId, next)
-  await store.addEvent(userId, { actor: 'user', kind: 'ps_hints_saved', ref: null, summary: 'You updated the details that help recognise and remove your listings.' })
+  await store.addEvent(userId, { actor: 'user', kind: 'ps_hints_saved', ref: null, summary: 'You updated the details that help recognize and remove your listings.' })
   const told = TELLING_DETAILS.some((k) => next[k] != null && JSON.stringify(next[k]) !== JSON.stringify(before[k] ?? null))
 
   const ruledOut = await judgeAgain(deps, userId)

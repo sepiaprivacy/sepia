@@ -41,6 +41,9 @@ export interface BillingProvider {
   manageUrl(): Promise<string | null>
 }
 
+/** "$69.00" is shown as "$69", as on the site. A price with real cents stays as the store wrote it. */
+export const shortPrice = (price: string) => price.replace(/[.,]00(?=\D*$)/, '')
+
 export const billablePlans = PLANS.filter((p): p is PlanInfo & { id: BillablePlanId } => p.id !== 'self')
 
 export const PLAN_RANK: Record<BillablePlanId, number> = { free: 0, sepia: 1, family: 2 }

@@ -6,7 +6,7 @@ import { audit } from '../lib/audit'
 interface Props { title?: string; body?: string; secondary?: { href: string; label: string } }
 const {
   title = WAITLIST ? 'Take yourself off the market.' : 'Start with the free audit.',
-  body = WAITLIST ? 'Sepia is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `The audit searches ${audit.count} people-search sites and shows what it finds, with screenshots. Decide about a plan afterwards, or never.`,
+  body = WAITLIST ? 'Sepia Privacy is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `The audit searches ${audit.count} people-search sites and shows what it finds, with screenshots. Decide about a plan afterwards, or never.`,
   secondary = { href: '/pricing', label: 'See plans' },
 } = Astro.props
 // Which page the click came from: site-cta-security, site-cta-blog…
@@ -31,7 +31,7 @@ const source = `site-cta-${Astro.url.pathname.split('/').filter(Boolean)[0]?.rep
 <style>
   .cta { padding-block: 40px 56px; }
   .cta__in { display: grid; gap: 28px; align-items: end; }
-  .cta .lede { margin-top: 14px; }
+  .cta .lede { margin-top: 14px; text-wrap: balance; }
   .cta__acts { display: flex; flex-wrap: wrap; gap: 8px; }
   @media (min-width: 900px) { .cta__in { grid-template-columns: 1fr auto; } }
 </style>

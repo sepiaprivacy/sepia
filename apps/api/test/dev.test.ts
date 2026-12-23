@@ -211,7 +211,7 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     await vi.waitFor(() => expect(pushes).toHaveLength(1), 5000)
     expect(pushes[0]!.url).toBe('https://exp.host/--/api/v2/push/send')
     // What leaves for Expo, Apple and Google is the same fixed, generic text for every task: nothing of the task itself.
-    expect(pushes[0]!.body[0]).toEqual({ to: 'ExponentPushToken[xyz123]', title: 'Sepia', body: 'Something in your account needs you.', sound: 'default', data: { taskId, ref: null, kind: 'question' } })
+    expect(pushes[0]!.body[0]).toEqual({ to: 'ExponentPushToken[xyz123]', title: 'Sepia Privacy', body: 'Something in your account needs you.', sound: 'default', data: { taskId, ref: null, kind: 'question' } })
     expect(JSON.stringify(pushes[0]!.body)).not.toMatch(/old address|broker asks/i)
 
     const done = (await h.call<Task>('POST', `/api/tasks/${taskId}/resolve`, { answer: 'Yes' })).json

@@ -62,7 +62,7 @@ export async function noticeTaskCreated(deps: NoticeDeps, profileId: string, tas
     // Marked first, so cards arriving together cause one email, not one each.
     await deps.store.setNoticeState(loginId, { needsYouAt: now })
     const whose = loginId === profileId ? 'your' : 'a family member’s'
-    if (await send(deps, loginId, 'Sepia needs you for a moment', [`Something in ${whose} Sepia account needs a decision only you can make.`, '', `Open Sepia: ${deps.env.appUrl}/home`, '', 'Everything else keeps running while you decide.'], 'progress')) sent++
+    if (await send(deps, loginId, 'Sepia Privacy needs you for a moment', [`Something in ${whose} Sepia Privacy account needs a decision only you can make.`, '', `Open Sepia: ${deps.env.appUrl}/home`, '', 'Everything else keeps running while you decide.'], 'progress')) sent++
   }
   return sent
 }
@@ -153,7 +153,7 @@ export async function sendProgressNotices(deps: NoticeDeps, now = Date.now()): P
       if (key === state.digestKey && !needsYou) continue
       await deps.store.setNoticeState(loginId, { digestAt: now, digestKey: key })
       const lines = ['Where your removal requests stand today.', '', ...progress.flatMap((p) => [...progressLines(p), '']), needsYou ? `${plural(needsYou, 'thing')} need${needsYou === 1 ? 's' : ''} you: ${deps.env.appUrl}/home` : `Nothing needs you. Details: ${deps.env.appUrl}/home`]
-      if (await send(deps, loginId, 'Your Sepia progress this week', lines, 'progress')) out.digests++
+      if (await send(deps, loginId, 'Your progress with Sepia Privacy this week', lines, 'progress')) out.digests++
     } catch (err) {
       deps.log.warn('progress notice failed', { err })
     }
@@ -183,8 +183,8 @@ export async function noticeSignIn(deps: NoticeDeps, s: { id: string; userId: st
   return send(
     deps,
     s.userId,
-    'New sign-in to your Sepia account',
-    [`Your Sepia account was signed in to: ${device}, ${stamp(now)}.`, '', 'If this was you, there is nothing to do.', '', `If it was not: open Sepia, go to Settings, and choose "Sign out everywhere else" (${deps.env.appUrl}/settings). Then write to ${SUPPORT}.`],
+    'New sign-in to your Sepia Privacy account',
+    [`Your Sepia Privacy account was signed in to: ${device}, ${stamp(now)}.`, '', 'If this was you, there is nothing to do.', '', `If it was not: open Sepia, go to Settings, and choose "Sign out everywhere else" (${deps.env.appUrl}/settings). Then write to ${SUPPORT}.`],
     'security',
   )
 }
@@ -193,7 +193,7 @@ export async function noticeExport(deps: NoticeDeps, loginId: string, dependent:
   return send(
     deps,
     loginId,
-    'Your Sepia data was downloaded',
+    'Your data was downloaded from Sepia Privacy',
     [`A copy of ${dependent ? 'the data Sepia holds for someone you manage' : 'everything Sepia holds for you'} was downloaded from your account on ${stamp(now)}.`, '', 'If this was you, there is nothing to do.', '', `If it was not: open Sepia, go to Settings, and choose "Sign out everywhere else" (${deps.env.appUrl}/settings). Then write to ${SUPPORT}.`],
     'security',
   )
@@ -201,10 +201,10 @@ export async function noticeExport(deps: NoticeDeps, loginId: string, dependent:
 
 export async function noticeAccountChange(deps: NoticeDeps, profileId: string, what: 'authorization_revoked' | 'name_changed' | 'stopped_by_person' | 'allowed_by_person', now = Date.now()): Promise<void> {
   const text = {
-    authorization_revoked: ['The authorization that lets Sepia act was withdrawn', 'Nothing more is sent or submitted until a new one is signed in Settings.'],
-    name_changed: ['The legal name on a Sepia profile was changed', 'Letters sent from now on use the new name.'],
-    stopped_by_person: ['A person you manage asked Sepia to stop', 'They used their private link to stop everything done in their name. The authorization signed for them is withdrawn and nothing more is sent. It cannot be signed again or resumed until they allow it themselves, from their own link.'],
-    allowed_by_person: ['A person you manage allowed Sepia to work for them again', 'They used their private link. Nothing is sent until the authorization is signed for them again in Settings.'],
+    authorization_revoked: ['The authorization that lets Sepia Privacy act was withdrawn', 'Nothing more is sent or submitted until a new one is signed in Settings.'],
+    name_changed: ['The legal name on a Sepia Privacy profile was changed', 'Letters sent from now on use the new name.'],
+    stopped_by_person: ['A person you manage asked Sepia Privacy to stop', 'They used their private link to stop everything done in their name. The authorization signed for them is withdrawn and nothing more is sent. It cannot be signed again or resumed until they allow it themselves, from their own link.'],
+    allowed_by_person: ['A person you manage allowed Sepia Privacy to work for them again', 'They used their private link. Nothing is sent until the authorization is signed for them again in Settings.'],
   }[what]
   for (const loginId of await loginsFor(deps, profileId)) {
     await send(deps, loginId, text[0]!, [`${text[0]} on ${stamp(now)}${loginId === profileId ? '' : ', for someone you manage'}.`, '', text[1]!, '', `If this was not you: open Sepia, go to Settings, and choose "Sign out everywhere else" (${deps.env.appUrl}/settings). Then write to ${SUPPORT}.`], 'security')

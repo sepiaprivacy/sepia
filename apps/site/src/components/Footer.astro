@@ -3,6 +3,9 @@ import Mark from './Mark.astro'
 import GitHubMark from './GitHubMark.astro'
 import { WAITLIST, cta, links, nav, ctaLabel } from '../lib/site'
 import { coverage } from '../lib/registry'
+import { posts } from '../lib/blog'
+
+const items = (await posts()).length ? nav : nav.filter((n) => n.href !== '/blog')
 
 const year = new Date().getUTCFullYear()
 ---
@@ -18,14 +21,14 @@ const year = new Date().getUTCFullYear()
         <div>
           <p class="label ftr__h">Product</p>
           <ul>
-            {nav.map((n) => <li><a href={n.href}>{n.label}</a></li>)}
+            {items.map((n) => <li><a href={n.href}>{n.label}</a></li>)}
             <li><a {...cta('site-footer')}>{ctaLabel('Free audit')}</a></li>
+            {!WAITLIST && <li><a href={links.signIn}>Sign in</a></li>}
           </ul>
         </div>
         <div>
-          <p class="label ftr__h">Account</p>
+          <p class="label ftr__h">Company</p>
           <ul>
-            {!WAITLIST && <li><a href={links.signIn}>Sign in</a></li>}
             <li><a href={links.repo} target="_blank" rel="noopener noreferrer" aria-label="GitHub (opens in a new tab)" class="ftr__gh"><GitHubMark size={14} />GitHub</a></li>
             <li><a href="/privacy">Privacy</a></li>
             <li><a href="/terms">Terms</a></li>
@@ -33,7 +36,7 @@ const year = new Date().getUTCFullYear()
         </div>
       </nav>
     </div>
-    <div class="ftr__base label">
+    <div class="ftr__base fine">
       <p>© {year} Sepia Privacy</p>
       <p>Not a law firm. No legal advice. No promise that a broker complies. Requests you authorize, sent in your name.</p>
     </div>
@@ -42,7 +45,7 @@ const year = new Date().getUTCFullYear()
 
 <style>
   .ftr { padding-block: 24px 28px; }
-  .ftr__top { display: grid; gap: 40px; padding-block: 32px 64px; }
+  .ftr__top { display: grid; gap: 40px; padding-block: 32px 56px; }
   .ftr__home { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; text-decoration: none; }
   .ftr__word { font-size: 1.25rem; font-weight: 500; letter-spacing: -0.02em; }
   .ftr__note { margin-top: 28px; font-size: 1.125rem; font-weight: 500; letter-spacing: -0.01em; line-height: 1.3; }
@@ -52,9 +55,9 @@ const year = new Date().getUTCFullYear()
   .ftr__cols ul { list-style: none; margin-top: 8px; }
   .ftr__cols a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; text-decoration: none; font-size: 0.9375rem; }
   .ftr__cols a:hover { text-decoration: underline; }
-  .ftr__base { display: grid; gap: 6px; color: var(--faint); }
+  .ftr__base { display: grid; gap: 6px; padding-top: 20px; border-top: 1px solid var(--line); }
   @media (min-width: 900px) {
-    .ftr__top { grid-template-columns: 1.6fr 1fr; align-items: end; }
+    .ftr__top { grid-template-columns: 1.6fr 1fr; align-items: start; }
     .ftr__cols a { min-height: 36px; }
     .ftr__base { grid-template-columns: auto 1fr; gap: 32px; }
     .ftr__base p:last-child { text-align: right; }
