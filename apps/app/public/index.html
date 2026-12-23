@@ -33,6 +33,24 @@
         height: 100%;
         flex: 1;
       }
+      /* Keyboard focus in the brand's sepia, as on the site. Text fields draw their own (a heavier rule). */
+      :focus-visible {
+        outline: 2px solid #8a5a3b;
+        outline-offset: 3px;
+      }
+      input:focus-visible,
+      textarea:focus-visible {
+        outline: none;
+      }
+      @media (prefers-color-scheme: dark) {
+        :focus-visible {
+          outline-color: #c99b76;
+        }
+      }
+      ::selection {
+        background: #8a5a3b;
+        color: #f1eee7;
+      }
     </style>
   </head>
 

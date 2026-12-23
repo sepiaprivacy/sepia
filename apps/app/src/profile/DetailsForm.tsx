@@ -27,7 +27,7 @@ export function parseBirthDate(input: string): string | null {
 const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '')
 
 /**
- * The optional people-search details: what helps your agent recognise your listings, and the birth details a few
+ * The optional people-search details: what helps your agent recognize your listings, and the birth details a few
  * sites' opt-outs require. Each field shows its disclosure from the field registry. `focus` opens with that field
  * first (from an "add your birth year" task). `setup` is the sign-up step: no full date of birth, and one button that
  * saves what was filled in and moves on.
@@ -103,7 +103,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
   )
 
   return (
-    <View style={{ gap: space.lg }}>
+    <View style={{ gap: space.xxl }}>
       {setup ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
         <Field label="Places you lived before" value={pastCities} onChangeText={setPastCities} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
@@ -122,7 +122,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="phones" />
       </View>
       {setup ? (
-        <Button label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
+        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
       ) : (
       <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
         <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} size="sm" loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
@@ -130,7 +130,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
       </View>
       )}
       {save.error ? (
-        <Text variant="caption" tone="danger" role="alert">
+        <Text variant="callout" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save.'}
         </Text>
       ) : null}

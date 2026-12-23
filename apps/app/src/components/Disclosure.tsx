@@ -6,7 +6,7 @@ import { disclosureLine, type PersonalFieldId } from '@sepia/core'
 import { disclosureFor } from '../privacy/fields'
 import { haptics } from '../lib/haptics'
 import { useTheme } from '../theme/ThemeProvider'
-import { radius, space } from '../theme/tokens'
+import { space } from '../theme/tokens'
 import { Text } from './Text'
 
 /**
@@ -15,33 +15,29 @@ import { Text } from './Text'
  * screen: pass the field ids.
  */
 export function Disclosure({ field, open: initiallyOpen = false }: { field: PersonalFieldId | readonly PersonalFieldId[]; open?: boolean }) {
-  const { c } = useTheme()
   const [open, setOpen] = useState(initiallyOpen)
   const d = disclosureFor(field)
   const line = disclosureLine(d)
   return (
-    <View style={{ gap: space.xs }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
-        <Ionicons name="lock-closed-outline" size={13} color={c.faint} style={{ marginTop: 3 }} />
-        <Text variant="caption" tone="muted" style={{ flex: 1 }}>
-          {line.usedFor} · {line.sentTo}.{' '}
-          <Text
-            variant="caption"
-            tone="ink"
-            role="button"
-            aria-expanded={open}
-            accessibilityLabel={open ? `Hide why Sepia asks for ${d.label.toLowerCase()}` : `Why Sepia asks for ${d.label.toLowerCase()}`}
-            onPress={() => {
-              haptics.select()
-              setOpen((o) => !o)
-            }}
-            style={{ textDecorationLine: 'underline', fontWeight: '600' }}
-            suppressHighlighting
-          >
-            {open ? 'Hide' : 'Why?'}
-          </Text>
+    <View style={{ gap: space.md }}>
+      <Text variant="caption" tone="muted">
+        {line.usedFor}. {line.sentTo}.{' '}
+        <Text
+          variant="caption"
+          tone="ink"
+          role="button"
+          aria-expanded={open}
+          accessibilityLabel={open ? `Hide why Sepia asks for ${d.label.toLowerCase()}` : `Why Sepia asks for ${d.label.toLowerCase()}`}
+          onPress={() => {
+            haptics.select()
+            setOpen((o) => !o)
+          }}
+          style={{ textDecorationLine: 'underline', fontWeight: '500' }}
+          suppressHighlighting
+        >
+          {open ? 'Hide' : 'Why?'}
         </Text>
-      </View>
+      </Text>
       {open ? <DisclosureDetail field={field} /> : null}
     </View>
   )
@@ -52,7 +48,7 @@ export function DisclosureDetail({ field, heading }: { field: PersonalFieldId | 
   const { c } = useTheme()
   const d = disclosureFor(field)
   return (
-    <View style={{ gap: space.sm, paddingVertical: space.sm, paddingLeft: space.md, borderLeftWidth: 2, borderLeftColor: c.lineStrong, borderRadius: radius.sm }}>
+    <View style={{ gap: space.md, paddingBottom: space.md, borderBottomWidth: 1, borderBottomColor: c.line }}>
       {heading ? (
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space.sm, flexWrap: 'wrap' }}>
           <Text variant="bodyStrong">{d.label}</Text>
@@ -62,22 +58,26 @@ export function DisclosureDetail({ field, heading }: { field: PersonalFieldId | 
         </View>
       ) : null}
       <Text variant="callout">{d.why}</Text>
-      <Fact k="Sent to" v={d.sentTo.length ? d.sentTo.join('. ') + '.' : 'No data broker or people-search site.'} />
-      <Fact k="Without it" v={d.withoutIt} />
-      <Fact k="Kept" v={d.storage} />
+      <View>
+        <Fact k="Sent to" v={d.sentTo.length ? d.sentTo.join('. ') + '.' : 'No data broker or people-search site.'} />
+        <Fact k="Without it" v={d.withoutIt} />
+        <Fact k="Kept" v={d.storage} />
+      </View>
     </View>
   )
 }
 
 function Fact({ k, v }: { k: string; v: string }) {
+  const { c } = useTheme()
   return (
-    <Text variant="caption" tone="muted">
-      <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }}>
+    <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: c.line }}>
+      <Text variant="micro" tone="faint" style={{ width: 84, lineHeight: 19 }}>
         {k}
       </Text>
-      {'  '}
-      {v}
-    </Text>
+      <Text variant="caption" tone="muted" style={{ flex: 1 }}>
+        {v}
+      </Text>
+    </View>
   )
 }
 
