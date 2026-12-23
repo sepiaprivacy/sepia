@@ -17,7 +17,6 @@ export interface Profile {
   city?: string
   region?: string
   country?: string
-  phone?: string
   jurisdiction: JurisdictionId
   /**
    * The signed authorization that makes Sepia the person's agent (hosted service). Absent when the person runs Sepia

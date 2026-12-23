@@ -15,3 +15,4 @@ export function newRef(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8))
   return 'req-' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
+export * from './device.ts'

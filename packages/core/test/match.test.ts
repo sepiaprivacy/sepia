@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isCommonName, matchListing, nameParts, nameReadings, nameStrength, parsePlace, surnameCore, toStateCode, type MatchCandidate, type MatchProfile, type MatchVerdictKind } from '../src/index.ts'
+import { isCommonName, matchListing, nameParts, nameReadings, nameStrength, parsePlace, relatedName, sameRecord, surnameCore, toStateCode, type MatchCandidate, type MatchProfile, type MatchVerdictKind } from '../src/index.ts'
 
 const NOW = Date.UTC(2026, 11, 21)
 const jordan: MatchProfile = {
@@ -282,5 +282,53 @@ describe('the right person: household and namesake cases', () => {
   it('never calls anyone but the customer a sure match', () => {
     const sure = rows.filter(([, profile, listing]) => matchListing(profile, { age: null, locations: [], relatives: [], ...listing }, { now: NOW }).verdict === 'match')
     expect(sure.map(([what]) => what).every((what) => /customer|maiden-name listing|hyphenated name written|last name first|listed by the customer/.test(what))).toBe(true)
+  })
+})
+
+describe('the record at an address, then and now', () => {
+  const NOW = Date.UTC(2026, 11, 22)
+  const was: MatchCandidate = { name: 'Alice Lee', age: 41, locations: ['Oakland, CA', 'Fresno, CA'], relatives: ['Maya Lee'] }
+  const same = (now: Partial<MatchCandidate>, before: MatchCandidate = was) => sameRecord(before, { ...was, ...now }, { now: NOW, readAt: NOW - 40 * 86_400_000 })
+
+  it('is the same record when it still shows the person who was approved', () => {
+    expect(same({})).toBe(true)
+    expect(same({ age: 42 })).toBe(true) // a birthday since
+    expect(same({ name: 'Alice M Lee', locations: ['Fresno, CA'], relatives: [] })).toBe(true) // the site shows less today
+    expect(same({ age: null, relatives: ['Maya Lee', 'Tom Lee'] })).toBe(true)
+    // A record that showed nothing to compare by cannot be contradicted.
+    expect(same({ age: null, locations: [], relatives: [] })).toBe(true)
+  })
+
+  it('is another record when the next person with that name has moved into the address', () => {
+    // The probe: same address, same name, another age and another family.
+    expect(same({ age: 73, relatives: ['Bob Stranger'] })).toBe(false)
+    expect(same({ age: 73 })).toBe(false) // a parent: same home, same relatives
+    expect(same({ name: 'Alice Lee Sr' }, { ...was, name: 'Alice Lee Jr' })).toBe(false)
+    expect(same({ name: 'Alice B Lee' }, { ...was, name: 'Alice M Lee' })).toBe(false)
+    expect(same({ name: 'Alicia Lee' })).toBe(false)
+    expect(same({ name: 'Maya Lee' })).toBe(false)
+    // Same name, no age to go by, and nothing in common: other places, other relatives.
+    expect(same({ age: null, locations: ['Reno, NV'], relatives: ['Bob Stranger'] })).toBe(false)
+  })
+})
+
+describe('another name of the same person', () => {
+  it('keeps the first name or the surname of the legal name', () => {
+    expect(relatedName('Alice Lee', 'Alice Marchetti')).toBe(true) // a maiden or married name
+    expect(relatedName('Alice Lee', 'Allie Lee')).toBe(true) // the surname is kept
+    expect(relatedName('Katherine Example', 'Kate Smith')).toBe(true)
+    expect(relatedName('Mary Smith-Jones', 'Mary Jones')).toBe(true)
+    expect(relatedName('Maria de la Cruz', 'Maria Cruz')).toBe(true)
+    expect(relatedName('Katherine Example', 'Kate')).toBe(true) // one word: a nickname of the first name
+    expect(relatedName('Alice Lee', 'Lee')).toBe(true)
+  })
+
+  it('a name that keeps neither is somebody else', () => {
+    expect(relatedName('Alice Lee', 'Target Person')).toBe(false)
+    expect(relatedName('Alice Lee', 'Bob Stranger')).toBe(false)
+    // An initial alone keeps nothing.
+    expect(relatedName('Alice Lee', 'A Stranger')).toBe(false)
+    expect(relatedName('Alice Lee', 'Stranger')).toBe(false)
+    expect(relatedName('Alice Lee', '')).toBe(false)
   })
 })

@@ -5,7 +5,11 @@ export const DAY = 86_400_000
 /** Days a broker gets after a reminder, and after a final notice, before we escalate again. */
 export const REMINDER_GRACE_DAYS = 15
 export const NOTICE_GRACE_DAYS = 10
-/** How long a closing reply from a sender not yet approved is held before the chase goes on. */
+/**
+ * A closing reply from a sender not yet approved moves the deadline at least this far out, once. While the reply is
+ * held the agent sends that broker nothing at all (its runner skips the deadline); this is the time the broker still
+ * has once the operator has rejected the sender and the chase goes on.
+ */
 export const HOLD_DAYS = 14
 /** Confirmation links usually expire in a day or three: after this the request is confirmed by letter instead. */
 export const VERIFY_DAYS = 3
@@ -104,10 +108,14 @@ export function transition(current: Request, event: Event): Transition {
     case 'sent':
     case 'form_submitted': {
       if (event.type === 'sent' && event.channel) r.channel = event.channel
+      // A reminder or final notice that went through the form is not a new request: the broker gets the same grace
+      // it would get after that letter, not the whole response period again.
+      const chased = event.type === 'form_submitted' && r.sentAt !== undefined && r.escalation > 0
       if (event.type === 'form_submitted') r.channel = 'form'
       r.sentAt ??= event.at
       r.state = 'sent'
-      schedule(Math.max(r.dueAt ?? 0, event.at + l.responseDays * DAY))
+      const days = chased ? (r.escalation === 2 ? NOTICE_GRACE_DAYS : REMINDER_GRACE_DAYS) : l.responseDays
+      schedule(Math.max(r.dueAt ?? 0, event.at + days * DAY))
       break
     }
     case 'verified':
