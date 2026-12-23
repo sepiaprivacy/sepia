@@ -33,7 +33,11 @@ export type StepId = (typeof ALL_STEPS)[number]
 
 export type SubjectKind = 'self' | 'dependent'
 
-export function stepsFor(kind: SubjectKind): StepId[] {
+/** The whole flow of an audit-only install: what the search needs, what tells namesakes apart, the results. */
+export const AUDIT_STEPS: StepId[] = ['welcome', 'name', 'jurisdiction', 'details', 'audit']
+
+export function stepsFor(kind: SubjectKind, auditOnly = false): StepId[] {
+  if (auditOnly) return AUDIT_STEPS
   return ALL_STEPS.filter((s) => {
     if (s === 'authorize') return needsAuthorization
     // Plans are the hosted service's. Running Sepia yourself has none, and a dependent is covered by the guardian's.
@@ -124,8 +128,8 @@ export async function clearAllOnboarding() {
 }
 
 /** True once the flow is past the server's last step (approve) but the person hasn't tapped through the finish. */
-export function isFinishing(local: OnboardingData | null, kind: SubjectKind): boolean {
-  if (!local || local.completed) return false
+export function isFinishing(local: OnboardingData | null, kind: SubjectKind, auditOnly = false): boolean {
+  if (!local || local.completed || auditOnly) return false
   const steps = stepsFor(kind)
   return steps.indexOf(local.step) > steps.indexOf('approve')
 }
@@ -151,8 +155,13 @@ const FURTHEST: Record<OnboardingStep, StepId> = { profile: 'jurisdiction', emai
  * Saved progress is trusted only as far as the server agrees. A saved step beyond what the server has (a profile that
  * was never saved, an authorization that is not signed) is dropped for the server's own resume point.
  */
-export function reconcile(local: OnboardingData | null, server: OnboardingStep | null | undefined, kind: SubjectKind): OnboardingData | null {
+export function reconcile(local: OnboardingData | null, server: OnboardingStep | null | undefined, kind: SubjectKind, auditOnly = false): OnboardingData | null {
   if (!local || !server) return local
+  if (auditOnly) {
+    // The only thing the server has to agree with is that a name and a place are saved.
+    if (server === 'profile') return AUDIT_STEPS.indexOf(local.step) <= AUDIT_STEPS.indexOf('jurisdiction') ? local : null
+    return AUDIT_STEPS.includes(local.step) ? local : { ...local, step: 'audit' }
+  }
   const steps = stepsFor(kind)
   const limit = FURTHEST[server] === 'authorize' && !needsAuthorization ? 'mailbox' : FURTHEST[server]
   if (steps.indexOf(local.step) <= steps.indexOf(limit)) return local
@@ -162,8 +171,8 @@ export function reconcile(local: OnboardingData | null, server: OnboardingStep |
 }
 
 /** Onboarding answers, persisted on every change so the flow resumes after a restart or a profile switch. */
-export function useOnboardingState(initial: Partial<OnboardingData>, userId: string, profileId: string | null, kind: SubjectKind) {
-  const steps = stepsFor(kind)
+export function useOnboardingState(initial: Partial<OnboardingData>, userId: string, profileId: string | null, kind: SubjectKind, auditOnly = false) {
+  const steps = stepsFor(kind, auditOnly)
   const [data, setData] = useState<OnboardingData>(() => {
     const d = { ...EMPTY, ...initial }
     return steps.includes(d.step) ? d : { ...d, step: 'welcome' }
@@ -198,7 +207,7 @@ export function useOnboardingState(initial: Partial<OnboardingData>, userId: str
       return { ...d, step: steps[Math.max(0, i - 1)]! }
     })
   }, [steps])
-  return { data, update, go, next, back, direction, steps }
+  return { data, update, go, next, back, direction, steps, auditOnly }
 }
 
 export type OnboardingController = ReturnType<typeof useOnboardingState>

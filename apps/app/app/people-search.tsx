@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LISTING_ANSWERS, type ListingNeeds, type ListingStatus } from '@sepia/contracts'
-import { api, queryKeys, usePeopleSearch, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow } from '../src/api'
+import { api, queryKeys, useAuditOnly, usePeopleSearch, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow } from '../src/api'
 import { MOCK_SCREENSHOT } from '../src/api/mock'
 import { useBilling } from '../src/billing/useBilling'
 import { ApiImage } from '../src/components/ApiImage'
@@ -17,7 +17,7 @@ import { Badge, Button, Card, Chip, ErrorState, Loading, Notice, SectionTitle } 
 import { DetailsForm } from '../src/profile/DetailsForm'
 import { haptics } from '../src/lib/haptics'
 import { relative, shortDate } from '../src/lib/format'
-import { listingBadge, optionLabel, siteGone } from '../src/lib/words'
+import { AUDIT_ONLY_NOTE, foldListings, listingBadge, optionLabel, siteGone, tooManyMaybes } from '../src/lib/words'
 import { useDependentName } from '../src/profile/ProfileProvider'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
 import { radius, space } from '../src/theme/tokens'
@@ -58,6 +58,8 @@ const NEEDS_NOTE: Record<ListingNeeds, string> = {
 }
 
 type AddDetail = 'birthYear' | 'birthDate'
+/** The details form, open: on the detail a site requires, or on all of them ('any'). */
+type Adding = AddDetail | 'any'
 const isAddDetail = (v: unknown): v is AddDetail => v === 'birthYear' || v === 'birthDate'
 
 const MODE_NOTE: Record<PeopleSearchReport['mode'], string | null> = {
@@ -69,7 +71,7 @@ const MODE_NOTE: Record<PeopleSearchReport['mode'], string | null> = {
 /** The free audit's people-search report: per site, found / possibly / not found, with screenshots and links. */
 export default function PeopleSearchScreen() {
   const params = useLocalSearchParams<{ add?: string }>()
-  const [adding, setAdding] = useState<AddDetail | null>(isAddDetail(params.add) ? params.add : null)
+  const [adding, setAdding] = useState<Adding | null>(isAddDetail(params.add) ? params.add : null)
   const q = usePeopleSearch()
   const qc = useQueryClient()
   const { wide } = useLayout()
@@ -83,6 +85,8 @@ export default function PeopleSearchScreen() {
   const d = q.data
   const billing = useBilling()
   const noPlan = config.mode !== 'self' && billing.status?.mode === 'live' && billing.status.removal === false
+  const auditOnly = useAuditOnly()
+  const hints = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const running = d?.scan?.status === 'running'
   const found = d?.sites.filter((s) => s.status === 'found' || s.status === 'possible') ?? []
   const clean = d?.sites.filter((s) => s.status === 'not_found' && !siteGone(s)) ?? []
@@ -92,6 +96,8 @@ export default function PeopleSearchScreen() {
   const other = d?.sites.filter((s) => (s.status === 'error' || s.status === 'pending' || s.status === 'skipped') && !siteGone(s)) ?? []
   // "Sent" is not "gone": an opt-out counts as gone only once a later scan no longer finds the listing.
   const listings = d?.sites.flatMap((s) => s.listings) ?? []
+  // Many people with the name: say what would narrow it, before the long list.
+  const crowd = d && !running ? tooManyMaybes(d, hints.data, name) : null
   const sent = listings.filter((l) => l.status === 'submitted' || l.status === 'awaiting_email' || l.status === 'opted_out').length
   const gone = listings.filter((l) => l.status === 'removed').length
 
@@ -105,13 +111,13 @@ export default function PeopleSearchScreen() {
           {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
           {d ? (
             <>
-              {MODE_NOTE[d.mode] ? <Notice icon={d.mode === 'dry_run' ? 'flask-outline' : 'information-circle-outline'}>{d.mode === 'approve' && name ? `You say which listings are ${name}. The agent then asks the site to remove each one and keeps proof.` : MODE_NOTE[d.mode]!}</Notice> : null}
+              {auditOnly ? <Notice icon="search-outline">{AUDIT_ONLY_NOTE}</Notice> : MODE_NOTE[d.mode] ? <Notice icon={d.mode === 'dry_run' ? 'flask-outline' : 'information-circle-outline'}>{d.mode === 'approve' && name ? `You say which listings are ${name}. The agent then asks the site to remove each one and keeps proof.` : MODE_NOTE[d.mode]!}</Notice> : null}
               {noPlan ? (
                 <Notice icon="card-outline" action={<Button label="See plans" size="sm" variant="secondary" onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />}>
                   This is the free audit: Sepia searches and shows what it finds. It does not ask a site to remove anything without a plan.
                 </Notice>
               ) : null}
-              {adding ? <Details focus={adding} /> : null}
+              {adding ? <Details focus={adding} onClose={() => setAdding(null)} /> : null}
               <Card style={{ gap: space.lg }}>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.lg }}>
                   <Stat label="Found" value={d.totals.found} />
@@ -136,6 +142,12 @@ export default function PeopleSearchScreen() {
                   </Text>
                 ) : null}
               </Card>
+
+              {crowd && !adding ? (
+                <Notice icon="people-outline" action={<Button label="Add details" size="sm" icon="add" onPress={() => setAdding('any')} style={{ alignSelf: 'flex-start' }} />}>
+                  {crowd}
+                </Notice>
+              ) : null}
 
               {found.length ? (
                 <View>
@@ -241,6 +253,8 @@ function Shot({ path, label }: { path: string; label: string }) {
 
 function SiteCard({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail) => void }) {
   const name = useDependentName()
+  const [open, setOpen] = useState(false)
+  const { first, more } = foldListings(site.listings)
   const st = siteGone(site) ? { label: 'Gone', tone: 'good' as const } : site.status === 'possible' && name ? { ...SITE_STATUS.possible, label: `Possibly ${name}` } : SITE_STATUS[site.status]
   return (
     <Card style={{ gap: space.md }}>
@@ -251,9 +265,20 @@ function SiteCard({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDe
         <Chip label={st.label} tone={st.tone} />
         <Chip label={site.domain} icon="globe-outline" />
       </View>
-      {site.listings.map((l) => (
+      {[...first, ...(open ? more : [])].map((l) => (
         <Listing key={l.id} site={site} listing={l} onAdd={onAdd} />
       ))}
+      {more.length ? (
+        <Button
+          label={open ? 'Show fewer' : `Show ${more.length} more that may be ${name ?? 'you'}`}
+          size="sm"
+          variant="secondary"
+          icon={open ? 'chevron-up' : 'chevron-down'}
+          aria-expanded={open}
+          onPress={() => setOpen(!open)}
+          style={{ alignSelf: 'flex-start' }}
+        />
+      ) : null}
       {site.resultsScreenshotUrl ? <SiteResults site={site} /> : null}
     </Card>
   )
@@ -277,6 +302,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
   const openLink = useOpenLink()
   const name = useDependentName()
   const badge = listingBadge(listing, name)
+  const auditOnly = useAuditOnly()
   const answer = useMutation({
     mutationFn: (isMe: boolean) => api.confirmListing(listing.id, isMe),
     onMutate: (isMe) => setPicked(isMe),
@@ -323,7 +349,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
           </Text>
         </Pressable>
         <Text variant="caption" tone="muted">
-          {LISTING_STATUS[listing.status]}
+          {auditOnly && listing.status === 'confirmed' ? `You said it is you. Nothing is sent.${site.optOutUrl ? ' You can ask the site yourself:' : ''}` : LISTING_STATUS[listing.status]}
           {listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}
         </Text>
         {listing.status === 'manual' && isAddDetail(listing.needs) ? (
@@ -341,7 +367,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
           </View>
         ) : null}
         {/* A step Sepia cannot take (a phone call, an account): the site's own page, one tap away. */}
-        {(listing.status === 'manual' && !isAddDetail(listing.needs)) || listing.status === 'failed' ? (
+        {(listing.status === 'manual' && !isAddDetail(listing.needs)) || listing.status === 'failed' || (auditOnly && listing.status === 'confirmed') ? (
           site.optOutUrl && /^https:/.test(site.optOutUrl) ? (
             <LinkRow label={`Open ${site.name}'s opt-out page`} url={site.optOutUrl} />
           ) : null
@@ -371,7 +397,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
  * Optional details that make matching sharper, and the birth details a few sites' opt-outs require. Each field says
  * what it is used for and who receives it (the field registry). Opens on its own when a task asked for a detail.
  */
-function Details({ focus }: { focus: AddDetail | null }) {
+function Details({ focus, onClose }: { focus: Adding | null; onClose?: () => void }) {
   const [open, setOpen] = useState(!!focus)
   const [shownFor, setShownFor] = useState(focus)
   if (focus !== shownFor) {
@@ -394,12 +420,12 @@ function Details({ focus }: { focus: AddDetail | null }) {
   return (
     <Card style={{ gap: space.lg }}>
       <View style={{ gap: space.xs }}>
-        <Text variant="bodyStrong">{focus ? 'Add what the site requires' : 'Help your agent recognise you'}</Text>
+        <Text variant="bodyStrong">{isAddDetail(focus) ? 'Add what the site requires' : 'Help your agent recognise you'}</Text>
         <Text variant="caption" tone="muted">
           All optional. Under each one: what it is for and who receives it.
         </Text>
       </View>
-      <DetailsForm key={focus ?? 'all'} focus={focus ?? undefined} onDone={() => setOpen(false)} />
+      <DetailsForm key={focus ?? 'all'} focus={isAddDetail(focus) ? focus : undefined} onDone={() => (onClose ? onClose() : setOpen(false))} />
       <InformationLink />
     </Card>
   )

@@ -1436,6 +1436,7 @@ export const mockApi: Api = {
     await load()
     await wait()
     mockSaveHints(input)
+    return { ruledOut: 0 }
   },
   async billing() {
     await load()

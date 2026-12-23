@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Platform, View } from 'react-native'
 import { router, Stack } from 'expo-router'
 import type { BillingStatus } from '@sepia/contracts'
+import { useAuditOnly } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { billing, PLAN_RANK, type PaidPlan } from '../src/billing'
 import { sourceHere, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
@@ -10,6 +11,7 @@ import { Text } from '../src/components/Text'
 import { Button, Card, Loading, Notice, SectionTitle } from '../src/components/ui'
 import { config } from '../src/lib/config'
 import { longDate } from '../src/lib/format'
+import { AUDIT_ONLY_NOTE } from '../src/lib/words'
 import { space } from '../src/theme/tokens'
 import { useTheme } from '../src/theme/ThemeProvider'
 
@@ -39,6 +41,7 @@ export default function PlanScreen() {
   const gate = useAuthGate()
   const { c } = useTheme()
   const b = useBilling()
+  const auditOnly = useAuditOnly()
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ tone: 'brand' | 'danger'; text: string } | null>(null)
   if (gate) return gate
@@ -76,7 +79,7 @@ export default function PlanScreen() {
   if (config.mode === 'self') {
     return (
       <Screen width="column" title="Plan" right={back}>
-        <Notice icon="server-outline">You run Sepia yourself. There are no plans and nothing to pay: everything the software can do is on. The cost is your own mailbox and your own AI key.</Notice>
+        <Notice icon="server-outline">You run Sepia yourself. There are no plans and nothing to pay. {auditOnly ? AUDIT_ONLY_NOTE : 'Everything the software can do is on. The cost is your own mailbox and your own AI key.'}</Notice>
       </Screen>
     )
   }

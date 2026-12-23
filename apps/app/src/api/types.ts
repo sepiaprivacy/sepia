@@ -99,7 +99,8 @@ export interface Api {
   /** The details saved so far (birth year or date, past cities, relatives, other names, phones). */
   searchHints(): Promise<SearchHintsInput>
   /** Merged on the server: omitted fields keep their value, null clears. */
-  saveSearchHints(input: SearchHintsInput): Promise<void>
+  /** `ruledOut`: unanswered listings the new details ruled out, already gone from the report. */
+  saveSearchHints(input: SearchHintsInput): Promise<{ ruledOut: number }>
 
   // Billing: the signed-in account's plan (removal is reported for the active profile).
   billing(): Promise<BillingStatus>

@@ -129,6 +129,11 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         {onDone ? <Button label="Close" size="sm" variant="ghost" onPress={onDone} /> : null}
       </View>
       )}
+      {save.isSuccess && !setup ? (
+        <Text variant="caption" tone="muted" role="status">
+          {save.data.ruledOut ? `${save.data.ruledOut} listing${save.data.ruledOut === 1 ? '' : 's'} did not fit and ${save.data.ruledOut === 1 ? 'is' : 'are'} gone from the report. ` : ''}The listings are in a new order now. Scan again to also search the places and names you added.
+        </Text>
+      ) : null}
       {save.error ? (
         <Text variant="caption" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save.'}

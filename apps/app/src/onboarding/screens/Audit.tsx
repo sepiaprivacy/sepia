@@ -50,10 +50,14 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
   return (
     <Step
       footer={
-        <>
-          <Cta label={hits ? 'Have Sepia remove them' : 'Set up removal'} onPress={ctl.next} />
-          <SecondaryCta label="Keep the free audit for now" onPress={onAuditOnly} />
-        </>
+        ctl.auditOnly ? (
+          <Cta label="Open the full report" onPress={onAuditOnly} />
+        ) : (
+          <>
+            <Cta label={hits ? 'Have Sepia remove them' : 'Set up removal'} onPress={ctl.next} />
+            <SecondaryCta label="Keep the free audit for now" onPress={onAuditOnly} />
+          </>
+        )
       }
     >
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
@@ -113,7 +117,9 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
       </View>
 
       <Text variant="caption" tone="faint">
-        {done
+        {ctl.auditOnly
+          ? 'You do not have to wait: results keep arriving in the report. Nothing is sent to these sites but the search itself.'
+          : done
           ? 'Your dashboard has a screenshot of up to 3 listings per site. Removal also writes to the data brokers on the official registries, which do not show up in a search like this.'
           : 'You do not have to wait: results keep arriving on your dashboard.'}
       </Text>

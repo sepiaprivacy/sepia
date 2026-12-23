@@ -17,7 +17,7 @@ import { PeopleSearchCard } from '../../src/components/PeopleSearchCard'
 import { useProfile } from '../../src/profile/ProfileProvider'
 import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
 import { firstName, GROUPS, longDate, nf } from '../../src/lib/format'
-import { needsYouNote } from '../../src/lib/words'
+import { AUDIT_ONLY_NOTE, needsYouNote } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
@@ -53,6 +53,7 @@ export default function Home() {
   const paused = customer?.status === 'paused'
   // With plans enforced and none on this profile, nothing is sent: say so, and say where to change it.
   const noPlan = config.mode !== 'self' && billing.status?.mode === 'live' && billing.status.removal === false
+  const auditOnly = me.data?.auditOnly === true
   const t = d?.totals
   const whom = activeId ? name || 'them' : 'you'
   const whose = activeId ? `${name || 'their'}'s` : 'your'
@@ -64,7 +65,7 @@ export default function Home() {
       top={<ProfileSwitcher />}
       title={activeId ? `${name || 'Their'}'s dashboard` : name ? `Hi, ${name}` : 'Your dashboard'}
       subtitle={d && setupDone ? `${nf(d.requests.length)} companies on ${whose} list` : undefined}
-      right={d && setupDone ? <AgentStatus agent={d.agent} /> : undefined}
+      right={d && setupDone && !auditOnly ? <AgentStatus agent={d.agent} /> : undefined}
     >
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
 
@@ -92,7 +93,11 @@ export default function Home() {
         </Card>
       ) : null}
 
-      {!setupDone ? (
+      {auditOnly ? (
+        <Notice icon="search-outline">
+          This is an audit. {AUDIT_ONLY_NOTE}
+        </Notice>
+      ) : !setupDone ? (
         <Card style={{ gap: space.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg }}>
             <Sepia pose="neutral" size={72} />
@@ -109,7 +114,7 @@ export default function Home() {
         </Card>
       ) : null}
 
-      {d && t && setupDone ? (
+      {d && t && setupDone && !auditOnly ? (
         <Animated.View entering={FadeIn.duration(300)} style={{ flexDirection: wide ? 'row' : 'column', gap: space.lg }}>
           <Card style={{ flexDirection: 'row', alignItems: 'center', gap: space.xl, flex: wide ? 1 : undefined, minWidth: wide ? 340 : undefined }}>
             <Ring value={t.confirmedDeleted} total={t.contacted}>

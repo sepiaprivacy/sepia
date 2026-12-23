@@ -7,13 +7,15 @@ import { LAWS } from '@sepia/core'
 import { stateCode } from '../../../packages/broker-data/src/people-search.ts'
 import { isSafePath, worthReturningTo } from '../src/auth/memory'
 import { brandName, dueDate } from '../src/lib/format'
-import { byInterest, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks } from '../src/lib/words'
+import { byInterest, foldListings, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks, tooManyMaybes } from '../src/lib/words'
 import { mayKeepProfile } from '../src/profile/keep'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
+import { AUDIT_STEPS, EMPTY, isFinishing, reconcile, stepsFor } from '../src/onboarding/state'
 
 const row = (ref: string, group: RequestRow['group'], over: Partial<RequestRow> = {}): RequestRow => ({ ref, brokerId: ref, broker: ref, site: '', state: 'sent', label: '', group, channel: 'email', sentAt: group === 'queued' ? null : 1, dueAt: null, overdue: false, ...over })
 
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
+vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
 
 describe('"Needs you" on the dashboard', () => {
   it('says why the number of cards and the companies in the bar differ', () => {
@@ -151,5 +153,42 @@ describe('the profile that is open', () => {
     expect(keep({ activeId: 'sam' })).toBe(false)
     expect(keep({ household: null })).toBe(false)
     expect(keep({ session: 'signedOut' })).toBe(false)
+  })
+})
+
+describe('many people with one name', () => {
+  const l = (id: string, over: Partial<PeopleSearchReport['sites'][number]['listings'][number]> = {}) => ({ id, status: 'found', verdict: 'possible', ...over }) as PeopleSearchReport['sites'][number]['listings'][number]
+  const maybes = (n: number) => Array.from({ length: n }, (_, i) => l(`m${i}`))
+  const report = (n: number) => ({ sites: [{ listings: maybes(n) }] }) as unknown as PeopleSearchReport
+
+  it('shows the first few guesses and folds the rest, but never a listing that is theirs or likely', () => {
+    const all = [l('mine', { status: 'confirmed' }), l('likely', { verdict: 'match' }), ...maybes(36), l('gone', { status: 'removed' })]
+    const { first, more } = foldListings(all)
+    expect(first.map((x) => x.id)).toEqual(['mine', 'likely', 'm0', 'm1', 'm2', 'gone'])
+    expect(more).toHaveLength(33)
+    expect(foldListings(maybes(3)).more).toEqual([])
+  })
+
+  it('asks for the details that would narrow it, and only for the ones not given', () => {
+    expect(tooManyMaybes(report(5), {}, null)).toBeNull()
+    expect(tooManyMaybes(report(66), {}, null)).toBe('66 listings could be you. Many people share this name, and the strongest come first. To narrow it down, add your birth year, which rules out people of another age. You can also add past cities, relatives or phone numbers, which move the listings that fit to the top.')
+    expect(tooManyMaybes(report(66), { birthYear: 1961, pastCities: [{ city: 'Evanston' }] }, null)).toMatch(/To narrow it down, add relatives or phone numbers, which move the listings that fit to the top\.$/)
+    expect(tooManyMaybes(report(66), { birthYear: 1961, pastCities: [{ city: 'Evanston' }], relatives: ['Mary Smith'], phones: ['3125550142'] }, null)).toMatch(/what is left needs a look from you\.$/)
+    expect(tooManyMaybes(report(9), {}, 'Maya')).toContain("9 listings could be Maya. Many people share this name, and the strongest come first. To narrow it down, add Maya's birth year")
+  })
+})
+
+describe('setting up an audit-only install', () => {
+  const at = (step: (typeof EMPTY)['step']) => ({ ...EMPTY, step })
+  it('asks for the name, the place and the optional details, and ends at the results', () => {
+    expect(stepsFor('self', true)).toEqual(['welcome', 'name', 'jurisdiction', 'details', 'audit'])
+    expect(stepsFor('self').at(-1)).toBe('launch')
+  })
+  it('resumes where it was, never on a step this install does not have', () => {
+    // The API leaves the mailbox step open: there is no mailbox to make.
+    for (const step of AUDIT_STEPS) expect(reconcile(at(step), 'mailbox', 'self', true)?.step).toBe(step)
+    expect(reconcile(at('letter'), 'mailbox', 'self', true)?.step).toBe('audit')
+    expect(reconcile(at('audit'), 'profile', 'self', true)).toBeNull()
+    expect(isFinishing(at('audit'), 'self', true)).toBe(false)
   })
 })

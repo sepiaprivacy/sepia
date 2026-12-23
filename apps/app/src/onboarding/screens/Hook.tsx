@@ -14,6 +14,23 @@ import { space } from '../../theme/tokens'
 /** First screen after registration (or after adding a dependent). */
 export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
+  if (ctl.auditOnly) {
+    return (
+      <Step center footer={<Cta label="Let's look" onPress={ctl.next} />}>
+        <View style={{ alignItems: 'center', gap: space.lg }}>
+          <Sepia pose="waving" size={180} />
+          <SepiaSays>Hi, I'm Sepia. Let's see who lists you.</SepiaSays>
+        </View>
+        <View style={{ gap: space.md }}>
+          <Headline size="display" text="See where you are listed." highlight="where you are listed" />
+          <Lead>Your name, where you live, and a few optional details. Then Sepia searches people-search sites and shows you what it finds, with screenshots. It sends no letter and submits no form.</Lead>
+          <Text variant="caption" tone="faint">
+            Your name and place are typed into the sites that are searched. Nothing goes to Sepia Privacy.
+          </Text>
+        </View>
+      </Step>
+    )
+  }
   return (
     <Step center footer={<Cta label={who.dep ? `Set up ${who.first}` : "Let's begin"} onPress={ctl.next} />}>
       <View style={{ alignItems: 'center', gap: space.lg }}>
@@ -63,7 +80,7 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
           <Headline text="First things first: what's your full legal name?" highlight="full legal name" />
         )}
         <Lead>
-          Brokers file people under the name on official records. {who.Your} letters will use it exactly as typed here, so check the spelling.{' '}
+          {ctl.auditOnly ? 'These sites file people under the name on official records, so use that one and check the spelling.' : `Brokers file people under the name on official records. ${who.Your} letters will use it exactly as typed here, so check the spelling.`}{' '}
           {who.dep ? 'Add only someone you may legally act for.' : 'Use your own name: Sepia works only for you and for people you may legally act for.'}
         </Lead>
       </View>

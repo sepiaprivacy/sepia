@@ -27,8 +27,8 @@ import { SubjectContext, type Subject } from './subject'
  * to the left; reversed going back), a progress bar with the phase name, and Sepia as the guide. Runs for the active
  * profile: yours, or a dependent's (same flow, their copy, the guardian signs).
  */
-export function OnboardingFlow({ initial, userId, profileId, subject }: { initial: Partial<OnboardingData>; userId: string; profileId: string | null; subject: Subject }) {
-  const ctl = useOnboardingState(initial, userId, profileId, subject.kind)
+export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, profileId, subject }: { initial: Partial<OnboardingData>; auditOnly?: boolean; userId: string; profileId: string | null; subject: Subject }) {
+  const ctl = useOnboardingState(initial, userId, profileId, subject.kind, onlyAudit)
   const { c } = useTheme()
   const insets = useSafeAreaInsets()
   const qc = useQueryClient()
@@ -44,40 +44,46 @@ export function OnboardingFlow({ initial, userId, profileId, subject }: { initia
 
   const [scanError, setScanError] = useState<string | null>(null)
 
+  const startAudit = useCallback(async () => {
+    setScanError(null)
+    try {
+      qc.setQueryData(queryKeys.peopleSearch, await api.startScan())
+    } catch (e) {
+      // Already running or already run today: the audit screen shows what there is. Anything else is said there.
+      if (!(e instanceof ApiError && (e.code === 'scan_running' || e.code === 'scan_rate_limited'))) setScanError(e instanceof Error ? `The search could not be started: ${e.message}` : 'The search could not be started.')
+      void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
+    }
+  }, [qc])
+
   /**
    * The first write to the server: name and place, as soon as both are known. The free audit starts in the same
-   * breath, so the next screen shows real results instead of making the person finish setup first.
+   * breath, so the next screen shows real results instead of making the person finish setup first. An audit-only
+   * install asks for the optional details first: they decide which listings are shown, and in what order.
    */
   const saveProfileAndNext = useCallback(async () => {
     const { legalName, jurisdiction, region, city } = ctl.data
     if (!jurisdiction) return
     setSaving(true)
     setError(null)
-    setScanError(null)
     try {
       const me = await api.saveProfile({ legalName: legalName.trim().replace(/\s+/g, ' '), jurisdiction, city: city.trim() || undefined, ...placeOf(jurisdiction, region) })
       qc.setQueryData(queryKeys.me, me)
       void qc.invalidateQueries({ queryKey: queryKeys.household })
-      try {
-        qc.setQueryData(queryKeys.peopleSearch, await api.startScan())
-      } catch (e) {
-        // Already running or already run today: the audit screen shows what there is. Anything else is said there.
-        if (!(e instanceof ApiError && (e.code === 'scan_running' || e.code === 'scan_rate_limited'))) setScanError(e instanceof Error ? `The search could not be started: ${e.message}` : 'The search could not be started.')
-        void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
-      }
+      if (!ctl.auditOnly) await startAudit()
       ctl.next()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.')
     } finally {
       setSaving(false)
     }
-  }, [ctl, qc])
+  }, [ctl, qc, startAudit])
 
   /** Keep the free audit, set up removal later (or never): straight to the dashboard, which shows the results. */
   const auditOnly = useCallback(() => {
     ctl.update({ auditOnly: true, completed: true })
     void qc.invalidateQueries()
     router.replace('/home')
+    if (ctl.auditOnly) router.push('/people-search')
   }, [ctl, qc])
 
   const finish = useCallback(() => {
@@ -105,7 +111,7 @@ export function OnboardingFlow({ initial, userId, profileId, subject }: { initia
       case 'emails':
         return <EmailsScreen ctl={ctl} />
       case 'details':
-        return <DetailsScreen ctl={ctl} />
+        return <DetailsScreen ctl={ctl} onDone={ctl.auditOnly ? () => void startAudit().then(ctl.next) : ctl.next} />
       case 'authorize':
         return <AuthorizeScreen ctl={ctl} />
       case 'mailbox':

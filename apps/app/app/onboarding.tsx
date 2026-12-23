@@ -35,6 +35,7 @@ export default function OnboardingRoute() {
   const ready = !gate && meSettled && (!activeId || household !== undefined)
   // Whose device memory this is: never shared between two accounts on one browser.
   const userId = me.data?.user?.id ?? 'local'
+  const auditOnly = me.data?.auditOnly === true
 
   useEffect(() => {
     if (!ready || initial?.for === activeId) return
@@ -42,15 +43,15 @@ export default function OnboardingRoute() {
     void Promise.all([loadOnboarding(userId, activeId), memory.intent()]).then(([saved, intent]) => {
       const customer = me.data?.customer
       const server = customer?.onboardingStep ?? null
-      const local = reconcile(saved, server, kind)
+      const local = reconcile(saved, server, kind, auditOnly)
       // Finished on the server, and not in the middle of the closing screens on this device: nothing to set up.
-      const done = server === 'done' && !isFinishing(local, kind)
+      const done = server === 'done' && !isFinishing(local, kind, auditOnly)
       let start: Partial<OnboardingData> = local ?? {}
       if (!local && customer && server && server !== 'profile') {
-        start = { step: stepForServer(server, kind), legalName: customer.legalName ?? '', jurisdiction: customer.jurisdiction, region: customer.region, city: customer.city ?? '' }
+        start = { step: auditOnly ? 'audit' : stepForServer(server, kind), legalName: customer.legalName ?? '', jurisdiction: customer.jurisdiction, region: customer.region, city: customer.city ?? '' }
       }
       // Came back to carry on after keeping the audit only: pick up where removal starts.
-      if (local?.completed && local.auditOnly) start = { ...local, completed: false, auditOnly: false, step: 'agent' }
+      if (local?.completed && local.auditOnly) start = { ...local, completed: false, auditOnly: false, step: auditOnly ? 'audit' : 'agent' }
       // What the server has saved wins over what was typed on this device.
       if (customer?.legalName) start.legalName = customer.legalName
       else if (!start.legalName) start.legalName = (dependent ? viewing?.name : null) ?? ''
@@ -58,10 +59,10 @@ export default function OnboardingRoute() {
       if (!start.plan && intent) start.plan = intent === 'audit' ? 'free' : intent === 'family' ? 'family' : 'sepia'
       setInitial({ for: activeId, data: start, done })
     })
-  }, [ready, initial, activeId, dependent, viewing, me.data, userId])
+  }, [ready, initial, activeId, dependent, viewing, me.data, userId, auditOnly])
 
   if (gate) return gate
   if (!initial || initial.for !== activeId) return <Loading />
   if (initial.done) return <Redirect href="/home" />
-  return <OnboardingFlow key={`${userId}:${activeId ?? 'self'}`} initial={initial.data} userId={userId} profileId={activeId} subject={subject} />
+  return <OnboardingFlow key={`${userId}:${activeId ?? 'self'}`} initial={initial.data} auditOnly={auditOnly} userId={userId} profileId={activeId} subject={subject} />
 }
