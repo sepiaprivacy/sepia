@@ -1,0 +1,37 @@
+---
+// "On this page" for the long pages (how it works, privacy, terms). Wide screens: a sticky column of mono links beside
+// the text. Small screens: one closed row that opens the same list, so the page starts with its text.
+interface Props { items: { id: string; label: string }[] }
+const { items } = Astro.props
+---
+
+<nav class="toc" aria-label="On this page">
+  <p class="label toc__h">On this page</p>
+  <ol>{items.map((i) => <li><a class="label" href={`#${i.id}`}>{i.label}</a></li>)}</ol>
+</nav>
+<details class="fold toc-m">
+  <summary>On this page</summary>
+  <nav aria-label="On this page">
+    <ol>{items.map((i) => <li><a href={`#${i.id}`}>{i.label}</a></li>)}</ol>
+  </nav>
+</details>
+
+<style>
+  ol { list-style: none; }
+  .toc { display: none; }
+  .toc__h { color: var(--faint); margin-bottom: 12px; }
+  .toc a { display: flex; align-items: center; min-height: 30px; padding-block: 5px; color: var(--muted); text-decoration: none; }
+  .toc a:hover { color: var(--ink); text-decoration: underline; }
+  .toc-m ol { padding-bottom: 14px; }
+  .toc-m a { display: flex; align-items: center; min-height: 44px; color: var(--muted); text-decoration: none; }
+  .toc-m a:hover { color: var(--ink); text-decoration: underline; }
+  @media (min-width: 1000px) {
+    .toc { display: block; position: sticky; top: 112px; align-self: start; max-height: calc(100svh - 136px); overflow-y: auto; }
+    .toc-m { display: none; }
+  }
+</style>
+
+<script>
+  // Choosing a section closes the small-screen list, so the page does not land with the list still open above it.
+  for (const d of document.querySelectorAll<HTMLDetailsElement>('.toc-m')) d.addEventListener('click', (e) => { if ((e.target as Element).closest('a')) d.open = false })
+</script>

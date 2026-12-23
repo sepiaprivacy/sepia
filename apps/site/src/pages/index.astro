@@ -49,24 +49,21 @@ const jsonLd = [
 // to that code.
 const steps = [
   {
-    n: '001', t: 'Audit',
+    t: 'Audit',
     b: `As soon as you give your name and where you live, Sepia runs a free check. It searches ${audit.count} people-search sites: ${audit.list}. A site that turns the search away is shown as could not be read. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you. The other ${audit.notScanned} sites in the catalog are named in your report as not scanned.`,
-    m: '$0 · no card',
   },
   {
-    n: '002', t: 'Set up',
+    t: 'Set up',
     b: 'If you want removal, you choose the email addresses brokers might know you by, sign one page that lets Sepia send requests in your name, and approve the first letters. Never an ID, never a Social Security number.',
-    m: 'One page · pause any time',
   },
   {
-    n: '003', t: 'Sepia writes',
+    t: 'Sepia writes',
     b: `A deletion letter to each of the ${coverage.emailLabel} brokers on its list that take email, up to ${LETTERS_PER_DAY} a day, from a private mailbox we host for you. It names the privacy law for where you live if Sepia has one on file, and asks politely if it does not. Replies from the broker are read and answered. ID demands are refused in writing.`,
-    m: profile.replyTo,
+    ref: profile.replyTo,
   },
   {
-    n: '004', t: 'Sepia follows up',
+    t: 'Sepia follows up',
     b: `Deadlines are tracked to the day, then a reminder and a final notice. A broker that a privacy law binds and that still refuses goes into a complaint packet, which you file yourself${packetSoon() ? '' : ' with the record Sepia prepares'}. The people-search sites are checked again every month.`,
-    m: 'Next check in 30 days',
   },
 ]
 
@@ -103,7 +100,6 @@ const subject = firstLetter.subject
           </div>
         </div>
         <div class="hud hud--a">
-          <p class="label hud__tl">An illustration of what<br />brokers trade about a person</p>
           <div class="hud__bl hud--wide"><p class="label">Letters left to send</p><p class="hud__count num" data-points={coverage.email}>{fmt(coverage.email)}</p></div>
         </div>
       </div>
@@ -113,9 +109,8 @@ const subject = firstLetter.subject
         <span class="reveal__disc" data-disc aria-hidden="true"></span>
         <div class="reveal__in" data-reveal-in>
           <div class="reveal__main">
-            <p class="label label--lg">What brokers admit · California’s data broker registry, synced {registry.syncedLabel}</p>
             <p class="reveal__big num" data-big={registry.denied} aria-describedby="big-cap">{fmt(registry.denied)}</p>
-            <p id="big-cap" class="reveal__cap">deletion requests that data brokers reported denying in their latest filings. A denial can mean a refusal, or a request the broker said it could not verify. <span>California’s data broker registry publishes these figures. They are the brokers’ own.</span></p>
+            <p id="big-cap" class="reveal__cap">deletion requests that data brokers reported denying in their latest filings. A denial can mean a refusal, or a request the broker said it could not verify. <span>California’s data broker registry publishes these figures. They are the brokers’ own. Read in {registry.syncedLabel}.</span></p>
             <dl class="reveal__facts label">
               <div><dt>Received</dt><dd class="num">{fmt(registry.requests)}</dd></div>
               <div><dt>Registered brokers</dt><dd class="num">{fmt(registry.brokers)}</dd></div>
@@ -154,9 +149,9 @@ const subject = firstLetter.subject
       <ol class="steps__list">
         {steps.map((s, i) => (
           <li class="step" data-step style={`--i:${i}`}>
-            <h3 class="label label--lg step__t">{s.n} / {s.t}</h3>
+            <h3 class="step__t"><span class="label num step__n">{i + 1}</span>{s.t}</h3>
             <p class="step__b">{s.b}</p>
-            <p class="label step__m">{s.m}</p>
+            {s.ref && <p class="ref step__ref">{s.ref}</p>}
           </li>
         ))}
       </ol>
@@ -209,7 +204,7 @@ const subject = firstLetter.subject
         <p class="lede">Every broker’s status, every letter and reply, every form attempt with a screenshot, and a log of what your agent did today. If it needs a decision, it asks.</p>
       </div>
       <AppUi />
-      <p class="label app__note">An example screen, not real results: the numbers and the broker names are made up · {phoneAppsSoon() ? 'Web app today, phone apps later' : 'On the web and in the phone apps'}</p>
+      <p class="fine app__note">An example screen, not real results: the numbers and the broker names are made up. {phoneAppsSoon() ? 'Sepia is a web app today. Phone apps come later.' : 'Sepia runs on the web and in the phone apps.'}</p>
     </div>
   </section>
 
@@ -233,12 +228,11 @@ const subject = firstLetter.subject
   <section id="faq" class="faq wrap" aria-labelledby="faq-h">
     <div class="faq__head">
       <h2 id="faq-h" class="h2">Fair questions.</h2>
-      <p class="lede">Still unsure? The audit is free and asks for no card.</p>
     </div>
     <div class="faq__list">
       {faq.map((f, i) => (
-        <details class="qa" open={i === 0}>
-          <summary><span class="qa__q">{f.q}</span><span class="qa__x mono" aria-hidden="true">+</span></summary>
+        <details class="fold" open={i === 0}>
+          <summary>{f.q}</summary>
           <p class="qa__a">{f.a}</p>
         </details>
       ))}
@@ -251,7 +245,6 @@ const subject = firstLetter.subject
   <section class="final ink" aria-labelledby="final-h">
     <canvas data-art data-globe aria-hidden="true"></canvas>
     <div class="final__in">
-      <p class="label label--lg">{coverage.label} companies · one agent · a letter to each</p>
       <h2 id="final-h" class="final__h">Be hard to find.</h2>
       <p class="lede">{WAITLIST ? 'Sepia is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `Start with the free audit. It searches ${audit.count} people-search sites. See what it finds, with screenshots, before you pay anything.`}</p>
       <div class="final__acts">
@@ -281,7 +274,8 @@ const subject = firstLetter.subject
   .hero__pin canvas { position: absolute; inset: 0; }
   .hud { position: absolute; inset: 0; pointer-events: none; }
   .hud > * { position: absolute; color: var(--on-ink-muted); }
-  .hud__tl { left: 16px; top: 16px; }
+  /* The read-outs sit on their own patch of ink, so the turning globe never runs through the words. */
+  .hud__bl, .hud__br { background: var(--ink); padding: 8px 10px; margin: -8px -10px; border-radius: 4px; }
   .hud__bl { left: 16px; bottom: 16px; }
   .hud__br { right: 16px; bottom: 18px; display: flex; align-items: center; gap: 8px; color: var(--on-ink); }
   .hud__br .dot { width: 6px; height: 6px; }
@@ -291,8 +285,8 @@ const subject = firstLetter.subject
 
   .reveal { background: var(--paper); padding: 64px var(--gutter); position: relative; }
   .reveal__disc { display: none; }
-  .reveal__in { max-width: var(--max); margin-inline: auto; display: grid; gap: 36px; position: relative; }
-  .reveal__big { font-weight: 500; font-size: clamp(4rem, 19vw, 13rem); line-height: 0.9; letter-spacing: -0.055em; margin: 18px 0 0 -0.04em; }
+  .reveal__in { max-width: calc(var(--max) - 2 * var(--gutter)); margin-inline: auto; display: grid; gap: 36px; position: relative; }
+  .reveal__big { font-weight: 500; font-size: clamp(4rem, 19vw, 13rem); line-height: 0.9; letter-spacing: -0.055em; margin: 0 0 0 -0.04em; }
   .reveal__cap { margin-top: 18px; font-size: clamp(1.125rem, 0.95rem + 0.6vw, 1.5rem); line-height: 1.25; letter-spacing: -0.015em; font-weight: 500; max-width: 24em; text-wrap: balance; }
   .reveal__cap span { color: var(--faint); }
   .reveal__facts { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 24px; color: var(--faint); }
@@ -322,8 +316,7 @@ const subject = firstLetter.subject
     .hero__panel { min-height: 100svh; }
     .hud--wide { display: block; }
     .hud--narrow { display: none; }
-    .hud__tl { top: 104px; }
-    .hud__tl, .hud__bl { left: 28px; }
+    .hud__bl { left: 28px; }
     .hud__br { right: 28px; }
     .hud__bl { bottom: 28px; }
     .hud__br { bottom: 30px; }
@@ -364,7 +357,7 @@ const subject = firstLetter.subject
     :global(html.motion) .hero__lede { font-size: 0.9375rem; margin-top: 16px; }
     :global(html.motion) .hero__acts { margin-top: 20px; }
     :global(html.motion) .reveal__in { gap: 20px; }
-    :global(html.motion) .reveal__big { font-size: clamp(3.5rem, 18vw, 6rem); margin-top: 12px; }
+    :global(html.motion) .reveal__big { font-size: clamp(3.5rem, 18vw, 6rem); }
     :global(html.motion) .reveal__cap { font-size: 1.0625rem; margin-top: 12px; }
     :global(html.motion) .reveal__facts { margin-top: 14px; }
     :global(html.motion) .row:nth-child(n + 5) { display: none; }
@@ -382,7 +375,6 @@ const subject = firstLetter.subject
     .hero__lede { font-size: 0.875rem; margin-top: 12px; }
     .hero__acts { margin-top: 16px; }
     :global(html.motion) .hero__cue { display: none; }
-    .hud__tl { top: 76px; }
     :global(html.motion) .hero__lede { display: none; }
     :global(html.motion) .reveal { padding-top: 72px; }
     :global(html.motion) .reveal__big { font-size: 4.5rem; }
@@ -397,18 +389,19 @@ const subject = firstLetter.subject
   .steps__bg { position: sticky; top: 0; height: 100svh; margin-bottom: -100svh; overflow: hidden; }
   .steps__bg canvas { position: absolute; inset: 0; }
   .steps__in { position: relative; padding-block: 64px 96px; }
-  .steps__head { max-width: 34em; padding-block: 8vh 14vh; }
+  .steps__head { max-width: 34em; margin: 8vh 0 14vh -22px; padding: 20px 22px 22px; }
+  /* Words sit on a patch of ink wherever the drawn field can pass behind them. */
+  .steps__head, .step, .steps__more { background: color-mix(in srgb, var(--ink) 86%, transparent); border-radius: 6px; }
   .steps__head .lede { margin-top: 20px; }
   .steps__list { list-style: none; display: grid; gap: 22vh; }
-  .step { max-width: 25em; padding: 20px 22px 22px; margin-left: -22px; background: color-mix(in srgb, var(--ink) 82%, transparent); border-radius: 6px; transition: opacity 0.5s var(--ease); }
-  .step__t { color: var(--on-ink); font-size: 0.875rem; }
+  .step { max-width: 26em; padding: 20px 22px 22px; margin-left: -22px; }
+  .step__t { display: flex; align-items: baseline; gap: 14px; font-size: 1.5rem; font-weight: 500; line-height: 1.2; letter-spacing: -0.02em; color: var(--on-ink); }
+  .step__n { font-size: 0.875rem; letter-spacing: 0; color: var(--sepia-on-ink); }
   .step__b { margin-top: 12px; color: var(--on-ink-muted); text-wrap: pretty; }
-  .step__m { margin-top: 14px; color: #b98660; overflow-wrap: anywhere; }
+  .step__ref { margin-top: 14px; font-size: 0.875rem; color: var(--sepia-on-ink); white-space: normal; overflow-wrap: anywhere; }
   :global(html.motion) .step__t { color: var(--on-ink-muted); transition: color 0.4s; }
-  .step__t::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--sepia); margin-right: 10px; vertical-align: 2px; transform: scale(0); transition: transform 0.4s var(--ease); }
   :global(html.motion) .step.is-on .step__t { color: var(--on-ink); }
-  .step.is-on .step__t::before, :global(html:not(.motion)) .step__t::before { transform: scale(1); }
-  .steps__more { margin-top: 18vh; color: var(--on-ink); }
+  .steps__more { margin: 18vh 0 0 -22px; padding-inline: 22px; color: var(--on-ink); }
   @media (min-width: 900px) {
     .step { margin-left: calc(var(--i) * 9% - 22px); }
     .steps__list { gap: 26vh; padding-bottom: 8vh; }
@@ -435,9 +428,9 @@ const subject = firstLetter.subject
   :global(html.motion) .clock__list li { color: var(--faint); }
   :global(html.motion) .clock__list li.is-on { color: var(--ink); }
 
-  .sheet { background: #f7f5f0; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+  .sheet { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
   .sheet__head { margin: 0; padding: 16px 20px; display: grid; gap: 4px; border-bottom: 1px dashed var(--line); }
-  .sheet__head div { display: grid; grid-template-columns: 72px 1fr; gap: 8px; }
+  .sheet__head div { display: grid; grid-template-columns: 56px 1fr; gap: 8px; }
   .sheet__head dt { color: var(--faint); }
   .sheet__head dd { margin: 0; overflow-wrap: anywhere; text-transform: none; }
   .sheet__subj { color: var(--ink); }
@@ -451,13 +444,14 @@ const subject = firstLetter.subject
     :global(html.motion) .letter__stage { position: sticky; top: 0; height: 100svh; padding-top: max(96px, 11vh); padding-bottom: 24px; align-items: center; }
     .letter__stage { grid-template-columns: 0.85fr 1.15fr; gap: 64px; }
     .sheet__head { padding: 18px 28px; }
+    .sheet__head div { grid-template-columns: 72px 1fr; }
     .sheet__body { padding: 20px 28px 24px; font-size: min(0.78125rem, 1.42vh); }
   }
 
   /* ── App ──────────────────────────────────────────────── */
   .app { padding-block: clamp(48px, 6vw, 72px) 40px; }
   .app__head { display: grid; gap: 18px; margin-bottom: 48px; }
-  .app__note { margin-top: 16px; color: var(--faint); }
+  .app__note { margin-top: 16px; }
   @media (min-width: 900px) { .app__head { grid-template-columns: 1fr 1fr; align-items: end; gap: 64px; } }
 
   /* ── Pricing ──────────────────────────────────────────── */
@@ -466,16 +460,7 @@ const subject = firstLetter.subject
 
   /* ── FAQ ──────────────────────────────────────────────── */
   .faq { display: grid; gap: 40px; padding-block: 40px clamp(64px, 10vw, 128px); }
-  .faq__head .lede { margin-top: 16px; }
-  .qa { border-top: 1px solid var(--line); }
-  .qa:last-child { border-bottom: 1px solid var(--line); }
-  .qa summary { list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 20px 0; }
-  .qa summary::-webkit-details-marker { display: none; }
-  .qa__q { font-size: 1.125rem; font-weight: 500; letter-spacing: -0.01em; }
-  .qa__x { flex: none; width: 28px; height: 28px; border-radius: 4px; display: grid; place-items: center; background: var(--paper-2); transition: transform 0.3s var(--ease), background-color 0.2s; }
-  .qa summary:hover .qa__x { background: var(--paper-3); }
-  .qa[open] .qa__x { transform: rotate(45deg); }
-  .qa__a { padding: 0 48px 24px 0; color: var(--muted); max-width: 40em; text-wrap: pretty; }
+  .qa__a { padding: 0 48px 28px 0; color: var(--muted); max-width: 40em; text-wrap: pretty; }
   @media (min-width: 900px) {
     .faq { grid-template-columns: 1fr 1.6fr; gap: 64px; }
     .faq__head { position: sticky; top: 132px; align-self: start; }
@@ -485,8 +470,7 @@ const subject = firstLetter.subject
   .final { position: relative; min-height: 100svh; display: grid; place-items: center; overflow: hidden; }
   .final canvas { position: absolute; inset: 0; }
   .final__in { position: relative; text-align: center; padding: 120px var(--gutter); display: grid; justify-items: center; }
-  .final__in .label { color: var(--on-ink-muted); }
-  .final__h { margin-top: 20px; font-weight: 500; font-size: clamp(2.75rem, 1.8rem + 3.4vw, 4.5rem); line-height: 1; letter-spacing: -0.04em; }
-  .final__in .lede { margin-top: 20px; max-width: 26em; }
+  .final__h { font-weight: 500; font-size: clamp(2.75rem, 1.8rem + 3.4vw, 4.5rem); line-height: 1; letter-spacing: -0.04em; }
+  .final__in .lede { margin-top: 20px; max-width: 26em; text-wrap: balance; }
   .final__acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 32px; }
 </style>
