@@ -9,6 +9,8 @@ const AMBIENT = new Set([
   'INIT_CWD', // pnpm: the folder a command was started from
   'NODE_ENV',
   'CI',
+  'DISPLAY', // Linux desktops: whether there is a screen to show a browser window on
+  'WAYLAND_DISPLAY', // the same under Wayland
 ])
 
 /** In .env.example, but read by a tool and not by our code. */

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Start Sepia locally.
 #   scripts/dev.sh                       dev mode: Mailpit catches every letter (http://localhost:8025)
+#   scripts/dev.sh --audit               just see where you are listed: no mailbox, no model key, nothing is sent
+#   scripts/dev.sh --audit --docker-browser  the same with the browser inside Docker, which most of the sites turn away
 #   scripts/dev.sh --self                self mode: your own mailbox (SMTP/IMAP) and model, web app on :8081
 #   scripts/dev.sh --self --own-browser  self mode, reading sites with a browser installed on this computer (needs uv)
 #   scripts/dev.sh --web                 dev mode, and also serve the static web export on :8081
@@ -13,8 +15,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 mode=dev
+self_flag=false
 web=false
 own_browser=false
+audit=false
+docker_browser=false
 down=false
 own_pidfile=.data/own-browser.pid
 own_log=.data/own-browser.log
@@ -48,14 +53,19 @@ stop_own_browser() {
 
 for arg in "$@"; do
   case "$arg" in
-    --self) mode=self ;;
+    --self) mode=self; self_flag=true ;;
+    --audit) mode=self; audit=true ;;
+    --docker-browser) docker_browser=true ;;
     --web) web=true ;;
     --own-browser) own_browser=true ;;
     --down) down=true ;;
-    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
+
+[ "$audit" = false ] || [ "$self_flag" = false ] || { echo "Choose one: --audit (search only) or --self (everything)." >&2; exit 2; }
+[ "$docker_browser" = false ] || { [ "$audit" = true ] && [ "$own_browser" = false ]; } || { echo "--docker-browser goes with --audit, and without --own-browser." >&2; exit 2; }
 
 get_env() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
 # from_env <key>: the value this run uses: the shell's, else .env's.
@@ -177,20 +187,29 @@ if [ "$mode" = self ]; then
   port="$(from_env API_PORT)"; follow_port "${port:-8787}" PUBLIC_URL EXPO_PUBLIC_API_URL
   port="$(from_env WEB_PORT)"; follow_port "${port:-8081}" APP_URL
   missing=()
-  for key in SMTP_HOST SMTP_USER SMTP_PASS IMAP_HOST IMAP_USER IMAP_PASS SELF_MAILBOX; do
-    [ -n "$(get_env "$key")" ] || missing+=("$key")
-  done
-  # A model: an OpenRouter key, or your own OpenAI-compatible server (MODEL_BASE_URL) and the model it should use.
-  if [ -n "$(get_env MODEL_BASE_URL)" ]; then
-    [ -n "$(get_env AGENT_MODEL)" ] || missing+=("AGENT_MODEL (a model your MODEL_BASE_URL server has)")
+  if [ "$audit" = true ]; then
+    # Written to .env, so a plain 'docker compose up -d' or a restart stays an audit too. The API reads it.
+    [ -z "$(get_env SMTP_HOST)" ] || warn "This install has a mailbox. Letters, replies and forms stop until you run scripts/dev.sh --self again."
+    set_env AUDIT_ONLY 1
   else
-    [ -n "$(get_env OPENROUTER_API_KEY)" ] || missing+=("OPENROUTER_API_KEY (or MODEL_BASE_URL for a local model)")
-  fi
-  if [ "${#missing[@]}" -gt 0 ]; then
-    die "self mode needs these in .env: ${missing[*]}. See docs/self-host.md, then run scripts/dev.sh --self again."
+    for key in SMTP_HOST SMTP_USER SMTP_PASS IMAP_HOST IMAP_USER IMAP_PASS SELF_MAILBOX; do
+      [ -n "$(get_env "$key")" ] || missing+=("$key")
+    done
+    # A model: an OpenRouter key, or your own OpenAI-compatible server (MODEL_BASE_URL) and the model it should use.
+    if [ -n "$(get_env MODEL_BASE_URL)" ]; then
+      [ -n "$(get_env AGENT_MODEL)" ] || missing+=("AGENT_MODEL (a model your MODEL_BASE_URL server has)")
+    else
+      [ -n "$(get_env OPENROUTER_API_KEY)" ] || missing+=("OPENROUTER_API_KEY (or MODEL_BASE_URL for a local model)")
+    fi
+    if [ "${#missing[@]}" -gt 0 ]; then
+      die "self mode needs these in .env: ${missing[*]}. See docs/self-host.md, then run scripts/dev.sh --self again. Only want to see where you are listed? scripts/dev.sh --audit needs none of them."
+    fi
+    # Everything is there, so an install that was an audit becomes the full one, with the same data.
+    [ -z "$(get_env AUDIT_ONLY)" ] || { say "Removal is on from now: this install was an audit only"; set_env AUDIT_ONLY ""; }
   fi
 else
-  [ "$own_browser" = false ] || die "--own-browser goes with --self."
+  [ "$own_browser" = false ] || die "--own-browser goes with --self or --audit."
+  [ -z "$(get_env AUDIT_ONLY)" ] || die "This install is an audit only (AUDIT_ONLY in .env). Start it with scripts/dev.sh --audit, or with --self to turn everything on."
   export MODE=dev EXPO_PUBLIC_MODE=dev MAIL_DRIVER=mailpit
   if [ "$web" = true ]; then export COMPOSE_PROFILES=dev,web; else export COMPOSE_PROFILES=dev; fi
   [ -n "$(get_env OPENROUTER_API_KEY)$(get_env MODEL_BASE_URL)" ] || say "Note: OPENROUTER_API_KEY is empty in .env; the agent and the browser service cannot call models until you set it (or MODEL_BASE_URL)."
@@ -254,12 +273,28 @@ start_own_browser() {
   fi
   export COMPOSE_BROWSER_URL="http://host.docker.internal:${port}"
 }
+# The audit is worth little without it, so there it is on when it can be. Why it cannot be, in one plain sentence.
+# Which browsers count is the service's own answer (app/providers.py), not a second list here.
+no_own_browser() {
+  command -v uv >/dev/null 2>&1 || { echo "uv is not installed. Install it (https://docs.astral.sh/uv/), then run this again."; return; }
+  if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then echo "This session has no screen to show a browser window on."; return; fi
+  (cd services/browser && uv sync --quiet) >&2 || { echo "uv could not set up the browser service (the lines above say why)."; return; }
+  (cd services/browser && uv run python -c 'import sys; from app.providers import find_own_browser; find_own_browser(sys.argv[1])' "$1") >/dev/null 2>&1 \
+    || echo "No supported browser was found on this computer. Install Google Chrome, Brave, Microsoft Edge or BrowserOS, then run this again."
+}
+if [ "$audit" = true ] && [ "$own_browser" = false ] && [ "$docker_browser" = false ]; then
+  why_not="$(no_own_browser "$(from_env BROWSER_EXECUTABLE_PATH)")"
+  if [ -z "$why_not" ]; then own_browser=true; else
+    warn "$why_not"
+    echo "      For now Sepia reads the sites with the browser inside Docker. Most of them turn that one away."
+  fi
+fi
 if [ "$own_browser" = true ]; then start_own_browser; fi
 
 # ── start ─────────────────────────────────────────────────────────────────────────────────────────
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json | head -n1)"
 commit="$(git rev-parse --short HEAD 2>/dev/null || true)"
-say "Starting Sepia ${version:-} ${commit:+(${commit}) }(mode: $MODE, profiles: $COMPOSE_PROFILES)"
+say "Starting Sepia ${version:-} ${commit:+(${commit}) }(mode: $MODE$([ "$audit" = false ] || printf ', audit only'), profiles: $COMPOSE_PROFILES)"
 # Host ports can be moved in .env (POSTGRES_PORT, API_PORT, BROWSER_PORT, WEB_PORT) if something else uses them.
 for key in POSTGRES_PORT API_PORT BROWSER_PORT WEB_PORT; do
   value="$(get_env "$key")"
@@ -267,7 +302,10 @@ for key in POSTGRES_PORT API_PORT BROWSER_PORT WEB_PORT; do
 done
 api_port="${API_PORT:-8787}"
 web_port="${WEB_PORT:-8081}"
-if ! docker compose up --build --detach --remove-orphans; then
+# An audit with your own browser needs no browser container, and that is the largest image to build.
+services=()
+if [ "$audit" = true ] && [ "$own_browser" = true ]; then services=(--no-deps postgres api web); fi
+if ! docker compose up --build --detach --remove-orphans ${services[@]+"${services[@]}"}; then
   die "docker compose up failed. If a port is already in use (e.g. a local Postgres on 5432), set POSTGRES_PORT / API_PORT / BROWSER_PORT / WEB_PORT in .env."
 fi
 
@@ -285,7 +323,7 @@ fi
 
 # self: the API tries your mailbox when it starts. Say now if it does not work, not after a week of silence.
 mailbox=""
-if [ "$MODE" = self ]; then
+if [ "$MODE" = self ] && [ "$audit" = false ]; then
   for _ in $(seq 1 20); do
     status="$(curl -fsS "http://localhost:${api_port}/api/health" 2>/dev/null | grep -o '"mail":{[^}]*}' || true)"
     case "$status" in
@@ -294,6 +332,24 @@ if [ "$MODE" = self ]; then
     esac
     sleep 2
   done
+fi
+
+if [ "$audit" = true ]; then
+  echo
+  say "Sepia is running, as an audit only"
+  echo "  Open         http://localhost:${web_port}   and type your name and where you live. The search takes a few minutes."
+  if [ "$own_browser" = true ]; then
+    echo "  Browser      your own, in a window of its own that opens and closes by itself (log: $own_log)"
+  else
+    echo "  Browser      the one inside Docker"
+  fi
+  echo "  Nothing is sent or submitted to anyone. Your name and place are typed into the sites that are searched."
+  echo
+  echo "  Want them to remove you? Add a mailbox and a model to .env (docs/self-host.md), then: scripts/dev.sh --self"
+  echo "  What you see now stays."
+  echo
+  echo "  Logs: docker compose logs -f api     Stop: scripts/dev.sh --down"
+  exit 0
 fi
 
 echo
