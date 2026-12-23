@@ -130,5 +130,5 @@ async def test_reads_last_name_first_and_hyphenated_surnames(monkeypatch, page):
 
 
 def test_a_buttons_label_is_not_a_relative():
-	c = results.parse_card('https://people.example/p/1', 'Jane Public, Age 38\nOakland, CA\nRelated to\nRiley Public, Sam Doe\nView Details\nOpen Report', 'Jane Public')
-	assert c.relatives == ['Riley Public', 'Sam Doe']
+	c = results.parse_card('https://people.example/p/1', 'Jane Public, Age 38\nOakland, CA\nRelated to\nRiley Public, Thomas More\nView Details\nOpen Report', 'Jane Public')
+	assert c.relatives == ['Riley Public', 'Thomas More']

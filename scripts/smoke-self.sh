@@ -149,7 +149,8 @@ expect "a name and a place are enough" "$(api POST /api/onboarding/profile '{"le
 expect "optional details are saved" "$(api POST /api/people-search/hints '{"birthYear":1980}')" '200 *"ok":true*'
 expect "the audit starts" "$(api POST /api/people-search/scan)" '200 *"status":"running","trigger":"audit"*'
 report=""
-for _ in $(seq 1 120); do
+# With no internet every site runs into its time limit, one after the other: over 4 minutes on a small CI machine.
+for _ in $(seq 1 240); do
   report="$(api GET /api/people-search)"
   case "$report" in *'"status":"running"'*) sleep 2 ;; *) break ;; esac
 done
