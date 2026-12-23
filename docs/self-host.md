@@ -297,7 +297,7 @@ forward.
 The personal details in both are encrypted with that key, but the database shows in plain text which brokers you wrote
 to. Keep both somewhere safe, outside the project folder.
 
-To restore a database dump, with the same `.env` in place:
+To restore both, with the same `.env` in place:
 
 ```sh
 scripts/dev.sh --down
@@ -306,6 +306,8 @@ docker compose exec -T postgres dropdb -U sepia --force sepia     # deletes what
 docker compose exec -T postgres createdb -U sepia sepia
 docker compose exec -T postgres pg_restore -U sepia -d sepia < sepia-<date>.dump
 scripts/dev.sh --self
+docker compose exec -T api tar -C /data -xf - < sepia-files-<date>.tar   # raw mail, screenshots, how far the mailbox was read
+docker compose restart api
 ```
 
 ## Removing everything

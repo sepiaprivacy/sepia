@@ -33,7 +33,8 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   wrong IMAP setting kept it from reading, was passed over. The first read now returns everything since Sepia started.
   A mail server that refuses to search the mailbox is reported like any other mailbox problem, not read as "no mail".
 - `scripts/dev.sh --self` changes `PUBLIC_URL`, `EXPO_PUBLIC_API_URL` and `APP_URL` in `.env` to match moved ports.
-- The self-hosting guide: commands that work without Node installed, a restore that works, the real disk space needed.
+- The self-hosting guide: commands that work without Node installed, a restore that works for the database and
+  the files, the real disk space needed.
 - A listing address Sepia already knew is no longer trusted when it shows a different person: you are asked again,
   and nothing is sent on the old approval.
 - A reply held until its sender is checked no longer leads to a reminder, a final notice or a complaint packet.
