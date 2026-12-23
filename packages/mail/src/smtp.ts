@@ -3,8 +3,9 @@
 // so nothing is marked seen in the person's mail client. How far we have read is kept per folder (UIDVALIDITY + last
 // UID) in a small JSON file, by default `${FILES_DIR}/mail-imap-state.json`.
 //
-// On the very first poll of a folder we start from "now" (only mail arriving afterwards is returned), unless
-// IMAP_BACKFILL_DAYS is set. If the server resets UIDVALIDITY, mail since the previous poll (minus a day) is re-read;
+// The first read of a folder returns what arrived since Sepia first started, not what was there before, unless
+// IMAP_BACKFILL_DAYS is set. That moment is written down before the first login is tried: letters can go out while
+// reading still fails (a wrong IMAP setting), and their answers must not be skipped once it works. If the server resets UIDVALIDITY, mail since the previous poll (minus a day) is re-read;
 // callers should de-duplicate on messageId.
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -142,10 +143,15 @@ export function createSmtpDriver(cfg: SmtpConfig, limiter: Limiter, deps: Driver
   const now = deps.now ?? Date.now
   const state = deps.pollState ?? fileStateStore(cfg.stateFile)
   const transport = smtpTransport(cfg)
+  const createdAt = now()
   let polling: Promise<InboundMail[]> | null = null
 
   async function pollOnce(): Promise<InboundMail[]> {
-    const st: ImapPollState = (await state.load()) ?? { folders: {}, lastPollAt: 0 }
+    let st = await state.load()
+    if (!st) {
+      st = { folders: {}, lastPollAt: 0, since: createdAt }
+      await state.save(st)
+    }
     const startedAt = now()
     const client = imapClient(cfg)
     const out: InboundMail[] = []
@@ -163,13 +169,17 @@ export function createSmtpDriver(cfg: SmtpConfig, limiter: Limiter, deps: Driver
           const prev = st.folders[path]
           let uids: number[] | null = null
           let lastUid = prev?.lastUid ?? 0
+          /** First read of this folder: mail from before this is the person's own business and is left alone. */
+          let notBefore = 0
           if (!prev || prev.uidValidity !== validity) {
-            const sinceMs = prev ? Math.max(0, st.lastPollAt - 86_400_000) : cfg.backfillDays > 0 ? startedAt - cfg.backfillDays * 86_400_000 : null
+            const sinceMs = prev ? Math.max(0, st.lastPollAt - 86_400_000) : cfg.backfillDays > 0 ? startedAt - cfg.backfillDays * 86_400_000 : (st.since ?? null)
             if (sinceMs === null) {
               st.folders[path] = { uidValidity: validity, lastUid: Math.max(0, mb.uidNext - 1) }
               continue
             }
-            const found = await client.search({ since: new Date(sinceMs) }, { uid: true })
+            if (!prev && cfg.backfillDays <= 0) notBefore = sinceMs
+            // IMAP searches by whole day, in the server's time zone: ask from the day before, and check the time below.
+            const found = await client.search({ since: new Date(sinceMs - (notBefore ? 86_400_000 : 0)) }, { uid: true })
             uids = Array.isArray(found) ? found : []
             lastUid = 0
           }
@@ -181,6 +191,7 @@ export function createSmtpDriver(cfg: SmtpConfig, limiter: Limiter, deps: Driver
               if (!msg.source || msg.uid <= lastUid) continue
               maxUid = Math.max(maxUid, msg.uid)
               const internal = msg.internalDate ? new Date(msg.internalDate).getTime() : NaN
+              if (notBefore && !(internal >= notBefore)) continue
               try {
                 const mail = await parseInbound(msg.source, { to: self, receivedAt: Number.isFinite(internal) ? internal : now(), auth: 'authentication-results' })
                 if (mail.from !== self && !out.some((m) => m.messageId === mail.messageId)) out.push(mail)

@@ -117,6 +117,26 @@ describe.skipIf(!hasDocker)('smtp driver: IMAP polling against a real server', (
     expect(flags.flat()).not.toContain('\\Seen')
   }, 60_000)
 
+  it('an answer that arrives before the mailbox was first read is not skipped, also when reading failed at first', async () => {
+    const box = 'late@example.org'
+    const settings = { ...env(), SELF_MAILBOX: box, IMAP_USER: box, IMAP_STATE_FILE: join(filesDir, 'late.json') }
+    const smtp = nodemailer.createTransport({ host: '127.0.0.1', port: smtpPort, secure: false, ignoreTLS: true })
+    await smtp.sendMail({ from: 'friend@example.net', to: box, subject: 'old personal mail', text: 'hi' })
+    // The mail server notes arrival to the second.
+    await new Promise((r) => setTimeout(r, 1100))
+
+    // Sending works and reading does not (a wrong IMAP setting): letters go out, and a broker answers.
+    const broken = createMailDriver({ ...settings, IMAP_PORT: '1' })
+    await expect(broken.poll()).rejects.toThrow()
+    await new Promise((r) => setTimeout(r, 1100))
+    await smtp.sendMail({ from: 'privacy@acme-data.com', to: box, subject: 'Re: Deletion request req-0000abcd', text: 'Deleted.', messageId: '<early@acme-data.com>' })
+
+    // The setting is fixed and Sepia is started again.
+    const fixed = createMailDriver(settings)
+    expect((await fixed.poll()).map((m) => m.messageId)).toEqual(['<early@acme-data.com>'])
+    expect(await fixed.poll()).toEqual([])
+  }, 60_000)
+
   it('the login check passes with working settings and names the setting that is wrong', async () => {
     expect(await createMailCheck(env())!()).toEqual([])
 
