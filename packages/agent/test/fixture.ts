@@ -1,7 +1,7 @@
 import type { BrokerRecord } from '@sepia/broker-data'
-import type { Request } from '@sepia/core'
+import { newRef, newRequest, transition, type Request } from '@sepia/core'
 import { createAgentRunner } from '../src/index.ts'
-import { createBrokerDirectory } from '../src/brokers.ts'
+import { createBrokerDirectory, letterQueue } from '../src/brokers.ts'
 import { createFakeBrowser, createFakeMail, createMemoryStore, inbound, scriptedModel, type FillScript } from '../src/testing/index.ts'
 
 export const T0 = Date.UTC(2027, 0, 4, 10, 0, 0)
@@ -89,4 +89,17 @@ export function setup(opts: { env?: Record<string, string>; approved?: boolean; 
     },
     now: () => now,
   }
+}
+
+/**
+ * The first turn of a customer, for a test about the `count` brokers that go first (Big Broker, PeopleFind, Acme Data,
+ * DataCorp, in that order). The day's first letters go out by code on that turn, and no model is asked. The brokers
+ * after those are skipped first (a closed request, as when a person leaves a broker out), so no later turn writes to
+ * them and the test stays about the ones it names.
+ */
+export async function firstLetters(s: ReturnType<typeof setup>, count = 4) {
+  const profile = (await s.store.getProfile(USER))!
+  const rest = letterQueue(s.brokers, await s.store.listRequests(USER), profile.jurisdiction).slice(count)
+  for (const q of rest) await s.store.saveRequest(USER, transition(q.draft ?? newRequest(newRef(), q.broker.id, profile.jurisdiction, 'email'), { type: 'skip', at: s.now() }).request)
+  return s.runner.runTurn(USER, { type: 'tick' })
 }

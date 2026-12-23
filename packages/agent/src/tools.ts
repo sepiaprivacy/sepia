@@ -377,6 +377,22 @@ async function closePeopleSearchMail(turn: Turn, messageId: string, siteName: st
 }
 
 /**
+ * People-search confirmation mail whose listing does not wait for it: the opt-out was stopped after its form went out
+ * (the record could not be confirmed, or the person said "Not me"), or it is finished. Closed unopened, by code, at
+ * the start of a turn. It must not wait for a model to read the inbox: nothing else may be due, and then no model
+ * runs. A link in such mail is never opened.
+ */
+export async function closeIdlePeopleSearchMail(turn: Turn): Promise<void> {
+  if (!turn.store.getListing) return
+  for (const m of await turn.store.unhandledInbound(turn.userId)) {
+    if (!m.authentic || !isPeopleSearchRef(m.ref) || turn.handled.has(m.id)) continue
+    const listing = await turn.store.getListing(turn.userId, listingIdOfRef(m.ref))
+    const site = listing ? getSite(listing.siteId) : undefined
+    if (!listing || !site || !AWAITING_MAIL.includes(listing.status) || !listing.approved) await closePeopleSearchMail(turn, m.id, site?.name, 'no opt-out is waiting for it', listing)
+  }
+}
+
+/**
  * The approved listing as code knows it for the check: what the listing showed, plus the person's own age and
  * relatives where the listing showed none. These extra details never leave this process: the browser is only given
  * what the listing itself showed (`identifyFacts`).
@@ -389,29 +405,33 @@ function knownAs(listing: AgentListing, details: SearchHintsInput, now: number):
 /**
  * The run could not show it acted on the approved record: several records fit, or the one it chose is not confirmed as
  * the listing. Sepia never guesses between people, so the listing stops here and the customer is asked once. A form
- * that was already submitted is not counted, and its confirmation email is never opened: the time it was sent is
- * kept, so that email is still recognised as this listing's (and closed) and is not taken for another listing's.
+ * that was already submitted (or may have been: its button was pressed) is not counted, and its confirmation email is
+ * never opened: the time it was sent is kept, so that email is still recognised as this listing's (and closed) and is
+ * not taken for another listing's. The card then says a request went out and may concern another person's record.
  */
 async function stopOnPick(turn: Turn, site: PeopleSearchSite, listingId: string, pick: Extract<PickCheck, { ok: false }>, submitted: boolean): Promise<ToolRun> {
   const s = turn.store
   await s.setListingStatus!(turn.userId, listingId, 'manual', { needs: 'pick', retryAt: null, ...(submitted ? { submittedAt: turn.now, confirmMailAt: null } : {}) })
-  const taskId = await s.addTask(turn.userId, { ref: null, ...handoffTask('pick', site) })
+  const taskId = await s.addTask(turn.userId, { ref: null, ...handoffTask('pick', site, { sent: submitted }) })
   await s.setListingTask!(turn.userId, listingId, taskId)
   const what = { ambiguous: `more than one record on ${site.name} could be you`, mismatch: `the record chosen on ${site.name} could not be confirmed as yours`, not_reported: `nothing shows which record ${site.name}'s form acted on` }[pick.reason]
   await s.addEvent(turn.userId, {
     actor: 'agent',
     kind: 'ps_pick_unconfirmed',
     ref: null,
-    summary: `Stopped ${site.name}'s opt-out: ${what}.${submitted ? ' The form had been sent; it is not counted, and its confirmation is not opened.' : ' Nothing was sent.'}`,
+    summary: `Stopped ${site.name}'s opt-out: ${what}.${submitted ? ' The form had been sent, so a request may have gone out for another person\'s record. It is not counted, and its confirmation is not opened.' : ' Nothing was sent.'}`,
     data: { listingId, siteId: site.id, reason: pick.reason, submitted },
   })
   return fail(`Stopped: ${pick.detail} Asked the customer; do not retry this listing.`, `Stopped ${site.name}'s opt-out: ${what}. Asked the customer.`)
 }
 
+/** What a passed check of the form step leaves on the listing, for the check of the page behind the site's link. */
+const checked = (pick: PickCheck | null) => ({ recordKnown: pick?.ok === true && pick.by !== 'nothing_to_choose', pickChecked: pick?.ok === true })
+
 const peopleSearchOptOut = browserTool({
   name: 'people_search_opt_out',
   description:
-    "Submit a people-search site's own opt-out form for one approved listing. Code supplies the listing URL and the only values the browser may type. Two tries (the second on the stronger browser model); a failed round is retried later with backoff, and only a phone call, an account or used-up retries go to the customer. A submit the site's page did not confirm waits for the site's email and is tried once more.",
+    "Submit a people-search site's own opt-out form for one approved listing. Code supplies the listing URL and the only values the browser may type. Two tries (the second on the stronger browser model); a failed round is retried after 1, 3 and 7 days, and then the listing goes to the operator. Only a phone call, an account, a missing birth detail or a choice between records goes to the customer. A submit the site's page did not confirm waits for the site's email and is tried once more.",
   schema: z.object({ listingId: z.string().min(1).max(80) }),
   async run({ listingId }, turn) {
     const s = turn.store
@@ -425,16 +445,16 @@ const peopleSearchOptOut = browserTool({
     // `awaiting_email` with a retry time: an earlier submit was not confirmed and the site's email never came.
     const secondTry = listing.status === 'awaiting_email' && listing.retryAt !== null
     if ((!OPT_OUT_DUE.includes(listing.status) && !secondTry) || !listing.approved)
-      return fail(`Listing ${listingId} is ${listing.status}${listing.approved ? '' : ' and not approved'}. Nothing to submit.`, `Refused an opt-out on ${site.name}: that listing is not approved.`)
+      return fail(`Listing ${listingId} is ${listing.status}${listing.approved ? '' : ' and not approved'}. Nothing to submit.`, `Refused an opt-out on ${site.name}: ${listing.approved ? 'nothing is due for that listing' : 'that listing is not approved'}.`)
     if (!optOutDue(listing, turn.now)) return fail(`${site.name}'s opt-out is waiting to retry at ${new Date(listing.retryAt ?? turn.now).toISOString()}.`)
     const held = gateRefusal(turn, await browserGate(turn), `${site.name}'s opt-out`)
     if (held) return fail(held.result, held.summary)
 
     /** One clear task, one action, linked to the listing (its answer is applied by the API). */
-    const handOff = async (reason: ListingNeeds | 'failed', tries = 0) => {
-      const taskId = await turn.store.addTask(turn.userId, { ref: null, ...handoffTask(reason, site, tries) })
+    const handOff = async (reason: ListingNeeds) => {
+      const taskId = await turn.store.addTask(turn.userId, { ref: null, ...handoffTask(reason, site) })
       await s.setListingTask!(turn.userId, listingId, taskId)
-      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs you (${reason === 'failed' ? 'retries used up' : `it needs ${NEEDS_LABEL[reason]}`}).`, data: { listingId, siteId: site.id, reason } })
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_handoff', ref: null, summary: `${site.name}'s opt-out needs you (it needs ${NEEDS_LABEL[reason]}).`, data: { listingId, siteId: site.id, reason } })
     }
     const blocker = siteNeeds(site)
     if (blocker === 'inactive') {
@@ -463,6 +483,8 @@ const peopleSearchOptOut = browserTool({
     const identify = identifyFacts(listing)
     const url = optOutTarget(site)
     const tries: FillResult[] = []
+    /** The check of the last run that may have been sent: what the page behind the site's link must show later. */
+    let lastPick: PickCheck | null = null
     for (let attempt = 0; attempt < 2; attempt++) {
       // The second try uses the stronger browser model, as a person would take more care the second time.
       const model = attempt === 1 ? turn.config.browserModelStrong : undefined
@@ -477,13 +499,17 @@ const peopleSearchOptOut = browserTool({
       }
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       tries.push(result)
-      // Code, not the model, decides whether the right record was acted on.
-      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), result, 'form', turn.now) : null
-      if (pick && !pick.ok) return stopOnPick(turn, site, listingId, pick, result.outcome === 'submitted')
+      // Code, not the model, decides whether the right record was acted on. Every run that may have been sent is
+      // checked: one the page confirmed, one it did not confirm, and one that pressed a button and then failed. A run
+      // that is left unchecked here would later pass on a confirmation page that names nobody.
+      const sent = result.outcome === 'submitted' || result.outcome === 'unconfirmed' || result.submitPressed === true
+      const pick = sent || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), result, 'form', turn.now) : null
+      if (pick && !pick.ok) return stopOnPick(turn, site, listingId, pick, sent)
+      if (sent) lastPick = pick
       if (result.outcome === 'submitted') {
         const next = site.confirmation === 'none' ? 'submitted' : 'awaiting_email'
         // Whether the site now knows which record this is decides how much the page behind its confirmation link must show.
-        await s.setListingStatus(turn.userId, listingId, next, { retryAt: null, needs: null, submittedAt: turn.now, confirmMailAt: null, recordKnown: pick?.ok === true && pick.by !== 'nothing_to_choose' })
+        await s.setListingStatus(turn.userId, listingId, next, { retryAt: null, needs: null, submittedAt: turn.now, confirmMailAt: null, ...checked(pick) })
         await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_submitted', ref: null, summary: `Asked ${site.name} to remove your listing.${next === 'awaiting_email' ? ' Waiting for its confirmation email.' : ' A later scan checks that it is gone.'}`, data: { listingId, siteId: site.id, pick: pick?.ok ? pick.by : null } })
         return { ok: true, result: `Submitted ${site.name}'s opt-out for ${listingId}.${next === 'awaiting_email' ? ' A confirmation email should arrive in the Sepia mailbox.' : ''}`, summary: `Submitted ${site.name}'s opt-out.` }
       }
@@ -516,7 +542,7 @@ const peopleSearchOptOut = browserTool({
       // listing while it waits), and try once more only if none comes.
       const retryAt = turn.now + UNCONFIRMED_WAIT_DAYS * DAY
       if (site.confirmation === 'none') await s.setListingStatus(turn.userId, listingId, listing.status, { attempts: listing.attempts + 1, retryAt })
-      else await s.setListingStatus(turn.userId, listingId, 'awaiting_email', { retryAt, needs: null })
+      else await s.setListingStatus(turn.userId, listingId, 'awaiting_email', { retryAt, needs: null, ...checked(lastPick) })
       await turn.store.scheduleWake(turn.userId, retryAt, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
       turn.wakes.push(retryAt)
       const next = `${site.confirmation === 'none' ? 'Trying' : 'Waiting for its email, and trying'} once more on ${iso(retryAt)} if nothing shows it worked.`
@@ -527,9 +553,11 @@ const peopleSearchOptOut = browserTool({
     // A failed round: back off and try again later (layout changes, CAPTCHAs and timeouts are often passing).
     const attempts = listing.attempts + 1
     if (attempts >= OPT_OUT_ROUNDS) {
+      // Used up. Not the person's job: they could do no more than our browser did, and they were promised it would
+      // be done for them. The listing is `failed`, which the operator's health check alerts on (apps/api ops.ts).
       await s.setListingStatus(turn.userId, listingId, 'failed', { attempts, retryAt: null })
-      await handOff('failed', attempts * 2)
-      return fail(`Could not submit ${site.name}'s opt-out after ${attempts} rounds (${tries.map((t) => t.outcome).join(', ')}). Asked the customer.`, `Could not submit ${site.name}'s opt-out after ${attempts * 2} tries; asked the customer.`)
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_failed', ref: null, summary: `${site.name}'s opt-out kept failing. It is on our list to fix. You do not need to do anything.`, data: { listingId, siteId: site.id, attempts, outcomes: tries.map((t) => t.outcome) } })
+      return fail(`Could not submit ${site.name}'s opt-out after ${attempts} rounds (${tries.map((t) => t.outcome).join(', ')}). It is on the operator's list; the customer is not asked. Nothing more to do for it.`, `${site.name}'s opt-out kept failing. It is on our list to fix.`)
     }
     const retryAt = turn.now + (OPT_OUT_BACKOFF_MS[attempts - 1] ?? OPT_OUT_BACKOFF_MS[OPT_OUT_BACKOFF_MS.length - 1]!)
     await s.setListingStatus(turn.userId, listingId, listing.status, { attempts, retryAt })
@@ -578,11 +606,13 @@ const openPeopleSearchLink = browserTool({
       }
       await s.recordSiteStat?.(site.id, result.outcome, result.model)
       // The page behind the link may be the real removal form with a list to choose from: the same check as the opt-out.
-      const pick = result.outcome === 'submitted' || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), result, 'link', turn.now) : null
+      // Checked whenever something may have been sent from that page, confirmed by it or not.
+      const sent = result.outcome === 'submitted' || result.outcome === 'unconfirmed' || result.submitPressed === true
+      const pick = sent || (result.fitting ?? 0) > 1 ? checkPick(knownAs(listing, details, turn.now), result, 'link', turn.now) : null
       if (pick && !pick.ok) {
         await s.markHandled(turn.userId, messageId)
         turn.handled.add(messageId)
-        return stopOnPick(turn, site, listing.id, pick, result.outcome === 'submitted')
+        return stopOnPick(turn, site, listing.id, pick, sent)
       }
       // Many confirmation links work once: a link whose page was reached is never opened a second time.
       if (result.outcome === 'submitted' || /^https?:/i.test(result.finalUrl ?? '')) break

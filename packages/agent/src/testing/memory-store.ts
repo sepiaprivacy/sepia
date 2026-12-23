@@ -124,6 +124,7 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
       if (extra.submittedAt !== undefined) l.submittedAt = extra.submittedAt
       if (extra.confirmMailAt !== undefined) l.confirmMailAt = extra.confirmMailAt
       if (extra.recordKnown !== undefined) l.recordKnown = extra.recordKnown
+      if (extra.pickChecked !== undefined) l.pickChecked = extra.pickChecked
     },
     async setListingTask(userId, lid, taskId) {
       const l = store.listings.find((x) => x.userId === userId && x.id === lid)
@@ -202,6 +203,9 @@ export function createMemoryStore(options: { brokerFor: (brokerId: string) => Br
     },
     async noteSenderDomain(brokerId, domain, seen) {
       store.senderDomains.push({ brokerId, domain, seen })
+    },
+    async heldRefs(userId) {
+      return new Set(store.messages.filter((m) => m.userId === userId && m.direction === 'in' && m.held && m.ref).map((m) => m.ref!))
     },
     async holdMessage(userId, messageId, kind, quote) {
       const m = store.messages.find((x) => x.userId === userId && x.id === messageId)

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAgentRunner } from '../src/index.ts'
 import { call } from '../src/testing/index.ts'
-import { setup, USER } from './fixture.ts'
+import { USER, firstLetters, setup } from './fixture.ts'
 
 const key = process.env.OPENROUTER_API_KEY
 
@@ -11,8 +11,7 @@ describe.skipIf(!key)('live OpenRouter smoke test', () => {
   it('classifies a real deletion confirmation with the real model', { timeout: 180_000 }, async () => {
     const s = setup({ env: { LETTERS_PER_DAY: '1' } })
     // Day 1 with the scripted model: one letter out.
-    s.model.queue(call('send_letters', { count: 1 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 1)
     s.advance(86_400_000)
     await s.replyFrom('bigbroker', 'Hello,\n\nThank you for contacting us. We have deleted the personal information associated with your request and opted you out of any sale.\n\nBig Broker Privacy Team')
 

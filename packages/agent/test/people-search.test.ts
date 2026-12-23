@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import type { FillResult } from '@sepia/contracts'
 import { brokers as registry } from '@sepia/broker-data'
-import { checkPick, envPeopleSearchMode, effectiveMode, identifyFacts, optOutValues, searchFor, searchVariants, splitName } from '../src/people-search.ts'
+import { checkPick, envPeopleSearchMode, effectiveMode, identifyFacts, OPT_OUT_BACKOFF_MS, OPT_OUT_ROUNDS, optOutValues, searchFor, searchVariants, splitName } from '../src/people-search.ts'
 import { getSite } from '@sepia/broker-data/people-search'
 import { createAgentRunner } from '../src/index.ts'
 import { createBrokerDirectory } from '../src/brokers.ts'
 import { linksIn } from '../src/tools.ts'
 import { call, inbound, type FillScript } from '../src/testing/index.ts'
-import { BROKERS, DAY, setup, T0, USER } from './fixture.ts'
+import { BROKERS, DAY, setup as fixture, T0, USER } from './fixture.ts'
+
+/**
+ * These tests are about people-search. The first letters are not approved yet (opt-outs run before them too), so no
+ * turn here also sends the day's letters, which go out by code once they are approved.
+ */
+const setup = (opts: Parameters<typeof fixture>[0] = {}) => fixture({ approved: false, ...opts })
 
 const SPOKEO_LISTING = 'https://www.spokeo.com/Jordan-Lee/California/Oakland/p1234'
 
@@ -31,7 +37,7 @@ describe('people-search helpers', () => {
 
   it('builds a search with only name, city and state (and age only when the site takes it)', () => {
     const site = { ...getSite('searchpeoplefree')! }
-    const s = searchFor(site, { legalName: 'Jordan A Lee', city: 'Oakland', region: 'California', phone: '510-555-0100' }, { birthYear: 1988 })
+    const s = searchFor(site, { legalName: 'Jordan A Lee', city: 'Oakland', region: 'California' }, { birthYear: 1988 })
     expect(s).toEqual({ url: 'https://www.searchpeoplefree.com/find/jordan-lee/ca/oakland', inputs: { fullName: 'Jordan A Lee', firstName: 'Jordan', lastName: 'Lee', city: 'Oakland', state: 'CA' } })
     expect(searchFor(getSite('nuwber')!, { legalName: 'Jordan Lee' })).toBeNull() // cannot be searched
     // A site searched through its own form: the plain page, and only what its form takes.
@@ -176,31 +182,46 @@ describe('people_search_opt_out', () => {
     expect(JSON.stringify(values)).not.toMatch(/03\/14|1988-03|Portland/)
   })
 
-  it('retries with backoff on the stronger model, then hands off after the last round', async () => {
+  it('retries after 1, 3 and 7 days on the stronger model, then goes to the operator: the customer gets no card', async () => {
     const s = setup({ env: { BROWSER_MODEL_STRONG: 'vendor/strong-vision' }, fill: () => ({ outcome: 'captcha_failed' }) })
     s.store.modes.set(USER, 'auto')
     const id = withListing(s)
     s.model.always(() => call('people_search_opt_out', { listingId: id }))
     await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.browser.calls.map((c) => c.model)).toEqual([undefined, 'vendor/strong-vision'])
-    expect(s.store.listings[0]).toMatchObject({ status: 'confirmed', attempts: 1, retryAt: T0 + 3_600_000 })
-    expect(s.store.wakes.some((w) => w.at === T0 + 3_600_000 && w.trigger.type === 'user')).toBe(true)
+    // The same waits as a broker's web form: a day, not an hour.
+    expect([OPT_OUT_ROUNDS, OPT_OUT_BACKOFF_MS]).toEqual([4, [DAY, 3 * DAY, 7 * DAY]])
+    expect(s.store.listings[0]).toMatchObject({ status: 'confirmed', attempts: 1, retryAt: T0 + DAY })
+    expect(s.store.wakes.some((w) => w.at === T0 + DAY && w.trigger.type === 'user')).toBe(true)
 
-    // Before the backoff ends nothing is due, so the model is not woken.
-    s.advance(30 * 60_000)
+    // Before the backoff ends nothing is due, so the model is not woken: seven hours later nothing was tried again.
+    s.advance(7 * 3_600_000)
     await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.browser.calls).toHaveLength(2)
 
-    s.advance(31 * 60_000)
+    s.advance(17 * 3_600_000 + 1)
     await s.runner.runTurn(USER, { type: 'tick' })
-    expect(s.store.listings[0]).toMatchObject({ attempts: 2 })
-    s.advance(6 * 3_600_000 + 1)
+    expect(s.store.listings[0]).toMatchObject({ status: 'confirmed', attempts: 2, retryAt: s.now() + 3 * DAY })
+    s.advance(3 * DAY + 1)
     await s.runner.runTurn(USER, { type: 'tick' })
-    expect(s.browser.calls).toHaveLength(6)
-    expect(s.store.listings[0]).toMatchObject({ status: 'failed', retryAt: null })
-    const task = s.store.tasks.find((t) => t.kind === 'form_blocked')!
-    expect(task.options).toEqual(['I did it'])
-    expect(s.store.siteStats.filter((x) => x.outcome === 'captcha_failed')).toHaveLength(6)
+    expect(s.store.listings[0]).toMatchObject({ status: 'confirmed', attempts: 3, retryAt: s.now() + 7 * DAY })
+    expect(s.store.tasks).toEqual([])
+    s.advance(7 * DAY + 1)
+    const last = await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(8)
+    expect(s.store.listings[0]).toMatchObject({ status: 'failed', attempts: 4, retryAt: null })
+    // Not the person's job: no card, a plain line in the feed, and `failed` is what the operator's alert counts.
+    expect(s.store.tasks).toEqual([])
+    expect(s.store.events.find((e) => e.kind === 'ps_opt_out_failed')!.summary).toBe("Spokeo's opt-out kept failing. It is on our list to fix. You do not need to do anything.")
+    expect(last.toolCalls.find((c) => c.tool === 'people_search_opt_out')!.summary).toBe("Spokeo's opt-out kept failing. It is on our list to fix.")
+    // The model asking again is told plainly that nothing is due. (Nothing says "not approved": it is approved.)
+    expect(last.toolCalls.at(-1)!.summary).toBe('Refused an opt-out on Spokeo: nothing is due for that listing.')
+    expect(s.store.events.some((e) => e.kind === 'ps_handoff')).toBe(false)
+    expect(s.store.siteStats.filter((x) => x.outcome === 'captcha_failed')).toHaveLength(8)
+    // Given up: later turns try nothing more.
+    s.advance(30 * DAY)
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(8)
   })
 
   it('an ID demand is refused and escalated through the letters, never handed to the customer', async () => {
@@ -246,12 +267,12 @@ describe('the record an opt-out acts on', () => {
 
   // `picked` and `fitting` are the model's word. `typedKeys`, `pickedOnPage` and `sameNameShown` are what the browser
   // service's own code saw. Only the second kind can make a run count.
-  type Seen = Pick<FillResult, 'picked' | 'fitting' | 'typedKeys' | 'pickedOnPage' | 'sameNameShown'>
+  type Seen = Pick<FillResult, 'picked' | 'fitting' | 'typedKeys' | 'pickedOnPage' | 'sameNameShown' | 'otherRecordClicks'>
   const ownLink = { url: 'https://beenverified.com/people/john-smith/p-1/', name: 'J Smith', age: null, locations: [], relatives: [] }
   const right = { url: null, name: 'John Smith', age: 36, locations: ['Dayton, OH'], relatives: ['Mary Smith'] }
   const father = { url: null, name: 'John Smith', age: 71, locations: ['Columbus, OH'], relatives: ['Mary Smith'] }
   const noLink = ['firstName', 'lastName', 'email']
-  type Case = [what: string, result: Seen, step: 'form' | 'link', ok: boolean, known?: boolean]
+  type Case = [what: string, result: Seen, step: 'form' | 'link', ok: boolean, known?: boolean, checked?: boolean]
   const cases: Case[] = [
     ['the listing link was typed into the form', { typedKeys: [...noLink, 'listingUrl'], sameNameShown: 1 }, 'form', true],
     ["the listing's own link, on a page the run saw", { picked: ownLink, pickedOnPage: true, fitting: 1 }, 'form', true],
@@ -272,14 +293,18 @@ describe('the record an opt-out acts on', () => {
     ['the same on a confirmation page', { typedKeys: [], sameNameShown: null }, 'link', false, true],
     ['a browser service that reports nothing, on a confirmation page', {}, 'link', false, true],
     // The page behind a confirmation link.
-    ['a confirmation page that names nobody', { typedKeys: [], sameNameShown: 0 }, 'link', true],
+    ['a confirmation page that names nobody, after a form that passed the check', { typedKeys: [], sameNameShown: 0 }, 'link', true, false, true],
+    ['a confirmation page that names nobody, after a form nobody checked', { typedKeys: [], sameNameShown: 0 }, 'link', false, false, false],
+    ['the same, when it is not known whether the form was checked', { picked: null, typedKeys: [], sameNameShown: 0 }, 'link', false],
+    ['exactly what the browser service returns for a link that simply confirms', { picked: null, fitting: 0, typedKeys: [], pickedOnPage: false, sameNameShown: 0, otherRecordClicks: 0 }, 'link', true, true, true],
+    ['the link typed and a list of namesakes shown: the service refused every click in another record before it happened', { typedKeys: ['listingUrl'], sameNameShown: 5, otherRecordClicks: 2 }, 'form', true],
     ['a confirmation page naming the one record the form was told about', { typedKeys: [], sameNameShown: 1 }, 'link', true, true],
     ['a page naming one person, after a form that never said which record', { typedKeys: ['email'], sameNameShown: 1 }, 'link', false, false],
     ['a confirmation page that lists two people with the name, no word', { typedKeys: [], sameNameShown: 2 }, 'link', false, true],
     ['a confirmation page where the record chosen is checked', { picked: right, pickedOnPage: true, fitting: 1, sameNameShown: 2 }, 'link', true, false],
   ]
-  it.each(cases)('%s', (_what, result, step, ok, known) => {
-    expect(checkPick({ ...mine, ...(known === undefined ? {} : { recordKnown: known }) }, result, step, NOW).ok).toBe(ok)
+  it.each(cases)('%s', (_what, result, step, ok, known, checked) => {
+    expect(checkPick({ ...mine, ...(known === undefined ? {} : { recordKnown: known }), ...(checked === undefined ? {} : { pickChecked: checked }) }, result, step, NOW).ok).toBe(ok)
   })
 
   function pickSetup(fill: FillScript) {
@@ -316,10 +341,18 @@ describe('the record an opt-out acts on', () => {
     expect(s.browser.calls).toHaveLength(1)
     const mid = s.store.deliverPeopleSearch(USER, s.store.listings[0]!.id, inbound({ from: 'no-reply@beenverified.com', to: 'jordan.k7x2@mail.test', subject: 'Confirm', text: 'https://www.beenverified.com/optout/confirm?t=1' }))
     s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: 'https://www.beenverified.com/optout/confirm?t=1' }))
+    const asked = s.model.requests.length
     const after = await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
-    expect(after.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    // Closed by code, unopened, before any model is asked: nothing else is due, so none runs at all.
+    expect(after.toolCalls).toEqual([])
+    expect(s.model.requests.length).toBe(asked)
     expect(s.browser.calls).toHaveLength(1)
     expect(await s.store.unhandledInbound(USER)).toEqual([])
+    expect(s.store.events.filter((e) => e.kind === 'ps_mail_closed')).toHaveLength(1)
+    // The card says a request went out and may concern somebody else, not that Sepia stopped in time.
+    expect(tasks[0]!.body).toMatch(/Sepia sent BeenVerified's removal form, and afterwards could not confirm/)
+    expect(tasks[0]!.body).toMatch(/A request went to BeenVerified, and it may concern another person's record/)
+    expect(tasks[0]!.body).not.toMatch(/so it stopped|It will not guess/)
   })
 
   it('more than one fitting record: the browser stops, nothing is sent, the customer is asked', async () => {
@@ -455,7 +488,9 @@ describe('people-search confirmation email', () => {
     s.store.listings.find((l) => l.id === id)!.approved = false
     s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: good }))
     const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
-    expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'open_people_search_link', ok: false })
+    // Closed by code before any model is asked: the link never reaches one.
+    expect(res.toolCalls).toEqual([])
+    expect(s.model.requests).toHaveLength(0)
     expect(s.browser.calls).toEqual([])
     expect(await s.store.unhandledInbound(USER)).toEqual([])
     expect(s.store.events.filter((e) => e.kind === 'ps_mail_closed')).toHaveLength(1)
@@ -472,9 +507,9 @@ describe('people-search confirmation email', () => {
   })
 
   it('a link page that simply confirms counts; one that lists several people, or names one after an email-only form, does not', async () => {
-    const run = async (seen: Partial<FillResult>, recordKnown: boolean) => {
+    const run = async (seen: Partial<FillResult>, recordKnown: boolean, pickChecked = true) => {
       const { s, id, mid, good } = awaiting()
-      s.store.listings[0]!.recordKnown = recordKnown
+      Object.assign(s.store.listings[0]!, { recordKnown, pickChecked })
       s.browser.script = () => ({ outcome: 'submitted', typedKeys: [], ...seen })
       s.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: good }))
       await s.runner.runTurn(USER, { type: 'inbound', messageId: mid })
@@ -484,6 +519,49 @@ describe('people-search confirmation email', () => {
     expect(await run({ sameNameShown: 1 }, true)).toMatchObject({ status: 'opted_out' })
     expect(await run({ sameNameShown: 1 }, false)).toMatchObject({ status: 'manual', needs: 'pick' })
     expect(await run({ sameNameShown: 2 }, true)).toMatchObject({ status: 'manual', needs: 'pick' })
+    // A page that names nobody proves nothing about a form whose choice of record was never checked.
+    expect(await run({ sameNameShown: 0 }, false, false)).toMatchObject({ status: 'manual', needs: 'pick' })
+    // The shape the real service returns when code read a page that simply confirms (no agent ran, no steps).
+    const service = { steps: 0, picked: null, fitting: 0, pickedOnPage: false, typedKeys: [], otherRecordClicks: 0, sameNameShown: 0 }
+    expect(await run(service, true)).toMatchObject({ status: 'opted_out' })
+    // And what it returned before it kept the page it read: "not known" must never pass as "nobody was named".
+    expect(await run({ ...service, sameNameShown: null }, true)).toMatchObject({ status: 'manual', needs: 'pick' })
+  })
+
+  it('a form whose page did not confirm it is checked too, so its confirmation link cannot count a record nobody checked', async () => {
+    // The form listed people, the run chose one and pressed the button, and the page confirmed nothing. Nothing shows
+    // which record it acted on: the listing stops here, although only "unconfirmed", and waits for no email.
+    const unchecked = setup({ fill: () => ({ outcome: 'unconfirmed', submitPressed: true, typedKeys: ['fullName', 'email'], sameNameShown: 3 }) })
+    unchecked.store.modes.set(USER, 'auto')
+    const id = withListing(unchecked)
+    unchecked.model.queue(call('people_search_opt_out', { listingId: id }))
+    const res = await unchecked.runner.runTurn(USER, { type: 'tick' })
+    expect(res.toolCalls.at(-1)).toMatchObject({ tool: 'people_search_opt_out', ok: false })
+    expect(unchecked.browser.calls).toHaveLength(1)
+    expect(unchecked.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick', submittedAt: T0 })
+    expect(unchecked.store.events.find((e) => e.kind === 'ps_pick_unconfirmed')).toMatchObject({ data: { reason: 'not_reported', submitted: true } })
+    expect(unchecked.store.tasks.map((t) => t.title)).toEqual(['Which Spokeo record is yours?'])
+    expect(unchecked.store.tasks[0]!.body).toMatch(/A request went to Spokeo, and it may concern another person's record/)
+    // Its email is closed unopened.
+    const link = 'https://www.spokeo.com/optout/confirm?token=zzz'
+    const mid = unchecked.store.deliverPeopleSearch(USER, id, inbound({ from: 'no-reply@spokeo.com', to: 'jordan.k7x2@mail.test', subject: 'Confirm your opt out', text: `Click to confirm: ${link}` }))
+    unchecked.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: mid, url: link }))
+    await unchecked.runner.runTurn(USER, { type: 'inbound', messageId: mid })
+    expect(unchecked.browser.calls).toHaveLength(1)
+    expect(unchecked.store.listings[0]).toMatchObject({ status: 'manual', needs: 'pick' })
+
+    // The same unconfirmed form, but the listing's link was typed into it: the check passes, it waits for the email,
+    // and a link page that only says "confirmed" then counts.
+    const typed = setup({ fill: (req) => (req.kind === 'confirm' ? { outcome: 'submitted', typedKeys: [], sameNameShown: 0 } : { outcome: 'unconfirmed', submitPressed: true }) })
+    typed.store.modes.set(USER, 'auto')
+    const tid = withListing(typed)
+    typed.model.queue(call('people_search_opt_out', { listingId: tid }))
+    await typed.runner.runTurn(USER, { type: 'tick' })
+    expect(typed.store.listings[0]).toMatchObject({ status: 'awaiting_email', recordKnown: true, pickChecked: true })
+    const tmid = typed.store.deliverPeopleSearch(USER, tid, inbound({ from: 'no-reply@spokeo.com', to: 'jordan.k7x2@mail.test', subject: 'Confirm your opt out', text: `Click to confirm: ${link}` }))
+    typed.model.queue(call('read_inbox'), call('open_people_search_link', { messageId: tmid, url: link }))
+    await typed.runner.runTurn(USER, { type: 'inbound', messageId: tmid })
+    expect(typed.store.listings[0]).toMatchObject({ status: 'opted_out' })
   })
 
   it('mail for a listing that no longer waits, or with no link we may open, is closed and written down, not skipped forever', async () => {

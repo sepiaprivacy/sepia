@@ -10,31 +10,33 @@ import { readConfig } from '../src/config.ts'
 import { BROWSER_TOOL_NAMES, OVER_BUDGET } from '../src/tools.ts'
 import { call, say } from '../src/testing/index.ts'
 import { createAgentRunner } from '../src/index.ts'
-import { DAY, setup, USER } from './fixture.ts'
+import { DAY, USER, firstLetters, setup } from './fixture.ts'
 
 const HOUR = 3_600_000
 
 describe('the spend ledger', () => {
   it('records what a turn\'s model calls cost, and each browser run with its request and broker', async () => {
     const s = setup({ fill: () => ({ outcome: 'submitted', costUsd: 0.07, steps: 9, model: 'vision' }) })
-    s.model.queue({ ...call('send_letters', { count: 4 }), costUsd: 0.002 }, { ...say('Sent.'), costUsd: 0.001 })
-    await s.runner.runTurn(USER, { type: 'tick' })
-    expect(s.store.spend).toEqual([expect.objectContaining({ userId: USER, kind: 'turn', model: 'cheap', outcome: 'done', steps: 2 })])
-    expect(s.store.spend[0]!.usd).toBeCloseTo(0.003, 6)
+    // First letters go out by code: no model run, so nothing in the ledger.
+    await firstLetters(s, 4)
+    expect(s.store.spend).toEqual([])
 
-    // A reply asks for the web form: the fill is a browser run, charged to the request and the broker.
+    // A reply asks for the web form. Reading it is a model run; the fill is a browser run, charged to the request and
+    // the broker.
     const id = await s.replyFrom('acme', 'Please use our online privacy form.')
     const acme = await s.requestFor('acme')
-    s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }), say('Done.'))
+    s.model.queue({ ...call('read_inbox'), costUsd: 0.002 }, call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }), { ...say('Done.'), costUsd: 0.001 })
     await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    const turns = s.store.spend.filter((x) => x.kind === 'turn')
+    expect(turns).toEqual([expect.objectContaining({ userId: USER, kind: 'turn', model: 'cheap', outcome: 'done', steps: 4 })])
+    expect(turns[0]!.usd).toBeCloseTo(0.003, 6)
     const form = s.store.spend.find((x) => x.kind === 'form')!
     expect(form).toMatchObject({ userId: USER, model: 'vision', usd: 0.07, estimated: false, outcome: 'submitted', steps: 9, ref: acme.ref, target: 'acme' })
   })
 
   it('estimates a browser run that reports no cost from its steps, and says it is an estimate', async () => {
     const s = setup({ fill: () => ({ outcome: 'failed', steps: 12, model: 'vision' }) })
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     const id = await s.replyFrom('acme', 'Please use our online privacy form.')
     const acme = await s.requestFor('acme')
     s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }))
@@ -54,8 +56,7 @@ describe('the spend ledger', () => {
     expect(SearchResult.safeParse({ ...run, outcome: 'none', candidates: [] }).success).toBe(true)
 
     const s = setup({ fill: () => ({ outcome: 'submitted', steps: 8, model: 'vision', costUsd: null }) })
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     const id = await s.replyFrom('acme', 'Please use our online privacy form.')
     const acme = await s.requestFor('acme')
     s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }), say('Done.'))
@@ -69,8 +70,7 @@ describe('the spend ledger', () => {
 
   it('a ledger write that fails does not lose the browser run: the form is still recorded as submitted, once', async () => {
     const s = setup({ fill: () => ({ outcome: 'submitted', steps: 8, model: 'vision', costUsd: 0.05 }) })
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     const id = await s.replyFrom('acme', 'Please use our online privacy form.')
     const acme = await s.requestFor('acme')
     // The ledger is down: neither the browser run's row nor the model run's row can be written.
@@ -95,8 +95,7 @@ describe('the spend ledger', () => {
     s.browser.fill = async () => {
       throw new Error('browser service unreachable')
     }
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     const id = await s.replyFrom('acme', 'Please use our online privacy form.')
     const acme = await s.requestFor('acme')
     s.model.queue(call('read_inbox'), call('record_reply', { messageId: id, kind: 'wants_form', quote: 'Please use our online privacy form.' }), call('fill_form', { ref: acme.ref }))
@@ -137,8 +136,7 @@ describe('spend caps', () => {
 
   it('after a scan used the scans\' whole share, a broker\'s reply is still read and a due form is still filled', async () => {
     const s = setup({ fill: () => ({ outcome: 'submitted', steps: 9, model: 'vision', costUsd: 0.07 }) })
-    s.model.queue(call('send_letters', { count: 4 }), say('Sent.'))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     // A full scan at the measured price would be 43 searches of 6 cents. It stops at its share: 25 of them.
     const caps = readConfig(s.env).caps
     let searches = 0
@@ -190,7 +188,6 @@ describe('spend caps', () => {
     const s = setup()
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 3 })
     const id = await s.store.deliver(USER, { ...(await anyMail(s)), text: 'x' }) // unverified mail is still set aside by code
-    s.model.queue(call('send_letters', { count: 4 }))
     const res = await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.model.requests).toHaveLength(0)
     expect(s.browser.calls).toHaveLength(0)
@@ -213,8 +210,7 @@ describe('spend caps', () => {
 
   it('over the cap, a reply waits unread and its broker is not sent a reminder', async () => {
     const s = setup()
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     const big = await s.requestFor('bigbroker')
     await s.replyFrom('bigbroker', 'We have deleted your data.')
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 3 })
@@ -231,8 +227,7 @@ describe('spend caps', () => {
 
   it('a cap reached in the middle of a turn stops the next browser run before anything is recorded', async () => {
     const s = setup({ fill: () => ({ outcome: 'failed', steps: 10, model: 'vision', costUsd: 4 }) })
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     const a = await s.replyFrom('acme', 'Please use our online privacy form.')
     const b = await s.replyFrom('datacorp', 'Please use our online privacy form.')
     const [acme, datacorp] = [await s.requestFor('acme'), await s.requestFor('datacorp')]
@@ -271,13 +266,14 @@ describe('spend caps', () => {
 
 describe('a turn that keeps being cut short', () => {
   it('is retried after 1, 2 and 4 hours, then not until the daily check', async () => {
-    const s = setup({ env: { AGENT_MAX_STEPS: '1' } })
+    // A turn the model runs in: the person wrote a note. (Nothing else is due: the first letters are not approved yet.)
+    const s = setup({ approved: false, env: { AGENT_MAX_STEPS: '1' } })
     const retries: number[] = []
     for (let i = 0; i < 5; i++) {
       // The model never finishes within its one step.
       s.model.always(() => call('next_steps'))
       const before = s.store.wakes.length
-      await s.runner.runTurn(USER, { type: 'tick' })
+      await s.runner.runTurn(USER, { type: 'user', note: 'Please check my requests.' })
       const wake = s.store.wakes.slice(before).find((w) => w.trigger.type === 'tick')
       if (!wake) break
       retries.push(wake.at - s.now())
@@ -292,8 +288,9 @@ describe('pacing by how the plan is paid', () => {
   const run = async (period: 'monthly' | 'yearly' | null) => {
     const s = setup({ env: { LETTERS_PER_DAY: '4', LETTERS_PER_DAY_MONTHLY: '2' } })
     const runner = createAgentRunner({ store: s.store, mail: s.mail, browser: s.browser, env: s.env, harness: s.model.harness, brokers: s.brokers, now: s.now, plan: async () => ({ removal: true, period }) })
-    s.model.queue((view) => call('send_letters', { count: Number(/send_letters\((\d+)\)/.exec(view.prompt)?.[1] ?? 0) }), call('send_letters', { count: 4 }))
+    // The day's letters go out by code, at the pace of the plan. No model is asked how many.
     await runner.runTurn(USER, { type: 'tick' })
+    expect(s.model.requests).toHaveLength(0)
     return s.mail.sent.length
   }
 
@@ -307,8 +304,7 @@ describe('pacing by how the plan is paid', () => {
     const s = setup({ env: { LETTERS_PER_DAY: '2' } })
     // As onboarding seeds them: one draft per broker, which the store hands back in id order (acme first).
     for (const [n, id] of ['acme', 'bigbroker', 'datacorp', 'peoplefind', 'smallfry'].entries()) await s.store.saveRequest(USER, newRequest(`req-0000000${n}`, id, 'us-ca', 'email'))
-    s.model.queue(call('send_letters', { count: 2 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 2)
     expect(s.mail.sent.map((m) => m.to)).toEqual(['privacy@bigbroker.com', 'privacy@peoplefind.com'])
   })
 
@@ -321,17 +317,21 @@ describe('pacing by how the plan is paid', () => {
 describe('a profile deleted while its turn runs', () => {
   it('stops at the next tool call: nothing more is sent or recorded', async () => {
     const s = setup()
+    await firstLetters(s, 4)
+    const id = await s.replyFrom('peoplefind', 'Please reply with a copy of your driver\'s license.')
+    const before = { sent: s.mail.sent.length, events: s.store.events.filter((e) => e.kind.startsWith('agent.')).length }
     s.model.queue(
       () => {
         s.store.profiles.delete(USER) // the person deletes their account while the model is thinking
-        return call('send_letters', { count: 4 })
+        return call('read_inbox')
       },
-      call('send_letters', { count: 4 }),
+      call('record_reply', { messageId: id, kind: 'wants_id', quote: 'a copy of your driver\'s license' }),
     )
-    const res = await s.runner.runTurn(USER, { type: 'tick' })
-    expect(s.mail.sent).toHaveLength(0)
+    const res = await s.runner.runTurn(USER, { type: 'inbound', messageId: id })
+    // No tool ran: nothing was read, recorded or answered, and nothing was written under the id that is gone.
+    expect(s.mail.sent).toHaveLength(before.sent)
     expect(res.toolCalls).toEqual([])
-    expect(s.store.events.filter((e) => e.kind.startsWith('agent.'))).toHaveLength(0)
+    expect(s.store.events.filter((e) => e.kind.startsWith('agent.'))).toHaveLength(before.events)
   })
 })
 

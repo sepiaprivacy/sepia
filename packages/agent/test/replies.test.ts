@@ -6,14 +6,12 @@ import type { BrokerRecord } from '@sepia/broker-data'
 import { createBrokerDirectory } from '../src/brokers.ts'
 import { createAgentRunner } from '../src/index.ts'
 import { call, calls, createFakeBrowser, createFakeMail, createMemoryStore, inbound, say, scriptedModel } from '../src/testing/index.ts'
-import { BROKERS, DAY, setup, T0, USER } from './fixture.ts'
+import { BROKERS, DAY, firstLetters as sendFirst, setup, T0, USER } from './fixture.ts'
 
 const HOUR = 3_600_000
 
-async function firstLetters(s: ReturnType<typeof setup>, count = 1) {
-  s.model.queue(call('send_letters', { count }))
-  await s.runner.runTurn(USER, { type: 'tick' })
-}
+/** These tests are about one broker (Big Broker) unless they say otherwise. */
+const firstLetters = (s: ReturnType<typeof setup>, count = 1) => sendFirst(s, count)
 
 /** A second runner on the same customer, with other settings. */
 const setupFrom = (s: ReturnType<typeof setup>, env: Record<string, string>) =>
@@ -256,6 +254,36 @@ describe('replies from an address nobody has seen for that broker', () => {
     s.advance(5 * DAY)
     await s.runner.runTurn(USER, { type: 'deadline', ref: before.ref })
     expect(s.mail.sent.filter((x) => x.subject.startsWith('Reminder'))).toEqual([])
+  })
+
+  it('while a reply is held for the operator its broker gets no reminder, no final notice and no complaint, however long', async () => {
+    const s = setup()
+    await firstLetters(s)
+    s.advance(40 * DAY)
+    const m = await helpdesk(s, 'We confirm your data has been deleted.')
+    s.model.queue(...twice(m, 'deleted', 'We confirm your data has been deleted.'))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    const held = await s.requestFor('bigbroker')
+    expect(held).toMatchObject({ state: 'sent', escalation: 0 })
+    const letters = s.mail.sent.length
+
+    // The extended deadline passes, and what would have been the reminder's and the final notice's, too. The
+    // operator has not decided about the sender yet. Nothing is sent, nothing escalates, and no model is asked.
+    const asked = s.model.requests.length
+    for (const days of [20, 20, 20, 60]) {
+      s.advance(days * DAY)
+      await s.runner.runTurn(USER, { type: 'tick' })
+    }
+    expect(s.mail.sent).toHaveLength(letters)
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent', escalation: 0, dueAt: held.dueAt })
+    expect(s.store.events.filter((e) => e.kind === 'deadline' || e.kind === 'complaint_ready')).toEqual([])
+    expect(s.model.requests.length).toBe(asked)
+
+    // The operator rejects the sender (the API releases the held reply): the reminder that was due goes out.
+    s.store.messages.find((x) => x.id === m)!.held = false
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.mail.sent.slice(letters).map((x) => x.subject.split(':')[0])).toEqual(['Reminder'])
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent', escalation: 1 })
   })
 
   it('answers an ID demand from a helpdesk, but only at an address accepted for the broker', async () => {
@@ -593,8 +621,10 @@ describe('a regulator that is described, not named', () => {
 })
 
 describe('the yearly renewed request', () => {
-  const closedYearAgo = async (s: ReturnType<typeof setup>) => {
-    await firstLetters(s, 2)
+  /** Two letters out a year ago. `others`: the brokers after those two were skipped, or are still to be written to. */
+  const closedYearAgo = async (s: ReturnType<typeof setup>, others: 'skipped' | 'waiting' = 'skipped') => {
+    if (others === 'skipped') await firstLetters(s, 2)
+    else await s.runner.runTurn(USER, { type: 'tick' })
     const big = await s.requestFor('bigbroker')
     const pf = await s.requestFor('peoplefind')
     await s.store.saveRequest(USER, transition(big, { type: 'reply', at: T0 + 5 * DAY, kind: 'deleted' }).request)
@@ -612,10 +642,8 @@ describe('the yearly renewed request', () => {
 
   it('asks again, by code, from the fixed letter, and only brokers that deleted or never answered', async () => {
     const s = setup({ env: { LETTERS_PER_DAY: '2', REREQUEST_AFTER_DAYS: '365' } })
-    await closedYearAgo(s)
+    await closedYearAgo(s, 'waiting')
     const closed = await s.requestFor('bigbroker')
-    const asked = s.model.requests.length
-    s.model.queue(say('Nothing to do.'))
     await s.runner.runTurn(USER, { type: 'tick' })
     const renewed = s.mail.sent.filter((m) => m.subject.startsWith('Renewed: '))
     expect(renewed).toHaveLength(1)
@@ -623,8 +651,10 @@ describe('the yearly renewed request', () => {
     expect(renewed[0]!.text).toContain('you told me you had deleted my personal information')
     expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'sent', sentAt: s.now(), dueAt: s.now() + 45 * DAY, escalation: 0 })
     expect((await s.requestFor('peoplefind')).state).toBe('skipped')
-    // It counted against today's letters: one renewed request leaves one first letter.
-    expect(s.model.requests[asked]?.prompt ?? '').toContain('1 of 2 sent today')
+    // It counted against today's two letters: one renewed request leaves one first letter, and that one went out.
+    const firsts = s.mail.sent.slice(2).filter((m) => !m.subject.startsWith('Renewed: '))
+    expect(firsts.map((m) => m.to)).toEqual(['privacy@acme-data.com'])
+    expect((await s.store.listRequests(USER)).some((r) => r.brokerId === 'datacorp')).toBe(false)
   })
 })
 

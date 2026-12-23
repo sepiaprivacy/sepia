@@ -6,7 +6,7 @@ import { formLadder, holdUntil, linkLadder, OUTAGE_ALERT_AFTER, outageBackoff, o
 import { formRequestFor } from '../src/form-mail.ts'
 import { cleanPageText, formAddresses, pickLinks, stuckSentence } from '../src/forms.ts'
 import { call, calls, inbound, say } from '../src/testing/index.ts'
-import { BROKERS, DAY, setup, T0, USER } from './fixture.ts'
+import { BROKERS, DAY, T0, USER, firstLetters, setup } from './fixture.ts'
 
 const HOUR = 3_600_000
 const FORM_ONLY = 'req-formonly1'
@@ -478,8 +478,7 @@ describe('the spend cap per profile', () => {
 describe('the address a broker gives is the address used', () => {
   it('"use our form at <the address already tried>" is not a new address: the tries do not start over', async () => {
     const s = setup({ fill: () => ({ outcome: 'failed' }) })
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     s.advance(DAY)
     const text = 'Please use our form: https://acme-data.com/privacy/request-form'
     const first = await s.replyFrom('acme', text)
@@ -526,8 +525,7 @@ describe('the address a broker gives is the address used', () => {
 
   it('"use our form" with a link on the broker\'s own domain: the form is opened there, not at the registry\'s policy page', async () => {
     const s = setup({ fill: () => ({ outcome: 'submitted' }) })
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     s.advance(DAY)
     const m = await s.replyFrom('acme', 'We only take requests through our portal: https://privacy.acme-data.com/dsar/form?lang=en. A copy is at https://evil.example/dsar/form and our logo at https://acme-data.com/logo.png')
     const acme = await s.requestFor('acme')
@@ -562,8 +560,7 @@ describe('the address a broker gives is the address used', () => {
 
 describe('confirmation links never stick', () => {
   async function asked(s: ReturnType<typeof setup>, text: string) {
-    s.model.queue(call('send_letters', { count: 1 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 1)
     s.advance(DAY)
     const m = await s.replyFrom('bigbroker', text)
     // The turn that reads the email ends right after classifying it.
@@ -863,7 +860,8 @@ describe('people-search opt-outs share the same rules', () => {
   })
 
   it('with no email after the wait it is tried once more, then stops for the operator: no "do it yourself" card', async () => {
-    const s = setup({ fill: () => ({ outcome: 'unconfirmed', submitPressed: true }) })
+    // First letters are not approved yet, so these turns are only about the opt-out.
+    const s = setup({ approved: false, fill: () => ({ outcome: 'unconfirmed', submitPressed: true }) })
     s.store.modes.set(USER, 'auto')
     const id = s.store.addListing(USER, { siteId: 'spokeo', listingUrl: SPOKEO_LISTING, name: 'Jordan Lee', status: 'confirmed', approved: true })
     s.model.queue(call('people_search_opt_out', { listingId: id }))
