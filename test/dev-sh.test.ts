@@ -4,7 +4,7 @@
 // is scripts/smoke-self.sh.
 
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -229,6 +229,35 @@ describe('scripts/dev.sh', () => {
       s.run(['--self'])
       s.fillIn(MAILBOX)
       expect(s.run(['--self'], { STUB_VOLUME: 'sepia_pgdata' }).code).toBe(0)
+    })
+
+    it('does not open the database of the install its folder was copied from, also when that one is stopped', () => {
+      const first = sandbox()
+      first.run(['--self'])
+      first.fillIn(MAILBOX)
+      expect(first.run(['--self']).code).toBe(0)
+      const copy = sandbox()
+      copyFileSync(join(first.dir, '.env'), join(copy.dir, '.env'))
+
+      // No container of the first install is left for Docker to name.
+      const res = copy.run(['--self'])
+      expect(res.code).not.toBe(0)
+      expect(res.out).toContain(`This folder is a copy of the install in ${realpathSync(first.dir)}`)
+      expect(res.out).toContain('docs/self-host.md')
+      expect(copy.calls().some((c) => c.startsWith('docker compose up'))).toBe(false)
+      expect(first.run(['--self']).code).toBe(0)
+
+      // With a name of its own it is an install of its own.
+      copy.fillIn(['COMPOSE_PROJECT_NAME=sepia-sam'])
+      expect(copy.run(['--self']).code).toBe(0)
+      expect(copy.value('SEPIA_INSTALL_DIR')).toBe(realpathSync(copy.dir))
+
+      // A folder that was moved is still the same install.
+      const moved = sandbox()
+      copyFileSync(join(first.dir, '.env'), join(moved.dir, '.env'))
+      rmSync(first.dir, { recursive: true })
+      expect(moved.run(['--self']).code).toBe(0)
+      expect(moved.value('SEPIA_INSTALL_DIR')).toBe(realpathSync(moved.dir))
     })
 
     it('gives a second install a browser profile of its own', () => {

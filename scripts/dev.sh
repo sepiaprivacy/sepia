@@ -73,6 +73,15 @@ other_install() {
     if [ -n "$dir" ] && [ -d "$dir" ] && ! [ "$dir" -ef "$ROOT" ]; then printf '%s' "$dir"; return 0; fi
   done < <(docker ps --all --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)
 }
+# copied_from: the folder this one was copied from, .env and all, while that install still exists under the same name.
+# When it is stopped it has no containers for other_install to find, but its database would be opened from here.
+copied_from() {
+  local dir name
+  dir="$(get_env SEPIA_INSTALL_DIR)"
+  [ -n "$dir" ] && [ -f "$dir/.env" ] && ! [ "$dir" -ef "$ROOT" ] || return 0
+  name="$(grep -E '^COMPOSE_PROJECT_NAME=' "$dir/.env" | tail -n1 | cut -d= -f2- || true)"
+  [ "${name:-sepia}" != "$project" ] || printf '%s' "$dir"
+}
 second_install="Each install needs a name and ports of its own. See 'A household' in docs/self-host.md."
 
 if [ "$down" = true ]; then
@@ -110,6 +119,8 @@ set_env() {
 
 other="$(other_install)"
 [ -z "$other" ] || die "The Docker project '$project' belongs to the copy of Sepia in $other. $second_install"
+other="$(copied_from)"
+[ -z "$other" ] || die "This folder is a copy of the install in $other, with the same name and database ('$project'). $second_install If this folder is meant to replace that one, move the other one away first."
 
 # ── .env ──────────────────────────────────────────────────────────────────────────────────────────
 if [ ! -f .env ]; then
@@ -149,6 +160,8 @@ fi
 
 # The flag wins over whatever .env says, for this run (shell env overrides .env in compose).
 if [ "$mode" = self ]; then
+  # Whose .env this is: a copy of the folder is then not taken for the install itself (copied_from, above).
+  [ "$(get_env SEPIA_INSTALL_DIR)" = "$ROOT" ] || set_env SEPIA_INSTALL_DIR "$ROOT"
   export MODE=self EXPO_PUBLIC_MODE=self MAIL_DRIVER=smtp COMPOSE_PROFILES=self API_BIND=127.0.0.1
   # Self mode has no sign-in: the API asks for this token on every request and the web app is built with it.
   [ -n "$(get_env SELF_API_TOKEN)" ] || set_env SELF_API_TOKEN "$(openssl rand -hex 32)"

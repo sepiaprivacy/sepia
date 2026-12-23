@@ -27,9 +27,11 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 - **A second install no longer takes over the first.** Every copy of Sepia used the same Docker project, so a second
   copy for another person replaced the first one's containers and opened its database. The start script now refuses
   that, and [docs/self-host.md](docs/self-host.md#a-household) says how to run one install per person. The images are
-  named after the install. For an install without a name of its own nothing changes.
+  named after the install. For an install without a name of its own nothing changes. A folder copied with its `.env` is
+  refused too: the start script writes the install's folder into `.env` as `SEPIA_INSTALL_DIR`.
 - **Self mode: early answers are no longer skipped.** Mail that arrived before Sepia first read the mailbox, or while a
   wrong IMAP setting kept it from reading, was passed over. The first read now returns everything since Sepia started.
+  A mail server that refuses to search the mailbox is reported like any other mailbox problem, not read as "no mail".
 - `scripts/dev.sh --self` changes `PUBLIC_URL`, `EXPO_PUBLIC_API_URL` and `APP_URL` in `.env` to match moved ports.
 - The self-hosting guide: commands that work without Node installed, a restore that works, the real disk space needed.
 - A listing address Sepia already knew is no longer trusted when it shows a different person: you are asked again,
@@ -45,6 +47,7 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   the letters and the searches. If you picked "Another US state" before, choose your state under Settings, Edit name
   or place.
 - The activity feed, the timeline and the complaint packet no longer show the agent's own commands and codes.
+- Follow-up cards about a family member name that person in the text too, not only in the title.
 - Taking all optional details out again during setup now deletes them. Before, that step was skipped and they stayed.
 - Reloading the web page while a family member's profile is open keeps that profile open.
 - A listing that is proven gone is no longer counted as found.
