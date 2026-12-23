@@ -20,7 +20,9 @@ export function sourceHere(): BillingSource {
   return Platform.OS === 'ios' ? 'app_store' : Platform.OS === 'android' ? 'play_store' : 'web'
 }
 
-export const SOURCE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'the Sepia website', promotional: 'Sepia', other: 'the store you bought it in' }
+export const SOURCE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'the Sepia Privacy website', promotional: 'Sepia', other: 'the store you bought it in' }
+/** "in the App Store", "on the Sepia Privacy website": where a plan is changed or canceled. */
+export const sourceAt = (s: BillingSource): string => `${s === 'web' ? 'on' : 'in'} ${SOURCE_NAME[s]}`
 
 /**
  * The signed-in account's plan (from the API, which enforces it), the store's plans and prices (from RevenueCat), and

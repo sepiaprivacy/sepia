@@ -1,24 +1,35 @@
-import { forwardRef, useState, type ComponentRef, type ReactNode } from 'react'
-import { ActivityIndicator, Pressable, StyleSheet, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native'
+import { createContext, forwardRef, useContext, useEffect, useState, type ComponentRef, type ReactNode } from 'react'
+import { ActivityIndicator, Pressable, TextInput, View, type PressableProps, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import Svg, { Circle } from 'react-native-svg'
+import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
 import type { Group } from '@sepia/contracts'
 import { haptics } from '../lib/haptics'
 import { GROUPS } from '../lib/format'
-import { useTheme } from '../theme/ThemeProvider'
+import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { fonts, radius, space, type } from '../theme/tokens'
 import { Text } from './Text'
 
+// The app's parts, after the site: type and hairlines do the work. A page is a run of <Section>s with <Row>s in them,
+// not a stack of cards. Icons are for controls that need one (a menu arrow, a tick), never decoration beside a line.
+
 export type IconName = keyof typeof Ionicons.glyphMap
 
-export function Icon({ name, size = 20, color, label }: { name: IconName; size?: number; color?: string; label?: string }) {
-  const { c } = useTheme()
-  return <Ionicons name={name} size={size} color={color ?? c.ink} accessibilityLabel={label} accessibilityElementsHidden={!label} importantForAccessibility={label ? 'yes' : 'no-hide-descendants'} />
-}
+/** Set by a filled surface (Notice), so a quiet button on it takes the page colour instead of vanishing. */
+const OnFill = createContext(false)
 
+/**
+ * A hairline box, for the few things that are an object of their own: a letter, a listing, a dialog-like form. Parts of
+ * a page are <Section>s, and boxes are never put inside boxes.
+ */
 export function Card({ children, style, padded = true }: { children: ReactNode; style?: StyleProp<ViewStyle>; padded?: boolean }) {
   const { c } = useTheme()
-  return <View style={[{ backgroundColor: c.surface, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg }, padded && { padding: space.lg }, style]}>{children}</View>
+  return <View style={[{ backgroundColor: c.bg, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg }, padded && { padding: space.lg }, style]}>{children}</View>
+}
+
+/** The words of a letter, a reply or an authorization: set on paper-2, like a sheet. */
+export function Sheet({ children }: { children: ReactNode }) {
+  const { c } = useTheme()
+  return <View style={{ backgroundColor: c.sunken, borderRadius: radius.md, padding: space.lg }}>{children}</View>
 }
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
@@ -37,15 +48,17 @@ export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> 
 /**
  * The site's buttons: flat, square-ish, labels in Geist Mono caps. Buttons give a light haptic tap and dim while
  * disabled (the onboarding "disabled until valid" CTA). `primary` is ink on paper (paper on ink in dark panels): the one
- * action on a screen. Secondary is a quiet paper-2 fill, ghost is a text button, danger is outlined in red.
+ * action on a screen. Secondary is a quiet paper-2 fill, ghost is a text button, danger is outlined in red. `sm` is
+ * smaller in type and width only: every button is at least 44 tall.
  */
 export function Button({ label, variant = 'primary', icon, loading, size = 'md', disabled, onPress, style, hint, ...rest }: ButtonProps) {
   const { c } = useTheme()
+  const onFill = useContext(OnFill)
   const off = disabled || loading
-  const bg = { primary: c.accent, secondary: c.sunken, ghost: 'transparent', danger: 'transparent' }[variant]
-  const hover = { primary: c.accentSoft, secondary: c.sunken2, ghost: c.sunken, danger: c.dangerSoft }[variant]
+  const bg = { primary: c.accent, secondary: onFill ? c.bg : c.sunken, ghost: 'transparent', danger: 'transparent' }[variant]
+  const hover = { primary: c.accentSoft, secondary: c.sunken2, ghost: onFill ? c.sunken2 : c.sunken, danger: c.dangerSoft }[variant]
   const fg = { primary: c.accentInk, secondary: c.ink, ghost: c.ink, danger: c.danger }[variant]
-  const height = size === 'lg' ? 52 : size === 'sm' ? 36 : 48
+  const height = size === 'lg' ? 52 : size === 'sm' ? 44 : 48
   return (
     <Pressable
       role="button"
@@ -76,7 +89,7 @@ export function Button({ label, variant = 'primary', icon, loading, size = 'md',
       ]}
       {...rest}
     >
-      {loading ? <ActivityIndicator color={fg} /> : icon ? <Ionicons name={icon} size={size === 'sm' ? 15 : 17} color={fg} /> : null}
+      {loading ? <ActivityIndicator size="small" color={fg} /> : icon ? <Ionicons name={icon} size={size === 'sm' ? 15 : 17} color={fg} /> : null}
       <Text variant="micro" color={fg} style={{ fontSize: size === 'sm' ? 12 : 13, lineHeight: 17, letterSpacing: 0.13 }} numberOfLines={2}>
         {label}
       </Text>
@@ -84,95 +97,267 @@ export function Button({ label, variant = 'primary', icon, loading, size = 'md',
   )
 }
 
-export function Dot({ group, size = 8 }: { group: Group; size?: number }) {
-  const { c } = useTheme()
-  return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.group[group] }} />
+/** The site's arrow link: mono caps and an arrow. Takes the person somewhere; a button does something. */
+export function ArrowLink({ label, onPress, accessibilityLabel, style }: { label: string; onPress: () => void; accessibilityLabel?: string; style?: StyleProp<ViewStyle> }) {
+  return (
+    <Pressable
+      role="link"
+      accessibilityLabel={accessibilityLabel ?? label}
+      onPress={() => {
+        haptics.tap()
+        onPress()
+      }}
+      style={[{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }, style]}
+    >
+      {({ hovered, pressed }: { pressed: boolean; hovered?: boolean }) => (
+        <Text variant="micro" style={{ textDecorationLine: hovered || pressed ? 'underline' : 'none' }}>
+          {label} →
+        </Text>
+      )}
+    </Pressable>
+  )
 }
 
-export function Pill({ group, label }: { group: Group; label: string }) {
+/** Buttons and links that belong together, on one line where there is room. */
+export function Actions({ children }: { children: ReactNode }) {
+  return <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 10, rowGap: space.sm }}>{children}</View>
+}
+
+/**
+ * A part of a page: a hairline, the heading, then what belongs to it. On wide screens the heading stands in a column of
+ * its own, as on the site; on a phone it sits above.
+ */
+export function Section({ title, note, right, children, stacked }: { title: string; note?: ReactNode; right?: ReactNode; children?: ReactNode; /** Heading above the content at every width (tables that need the room). */ stacked?: boolean }) {
   const { c } = useTheme()
-  const color = c.group[group]
+  const { wide } = useLayout()
+  const beside = wide && !stacked
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.sm, paddingHorizontal: 8, paddingVertical: 3, backgroundColor: color + (c.scheme === 'dark' ? '26' : '17'), alignSelf: 'flex-start' }}>
-      <Dot group={group} size={7} />
-      <Text variant="caption" color={color} style={{ fontWeight: '600' }} numberOfLines={1}>
-        {label}
-      </Text>
+    <View style={{ borderTopWidth: 1, borderTopColor: c.line, paddingTop: space.lg, flexDirection: beside ? 'row' : 'column', columnGap: space.xxxl, rowGap: space.md }}>
+      <View style={beside ? { width: 240 } : { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: space.lg }}>
+        <View style={{ flexShrink: 1, gap: space.xs }}>
+          <Text variant="headline">{title}</Text>
+          {typeof note === 'string' ? (
+            <Text variant="caption" tone="muted">
+              {note}
+            </Text>
+          ) : (
+            note
+          )}
+        </View>
+        {right ? <View style={beside ? undefined : { marginTop: -10 }}>{right}</View> : null}
+      </View>
+      <View style={[{ gap: space.md }, beside && { flex: 1, minWidth: 0 }]}>{children}</View>
     </View>
   )
 }
 
-export function Chip({ label, icon, tone = 'neutral' }: { label: string; icon?: IconName; tone?: 'neutral' | 'good' | 'warn' | 'bad' }) {
+/**
+ * One line of a list: what it is, a quiet second line, and on the right a value, a control or an arrow. With `onPress`
+ * the whole line is the link. `last` drops the hairline.
+ */
+export function Row({
+  label,
+  detail,
+  value,
+  trailing,
+  onPress,
+  accessibilityLabel,
+  role = 'link',
+  checked,
+  last,
+  selectable,
+  children,
+}: {
+  label: string
+  detail?: ReactNode
+  /** Set in mono on the right: a date, a count, a state. */
+  value?: string
+  trailing?: ReactNode
+  onPress?: () => void
+  accessibilityLabel?: string
+  role?: 'link' | 'button' | 'radio'
+  /** For a `radio` line: is this the one picked. */
+  checked?: boolean
+  last?: boolean
+  selectable?: boolean
+  /** Under the text, inside the line: buttons, a disclosure. */
+  children?: ReactNode
+}) {
   const { c } = useTheme()
-  const color = { neutral: c.muted, good: c.group.removed, warn: c.warn, bad: c.danger }[tone]
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.sm, borderWidth: 1, borderColor: c.line, paddingHorizontal: 10, minHeight: 28, backgroundColor: c.surface, alignSelf: 'flex-start', maxWidth: '100%' }}>
-      {icon ? <Ionicons name={icon} size={13} color={color} /> : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
-      <Text variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
-        {label}
-      </Text>
-    </View>
-  )
-}
-
-/** Small uppercase label: roles, statuses. */
-export function Badge({ label, tone = 'neutral' }: { label: string; tone?: 'neutral' | 'brand' | 'warn' | 'good' }) {
-  const { c } = useTheme()
-  const fg = { neutral: c.muted, brand: c.brand, warn: c.warn, good: c.group.removed }[tone]
-  const bg = { neutral: c.sunken, brand: c.brandSoft, warn: c.sunken, good: c.sunken }[tone]
-  return (
-    <View style={{ borderRadius: radius.sm, paddingHorizontal: 7, paddingVertical: 2, backgroundColor: bg, alignSelf: 'flex-start' }}>
-      <Text variant="micro" color={fg} style={{ textTransform: 'uppercase' }} maxFontSizeMultiplier={1.4}>
-        {label}
-      </Text>
-    </View>
-  )
-}
-
-/** A round initial, for people. */
-export function Avatar({ name, size = 40, dependent }: { name: string; size?: number; dependent?: boolean }) {
-  const { c } = useTheme()
-  const initial = (name.trim()[0] ?? '?').toUpperCase()
-  return (
-    <View aria-hidden style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: dependent ? c.brandSoft : c.sunken, borderWidth: 1, borderColor: c.line, alignItems: 'center', justifyContent: 'center' }}>
-      <Text variant="headline" color={dependent ? c.brand : c.ink} style={{ fontSize: size * 0.44, lineHeight: size * 0.56 }} maxFontSizeMultiplier={1}>
-        {initial}
-      </Text>
-    </View>
-  )
-}
-
-/** Progress ring: share of contacted brokers that are now removed. */
-export function Ring({ value, total, size = 132, stroke = 10, children }: { value: number; total: number; size?: number; stroke?: number; children?: ReactNode }) {
-  const { c } = useTheme()
-  const r = (size - stroke) / 2
-  const circ = 2 * Math.PI * r
-  const share = total ? Math.min(1, value / total) : 0
-  return (
-    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Svg width={size} height={size} style={{ position: 'absolute', transform: [{ rotate: '-90deg' }] }}>
-        <Circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={c.sunken} strokeWidth={stroke} />
-        <Circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={c.group.removed} strokeWidth={stroke} strokeLinecap="round" strokeDasharray={`${circ} ${circ}`} strokeDashoffset={circ * (1 - share)} />
-      </Svg>
+  const body = (hot: boolean) => (
+    <View style={{ gap: space.md, paddingVertical: space.md, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+      <View style={{ flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' }}>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text variant="bodyStrong" selectable={selectable} style={{ textDecorationLine: hot ? 'underline' : 'none' }}>
+            {label}
+          </Text>
+          {typeof detail === 'string' ? (
+            <Text variant="caption" tone="muted">
+              {detail}
+            </Text>
+          ) : (
+            detail
+          )}
+        </View>
+        {value || onPress ? (
+          <Text variant="micro" tone="muted" style={{ lineHeight: 24 }}>
+            {value}
+            {onPress ? `${value ? '  ' : ''}→` : ''}
+          </Text>
+        ) : null}
+        {trailing}
+      </View>
       {children}
     </View>
   )
+  if (!onPress) return body(false)
+  return (
+    <Pressable
+      role={role}
+      {...(role === 'radio' ? { 'aria-checked': !!checked, accessibilityState: { checked: !!checked } } : {})}
+      accessibilityLabel={accessibilityLabel ?? (typeof detail === 'string' ? `${label}. ${detail}` : label)}
+      onPress={() => {
+        haptics.tap()
+        onPress()
+      }}
+    >
+      {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => body(pressed || !!hovered)}
+    </Pressable>
+  )
 }
 
-/** One bar split by group, in the dashboard's fixed group order. */
-export function StackBar({ counts, height = 10, onPick }: { counts: Partial<Record<Group, number>>; height?: number; onPick?: (g: Group) => void }) {
+/** A run of rows. The first and the last bring their own padding, so the list sits flush with what is around it. */
+export function Rows({ children }: { children: ReactNode }) {
+  return <View style={{ marginVertical: -space.md }}>{children}</View>
+}
+
+/** Facts as the site prints them: a mono label and its value, a hairline between. */
+export function Facts({ items, quiet }: { items: { k: string; v: ReactNode; tone?: 'danger' }[]; /** Fine print: smaller and muted, for an explanation someone opened. */ quiet?: boolean }) {
   const { c } = useTheme()
-  const total = GROUPS.reduce((n, g) => n + (counts[g.id] ?? 0), 0)
-  if (!total) return <View style={{ height, borderRadius: height, backgroundColor: c.sunken }} />
   return (
-    <View style={{ flexDirection: 'row', height, gap: 2, borderRadius: height, overflow: 'hidden' }} accessibilityLabel={GROUPS.filter((g) => counts[g.id]).map((g) => `${g.label} ${counts[g.id]}`).join(', ')}>
-      {GROUPS.filter((g) => counts[g.id]).map((g) => (
-        <Pressable key={g.id} onPress={onPress(onPick, g.id)} style={{ flex: counts[g.id], minWidth: 4, backgroundColor: c.group[g.id] }} accessibilityLabel={`${g.label}: ${counts[g.id]}`} role="button" />
+    <View role="list">
+      {items.map((x, i) => (
+        <View key={x.k} role="listitem" style={{ flexDirection: 'row', alignItems: 'baseline', gap: space.lg, paddingVertical: quiet ? space.sm : 10, borderTopWidth: i ? 1 : 0, borderTopColor: c.line }}>
+          <Text variant="micro" tone="muted" style={{ width: quiet ? 84 : 112 }}>
+            {x.k}
+          </Text>
+          {typeof x.v === 'string' ? (
+            <Text variant={quiet ? 'caption' : 'callout'} tone={quiet ? 'muted' : 'ink'} style={{ flex: 1 }} color={x.tone === 'danger' ? c.danger : undefined}>
+              {x.v}
+            </Text>
+          ) : (
+            <View style={{ flex: 1 }}>{x.v}</View>
+          )}
+        </View>
       ))}
     </View>
   )
 }
-const onPress = (fn: ((g: Group) => void) | undefined, g: Group) => (fn ? () => fn(g) : undefined)
+
+/** A plain list: the site's short dash, then the words. */
+export function Dashes({ items }: { items: string[] }) {
+  const { c } = useTheme()
+  return (
+    <View style={{ gap: 10 }} role="list">
+      {items.map((x) => (
+        <View key={x} style={{ flexDirection: 'row', gap: 10 }} role="listitem">
+          <View aria-hidden style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.faint }} />
+          <Text variant="callout" tone="muted" style={{ flex: 1 }}>
+            {x}
+          </Text>
+        </View>
+      ))}
+    </View>
+  )
+}
+
+export function Dot({ group, size = 6, color }: { group?: Group; size?: number; color?: string }) {
+  const { c } = useTheme()
+  return <View aria-hidden style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color ?? (group ? c.group[group] : c.brand) }} />
+}
+
+/** A dot that breathes while something is under way. Still when motion is reduced. */
+export function PulseDot({ color, on = true, size = 6 }: { color?: string; on?: boolean; size?: number }) {
+  const { c } = useTheme()
+  const reduced = useReducedMotion()
+  const pulse = useSharedValue(1)
+  useEffect(() => {
+    pulse.value = on && !reduced ? withRepeat(withTiming(0.25, { duration: 700 }), -1, true) : 1
+  }, [on, reduced, pulse])
+  const style = useAnimatedStyle(() => ({ opacity: pulse.value }))
+  return <Animated.View style={[{ width: size, height: size, borderRadius: size / 2, backgroundColor: color ?? c.brand }, style]} />
+}
+
+type Tone4 = 'neutral' | 'good' | 'warn' | 'bad'
+
+/** A state: a dot in its colour and the words in mono. The words carry the meaning, so colour is never alone. */
+function State({ color, label, lines }: { color: string; label: string; lines?: number }) {
+  return (
+    <View style={{ flexDirection: 'row', gap: 8, alignSelf: 'flex-start', maxWidth: '100%', flexShrink: 1 }}>
+      <View style={{ height: 16, justifyContent: 'center' }}>
+        <Dot color={color} />
+      </View>
+      <Text variant="micro" tone="muted" style={{ flexShrink: 1 }} numberOfLines={lines}>
+        {label}
+      </Text>
+    </View>
+  )
+}
+
+/** Where a request stands. */
+export function Pill({ group, label }: { group: Group; label: string }) {
+  const { c } = useTheme()
+  return <State color={c.group[group]} label={label} lines={1} />
+}
+
+/** A result, in the tone it deserves. */
+export function Chip({ label, tone = 'neutral' }: { label: string; tone?: Tone4 }) {
+  const { c } = useTheme()
+  return <State color={{ neutral: c.faint, good: c.group.removed, warn: c.brand, bad: c.danger }[tone]} label={label} />
+}
+
+/** Facts on one mono line: "Email · acxiom.com · req-1a2b3c4d". The reference is set in sepia, as everywhere. */
+export function Meta({ items, reference }: { items: (string | null | undefined | false)[]; reference?: string }) {
+  const { c } = useTheme()
+  const words = items.filter(Boolean) as string[]
+  return (
+    <Text variant="mono" tone="muted" selectable>
+      {words.join('  ·  ')}
+      {reference ? (
+        <Text variant="mono" color={c.brand}>
+          {words.length ? '  ·  ' : ''}
+          {reference}
+        </Text>
+      ) : null}
+    </Text>
+  )
+}
+
+/** A small mono tag, for the rare word that has to stand out in a line: "Your plan", "Coming soon". */
+export function Badge({ label }: { label: string }) {
+  const { c } = useTheme()
+  return (
+    <View style={{ borderRadius: 3, paddingHorizontal: 6, paddingVertical: 1, backgroundColor: c.sunken, alignSelf: 'flex-start' }}>
+      <Text variant="micro" tone="muted" maxFontSizeMultiplier={1.4}>
+        {label}
+      </Text>
+    </View>
+  )
+}
+
+/** One bar split by group, in the dashboard's fixed group order. The counts stand next to it as text. */
+export function StackBar({ counts, height = 12 }: { counts: Partial<Record<Group, number>>; height?: number }) {
+  const { c } = useTheme()
+  const groups = GROUPS.filter((g) => counts[g.id])
+  if (!groups.length) return <View style={{ height, borderRadius: 2, backgroundColor: c.sunken }} />
+  return (
+    <View role="img" style={{ flexDirection: 'row', height, gap: 2, borderRadius: 2, overflow: 'hidden' }} accessibilityLabel={groups.map((g) => `${g.label} ${counts[g.id]}`).join(', ')}>
+      {groups.map((g) => (
+        <View key={g.id} style={{ flex: counts[g.id], minWidth: 3, backgroundColor: g.id === 'queued' ? c.sunken2 : c.group[g.id] }} />
+      ))}
+    </View>
+  )
+}
 
 export function SectionTitle({ title, note, right }: { title: string; note?: string; right?: ReactNode }) {
   return (
@@ -191,6 +376,9 @@ export function SectionTitle({ title, note, right }: { title: string; note?: str
 }
 
 let fieldSeq = 0
+
+/** Web only: react-native-web passes it through; native ignores it. */
+export const NO_OUTLINE = { outlineStyle: 'none' } as object
 
 export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps & { label: string; error?: string | null; help?: string; dark?: boolean }>(function Field({ label, error, help, style, onFocus, onBlur, ...rest }, ref) {
   const { c } = useTheme()
@@ -221,7 +409,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
             fontFamily: fonts.regular,
             fontWeight: 'normal',
             color: c.ink,
-            backgroundColor: c.surface,
+            backgroundColor: c.bg,
             borderColor: error ? c.danger : focused ? c.ink : c.lineStrong,
             borderWidth: focused ? 2 : 1,
             borderRadius: radius.md,
@@ -229,6 +417,8 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
             minHeight: 52,
             fontSize: 17,
           },
+          // The border already shows focus, in ink: no second ring from the browser.
+          NO_OUTLINE,
           style,
         ]}
         {...rest}
@@ -238,7 +428,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
           {error}
         </Text>
       ) : help ? (
-        <Text variant="caption" tone="faint">
+        <Text variant="caption" tone="muted">
           {help}
         </Text>
       ) : null}
@@ -273,7 +463,7 @@ export function Checkbox({ checked, onChange, children, label }: { checked: bool
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; label: string }) {
   const { c } = useTheme()
   return (
-    <View role="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', gap: 4, padding: 3, borderRadius: radius.md, backgroundColor: c.sunken, alignSelf: 'flex-start', flexWrap: 'wrap' }}>
+    <View role="radiogroup" accessibilityLabel={label} style={{ flexDirection: 'row', padding: 3, borderRadius: radius.md, backgroundColor: c.sunken, alignSelf: 'flex-start', flexWrap: 'wrap' }}>
       {options.map((o) => {
         const on = o.id === value
         return (
@@ -286,15 +476,38 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
               haptics.select()
               onChange(o.id)
             }}
-            style={{ paddingHorizontal: space.md, minHeight: 34, justifyContent: 'center', borderRadius: radius.sm, backgroundColor: on ? c.bg : 'transparent', borderWidth: on ? 1 : 0, borderColor: c.line }}
+            style={{ paddingHorizontal: space.lg, minHeight: 44, justifyContent: 'center', borderRadius: radius.sm, backgroundColor: on ? c.bg : 'transparent' }}
           >
-            <Text variant="caption" tone={on ? 'ink' : 'muted'} style={{ fontWeight: '600' }}>
+            <Text variant="micro" tone={on ? 'ink' : 'muted'}>
               {o.label}
             </Text>
           </Pressable>
         )
       })}
     </View>
+  )
+}
+
+/** On or off. The app's own switch: the platform's is a round, shadowed thing that belongs to another design. */
+export function Toggle({ value, onChange, disabled, label }: { value: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
+  const { c } = useTheme()
+  return (
+    <Pressable
+      role="switch"
+      aria-checked={value}
+      accessibilityState={{ checked: value, disabled: !!disabled }}
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={() => {
+        haptics.select()
+        onChange(!value)
+      }}
+      style={{ width: 48, height: 44, marginVertical: -10, justifyContent: 'center', opacity: disabled ? 0.42 : 1 }}
+    >
+      <View style={{ width: 48, height: 26, borderRadius: radius.sm, padding: 3, backgroundColor: value ? c.ink : c.bg, borderWidth: 1, borderColor: value ? c.ink : c.muted, alignItems: value ? 'flex-end' : 'flex-start' }}>
+        <View style={{ width: 20, height: 18, borderRadius: 2, backgroundColor: value ? c.bg : c.muted }} />
+      </View>
+    </Pressable>
   )
 }
 
@@ -306,8 +519,11 @@ export function Divider() {
 export function Loading({ label = 'Loading' }: { label?: string }) {
   const { c } = useTheme()
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxl, gap: space.md, backgroundColor: c.bg }} accessibilityLabel={label} role="progressbar">
-      <ActivityIndicator color={c.brand} />
+    <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: space.xxl, gap: 10, backgroundColor: c.bg }} accessibilityLabel={label} role="progressbar">
+      <PulseDot />
+      <Text variant="micro" tone="muted">
+        {label}
+      </Text>
     </View>
   )
 }
@@ -315,30 +531,35 @@ export function Loading({ label = 'Loading' }: { label?: string }) {
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const message = error instanceof Error ? error.message : 'Something went wrong.'
   return (
-    <Card style={{ alignItems: 'flex-start', gap: space.md }}>
+    <Notice tone="danger" action={onRetry ? <Button label="Try again" variant="secondary" size="sm" onPress={onRetry} style={{ alignSelf: 'flex-start' }} /> : undefined}>
       <Text variant="bodyStrong">Couldn't load this</Text>
-      <Text tone="muted">{message}</Text>
-      {onRetry ? <Button label="Try again" variant="secondary" size="sm" icon="refresh" onPress={onRetry} /> : null}
-    </Card>
+      <Text variant="callout" tone="muted">
+        {message}
+      </Text>
+    </Notice>
   )
 }
 
 /** Plain words, also when written as "text {value} text" (which React hands over as a list of pieces). */
 const isText = (node: ReactNode): boolean => typeof node === 'string' || typeof node === 'number' || (Array.isArray(node) && node.every((x) => x == null || typeof x === 'boolean' || isText(x)))
 
-/** An inline notice: info (sepia) or warning. Text given directly is set in the app's type, never left bare. */
-export function Notice({ children, icon = 'information-circle-outline', tone = 'brand', action }: { children: ReactNode; icon?: IconName; tone?: 'brand' | 'warn' | 'danger'; action?: ReactNode }) {
+/**
+ * An inline notice, on paper-2 with a dot in its tone: sepia for a note or a warning, red for a failure. Text given
+ * directly is set in the app's type, never left bare. (`icon` is accepted and not drawn: the dot says it.)
+ */
+export function Notice({ children, tone = 'brand', action }: { children: ReactNode; icon?: IconName; tone?: 'brand' | 'warn' | 'danger'; action?: ReactNode }) {
   const { c } = useTheme()
-  const fg = { brand: c.brand, warn: c.warn, danger: c.danger }[tone]
-  // Outlined, not filled: its button is filled in the same quiet tone and would disappear on it.
-  const bg = { brand: c.brandSoft, warn: c.surface, danger: c.dangerSoft }[tone]
   return (
-    <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start', padding: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, borderWidth: 1, borderColor: tone === 'warn' ? c.lineStrong : bg, backgroundColor: bg }} role={tone === 'danger' ? 'alert' : undefined}>
-      <Ionicons name={icon} size={20} color={fg} style={{ marginTop: 2 }} />
-      <View style={{ flex: 1, gap: space.sm }}>
-        {isText(children) ? <Text variant="callout">{children}</Text> : children}
-        {action}
+    <OnFill.Provider value>
+      <View style={{ flexDirection: 'row', gap: 10, padding: space.lg, borderRadius: radius.md, backgroundColor: c.sunken }} role={tone === 'danger' ? 'alert' : undefined}>
+        <View style={{ height: 22, justifyContent: 'center' }}>
+          <Dot color={tone === 'danger' ? c.danger : c.brand} />
+        </View>
+        <View style={{ flex: 1, gap: space.md }}>
+          <View style={{ gap: space.xs }}>{isText(children) ? <Text variant="callout">{children}</Text> : children}</View>
+          {action}
+        </View>
       </View>
-    </View>
+    </OnFill.Provider>
   )
 }

@@ -4,7 +4,7 @@ import { useDashboard, type ActivityItem } from '../../src/api'
 import { ActivityRow, AgentStatus } from '../../src/components/dashboard'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Card, ErrorState, Loading } from '../../src/components/ui'
+import { ErrorState, Loading, Rows, Section } from '../../src/components/ui'
 import { Sepia } from '../../src/guide/Sepia'
 import { dayLabel } from '../../src/lib/format'
 import { space } from '../../src/theme/tokens'
@@ -25,27 +25,22 @@ export default function Activity() {
 
   if (q.isPending) return <Loading label="Loading activity" />
   return (
-    <Screen title="Activity" subtitle="Everything your agent and the brokers did" onRefresh={() => q.refetch()} width="column" right={q.data ? <AgentStatus agent={q.data.agent} /> : undefined}>
+    <Screen title="Activity" subtitle="Everything your agent and the brokers did." onRefresh={() => q.refetch()} width="column" right={q.data ? <AgentStatus agent={q.data.agent} /> : undefined}>
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
       {days.length === 0 && !q.error ? (
-        <Card style={{ alignItems: 'center', gap: space.md, paddingVertical: space.xxl }}>
-          <Sepia pose="thinking" size={110} />
-          <Text tone="muted" center>
-            Nothing yet. Your agent's first moves will show up here.
-          </Text>
-        </Card>
+        <View style={{ alignItems: 'flex-start', gap: space.md, paddingTop: space.lg }}>
+          <Sepia pose="sleeping" size={96} />
+          <Text tone="muted">Nothing yet. Your agent's first moves will show up here.</Text>
+        </View>
       ) : null}
       {days.map((d) => (
-        <View key={d.label} style={{ gap: space.sm }}>
-          <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }} role="heading">
-            {d.label}
-          </Text>
-          <Card style={{ paddingVertical: space.sm }}>
-            {d.items.map((item) => (
-              <ActivityRow key={item.id} item={item} />
+        <Section key={d.label} title={d.label}>
+          <Rows>
+            {d.items.map((item, i) => (
+              <ActivityRow key={item.id} item={item} last={i === d.items.length - 1} />
             ))}
-          </Card>
-        </View>
+          </Rows>
+        </Section>
       ))}
     </Screen>
   )

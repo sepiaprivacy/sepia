@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { useColorScheme, useWindowDimensions } from 'react-native'
+import { Platform, useColorScheme, useWindowDimensions } from 'react-native'
 import { kv } from '../lib/storage'
 import { breakpoints, dark, light, type Palette } from './tokens'
 
@@ -31,6 +31,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       },
     }
   }, [pref, system])
+  useEffect(() => {
+    // The browser's own parts follow the app's scheme, not the system's: scrollbars, form controls, the focus ring and
+    // selection (public/index.html).
+    if (Platform.OS !== 'web') return
+    const root = globalThis.document?.documentElement
+    root?.style.setProperty('color-scheme', value.c.scheme)
+    root?.style.setProperty('--sepia', value.c.brand)
+    root?.style.setProperty('--paper', value.c.bg)
+  }, [value.c])
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
 }
 
