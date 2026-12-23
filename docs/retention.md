@@ -41,6 +41,8 @@ The retention job runs every day at 07:20 UTC (`pnpm --filter @sepia/api ops ret
 | What | Kept for | Then |
 |---|---|---|
 | A listing the person said is **not them** (it describes a stranger): name, age, places, relatives, phones, address of the page, screenshot | At once, when the person says so. The daily run also empties any that an older release left, 7 days after the answer (`RETENTION_REJECTED_LISTING_DAYS`) | Emptied. Only a keyed hash of the page address, and digests of its phones and relatives that cannot be read back, stay, so a later scan recognises the page and does not ask again. A later scan stores nothing about it either. |
+| A listing that is **possibly** the person, never answered and not found again by a scan | 35 days after it was last seen (checked daily) | Deleted with its screenshot. Its question is closed and keeps none of its text. |
+| A listing the person's own details **rule out** (another age, say) | Until the next scan of that site, 35 days after it was last seen at most | Not shown or counted from the moment the detail is saved. Kept so that correcting a mistyped detail brings it back. Then deleted, as above. |
 | Screenshots of search **results pages** (they show everyone with a similar name) | 30 days (`RETENTION_RESULTS_SCREENSHOT_DAYS`) | Deleted. That the site was searched, and the outcome, stay. |
 | An older screenshot of the person's own listing | until the next scan takes a new one | Replaced: one screenshot per listing. |
 | Amazon's original of an inbound email (SES writes it to its own bucket before the API sees it) | until the API has handled the message, usually seconds | Deleted by the API. Mail for a deleted account or for an address nobody has is deleted the same way and never stored. |
@@ -65,7 +67,6 @@ The retention job runs every day at 07:20 UTC (`pnpm --filter @sepia/api ops ret
 
 ## Not limited yet
 
-- A **possible** listing the person never answered stays, with its details and screenshot, until they answer or
-  delete the account. It may describe a stranger. Deciding when an unanswered question lapses is a product decision
-  that has not been made.
+- A listing that is **likely** the person ("Found you") and never answered stays, with its details and screenshot, until
+  they answer or delete the account.
 - The marketing waitlist keeps an email address until the person signs up or asks to be removed.

@@ -11,7 +11,7 @@ import { applyEffects, applyTransition, bounceRequest, describeOutcomes, isDeadR
 import { linkLadder, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
 import { afterOutage, fillOnce, linksIn, markStuck, pickLinks, runConfirm, runForm, waitWords } from './forms.ts'
 import { AWAITING_MAIL, checkPick, handoffTask, identifyFacts, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE, type AgentListing, type PickCheck } from './people-search.ts'
-import { applyReply, browserGate, computeDue, describeDue, effectContext, filedOnHold, fileReply, formatInbox, formatPeopleSearchMail, gateRefusal, iso, optOutDue, quoteProblem, stopped, STOPPED, type InboxItem, type Turn } from './turn.ts'
+import { applyReply, browserGate, computeDue, describeDue, effectContext, filedOnHold, fileReply, formatInbox, formatPeopleSearchMail, gateRefusal, iso, optOutDue, optOutsHeld, quoteProblem, stopped, STOPPED, type InboxItem, type Turn } from './turn.ts'
 
 export { FORM_GOAL, VERIFY_GOAL, linksIn } from './forms.ts'
 export { STOPPED } from './turn.ts'
@@ -446,6 +446,7 @@ const peopleSearchOptOut = browserTool({
     if (!s.getListing || !s.peopleSearchMode || !s.setListingStatus || !s.addOptOutRun || !s.setListingTask) return fail('People-search is not available here.')
     const mode = await s.peopleSearchMode(turn.userId)
     if (mode === 'dry_run') return fail('People-search is in dry-run mode: nothing is submitted.', 'Held a people-search opt-out: dry-run mode.')
+    if (optOutsHeld(turn)) return fail('Opt-outs are held until the customer approves the first letters. Nothing was submitted.', 'People-search opt-out held: waiting for you to approve the first letters.')
     const listing = await s.getListing(turn.userId, listingId)
     if (!listing) return fail(`No listing ${listingId}.`)
     const site = getSite(listing.siteId)

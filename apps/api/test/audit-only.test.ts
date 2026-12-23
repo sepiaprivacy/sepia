@@ -3,20 +3,25 @@
 // driver or the browser. The same data then carries on as a full install.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import type { Dashboard, Me, PeopleSearchReport, SearchCandidate } from '@sepia/contracts'
+import { PROFILE_ROUTES, type Dashboard, type FirstLetters, type Me, type PeopleSearchReport, type SearchCandidate } from '@sepia/contracts'
+import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { startRuntime } from '../src/runtime.ts'
-import { scanSites, scheduleScans, startScan } from '../src/people-search.ts'
+import { answerListing, runScan, scanSites, scheduleScans, startScan } from '../src/people-search.ts'
 import { createDeps, ensureLocalUser, LOCAL_USER_ID } from '../src/wiring.ts'
 import { StubMailDriver } from '../src/stubs.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const phoneSite = 'https://www.411.com/' // its opt-out needs a phone call
+const formSite = 'https://www.spokeo.com/' // Sepia can send this one itself
 const cand = (over: Partial<SearchCandidate>): SearchCandidate => ({ listingUrl: 'https://www.411.com/person-search/p1', name: 'Jordan Testperson', age: 38, locations: ['Oakland, CA'], relatives: [], phones: [], screenshot: null, ...over })
 
 describe.skipIf(!DATABASE_URL)('audit only', () => {
   let h: Harness
-  const browser = createFakeBrowser(undefined, (req) => (req.url.startsWith(phoneSite) ? { outcome: 'found', steps: 0, candidates: [cand({})] } : { outcome: 'none', steps: 0 }))
+  const browser = createFakeBrowser(undefined, (req) => {
+    if (req.url.startsWith(phoneSite)) return { outcome: 'found', steps: 0, candidates: [cand({})] }
+    return { outcome: 'none', steps: 0 }
+  })
   // Everything a full install would have is set: the one setting must win over all of it. No SMTP_* at all.
   const env = { AUDIT_ONLY: '1', SELF_MAILBOX: '', PEOPLE_SEARCH_MODE: 'approve', PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', OPENROUTER_API_KEY: 'x' }
 
@@ -120,5 +125,59 @@ describe.skipIf(!DATABASE_URL)('audit only', () => {
     } finally {
       await full.close()
     }
+  })
+})
+
+describe.skipIf(!DATABASE_URL)('from an audit to the full install', () => {
+  let h: Harness
+  afterAll(async () => {
+    await h?.close()
+  })
+
+  it('"Yes, that\'s me" given in the audit sends no opt-out until the person approves, and then it does', async () => {
+    const browser = createFakeBrowser(undefined, (req) => {
+      const at = [formSite, phoneSite].find((s) => req.url.startsWith(s))
+      return at ? { outcome: 'found', steps: 0, candidates: [cand({ listingUrl: `${at}jordan-testperson/p2` })] } : { outcome: 'none', steps: 0 }
+    })
+    h = await setup('self', { browser, env: { PEOPLE_SEARCH_MODE: 'approve', PEOPLE_SEARCH_RETRY_DELAY_MS: '0' } })
+    await ensureLocalUser(h.deps)
+    await h.deps.store.updateCustomer(LOCAL_USER_ID, { legalName: 'Jordan Testperson', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+    // The audit, on the same data. Its runtime is not started, so every job below is the full install's.
+    const audit = createDeps({ ...h.deps.env.raw, AUDIT_ONLY: '1' }, { browser, harness: null, log: h.deps.log })
+    try {
+      const sites = ['spokeo', '411']
+      await runScan(audit, { userId: LOCAL_USER_ID, scanId: await audit.store.createScan(LOCAL_USER_ID, { trigger: 'audit', mode: 'approve', sitesTotal: 2 }), siteIds: sites, audit: true })
+      for (const l of await audit.store.listListings(LOCAL_USER_ID)) await answerListing(audit, LOCAL_USER_ID, l.id, true)
+    } finally {
+      await audit.close()
+    }
+    const confirmed = async () => (await h.deps.store.listListings(LOCAL_USER_ID, ['confirmed'])).map((l) => l.siteId).sort()
+    expect(await confirmed()).toEqual(['411', 'spokeo'])
+
+    // The full install, before anybody opened the app: the daily tick, and a turn that was already in the queue.
+    const drain = async () => {
+      for (let i = 0; i < 5; i++) {
+        await h.deps.jobs.drain('people-search-scan')
+        await h.deps.jobs.drain('agent-turn')
+      }
+    }
+    const last = (await h.deps.store.latestScan(LOCAL_USER_ID))!
+    await scheduleScans(h.deps, last.startedAt + 31 * 86_400_000)
+    await h.deps.jobs.enqueueTurn(LOCAL_USER_ID, { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE })
+    await drain()
+    expect((await h.deps.store.latestScan(LOCAL_USER_ID))!.id).not.toBe(last.id)
+    expect(h.agent.calls).toEqual([])
+    expect(await confirmed()).toEqual(['411', 'spokeo'])
+
+    // The card and the approval screen say what else the approval starts. 411.com needs a phone call: not counted.
+    await h.call('GET', '/api/me')
+    const card = (await h.call<Dashboard>('GET', '/api/dashboard')).json.tasks.find((t) => t.kind === 'approve_first_letters')!
+    expect(card.body).toContain('This also starts the opt-out for the listing you said is you.')
+    expect((await h.call<FirstLetters>('GET', PROFILE_ROUTES.firstLetters.split(' ')[1]!)).json.optOuts).toBe(1)
+
+    expect((await h.call('POST', '/api/onboarding/approve')).status).toBe(200)
+    await h.waitForTurn((c) => c.trigger.type === 'user' && c.trigger.note === PEOPLE_SEARCH_TURN_NOTE)
+    await drain()
+    expect(h.agent.calls.filter((c) => c.trigger.type === 'user')).toHaveLength(1)
   })
 })

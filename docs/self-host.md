@@ -61,9 +61,11 @@ Seven sites are not all of them, and "not found" does not prove you are not list
 
 **When you want them to remove you**
 
-Fill in a mailbox and a model in `.env` (steps 1 to 3 below), then run `scripts/dev.sh --self`. It is the same install:
-your details, listings and answers stay. **Listings you said are you then get their opt-out sent**, where Sepia can do
-that. `scripts/dev.sh --audit` turns everything but the search off again.
+Fill in a mailbox and a model in `.env` (steps 1 to 3 below), then run `scripts/dev.sh --self --own-browser` (or
+`--self` for the browser inside Docker). It is the same install: your details, listings and answers stay. Nothing goes
+out before you approve the first letters in the app. **Your approval also starts the opt-outs for the listings you said
+are you**, where Sepia can send one. If you had approved before you switched to an audit, they start at once.
+`scripts/dev.sh --audit` turns everything but the search off again.
 
 To stop, run `scripts/dev.sh --down`. To remove it, see [Removing everything](#removing-everything).
 
@@ -217,7 +219,8 @@ here: an opt-out for the wrong person removes a stranger's listing, not yours. T
 year, other names, past cities, relatives, phone numbers) exist to tell namesakes apart.
 
 With `approve`, each listing you confirm with "Yes, that's me" gets its opt-out form submitted, the site's
-confirmation email is opened, and a later scan reads the listing's own page. A listing is shown as gone only when
+confirmation email is opened, and a later scan reads the listing's own page. This starts once you have approved the
+first letters; until then your answer is kept. A listing is shown as gone only when
 that page says the record is no longer there. Opt-out forms need a model (`OPENROUTER_API_KEY` or `MODEL_BASE_URL`);
 the search on the sites plain code can read does not. Where a site's form lists several people who could be you, or
 nothing shows which record the form acted on, Sepia stops and asks instead of guessing.

@@ -13,7 +13,7 @@ import { mailPolled } from './mail-health.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { releaseHeldTurns, runOpsCheck } from './ops.ts'
 import { runRetention } from './retention.ts'
-import { runScan, scheduleScans } from './people-search.ts'
+import { awaitsApproval, runScan, scheduleScans } from './people-search.ts'
 import { QUEUES, type ScanJobData, type TurnJob } from './jobs.ts'
 import type { Deps } from './wiring.ts'
 
@@ -131,8 +131,9 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   // mail still runs a turn, and that turn only files it: unverified mail is set aside for the person, a broker's
   // answer is recorded (the agent refuses every step that sends).
   if (trigger.type !== 'inbound' && !(await removalAccess(deps, userId)).removal) return deps.log.info('turn skipped: no plan', { userId, trigger: trigger.type })
-  // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still checks).
-  const peopleSearch = trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
+  // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still
+  // checks). Not for opt-outs in self mode: nothing was signed there, so they wait for the approval too.
+  const peopleSearch = !awaitsApproval(deps, customer) && trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
   if (!customer.firstLettersApprovedAt && trigger.type !== 'inbound' && !peopleSearch) return deps.log.info('turn skipped: not approved', { userId, trigger: trigger.type })
 
   const ran = await withLock(deps, `sepia-turn:${userId}`, async (signal) => {

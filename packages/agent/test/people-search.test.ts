@@ -588,3 +588,16 @@ describe('people-search confirmation email', () => {
     void DAY
   })
 })
+
+describe('self mode, before the first letters are approved', () => {
+  // Mail can start a turn then. Nothing was signed, so an opt-out waits for the approval like the letters do.
+  it.each([['self', 0], ['cloud', 1]] as const)('MODE=%s: opt-outs submitted by such a turn: %i', async (MODE, sent) => {
+    const s = setup({ env: { MODE } })
+    s.store.modes.set(USER, 'approve')
+    const id = withListing(s)
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    await s.runner.runTurn(USER, { type: 'user', note: 'go' })
+    expect(s.browser.calls).toHaveLength(sent)
+    if (!sent) expect(s.store.listings[0]).toMatchObject({ status: 'confirmed', attempts: 0 })
+  })
+})
