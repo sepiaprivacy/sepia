@@ -15,10 +15,10 @@ import { WAITLIST } from '../lib/site'
 <style>
   .wld {
     border: 0; padding: 0; margin: auto; width: min(calc(100% - 24px), 660px); max-width: none; max-height: calc(100dvh - 24px);
-    background: #f7f5f0; color: var(--ink); border-radius: 6px; overflow: auto; overscroll-behavior: contain;
-    box-shadow: 0 0 0 1px rgb(241 238 231 / 0.16), 0 40px 90px -30px rgb(20 16 13 / 0.7);
+    background: var(--paper); color: var(--ink); border-radius: 6px; overflow: auto; overscroll-behavior: contain;
+    box-shadow: 0 0 0 1px rgb(241 238 231 / 0.16);
   }
-  .wld::backdrop { background: rgb(31 27 24 / 0.62); }
+  .wld::backdrop { background: rgb(31 27 24 / 0.72); }
 
   /* Phones: sit near the top, so the keyboard never covers the field. */
   @media (max-width: 599px) { .wld { margin-top: 12px; } }
