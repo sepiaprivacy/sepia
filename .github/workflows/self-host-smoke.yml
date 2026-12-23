@@ -1,5 +1,5 @@
-# The self-host path, from a clean checkout: scripts/dev.sh --self against a throwaway mail server, setup through
-# the API, health. This is the check that was missing when self mode could not start in Docker at all.
+# The self-host path, from a clean checkout: scripts/dev.sh --audit with nothing filled in, then the same install with
+# scripts/dev.sh --self against a throwaway mail server, setup through the API, health. This is the check that was missing when self mode could not start in Docker at all.
 name: self-host-smoke
 
 on:

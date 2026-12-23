@@ -3,20 +3,22 @@
 #   scripts/smoke-self.sh            bring it up, run the checks, take it down again
 #   KEEP=1 scripts/smoke-self.sh     leave it running afterwards, to look around
 #   SMOKE_OWN_BROWSER=1 scripts/smoke-self.sh   start with --own-browser (needs uv) and check the API reaches it;
-#                                               leaves out 6 and 7 below, because that browser can reach the internet
+#                                               leaves out 7 and 8 below, because that browser can reach the internet
 #
 # What it proves:
 #   1. `scripts/dev.sh --self` creates .env, stops and names the settings that are missing.
-#   2. With a mailbox filled in, the same command builds and starts the self profile and the API answers.
-#   3. The API refuses callers that are not its own app: no token, another site's Origin, another Host.
-#   4. Setup works through the API: profile, then an address confirmed by an email that really goes out over SMTP
+#   2. `scripts/dev.sh --audit` starts with nothing filled in, runs an audit, and can send nothing: the routes refuse,
+#      no draft letter exists, nothing reaches the mail server.
+#   3. With a mailbox filled in, `--self` turns that same install, with its data, into the full one, and the API answers.
+#   4. The API refuses callers that are not its own app: no token, another site's Origin, another Host.
+#   5. Setup works through the API: profile, then an address confirmed by an email that really goes out over SMTP
 #      and is really read back over IMAP, up to the "Approve your first letters" card.
-#   5. The mailbox check reports the mailbox as working, the web app is served and carries the local token, and
+#   6. The mailbox check reports the mailbox as working, the web app is served and carries the local token, and
 #      the browser container holds none of the secrets, refuses private addresses and refuses other host names.
-#   6. After approval the day's letters go out over SMTP. A broker's answer to one is read back over IMAP, read by the
+#   7. After approval the day's letters go out over SMTP. A broker's answer to one is read back over IMAP, read by the
 #      model behind MODEL_BASE_URL and recorded, and the request closes. Private mail in the same mailbox is ignored.
-#   7. Stopping and starting again keeps the data, and the next agent turn sends no letter twice.
-#   8. The documented removal leaves no container, volume or image behind.
+#   8. Stopping and starting again keeps the data, and the next agent turn sends no letter twice.
+#   9. The documented removal leaves no container, volume or image behind.
 #
 # What it never does: reach a broker, a people-search site or a model provider. The API and browser containers cannot
 # look up any name on the internet (scripts/smoke/compose.yml), which is checked before the letters are approved;
@@ -134,8 +136,32 @@ TOKEN="$(grep -E '^SELF_API_TOKEN=' .env | cut -d= -f2-)"
 [ "${#TOKEN}" -ge 32 ] || fail "no local token was generated"
 pass "a local token was generated"
 
-# ── 2. fill in a mailbox (the throwaway server) and start ────────────────────────────────────────
-say "2. Start with a mailbox"
+# ── 2. an audit, with nothing filled in ──────────────────────────────────────────────────────────
+# With the browser inside Docker, never one on this computer: that one could reach the sites. This one cannot look up
+# any name (checked first), so every search ends without an answer. What is tested is that the audit runs without a
+# mailbox or a model, ends, and leaves nothing sent.
+say "2. Audit only"
+audit="$(scripts/dev.sh --audit --docker-browser 2>&1)" || fail "scripts/dev.sh --audit did not start: $(printf '%s' "$audit" | tail -n 20)"
+expect "starts with no mailbox and no model" "$audit" "*Sepia is running, as an audit only*Nothing is sent or submitted*"
+expect "the browser container cannot look up names on the internet" "$(docker compose --profile self exec -T browser sh -c 'getent hosts localhost >/dev/null || echo broken; getent hosts example.com >/dev/null && echo CAN || echo cannot')" cannot
+expect "health says it is an audit, and claims no mailbox" "$(curl -fsS "$API/api/health")" '*"ok":true*"mode":"self"*"auditOnly":true*'
+expect "a name and a place are enough" "$(api POST /api/onboarding/profile '{"legalName":"Jordan Lee","jurisdiction":"us-ca","city":"Oakland","region":"CA"}')" '200 *"auditOnly":true*"mailbox":null*'
+expect "optional details are saved" "$(api POST /api/people-search/hints '{"birthYear":1980}')" '200 *"ok":true*'
+expect "the audit starts" "$(api POST /api/people-search/scan)" '200 *"status":"running","trigger":"audit"*'
+report=""
+for _ in $(seq 1 120); do
+  report="$(api GET /api/people-search)"
+  case "$report" in *'"status":"running"'*) sleep 2 ;; *) break ;; esac
+done
+expect "the audit ends, and every site that did not answer is said to be unread" "$report" '200 *"status":"done","trigger":"audit"*"status":"error"*'
+expect "approving letters is refused, with what to do instead" "$(api POST /api/onboarding/approve)" '409 *scripts/dev.sh --self*'
+expect "adding an address for letters is refused" "$(api POST /api/onboarding/emails "{\"address\":\"$OTHER\"}")" '409 *scripts/dev.sh --self*'
+expect "running the agent is refused" "$(api POST /api/agent/run)" '409 *audit_only*'
+expect "no letter, no draft and no opt-out exists" "$(docker compose --profile self exec -T postgres psql -U sepia -d sepia -tAc "select (select count(*) from messages) + (select count(*) from requests) + (select count(*) from people_search_opt_outs) + (select count(*) from form_runs)")" 0
+expect "nothing reached the mail server" "$(mail_count)" 0
+
+# ── 3. fill in a mailbox (the throwaway server) and start ────────────────────────────────────────
+say "3. The same install with a mailbox"
 set_env SELF_MAILBOX "$SELF"
 set_env SMTP_HOST 127.0.0.1; set_env SMTP_PORT 3025; set_env SMTP_SECURE false; set_env SMTP_USER "$SELF"; set_env SMTP_PASS smoke
 set_env IMAP_HOST 127.0.0.1; set_env IMAP_PORT 3143; set_env IMAP_USER "$SELF"; set_env IMAP_PASS smoke
@@ -157,19 +183,21 @@ for pair in "PUBLIC_URL=$API" "EXPO_PUBLIC_API_URL=$API" "APP_URL=$WEB"; do
   grep -qxF "$pair" .env || fail "the addresses in .env did not follow the moved ports: no $pair"
 done
 pass "the addresses in .env follow the moved ports"
-expect "health answers in self mode" "$(curl -fsS "$API/api/health")" '*"ok":true*"mode":"self"*'
+expect "health answers in self mode" "$(curl -fsS "$API/api/health")" '*"ok":true*"mode":"self"*"mail":*'
+expect "removal is on, and the name given for the audit is still there" "$(api GET /api/me)" '200 {"mode":"self","user"*"legalName":"Jordan Lee"*"onboardingStep":"approve"*'
 
-# ── 3. only this computer's own app may use the API ──────────────────────────────────────────────
-say "3. The local API is closed to everyone else"
+# ── 4. only this computer's own app may use the API ──────────────────────────────────────────────
+say "4. The local API is closed to everyone else"
 expect "no token: refused" "$(curl -sS -o /dev/null -w '%{http_code}' "$API/api/me")" 401
 expect "wrong token: refused" "$(curl -sS -o /dev/null -w '%{http_code}' -H 'authorization: Bearer nope' "$API/api/me")" 401
 expect "another site's page: refused" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $TOKEN" -H 'origin: https://evil.example' -H 'content-type: text/plain' -d '{"legalName":"Mallory","jurisdiction":"us-ca"}' "$API/api/onboarding/profile")" 403
 expect "another host name (DNS rebinding): refused" "$(curl -sS -o /dev/null -w '%{http_code}' -H "authorization: Bearer $TOKEN" -H 'host: evil.example' "$API/api/me")" 403
-expect "the app itself: allowed" "$(api GET /api/me)" '200 *"onboardingStep":"profile"*'
+expect "the app itself: allowed" "$(api GET /api/me)" '200 *"onboardingStep":"approve"*'
 
-# ── 4. setup through the API, with a real confirmation email ─────────────────────────────────────
-say "4. Setup"
-# No email address is required, so the next step is the approval; none may be listed without being added.
+# ── 5. setup through the API, with a real confirmation email ─────────────────────────────────────
+say "5. Setup"
+# Saved again, as from Settings. No email address is required, so the next step is the approval; none may be listed
+# without being added.
 expect "profile saved, no address listed by itself" "$(api POST /api/onboarding/profile '{"legalName":"Jordan Lee","jurisdiction":"us-ca","city":"Oakland","region":"CA"}')" '200 *"knownEmails":[]*"onboardingStep":"approve"*'
 expect "address added, confirmation sent from the own mailbox" "$(api POST /api/onboarding/emails "{\"address\":\"$OTHER\"}")" '200 *"verifiedAt":null*'
 # MAIL_REDIRECT_TO sends every outgoing message to the Sepia mailbox itself, so that is where it is read.
@@ -190,8 +218,8 @@ expect "the link confirms the address" "$(curl -sS -o /dev/null -w '%{http_code}
 expect "setup is at 'Approve your first letters', with the address confirmed" "$(api GET /api/me)" '200 *"verifiedAt":1*"onboardingStep":"approve"*'
 expect "the approval card is on the dashboard" "$(api GET /api/dashboard)" '200 *"kind":"approve_first_letters"*'
 
-# ── 5. mailbox status, web app, browser container ────────────────────────────────────────────────
-say "5. Mailbox, web app, browser"
+# ── 6. mailbox status, web app, browser container ────────────────────────────────────────────────
+say "6. Mailbox, web app, browser"
 status=""
 for _ in $(seq 1 90); do
   status="$(curl -fsS "$API/api/health" | grep -o '"mail":{[^}]*}' || true)"
@@ -229,11 +257,11 @@ fi
 expect "the browser refuses private addresses in self mode" "$(docker compose --profile self exec -T browser /app/.venv/bin/python -c 'from app.config import Settings; print(Settings.from_env().block_private)')" 'True*'
 expect "the browser service refuses another host name (DNS rebinding)" "$(curl -sS -o /dev/null -w '%{http_code}' -H 'host: evil.example' "http://localhost:${BROWSER_PORT}/health")" 400
 
-# ── 6. letters out, a broker's answer in ─────────────────────────────────────────────────────────
+# ── 7. letters out, a broker's answer in ─────────────────────────────────────────────────────────
 # Not with --own-browser: that browser runs on this computer and can reach the internet, and approving starts a
 # people-search scan. The test stops before it.
 if [ "${SMOKE_OWN_BROWSER:-}" != 1 ]; then
-  say "6. Letters and a reply"
+  say "7. Letters and a reply"
   # Before anything is approved: neither container may be able to find a real broker or people-search site.
   for box in api browser; do
     expect "the $box container cannot look up names on the internet" "$(docker compose --profile self exec -T $box sh -c 'getent hosts localhost >/dev/null || echo broken; getent hosts example.com >/dev/null && echo CAN || echo cannot')" cannot
@@ -284,8 +312,8 @@ if [ "${SMOKE_OWN_BROWSER:-}" != 1 ]; then
     *) fail "could not read the database to check what was stored" ;;
   esac
 
-  # ── 7. stop, start again ─────────────────────────────────────────────────────────────────────────
-  say "7. Stop and start again"
+  # ── 8. stop, start again ─────────────────────────────────────────────────────────────────────────
+  say "8. Stop and start again"
   scripts/dev.sh --down >/dev/null 2>&1
   [ -z "$(docker ps --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ] || fail "containers are still running after scripts/dev.sh --down"
   pass "scripts/dev.sh --down stops everything"
@@ -311,9 +339,9 @@ if [ "${SMOKE_OWN_BROWSER:-}" != 1 ]; then
   pass "no letter was sent twice"
 fi
 
-# ── 8. remove it as documented ───────────────────────────────────────────────────────────────────
+# ── 9. remove it as documented ───────────────────────────────────────────────────────────────────
 if [ "${KEEP:-}" != 1 ]; then
-  say "8. Remove everything"
+  say "9. Remove everything"
   scripts/dev.sh --down >/dev/null 2>&1
   docker compose --profile self down -v >/dev/null 2>&1
   docker image rm "$COMPOSE_PROJECT_NAME-api:local" "$COMPOSE_PROJECT_NAME-browser:local" "$COMPOSE_PROJECT_NAME-web:local" >/dev/null

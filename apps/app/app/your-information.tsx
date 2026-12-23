@@ -2,13 +2,14 @@ import { View } from 'react-native'
 import { Stack } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { disclosureLine, PERSONAL_FIELD_IDS, type PersonalFieldId } from '@sepia/core'
+import { useAuditOnly } from '../src/api'
 import { DisclosureDetail } from '../src/components/Disclosure'
 import { LinkRow } from '../src/components/Linked'
 import { config } from '../src/lib/config'
 import { PRIVACY_URL } from '../src/lib/links'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
-import { Card, Divider } from '../src/components/ui'
+import { Card, Divider, Notice } from '../src/components/ui'
 import { FIELDS } from '../src/privacy/fields'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
@@ -37,10 +38,16 @@ const NEVER = ['ID numbers or Social Security numbers', 'Driver’s licenses or 
 /** "What we do with your information": each field in the registry, generated from it. */
 export default function YourInformation() {
   const { c } = useTheme()
+  const auditOnly = useAuditOnly()
   return (
     <>
       <Stack.Screen options={{ title: 'Your information' }} />
       <Screen width="column" topInset={false} title="What we do with your information" subtitle="Everything Sepia may ask you for, what it is used for, and who receives it. The companies that run the service for us (hosting, email delivery, AI) are listed in the privacy policy.">
+        {auditOnly ? (
+          <Notice icon="search-outline">
+            This page covers everything Sepia can do. Right now it is an audit only: your name, your place, and the other names and past cities you add are typed into the sites that are searched. Nothing else leaves this computer.
+          </Notice>
+        ) : null}
         {GROUPS.map((g) => (
           <View key={g.title} style={{ gap: space.sm }}>
             <View>
@@ -55,7 +62,7 @@ export default function YourInformation() {
               {g.ids.map((id, i) => (
                 <View key={id} style={{ gap: space.sm }}>
                   {i > 0 ? <Divider /> : null}
-                  <DisclosureDetail field={id} heading />
+                  <DisclosureDetail field={id} heading everything />
                   <Text variant="caption" tone="faint">
                     {disclosureLine(FIELDS[id]).usedFor}.
                   </Text>
