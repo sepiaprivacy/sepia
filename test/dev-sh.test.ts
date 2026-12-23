@@ -19,6 +19,9 @@ echo "docker $* | MODE=\${MODE-unset} BLOCK_PRIVATE=\${BROWSER_BLOCK_PRIVATE-uns
 case "$*" in
   "compose version --short") echo 2.30.0 ;;
   "network inspect"*) echo 127.0.0.1 ;;
+  # Which folders the containers of the project came from, and whether its database volume exists.
+  "ps --all --filter label=com.docker.compose.project="*) [ -z "\${STUB_PROJECT_DIRS:-}" ] || printf '%s\\n' "$STUB_PROJECT_DIRS" ;;
+  "volume ls --quiet --filter name=^"*) [ -z "\${STUB_VOLUME:-}" ] || echo "$STUB_VOLUME" ;;
 esac
 exit 0
 `,
@@ -30,7 +33,7 @@ echo '{"ok":true,"mode":"self","db":true,"mail":{"ok":true,"checkedAt":1,"proble
   // does when its port is taken.
   uv: `#!/bin/sh
 [ "$1" = run ] || exit 0
-echo "uv $* | MODE=\${MODE-unset} BLOCK_PRIVATE=\${BROWSER_BLOCK_PRIVATE-unset}" >> "$STUB_LOG"
+echo "uv $* | MODE=\${MODE-unset} BLOCK_PRIVATE=\${BROWSER_BLOCK_PRIVATE-unset} PROFILE=\${BROWSER_OWN_PROFILE_DIR-unset}" >> "$STUB_LOG"
 [ -z "\${STUB_UV_EXITS:-}" ] || exit 1
 trap 'kill "$child" 2>/dev/null; exit 0' TERM INT
 sleep 60 &
@@ -168,6 +171,80 @@ describe('scripts/dev.sh', () => {
     expect(res.code).toBe(0)
     expect(res.out).toMatch(/\.env\.example has settings your \.env does not: .*WEB_PORT/)
     expect(res.out).toMatch(/does not: .*PEOPLE_SEARCH_MODE/)
+  })
+
+  describe('one install per person', () => {
+    it('the addresses in .env follow the ports, and an address the person chose stays', () => {
+      const s = sandbox()
+      s.run(['--self'])
+      expect([s.value('PUBLIC_URL'), s.value('EXPO_PUBLIC_API_URL'), s.value('APP_URL')]).toEqual(['http://localhost:8787', 'http://localhost:8787', 'http://localhost:8081'])
+
+      s.fillIn([...MAILBOX, 'API_PORT=8887', 'WEB_PORT=8181'])
+      expect(s.run(['--self']).out).toContain('Web app      http://localhost:8181')
+      expect([s.value('PUBLIC_URL'), s.value('EXPO_PUBLIC_API_URL'), s.value('APP_URL')]).toEqual(['http://localhost:8887', 'http://localhost:8887', 'http://localhost:8181'])
+
+      // Moved again, now from an address that is not the default.
+      s.fillIn(['API_PORT=8987', 'PUBLIC_URL=http://sepia.localhost:9000'])
+      s.run(['--self'])
+      expect([s.value('PUBLIC_URL'), s.value('EXPO_PUBLIC_API_URL'), s.value('APP_URL')]).toEqual(['http://sepia.localhost:9000', 'http://localhost:8987', 'http://localhost:8181'])
+    })
+
+    it('keeps the name and ports given on the first run', () => {
+      const s = sandbox()
+      s.run(['--self'], { COMPOSE_PROJECT_NAME: 'sepia-sam', API_PORT: '8887', WEB_PORT: '8181', POSTGRES_PORT: '5532', BROWSER_PORT: '8890', OWN_BROWSER_PORT: '8891' })
+      expect(['COMPOSE_PROJECT_NAME', 'API_PORT', 'WEB_PORT', 'POSTGRES_PORT', 'BROWSER_PORT', 'OWN_BROWSER_PORT'].map(s.value)).toEqual(['sepia-sam', '8887', '8181', '5532', '8890', '8891'])
+      expect(s.value('PUBLIC_URL')).toBe('http://localhost:8887')
+    })
+
+    it('neither starts over nor stops the install of another person that has the same name', () => {
+      const s = sandbox()
+      s.run(['--self'])
+      s.fillIn(MAILBOX)
+      const first = mkdtempSync(join(tmpdir(), 'sepia-first-install-'))
+      dirs.push(first)
+      const taken = { STUB_PROJECT_DIRS: first }
+
+      const up = s.run(['--self'], taken)
+      expect(up.code).not.toBe(0)
+      expect(up.out).toContain(`The Docker project 'sepia' belongs to the copy of Sepia in ${first}`)
+      expect(up.out).toContain('docs/self-host.md')
+      const down = s.run(['--down'], taken)
+      expect(down.code).not.toBe(0)
+      expect(down.out).toContain('Nothing was stopped')
+      expect(s.calls().some((c) => /^docker compose .*(up|down)\b/.test(c))).toBe(false)
+
+      // Its own containers, and those of a folder that was since renamed, are no obstacle.
+      expect(s.run(['--self'], { STUB_PROJECT_DIRS: `${s.dir}\n${join(first, 'gone')}` }).code).toBe(0)
+      expect(s.run(['--down'], { STUB_PROJECT_DIRS: s.dir }).code).toBe(0)
+    })
+
+    it('does not write a new key next to a database that already exists', () => {
+      const s = sandbox()
+      const res = s.run(['--self'], { STUB_VOLUME: 'sepia_pgdata' })
+      expect(res.code).not.toBe(0)
+      expect(res.out).toContain("already holds a Sepia database under the project name 'sepia'")
+      expect(existsSync(join(s.dir, '.env'))).toBe(false)
+
+      // Once there is an .env, the volume is this install's own.
+      s.run(['--self'])
+      s.fillIn(MAILBOX)
+      expect(s.run(['--self'], { STUB_VOLUME: 'sepia_pgdata' }).code).toBe(0)
+    })
+
+    it('gives a second install a browser profile of its own', () => {
+      const s = sandbox()
+      s.run(['--self'], { COMPOSE_PROJECT_NAME: 'sepia-sam' })
+      s.fillIn(MAILBOX)
+      expect(s.run(['--self', '--own-browser']).code).toBe(0)
+      expect(s.calls().find((c) => c.startsWith('uv run uvicorn'))).toContain(`PROFILE=${process.env.HOME}/.sepia/browser-profile-sepia-sam`)
+      s.run(['--down'])
+
+      const first = sandbox()
+      first.run(['--self'])
+      first.fillIn(MAILBOX)
+      expect(first.run(['--self', '--own-browser']).code).toBe(0)
+      expect(first.calls().find((c) => c.startsWith('uv run uvicorn'))).toMatch(/PROFILE=$/)
+    })
   })
 
   describe('--own-browser and the pid file', () => {

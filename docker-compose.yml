@@ -11,6 +11,9 @@
 # reach the API from a phone on your LAN (dev only).
 # Production uses docker-compose.prod.yml (same images, plus Caddy and backups).
 
+# Containers, volumes and images are all named after the project. A second install on the same computer (one per
+# person) sets COMPOSE_PROJECT_NAME in its own .env, which wins over this name. The images must follow it: the web
+# image holds that install's API address and local token.
 name: sepia
 
 x-logging: &logging
@@ -58,7 +61,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
-    image: sepia-api:local
+    image: ${COMPOSE_PROJECT_NAME:-sepia}-api:local
     restart: unless-stopped
     init: true
     env_file:
@@ -97,7 +100,7 @@ services:
     build:
       context: services/browser
       dockerfile: Dockerfile
-    image: sepia-browser:local
+    image: ${COMPOSE_PROJECT_NAME:-sepia}-browser:local
     restart: unless-stopped
     init: true
     # This container opens people-search and broker pages, which may be hostile. So it gets only the settings it
@@ -154,7 +157,7 @@ services:
         EXPO_PUBLIC_MODE: ${EXPO_PUBLIC_MODE:-dev}
         # self: the local token the API asks for. It is built into the page, so this image stays on this computer.
         EXPO_PUBLIC_SELF_TOKEN: ${SELF_API_TOKEN:-}
-    image: sepia-web:local
+    image: ${COMPOSE_PROJECT_NAME:-sepia}-web:local
     profiles: ["self", "web"]
     restart: unless-stopped
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile.local", "--adapter", "caddyfile"]
