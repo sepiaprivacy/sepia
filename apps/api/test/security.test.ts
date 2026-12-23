@@ -97,7 +97,8 @@ describe.skipIf(!DATABASE_URL)('sessions: a copy of the database is not a way in
     const pushesFor = async (title: string) => {
       pushes.length = 0
       await h.deps.store.addTask(userId, { ref: null, kind: 'question', title, body: 'With details.', options: ['Yes'] })
-      await new Promise((r) => setTimeout(r, 50))
+      // Sent in the background: up to two seconds for it to arrive, so none means none.
+      for (let i = 0; i < 40 && !pushes.length; i++) await new Promise((r) => setTimeout(r, 50))
       return pushes.length
     }
     expect((await register(token)).status).toBe(200)

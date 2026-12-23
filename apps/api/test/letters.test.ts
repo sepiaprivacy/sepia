@@ -373,6 +373,11 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       const [card] = await cards()
       expect(card!.title).toBe('2 companies did not comply: your complaint packet is ready')
       expect((await h.call<string>('GET', `/api/tasks/${card!.id}/packet`)).json).not.toContain(`Reference: ${b.ref}`)
+      // The route closes the card first. An agent turn ending right then applies the answer, and must not put the
+      // companies just filed into a second packet.
+      await h.deps.store.resolveTask(userId, card!.id, 'I filed it')
+      await refreshComplaints(h.deps, userId)
+      expect(await h.deps.store.listComplaints(userId)).toMatchObject([{ status: 'filed' }])
       await answer(card!, 'I filed it')
       expect((await get(a.ref)).state).toBe('complaint_filed')
       expect((await get(b.ref)).state).toBe('deleted')
@@ -412,7 +417,9 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       await refreshComplaints(h.deps, userId, later)
       expect(await cards()).toEqual([])
       const [packet] = (await h.deps.store.listComplaints(userId)).filter((p) => p.status === 'ready')
-      expect(packet).toMatchObject({ taskId: null, snoozedUntil: later + SNOOZE_DAYS * DAY, refs: [e.ref] })
+      // Set aside for a month, by this refresh or by a background turn's own (which reads the real clock).
+      expect(packet).toMatchObject({ taskId: null, refs: [e.ref] })
+      expect(packet!.snoozedUntil).toBeGreaterThan(Date.now() + (SNOOZE_DAYS - 1) * DAY)
       // The route then applies the same answer: it finds the packet settled, and nothing happens twice.
       expect((await h.deps.store.listEvents(userId, {})).filter((x) => x.kind === 'complaint_snoozed')).toHaveLength(2) // this one, and the earlier test's
     })
