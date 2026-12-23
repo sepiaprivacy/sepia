@@ -13,6 +13,9 @@ const OFFERING = [
   { identifier: 'lifetime', productId: 'sepia_lifetime', price: '$300.00' },
 ]
 
+/** The mistake the other way round: the yearly package of a plan with the monthly product attached to it. */
+const MISLABELLED = { identifier: 'sepia_yearly', productId: 'sepia_monthly', price: '$8.00' }
+
 describe('store packages become plans, yearly only', () => {
   it('reads a package as a plan only when it is that plan’s yearly package', () => {
     expect(OFFERING.map(yearlyPlan)).toEqual([null, 'sepia', null, 'family', null])
@@ -20,6 +23,10 @@ describe('store packages become plans, yearly only', () => {
     expect(yearlyPlan({ identifier: '$rc_annual', productId: 'sepia:yearly' })).toBe('sepia')
     expect(yearlyPlan({ identifier: '$rc_monthly', productId: 'sepia:monthly' })).toBeNull()
     expect(yearlyPlan({ identifier: 'family_monthly', productId: 'family_yearly' })).toBeNull()
+    // A yearly package name on a monthly product is still a monthly product.
+    expect(yearlyPlan({ identifier: 'sepia_yearly', productId: 'sepia_monthly' })).toBeNull()
+    expect(yearlyPlan({ identifier: 'sepia_yearly', productId: 'sepia:monthly' })).toBeNull()
+    expect(yearlyPlan({ identifier: '$rc_annual', productId: 'family_monthly' })).toBeNull()
   })
 
   it('shows the yearly price of each plan and nothing of a monthly package', () => {
@@ -30,6 +37,16 @@ describe('store packages become plans, yearly only', () => {
       ['family', '$rc_annual', '$149.00/year'],
     ])
     expect(JSON.stringify(plans)).not.toMatch(/month|\$8\.00|\$15\.00/i)
+  })
+
+  it('shows no price for a yearly package that carries a monthly product', () => {
+    const plans = plansFromPackages([MISLABELLED, OFFERING[3]!])
+    expect(plans.map((p) => [p.id, p.yearly?.packageId ?? null, p.priceNow])).toEqual([
+      ['free', null, '$0'],
+      ['sepia', null, null],
+      ['family', '$rc_annual', '$149.00/year'],
+    ])
+    expect(JSON.stringify(plans)).not.toMatch(/month|\$8\.00/i)
   })
 
   it('sells nothing for a plan whose only package is monthly', () => {
@@ -80,5 +97,14 @@ describe('the web store provider', () => {
     const p = await provider()
     expect(await p.purchase('sepia')).toEqual({ ok: false, cancelled: false, message: 'This plan is not available yet.' })
     expect(bought).toEqual([])
+  })
+
+  it('refuses to buy a monthly product that sits in the plan’s yearly package', async () => {
+    offering = [MISLABELLED, OFFERING[3]!]
+    const p = await provider()
+    expect((await p.offerings()).map((plan) => plan.priceNow)).toEqual(['$0', null, '$149.00/year'])
+    expect(await p.purchase('sepia')).toEqual({ ok: false, cancelled: false, message: 'This plan is not available yet.' })
+    expect(await p.purchase('family')).toEqual({ ok: true })
+    expect(bought).toEqual(['$rc_annual'])
   })
 })

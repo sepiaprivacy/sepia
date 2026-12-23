@@ -85,6 +85,10 @@ Not solved: someone who is refunded by the store after two weeks has had two wee
 The owner's decision: no monthly plans for now. Nothing public offers or prices one, no store has a monthly product
 (see [Setup](#setup-by-hand-once)), and the app shows and buys only a plan's yearly package, even when the store's
 offering contains another (`apps/app/src/billing/types.ts` `yearlyPlan`, tested in `apps/app/test/billing.test.ts`).
+A package is read by its name and by its product id, and it is refused when either one reads as monthly: a monthly
+product attached to the `sepia_yearly` package by mistake is not shown or bought. The app goes by these ids alone.
+It does not read the billing period a store has set on a product, so each yearly product must renew yearly in its
+store ([Setup](#setup-by-hand-once)).
 `apps/site/test/honesty.test.ts` bans the words of a monthly offer from the site, the app and the pricing docs.
 
 **The safety net.** A monthly purchase could still arrive: an old product, a mistake in a store, a grant made by
