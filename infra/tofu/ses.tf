@@ -26,6 +26,12 @@ resource "aws_sesv2_configuration_set" "main" {
   suppression_options {
     suppressed_reasons = ["BOUNCE", "COMPLAINT"]
   }
+
+  # AWS reports an empty delivery_options block (0 seconds: no limit) that nobody set. Leave it, or every plan wants
+  # to remove it.
+  lifecycle {
+    ignore_changes = [delivery_options]
+  }
 }
 
 resource "aws_sesv2_email_identity" "mail" {
