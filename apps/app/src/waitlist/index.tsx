@@ -5,18 +5,19 @@
 // Mock mode keeps sign-ups open unless asked: EXPO_PUBLIC_WAITLIST=true, or `?waitlist=on` on web.
 
 import { useRef, useState, type ComponentRef } from 'react'
-import { AccessibilityInfo, KeyboardAvoidingView, Platform, ScrollView, TextInput, View, type TextStyle } from 'react-native'
+import { AccessibilityInfo, KeyboardAvoidingView, Platform, ScrollView, View, type TextInput, type TextStyle } from 'react-native'
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useQuery } from '@tanstack/react-query'
 import { WAITLIST_ROUTES, WaitlistInput, type WaitlistPlan, type WaitlistStatus } from '@sepia/contracts'
 import { LogoMark } from '../components/Logo'
+import { SignatureLine, sheetColor } from '../components/Sheet'
 import { Button } from '../components/ui'
 import { Text } from '../components/Text'
 import { config } from '../lib/config'
 import { haptics } from '../lib/haptics'
 import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
-import { familyFor, night, space } from '../theme/tokens'
+import { night, space } from '../theme/tokens'
 
 const flag = process.env.EXPO_PUBLIC_WAITLIST
 const forced = flag === '1' || flag === 'true' || (config.mock && typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('waitlist=on'))
@@ -70,12 +71,10 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
   const reduced = useReducedMotion()
   const [email, setEmail] = useState('')
   const [busy, setBusy] = useState(false)
-  const [focused, setFocused] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const input = useRef<ComponentRef<typeof TextInput>>(null)
   const pad = wide ? 40 : space.xl
-  const sheet = c.scheme === 'dark' ? c.surface : '#F7F5F0'
   const big = { fontSize: wide ? 44 : 31, lineHeight: wide ? 47 : 33, letterSpacing: wide ? -1.3 : -0.9 }
 
   const submit = async () => {
@@ -106,37 +105,31 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
         contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: space.xl, paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xl, paddingHorizontal: space.md }}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={{ width: '100%', maxWidth: 660, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: c.line, backgroundColor: sheet }}>
+        <View style={{ width: '100%', maxWidth: 660, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: c.line, backgroundColor: sheetColor(c) }}>
           <View aria-hidden={done} importantForAccessibility={done ? 'no-hide-descendants' : 'auto'}>
             <View style={{ padding: pad, paddingBottom: pad + 4 }}>
               <View style={{ marginLeft: -7, alignSelf: 'flex-start' }}>
                 <LogoMark size={34} />
               </View>
               <Text variant="display" style={[big, { marginTop: wide ? 52 : 36 }]}>
-                <Text variant="display" tone="faint" style={big}>
+                <Text variant="display" tone="faint" role={undefined} style={big}>
                   To every company selling me:{'\n'}
                 </Text>
                 take me off the market.
               </Text>
-              <View style={{ marginTop: wide ? 52 : 36, flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-                <Text style={{ fontSize: 20, lineHeight: 26 }} aria-hidden>
-                  Signed,
-                </Text>
-                <TextInput
+              <View style={{ marginTop: wide ? 52 : 36 }}>
+                <SignatureLine
                   ref={input}
+                  label="Your email"
                   value={email}
                   onChangeText={(v) => {
                     setEmail(v)
                     if (error) setError(null)
                   }}
                   onSubmitEditing={() => void submit()}
-                  onFocus={() => setFocused(true)}
-                  onBlur={() => setFocused(false)}
                   editable={!done}
-                  accessibilityLabel="Your email"
+                  invalid={!!error}
                   placeholder="your email"
-                  placeholderTextColor={c.faint}
-                  selectionColor={c.brand}
                   keyboardType="email-address"
                   autoCapitalize="none"
                   autoComplete="email"
@@ -144,10 +137,6 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
                   autoCorrect={false}
                   returnKeyType="send"
                   maxLength={254}
-                  style={[
-                    { flex: 1, minWidth: 0, height: 48, padding: 0, fontFamily: familyFor(400), fontSize: 20, color: c.ink, borderBottomWidth: focused ? 2 : 1, borderBottomColor: focused ? c.brand : c.ink },
-                    Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null,
-                  ]}
                 />
               </View>
               {error ? (
