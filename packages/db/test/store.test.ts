@@ -21,7 +21,9 @@ describe('crypto', () => {
   it('passes legacy plaintext through and rejects tampering', () => {
     expect(c.decrypt('plain')).toBe('plain')
     const s = c.encrypt('secret')
-    const tampered = s.slice(0, -2) + (s.endsWith('A') ? 'B' : 'A') + s.slice(-1)
+    // Change a character in the middle to a different one: near the end, base64 padding can make a change no change.
+    const at = s.length - 8
+    const tampered = s.slice(0, at) + (s[at] === 'A' ? 'B' : 'A') + s.slice(at + 1)
     expect(() => c.decrypt(tampered)).toThrow()
     expect(() => createCipher(KEY).decrypt(createCipher(randomBytes(32).toString('base64')).encrypt('x'))).toThrow()
   })
