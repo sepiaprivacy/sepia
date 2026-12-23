@@ -158,7 +158,7 @@ done
 pass "the confirmation email arrived over IMAP"
 expect "the email came from the own mailbox" "$mail" "*From: *<$SELF>*"
 expect "it was meant for the address being confirmed" "$mail" "*X-Original-To: $OTHER*"
-expect "the link confirms the address" "$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$link")" "302 $WEB/onboarding?email=confirmed"
+expect "the link confirms the address" "$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$link")" "302 $WEB/email-confirmed?status=ok"
 expect "setup reached 'Approve your first letters'" "$(api GET /api/me)" '200 *"onboardingStep":"approve"*'
 expect "the approval card is on the dashboard" "$(api GET /api/dashboard)" '200 *"kind":"approve_first_letters"*'
 pass "stopping here on purpose: approving would write to real brokers"
