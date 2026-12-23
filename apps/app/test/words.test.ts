@@ -18,10 +18,16 @@ vi.mock('../src/lib/storage', () => ({ kv: {} }))
 describe('"Needs you" on the dashboard', () => {
   it('says why the number of cards and the companies in the bar differ', () => {
     const cards = [{ ref: 'a' }, { ref: 'b' }, { ref: 'c' }, { ref: null }]
-    expect(needsYouNote(cards, 3)).toBe('cards below: 3 about a company, 1 about something else')
-    expect(needsYouNote(cards.slice(0, 2), 2)).toBe('one company each, cards below')
-    expect(needsYouNote([{ ref: null }], 0)).toBe('see the cards below')
-    expect(needsYouNote([], 0)).toBe('nothing right now')
+    expect(needsYouNote(cards)).toBe('cards below: 3 about a company, 1 about something else')
+    expect(needsYouNote(cards.slice(0, 2))).toBe('one company each, cards below')
+    expect(needsYouNote([{ ref: null }])).toBe('see the cards below')
+    expect(needsYouNote([{ ref: 'a' }])).toBe('one company, card below')
+    expect(needsYouNote([])).toBe('nothing right now')
+  })
+  it('two cards about one company are two cards about one company', () => {
+    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }])).toBe('cards below, about 1 company')
+    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }, { ref: 'b' }])).toBe('cards below, about 2 companies')
+    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }, { ref: null }])).toBe('cards below: 2 about a company, 1 about something else')
   })
 })
 
@@ -75,6 +81,8 @@ describe('family', () => {
   it('counts only people who are set up as protected', () => {
     const m = (status: 'active' | 'invited', onboardingStep: string | null) => ({ status, onboardingStep }) as never
     expect(householdLine([m('active', 'done'), m('active', 'done'), m('active', 'authorize'), m('invited', null)])).toBe('2 protected · 1 setting up · 1 invite pending')
+    // What a plain member gets: their own step, and nothing about how far the others are.
+    expect(householdLine([m('active', 'done'), m('active', null), m('active', null), m('invited', null)])).toBe('3 members · 1 invite pending')
   })
 })
 

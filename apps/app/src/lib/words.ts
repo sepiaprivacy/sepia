@@ -13,15 +13,18 @@ export function optionLabel(option: string, name: string | null): string {
 }
 
 /**
- * Under the number of open cards. The bar next to it counts companies, and not every card is about one of them, so the
- * two numbers differ: say how.
+ * Under the number of open cards. The bar next to it counts companies. Not every card is about one, and two cards can
+ * be about the same one, so the two numbers differ: say how. Counted from the cards themselves.
  */
-export function needsYouNote(tasks: readonly Pick<Task, 'ref'>[], waiting: number): string {
+export function needsYouNote(tasks: readonly Pick<Task, 'ref'>[]): string {
   const n = tasks.length
+  const refs = tasks.flatMap((t) => (t.ref ? [t.ref] : []))
+  const companies = new Set(refs).size
   if (!n) return 'nothing right now'
-  if (!waiting) return 'see the cards below'
-  if (waiting === n) return n === 1 ? 'one company, card below' : 'one company each, cards below'
-  return `cards below: ${waiting} about a company, ${n - waiting} about something else`
+  if (!refs.length) return 'see the cards below'
+  if (refs.length < n) return `cards below: ${refs.length} about a company, ${n - refs.length} about something else`
+  if (companies < n) return `cards below, about ${companies} ${companies === 1 ? 'company' : 'companies'}`
+  return n === 1 ? 'one company, card below' : 'one company each, cards below'
 }
 
 const ORDER: Record<RequestRow['group'], number> = { needs_you: 0, stuck: 1, working: 2, waiting: 3, removed: 4, closed: 5, queued: 6, off: 7 }
@@ -61,12 +64,16 @@ export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now
   return `${where}.${goneToo} Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt, now)}.`
 }
 
-/** Protected means set up: letters go out for them. Somebody just added is not protected yet. */
+/**
+ * Protected means set up: letters go out for them. Somebody just added is not protected yet. A plain member is not told
+ * how far the others are (no step at all), so for them the line only counts people.
+ */
 export function householdLine(members: readonly Pick<HouseholdMember, 'status' | 'onboardingStep'>[]): string {
   const active = members.filter((m) => m.status === 'active')
   const settingUp = active.filter((m) => m.onboardingStep && m.onboardingStep !== 'done').length
   const invited = members.length - active.length
-  return [`${active.length - settingUp} protected`, settingUp ? `${settingUp} setting up` : '', invited ? `${invited} invite${invited === 1 ? '' : 's'} pending` : ''].filter(Boolean).join(' · ')
+  const people = active.some((m) => m.onboardingStep == null) ? [`${active.length} member${active.length === 1 ? '' : 's'}`] : [`${active.length - settingUp} protected`, settingUp ? `${settingUp} setting up` : '']
+  return [...people, invited ? `${invited} invite${invited === 1 ? '' : 's'} pending` : ''].filter(Boolean).join(' · ')
 }
 
 /** Are any optional details on file? Clearing the form is then a change to save, not a step to skip. */
