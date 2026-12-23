@@ -24,7 +24,7 @@ export interface Push {
 }
 
 /** What a push says: nothing about the person, the broker or the listing. It passes through Expo, Apple and Google. */
-export const PUSH_TEXT = { title: 'Sepia', own: 'Something in your account needs you.', other: 'Something needs you for a family member.' } as const
+export const PUSH_TEXT = { title: 'Sepia Privacy', own: 'Something in your account needs you.', other: 'Something needs you for a family member.' } as const
 
 export function createPush(deps: { store: () => AppStore; log: Logger; fetch?: typeof fetch; loginsFor?: (profileId: string) => Promise<string[]> }): Push {
   const doFetch = deps.fetch ?? fetch
