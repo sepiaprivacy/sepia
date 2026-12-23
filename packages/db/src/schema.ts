@@ -19,7 +19,6 @@ export const customers = pgTable('customers', {
   city: text('city'), // PII
   region: text('region'), // PII
   country: text('country'),
-  phone: text('phone'), // PII
   /** [{ address (PII), verifiedAt, token?, letters? }]. `letters: false`: never listed in a letter (the sign-in address). */
   knownEmails: jsonb('known_emails').$type<{ address: string; verifiedAt: number | null; token?: string; letters?: boolean }[]>().notNull().default([]),
   mailbox: text('mailbox'),
@@ -41,6 +40,11 @@ export const customers = pgTable('customers', {
   } | null>(),
   /** Set when the authorization was withdrawn in Settings; cleared by a new signature. Nothing is sent meanwhile. */
   authorizationRevokedAt: ms('authorization_revoked_at'),
+  /**
+   * Set when a managed adult pressed "Stop" on their own private page. While it is set nobody but that person (their
+   * page) or the operator can start work in their name again: not the manager, not a new signature.
+   */
+  stoppedByPersonAt: ms('stopped_by_person_at'),
   /**
    * The login's notice choices and what was already sent, so nothing is mailed twice: `emailOff` (opted out of email
    * about their account's progress), `digestAt` (last weekly summary), `needsYouAt` (last "something needs you" mail),
@@ -426,6 +430,11 @@ export const peopleSearchListings = pgTable('people_search_listings', {
    * behind the confirmation link is where the record gets chosen, and that choice is checked.
    */
   recordKnown: boolean('record_known').notNull().default(false),
+  /**
+   * The form that was sent, or may have been (its button was pressed), passed the right-record check, whichever way.
+   * Without it, a confirmation page that names nobody is not accepted: nothing ever showed which record was acted on.
+   */
+  pickChecked: boolean('pick_checked').notNull().default(false),
   /** When the listing's own page was read and no longer showed the person. Only then is it "removed". */
   removedAt: ms('removed_at'),
   screenshotKey: text('screenshot_key'),

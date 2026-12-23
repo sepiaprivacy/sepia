@@ -61,6 +61,8 @@ export interface LettersStore {
   heldMessages(brokerId: string, domain: string): Promise<HeldMessage[]>
   /** The held reply was applied (or dropped): it is no longer waiting. */
   releaseHeld(userId: string, messageId: string): Promise<void>
+  /** References of this profile's requests that have a reply waiting for the operator's decision on its sender. */
+  heldRefs(userId: string): Promise<Set<string>>
 
   // mail set aside
   /** Mail that did not pass the sender check, newest first. For reading: the newest `limit` only. */
@@ -155,6 +157,11 @@ export function createLettersStore(db: Db, cipher: Cipher, now: () => number): L
 
     async releaseHeld(userId, messageId) {
       await db.update(messages).set({ heldAt: null }).where(and(eq(messages.userId, userId), eq(messages.id, messageId)))
+    },
+
+    async heldRefs(userId) {
+      const rows = await db.selectDistinct({ ref: messages.ref }).from(messages).where(and(eq(messages.userId, userId), eq(messages.direction, 'in'), isNotNull(messages.heldAt), isNotNull(messages.ref)))
+      return new Set(rows.map((r) => r.ref!))
     },
 
     async setAsideMail(userId, limit = 100) {

@@ -65,17 +65,16 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
 
   it('stores customer PII encrypted and returns plaintext', async () => {
     await store.ensureCustomer(userId)
-    await store.updateCustomer(userId, { legalName: 'Jordan Lee', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA', phone: '+1 555 0100', mailbox: 'Jordan.K7X2@mail.localhost' })
+    await store.updateCustomer(userId, { legalName: 'Jordan Lee', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA', mailbox: 'Jordan.K7X2@mail.localhost' })
     await store.addKnownEmail(userId, 'Jordan@example.com')
-    const raw = await db.$client`select legal_name, city, phone, known_emails, mailbox from customers where user_id = ${userId}`
+    const raw = await db.$client`select legal_name, city, known_emails, mailbox from customers where user_id = ${userId}`
     expect(isEncrypted(raw[0]!.legal_name)).toBe(true)
     expect(isEncrypted(raw[0]!.city)).toBe(true)
-    expect(isEncrypted(raw[0]!.phone)).toBe(true)
     expect(JSON.stringify(raw[0]!.known_emails)).not.toContain('gmail')
     expect(raw[0]!.mailbox).toBe('jordan.k7x2@mail.localhost')
 
     const c = await store.getCustomer(userId)
-    expect(c).toMatchObject({ legalName: 'Jordan Lee', city: 'Oakland', phone: '+1 555 0100', knownEmails: [{ address: 'jordan@example.com', verifiedAt: null }] })
+    expect(c).toMatchObject({ legalName: 'Jordan Lee', city: 'Oakland', knownEmails: [{ address: 'jordan@example.com', verifiedAt: null }] })
     expect((await store.findCustomerByMailbox('Jordan <JORDAN.k7x2@mail.localhost>'))?.userId).toBe(userId)
   })
 

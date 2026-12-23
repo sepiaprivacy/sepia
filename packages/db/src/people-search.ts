@@ -18,6 +18,7 @@ export interface ListingStatusExtra {
   submittedAt?: number | null
   confirmMailAt?: number | null
   recordKnown?: boolean
+  pickChecked?: boolean
 }
 
 export interface ScanRecord {
@@ -92,6 +93,8 @@ export interface ListingRecord extends ListingDetails {
   confirmMailAt: number | null
   /** The form that was sent told the site which record this is (schema.ts). */
   recordKnown: boolean
+  /** The form that was sent, or may have been, passed the right-record check (schema.ts). */
+  pickChecked: boolean
   /** When the listing's own page was read and no longer showed the person. */
   removedAt: number | null
   screenshotKey: string | null
@@ -208,6 +211,8 @@ export interface PeopleSearchStore {
   scanSpend(userId: string, since: number): Promise<number>
   /** The operator's view of how each site fares across all customers since a time. Counts only, no personal data. */
   peopleSearchHealth(since: number): Promise<PeopleSearchHealth>
+  /** Approved listings on one site whose opt-out Sepia gave up on, over all customers: ids only, for the operator's retry. */
+  failedListings(siteId: string): Promise<{ userId: string; id: string }[]>
   // Who is being searched (apps/api/src/identity.ts)
   /** Notes that an account had a name searched. `name` is hashed here; only the hash is stored. */
   recordSearchedName(accountId: string, name: string): Promise<void>
@@ -277,6 +282,7 @@ export function createPeopleSearchStore(
       submittedAt: row.submittedAt,
       confirmMailAt: row.confirmMailAt,
       recordKnown: row.recordKnown,
+      pickChecked: row.pickChecked,
       removedAt: row.removedAt,
       screenshotKey: row.screenshotKey,
       lastScanId: row.lastScanId,
@@ -351,6 +357,7 @@ export function createPeopleSearchStore(
       if (extra.submittedAt !== undefined) set.submittedAt = extra.submittedAt
       if (extra.confirmMailAt !== undefined) set.confirmMailAt = extra.confirmMailAt
       if (extra.recordKnown !== undefined) set.recordKnown = extra.recordKnown
+      if (extra.pickChecked !== undefined) set.pickChecked = extra.pickChecked
       // "removed" is a claim: it carries the time the listing's page was read and found gone.
       set.removedAt = status === 'removed' ? now() : null
       await db.update(peopleSearchListings).set(set).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
@@ -389,7 +396,7 @@ export function createPeopleSearchStore(
       const details = encJson({ ...decJson<ListingDetails>(row.details), reasons })
       await db
         .update(peopleSearchListings)
-        .set({ status: 'found', verdict: 'possible', approvedAt: null, taskId: null, attempts: 0, retryAt: null, needs: null, details, updatedAt: now() })
+        .set({ status: 'found', verdict: 'possible', approvedAt: null, taskId: null, attempts: 0, retryAt: null, needs: null, recordKnown: false, pickChecked: false, details, updatedAt: now() })
         .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     },
     async setListingTask(userId, lid, taskId) {
@@ -612,6 +619,12 @@ export function createPeopleSearchStore(
         if (['submitted', 'awaiting_email', 'opted_out'].includes(r.status) && r.oldest) s.oldestWaitingAt = Math.min(s.oldestWaitingAt ?? r.oldest, r.oldest)
       }
       return { sites: [...sites.values()].sort((a, b) => (a.siteId < b.siteId ? -1 : 1)) }
+    },
+    async failedListings(siteId) {
+      return db
+        .select({ userId: peopleSearchListings.userId, id: peopleSearchListings.id })
+        .from(peopleSearchListings)
+        .where(and(eq(peopleSearchListings.siteId, siteId), eq(peopleSearchListings.status, 'failed'), sql`${peopleSearchListings.approvedAt} is not null`))
     },
     async recordSearchedName(accountId, name) {
       const t = now()

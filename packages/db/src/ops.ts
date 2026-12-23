@@ -3,11 +3,11 @@
 // Counts and times only: nothing here reads a name, an address or a message.
 
 import type { AgentTrigger } from '@sepia/contracts'
-import { eq, gte, isNotNull, sql } from 'drizzle-orm'
+import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm'
 import { user } from './auth-schema.ts'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { customers, deletionLog, heldTurns, mailboxTombstones, opsState } from './schema.ts'
+import { customers, deletionLog, heldTurns, mailboxTombstones, messages, opsState, peopleSearchListings, requests } from './schema.ts'
 
 export interface OpsState {
   value: Record<string, unknown>
@@ -34,7 +34,26 @@ export interface OpsCounts {
   letters: { n: number; newestAt: number | null; oldestAt: number | null }
 }
 
+/** How many of something wait, and since when the oldest of them. */
+export interface Waiting {
+  n: number
+  oldestAt: number | null
+}
+
+/** Work that stands still until the operator does something. Nothing else moves it: no deadline, no retry. */
+export interface WaitingOnOperator {
+  /** Requests on the stuck list (`removals stuck`), since they got there. */
+  stuck: Waiting
+  /** Replies held until a sender domain is approved or rejected (`removals senders`), since they were held. */
+  heldReplies: Waiting
+  /** People-search listings whose opt-out Sepia gave up on, since it did. */
+  failedListings: Waiting
+  /** Opt-outs that were sent and are not proven gone yet, since the oldest was sent. */
+  unprovenOptOuts: Waiting
+}
+
 export interface OpsStore {
+  waitingOnOperator(): Promise<WaitingOnOperator>
   getOpsState(key: string): Promise<OpsState | null>
   setOpsState(key: string, value: Record<string, unknown>): Promise<void>
   /** Record that something happened now (a webhook arrived). Written at most once a minute per name. */
@@ -76,6 +95,20 @@ export function createOpsStore(db: Db, cipher: Cipher, now: () => number): OpsSt
       return row ? { value: row.value, updatedAt: row.updatedAt } : null
     },
     setOpsState,
+    async waitingOnOperator() {
+      const n = sql<number>`count(*)::int`
+      const one = async (rows: Promise<{ n: number; oldestAt: unknown }[]>): Promise<Waiting> => {
+        const [row] = await rows
+        return { n: row?.n ?? 0, oldestAt: ms(row?.oldestAt) }
+      }
+      const [stuck, heldReplies, failedListings, unprovenOptOuts] = await Promise.all([
+        one(db.select({ n, oldestAt: sql`min(${requests.updatedAt})` }).from(requests).where(eq(requests.state, 'stuck'))),
+        one(db.select({ n, oldestAt: sql`min(${messages.heldAt})` }).from(messages).where(and(eq(messages.direction, 'in'), isNotNull(messages.heldAt)))),
+        one(db.select({ n, oldestAt: sql`min(${peopleSearchListings.updatedAt})` }).from(peopleSearchListings).where(eq(peopleSearchListings.status, 'failed'))),
+        one(db.select({ n, oldestAt: sql`min(${peopleSearchListings.submittedAt})` }).from(peopleSearchListings).where(inArray(peopleSearchListings.status, ['submitted', 'awaiting_email', 'opted_out']))),
+      ])
+      return { stuck, heldReplies, failedListings, unprovenOptOuts }
+    },
     async touchHeartbeat(name) {
       const t = now()
       if (t - (lastTouch.get(name) ?? 0) < 60_000) return
