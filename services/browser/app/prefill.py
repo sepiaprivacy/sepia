@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Any
 from urllib.parse import unquote_plus, urlparse
 
@@ -92,6 +93,11 @@ _FILL_JS = r"""
 }
 """
 
+# How long the search form may take to appear, and its page to finish loading, before the form is filled. A page looked
+# at once, while it is still loading, has no form yet; one submitted before its own script runs goes nowhere.
+_FORM_SECONDS = 15.0
+# A page that has finished loading and still shows no form after this long has none that code can use.
+_NO_FORM_SECONDS = 3.0
 # After submitting: how long to give the results page to replace the search page.
 _SETTLE_SECONDS = 8.0
 
@@ -129,6 +135,22 @@ def already_searched(req: SearchRequest) -> bool:
 	return bool(last) and last in unquote_plus(f'{address.path}?{address.query}').lower()
 
 
+async def _wait_for_form(session: Any) -> Any:
+	"""What `_FIND_JS` finds once the page has loaded. Only looks, and never waits longer than `_FORM_SECONDS`."""
+	started = time.monotonic()
+	loaded_at: float | None = None
+	while True:
+		found = await evaluate(session, _FIND_JS)
+		now = time.monotonic()
+		if await evaluate(session, 'document.readyState') == 'complete':
+			loaded_at = loaded_at or now
+			if isinstance(found, dict) or now - loaded_at >= _NO_FORM_SECONDS:
+				return found
+		if now - started >= _FORM_SECONDS:
+			return found
+		await asyncio.sleep(0.5)
+
+
 async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
 	"""Fill and submit the site's own people-search form with the supplied inputs. True when submitted. Never raises."""
 	try:
@@ -137,7 +159,10 @@ async def prefill_search_form(session: Any, req: SearchRequest) -> bool:
 		current = str(await session.get_current_page_url() or '')
 		if not on_domains(current, req.domains) or forbidden_for_search(current) or not await challenge_cleared(session):
 			return False
-		found = await evaluate(session, _FIND_JS)
+		found = await _wait_for_form(session)
+		current = str(await session.get_current_page_url() or '')
+		if not on_domains(current, req.domains) or forbidden_for_search(current):
+			return False
 		if not isinstance(found, dict):
 			return False
 		action = str(found.get('action') or current)

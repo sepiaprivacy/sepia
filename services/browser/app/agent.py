@@ -534,10 +534,10 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		return result('failed', 'The search URL is an opt-out, account or payment page.')
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
 		return result('failed', 'The address is not on the public internet.')
-	if llm is None and req.useAi:
-		problem = settings.model_problem(model)
-		if problem:
-			return result('failed', problem, reason='no_model_key')
+	# Code reads the page first, so a missing model only means that there is no second step to fall back on.
+	problem = settings.model_problem(model) if llm is None and req.useAi else None
+	use_ai = req.useAi and problem is None
+	if llm is None and use_ai:
 		llm = make_llm(model, settings)
 	if llm is not None:
 		meter = meter_of(llm, settings.max_cost_usd, settings.max_tokens)
@@ -571,7 +571,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			if await _prepare_search_page(session, req):
 				initial_actions = []
 				read = await read_results(session, req)
-			if not read and req.useAi:
+			if not read and use_ai:
 				agent = Agent(
 					task=build_search_task(req, settings.captcha_attempts, own_mode),
 					llm=llm,
@@ -629,8 +629,10 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		await _close_provider(provider)
 		shutil.rmtree(workdir, ignore_errors=True)
 
-	if not read and not req.useAi and error is None and not captcha_on_page:
-		return result('failed', 'Plain code found nothing it could read on this page.', final_url=final_url, shot=shot)
+	if not read and not use_ai and error is None and not captcha_on_page:
+		notes = 'Plain code found nothing it could read on this page.'
+		# A missing setting is ours to fix: the caller keeps it off the site's record and does not try again.
+		return result('failed', f'{notes} No model could be asked: {problem}' if problem else notes, final_url=final_url, shot=shot, reason='no_model_key' if problem else '')
 	outcome, notes = decide_search_outcome(report, len(candidates), captcha_on_page=captcha_on_page, timed_out=timed_out, error=error, refused=tools.blocked_inputs + tools.blocked_urls)
 	# Ours, not the site's: the browser never started, or the model never answered. The caller keeps it off the site's record.
 	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down and report is None else ''

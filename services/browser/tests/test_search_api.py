@@ -87,13 +87,6 @@ async def test_fill_and_search_share_one_queue():
 	assert ra.status_code == 200 and rb.status_code == 200 and peak == 1
 
 
-async def test_search_without_key_fails_cleanly():
-	from app.agent import run_search
-
-	res = await run_search(SearchRequest(**SEARCH), settings(openrouter_api_key=None))
-	assert res.outcome == 'failed' and 'OPENROUTER_API_KEY' in res.notes and res.candidates == []
-
-
 async def test_search_url_off_site_or_forbidden_is_refused_before_a_browser_starts():
 	from app.agent import run_search
 

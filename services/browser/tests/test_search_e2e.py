@@ -4,6 +4,7 @@ is scripted. Needs Chromium (`uv run playwright install chromium`); skipped when
 from __future__ import annotations
 
 import base64
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -95,6 +96,18 @@ async def test_without_ai_code_reads_the_page_and_never_calls_a_model(site, monk
 	res = await run_search(request(site).model_copy(update={'useAi': False}), settings(), llm=None)  # no key needed either
 	assert (res.outcome, res.candidates, res.steps) == ('failed', [], 0) and 'Plain code' in res.notes
 	assert llm.calls == 0
+
+
+@pytest.mark.parametrize('missing', [{'openrouter_api_key': None}, {'model': '', 'model_base_url': 'http://127.0.0.1:9/v1'}])
+async def test_without_a_model_code_still_reads_the_page(site, monkeypatch, missing):
+	"""A search that may use a model, on a service that has none: code reads first, and only the model step is skipped."""
+	s = replace(settings(), **missing)
+	res = await run_search(request(site), s)
+	assert (res.outcome, res.reason, res.steps) == ('found', '', 0) and res.candidates[0].name == 'Jane Q Public', res.notes
+	monkeypatch.setattr('app.agent.read_results', _leave_it_to_the_agent)
+	res = await run_search(request(site), s)
+	assert (res.outcome, res.reason, res.candidates) == ('failed', 'no_model_key', [])
+	assert 'Plain code found nothing' in res.notes and 'is not set' in res.notes
 
 
 async def test_search_returns_candidates_with_screenshots(site):
