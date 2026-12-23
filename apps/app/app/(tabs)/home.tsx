@@ -1,5 +1,5 @@
-import { useMemo } from 'react'
-import { Pressable, View } from 'react-native'
+import { useMemo, useRef, type ComponentRef } from 'react'
+import { Pressable, type ScrollView, View } from 'react-native'
 import { router } from 'expo-router'
 import Animated, { FadeIn } from 'react-native-reanimated'
 import type { Group } from '@sepia/contracts'
@@ -16,7 +16,8 @@ import { FamilyCard } from '../../src/family/FamilyCard'
 import { PeopleSearchCard } from '../../src/components/PeopleSearchCard'
 import { useProfile } from '../../src/profile/ProfileProvider'
 import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
-import { firstName, GROUPS, nf } from '../../src/lib/format'
+import { firstName, GROUPS, longDate, nf } from '../../src/lib/format'
+import { needsYouNote } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
@@ -31,6 +32,8 @@ export default function Home() {
   const customer = me.data?.customer
   const name = firstName(customer?.legalName)
   const { activeId } = useProfile()
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null)
+  const cardsAt = useRef(0)
   const counts = useMemo(() => {
     const out: Partial<Record<Group, number>> = {}
     for (const r of d?.requests ?? []) out[r.group] = (out[r.group] ?? 0) + 1
@@ -45,14 +48,18 @@ export default function Home() {
 
   const setupDone = customer?.onboardingStep === 'done'
   const revoked = customer?.authorizationRevokedAt != null
+  // A managed adult said stop, from their own link. Nobody here can undo that, so nothing here offers to.
+  const stoppedByThem = customer?.stoppedByPersonAt != null
   const paused = customer?.status === 'paused'
   // With plans enforced and none on this profile, nothing is sent: say so, and say where to change it.
   const noPlan = config.mode !== 'self' && billing.status?.mode === 'live' && billing.status.removal === false
   const t = d?.totals
+  const whom = activeId ? name || 'them' : 'you'
   const whose = activeId ? `${name || 'their'}'s` : 'your'
 
   return (
     <Screen
+      scrollRef={scroll}
       onRefresh={() => Promise.all([q.refetch(), me.refetch()])}
       top={<ProfileSwitcher />}
       title={activeId ? `${name || 'Their'}'s dashboard` : name ? `Hi, ${name}` : 'Your dashboard'}
@@ -61,7 +68,11 @@ export default function Home() {
     >
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
 
-      {revoked ? (
+      {stoppedByThem ? (
+        <Notice tone="warn" icon="hand-left-outline">
+          {name || 'The person this profile is about'} asked Sepia to stop on {longDate(customer!.stoppedByPersonAt)}. Nothing is sent, submitted or searched in {whose} name. Only {name || 'they'} can allow it again, from the private link Sepia emailed them. Everything done so far is still here.
+        </Notice>
+      ) : revoked ? (
         <Notice tone="warn" icon="hand-left-outline" action={<Button label="Read it and sign again" size="sm" variant="secondary" onPress={() => router.push('/authorization')} style={{ alignSelf: 'flex-start' }} />}>
           The authorization is withdrawn. Nothing is sent, submitted or searched in {whose} name. Everything done so far is still here.
         </Notice>
@@ -112,8 +123,8 @@ export default function Home() {
             <View style={{ flex: 1, gap: 4 }}>
               <Text tone="muted">of {nf(t.contacted)} companies written to so far</Text>
               <View style={{ marginTop: space.sm, gap: 2 }}>
-                <Line n={t.noRecord} label="said they found no record of you (not counted as a removal)" />
-                <Line n={t.optedOut} label="opted you out without confirming deletion" />
+                <Line n={t.noRecord} label={`said they found no record of ${whom} (not counted as a removal)`} />
+                <Line n={t.optedOut} label={`opted ${whom} out without confirming deletion`} />
                 <Line n={t.queued} label="not written to yet" />
               </View>
               {t.contacted === 0 ? (
@@ -127,10 +138,13 @@ export default function Home() {
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
               <Tile label="Waiting" value={t.waiting} group="waiting" sub={t.overdue ? `${t.overdue} past the date an answer was due` : 'for the broker to answer'} warn={t.overdue > 0} onPress={() => openRequests('waiting')} />
               <Tile label="With Sepia" value={t.withSepia ?? 0} group="working" sub="forms and confirmations in progress" onPress={() => openRequests('working')} />
-              <Tile label="Needs you" value={d.tasks.length} group="needs_you" sub={d.tasks.length ? 'see the cards below' : 'nothing right now'} onPress={() => openRequests('needs_you')} />
+              <Tile label="Needs you" value={d.tasks.length} group="needs_you" sub={needsYouNote(d.tasks, counts.needs_you ?? 0)} onPress={() => (d.tasks.length ? scroll.current?.scrollTo({ y: cardsAt.current, animated: true }) : openRequests('needs_you'))} />
               <Tile label="Stuck" value={t.stuck} group="stuck" sub={t.stuck ? `${t.unreachable ?? 0} unreachable, ${t.escalated ?? 0} refused or silent` : 'none'} onPress={() => openRequests('stuck')} />
             </View>
             <View style={{ gap: space.sm }}>
+              <Text variant="caption" tone="muted">
+                Where the {nf(d.requests.length)} companies stand
+              </Text>
               <StackBar counts={counts} onPick={(g) => openRequests(g)} />
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg, rowGap: 4 }}>
                 {GROUPS.filter((g) => counts[g.id]).map((g) => (
@@ -151,7 +165,7 @@ export default function Home() {
       ) : null}
 
       {d && d.tasks.length > 0 ? (
-        <Animated.View entering={FadeIn.delay(80).duration(300)}>
+        <Animated.View entering={FadeIn.delay(80).duration(300)} onLayout={(e) => (cardsAt.current = e.nativeEvent.layout.y)}>
           <SectionTitle title="Needs you" note="Each card can be dealt with here: read what it is about, then answer." />
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
             {d.tasks.map((task) => (

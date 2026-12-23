@@ -51,9 +51,7 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
         </Notice>
       ) : null}
       <Text variant="caption" tone="faint">
-        {emails.length
-          ? 'Letters list an address only once it is confirmed. You can add or remove addresses later in Settings.'
-          : `With no address, letters carry ${who.dep ? `${who.first}'s` : 'your'} name and place only. Some brokers will not find a record that way.`}
+        Letters list an address only once it is confirmed. You can add or remove addresses later in Settings.
       </Text>
     </Step>
   )
@@ -214,7 +212,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
       </View>
       <View style={{ gap: space.md }}>
         <Text variant="headline" tone="muted" center>
-          {selfMode ? 'Your letters go out from' : `${who.Your} private privacy address is`}
+          {selfMode ? 'Your letters go out from' : `${who.Your} private Sepia address is`}
         </Text>
         <Reveal delay={200}>
           <View style={{ borderRadius: radius.lg, padding: space.lg, backgroundColor: c.brandSoft, borderWidth: 1, borderColor: c.lineStrong }} accessibilityLabel={`The privacy address is ${mailbox}`}>

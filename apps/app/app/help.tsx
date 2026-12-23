@@ -12,8 +12,8 @@ import { space } from '../src/theme/tokens'
 
 const ANSWERS: { q: string; a: string }[] = [
   { q: 'What does "No record found" mean?', a: 'The broker answered that it found no record of you with the details in the letter. That closes the request, but nothing was deleted and it does not prove the broker holds nothing, so it is counted apart from removals.' },
-  { q: 'Why does a request say "With Sepia"?', a: 'Your agent has the next step: a web form to fill in or a confirmation link to open. You do not need to do anything. If it cannot finish, you get a card that says so.' },
-  { q: 'A broker wrote to my own inbox. What now?', a: 'Do not send an ID. You can forward nothing and ignore it: the request runs through your Sepia mailbox. If the broker says it deleted your data, or that it found no record of you, open that request and record its answer there.' },
+  { q: 'Why does a request say "With Sepia"?', a: 'Your agent has the next step: a web form to fill in or a confirmation link to open. You do not need to do anything. If it cannot finish, the request page says why, and what still happens.' },
+  { q: 'A broker wrote to my own inbox. What now?', a: 'Do not send an ID. You can leave it unanswered: the request runs through your Sepia mailbox. If the broker says it deleted your data, or that it found no record of you, open that request and record its answer there.' },
   { q: 'How do I stop everything?', a: 'Settings has three levels: pause your agent, withdraw the authorization (stops all new work and is recorded), or delete your account and everything in it.' },
 ]
 

@@ -66,6 +66,11 @@ export interface Me {
     authorizedAt: number | null
     /** Set while the authorization is withdrawn: nothing is sent or submitted until a new one is signed. */
     authorizationRevokedAt: number | null
+    /**
+     * Set when a managed adult stopped everything from their own private link. Only they can allow it again, so the
+     * app must not offer the person who manages them to sign or resume.
+     */
+    stoppedByPersonAt?: number | null
   } | null
   /** The signed-in login's own choice (never a dependent's): email about things that need them and progress. */
   notifications?: { email: boolean }

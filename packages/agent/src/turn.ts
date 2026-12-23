@@ -5,7 +5,7 @@ import type { BrowserClient, InboundMail, MailDriver, Store, Task } from '@sepia
 import { CLOSED, CLOSING_KINDS, DAY, domainOf, linkAllowed, senderAccepted, transition, type Broker, type ReplyKind, type Request, type RequestState } from '@sepia/core'
 import { letterQueue, type BrokerDirectory } from './brokers.ts'
 import type { AgentConfig } from './config.ts'
-import { applyEffects, applyTransition, describeOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
+import { applyEffects, applyTransition, describeOutcomes, tellOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
 import { formLadder, holdUntil, linkLadder, type BrowserOutages, type FormAttempt } from './form-ladder.ts'
 import { linksIn, pickLinks } from './forms.ts'
 import { AWAITING_MAIL, isPeopleSearchRef, listingIdOfRef, OPT_OUT_DUE, type AgentListing, type PeopleSearchAgentStore } from './people-search.ts'
@@ -467,7 +467,10 @@ export interface ReplyApplied {
   broker: string
   from: RequestState
   to: RequestState
+  /** What was done about it, for the model. */
   outcome: string
+  /** The same for the person: whole sentences, or empty. */
+  told: string
   /** Read and recorded, but not applied: the sender is not approved for this broker yet. */
   held: boolean
   /** False when the answer letter could not be sent: nothing changed, and code tries again without a model. */
@@ -524,18 +527,18 @@ export async function applyReply(turn: Turn, item: InboxItem, kind: ReplyKind, q
       summary: `A reply about ${broker.name} came from an address not seen for them before (${domainOf(item.mail.from)}). It is recorded, and it changes nothing until Sepia has checked that address.`,
       data: { messageId: item.id, kind, senderDomain: domainOf(item.mail.from) },
     })
-    return { ...result, to: t.request.state, outcome: 'held: the sender is not approved for this broker yet, so the request stays open', held: true, applied: false }
+    return { ...result, to: t.request.state, outcome: 'held: the sender is not approved for this broker yet, so the request stays open', told: '', held: true, applied: false }
   }
 
   const done = await applyTransition(ctx, t)
   await store.classifyMessage?.(userId, item.id, kind, quote)
   if (!done.applied) {
     turn.deferred.add(item.id)
-    return { ...result, to: request.state, outcome: describeOutcomes(done.outcomes), held: false, applied: false }
+    return { ...result, to: request.state, outcome: describeOutcomes(done.outcomes), told: tellOutcomes(done.outcomes), held: false, applied: false }
   }
   await store.markHandled(userId, item.id)
   turn.handled.add(item.id)
-  return { ...result, to: done.request.state, outcome: describeOutcomes(done.outcomes), held: false, applied: true }
+  return { ...result, to: done.request.state, outcome: describeOutcomes(done.outcomes), told: tellOutcomes(done.outcomes), held: false, applied: true }
 }
 
 /**
@@ -577,9 +580,9 @@ export async function fileReply(turn: Turn, item: InboxItem, kind: ReplyKind, qu
   await turn.store.classifyMessage?.(turn.userId, item.id, kind, quote)
   turn.handled.add(item.id)
   const filed = { ref: request.ref, broker: ctx.broker.name, from: request.state, held: false }
-  if (!quiet) return { ...filed, to: request.state, outcome: '', applied: false, waiting: true }
+  if (!quiet) return { ...filed, to: request.state, outcome: '', told: '', applied: false, waiting: true }
   await turn.store.saveRequest(turn.userId, t.request)
   const outcomes = await applyEffects(t.effects, { ...ctx, request: t.request })
   await turn.store.markHandled(turn.userId, item.id)
-  return { ...filed, to: t.request.state, outcome: describeOutcomes(outcomes), applied: true, waiting: false }
+  return { ...filed, to: t.request.state, outcome: describeOutcomes(outcomes), told: tellOutcomes(outcomes), applied: true, waiting: false }
 }

@@ -486,7 +486,7 @@ export function matchListing(profile: MatchProfile, c: MatchCandidate, opts: Mat
   if (notMine) return ask('Shares details with a listing you said is not you.')
   if (suffixUnclear && !ageFits && !email) return ask(mySuffix ? `The listing does not say whether it is the ${mySuffix}.` : `The listing is for a ${listed.suffix}.`)
   if (email) return { verdict: 'match', score, reasons }
-  if (located && !personal) return ask('Nothing here tells you apart from a relative with the same name. Your birth year would settle it.')
+  if (located && !personal) return ask(`Nothing here tells you apart from a relative with the same name.${profile.birthYear ? '' : ' Your birth year would settle it.'}`)
   if (!located || facts < 2) return ask('Not enough to be sure it is you.')
   if (common && !telling) return ask('Several people share this name, so city and age are not enough.')
   return { verdict: 'match', score, reasons }

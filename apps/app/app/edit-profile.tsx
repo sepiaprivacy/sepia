@@ -3,7 +3,7 @@ import { View } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { COUNSEL_REVIEWED } from '@sepia/brand'
-import { LAWS, type JurisdictionId, type Law } from '@sepia/core'
+import { LAWS, type JurisdictionId } from '@sepia/core'
 import { api, ApiError, queryKeys, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { Disclosure } from '../src/components/Disclosure'
@@ -13,7 +13,7 @@ import { Button, Card, Checkbox, Field, Loading, Notice, SectionTitle } from '..
 import { needsAuthorization } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
 import { Option } from '../src/onboarding/components'
-import { placeOf } from '../src/onboarding/screens/Plan'
+import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
 import { ViewingBanner } from '../src/profile/ProfileSwitcher'
 import { useTheme } from '../src/theme/ThemeProvider'
@@ -46,7 +46,7 @@ export default function EditProfile() {
         </Screen>
       ) : (
         <Screen width="column" topInset={false} top={<ViewingBanner />} title={them ? `${them}'s details` : 'Your details'} subtitle="What the letters say about who and where.">
-          <Place city={customer.city ?? ''} jurisdiction={customer.jurisdiction} who={them} />
+          <Place city={customer.city ?? ''} jurisdiction={customer.jurisdiction} region={customer.region} who={them} />
           <Name current={customer.legalName} signed={needsAuthorization && !!customer.authorizedAt} who={them} />
         </Screen>
       )}
@@ -54,21 +54,17 @@ export default function EditProfile() {
   )
 }
 
-function Place({ city: savedCity, jurisdiction: saved, who }: { city: string; jurisdiction: JurisdictionId; who: string | null }) {
+function Place({ city: savedCity, jurisdiction: saved, region: savedRegion, who }: { city: string; jurisdiction: JurisdictionId; region: string | null; who: string | null }) {
   const qc = useQueryClient()
   const [city, setCity] = useState(savedCity)
   const [jurisdiction, setJurisdiction] = useState<JurisdictionId>(saved)
+  const [region, setRegion] = useState(savedRegion)
   const [query, setQuery] = useState('')
   const [picking, setPicking] = useState(false)
-  const list = useMemo(() => {
-    const all = Object.values(LAWS) as Law[]
-    const states = all.filter((l) => l.region === 'US' && l.id !== 'us-other').sort((a, b) => a.place.localeCompare(b.place))
-    const rest = all.filter((l) => l.id === 'us-other' || l.region !== 'US')
-    const q = query.trim().toLowerCase()
-    return [...states, ...rest].filter((l) => !q || l.place.toLowerCase().includes(q) || l.short.toLowerCase().includes(q))
-  }, [query])
+  const list = useMemo(() => placesFor(query), [query])
+  const place = placeFor(jurisdiction, region)
   const save = useMutation({
-    mutationFn: () => api.editProfile({ jurisdiction, city: city.trim() || null, region: placeOf(jurisdiction).region ?? null, country: placeOf(jurisdiction).country ?? null }),
+    mutationFn: () => api.editProfile({ jurisdiction, city: city.trim() || null, region: placeOf(jurisdiction, region).region ?? null, country: placeOf(jurisdiction, region).country ?? null }),
     onSuccess: (next) => {
       haptics.success()
       qc.setQueryData(queryKeys.me, next)
@@ -77,20 +73,20 @@ function Place({ city: savedCity, jurisdiction: saved, who }: { city: string; ju
     },
   })
   const law = LAWS[jurisdiction]
-  const moved = jurisdiction !== saved
+  const moved = place?.key !== placeFor(saved, savedRegion)?.key
   const changed = moved || city.trim() !== savedCity.trim()
   return (
     <View>
       <SectionTitle title={who ? `Where ${who} lives` : 'Where you live'} />
       <Card style={{ gap: space.md }}>
-        <Field label="City (optional)" value={city} onChangeText={setCity} placeholder="Tells you apart from people with your name" autoComplete="postal-address-locality" textContentType="addressCity" />
+        <Field label="City (optional)" value={city} onChangeText={setCity} placeholder="e.g. Springfield" help={`Tells ${who ?? 'you'} apart from people with the same name.`} autoComplete="postal-address-locality" textContentType="addressCity" />
         <View style={{ gap: space.sm }}>
           <Text variant="caption" tone="muted">
             State or country
           </Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, flexWrap: 'wrap' }}>
             <Text variant="bodyStrong" style={{ flexShrink: 1 }}>
-              {law.place}
+              {place?.label ?? law.place}
             </Text>
             <Button label={picking ? 'Done' : 'Change'} size="sm" variant="secondary" onPress={() => setPicking(!picking)} />
           </View>
@@ -104,16 +100,18 @@ function Place({ city: savedCity, jurisdiction: saved, who }: { city: string; ju
             <View style={{ gap: space.sm, maxHeight: 320, overflow: 'scroll' as 'hidden' }} role="radiogroup" accessibilityLabel="Where you live">
               {list.map((l) => (
                 <Option
-                  key={l.id}
-                  label={l.place}
-                  detail={l.binding ? l.short : undefined}
-                  selected={jurisdiction === l.id}
+                  key={l.key}
+                  label={l.label}
+                  detail={l.detail}
+                  selected={place?.key === l.key}
                   onPress={() => {
-                    setJurisdiction(l.id)
+                    setJurisdiction(l.jurisdiction)
+                    setRegion(l.region)
                     setPicking(false)
                   }}
                 />
               ))}
+              {list.length ? null : <Text tone="muted">No place by that name. Try the full name of the state or country.</Text>}
             </View>
           </View>
         ) : null}
@@ -200,6 +198,7 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
             }
           >
             The name is changed. Listings found under the old name are no longer treated as {who ? 'theirs' : 'yours'}, and people-search sites are searched again under the new one. Did {who ?? 'you'} really go by “{formerNote}”? Then keep it as a former name: later searches look for it too, and on the People-search screen you can say which of the earlier listings are {who ? 'theirs' : 'yours'}.
+            {keepFormer.error ? ` ${keepFormer.error instanceof Error ? keepFormer.error.message : 'It could not be saved. Try again.'}` : ''}
           </Notice>
         ) : null}
         {!open ? (

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { View } from 'react-native'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { LISTING_ANSWERS } from '@sepia/contracts'
 import { api, queryKeys, useMessage, useTask, type Task } from '../../src/api'
 import { useAuthGate } from '../../src/auth/guard'
 import { Linked, LinkRow } from '../../src/components/Linked'
@@ -11,6 +12,8 @@ import { Text } from '../../src/components/Text'
 import { Button, Card, ErrorState, Loading, Notice, SectionTitle } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
 import { relative } from '../../src/lib/format'
+import { optionLabel } from '../../src/lib/words'
+import { useDependentName } from '../../src/profile/ProfileProvider'
 import { space } from '../../src/theme/tokens'
 
 /**
@@ -39,6 +42,7 @@ export default function TaskScreen() {
 
 function Detail({ task }: { task: Task }) {
   const qc = useQueryClient()
+  const dependent = useDependentName()
   const message = useMessage(task.messageId ?? '')
   const [picked, setPicked] = useState<string | null>(null)
   const [done, setDone] = useState<{ answer: string | null; next: string | null } | null>(null)
@@ -75,14 +79,15 @@ function Detail({ task }: { task: Task }) {
         <View>
           <SectionTitle title="The message this is about" />
           <Card>
-            {message.isPending ? <Loading label="Loading the message" /> : message.data ? <MessageBody m={message.data} /> : <Text tone="muted">The message could not be loaded. Pull down to try again.</Text>}
+            {message.isPending ? <Loading label="Loading the message" /> : message.data ? <MessageBody m={message.data} /> : <Text tone="muted">The message could not be loaded. Try again later.</Text>}
           </Card>
         </View>
       ) : null}
 
-      {task.link ? <LinkRow label={task.link.label} url={task.link.url} /> : null}
+      {task.link && done?.answer !== LISTING_ANSWERS.no ? <LinkRow label={task.link.label} url={task.link.url} /> : null}
       {task.ref ? <Button label="See the whole request" variant="ghost" size="sm" icon="arrow-forward" onPress={() => router.push(`/request/${task.ref}`)} style={{ alignSelf: 'flex-start' }} /> : null}
-      {task.kind === 'confirm_listing' ? <Button label="See the listing and its screenshot" variant="ghost" size="sm" icon="arrow-forward" onPress={() => router.push('/people-search')} style={{ alignSelf: 'flex-start' }} /> : null}
+      {/* "Not me" deletes what the listing showed: once answered, there is a listing to see only if the card still links to one. */}
+      {task.kind === 'confirm_listing' && (open || (task.link && done?.answer !== LISTING_ANSWERS.no)) ? <Button label="See the listing and its screenshot" variant="ghost" size="sm" icon="arrow-forward" onPress={() => router.push('/people-search')} style={{ alignSelf: 'flex-start' }} /> : null}
 
       {open ? (
         <View>
@@ -96,9 +101,10 @@ function Detail({ task }: { task: Task }) {
                 </Text>
               </Card>
             ) : null}
+            {/* What a reply meant is for the person to say: with several readings on offer, none is put forward. */}
             {options.map((opt, i) => (
               <Card key={opt ?? 'ack'} style={{ gap: space.sm }}>
-                <Button label={opt ?? 'Got it'} variant={i === 0 && !addDetail ? 'primary' : 'secondary'} loading={resolve.isPending && picked === (opt ?? '')} disabled={resolve.isPending} onPress={() => resolve.mutate(opt)} style={{ alignSelf: 'flex-start' }} />
+                <Button label={opt ? optionLabel(opt, dependent) : 'Got it'} variant={i === 0 && !addDetail && options.length <= 2 ? 'primary' : 'secondary'} loading={resolve.isPending && picked === (opt ?? '')} disabled={resolve.isPending} onPress={() => resolve.mutate(opt)} style={{ alignSelf: 'flex-start' }} />
                 {opt && task.outcomes?.[opt] ? (
                   <Text variant="caption" tone="muted">
                     {task.outcomes[opt]}
@@ -115,7 +121,7 @@ function Detail({ task }: { task: Task }) {
         </View>
       ) : (
         <Notice icon="checkmark-circle-outline" action={<Button label="Back to the dashboard" size="sm" variant="secondary" onPress={() => router.replace('/home')} style={{ alignSelf: 'flex-start' }} />}>
-          {done?.answer ? `You answered: ${done.answer}. ${done.next ?? 'Your agent takes it from here.'}` : 'This was answered already. Nothing more is needed here.'}
+          {done?.answer ? `You answered: ${optionLabel(done.answer, dependent)}. ${done.next ?? 'Your agent takes it from here.'}` : 'This was answered already. Nothing more is needed here.'}
         </Notice>
       )}
     </>

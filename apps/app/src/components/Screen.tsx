@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type ComponentRef, type ReactNode, type Ref } from 'react'
 import { RefreshControl, ScrollView, View, type StyleProp, type ViewStyle } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { haptics } from '../lib/haptics'
@@ -20,7 +20,10 @@ export function Screen({
   contentStyle,
   topInset = true,
   top,
+  scrollRef,
 }: {
+  /** For a page that scrolls itself to one of its parts. */
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>
   /** Above the title: the profile switcher or the "viewing someone else" banner. */
   top?: ReactNode
   children: ReactNode
@@ -38,6 +41,7 @@ export function Screen({
   const [refreshing, setRefreshing] = useState(false)
   return (
     <ScrollView
+      ref={scrollRef}
       style={{ flex: 1, backgroundColor: c.bg }}
       contentContainerStyle={{ paddingTop: (topInset ? insets.top : 0) + (wide ? space.xxl : space.lg), paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxl : space.lg }}
       keyboardShouldPersistTaps="handled"

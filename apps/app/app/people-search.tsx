@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import type { ListingNeeds, ListingStatus } from '@sepia/contracts'
+import { LISTING_ANSWERS, type ListingNeeds, type ListingStatus } from '@sepia/contracts'
 import { api, queryKeys, usePeopleSearch, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow } from '../src/api'
 import { MOCK_SCREENSHOT } from '../src/api/mock'
 import { useBilling } from '../src/billing/useBilling'
@@ -17,6 +17,8 @@ import { Badge, Button, Card, Chip, ErrorState, Loading, Notice, SectionTitle } 
 import { DetailsForm } from '../src/profile/DetailsForm'
 import { haptics } from '../src/lib/haptics'
 import { relative, shortDate } from '../src/lib/format'
+import { listingBadge, optionLabel, siteGone } from '../src/lib/words'
+import { useDependentName } from '../src/profile/ProfileProvider'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
 import { radius, space } from '../src/theme/tokens'
 
@@ -83,8 +85,11 @@ export default function PeopleSearchScreen() {
   const noPlan = config.mode !== 'self' && billing.status?.mode === 'live' && billing.status.removal === false
   const running = d?.scan?.status === 'running'
   const found = d?.sites.filter((s) => s.status === 'found' || s.status === 'possible') ?? []
-  const clean = d?.sites.filter((s) => s.status === 'not_found') ?? []
-  const other = d?.sites.filter((s) => s.status === 'error' || s.status === 'pending' || s.status === 'skipped') ?? []
+  const clean = d?.sites.filter((s) => s.status === 'not_found' && !siteGone(s)) ?? []
+  // All listings found on the site are proven gone: shown apart, with the proof, and not under "where you are listed".
+  const goneSites = d?.sites.filter(siteGone) ?? []
+  const name = useDependentName()
+  const other = d?.sites.filter((s) => (s.status === 'error' || s.status === 'pending' || s.status === 'skipped') && !siteGone(s)) ?? []
   // "Sent" is not "gone": an opt-out counts as gone only once a later scan no longer finds the listing.
   const listings = d?.sites.flatMap((s) => s.listings) ?? []
   const sent = listings.filter((l) => l.status === 'submitted' || l.status === 'awaiting_email' || l.status === 'opted_out').length
@@ -96,11 +101,11 @@ export default function PeopleSearchScreen() {
       {q.isPending ? (
         <Loading label="Loading your scan" />
       ) : (
-        <Screen onRefresh={() => q.refetch()} width="wide" topInset={false} title="People-search scan" subtitle="Sites that publish people’s names, addresses and relatives, searched for you.">
+        <Screen onRefresh={() => q.refetch()} width="wide" topInset={false} title="People-search scan" subtitle={`Sites that publish people’s names, addresses and relatives, searched for ${name ?? 'you'}.`}>
           {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
           {d ? (
             <>
-              {MODE_NOTE[d.mode] ? <Notice icon={d.mode === 'dry_run' ? 'flask-outline' : 'information-circle-outline'}>{MODE_NOTE[d.mode]!}</Notice> : null}
+              {MODE_NOTE[d.mode] ? <Notice icon={d.mode === 'dry_run' ? 'flask-outline' : 'information-circle-outline'}>{d.mode === 'approve' && name ? `You say which listings are ${name}. The agent then asks the site to remove each one and keeps proof.` : MODE_NOTE[d.mode]!}</Notice> : null}
               {noPlan ? (
                 <Notice icon="card-outline" action={<Button label="See plans" size="sm" variant="secondary" onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />}>
                   This is the free audit: Sepia searches and shows what it finds. It does not ask a site to remove anything without a plan.
@@ -110,7 +115,7 @@ export default function PeopleSearchScreen() {
               <Card style={{ gap: space.lg }}>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.lg }}>
                   <Stat label="Found" value={d.totals.found} />
-                  <Stat label="Possibly you" value={d.totals.possible} />
+                  <Stat label={`Possibly ${name ?? 'you'}`} value={d.totals.possible} />
                   <Stat label="Not found" value={d.totals.notFound} />
                   <Stat label="Sent, checking" value={d.totals.checking ?? sent} />
                   <Stat label="Checked gone" value={d.totals.removed ?? gone} />
@@ -134,7 +139,7 @@ export default function PeopleSearchScreen() {
 
               {found.length ? (
                 <View>
-                  <SectionTitle title="Where you are listed" note="Each site, with a screenshot of up to 3 listings as we found them." />
+                  <SectionTitle title={name ? `Where ${name} is listed` : 'Where you are listed'} note="Each site, with a screenshot of up to 3 listings as we found them." />
                   <View style={{ gap: space.md }}>
                     {found.map((s) => (
                       <SiteCard key={s.siteId} site={s} onAdd={setAdding} />
@@ -143,9 +148,20 @@ export default function PeopleSearchScreen() {
                 </View>
               ) : null}
 
+              {goneSites.length ? (
+                <View>
+                  <SectionTitle title="Gone" note="Asked to remove it, and its page no longer shows the listing. Each scan checks again." />
+                  <View style={{ gap: space.md }}>
+                    {goneSites.map((s) => (
+                      <SiteCard key={s.siteId} site={s} onAdd={setAdding} />
+                    ))}
+                  </View>
+                </View>
+              ) : null}
+
               {clean.length ? (
                 <View>
-                  <SectionTitle title="Not found" note="No listing we could read is clearly you. You may still be listed." />
+                  <SectionTitle title="Not found" note={name ? `No listing we could read is clearly ${name}. ${name} may still be listed.` : 'No listing we could read is clearly you. You may still be listed.'} />
                   <Card padded={false}>
                     {clean.map((s, i) => (
                       <SiteLine key={s.siteId} site={s} last={i === clean.length - 1} />
@@ -224,7 +240,8 @@ function Shot({ path, label }: { path: string; label: string }) {
 }
 
 function SiteCard({ site, onAdd }: { site: PeopleSearchSiteRow; onAdd: (d: AddDetail) => void }) {
-  const st = SITE_STATUS[site.status]
+  const name = useDependentName()
+  const st = siteGone(site) ? { label: 'Gone', tone: 'good' as const } : site.status === 'possible' && name ? { ...SITE_STATUS.possible, label: `Possibly ${name}` } : SITE_STATUS[site.status]
   return (
     <Card style={{ gap: space.md }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
@@ -258,6 +275,8 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
   const qc = useQueryClient()
   const [picked, setPicked] = useState<boolean | null>(null)
   const openLink = useOpenLink()
+  const name = useDependentName()
+  const badge = listingBadge(listing, name)
   const answer = useMutation({
     mutationFn: (isMe: boolean) => api.confirmListing(listing.id, isMe),
     onMutate: (isMe) => setPicked(isMe),
@@ -277,7 +296,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
             {listing.name}
             {listing.age ? `, ${listing.age}` : ''}
           </Text>
-          <Badge label={listing.verdict === 'match' ? 'Likely you' : 'Maybe you'} tone={listing.verdict === 'match' ? 'warn' : 'neutral'} />
+          <Badge label={badge.label} tone={badge.tone} />
         </View>
         {listing.locations.length ? (
           <Text variant="callout" tone="muted">
@@ -290,7 +309,8 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
           </Text>
         ) : null}
         <View style={{ gap: 2 }}>
-          {listing.reasons.map((r) => (
+          {/* Why it may be them, while that is still the question. */}
+          {(badge.guess ? listing.reasons : []).map((r) => (
             <Text key={r} variant="caption" tone="faint">
               {r}
             </Text>
@@ -328,8 +348,8 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
         ) : null}
         {listing.status === 'found' ? (
           <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap', marginTop: space.xs }}>
-            <Button label="Yes, that's me" size="sm" loading={answer.isPending && picked === true} disabled={answer.isPending} onPress={() => answer.mutate(true)} />
-            <Button label="Not me" size="sm" variant="secondary" loading={answer.isPending && picked === false} disabled={answer.isPending} onPress={() => answer.mutate(false)} />
+            <Button label={optionLabel(LISTING_ANSWERS.yes, name)} size="sm" loading={answer.isPending && picked === true} disabled={answer.isPending} onPress={() => answer.mutate(true)} />
+            <Button label={optionLabel(LISTING_ANSWERS.no, name)} size="sm" variant="secondary" loading={answer.isPending && picked === false} disabled={answer.isPending} onPress={() => answer.mutate(false)} />
           </View>
         ) : null}
         {answer.error ? (
@@ -339,7 +359,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
         ) : null}
       </View>
       {shot ? (
-        <View style={{ flex: wide ? 1 : undefined, borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: c.line }}>
+        <View style={{ flex: wide ? 1 : undefined, alignSelf: wide ? 'flex-start' : undefined, borderRadius: radius.md, overflow: 'hidden', borderWidth: 1, borderColor: c.line }}>
           <ApiImage path={shot} fallback={shot === MOCK_SCREENSHOT ? MOCK_IMAGE : undefined} style={{ width: '100%', aspectRatio: 16 / 10, backgroundColor: c.sunken }} accessibilityLabel={`Screenshot of the listing on ${site.name} as it was found`} />
         </View>
       ) : null}

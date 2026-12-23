@@ -9,6 +9,7 @@ import { RequestRowItem } from '../../src/components/dashboard'
 import { Text } from '../../src/components/Text'
 import { Dot, ErrorState, Loading } from '../../src/components/ui'
 import { GROUPS } from '../../src/lib/format'
+import { byInterest, requestsLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { maxContentWidth, radius, space, type } from '../../src/theme/tokens'
@@ -28,7 +29,7 @@ export default function Requests() {
     if (params.filter) setFilter(params.filter as Filter)
   }, [params.filter])
 
-  const rows = q.data?.requests ?? []
+  const rows = useMemo(() => byInterest(q.data?.requests ?? []), [q.data?.requests])
   const counts = useMemo(() => {
     const out: Partial<Record<Group, number>> = {}
     for (const r of rows) out[r.group] = (out[r.group] ?? 0) + 1
@@ -56,7 +57,7 @@ export default function Requests() {
     <View style={{ gap: space.lg, paddingBottom: space.md }}>
       <View>
         <Text variant="title">Requests</Text>
-        <Text tone="muted">{rows.length} letters and forms, one per broker</Text>
+        <Text tone="muted">{requestsLine(rows)}</Text>
       </View>
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: c.surface, borderWidth: 1, borderColor: c.line, borderRadius: radius.md, paddingHorizontal: space.md, minHeight: 46 }}>

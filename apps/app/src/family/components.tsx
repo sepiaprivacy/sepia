@@ -8,8 +8,8 @@ import { space } from '../theme/tokens'
 
 export const ROLE_LABEL: Record<HouseholdRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' }
 
-/** "131 removed · 74 waiting · 2 need them" (totals are all anyone sees of another adult). "Removed" is what brokers say they deleted or opted out; "no record found" is not in it. */
-export function TotalsLine({ totals, who }: { totals: NonNullable<HouseholdMember['totals']>; who: 'you' | 'them' }) {
+/** "131 removed · 74 waiting · 2 need you" (totals are all anyone sees of another adult). "Removed" is what brokers say they deleted or opted out; "no record found" is not in it. */
+export function TotalsLine({ totals, who }: { totals: NonNullable<HouseholdMember['totals']>; /** Who answers the open cards: you, for yourself and for everyone you manage. */ who: 'you' | 'them' }) {
   const { c } = useTheme()
   if (!totals.contacted) {
     return (
@@ -55,7 +55,7 @@ export function MemberIdentity({ m }: { m: HouseholdMember }) {
   // A plain member is not shown other people's legal names: they see who is in the household by role.
   const name = m.isMe ? `${m.name ?? 'You'} (you)` : invited ? (m.inviteEmail ?? 'Pending invite') : (m.name ?? (m.kind === 'dependent' ? 'A dependent' : m.role === 'owner' ? 'The household owner' : 'A household member'))
   return (
-    <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center', flex: 1 }}>
+    <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center', flexGrow: 1, flexShrink: 1, flexBasis: 230 }}>
       <Avatar name={invited ? (m.inviteEmail ?? '?') : (m.name ?? '?')} dependent={m.kind === 'dependent'} />
       <View style={{ flex: 1, gap: 4 }}>
         <Text variant="bodyStrong" numberOfLines={1}>

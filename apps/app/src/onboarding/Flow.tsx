@@ -12,7 +12,8 @@ import { useProfile } from '../profile/ProfileProvider'
 import { PaletteOverride, useTheme } from '../theme/ThemeProvider'
 import { night, radius, space } from '../theme/tokens'
 import { ProgressHeader } from './components'
-import { AgentScreen, JurisdictionScreen, placeOf } from './screens/Plan'
+import { placeOf } from './places'
+import { AgentScreen, JurisdictionScreen } from './screens/Plan'
 import { AuditScreen } from './screens/Audit'
 import { ApproveScreen, LetterScreen } from './screens/FirstLetters'
 import { LaunchScreen, NotificationsScreen, PlanScreen } from './screens/Finish'
@@ -48,13 +49,13 @@ export function OnboardingFlow({ initial, userId, profileId, subject }: { initia
    * breath, so the next screen shows real results instead of making the person finish setup first.
    */
   const saveProfileAndNext = useCallback(async () => {
-    const { legalName, jurisdiction, city } = ctl.data
+    const { legalName, jurisdiction, region, city } = ctl.data
     if (!jurisdiction) return
     setSaving(true)
     setError(null)
     setScanError(null)
     try {
-      const me = await api.saveProfile({ legalName: legalName.trim().replace(/\s+/g, ' '), jurisdiction, city: city.trim() || undefined, ...placeOf(jurisdiction) })
+      const me = await api.saveProfile({ legalName: legalName.trim().replace(/\s+/g, ' '), jurisdiction, city: city.trim() || undefined, ...placeOf(jurisdiction, region) })
       qc.setQueryData(queryKeys.me, me)
       void qc.invalidateQueries({ queryKey: queryKeys.household })
       try {
