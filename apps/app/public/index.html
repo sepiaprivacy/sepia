@@ -34,6 +34,32 @@
         flex: 1;
       }
     </style>
+    <!-- The site's own rules for what the browser draws. ThemeProvider sets the variables to the app's scheme. -->
+    <style>
+      :root {
+        --paper: #f1eee7;
+        --sepia: #8a5a3b;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --paper: #1f1b18;
+          --sepia: #c99b76;
+        }
+      }
+      body {
+        background: var(--paper);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+      ::selection {
+        background: var(--sepia);
+        color: var(--paper);
+      }
+      :focus-visible {
+        outline: 2px solid var(--sepia);
+        outline-offset: 3px;
+      }
+    </style>
   </head>
 
   <body>

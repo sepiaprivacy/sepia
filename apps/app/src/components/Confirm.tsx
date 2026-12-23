@@ -20,7 +20,7 @@ type Ask = (o: ConfirmOptions) => Promise<boolean>
 
 const ConfirmContext = createContext<Ask>(async () => false)
 
-/** `const confirm = useConfirm(); if (await confirm({...})) ...` — an in-app dialog on every platform. */
+/** `const confirm = useConfirm(); if (await confirm({...})) ...`: an in-app dialog on every platform. */
 export function useConfirm(): Ask {
   return useContext(ConfirmContext)
 }
@@ -59,7 +59,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
             <Text variant="title" style={{ fontSize: 24, lineHeight: 30 }}>
               {open?.title}
             </Text>
-            <Text tone="muted">{open?.message}</Text>
+            <Text tone="muted" variant="callout">
+              {open?.message}
+            </Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: space.sm, marginTop: space.sm }}>
               {open && !open.alertOnly ? <Button label={open.cancelLabel ?? 'Cancel'} variant="secondary" onPress={() => close(false)} /> : null}
               {open ? <Button label={open.confirmLabel} variant={open.destructive ? 'danger' : 'primary'} onPress={() => close(true)} /> : null}

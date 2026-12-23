@@ -117,8 +117,8 @@ export function createAuth(deps: {
             await mail.send({
               from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
               to: email,
-              subject: 'Sepia could not start your account today',
-              text: `You asked to sign in to Sepia with this address.\n\n${TOO_MANY_SIGNUPS_TEXT} A different network also works, for example mobile data instead of Wi-Fi.\n\nIf you did not ask for this, ignore this email.`,
+              subject: 'Sepia Privacy could not start your account today',
+              text: `You asked to sign in to Sepia Privacy with this address.\n\n${TOO_MANY_SIGNUPS_TEXT} A different network also works, for example mobile data instead of Wi-Fi.\n\nIf you did not ask for this, ignore this email.`,
             })
             log.warn('sign-up rate limited: a notice was sent instead of a link')
             return
@@ -126,8 +126,8 @@ export function createAuth(deps: {
           await mail.send({
             from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
             to: email,
-            subject: 'Your Sepia sign-in link',
-            text: `Sign in to Sepia:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
+            subject: 'Your Sepia Privacy sign-in link',
+            text: `Sign in to Sepia Privacy:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
           })
           log.info('magic link sent')
         },

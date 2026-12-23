@@ -1,13 +1,12 @@
 import { useState } from 'react'
-import { Pressable, View } from 'react-native'
-import Ionicons from '@expo/vector-icons/Ionicons'
+import { View } from 'react-native'
 import { router } from 'expo-router'
 import { disclosureLine, type PersonalFieldId } from '@sepia/core'
 import { disclosureFor } from '../privacy/fields'
 import { haptics } from '../lib/haptics'
-import { useTheme } from '../theme/ThemeProvider'
-import { radius, space } from '../theme/tokens'
+import { space } from '../theme/tokens'
 import { Text } from './Text'
+import { Badge, Facts } from './ui'
 
 /**
  * Under a personal-information field or group: what it is used for and who receives it, from the field registry,
@@ -15,86 +14,71 @@ import { Text } from './Text'
  * screen: pass the field ids.
  */
 export function Disclosure({ field, open: initiallyOpen = false }: { field: PersonalFieldId | readonly PersonalFieldId[]; open?: boolean }) {
-  const { c } = useTheme()
   const [open, setOpen] = useState(initiallyOpen)
   const d = disclosureFor(field)
   const line = disclosureLine(d)
   return (
-    <View style={{ gap: space.xs }}>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
-        <Ionicons name="lock-closed-outline" size={13} color={c.faint} style={{ marginTop: 3 }} />
-        <Text variant="caption" tone="muted" style={{ flex: 1 }}>
-          {line.usedFor} · {line.sentTo}.{' '}
-          <Text
-            variant="caption"
-            tone="ink"
-            role="button"
-            aria-expanded={open}
-            accessibilityLabel={open ? `Hide why Sepia asks for ${d.label.toLowerCase()}` : `Why Sepia asks for ${d.label.toLowerCase()}`}
-            onPress={() => {
-              haptics.select()
-              setOpen((o) => !o)
-            }}
-            style={{ textDecorationLine: 'underline', fontWeight: '600' }}
-            suppressHighlighting
-          >
-            {open ? 'Hide' : 'Why?'}
-          </Text>
+    <View style={{ gap: space.sm }}>
+      <Text variant="caption" tone="muted">
+        {line.usedFor}. {line.sentTo}.{' '}
+        <Text
+          variant="caption"
+          tone="ink"
+          role="button"
+          aria-expanded={open}
+          accessibilityLabel={open ? `Hide why Sepia asks for ${d.label.toLowerCase()}` : `Why Sepia asks for ${d.label.toLowerCase()}`}
+          onPress={() => {
+            haptics.select()
+            setOpen((o) => !o)
+          }}
+          style={{ textDecorationLine: 'underline' }}
+          suppressHighlighting
+        >
+          {open ? 'Hide' : 'Why?'}
         </Text>
-      </View>
+      </Text>
       {open ? <DisclosureDetail field={field} /> : null}
     </View>
   )
 }
 
 /** The full explanation: why, who receives it, what happens without it, how it is kept. */
-export function DisclosureDetail({ field, heading }: { field: PersonalFieldId | readonly PersonalFieldId[]; heading?: boolean }) {
-  const { c } = useTheme()
+function DisclosureDetail({ field }: { field: PersonalFieldId | readonly PersonalFieldId[] }) {
   const d = disclosureFor(field)
   return (
-    <View style={{ gap: space.sm, paddingVertical: space.sm, paddingLeft: space.md, borderLeftWidth: 2, borderLeftColor: c.lineStrong, borderRadius: radius.sm }}>
-      {heading ? (
-        <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space.sm, flexWrap: 'wrap' }}>
-          <Text variant="bodyStrong">{d.label}</Text>
-          <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }}>
-            {d.required ? 'Needed' : 'Optional'}
-          </Text>
-        </View>
-      ) : null}
+    <View style={{ gap: space.xs }}>
       <Text variant="callout">{d.why}</Text>
-      <Fact k="Sent to" v={d.sentTo.length ? d.sentTo.join('. ') + '.' : 'No data broker or people-search site.'} />
-      <Fact k="Without it" v={d.withoutIt} />
-      <Fact k="Kept" v={d.storage} />
+      <Facts
+        quiet
+        items={[
+          { k: 'Sent to', v: d.sentTo.length ? d.sentTo.join('. ') + '.' : 'No data broker or people-search site.' },
+          { k: 'Without it', v: d.withoutIt },
+          { k: 'Kept', v: d.storage },
+        ]}
+      />
     </View>
   )
 }
 
-function Fact({ k, v }: { k: string; v: string }) {
+/** One field by name, as the "What we do with your information" screen lists them: the short line, the rest on request. */
+export function DisclosureEntry({ field }: { field: PersonalFieldId }) {
+  const d = disclosureFor(field)
   return (
-    <Text variant="caption" tone="muted">
-      <Text variant="micro" tone="faint" style={{ textTransform: 'uppercase' }}>
-        {k}
-      </Text>
-      {'  '}
-      {v}
-    </Text>
+    <View style={{ gap: space.xs }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
+        <Text variant="bodyStrong">{d.label}</Text>
+        <Badge label={d.required ? 'Needed' : 'Optional'} />
+      </View>
+      <Disclosure field={field} />
+    </View>
   )
 }
 
 /** A quiet link to the full "What we do with your information" screen. */
 export function InformationLink({ label = 'What we do with your information' }: { label?: string }) {
-  const { c } = useTheme()
   return (
-    <Pressable
-      role="link"
-      accessibilityLabel={label}
-      onPress={() => router.push('/your-information')}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', minHeight: 32 }}
-    >
-      <Ionicons name="document-text-outline" size={15} color={c.ink} />
-      <Text variant="caption" tone="ink" style={{ textDecorationLine: 'underline', fontWeight: '600' }}>
-        {label}
-      </Text>
-    </Pressable>
+    <Text variant="caption" role="link" onPress={() => router.push('/your-information')} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: 12 }}>
+      {label}
+    </Text>
   )
 }

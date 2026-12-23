@@ -1,11 +1,10 @@
-import { Linking, Platform, Pressable, View } from 'react-native'
-import Ionicons from '@expo/vector-icons/Ionicons'
+import { Linking, Platform } from 'react-native'
 import { splitLinks } from '../lib/words'
 import { useTheme } from '../theme/ThemeProvider'
-import { radius, space } from '../theme/tokens'
+import type { TypeVariant } from '../theme/tokens'
 import { useConfirm } from './Confirm'
 import { Text } from './Text'
-import type { TypeVariant } from '../theme/tokens'
+import { Row } from './ui'
 
 const hostOf = (url: string) => {
   try {
@@ -38,12 +37,12 @@ export function useOpenLink() {
  * Text from a letter, a reply or a card, with its web addresses made tappable. Selectable, so an address can be
  * copied too. The app never opens a link by itself.
  */
-export function Linked({ text, variant = 'callout', tone, caution }: { text: string; variant?: TypeVariant; tone?: 'ink' | 'muted' | 'faint'; caution?: boolean }) {
+export function Linked({ text, variant = 'callout', tone, caution, numberOfLines }: { text: string; variant?: TypeVariant; tone?: 'ink' | 'muted' | 'faint'; caution?: boolean; numberOfLines?: number }) {
   const { c } = useTheme()
   const open = useOpenLink()
   const parts = splitLinks(text)
   return (
-    <Text variant={variant} tone={tone} selectable style={{ lineHeight: variant === 'callout' ? 22 : undefined }}>
+    <Text variant={variant} tone={tone} selectable numberOfLines={numberOfLines} style={{ lineHeight: variant === 'callout' ? 22 : undefined }}>
       {parts.map((part, i) =>
         i % 2 === 1 ? (
           <Text key={i} variant={variant} color={c.brand} role="link" accessibilityLabel={`Link to ${hostOf(part)}`} onPress={() => void open(part, { caution })} style={{ textDecorationLine: 'underline' }}>
@@ -57,24 +56,8 @@ export function Linked({ text, variant = 'callout', tone, caution }: { text: str
   )
 }
 
-/** A button-like row that opens a page outside Sepia (a broker's form, a site's opt-out page, a regulator). */
-export function LinkRow({ label, url, caution }: { label: string; url: string; caution?: boolean }) {
-  const { c } = useTheme()
+/** A line that opens a page outside Sepia (a broker's form, a site's opt-out page, a regulator), and says which. */
+export function LinkRow({ label, url, caution, last }: { label: string; url: string; caution?: boolean; last?: boolean }) {
   const open = useOpenLink()
-  return (
-    <Pressable
-      role="link"
-      accessibilityLabel={`${label}. Opens ${hostOf(url)}`}
-      onPress={() => void open(url, { caution })}
-      style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.md, borderRadius: radius.md, borderWidth: 1, borderColor: c.line, backgroundColor: pressed || hovered ? c.sunken : c.surface })}
-    >
-      <Ionicons name="open-outline" size={18} color={c.brand} />
-      <View style={{ flex: 1 }}>
-        <Text variant="bodyStrong">{label}</Text>
-        <Text variant="caption" tone="faint" numberOfLines={1}>
-          {hostOf(url)}
-        </Text>
-      </View>
-    </Pressable>
-  )
+  return <Row label={label} value={hostOf(url)} accessibilityLabel={`${label}. Opens ${hostOf(url)}`} onPress={() => void open(url, { caution })} last={last} />
 }
