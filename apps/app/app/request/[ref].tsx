@@ -50,7 +50,7 @@ export default function RequestScreen() {
               <Header d={d} />
               {d.tasks?.length ? (
                 <Section title="Needs you" stacked>
-                  <View style={{ marginTop: -space.lg }}>
+                  <View style={{ marginTop: -space.xs }}>
                     {d.tasks.map((t, i) => (
                       <TaskCard key={t.id} task={t} last={i === d.tasks!.length - 1} />
                     ))}
@@ -96,7 +96,7 @@ function nextStep(d: RequestDetail): string {
     case 'with_sepia':
       return 'Your agent has the next step. It tries again by itself if it does not work the first time.'
     case 'needs_you':
-      return 'A card below asks you about this request.'
+      return 'A question below is about this request.'
     case 'unreachable':
       return 'The address on the registry does not accept mail and the company has no web form we could use. Nothing more can be sent to it.'
     case 'escalated':

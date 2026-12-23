@@ -4,10 +4,11 @@ import { useLocalSearchParams } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { Group } from '@sepia/contracts'
 import { useDashboard } from '../../src/api'
+import { Empty } from '../../src/components/Empty'
 import { RequestRowItem } from '../../src/components/dashboard'
+import { usePageEdge } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Dot, ErrorState, Loading, NO_OUTLINE } from '../../src/components/ui'
-import { Sepia } from '../../src/guide/Sepia'
+import { ErrorState, Loading, NO_OUTLINE } from '../../src/components/ui'
 import { GROUPS } from '../../src/lib/format'
 import { byInterest, requestsLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
@@ -20,6 +21,7 @@ export default function Requests() {
   const { c } = useTheme()
   const { wide } = useLayout()
   const insets = useSafeAreaInsets()
+  const edge = usePageEdge()
   const params = useLocalSearchParams<{ filter?: string }>()
   const q = useDashboard()
   const [filter, setFilter] = useState<Filter>('all')
@@ -48,22 +50,22 @@ export default function Requests() {
 
   if (q.isPending) return <Loading label="Loading requests" />
 
-  const chips: { id: Filter; label: string; count: number; group?: Group }[] = [
+  const chips: { id: Filter; label: string; count: number }[] = [
     { id: 'all', label: 'All', count: rows.length },
-    ...GROUPS.filter((g) => counts[g.id]).map((g) => ({ id: g.id as Filter, label: g.label, count: counts[g.id] ?? 0, group: g.id })),
-    ...(overdue ? [{ id: 'overdue' as Filter, label: 'Overdue', count: overdue, group: 'stuck' as Group }] : []),
+    ...GROUPS.filter((g) => counts[g.id]).map((g) => ({ id: g.id as Filter, label: g.label, count: counts[g.id] ?? 0 })),
+    ...(overdue ? [{ id: 'overdue' as Filter, label: 'Overdue', count: overdue }] : []),
   ]
 
   const header = (
     <View style={{ gap: space.xl, paddingBottom: space.md }}>
       <View style={{ gap: space.sm }}>
         <Text variant={wide ? 'display' : 'title'}>Requests</Text>
-        <Text tone="muted">{rows.length ? `${requestsLine(rows)}.` : 'No companies yet. The list is written when you set up removal.'}</Text>
+        {rows.length ? <Text tone="muted">{requestsLine(rows)}.</Text> : null}
       </View>
       {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
       {rows.length ? (
         <View style={{ gap: space.md }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', borderWidth: focused ? 2 : 1, borderColor: focused ? c.ink : c.lineStrong, borderRadius: radius.md, paddingLeft: focused ? space.lg - 1 : space.lg, minHeight: 52 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', borderWidth: focused ? 2 : 1, borderColor: focused ? c.brand : c.lineStrong, borderRadius: radius.md, paddingLeft: focused ? space.lg - 1 : space.lg, minHeight: 52 }}>
             <TextInput
               value={query}
               onChangeText={setQuery}
@@ -82,7 +84,7 @@ export default function Requests() {
               </Pressable>
             ) : null}
           </View>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }} role="tablist" accessibilityLabel="Filter by status">
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 2 }} role="tablist" accessibilityLabel="Filter by status">
             {chips.map((chip) => {
               const on = filter === chip.id
               return (
@@ -96,9 +98,8 @@ export default function Requests() {
                     haptics.select()
                     setFilter(chip.id)
                   }}
-                  style={({ hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, minHeight: 44, borderRadius: radius.sm, backgroundColor: on ? c.ink : hovered ? c.sunken2 : c.sunken })}
+                  style={({ hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, minHeight: 44, borderRadius: radius.sm, backgroundColor: on ? c.ink : hovered ? c.sunken : 'transparent' })}
                 >
-                  {chip.group && !on ? <Dot group={chip.group} /> : null}
                   <Text variant="micro" color={on ? c.bg : c.ink}>
                     {chip.label}{' '}
                     <Text variant="micro" color={on ? c.bg : c.muted}>
@@ -118,7 +119,7 @@ export default function Requests() {
   return (
     <FlatList
       style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ paddingTop: insets.top + (wide ? space.xxxl : space.xl), paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg, width: '100%', maxWidth: maxContentWidth + space.xxxl * 2, alignSelf: 'center' }}
+      contentContainerStyle={{ paddingTop: insets.top + (wide ? space.xxxl : space.xl), paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg, width: '100%', maxWidth: maxContentWidth + (wide ? space.xxxl : space.lg) * 2, ...edge }}
       data={shown}
       keyExtractor={(r) => r.ref}
       ListHeaderComponent={header}
@@ -128,7 +129,7 @@ export default function Requests() {
         rows.length ? (
           <Text tone="muted">{query ? `Nothing on the list matches “${query.trim()}”.` : 'Nothing here right now.'}</Text>
         ) : (
-          <Sepia pose="writing" size={96} />
+          <Empty pose="writing">No companies yet. The list is written when you set up removal.</Empty>
         )
       }
       refreshControl={

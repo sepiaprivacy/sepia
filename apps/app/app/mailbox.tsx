@@ -2,11 +2,11 @@ import { Pressable, View } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { useMe, useMessages, type MessageRow } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
+import { Empty } from '../src/components/Empty'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
 import { Chip, ErrorState, Loading } from '../src/components/ui'
 import { shortDate, time } from '../src/lib/format'
-import { Sepia } from '../src/guide/Sepia'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
 
@@ -31,10 +31,7 @@ export default function Mailbox() {
         <Screen width="column" topInset={false} onRefresh={() => q.refetch()} title="Mailbox" subtitle={address ? `Everything sent from and received at ${address}.` : 'Letters sent in your name and the replies to them.'}>
           {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
           {q.data && q.data.length === 0 ? (
-            <View style={{ alignItems: 'flex-start', gap: space.md }}>
-              <Sepia pose="envelope" size={96} />
-              <Text tone="muted">{address ? 'Nothing yet. Letters appear here as they go out, and replies as they arrive.' : 'There is no mailbox yet. It is created when you set up removal.'}</Text>
-            </View>
+            <Empty pose="envelope">{address ? 'Nothing yet. Letters appear here as they go out, and replies as they arrive.' : 'There is no mailbox yet. It is created when you set up removal.'}</Empty>
           ) : null}
           {q.data?.length ? (
             <View style={{ borderTopWidth: 1, borderTopColor: c.line }}>

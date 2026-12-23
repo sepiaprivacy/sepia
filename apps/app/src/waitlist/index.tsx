@@ -140,7 +140,7 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
                 />
               </View>
               {error ? (
-                <Text variant="callout" role="alert" accessibilityLiveRegion="polite" style={{ marginTop: space.md }}>
+                <Text variant="callout" tone="danger" role="alert" accessibilityLiveRegion="polite" style={{ marginTop: space.md }}>
                   {error}
                 </Text>
               ) : null}
@@ -173,7 +173,7 @@ function Foot({ wide, pad, busy, onPress }: { wide: boolean; pad: number; busy: 
   return (
     <View style={{ backgroundColor: c.bg, borderTopWidth: 1, borderTopColor: c.line, paddingHorizontal: pad, paddingVertical: space.xl, flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'stretch', gap: wide ? space.xxl : space.lg }}>
       <Text variant="callout" tone="muted" style={wide ? { flex: 1 } : undefined}>
-        Sepia is not open yet. We plan to open in early 2027 and to email you once when sign-ups open. Your address goes to us, never to a broker.
+        Sepia Privacy is not open yet. We plan to open in early 2027 and to email you once when sign-ups open. Your address goes to us, never to a broker.
       </Text>
       <Button label="Join the waitlist" loading={busy} onPress={onPress} />
     </View>

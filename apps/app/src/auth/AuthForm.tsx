@@ -11,6 +11,7 @@ import { haptics } from '../lib/haptics'
 import { useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { AuthShell } from './AuthShell'
+import type { InkShape } from './InkField'
 import { memory } from './memory'
 import { useSession } from './session'
 
@@ -21,7 +22,7 @@ const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() })
  * on first sign-in, so the two differ only in copy. Draws its own frame (AuthShell), so that the heading says what to
  * do next once the link is on its way.
  */
-export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts' }: { mode: 'register' | 'signIn'; next?: string | null; onSwitchMode?: () => void; title: string; lead: string; aside?: ReactNode | 'facts' }) {
+export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts', shape }: { mode: 'register' | 'signIn'; next?: string | null; onSwitchMode?: () => void; title: string; lead: string; aside?: ReactNode | 'facts'; shape?: InkShape }) {
   const { c } = useTheme()
   const session = useSession()
   const [email, setEmail] = useState('')
@@ -66,6 +67,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
     return (
       <AuthShell
         aside={aside}
+        shape={shape}
         title="Check your inbox."
         lead={
           <View style={{ gap: space.md }} aria-live="polite">
@@ -92,7 +94,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
   }
 
   return (
-    <AuthShell title={title} lead={lead} aside={aside}>
+    <AuthShell title={title} lead={lead} aside={aside} shape={shape}>
       {session.signInWithGoogle ? (
         <>
           <Pressable

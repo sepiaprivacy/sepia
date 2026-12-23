@@ -18,7 +18,7 @@ export default function AuthCallback() {
   // link itself was fine, so asking for another would only fail the same way.
   const tooMany = params.error === 'too_many_signups'
   const [failed, setFailed] = useState<string | null>(
-    tooMany ? 'Too many new accounts were started from this network today. Try again tomorrow, or on another network.' : params.error ? 'That sign-in link has expired or was already used.' : null,
+    tooMany ? 'Try again tomorrow, or on another network.' : params.error ? 'That sign-in link has expired or was already used.' : null,
   )
 
   useEffect(() => {
@@ -43,7 +43,7 @@ export default function AuthCallback() {
 
   if (failed) {
     return (
-      <AuthShell title={tooMany ? 'No more new accounts today.' : 'You are not signed in yet.'} lead={failed}>
+      <AuthShell shape="ring" title={tooMany ? 'Too many new accounts from this network today.' : 'You are not signed in yet.'} lead={failed}>
         <Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => router.replace('/sign-in')} style={{ alignSelf: 'flex-start' }} />
       </AuthShell>
     )

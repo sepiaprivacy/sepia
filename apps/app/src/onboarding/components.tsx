@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
 import { Button, type ButtonProps } from '../components/ui'
-import { balanced, Text } from '../components/Text'
+import { balanced, fullLines, Text } from '../components/Text'
 import { Sepia, type SepiaPose } from '../guide/Sepia'
 import { haptics } from '../lib/haptics'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
@@ -102,19 +102,6 @@ export function SecondaryCta({ label, onPress }: { label: string; onPress: () =>
   return <Button size="lg" variant="ghost" label={label} onPress={onPress} />
 }
 
-/** A quiet way to another page, like the site's arrow links. */
-export function ArrowLink({ label, onPress }: { label: string; onPress: () => void }) {
-  return (
-    <Pressable role="link" accessibilityLabel={label} onPress={onPress} style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }}>
-      {({ hovered }: { pressed: boolean; hovered?: boolean }) => (
-        <Text variant="micro" style={{ fontSize: 13, lineHeight: 17, textDecorationLine: hovered ? 'underline' : 'none' }}>
-          {label}  →
-        </Text>
-      )}
-    </Pressable>
-  )
-}
-
 /** The mark on a choice: a filled square or circle once it is taken. */
 export function ChoiceMark({ on, multi }: { on: boolean; multi?: boolean }) {
   const { c } = useTheme()
@@ -174,10 +161,16 @@ export function Fact({ k, children }: { k: string; children: ReactNode }) {
   const { width } = useLayout()
   return (
     <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md + 2, borderTopWidth: 1, borderTopColor: c.line }}>
-      <Text variant="micro" tone="faint" style={{ width: width < 480 ? 84 : 120, lineHeight: 22 }}>
+      <Text variant="micro" tone="faint" style={{ width: width < 480 ? 92 : 120, lineHeight: 22 }}>
         {k}
       </Text>
-      <View style={{ flex: 1, gap: space.xs }}>{typeof children === 'string' ? <Text variant="callout">{children}</Text> : children}</View>
+      <View style={{ flex: 1, gap: space.xs }}>{typeof children === 'string' ? (
+          <Text variant="callout" style={fullLines}>
+            {children}
+          </Text>
+        ) : (
+          children
+        )}</View>
     </View>
   )
 }

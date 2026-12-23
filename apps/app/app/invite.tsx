@@ -51,7 +51,7 @@ export default function Invite() {
 
   if (!valid) {
     return (
-      <AuthShell title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
+      <AuthShell shape="ring" title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
         <Button label="Open Sepia Privacy" size="lg" onPress={() => router.replace('/')} style={{ alignSelf: 'flex-start' }} />
       </AuthShell>
     )

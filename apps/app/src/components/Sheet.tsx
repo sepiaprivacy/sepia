@@ -2,7 +2,7 @@ import { forwardRef, useState, type ComponentRef, type ReactNode } from 'react'
 import { Platform, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { familyFor, radius, space } from '../theme/tokens'
-import { Text } from './Text'
+import { fullLines, Text } from './Text'
 
 /**
  * One sheet of paper: a letter, a reply, an authorization. Brand paper with a hairline edge, as on the site
@@ -30,7 +30,7 @@ export function SheetHead({ rows }: { rows: readonly (readonly [string, string])
             <Text variant="micro" tone="faint" style={{ width: 64, lineHeight: 18 }}>
               {k}
             </Text>
-            <Text variant="mono" style={{ flex: 1, fontSize: 12, lineHeight: 18 }} selectable>
+            <Text variant="mono" style={[{ flex: 1, fontSize: 12, lineHeight: 18 }, fullLines]} selectable>
               {ref ? ref[1] : v}
               {ref ? (
                 <Text variant="mono" tone="brand" style={[{ fontSize: 12, lineHeight: 18 }, Platform.OS === 'web' ? ({ whiteSpace: 'nowrap' } as object) : null]}>
@@ -49,7 +49,7 @@ export function SheetHead({ rows }: { rows: readonly (readonly [string, string])
 export function SheetBody({ children }: { children: string }) {
   return (
     <View style={{ paddingHorizontal: space.lg + space.xs, paddingVertical: space.lg }}>
-      <Text variant="mono" selectable style={{ fontSize: 12.5, lineHeight: 20 }}>
+      <Text variant="mono" selectable style={[{ fontSize: 12.5, lineHeight: 20 }, fullLines]}>
         {children}
       </Text>
     </View>
@@ -120,7 +120,7 @@ export const SignatureLine = forwardRef<ComponentRef<typeof TextInput>, TextInpu
           onBlur?.(e)
         }}
         style={[
-          { flex: 1, minWidth: 0, height: 48, padding: 0, fontFamily: familyFor(400), fontSize: 20, letterSpacing: -0.3, color: c.ink, borderBottomWidth: focused ? 2 : 1, borderBottomColor: focused ? c.brand : c.ink },
+          { flex: 1, minWidth: 0, height: 48, padding: 0, fontFamily: familyFor(400), fontSize: 20, letterSpacing: -0.3, color: c.ink, borderBottomWidth: focused ? 2 : 1, borderBottomColor: invalid ? c.danger : focused ? c.brand : c.ink },
           Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null,
           style,
         ]}

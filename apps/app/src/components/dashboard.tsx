@@ -12,7 +12,7 @@ import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 import { Text } from './Text'
 import { Linked } from './Linked'
-import { Actions, ArrowLink, Button, Pill, PulseDot } from './ui'
+import { Actions, ArrowLink, Button, Pill, PulseDot, standing } from './ui'
 
 /** "Agent working…" with a breathing dot, "Agent idle · next run in 3h", or "Agent paused". */
 export function AgentStatus({ agent }: { agent: Dashboard['agent'] }) {
@@ -72,14 +72,15 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
   const error = resolve.error ?? packet.error
   return (
     <Animated.View exiting={FadeOut.duration(200)}>
-      <View style={{ flexDirection: wide ? 'row' : 'column', columnGap: space.xxl, rowGap: space.sm, paddingTop: space.lg, paddingBottom: last ? 0 : space.lg, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
-        <View style={{ flex: wide ? 2 : undefined, gap: space.xs }}>
+      <View style={{ flexDirection: wide ? 'row' : 'column', columnGap: space.xxxl, rowGap: space.sm, paddingTop: space.lg, paddingBottom: last ? 0 : space.lg, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+        {/* The same two columns as a <Section>, so every text on the page starts on one line. */}
+        <View style={{ width: wide ? 240 : undefined, gap: space.xs }}>
           <Text variant="bodyStrong">{task.title}</Text>
           <Text variant="micro" tone="muted">
             {relative(task.createdAt)}
           </Text>
         </View>
-        <View style={{ flex: wide ? 3 : undefined, gap: space.md }}>
+        <View style={{ flex: wide ? 1 : undefined, minWidth: 0, gap: space.md }}>
           <View style={{ gap: space.xs }}>
             {/* A card about mail that failed the sender check quotes its sender and subject: links in it get the warning. */}
             <Linked text={task.body} tone="muted" caution={task.kind === 'unclear_reply' && !task.ref} numberOfLines={open ? undefined : 3} />
@@ -143,7 +144,7 @@ export function RequestRowItem({ row }: { row: RequestRow }) {
     </Text>
   )
   return (
-    <Pressable role="link" accessibilityLabel={`${row.broker}, ${row.label}, ${deadline}`} onPress={() => router.push(`/request/${row.ref}`)}>
+    <Pressable role="link" accessibilityLabel={`${row.broker}, ${standing(row.group, row.label)}, ${deadline}`} onPress={() => router.push(`/request/${row.ref}`)}>
       {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => {
         const name = (
           <Text variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 0, maxWidth: '100%', textDecorationLine: pressed || hovered ? 'underline' : 'none' }}>

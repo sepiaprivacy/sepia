@@ -147,7 +147,7 @@ export default function Home() {
       {d && d.tasks.length > 0 ? (
         <Animated.View entering={FadeIn.delay(80).duration(300)} onLayout={(e) => (cardsAt.current = e.nativeEvent.layout.y)}>
           <Section title={`Needs you · ${d.tasks.length}`} stacked>
-            <View style={{ marginTop: -space.lg }}>
+            <View style={{ marginTop: -space.xs }}>
               {d.tasks.map((task, i) => (
                 <TaskCard key={task.id} task={task} last={i === d.tasks.length - 1} />
               ))}
@@ -158,7 +158,7 @@ export default function Home() {
         <Section title="Nothing needs you" right={wide ? undefined : <Sepia pose="camouflage" size={64} style={{ marginTop: space.sm }} />}>
           <View style={{ flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' }}>
             <Text tone="muted" style={{ flex: 1 }}>
-              {config.mode === 'self' ? 'When something does, a card appears here.' : 'When something does, a card appears here and we email you.'}
+              {config.mode === 'self' ? 'When something does, it appears here.' : 'When something does, it appears here and we email you.'}
             </Text>
             {wide ? <Sepia pose="camouflage" size={72} /> : null}
           </View>
@@ -193,8 +193,8 @@ export default function Home() {
   )
 }
 
-/** The cards can be more than the companies counted beside them (a card is not always about one): say how. */
-const needsYouLine = (tasks: Parameters<typeof needsYouNote>[0]) => needsYouNote(tasks).replace(/^cards/, `${tasks.length} cards`)
+/** The questions can be more than the companies counted beside them (one is not always about a company): say how. */
+const needsYouLine = (tasks: Parameters<typeof needsYouNote>[0]) => needsYouNote(tasks).replace(/^questions/, `${tasks.length} questions`)
 
 function Line({ n, label }: { n: number; label: string }) {
   return (

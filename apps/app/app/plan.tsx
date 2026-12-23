@@ -3,7 +3,7 @@ import { Platform, View } from 'react-native'
 import { router, Stack } from 'expo-router'
 import type { BillingStatus } from '@sepia/contracts'
 import { useAuthGate } from '../src/auth/guard'
-import { billing, PLAN_RANK, type PaidPlan } from '../src/billing'
+import { billing, PLAN_RANK, shortPrice, type PaidPlan } from '../src/billing'
 import { sourceHere, sourceAt, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
@@ -133,7 +133,7 @@ export default function PlanScreen() {
                           <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md, flexWrap: 'wrap' }}>
                             <Text variant="bodyStrong">{NAME[id]}</Text>
                             <Text variant="number">
-                              {price ? price.price : (p?.price ?? '')}
+                              {price ? shortPrice(price.price) : (p?.price ?? '')}
                               {price ? (
                                 <Text variant="micro" tone="muted">
                                   {'  '}per year

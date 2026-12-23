@@ -4,16 +4,17 @@ import { router } from 'expo-router'
 import { FEATURES } from '@sepia/brand'
 import { useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
-import { Notice } from '../../components/ui'
-import { billing, type BillablePlanId } from '../../billing'
+import { ArrowLink, Notice } from '../../components/ui'
+import { billing, shortPrice, type BillablePlanId } from '../../billing'
 import { useBilling } from '../../billing/useBilling'
 import { config } from '../../lib/config'
 import { firstName } from '../../lib/format'
+import { forWhom } from '../../lib/words'
 import { haptics } from '../../lib/haptics'
 import { enablePush } from '../../lib/push'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
-import { ArrowLink, ChoiceMark, Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
+import { ChoiceMark, Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -28,7 +29,7 @@ function MockNotification({ title, body, delay }: { title: string; body: string;
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
             <Text variant="caption" style={{ fontWeight: '500' }}>
-              Sepia
+              Sepia Privacy
             </Text>
             <Text variant="caption" tone="faint">
               now
@@ -101,7 +102,7 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
       </View>
       {web ? null : (
         <View style={{ gap: space.sm }}>
-          <MockNotification delay={200} title="Sepia" body="Something in your account needs you." />
+          <MockNotification delay={200} title="Sepia Privacy" body="Something in your account needs you." />
           <Text variant="callout" tone="muted">
             That is all an alert ever says. Names, brokers and listings stay inside the app.
           </Text>
@@ -117,9 +118,10 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
 }
 
 /** What each plan adds, from the shared feature table. */
-function highlights(id: BillablePlanId): string[] {
-  if (id === 'free') return ['Search of the people-search sites Sepia can search with plain code', 'A screenshot of up to 3 listings per site', 'No letters or opt-outs are sent']
-  if (id === 'family') return ['Everything in Sepia Privacy', 'Up to 4 people, each with their own agent', 'Children and adults you care for']
+function highlights(id: BillablePlanId, beta: boolean): string[] {
+  // During the beta this plan includes removal too, so it does not say that nothing is sent.
+  if (id === 'free') return ['Search of the people-search sites Sepia can search with plain code', 'A screenshot of up to 3 listings per site', ...(beta ? [] : ['No letters or opt-outs are sent'])]
+  if (id === 'family') return ['Up to 4 people, each with their own agent', 'Children and adults you care for']
   return FEATURES.filter((f) => f.group === 'Remove it' && f.plans.sepia === true && f.plans.free === false)
     .slice(0, 3)
     .map((f) => f.label)
@@ -194,7 +196,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
       <View role="radiogroup" accessibilityLabel="Plans" style={{ borderWidth: 1, borderColor: c.lineStrong, borderRadius: radius.lg, overflow: 'hidden' }}>
         {offered.map((p, i) => {
           const on = p.id === chosen
-          const price = !beta && p.yearly ? `${p.yearly.price.replace(/\.00$/, '')}/year` : p.price
+          const price = !beta && p.yearly ? `${shortPrice(p.yearly.price)}/year` : p.price
           const was = beta && p.id !== 'free'
           return (
             <Pressable
@@ -226,14 +228,15 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
               </View>
               <View style={{ paddingLeft: 20 + space.md, gap: space.sm }}>
                 <Text variant="micro" tone="muted">
-                  {beta ? (p.id === 'free' ? 'always free' : 'free in beta') : p.priceNote} · {p.people}
+                  {beta && p.id !== 'free' ? 'Free in beta · ' : ''}
+                  {forWhom(p)}
                 </Text>
                 <Text variant="callout" tone={on ? 'ink' : 'muted'}>
                   {p.tagline}
                 </Text>
                 {on ? (
                   <View style={{ gap: space.xs, paddingTop: space.xs }}>
-                    {highlights(p.id).map((f) => (
+                    {highlights(p.id, beta).map((f) => (
                       <View key={f} style={{ flexDirection: 'row', gap: 9 }}>
                         <View style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.muted }} />
                         <Text variant="callout" tone="muted" style={{ flex: 1 }}>

@@ -6,9 +6,10 @@ import Animated, { FadeInLeft, FadeInRight, FadeOutLeft, FadeOutRight, useReduce
 import { useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys } from '../api'
 import { familiesEnabled } from '../lib/config'
+import { LogoLockup } from '../components/Logo'
 import { Text } from '../components/Text'
 import { useProfile } from '../profile/ProfileProvider'
-import { PaletteOverride, useTheme } from '../theme/ThemeProvider'
+import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
 import { night, space } from '../theme/tokens'
 import { ProgressHeader, stepColumn } from './components'
 import { placeOf } from './places'
@@ -32,6 +33,7 @@ export function OnboardingFlow({ initial, userId, profileId, subject }: { initia
   const insets = useSafeAreaInsets()
   const qc = useQueryClient()
   const reduced = useReducedMotion()
+  const { wide, xwide: beside } = useLayout()
   const { household, switchTo } = useProfile()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -129,7 +131,13 @@ export function OnboardingFlow({ initial, userId, profileId, subject }: { initia
     <SubjectContext.Provider value={subject}>
       <PaletteOverride palette={palette}>
         <View style={{ flex: 1, backgroundColor: palette.bg, paddingTop: insets.top }}>
-          <View style={stepColumn}>
+          {wide ? (
+            // The same place as on the sign-in pages: beside the column where there is room, above it where there is not.
+            <View style={beside ? { position: 'absolute', top: insets.top + space.xxxl, left: space.xxxl, zIndex: 1 } : { paddingTop: space.xxl, paddingLeft: space.xxxl, paddingBottom: space.lg }}>
+              <LogoLockup height={28} />
+            </View>
+          ) : null}
+          <View style={[stepColumn, beside && { paddingTop: space.xxxl - 10 }]}>
             {dependent ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md, minHeight: 44, borderBottomWidth: 1, borderBottomColor: palette.line }}>
                 <Text variant="caption" color={palette.muted} style={{ flex: 1 }} numberOfLines={1}>

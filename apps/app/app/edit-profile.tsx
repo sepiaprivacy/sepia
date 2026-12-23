@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ScrollView, View } from 'react-native'
+import { View } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { COUNSEL_REVIEWED } from '@sepia/brand'
@@ -8,9 +8,9 @@ import { api, ApiError, queryKeys, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { Disclosure } from '../src/components/Disclosure'
 import { Screen } from '../src/components/Screen'
-import { DocumentText, Sheet } from '../src/components/Sheet'
+import { SignSheet, useSignature } from '../src/components/Signature'
 import { Text } from '../src/components/Text'
-import { Actions, Button, Checkbox, Field, Loading, Notice, Row, Rows, Section } from '../src/components/ui'
+import { Actions, Button, Field, Loading, Notice, Row, Rows, Section } from '../src/components/ui'
 import { needsAuthorization } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
@@ -18,7 +18,8 @@ import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
 import { ViewingBanner } from '../src/profile/ProfileSwitcher'
 import { space } from '../src/theme/tokens'
 
-const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+/** Matches shown under the search field: few enough that the page does not turn into a list of every place. */
+const SHOWN = 8
 const tidy = (s: string) => s.trim().replace(/\s+/g, ' ')
 
 /**
@@ -88,30 +89,39 @@ function Place({ city: savedCity, jurisdiction: saved, region: savedRegion, who 
         />
         {picking ? (
           <View style={{ gap: space.md }}>
-            <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" />
-            <ScrollView nestedScrollEnabled style={{ maxHeight: 320 }} role="radiogroup" accessibilityLabel="Where you live">
-              <Rows>
-                {list.map((l) => {
-                  const on = place?.key === l.key
-                  return (
-                    <Row
-                      key={l.key}
-                      role="radio"
-                      checked={on}
-                      label={l.label}
-                      detail={l.detail}
-                      value={on ? 'Current' : undefined}
-                      onPress={() => {
-                        setJurisdiction(l.jurisdiction)
-                        setRegion(l.region)
-                        setPicking(false)
-                      }}
-                    />
-                  )
-                })}
-              </Rows>
-              {list.length ? null : <Text tone="muted">No place by that name. Try the full name of the state or country.</Text>}
-            </ScrollView>
+            <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" autoFocus />
+            {query.trim() ? (
+              <View role="radiogroup" accessibilityLabel={who ? `Where ${who} lives` : 'Where you live'}>
+                <Rows>
+                  {list.slice(0, SHOWN).map((l, i, all) => {
+                    const on = place?.key === l.key
+                    return (
+                      <Row
+                        key={l.key}
+                        role="radio"
+                        checked={on}
+                        label={l.label}
+                        detail={l.detail}
+                        value={on ? 'Current' : undefined}
+                        last={i === all.length - 1}
+                        onPress={() => {
+                          setJurisdiction(l.jurisdiction)
+                          setRegion(l.region)
+                          setPicking(false)
+                          setQuery('')
+                        }}
+                      />
+                    )
+                  })}
+                </Rows>
+              </View>
+            ) : null}
+            {!query.trim() || list.length <= SHOWN ? null : (
+              <Text variant="caption" tone="muted">
+                {list.length - SHOWN} more. Keep typing to narrow it down.
+              </Text>
+            )}
+            {list.length ? null : <Text tone="muted">No place by that name. Try the full name of the state or country.</Text>}
           </View>
         ) : null}
         <Disclosure field={['place', 'jurisdiction']} />
@@ -137,22 +147,17 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState(current)
-  const [typed, setTyped] = useState('')
-  const [agree, setAgree] = useState(false)
   const [formerNote, setFormerNote] = useState<string | null>(null)
   const next = tidy(name)
   const words = next.split(' ').filter(Boolean)
   const valid = next.length >= 2 && next.length <= 120 && words.length >= 2 && next !== current
   // The text for the new name, fetched once the name looks complete (a name is never put in a URL).
   const preview = useQuery({ queryKey: ['authorization-preview', next], queryFn: () => api.previewAuthorization(next), enabled: open && signed && valid, staleTime: 60_000 })
-  useEffect(() => {
-    setTyped('')
-    setAgree(false)
-  }, [next])
-  const signer = preview.data?.signerName ?? ''
-  const matches = !signed || (!!signer && norm(typed) === norm(signer))
+  const signature = useSignature(preview.data?.signerName ?? '')
+  const { reset } = signature
+  useEffect(() => reset(), [next])
   const change = useMutation({
-    mutationFn: () => api.changeName(signed ? { legalName: next, signedName: typed.trim(), agree: true, textHash: preview.data!.textHash } : { legalName: next }),
+    mutationFn: (signedName: string | null) => api.changeName(signedName ? { legalName: next, signedName, agree: true, textHash: preview.data!.textHash } : { legalName: next }),
     onSuccess: (me) => {
       haptics.success()
       qc.setQueryData(queryKeys.me, me)
@@ -184,7 +189,6 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
         </Text>
         {formerNote ? (
           <Notice
-           
             action={
               <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
                 <Button label="Yes, keep it as a former name" size="sm" variant="secondary" loading={keepFormer.isPending} onPress={() => keepFormer.mutate(formerNote)} />
@@ -207,15 +211,9 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
                   <Text variant="caption" tone="muted">
                     The authorization for the new name. It replaces the one in force when you sign.
                   </Text>
-                  <Sheet padded>
-                    <Text variant="callout" selectable>
-                      {preview.data.text}
-                    </Text>
-                  </Sheet>
-                  <Field label={who ? 'Type your own full legal name to sign' : 'Type the new name to sign'} value={typed} onChangeText={setTyped} placeholder={signer} autoCapitalize="words" autoCorrect={false} error={typed.length > 3 && !matches ? `Type it exactly as: ${signer}` : null} />
-                  <Checkbox checked={agree} onChange={setAgree}>
-                    <Text variant="callout">I have read this authorization and I sign it electronically.</Text>
-                  </Checkbox>
+                  <SignSheet text={preview.data.text} signature={signature} label={who ? 'Type your own full legal name to sign' : 'Type the new name to sign'}>
+                    I have read this authorization and I sign it electronically.
+                  </SignSheet>
                 </>
               ) : preview.error ? (
                 <Notice tone="danger">The authorization for the new name could not be loaded. Try again.</Notice>
@@ -224,7 +222,7 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
               )
             ) : null}
             <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-              <Button label={signed ? 'Sign and change the name' : 'Change the name'} disabled={!valid || !matches || (signed && (!agree || !preview.data))} loading={change.isPending} onPress={() => change.mutate()} />
+              <Button label={signed ? 'Sign and change the name' : 'Change the name'} disabled={!valid || (signed && !preview.data?.signerName)} loading={change.isPending} onPress={() => (signed ? signature.attempt(change.mutate) : change.mutate(null))} />
               <Button
                 label="Cancel"
                 variant="ghost"

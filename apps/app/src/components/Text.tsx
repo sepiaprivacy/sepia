@@ -34,5 +34,8 @@ export function Text({ variant = 'body', tone = 'ink', color, center, mono, styl
   )
 }
 
+/** A letter is a plain email: its lines run full, as they would in a mail client, never evened out by the browser. */
+export const fullLines = (Platform.OS === 'web' ? { textWrap: 'wrap' } : {}) as TextStyle
+
 /** Headings break into even lines on the web, as on the site. Phones have no equivalent and ignore it. */
 export const balanced = (Platform.OS === 'web' ? { textWrap: 'balance' } : {}) as TextStyle

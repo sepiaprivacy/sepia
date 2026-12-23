@@ -18,16 +18,16 @@ vi.mock('../src/lib/storage', () => ({ kv: {} }))
 describe('"Needs you" on the dashboard', () => {
   it('says why the number of cards and the companies in the bar differ', () => {
     const cards = [{ ref: 'a' }, { ref: 'b' }, { ref: 'c' }, { ref: null }]
-    expect(needsYouNote(cards)).toBe('cards below: 3 about a company, 1 about something else')
-    expect(needsYouNote(cards.slice(0, 2))).toBe('one company each, cards below')
-    expect(needsYouNote([{ ref: null }])).toBe('see the cards below')
-    expect(needsYouNote([{ ref: 'a' }])).toBe('one company, card below')
+    expect(needsYouNote(cards)).toBe('questions below: 3 about a company, 1 about something else')
+    expect(needsYouNote(cards.slice(0, 2))).toBe('one company each, questions below')
+    expect(needsYouNote([{ ref: null }])).toBe('see the questions below')
+    expect(needsYouNote([{ ref: 'a' }])).toBe('one company, question below')
     expect(needsYouNote([])).toBe('nothing right now')
   })
   it('two cards about one company are two cards about one company', () => {
-    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }])).toBe('cards below, about 1 company')
-    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }, { ref: 'b' }])).toBe('cards below, about 2 companies')
-    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }, { ref: null }])).toBe('cards below: 2 about a company, 1 about something else')
+    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }])).toBe('questions below, about 1 company')
+    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }, { ref: 'b' }])).toBe('questions below, about 2 companies')
+    expect(needsYouNote([{ ref: 'a' }, { ref: 'a' }, { ref: null }])).toBe('questions below: 2 about a company, 1 about something else')
   })
 })
 

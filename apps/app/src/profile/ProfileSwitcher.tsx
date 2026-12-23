@@ -87,7 +87,13 @@ export function ProfileSwitcher() {
                     role="button"
                     label={label(m)}
                     detail={m.isMe ? 'Your own profile' : m.onboardingStep === 'done' ? 'Dependent you manage' : 'Dependent · not set up yet'}
-                    value={on ? 'Viewing' : undefined}
+                    trailing={
+                      on ? (
+                        <Text variant="micro" tone="muted" style={{ lineHeight: 24 }}>
+                          Viewing
+                        </Text>
+                      ) : undefined
+                    }
                     accessibilityLabel={`${label(m)}${on ? ', current' : ''}`}
                     onPress={() => void choose(m)}
                   />
