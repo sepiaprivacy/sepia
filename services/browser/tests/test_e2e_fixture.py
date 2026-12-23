@@ -254,6 +254,25 @@ async def test_a_confirmation_link_that_just_confirms_is_read_by_code(site):
 	assert site.visits.count('/confirm?token=abc123') == 1
 
 
+async def test_a_confirmation_page_code_read_still_says_how_many_people_it_named(site):
+	"""A people-search confirmation link that simply confirms. No agent runs, so the page has to be kept by the job
+	itself: without it the caller cannot tell "the page named nobody" (0) from "nobody looked" (None), and counts
+	nothing."""
+	req = FillRequest(
+		url=f'{site.base_url}/confirm?token=ps1',
+		values={'listingUrl': 'https://people.example/p/jane-public-1', 'fullName': 'Jane Public', 'email': 'jane.abc123@mail.localhost'},
+		identify={'name': 'Jane Public', 'age': '41', 'places': ['Oakland, CA']},
+		goal='Confirm the removal.',
+		kind='confirm',
+		timeoutSeconds=60,
+	)
+	res = await run_fill(req, settings(), llm=_MustNotBeAsked(fill={}))
+	assert res.outcome == 'submitted', res.notes
+	assert res.steps == 0 and res.picked is None and res.typedKeys == [] and res.otherRecordClicks == 0
+	assert res.sameNameShown == 0
+	assert site.visits.count('/confirm?token=ps1') == 1
+
+
 async def test_an_expired_confirmation_link_says_so(site):
 	req = FillRequest(url=f'{site.base_url}/confirm-expired?token=old', values={}, goal='Confirm the request.', kind='confirm', timeoutSeconds=60)
 	res = await run_fill(req, settings(), llm=_MustNotBeAsked(fill={}))
@@ -368,11 +387,13 @@ async def test_a_chosen_record_is_checked_against_the_page(site):
 	# Or reports an age the page did not print for that name.
 	res = await run_fill(req, settings(), llm=ChoosingLLM({**shown, 'age': 40}))
 	assert res.pickedOnPage is False
-	# The run presses the second person's button and reports the first, who is also on the page.
+	# The run reaches for the second person's button (same name, 71, another city). The click is refused before it
+	# happens: nothing is sent for that record, whatever the run would have reported afterwards.
 	site.submissions.clear()
 	res = await run_fill(req, settings(), llm=ChoosingLLM(shown, press=1))
-	assert [s.fields for s in site.submissions] == [{'record': 'austin'}]
-	assert res.picked is not None and res.pickedOnPage is False
+	assert site.submissions == []
+	assert res.otherRecordClicks >= 1 and res.submitPressed is False
+	assert res.outcome != 'submitted' and res.pickedOnPage is False
 	# Without facts to recognise a record by, no page is kept and nothing is claimed.
 	res = await run_fill(req.model_copy(update={'identify': {}}), settings(), llm=ChoosingLLM(shown))
 	assert res.picked is None and res.pickedOnPage is False and res.sameNameShown is None

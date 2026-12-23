@@ -25,7 +25,7 @@ from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
 from .results import read_results
-from .seen import clicked_another, picked_on_page, same_name_shown
+from .seen import clicked_another, picked_on_page, same_name_shown, wanted_record
 from .search import CandidateReport, SearchReport, build_search_task, clean_candidates, decide_search_outcome, forbidden_for_search, search_system_extension
 
 log = logging.getLogger('sepia.browser.agent')
@@ -310,7 +310,7 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	model = req.model or settings.model
 	own_mode = settings.provider == 'own'
 	meter = Meter()
-	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=str(req.identify.get('name') or '') or None)
+	tools = GuardedTools(req.values, own_mode=own_mode, person_wait_seconds=settings.person_wait_seconds, watch=str(req.identify.get('name') or '') or None, record=wanted_record(req.identify, req.values))
 
 	def result(outcome: FormOutcome, notes: str, *, final_url: str | None = None, shot: str | None = None, steps: int = 0, confirmation: str = '', reason: str = '', missing: tuple[Missing, ...] = ()) -> FillResult:
 		return FillResult(
@@ -374,6 +374,10 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 			page_open, read = await _read_confirmation(session, req)
 			if page_open:
 				initial_actions = []
+			# Code read the page and no agent runs, so no action would record it. Without the page, the caller is
+			# not told how many people of that name it showed, and a plain "confirmed" would count for nothing.
+			if read is not None and req.identify:
+				await tools.remember_page(session)
 		if read is None:
 			agent = Agent(
 				task=build_task(req, settings.captcha_attempts, own_mode),
@@ -457,6 +461,9 @@ async def run_fill(req: FillRequest, settings: Settings, llm: Any | None = None)
 	if report is not None and req.identify:
 		out.picked, out.fitting = report.picked, max(0, report.fitting)
 		out.pickedOnPage = report.picked is not None and picked_on_page(report.picked, tools.pages) and not clicked_another(report.picked, tools.clicked)
+	# Clicks the guard refused because they were inside another person's record. None went through; the count says a
+	# list of people was there and the run reached for the wrong one.
+	out.otherRecordClicks = tools.refused_records
 	return out
 
 

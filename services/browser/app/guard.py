@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from .choices import allowed_choices, choice_allowed
 from .evidence import page_text
 from .prompt import FormReport, allowed_texts, normalize, value_keys
-from .seen import SNAPSHOT_JS, ClickedBlock, PageSeen, clicked_block, page_seen, surname_of
+from .seen import SNAPSHOT_JS, ClickedBlock, PageSeen, WantedRecord, another_record, clicked_block, page_seen, surname_of
 from .waits import current_person_wait
 
 log = logging.getLogger('sepia.browser.guard')
@@ -187,7 +187,10 @@ class GuardedTools(Tools):
 
 	`typed_keys` are the keys of `values` that were really typed. With `watch` (the name of the person whose record is
 	looked for), the text and links of each page the run was on are kept in `pages`, and the row or card around each
-	click in `clicked` (memory only), so the record a run says it chose can be checked against them."""
+	click in `clicked` (memory only), so the record a run says it chose can be checked against them.
+
+	With `record` (the approved listing's link and facts), a click inside another person's row or card is refused
+	before it happens, and counted in `refused_records`."""
 
 	def __init__(
 		self,
@@ -199,6 +202,7 @@ class GuardedTools(Tools):
 		person_wait_seconds: int = 180,
 		budget: JobBudget | None = None,
 		watch: str | None = None,
+		record: WantedRecord | None = None,
 	):
 		super().__init__(exclude_actions=list(EXCLUDED_ACTIONS), output_model=output_model)
 		self._allowed = allowed_texts(values)
@@ -207,6 +211,8 @@ class GuardedTools(Tools):
 		self._values = values
 		self._watch = bool(watch)
 		self._surname = surname_of(watch) if watch else None
+		self._record = record if self._surname else None
+		self.refused_records = 0
 		self.typed_keys: set[str] = set()
 		self.pages: list[PageSeen] = []
 		self.clicked: list[ClickedBlock] = []
@@ -270,6 +276,17 @@ class GuardedTools(Tools):
 				if self._own_mode and await challenge_present(browser_session):
 					self.blocked_inputs += 1
 					return ActionResult(error='A human check is on the page. Do not click or type into it; call wait_for_person and let the person pass it.')
+				# The wrong person's record is refused here, before the click, not found out after the form went.
+				if self._record is not None:
+					block = await self._block_of(params, browser_session)
+					if block is not None and another_record(block, self._record):
+						self.refused_records += 1
+						log.warning('refused a click inside a record that is not the approved listing')
+						return ActionResult(error=(
+							'Refused: that row or card is another person\'s record, not the listing to remove. Choose only the record '
+							'whose link is listingUrl or that fits the facts for recognising it. If no record on the page does, do '
+							'not choose and do not submit: stop and report blocked.'
+						))
 				# Form jobs only: a search submits nothing, so there is no press to keep evidence of.
 				if self._url_guard is None and await self._is_button(params.get('index'), browser_session):
 					await self._note_press(browser_session)
@@ -292,7 +309,7 @@ class GuardedTools(Tools):
 				self.typed_keys.update(self._keys_of(text))
 			self.clicked.extend(b for b in blocks if b is not None and b not in self.clicked)
 		if self._watch:
-			await self._remember_page(browser_session)
+			await self.remember_page(browser_session)
 		return result
 
 	def _keys_of(self, text: str) -> list[str]:
@@ -317,8 +334,9 @@ class GuardedTools(Tools):
 		except Exception:
 			return None
 
-	async def _remember_page(self, browser_session: Any) -> None:
-		"""Keep what the page shows now. Never raises: a page that cannot be read or kept is counted as missed."""
+	async def remember_page(self, browser_session: Any) -> None:
+		"""Keep what the page shows now. Never raises: a page that cannot be read or kept is counted as missed. Called
+		after every action of the agent, and by the job itself for a page code read without an agent (agent.py)."""
 		page: PageSeen | None = None
 		try:
 			cdp = await browser_session.get_or_create_cdp_session()

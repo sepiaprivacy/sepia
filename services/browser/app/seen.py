@@ -139,6 +139,68 @@ def clicked_another(picked: PickedRecord, blocks: list[ClickedBlock]) -> bool:
 	return False
 
 
+@dataclass(frozen=True)
+class WantedRecord:
+	"""The record a run may act on: the approved listing's own link and what the listing showed."""
+
+	name: str
+	link: str | None
+	age: int | None
+	cities: frozenset[str]
+
+
+def wanted_record(identify: dict[str, str | list[str]], values: dict[str, str | list[str]]) -> WantedRecord | None:
+	"""From the facts and values of a job. None when no name was given: then there is no record to watch for."""
+	name = identify.get('name')
+	if not isinstance(name, str) or surname_of(name) is None:
+		return None
+	link = values.get('listingUrl')
+	age = identify.get('age')
+	places = identify.get('places') or []
+	return WantedRecord(
+		name=name,
+		link=url_key(link) if isinstance(link, str) and link.strip() else None,
+		age=int(age) if isinstance(age, str) and age.strip().isdigit() else None,
+		cities=frozenset(c for c in (_norm(str(p).split(',')[0]) for p in (places if isinstance(places, list) else [places])) if c),
+	)
+
+
+# An age as a record prints it: "Age 41", "Age: 41", "41 years old", "41 yrs".
+_AGE = re.compile(r'\bage[ds]?\W{0,3}(\d{1,3})\b|\b(\d{1,3})\W{0,2}(?:years?\W{0,2}old|yrs?\b|y/?o\b)', re.I)
+# A place as a record prints it: "Oakland, CA", "San Jose, CA 95112".
+_PLACE = re.compile(r"\b([A-Z][A-Za-z.'-]+(?: [A-Z][A-Za-z.'-]+){0,3}), ?[A-Z]{2}\b")
+
+
+def another_record(block: ClickedBlock, want: WantedRecord) -> bool:
+	"""True when a click is inside the record of somebody other than the person wanted, so it must not happen. Only a
+	block the size of one record is judged: a whole list says nothing.
+
+	The wanted record is the one that carries the listing's own link. Without the link, a block is read as a record
+	only when it prints an age or a place ("Next page" is no record of a Ms Page). Such a record is another person's
+	when it does not print the first name, prints an age more than a year from the listing's, or prints places of
+	which none is the listing's. A block that shows none of this (a line "Remove Alice Lee?" above a button) is not
+	refused: nothing on it contradicts the listing."""
+	text = f' {_norm(block.text)} '
+	if len(text) > _RECORD_MAX:
+		return False
+	if want.link and want.link in block.hrefs:
+		return False
+	words = [w for w in _norm(want.name).split() if len(w) > 1 and w not in _NOT_A_NAME]
+	ages = [int(a or b) for a, b in _AGE.findall(block.text)]
+	if words:
+		# "John Smith, 36" and "John Smith Sr, 71": the number straight after the surname. Not "Smith, 12 Elm Street".
+		after_name = re.compile(rf'\b{re.escape(words[-1])}(?:\s+(?:jr|sr|ii|iii|iv)\b\.?)?\s*,\s*(\d{{2,3}})\b(?![ \t]+[A-Za-z])', re.I)
+		ages += [int(n) for n in after_name.findall(block.text)]
+	cities = {_norm(c) for c in _PLACE.findall(block.text)}
+	if not ages and not cities:
+		return False
+	if len(words) >= 2 and f' {words[0]} ' not in text:
+		return True
+	if want.age is not None and ages:
+		return not any(abs(a - want.age) <= 1 for a in ages)
+	return bool(want.cities) and bool(cities) and not (cities & want.cities)
+
+
 def _details(picked: PickedRecord) -> list[str]:
 	details = [_norm(place.split(',')[0]) for place in picked.locations] + [_norm(r) for r in picked.relatives]
 	if picked.age is not None:
