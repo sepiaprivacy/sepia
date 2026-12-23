@@ -15,6 +15,7 @@ cd "$ROOT"
 mode=dev
 web=false
 own_browser=false
+down=false
 own_pidfile=.data/own-browser.pid
 own_log=.data/own-browser.log
 
@@ -50,11 +51,37 @@ for arg in "$@"; do
     --self) mode=self ;;
     --web) web=true ;;
     --own-browser) own_browser=true ;;
-    --down) stop_own_browser; docker compose --profile dev --profile self --profile web down; exit 0 ;;
+    --down) down=true ;;
     -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
+
+get_env() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
+# from_env <key>: the value this run uses: the shell's, else .env's.
+from_env() { local v="${!1:-}"; [ -n "$v" ] || v="$(get_env "$1")"; printf '%s' "$v"; }
+
+# ── one install per person ────────────────────────────────────────────────────────────────────────
+# Docker keeps containers and data by project name, not by folder. Two copies of Sepia under one name would share a
+# database: starting the second would replace the first one's containers and open its data with the wrong key.
+project="$(from_env COMPOSE_PROJECT_NAME)"; project="${project:-sepia}"
+# other_install: the folder of another copy of Sepia whose containers use this project name. A folder that is gone
+# was moved or renamed, so it is not another copy.
+other_install() {
+  local dir
+  while IFS= read -r dir; do
+    if [ -n "$dir" ] && [ -d "$dir" ] && ! [ "$dir" -ef "$ROOT" ]; then printf '%s' "$dir"; return 0; fi
+  done < <(docker ps --all --filter "label=com.docker.compose.project=$project" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)
+}
+second_install="Each install needs a name and ports of its own. See 'A household' in docs/self-host.md."
+
+if [ "$down" = true ]; then
+  other="$(other_install)"
+  [ -z "$other" ] || die "The Docker project '$project' belongs to the copy of Sepia in $other. Nothing was stopped. Run scripts/dev.sh --down there."
+  stop_own_browser
+  docker compose --profile dev --profile self --profile web down
+  exit 0
+fi
 
 # ── prerequisites ─────────────────────────────────────────────────────────────────────────────────
 command -v docker >/dev/null 2>&1 || die "Docker is not installed. Get Docker Desktop (macOS/Windows) or Docker Engine (Linux)."
@@ -80,24 +107,31 @@ set_env() {
   cat "$tmp" > .env
   rm -f "$tmp"
 }
-get_env() { grep -E "^$1=" .env 2>/dev/null | tail -n1 | cut -d= -f2- || true; }
-# from_env <key>: the value this run uses: the shell's, else .env's.
-from_env() { local v="${!1:-}"; [ -n "$v" ] || v="$(get_env "$1")"; printf '%s' "$v"; }
+
+other="$(other_install)"
+[ -z "$other" ] || die "The Docker project '$project' belongs to the copy of Sepia in $other. $second_install"
 
 # ── .env ──────────────────────────────────────────────────────────────────────────────────────────
 if [ ! -f .env ]; then
+  # A new .env means a new ENCRYPTION_KEY. Data left by another install could not be read with it.
+  if [ "$mode" = self ] && [ -n "$(docker volume ls --quiet --filter "name=^${project}_pgdata\$" 2>/dev/null)" ]; then
+    die "Docker already holds a Sepia database under the project name '$project' (volume ${project}_pgdata), but there is no .env here. If it is yours, put its .env back: without that key its data cannot be read. If this install is for another person: $second_install"
+  fi
   say "Creating .env from .env.example"
   cp .env.example .env
   chmod 600 .env
   set_env BETTER_AUTH_SECRET "$(openssl rand -hex 32)"
   set_env ENCRYPTION_KEY "$(openssl rand -base64 32)"
+  # A name or a port given on the command line of the first run is kept, so later runs need only the plain command.
+  for key in COMPOSE_PROJECT_NAME POSTGRES_PORT API_PORT BROWSER_PORT WEB_PORT OWN_BROWSER_PORT; do
+    [ -z "${!key:-}" ] || set_env "$key" "${!key}"
+  done
   if [ "$mode" = self ]; then
     set_env MODE self
     set_env EXPO_PUBLIC_MODE self
     set_env COMPOSE_PROFILES self
     set_env MAIL_DRIVER smtp
     set_env MAIL_DOMAIN ""
-    set_env APP_URL http://localhost:8081
     # People-search sites: submit an opt-out only for listings you confirmed as yours (docs/self-host.md).
     set_env PEOPLE_SEARCH_MODE approve
   fi
@@ -118,6 +152,17 @@ if [ "$mode" = self ]; then
   export MODE=self EXPO_PUBLIC_MODE=self MAIL_DRIVER=smtp COMPOSE_PROFILES=self API_BIND=127.0.0.1
   # Self mode has no sign-in: the API asks for this token on every request and the web app is built with it.
   [ -n "$(get_env SELF_API_TOKEN)" ] || set_env SELF_API_TOKEN "$(openssl rand -hex 32)"
+  # The addresses in .env follow the ports, or the web app would call a port nothing listens on. Only an address of
+  # the form http://localhost:<port> is changed: any other one was chosen by the person.
+  follow_port() { # <port> <address key>...
+    local port="$1" key
+    shift
+    for key in "$@"; do
+      if [[ "$(get_env "$key")" =~ ^(http://localhost:[0-9]+/?)?$ ]]; then set_env "$key" "http://localhost:$port"; fi
+    done
+  }
+  port="$(from_env API_PORT)"; follow_port "${port:-8787}" PUBLIC_URL EXPO_PUBLIC_API_URL
+  port="$(from_env WEB_PORT)"; follow_port "${port:-8081}" APP_URL
   missing=()
   for key in SMTP_HOST SMTP_USER SMTP_PASS IMAP_HOST IMAP_USER IMAP_PASS SELF_MAILBOX; do
     [ -n "$(get_env "$key")" ] || missing+=("$key")
@@ -158,6 +203,11 @@ start_own_browser() {
   stop_own_browser
   say "Starting the browser service on this computer (${bind}:${port})"
   (cd services/browser && uv sync --quiet) || die "uv sync failed in services/browser."
+  # One browser profile per install: it holds the cookies of one person's searches, and a browser cannot open a
+  # profile that another one is using.
+  local profile
+  profile="$(from_env BROWSER_OWN_PROFILE_DIR)"
+  [ -n "$profile" ] || [ "$project" = sepia ] || profile="$HOME/.sepia/browser-profile-$project"
   # Only the settings the browser service needs, as in docker-compose.yml. MODE=self makes it refuse addresses on
   # this computer and network unless BROWSER_BLOCK_PRIVATE says otherwise. Inside Docker the model server is
   # host.docker.internal; from here it is this computer.
@@ -170,7 +220,7 @@ start_own_browser() {
     # shellcheck disable=SC2016  # $$ and the arguments are for the inner shell
     MODE=self BROWSER_PROVIDER=own BROWSER_BLOCK_PRIVATE="$(from_env BROWSER_BLOCK_PRIVATE)" BROWSER_ALLOWED_HOSTS="$(from_env BROWSER_ALLOWED_HOSTS)" \
       OPENROUTER_API_KEY="$(from_env OPENROUTER_API_KEY)" MODEL_BASE_URL="$model_url" MODEL_API_KEY="$(from_env MODEL_API_KEY)" \
-      BROWSER_MODEL="$(from_env BROWSER_MODEL)" BROWSER_OWN_PROFILE_DIR="$(from_env BROWSER_OWN_PROFILE_DIR)" \
+      BROWSER_MODEL="$(from_env BROWSER_MODEL)" BROWSER_OWN_PROFILE_DIR="$profile" \
       BROWSER_EXECUTABLE_PATH="$(from_env BROWSER_EXECUTABLE_PATH)" BROWSER_PERSON_WAIT_SECONDS="$(from_env BROWSER_PERSON_WAIT_SECONDS)" \
       nohup sh -c 'echo $$ > "$0.tmp" && mv "$0.tmp" "$0" && exec uv run uvicorn app.main:app --host "$1" --port "$2"' \
       "$ROOT/$own_pidfile" "$bind" "$port" > "$ROOT/$own_log" 2>&1 &

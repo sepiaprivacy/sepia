@@ -41,6 +41,30 @@ describe('docker-compose.yml (the local and self-host stack)', () => {
     expect(readFileSync(join(ROOT, 'scripts/dev.sh'), 'utf8')).not.toMatch(/export BROWSER_BLOCK_PRIVATE/)
   })
 
+  it('names the images after the install, so a second install never replaces the web app of the first', () => {
+    // The web image holds one install's API address and local token. With one name for all installs, building the
+    // second person's would change what the first person's next `docker compose up -d` starts.
+    for (const name of ['api', 'browser', 'web']) expect(service(name)).toContain(`image: \${COMPOSE_PROJECT_NAME:-sepia}-${name}:local`)
+    expect(compose).not.toMatch(/^\s*container_name:/m)
+  })
+
+  it('keeps backups made in the project folder out of git and out of the images', () => {
+    // docs/self-host.md writes them there. They hold personal data.
+    for (const file of ['.gitignore', 'Dockerfile.api.dockerignore', 'deploy/Dockerfile.web.dockerignore']) {
+      const lines = readFileSync(join(ROOT, file), 'utf8').split('\n').map((l) => l.replace(/\/$/, ''))
+      for (const pattern of ['*.dump', 'sepia-files-*.tar', '.data']) expect(lines, `${file}: ${pattern}`).toContain(pattern)
+    }
+    const guide = readFileSync(join(ROOT, 'docs/self-host.md'), 'utf8')
+    expect(guide).toContain('> sepia-$(date +%F).dump')
+    expect(guide).toContain('> sepia-files-$(date +%F).tar')
+  })
+
+  it('the self-host guide only names commands that work without Node: everything runs in the containers', () => {
+    const guide = readFileSync(join(ROOT, 'docs/self-host.md'), 'utf8')
+    const bare = guide.split('\n').filter((l) => /pnpm --filter/.test(l.replace(/docker compose exec api pnpm --filter/g, '')))
+    expect(bare).toEqual([])
+  })
+
   it('publishes every port on this computer only', () => {
     const ports = [...compose.matchAll(/^\s*- "([^"]+)"/gm)].map((m) => m[1]!).filter((p) => /:\d+$/.test(p))
     expect(ports.length).toBeGreaterThanOrEqual(5)

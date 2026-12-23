@@ -5,6 +5,9 @@ dist/
 *.tsbuildinfo
 .env*
 .data/
+# Database dumps and file backups (docs/self-host.md "Back up"): personal data
+*.dump
+sepia-files-*.tar
 .claude/worktrees/
 !.env.example
 packages/brand/assets/raw/

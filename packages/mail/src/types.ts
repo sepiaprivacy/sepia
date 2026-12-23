@@ -12,6 +12,8 @@ export interface ImapPollState {
   /** Per mailbox path: the UIDVALIDITY seen and the highest UID already returned. */
   folders: Record<string, { uidValidity: string; lastUid: number }>
   lastPollAt: number
+  /** When Sepia first tried to read this mailbox. A folder read for the first time returns mail from then on. */
+  since?: number
 }
 
 /** Optional injection points (tests, or an API that wants to share clients). */

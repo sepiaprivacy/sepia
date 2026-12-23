@@ -12,6 +12,10 @@ packages/brand/assets/candidates
 .claude
 .env
 .env.*
+.data
+# Database dumps and file backups (docs/self-host.md "Back up"): personal data
+*.dump
+sepia-files-*.tar
 infra
 scripts
 docs
