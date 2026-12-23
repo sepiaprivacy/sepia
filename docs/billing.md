@@ -3,6 +3,9 @@
 Paid plans on iOS, Android and the web, with **one entitlement per account** that the API enforces. Plans and
 prices: [PRICING.md](PRICING.md) (source of truth in code: `packages/brand/src/plans.ts`).
 
+**Plans are sold by the year only**: Sepia Privacy at $69 a year and Sepia Family at $149 a year. No monthly plan is
+sold for now ([what the code still does about one, and how to add it back](#monthly-plans-are-not-sold)).
+
 Nothing changes in production until you set `BILLING_MODE=live`. Until then (`beta`, the default) every account
 behaves as paid, as it always has, and the app shows "Free during beta".
 
@@ -60,29 +63,64 @@ In `self` mode everything is always on (self-hosting is free). Tests: `apps/api/
 
 ## Pacing
 
-A plan paid by the month works at a slower pace than a yearly one, so the work delivered follows the money received.
+First letters and web forms are spread over days. Every plan sold works at one pace, and so do the beta and a
+self-hosted install:
 
-| | Yearly plan (also beta and self-hosted) | Monthly plan |
-|---|---|---|
-| First letters a day | 20 (`LETTERS_PER_DAY`) | 3 (`LETTERS_PER_DAY_MONTHLY`) |
-| Web forms a day | 5 (`FORMS_PER_DAY`) | 1 (`FORMS_PER_DAY_MONTHLY`) |
+| | Per person per day |
+|---|---|
+| First letters | 20 (`LETTERS_PER_DAY`) |
+| Web forms | 5 (`FORMS_PER_DAY`) |
 
-Why: about 680 brokers take a first letter by email. At 20 a day a yearly customer is through them in five weeks.
-If a monthly customer got the same pace, one $8 month would buy nearly all of it, and a second month later would buy
-the reminders. At 3 a day a monthly customer reaches about 90 brokers a month and all of them in about eight
-months, by which time they have paid about what a year costs. Letters go to the most-requested brokers first, so
-the first month still reaches the biggest names.
+About 680 brokers take a first letter by email. At 20 a day a customer is through them in five weeks. Letters go to
+the most-requested brokers first.
 
 What is not paced: reading replies, answering them, reminders and final notices at their deadlines, and the
 people-search scan and opt-outs. Those follow what was already sent. The spend cap ($3 in any 30 days by default,
 [costs.md](costs.md#caps)) bounds them for every plan.
 
-The pace comes from the plan covering the profile: a family member works at the pace of the owner's plan. Switching
-from monthly to yearly takes effect when the store applies the change (at renewal). Code:
-`apps/api/src/billing.ts` `removalAccess` (the `period`), `packages/agent/src/runner.ts`.
+Not solved: someone who is refunded by the store after two weeks has had two weeks of work at the full pace.
 
-Not solved: someone on a yearly plan who is refunded by the store after two weeks has had two weeks at the yearly
-pace.
+### Monthly plans are not sold
+
+The owner's decision: no monthly plans for now. Nothing public offers or prices one, no store has a monthly product
+(see [Setup](#setup-by-hand-once)), and the app shows and buys only a plan's yearly package, even when the store's
+offering contains another (`apps/app/src/billing/types.ts` `yearlyPlan`, tested in `apps/app/test/billing.test.ts`).
+`apps/site/test/honesty.test.ts` bans the words of a monthly offer from the site, the app and the pricing docs.
+
+**The safety net.** A monthly purchase could still arrive: an old product, a mistake in a store, a grant made by
+hand in RevenueCat. The API does not reject it or mistake it for a yearly plan:
+
+- the webhook and the reconcile record its period as `monthly` (`packages/contracts` `productPlan`,
+  `apps/api/src/billing.ts`), and the app shows that account its plan as it is;
+- it works at a slower pace, so one cheap month cannot buy most of a year's work:
+
+  | | Per person per day, monthly period |
+  |---|---|
+  | First letters | 3 (`LETTERS_PER_DAY_MONTHLY`) |
+  | Web forms | 1 (`FORMS_PER_DAY_MONTHLY`) |
+
+  Neither can be set above the yearly pace. At 3 a day the list takes about eight months, by which time a monthly
+  payer has paid about what a year costs. These two settings exist only for this case.
+- the pace comes from the plan covering the profile, so a family member works at the pace of the owner's plan. A
+  change to yearly takes effect when the store applies it (at renewal).
+
+Code: `apps/api/src/billing.ts` `removalAccess` (the `period`), `apps/api/src/onboarding.ts` `letterPreview`,
+`packages/agent/src/runner.ts`, `packages/agent/src/config.ts`. Tests: `apps/api/test/money.test.ts`,
+`apps/api/test/billing.test.ts`, `apps/api/test/billing-state.test.ts`, `packages/agent/test/spend.test.ts`.
+
+**To sell a monthly plan again:**
+
+1. Decide the prices and the pace, and whether the slower pace above still fits them.
+2. Stores: create `sepia_monthly` and `family_monthly` (App Store and Web Billing; on Google Play a `monthly` base
+   plan, P1M, on each subscription), at the same subscription level as the yearly product of the same plan. Attach
+   the entitlements and add the packages to the `default` offering, as in Setup step 5.
+3. `packages/contracts` `PRODUCTS`: add the monthly ids.
+4. App: let `yearlyPlan` (`apps/app/src/billing/types.ts`) accept the monthly period, give `purchase` the period
+   back, and put a period choice on `apps/app/app/plan.tsx` and `apps/app/app/pricing.tsx`. Say the slower pace
+   before anyone pays.
+5. Copy: the price in `packages/brand/src/plans.ts`, [PRICING.md](PRICING.md), [costs.md](costs.md), the site's
+   pricing page, its FAQ and the terms ("billed yearly"). Take the monthly phrases off the banned list in
+   `apps/site/test/honesty.test.ts` in the same commit.
 
 ## Family seats
 
@@ -161,7 +199,7 @@ expires before the plan is back is lost. Say so to anyone who asks, and see "Go 
 | Ends | `EXPIRATION` | On hold: nothing new is sent, requests keep their state, replies are still filed. The person is emailed |
 | Refund | `CANCELLATION` (`CUSTOMER_SUPPORT`) | Off at once; `REFUND_REVERSED` turns it back on |
 | Upgrade Sepia → Family | `PRODUCT_CHANGE` | Family now: 4 seats, members covered |
-| Downgrade, or monthly ↔ yearly | `PRODUCT_CHANGE`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal (household back to 1 seat: nobody is removed, members just stop being covered) |
+| Downgrade, or a change of period | `PRODUCT_CHANGE`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal (household back to 1 seat: nobody is removed, members just stop being covered) |
 | Restore with another Sepia account | `TRANSFER` | Both accounts re-read from RevenueCat |
 | Store paused (Google Play) | `SUBSCRIPTION_PAUSED` | On until the period ends |
 
@@ -197,7 +235,8 @@ accept the cost knowingly.
 
 You need: Apple Developer account with the Paid Apps agreement signed, Google Play Console with a payments profile,
 a Stripe account, and a RevenueCat account. Product ids below are the ones the code expects
-(`packages/contracts` `PRODUCTS`; the app also accepts `sepia:yearly`-style Play ids).
+(`packages/contracts` `PRODUCTS`; the app also accepts `sepia:yearly`-style Play ids). Create only the two yearly
+products in each store: a monthly plan is not sold for now.
 
 ### 1. RevenueCat project
 
@@ -210,16 +249,12 @@ a Stripe account, and a RevenueCat account. Product ids below are the ones the c
 
 1. App → Subscriptions → create one **subscription group** "Sepia". Put **Family above Sepia** in the group's level
    order (level 1 = Family), so Sepia → Family is an upgrade (immediate) and Family → Sepia a downgrade (at renewal).
-2. Create four auto-renewable subscriptions in that group:
+2. Create two auto-renewable subscriptions in that group, and no others (monthly plans are not sold):
 
    | Product id | Duration | Price (US) |
    |---|---|---|
    | `family_yearly` | 1 year | $149.00 |
-   | `family_monthly` | 1 month | $15.00 |
    | `sepia_yearly` | 1 year | $69.00 |
-   | `sepia_monthly` | 1 month | $8.00 |
-
-   Same level for the yearly and monthly of one plan (a duration change then takes effect at renewal).
 3. Turn on **Billing Grace Period** (App → Subscriptions → Billing Grace Period, 16 days) so a failed payment does not
    cut anyone off at once.
 4. Create an **In-App Purchase key** (Users and Access → Integrations → In-App Purchase) and upload it to the
@@ -229,9 +264,8 @@ a Stripe account, and a RevenueCat account. Product ids below are the ones the c
 
 ### 3. Google Play Console
 
-1. Monetize → Subscriptions: create two subscriptions, **`sepia`** and **`family`**, each with two auto-renewing
-   **base plans**: **`yearly`** (P1Y) and **`monthly`** (P1M). RevenueCat names them `sepia:yearly`, `sepia:monthly`,
-   `family:yearly`, `family:monthly`. Prices as above.
+1. Monetize → Subscriptions: create two subscriptions, **`sepia`** and **`family`**, each with one auto-renewing
+   **base plan**: **`yearly`** (P1Y). RevenueCat names them `sepia:yearly` and `family:yearly`. Prices as above.
 2. Turn on a **grace period** (and account hold) for each base plan.
 3. Give RevenueCat access: a Google Cloud service account with the Play Console permissions RevenueCat lists, its
    JSON key uploaded to the RevenueCat Play Store app.
@@ -242,8 +276,7 @@ a Stripe account, and a RevenueCat account. Product ids below are the ones the c
 ### 4. Stripe and RevenueCat Web Billing
 
 1. In RevenueCat → Web Billing app: **connect your Stripe account** (RevenueCat charges through it).
-2. Create four Web Billing products: `sepia_yearly`, `sepia_monthly`, `family_yearly`, `family_monthly`, prices as
-   above, renewing yearly or monthly.
+2. Create two Web Billing products: `sepia_yearly` and `family_yearly`, prices as above, renewing yearly.
 3. Set the customer portal / support email and the app name shown on the checkout and on receipts.
 4. Plan changes on the web: check in RevenueCat's Web Billing docs whether product changes are enabled for your
    project. Until they are, a web subscriber changes plan from **Manage subscription** (cancel, then buy the new
@@ -251,11 +284,12 @@ a Stripe account, and a RevenueCat account. Product ids below are the ones the c
 
 ### 5. Products, entitlements and the offering
 
-1. Import all twelve products (4 App Store, 4 Play, 4 Web) into RevenueCat.
+1. Import all six products (2 App Store, 2 Play, 2 Web) into RevenueCat.
 2. Attach entitlements: every `sepia_*` product → **`sepia`**; every `family_*` product → **`family` and `sepia`**.
-3. Create one offering, `default`, marked **current**, with four packages per platform. Use these **package
+3. Create one offering, `default`, marked **current**, with two packages per platform. Use these **package
    identifiers** (custom packages), each pointing at the matching product on every store:
-   `sepia_yearly`, `sepia_monthly`, `family_yearly`, `family_monthly`. The app maps packages to plans by these ids.
+   `sepia_yearly`, `family_yearly`. The app maps packages to plans by these ids, and ignores a package that is not
+   yearly.
 
 ### 6. Webhook and keys
 
@@ -288,7 +322,7 @@ Keep `BILLING_MODE=beta` in production meanwhile; test against a staging API wit
 
 - **iOS**: a Sandbox Apple Account (App Store Connect → Users and Access → Sandbox). Sign into it on the device under
   Settings → App Store → Sandbox Account, install the development build, buy. Sandbox renewals are accelerated
-  (a month renews every 5 minutes, a year every hour) and stop after a few renewals, which also exercises expiration.
+  (a year renews every hour) and stop after a few renewals, which also exercises expiration.
   Test cancel and refund from the sandbox account settings; billing issues with the sandbox "fail renewals" toggle.
 - **Android**: add license testers (Play Console → Setup → License testing) and install from the internal testing
   track. Test cards can be set to "always approves", "always declines" (billing issue) or "slow".

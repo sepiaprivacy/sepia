@@ -13,7 +13,7 @@ export interface PlanInfo {
   id: PlanId
   name: string
   price: string
-  /** Shown under the price, e.g. "or $8/month". */
+  /** Shown under the price, e.g. "billed yearly". */
   priceNote: string
   tagline: string
   people: string
@@ -27,18 +27,16 @@ export const HIGHLIGHT_LABEL = 'Removal included'
 
 export const PLANS: PlanInfo[] = [
   { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'Search the people-search sites plain code can search for listings about you.', people: 'You', cta: 'Run my free audit' },
-  { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'or $8/month', tagline: 'Sepia writes to the brokers on its list and follows up on each request.', people: 'You', cta: 'Start removal', highlight: true },
-  { id: 'family', name: 'Sepia Family', price: '$149/year', priceNote: 'or $15/month', tagline: 'Everything in Sepia Privacy, for your household.', people: 'Up to 4 people', cta: 'Cover my family' },
+  { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'billed yearly', tagline: 'Sepia writes to the brokers on its list and follows up on each request.', people: 'You', cta: 'Start removal', highlight: true },
+  { id: 'family', name: 'Sepia Family', price: '$149/year', priceNote: 'billed yearly', tagline: 'Everything in Sepia Privacy, for your household.', people: 'Up to 4 people', cta: 'Cover my family' },
   { id: 'self', name: 'Self-hosted', price: 'Free', priceNote: 'open source', tagline: 'Run the whole thing yourself. Your machine, your keys.', people: 'You', cta: 'Get the code' },
 ]
 
 /**
- * How fast the first letters and web forms go out, by how the plan is paid (docs/billing.md, "Pacing"). A monthly plan
- * works at a slower pace, so anyone choosing it is told before they pay. These mirror the agent's defaults
+ * How fast the first letters and web forms go out on a plan, per person per day. These mirror the agent's defaults
  * (packages/agent/src/config.ts); apps/api/test/pace-copy.test.ts fails if the two drift apart.
  */
-export const PACE = { yearly: { lettersPerDay: 20, formsPerDay: 5 }, monthly: { lettersPerDay: 3, formsPerDay: 1 } } as const
-export const PACE_NOTE = `A yearly plan sends ${PACE.yearly.lettersPerDay} first letters a day and reaches every broker in about five weeks. A monthly plan sends ${PACE.monthly.lettersPerDay} a day, biggest brokers first, and reaches them all in about eight months.`
+export const PACE = { lettersPerDay: 20, formsPerDay: 5 } as const
 
 /** true = included, false = not included, string = included with a note. */
 export type Cell = boolean | string

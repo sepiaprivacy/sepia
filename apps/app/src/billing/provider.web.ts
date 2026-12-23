@@ -3,8 +3,7 @@
 // null and the app stays on the beta provider.
 
 import type { Package, Purchases } from '@revenuecat/purchases-js'
-import { productPlan } from '@sepia/contracts'
-import { plansFromPackages, type BillingProvider } from './types'
+import { plansFromPackages, yearlyPlan, type BillingProvider, type PaidPlan } from './types'
 
 const API_KEY = process.env.EXPO_PUBLIC_REVENUECAT_WEB_KEY
 
@@ -15,7 +14,8 @@ export function createStoreProvider(): BillingProvider | null {
   let sdk: Promise<typeof import('@revenuecat/purchases-js')> | null = null
   const load = () => (sdk ??= import('@revenuecat/purchases-js'))
   let instance: Purchases | null = null
-  const packages = new Map<string, Package>()
+  /** The yearly package of each plan: the only ones the app buys. */
+  const packages = new Map<PaidPlan, Package>()
 
   const ready = async (): Promise<Purchases> => {
     if (!instance) throw new Error('Billing is not set up for this account yet.')
@@ -38,20 +38,20 @@ export function createStoreProvider(): BillingProvider | null {
       const p = await ready()
       const offerings = await p.getOfferings()
       packages.clear()
-      const list = (offerings.current?.availablePackages ?? []).map((pkg) => {
-        const product = pkg.webBillingProduct
-        const pp = productPlan(pkg.identifier)?.period ? productPlan(pkg.identifier) : productPlan(product.identifier)
-        if (pp?.period) packages.set(`${pp.plan}:${pp.period}`, pkg)
-        return { identifier: pkg.identifier, productId: product.identifier, price: product.currentPrice.formattedPrice, perMonth: product.defaultSubscriptionOption?.base.pricePerMonth?.formattedPrice ?? null }
+      const list = (offerings.current?.availablePackages ?? []).map((p) => {
+        const pkg = { identifier: p.identifier, productId: p.webBillingProduct.identifier, price: p.webBillingProduct.currentPrice.formattedPrice }
+        const plan = yearlyPlan(pkg)
+        if (plan) packages.set(plan, p)
+        return pkg
       })
       return plansFromPackages(list)
     },
 
-    async purchase(planId, period = 'yearly') {
+    async purchase(planId) {
       if (planId === 'free') return { ok: true }
       const p = await ready()
       if (!packages.size) await provider.offerings()
-      const pkg = packages.get(`${planId}:${period}`)
+      const pkg = packages.get(planId)
       if (!pkg) return { ok: false, cancelled: false, message: 'This plan is not available yet.' }
       const { ErrorCode, PurchasesError } = await load()
       try {

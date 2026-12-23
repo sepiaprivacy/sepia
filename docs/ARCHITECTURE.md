@@ -126,7 +126,7 @@ works best per broker is not chosen from this data yet.
 3. **Mailbox:** a random address such as `m4c9e1a07b2.k7x2@yourbrand-mail.com` is created, with nothing of the
    person's name in it. Everything with brokers goes through it.
 4. **Agent starts:**
-   - **Day 1 onward:** 20 letters a day (`LETTERS_PER_DAY`; 3 on a plan paid by the month, [billing.md](billing.md#pacing)),
+   - **Day 1 onward:** 20 letters a day (`LETTERS_PER_DAY`, [billing.md](billing.md#pacing)),
      people-search sites first, then the brokers with the most delete requests on record.
    - **Replies:** read and answered as they arrive, at the address the broker answered from.
    - **Forms:** filled as brokers ask for them.

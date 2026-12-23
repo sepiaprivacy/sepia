@@ -3,11 +3,11 @@ import { Platform, View } from 'react-native'
 import { router, Stack } from 'expo-router'
 import type { BillingStatus } from '@sepia/contracts'
 import { useAuthGate } from '../src/auth/guard'
-import { billing, PLAN_RANK, type BillingPeriod, type PaidPlan } from '../src/billing'
+import { billing, PLAN_RANK, type PaidPlan } from '../src/billing'
 import { sourceHere, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
-import { Button, Card, Loading, Notice, SectionTitle, Segmented } from '../src/components/ui'
+import { Button, Card, Loading, Notice, SectionTitle } from '../src/components/ui'
 import { config } from '../src/lib/config'
 import { longDate } from '../src/lib/format'
 import { space } from '../src/theme/tokens'
@@ -33,13 +33,12 @@ function describe(s: BillingStatus): { headline: string; detail: string; warn?: 
 /**
  * Manage your plan: what you have, buying or changing one, restoring a purchase, and cancelling. All of it goes
  * through the billing seam (RevenueCat on every platform), and cancelling is one tap to the place it was bought.
- * Self-hosted Sepia has no plans, and says so.
+ * Plans are sold by the year only. Self-hosted Sepia has no plans, and says so.
  */
 export default function PlanScreen() {
   const gate = useAuthGate()
   const { c } = useTheme()
   const b = useBilling()
-  const [period, setPeriod] = useState<BillingPeriod>('yearly')
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ tone: 'brand' | 'danger'; text: string } | null>(null)
   if (gate) return gate
@@ -57,7 +56,7 @@ export default function PlanScreen() {
   }
   const buy = (id: PaidPlan) =>
     run(id, async () => {
-      const res = await billing.purchase(id, period)
+      const res = await billing.purchase(id)
       if (!res.ok) {
         if (!res.cancelled) setNote({ tone: 'danger', text: res.message ?? 'The purchase did not go through. Nothing was charged.' })
         return
@@ -89,7 +88,7 @@ export default function PlanScreen() {
   // A plan is changed where it was bought: buying it again in another store would charge twice.
   const elsewhere = paid && !!s.source && s.source !== sourceHere() && s.source !== 'promotional'
   const store = new Map(b.plans.map((p) => [p.id, p]))
-  const hasPrices = b.live && b.plans.some((p) => Object.keys(p.prices).length > 0)
+  const hasPrices = b.live && b.plans.some((p) => p.yearly)
 
   return (
     <>
@@ -134,17 +133,17 @@ export default function PlanScreen() {
                   </Notice>
                 ) : (
                   <View style={{ gap: space.md }}>
-                    <Segmented label="Billing period" value={period} onChange={setPeriod} options={[{ id: 'yearly', label: 'Yearly' }, { id: 'monthly', label: 'Monthly' }]} />
                     {(['sepia', 'family'] as const).map((id) => {
                       const p = store.get(id)
-                      const price = p?.prices[period]
-                      const current = s.plan === id && s.period === period
-                      const label = current ? 'Your plan' : !price ? 'Not available here yet' : !paid ? `Choose ${NAME[id]}` : s.plan === id ? `Switch to ${period}` : PLAN_RANK[id] > PLAN_RANK[s.plan] ? `Upgrade to ${NAME[id]}` : `Switch to ${NAME[id]}`
+                      const price = p?.yearly
+                      const current = s.plan === id && s.period === 'yearly'
+                      // The same plan on another period (an older purchase): the yearly one replaces it.
+                      const label = current ? 'Your plan' : !price ? 'Not available here yet' : !paid ? `Choose ${NAME[id]}` : s.plan === id ? 'Switch to yearly' : PLAN_RANK[id] > PLAN_RANK[s.plan] ? `Upgrade to ${NAME[id]}` : `Switch to ${NAME[id]}`
                       return (
                         <Card key={id} style={{ gap: space.sm }}>
                           <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md, flexWrap: 'wrap' }}>
                             <Text variant="headline">{NAME[id]}</Text>
-                            <Text variant="bodyStrong">{price ? `${price.price}${period === 'yearly' ? ' / year' : ' / month'}` : (p?.price ?? '')}</Text>
+                            <Text variant="bodyStrong">{price ? `${price.price} / year` : (p?.price ?? '')}</Text>
                           </View>
                           <Text variant="callout" tone="muted">
                             {p?.tagline} {p?.people ? `· ${p.people}` : ''}

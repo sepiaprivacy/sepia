@@ -8,14 +8,14 @@ is marked `soon`. Something built but not yet proven on real sites says "in test
 (how many brokers, how many people-search sites the audit reads) are computed at build time, never typed into copy.
 
 How the plans are sold and enforced (App Store, Google Play and the web, all through RevenueCat, one entitlement per
-account): [billing.md](billing.md). Store product ids: `sepia_yearly`, `sepia_monthly`, `family_yearly`,
-`family_monthly`. While `BILLING_MODE=beta` every plan is free and letters to brokers are included.
+account): [billing.md](billing.md). Plans are sold by the year only. Store product ids: `sepia_yearly`,
+`family_yearly`. While `BILLING_MODE=beta` every plan is free and letters to brokers are included.
 
 | Plan | Price | Who it's for |
 |---|---|---|
 | **Free audit** | $0, no card | A search of the people-search sites Sepia can search with plain code, with screenshots |
-| **Sepia Privacy** | **$69/year** or $8/month | Letters to the brokers on Sepia's list and follow-up, for one person |
-| **Sepia Family** | **$149/year** or $15/month | Everything in Sepia Privacy, up to 4 people |
+| **Sepia Privacy** | **$69/year** billed yearly | Letters to the brokers on Sepia's list and follow-up, for one person |
+| **Sepia Family** | **$149/year** billed yearly | Everything in Sepia Privacy, up to 4 people |
 | **Self-hosted** | Free, open source | The whole product on your own machine, with your own mailbox and OpenRouter key |
 
 ## What each plan includes
@@ -90,7 +90,7 @@ The prices are the owner's. Whether they leave a margin is not proven yet. What 
   (`SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD`). Over the cap, AI work stops for that profile, code-only work (first
   letters, reminders, final notices) continues, and the operator sees it in the weekly report. So one Sepia Privacy
   customer costs at most $25 a year in model calls against $69, less the store's fee (15 to 30 percent of a store
-  purchase). A plan paid by the month works at a slower pace than a yearly one.
+  purchase).
 - **Family needs a decision.** Four profiles each at a $25 cap would be $100 a year against $149 less the store's
   fee, which leaves little or nothing in the worst case. Either the household shares one cap or the per-profile cap
   is lower on Family. This is open.

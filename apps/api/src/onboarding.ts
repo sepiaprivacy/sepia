@@ -82,7 +82,8 @@ const DIRECTORY = createBrokerDirectory()
  * the approval screen is the letter that goes out, word for word.
  */
 export async function letterPreview(deps: Deps, userId: string): Promise<LetterPreview> {
-  // The pace of the plan in effect: a plan paid by the month sends fewer first letters a day (docs/billing.md).
+  // The pace of the plan in effect. Only yearly plans are sold; a monthly period that arrives anyway sends fewer
+  // first letters a day (docs/billing.md, "Pacing").
   const config = readConfig(deps.env.raw)
   const perDay = (await removalAccess(deps, userId)).period === 'monthly' ? config.lettersPerDayMonthly : config.lettersPerDay
   const [profile, requests] = await Promise.all([deps.store.getProfile(userId), deps.store.listRequests(userId)])

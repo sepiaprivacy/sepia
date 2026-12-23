@@ -146,6 +146,7 @@ describe('numbers in the copy come from the data and the code', () => {
 })
 
 describe('claims the product cannot keep are not made anywhere', () => {
+  const NO_MONTHLY = 'Sepia sells yearly plans only: no monthly plan is offered, priced or named as a choice'
   const banned: [RegExp, string][] = [
     [/CAPTCHAs? (included|solved)|gets? past the CAPTCHA|solv(es|ing) (the )?CAPTCHA/i, 'no promise to get past a human check'],
     [/every people-search site/i, 'the audit reads a few sites, not every one'],
@@ -180,6 +181,12 @@ describe('claims the product cannot keep are not made anywhere', () => {
     [/sessions with IP address and browser|its IP address and its browser|does not yet include people-search screenshots/i, 'sessions keep a device label and the network part of the address; the export holds screenshots, devices and the plan'],
     [/a right to (have personal data deleted|deletion)|is the strongest for this|makes registered brokers publish/i, 'no unreviewed statement of what a law gives or requires'],
     [/kept failing\. Open|Remove your \$\{[\w.]+\} listing yourself|over several hours/i, 'a failed opt-out goes to the operator, not to the customer as a chore'],
+    // The owner's decision: yearly plans only. A cost cap "in a month", "$12 a month" for the server and the monthly
+    // re-check are not offers, and stay.
+    [/\/\s?month\b|\bor \$\d[\d.,]* (a|per) month\b/i, NO_MONTHLY],
+    [/\b(billed|bills?|billing|charged|paid|pay|renew(s|ing)?) (monthly|by the month|each month|every month|month to month)\b|\bmonth-to-month\b/i, NO_MONTHLY],
+    [/\bmonthly (plan|price|pricing|billing|subscription|payment|option|rate)s?\b/i, NO_MONTHLY],
+    [/label: 'Monthly'|>\s*Monthly\s*<|\b(yearly|annual(ly)?) (or|and) monthly\b|\bmonthly (or|and) (yearly|annual(ly)?)\b/i, NO_MONTHLY],
   ]
 
   it('scans the site, the app, the plan table, the field disclosures, product emails and the owned docs', () => {
@@ -193,6 +200,12 @@ describe('claims the product cannot keep are not made anywhere', () => {
       }
     }
     expect(hits).toEqual([])
+  })
+
+  it('catches the words of a monthly offer, and leaves honest uses of the word alone', () => {
+    const hit = (text: string) => banned.some(([pattern, why]) => why === NO_MONTHLY && pattern.test(text))
+    for (const offer of ['or $8/month', '$15/month', '$8.00 /month', '${price}/month', 'or $8 a month', 'billed monthly', 'A plan paid by the month sends 3 a day', "{ id: 'monthly', label: 'Monthly' }", 'Yearly or monthly', 'for the same period, monthly or yearly', 'a day on a monthly plan']) expect(hit(offer), offer).toBe(true)
+    for (const honest of ['Monthly re-check of people-search sites', "rescans: 'Monthly, people-search sites only'", 'Only people-search sites are re-checked each month.', '$3 of model calls in any 30 days', 'about $12 a month for the server', '$20 a day is about 200 customers at the monthly cap', '4 GB, $24/mo list price', 'We have not measured a typical month yet', "s.period === 'monthly' ? 'Monthly' : 'Yearly'", '$69/year', 'billed yearly']) expect(hit(honest), honest).toBe(false)
   })
 
   it('mentions a local model only while the code can use one, and then calls it experimental', () => {

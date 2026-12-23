@@ -9,7 +9,7 @@
 
 import { Platform } from 'react-native'
 import { LAWS, letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingPeriod, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type Task, type Totals } from '@sepia/contracts'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
@@ -74,7 +74,7 @@ interface MockState {
   /** Export times per profile, for the same 3-per-hour limit the API enforces. */
   exports?: Record<string, number[]>
   /** The account's plan, for the fake store (EXPO_PUBLIC_MOCK_BILLING=live). */
-  billing?: { plan: 'free' | 'sepia' | 'family'; period: BillingPeriod | null; since: number }
+  billing?: { plan: 'free' | 'sepia' | 'family'; since: number }
   /** Product updates: the account's consent records, newest last (append-only, like the API). */
   marketing?: { optedIn: boolean; source: 'signup' | 'settings'; at: number; wordingVersion: string | null }[]
   /** Email about progress and things that need you (on unless turned off). */
@@ -706,13 +706,13 @@ function nameFromEmail(email: string): string {
 // ───────────────────────────── billing ─────────────────────────────
 
 function mockBillingState(): NonNullable<MockState['billing']> {
-  return state.billing ?? (config.mockStart === 'dashboard' ? { plan: 'family', period: 'yearly', since: Date.now() - 38 * DAY } : { plan: 'free', period: null, since: 0 })
+  return state.billing ?? (config.mockStart === 'dashboard' ? { plan: 'family', since: Date.now() - 38 * DAY } : { plan: 'free', since: 0 })
 }
 
-/** The fake store's purchase: the plan starts now (an upgrade or downgrade replaces the old one at once). */
-export async function mockBillingPurchase(plan: 'sepia' | 'family', period: BillingPeriod) {
+/** The fake store's purchase, always yearly: the plan starts now (an upgrade or downgrade replaces the old one at once). */
+export async function mockBillingPurchase(plan: 'sepia' | 'family') {
   await load()
-  state.billing = { plan, period, since: Date.now() }
+  state.billing = { plan, since: Date.now() }
   if (state.household && myMember()?.role === 'owner') Object.assign(state.household, plan === 'family' ? { plan: 'family', seats: 4 } : { plan, seats: 1 })
   await save()
 }
@@ -725,12 +725,12 @@ function mockBillingStatus(): BillingStatus {
   return {
     mode: config.mockBilling,
     plan: paid ? b.plan : 'free',
-    period: paid ? b.period : null,
+    period: paid ? 'yearly' : null,
     status: paid ? 'active' : 'none',
     source: paid ? source : null,
-    productId: paid ? `${b.plan}_${b.period}` : null,
+    productId: paid ? `${b.plan}_yearly` : null,
     pending: null,
-    expiresAt: paid ? b.since + (b.period === 'monthly' ? 30 : 365) * DAY : null,
+    expiresAt: paid ? b.since + 365 * DAY : null,
     graceExpiresAt: null,
     willRenew: paid,
     managementUrl: paid && source === 'web' ? 'https://billing.revenuecat.com/manage/demo' : null,

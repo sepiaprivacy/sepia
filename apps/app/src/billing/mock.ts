@@ -5,10 +5,8 @@ import { mockBillingPurchase } from '../api/mock'
 import { plansFromPackages, type BillingProvider } from './types'
 
 const PACKAGES = [
-  { identifier: 'sepia_yearly', productId: 'sepia_yearly', price: '$69.00', perMonth: '$5.75' },
-  { identifier: 'sepia_monthly', productId: 'sepia_monthly', price: '$8.00', perMonth: null },
-  { identifier: 'family_yearly', productId: 'family_yearly', price: '$149.00', perMonth: '$12.42' },
-  { identifier: 'family_monthly', productId: 'family_monthly', price: '$15.00', perMonth: null },
+  { identifier: 'sepia_yearly', productId: 'sepia_yearly', price: '$69.00' },
+  { identifier: 'family_yearly', productId: 'family_yearly', price: '$149.00' },
 ]
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -20,10 +18,10 @@ export const mockStoreBilling: BillingProvider = {
     await wait(150)
     return plansFromPackages(PACKAGES)
   },
-  async purchase(planId, period = 'yearly') {
+  async purchase(planId) {
     if (planId === 'free') return { ok: true }
     await wait(600)
-    await mockBillingPurchase(planId, period)
+    await mockBillingPurchase(planId)
     return { ok: true }
   },
   async restore() {

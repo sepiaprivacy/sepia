@@ -5,7 +5,7 @@
 import { Platform } from 'react-native'
 import type { PurchasesPackage } from 'react-native-purchases'
 import { productPlan } from '@sepia/contracts'
-import { PLAN_RANK, plansFromPackages, type BillingProvider } from './types'
+import { PLAN_RANK, plansFromPackages, yearlyPlan, type BillingProvider, type PaidPlan } from './types'
 
 const API_KEY = Platform.OS === 'ios' ? process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY : Platform.OS === 'android' ? process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY : undefined
 
@@ -19,7 +19,8 @@ export function createStoreProvider(): BillingProvider | null {
   let sdk: Promise<typeof import('react-native-purchases')> | null = null
   const load = () => (sdk ??= import('react-native-purchases'))
   let configuredFor: string | null = null
-  const packages = new Map<string, PurchasesPackage>()
+  /** The yearly package of each plan: the only ones the app buys. */
+  const packages = new Map<PaidPlan, PurchasesPackage>()
 
   const provider: BillingProvider = {
     kind: 'revenuecat',
@@ -37,17 +38,18 @@ export function createStoreProvider(): BillingProvider | null {
       const offerings = await Purchases.getOfferings()
       packages.clear()
       const list = (offerings.current?.availablePackages ?? []).map((p) => {
-        const pp = productPlan(p.identifier)?.period ? productPlan(p.identifier) : productPlan(p.product.identifier)
-        if (pp?.period) packages.set(`${pp.plan}:${pp.period}`, p)
-        return { identifier: p.identifier, productId: p.product.identifier, price: p.product.priceString, perMonth: p.product.pricePerMonthString ?? null }
+        const pkg = { identifier: p.identifier, productId: p.product.identifier, price: p.product.priceString }
+        const plan = yearlyPlan(pkg)
+        if (plan) packages.set(plan, p)
+        return pkg
       })
       return plansFromPackages(list)
     },
 
-    async purchase(planId, period = 'yearly') {
+    async purchase(planId) {
       if (planId === 'free') return { ok: true }
       if (!packages.size) await provider.offerings()
-      const pkg = packages.get(`${planId}:${period}`)
+      const pkg = packages.get(planId)
       if (!pkg) return { ok: false, cancelled: false, message: 'This plan is not available in the store yet.' }
       const mod = await load()
       const Purchases = mod.default

@@ -142,14 +142,12 @@ Model spend only. Email, browser time, files and fixed costs are on top.
 
 | Plan | Price | Model spend at the cap, per year |
 |---|---|---|
-| Sepia Privacy, yearly | $69 | $25 |
-| Sepia Family, yearly, 4 people | $149 | $100 (4 profiles at $25) |
-| Sepia Privacy, monthly | $8 a month | $3 a month |
-| Sepia Family, monthly, 4 people | $15 a month | $12 a month (4 profiles at $3) |
+| Sepia Privacy | $69 a year | $25 |
+| Sepia Family, 4 people | $149 a year | $100 (4 profiles at $25) |
 
-A family of four that reaches the cap on every profile costs two thirds of its yearly price in model calls alone,
-and four fifths of a monthly payment. Whether real customers come near the cap is **not measured**. If they do,
-Family is the plan that does not carry itself. The seat rule ([billing.md](billing.md#family-seats)) stops one plan
+A family of four that reaches the cap on every profile costs two thirds of its yearly price in model calls alone.
+Whether real customers come near the cap is **not measured**. If they do, Family is the plan that does not carry
+itself. The seat rule ([billing.md](billing.md#family-seats)) stops one plan
 from serving more than its seats plus one replacement in a year, and a scan that used a model counts as serving.
 
 ### What is left of a sale after payment fees
@@ -160,8 +158,6 @@ Arithmetic from published rates. Confirm each before launch.
 |---|---|---|---|
 | $69 | $66.70 | $58.65 | $48.30 |
 | $149 | $144.38 | $126.65 | $104.30 |
-| $8 | $7.47 | $6.80 | $5.60 |
-| $15 | $14.27 | $12.75 | $10.50 |
 
 Not included: RevenueCat's share of tracked revenue and any Web Billing fee (**unknown**, see billing.md), sales tax,
 refunds and chargebacks. Apple takes 15% in its Small Business Program and for a subscription's second year, 30%
@@ -190,13 +186,13 @@ cannot hold Chromium, Postgres and the API together.
 
 ## Pacing
 
-Work is spread so that money received and work delivered stay together. Details and the reasons:
-[billing.md](billing.md#pacing).
+First letters and web forms are spread over days. Plans are sold by the year only, and every plan, the beta and a
+self-hosted install work at one pace. Details and the reasons: [billing.md](billing.md#pacing).
 
-| | Yearly plan, beta, self-hosted | Monthly plan |
-|---|---|---|
-| First letters a day | `LETTERS_PER_DAY`, 20 | `LETTERS_PER_DAY_MONTHLY`, 3 |
-| Web forms a day | `FORMS_PER_DAY`, 5 | `FORMS_PER_DAY_MONTHLY`, 1 |
+| | Per person per day |
+|---|---|
+| First letters | `LETTERS_PER_DAY`, 20 |
+| Web forms | `FORMS_PER_DAY`, 5 |
 
 ## What already keeps cost down
 
