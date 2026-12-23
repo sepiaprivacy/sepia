@@ -13,7 +13,7 @@ import type { StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { aboutThem, ASKS_BIRTH_YEAR, dependentName, withoutBirthYearAsk } from './about.ts'
 import { ANSWERS, REPLY_ANSWERS } from './answers.ts'
-import { mayAct } from './authorization.ts'
+import { mayAct, withdrawn } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
 import type { Vars } from './tenancy.ts'
@@ -29,8 +29,11 @@ export interface CardContext {
   mode: string
   /** The dependent's first name when this is a dependent's profile: their cards name them. Null: the person's own. */
   about: string | null
-  /** What still stands between "yes, that's me" and the opt-out: a signature, a plan, or nothing. */
-  missing: 'authorization' | 'plan' | null
+  /**
+   * What still stands between "yes, that's me" and the opt-out. `withdrawn` and `person` (a managed adult said stop):
+   * the answer itself is refused until that changes. `plan` and `authorization` (never signed): it is kept. Null: nothing.
+   */
+  missing: 'authorization' | 'withdrawn' | 'plan' | 'person' | null
   /**
    * The id of the newest mail that came in for a request (or for a people-search listing's `ps-…` ref). Looked up
    * per card that needs it, by id only: the dashboard is polled every half minute and must never read the mailbox.
@@ -45,11 +48,11 @@ export async function cardContext(deps: Deps, profileId: string): Promise<CardCo
     if (!found.has(ref)) found.set(ref, deps.store.latestInboundId(profileId, ref))
     return found.get(ref)!
   }
-  const missing = !access.removal ? ('plan' as const) : !mayAct(deps, customer) ? ('authorization' as const) : null
+  const missing = customer?.stoppedByPersonAt != null ? ('person' as const) : withdrawn(deps, customer) ? ('withdrawn' as const) : !access.removal ? ('plan' as const) : !mayAct(deps, customer) ? ('authorization' as const) : null
   return { requests: new Map(requests.map((r) => [r.ref, r])), mode, about: dependentName(profileId, customer?.legalName), missing, latestInbound }
 }
 
-const WHEN = { plan: 'once you choose a paid plan', authorization: 'once you sign the authorization' } as const
+const WHEN = { plan: 'once you choose a paid plan', authorization: 'once you sign the authorization', withdrawn: 'once a new authorization is signed', person: 'once they allow Sepia to act for them again' } as const
 
 export async function presentTask(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
   const out = await present(deps, profileId, task, ctx)
@@ -81,7 +84,7 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
       if (out.body.includes(ASKS_BIRTH_YEAR) && (await deps.store.getSearchHints(profileId)).birthYear) out.body = withoutBirthYearAsk(out.body)
       out.link = !gone && httpsOnly(listing.listingUrl) ? { label: `Open the listing on ${name}`, url: listing.listingUrl } : null
       say({
-        [LISTING_ANSWERS.yes]: ctx.mode === 'dry_run' ? `Sepia writes down what it would send to ${name}. In test mode nothing is submitted.` : ctx.missing ? `Sepia keeps your answer. It asks ${name} to remove this listing ${WHEN[ctx.missing]}.` : `Sepia asks ${name} to remove this listing and keeps proof.`,
+        [LISTING_ANSWERS.yes]: ctx.mode === 'dry_run' ? `Sepia writes down what it would send to ${name}. In test mode nothing is submitted.` : ctx.missing === 'withdrawn' || ctx.missing === 'person' ? `This answer cannot be taken now. Sepia asks ${name} to remove a listing only ${WHEN[ctx.missing]}.` : ctx.missing ? `Sepia keeps your answer. It asks ${name} to remove this listing ${WHEN[ctx.missing]}.` : `Sepia asks ${name} to remove this listing and keeps proof.`,
         [LISTING_ANSWERS.no]: 'Sepia leaves this listing alone and does not ask about it again.',
       })
       return out

@@ -173,6 +173,8 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     const stopped = (await h.callAs<SharedView>(null, 'POST', '/api/shared/stop', { token: linkToken })).json
     expect(stopped).toMatchObject({ status: 'paused', stoppedAt: expect.any(Number), authorization: null })
     expect(await h.deps.store.getCustomer(rosa)).toMatchObject({ status: 'paused', authorization: null, authorizationRevokedAt: expect.any(Number), stoppedByPersonAt: stopped.stoppedAt })
+    // The app is told that it was the person: it must not offer the one who manages them to sign again.
+    expect((await h.call<Me>('GET', '/api/me', undefined, as(rosa))).json.customer).toMatchObject({ authorizationRevokedAt: expect.any(Number), stoppedByPersonAt: stopped.stoppedAt })
     expect((await h.deps.store.listAuthorizationRecords(rosa)).map((r) => r.kind)).toEqual(['signed', 'revoked'])
     expect((await h.deps.store.listEvents(rosa, {})).map((e) => e.kind)).toContain('stopped_by_person')
     expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/asked Sepia to stop/)
