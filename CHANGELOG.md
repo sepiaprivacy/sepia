@@ -24,6 +24,14 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Fixed
 
+- **A second install no longer takes over the first.** Every copy of Sepia used the same Docker project, so a second
+  copy for another person replaced the first one's containers and opened its database. The start script now refuses
+  that, and [docs/self-host.md](docs/self-host.md#a-household) says how to run one install per person. The images are
+  named after the install. For an install without a name of its own nothing changes.
+- **Self mode: early answers are no longer skipped.** Mail that arrived before Sepia first read the mailbox, or while a
+  wrong IMAP setting kept it from reading, was passed over. The first read now returns everything since Sepia started.
+- `scripts/dev.sh --self` changes `PUBLIC_URL`, `EXPO_PUBLIC_API_URL` and `APP_URL` in `.env` to match moved ports.
+- The self-hosting guide: commands that work without Node installed, a restore that works, the real disk space needed.
 - A listing address Sepia already knew is no longer trusted when it shows a different person: you are asked again,
   and nothing is sent on the old approval.
 - A reply held until its sender is checked no longer leads to a reminder, a final notice or a complaint packet.
@@ -101,6 +109,7 @@ All optional except where noted. Each is explained in `.env.example`.
 - `BROWSER_BLOCK_PRIVATE` now defaults to `true` in self and cloud mode (the browser service reads `MODE`), and
   to `false` in dev.
 - `BROWSER_ALLOWED_HOSTS`, `OWN_BROWSER_PORT`.
+- `COMPOSE_PROJECT_NAME`: the name of this install in Docker, needed only for a second install on one computer.
 - `COMPOSE_BROWSER_URL`, `IMAP_SECURE`, `IMAP_BACKFILL_DAYS`, `AGENT_MAX_COST_USD` and other settings the code
   already read are now documented.
 
