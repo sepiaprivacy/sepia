@@ -168,6 +168,7 @@ const sameUrl = (a: string, b: string) => {
  * - `typed_url`: the listing's link was really typed into the form (`typedKeys`), so the site was told which record.
  *   The browser service refuses a click inside another person's row or card before it happens (`otherRecordClicks`
  *   counts them), so a form that takes the link and then still shows a list cannot be sent for somebody else's row.
+ *   From a service that reports no such count, a typed link does not count once a list of namesakes was shown.
  * - `listing_url` / `facts`: the record the run says it chose was printed on a page of the run (`pickedOnPage`) and
  *   carries the listing's own link, or agrees with the listing's facts as surely as `core.matchListing()` demands.
  * - `nothing_to_choose`: no page of the run showed anyone of that surname (`sameNameShown` 0), as on a form that only
@@ -205,7 +206,13 @@ export function checkPick(
     if (m.verdict === 'match') return { ok: true, by: 'facts' }
     return { ok: false, reason: 'mismatch', detail: `The record chosen (${shown}) could not be confirmed as the approved listing.` }
   }
-  if (result.typedKeys?.includes('listingUrl')) return { ok: true, by: 'typed_url' }
+  if (result.typedKeys?.includes('listingUrl')) {
+    // A form that took the link can still show a list to choose from. That is safe only because the service refuses
+    // a click inside another person's record before it happens. A service that does not report those refusals (an
+    // older one) gives no such assurance, so with a list of namesakes on the page its run is not counted.
+    if ((result.sameNameShown ?? 0) > 1 && result.otherRecordClicks == null) return { ok: false, reason: 'not_reported', detail: 'The form listed several people with that name, and nothing shows which record the run acted on.' }
+    return { ok: true, by: 'typed_url' }
+  }
   if (result.sameNameShown === 0 && (step === 'form' || listing.pickChecked)) return { ok: true, by: 'nothing_to_choose' }
   if (step === 'link' && listing.recordKnown && result.sameNameShown === 1) return { ok: true, by: 'nothing_to_choose' }
   return { ok: false, reason: 'not_reported', detail: "The form was not given the listing's link, and nothing shows which record it acted on." }
