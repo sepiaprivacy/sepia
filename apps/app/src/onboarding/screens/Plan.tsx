@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { COUNSEL_REVIEWED, PACE } from '@sepia/brand'
-import { LAWS, type JurisdictionId, type Law } from '@sepia/core'
+import { LAWS } from '@sepia/core'
 import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
@@ -10,6 +10,7 @@ import { Sepia } from '../../guide/Sepia'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { Cta, Headline, Lead, Option, Reveal, Step } from '../components'
+import { placeFor, placesFor } from '../places'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -55,31 +56,13 @@ export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
   )
 }
 
-const US_CODES: Partial<Record<JurisdictionId, string>> = {
-  'us-ca': 'CA', 'us-va': 'VA', 'us-co': 'CO', 'us-ct': 'CT', 'us-ut': 'UT', 'us-tx': 'TX', 'us-or': 'OR', 'us-mt': 'MT', 'us-ia': 'IA', 'us-in': 'IN',
-  'us-tn': 'TN', 'us-de': 'DE', 'us-nh': 'NH', 'us-nj': 'NJ', 'us-ne': 'NE', 'us-md': 'MD', 'us-mn': 'MN', 'us-ky': 'KY', 'us-ri': 'RI',
-}
-
-/** Region and country for the profile, derived from the jurisdiction. */
-export function placeOf(id: JurisdictionId): { region?: string; country?: string } {
-  if (id.startsWith('us-')) return { region: US_CODES[id], country: 'US' }
-  if (id === 'uk') return { country: 'United Kingdom' }
-  if (id === 'canada') return { country: 'Canada' }
-  return {}
-}
-
 export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: OnboardingController; onContinue: () => void; saving: boolean }) {
   const { c } = useTheme()
   const who = useWho(ctl.data.legalName)
   const [query, setQuery] = useState('')
   const selected = ctl.data.jurisdiction
-  const list = useMemo(() => {
-    const all = Object.values(LAWS) as Law[]
-    const states = all.filter((l) => l.region === 'US' && l.id !== 'us-other').sort((a, b) => a.place.localeCompare(b.place))
-    const rest = all.filter((l) => l.id === 'us-other' || l.region !== 'US')
-    const q = query.trim().toLowerCase()
-    return [...states, ...rest].filter((l) => !q || l.place.toLowerCase().includes(q) || l.short.toLowerCase().includes(q))
-  }, [query])
+  const list = useMemo(() => placesFor(query), [query])
+  const place = placeFor(selected, ctl.data.region)
   const law = selected ? LAWS[selected] : null
   return (
     <Step footer={<Cta label="Continue" disabled={!selected} loading={saving} onPress={onContinue} />}>
@@ -98,22 +81,23 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
               </Text>
               <Text variant="callout" tone="muted">
                 {law.binding
-                  ? `Your letters name this law and ask for an answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent tracks that date.${COUNSEL_REVIEWED ? '' : " A lawyer has not reviewed Sepia's law table yet."}`
-                  : 'Sepia has no privacy law on file for your state. Your letters are polite requests: one reminder and no threat. A broker may decline or not answer, and Sepia will tell you when one does.'}
+                  ? `${who.Your} letters name this law and ask for an answer within ${law.region === 'EU' || law.region === 'UK' ? 'one month' : `${law.responseDays} days`}. Your agent tracks that date.${COUNSEL_REVIEWED ? '' : " A lawyer has not reviewed Sepia's law table yet."}`
+                  : `Sepia has no privacy law on file for ${place?.region ? place.label : 'your state'}. ${who.Your} letters are polite requests: one reminder and no threat. A broker may decline or not answer, and Sepia will tell you when one does.`}
               </Text>
             </View>
           </View>
         </Reveal>
       ) : null}
       <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" />
-      <View style={{ gap: space.sm }} role="radiogroup" accessibilityLabel="Where you live">
+      <View style={{ gap: space.sm }} role="radiogroup" accessibilityLabel={who.dep ? `Where ${who.first} lives` : 'Where you live'}>
         {list.map((l) => (
-          <Option key={l.id} label={l.place} detail={l.binding ? l.short : undefined} selected={selected === l.id} onPress={() => ctl.update({ jurisdiction: l.id })} />
+          <Option key={l.key} label={l.label} detail={l.detail} selected={place?.key === l.key} onPress={() => ctl.update({ jurisdiction: l.jurisdiction, region: l.region })} />
         ))}
+        {list.length ? null : <Text tone="muted">No place by that name. Try the full name of the state or country.</Text>}
       </View>
       {selected ? (
         <View style={{ gap: space.sm }}>
-          <Field label="City (optional)" value={ctl.data.city} onChangeText={(city) => ctl.update({ city })} placeholder="Tells you apart from people with your name" autoComplete="postal-address-locality" textContentType="addressCity" />
+          <Field label="City (optional)" value={ctl.data.city} onChangeText={(city) => ctl.update({ city })} placeholder="e.g. Springfield" help={`Tells ${who.you} apart from people with the same name.`} autoComplete="postal-address-locality" textContentType="addressCity" />
           <Disclosure field="place" />
         </View>
       ) : null}

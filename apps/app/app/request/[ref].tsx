@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native'
 import { ApiImage } from '../../src/components/ApiImage'
 import { Stack, useLocalSearchParams } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { LAWS } from '@sepia/core'
+import { LAWS, REPLY_WORDS } from '@sepia/core'
 import type { FormOutcome } from '@sepia/contracts'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, queryKeys, useRequestDetail, type RequestDetail } from '../../src/api'
@@ -16,7 +16,7 @@ import { Text } from '../../src/components/Text'
 import { Button, Card, Chip, ErrorState, Loading, Pill, SectionTitle } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
 
-import { longDate, relative, shortDate, time } from '../../src/lib/format'
+import { dueDate, longDate, relative, shortDate, time } from '../../src/lib/format'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { radius, space } from '../../src/theme/tokens'
 
@@ -79,6 +79,8 @@ function nextStep(d: RequestDetail): string {
     case 'opted_out':
       return 'The broker opted you out of selling or sharing your data, but did not confirm deleting it.'
     case 'waiting':
+      // A reply is here, from an address not seen for this company before. It counts once Sepia has checked the address.
+      if (d.messages.some((m) => m.held)) return 'A reply came from an address not seen for this company before. Sepia checks the address before the reply counts. You do not need to do anything.'
       return r.overdue
         ? binding
           ? 'The date an answer was due has passed. Your agent sends a reminder.'
@@ -106,8 +108,8 @@ function Header({ d }: { d: RequestDetail }) {
   const binding = r.binding !== false
   const info: [string, string, boolean?][] = [
     ['Sent', r.sentAt ? longDate(r.sentAt) : 'Not yet'],
-    [binding ? 'Answer due' : 'Asked to answer by', r.dueAt ? `${shortDate(r.dueAt)} (${relative(r.dueAt)})` : '—', r.overdue],
-    ['Basis', law ? (binding ? `${law.short} · ${law.place}` : `A request: no privacy law on file for ${law.place}`) : r.law],
+    [binding ? 'Answer due' : 'Asked to answer by', r.dueAt ? `${dueDate(r.dueAt)} (${relative(r.dueAt)})` : '—', r.overdue],
+    ['Basis', law ? (binding ? `${law.short} · ${law.place}` : `A request: no privacy law on file for ${r.jurisdiction === 'us-other' ? 'this state' : law.place}`) : r.law],
     ['Follow-up', ['First letter', 'Reminder sent', 'Final notice sent'][r.escalation] ?? '—'],
   ]
   return (
@@ -289,7 +291,7 @@ function Message({ m, initiallyOpen }: { m: RequestDetail['messages'][number]; i
         </Text>
         {m.unverified ? <Chip tone="warn" label="Not verified. Your agent did not act on it." icon="alert-circle-outline" /> : null}
         {m.held ? <Chip tone="warn" label="Waiting: Sepia is checking this sender" icon="hourglass-outline" /> : null}
-        {m.classifiedAs ? <Chip label={`Your agent read this as: ${m.classifiedAs.replace(/_/g, ' ')}`} icon="reader-outline" /> : null}
+        {m.classifiedAs ? <Chip label={`Your agent read this as: ${REPLY_WORDS[m.classifiedAs]}`} icon="reader-outline" /> : null}
         {m.classifiedAs && m.quote ? (
           <Text variant="caption" tone="muted">
             Because it says: “{m.quote}”

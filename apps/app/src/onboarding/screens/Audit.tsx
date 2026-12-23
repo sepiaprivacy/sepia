@@ -94,7 +94,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
                   <Text variant="bodyStrong" style={{ flex: 1 }} numberOfLines={1}>
                     {s.name}
                   </Text>
-                  <Chip label={st.label} tone={st.tone} />
+                  <Chip label={s.status === 'possible' ? `Possibly ${who.you}` : st.label} tone={st.tone} />
                 </View>
                 {s.listings.slice(0, 2).map((l) => (
                   <View key={l.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>

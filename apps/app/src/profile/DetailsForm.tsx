@@ -8,6 +8,7 @@ import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
 import { Button, Field } from '../components/ui'
 import { haptics } from '../lib/haptics'
+import { hasDetails, shortPhones } from '../lib/words'
 import { space } from '../theme/tokens'
 
 const split = (s: string, sep: string) =>
@@ -83,7 +84,10 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
     },
   })
 
-  const empty = ![birthYear, birthDate, pastCities, relatives, otherNames, phones].some((v) => v.trim())
+  const short = shortPhones(phones)
+  // Clearing everything that was saved is a change to save. Skipping it would keep what the person just took out.
+  const cleared = hasDetails(saved.data)
+  const empty = !cleared && ![birthYear, birthDate, pastCities, relatives, otherNames, phones].some((v) => v.trim())
 
   const birthYearField = (
     <View key="birthYear" style={{ gap: space.sm }}>
@@ -114,14 +118,14 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="otherNames" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Field label="Phone numbers" value={phones} onChangeText={setPhones} keyboardType="phone-pad" placeholder="(510) 555-0142" help="Separated by commas." />
+        <Field label="Phone numbers" value={phones} onChangeText={setPhones} keyboardType="phone-pad" placeholder="(510) 555-0142" help="Separated by commas." error={short.length ? `${short.join(', ')} is too short for a phone number. Include the area code.` : null} />
         <Disclosure field="phones" />
       </View>
       {setup ? (
-        <Button label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
+        <Button label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
       ) : (
       <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-        <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} size="sm" loading={save.isPending} disabled={!yearOk || !dateOk || clash} onPress={() => save.mutate()} />
+        <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} size="sm" loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
         {onDone ? <Button label="Close" size="sm" variant="ghost" onPress={onDone} /> : null}
       </View>
       )}

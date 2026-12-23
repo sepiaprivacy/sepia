@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { Household, HouseholdMember } from '@sepia/contracts'
 import { PROFILE_SCOPED, useHousehold } from '../api'
 import { getActiveProfile, loadActiveProfile, onActiveProfileChange, setActiveProfile } from '../api/profile'
+import { mayKeepProfile } from './keep'
 import { useSession } from '../auth/session'
 import { familiesEnabled } from '../lib/config'
 
@@ -70,13 +71,7 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
   // A stored profile you can no longer open (removed, left the household, signed in as someone else): go home.
   useEffect(() => {
     if (!ready || !activeId) return
-    if (!familiesEnabled || session.status === 'signedOut') {
-      void switchTo(null)
-      return
-    }
-    if (household === undefined) return
-    const ok = household?.members.some((m) => m.profileId === activeId && m.canManage && !m.isMe)
-    if (!ok) void switchTo(null)
+    if (!mayKeepProfile({ activeId, session: session.status, families: familiesEnabled, household })) void switchTo(null)
   }, [ready, activeId, household, session.status, switchTo])
 
   const value = useMemo<ProfileContextValue>(() => {
@@ -102,4 +97,10 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
 export function memberFirstName(m: HouseholdMember | null | undefined, fallback = 'them'): string {
   const n = m?.name?.trim()
   return n ? n.split(/\s+/)[0]! : fallback
+}
+
+/** The first name of the dependent on screen, or null on your own profile: for words that must say whose it is. */
+export function useDependentName(): string | null {
+  const { activeId, viewing } = useProfile()
+  return activeId && viewing?.kind === 'dependent' ? memberFirstName(viewing) : null
 }

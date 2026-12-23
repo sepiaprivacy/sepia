@@ -1,4 +1,5 @@
 import { View } from 'react-native'
+import { REPLY_WORDS } from '@sepia/core'
 import type { MessageDetail } from '../api'
 import { shortDate, time } from '../lib/format'
 import { useTheme } from '../theme/ThemeProvider'
@@ -27,7 +28,7 @@ export function MessageBody({ m }: { m: MessageDetail }) {
         <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap', marginTop: 4 }}>
           {m.broker ? <Chip label={m.broker} icon="business-outline" /> : null}
           {m.direction === 'in' ? <Chip label={unverified ? 'Sender not verified' : 'Sender verified'} tone={unverified ? 'warn' : 'good'} /> : null}
-          {m.classifiedAs ? <Chip label={`Read as: ${m.classifiedAs.replace(/_/g, ' ')}`} icon="reader-outline" /> : null}
+          {m.classifiedAs ? <Chip label={`Read as: ${REPLY_WORDS[m.classifiedAs]}`} icon="reader-outline" /> : null}
         </View>
       </View>
       {unverified ? (

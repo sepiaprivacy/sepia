@@ -63,7 +63,7 @@ export function DisclosureDetail({ field, heading }: { field: PersonalFieldId | 
       ) : null}
       <Text variant="callout">{d.why}</Text>
       <Fact k="Sent to" v={d.sentTo.length ? d.sentTo.join('. ') + '.' : 'No data broker or people-search site.'} />
-      <Fact k={d.required ? 'Needed' : 'Without it'} v={d.withoutIt} />
+      <Fact k="Without it" v={d.withoutIt} />
       <Fact k="Kept" v={d.storage} />
     </View>
   )

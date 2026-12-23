@@ -66,6 +66,8 @@ export interface OnboardingData {
   step: StepId
   legalName: string
   jurisdiction: JurisdictionId | null
+  /** Two-letter US state, also where no state law is on file (jurisdiction 'us-other'). */
+  region: string | null
   city: string
   notifications: 'granted' | 'denied' | 'skipped' | null
   /** The plan chosen on the plan step (free during beta, through the billing seam). */
@@ -75,7 +77,7 @@ export interface OnboardingData {
   completed: boolean
 }
 
-export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', jurisdiction: null, city: '', notifications: null, plan: null, auditOnly: false, completed: false }
+export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', jurisdiction: null, region: null, city: '', notifications: null, plan: null, auditOnly: false, completed: false }
 
 /**
  * Progress is kept per account and per profile: a guardian can set up a child halfway and come back to their own,
