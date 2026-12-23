@@ -46,5 +46,5 @@ export default function Register() {
     return <WaitlistLetter plan={plan} onSignIn={toSignIn} />
   }
   const copy = COPY[intent ?? 'default']
-  return <AuthForm mode="register" title={copy.title} lead={copy.lead} next={params.next ?? null} onSwitchMode={toSignIn} />
+  return <AuthForm mode="register" title={copy.title} lead={copy.lead} shape={intent === 'audit' ? 'lens' : undefined} next={params.next ?? null} onSwitchMode={toSignIn} />
 }

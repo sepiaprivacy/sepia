@@ -1,18 +1,19 @@
 import { useState } from 'react'
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Redirect, router, Stack } from 'expo-router'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { comparison, FEATURES, LIMITS, PLANS, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
-import { billing, PLAN_RANK, type BillablePlanId, type Plan } from '../src/billing'
+import { billing, PLAN_RANK, shortPrice, type BillablePlanId, type Plan } from '../src/billing'
 import { sourceHere, sourceAt, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { LogoLockup } from '../src/components/Logo'
 import { BackBar } from '../src/components/Nav'
+import { usePageEdge } from '../src/components/Screen'
 import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { AUDIT_SITES } from '../src/data/fieldSites'
 import { Actions, Badge, Button, Dash, Notice, Section } from '../src/components/ui'
 import { Text } from '../src/components/Text'
+import { forWhom } from '../src/lib/words'
 import { REPO_URL } from '../src/lib/links'
 import { light, maxContentWidth, night, radius, space } from '../src/theme/tokens'
 import { PaletteOverride, useLayout, useTheme } from '../src/theme/ThemeProvider'
@@ -39,6 +40,7 @@ function HostedPricing() {
   const { c } = useTheme()
   const { wide } = useLayout()
   const insets = useSafeAreaInsets()
+  const edge = usePageEdge()
   const groups = [...new Set(FEATURES.map((f) => f.group))]
   const b = useBilling()
   const closed = useWaitlistClosed()
@@ -93,15 +95,15 @@ function HostedPricing() {
     const plain = ctaFor(p, b.live && b.signedIn ? b.status : null, !!price)
     // While sign-ups are closed these open the waitlist, so they say so.
     const cta = closed && !b.signedIn && p.id !== 'self' ? { ...plain, label: 'Join the waitlist' } : plain
-    return { price: price?.price ?? p.price.replace(/\/year$/, ''), yearly: !!price || p.price.endsWith('/year'), cta, mine: b.live && b.signedIn && current === p.id }
+    return { price: price ? shortPrice(price.price) : p.price.replace(/\/year$/, ''), yearly: !!price || p.price.endsWith('/year'), cta, mine: b.live && b.signedIn && current === p.id }
   }
   const self = PLANS.find((p) => p.id === 'self')!
 
   return (
     <>
       <Stack.Screen options={{ headerShown: b.signedIn, header: () => <BackBar /> }} />
-      <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingTop: b.signedIn ? space.lg : insets.top + space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg, alignItems: 'center' }}>
-        <View style={{ width: '100%', maxWidth: maxContentWidth, gap: wide ? space.xxxl : space.xxl }}>
+      <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingTop: b.signedIn ? space.lg : insets.top + space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}>
+        <View style={{ width: '100%', maxWidth: maxContentWidth, gap: wide ? space.xxxl : space.xxl, ...edge }}>
           <View style={{ gap: space.lg }}>
             {b.signedIn ? null : <LogoLockup height={28} />}
             <Text variant="display" style={{ maxWidth: 620, marginTop: b.signedIn ? 0 : space.xl }}>
@@ -135,7 +137,7 @@ function HostedPricing() {
                   style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.xl, paddingVertical: space.lg, paddingHorizontal: space.xl, borderTopWidth: 1, borderTopColor: night.line, backgroundColor: pressed || hovered ? night.surface : 'transparent' })}
                 >
                   <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'center' : 'flex-start', columnGap: space.xl, rowGap: space.xs }}>
-                    <Text variant="micro">{self.name}</Text>
+                    <Text variant="bodyStrong">{self.name}</Text>
                     <Text variant="micro" tone="muted">
                       {self.price}, {self.priceNote}
                     </Text>
@@ -163,7 +165,7 @@ function HostedPricing() {
             <View style={{ gap: space.xs }}>
               <Text variant="title">What each plan includes</Text>
               <Text variant="caption" tone="muted">
-                “{TESTING}” means built, but not yet proven on real sites.
+                “{TESTING.replace(/^./, (x) => x.toUpperCase())}” means built, but not yet proven on real sites. “Soon” means not built yet.
               </Text>
             </View>
             {/* On a phone the four plans sit under each feature, so all of them are on screen. A table that scrolls
@@ -217,15 +219,13 @@ function Tier({ p, price, yearly, cta, mine, first, wide, busy, onPress }: { p: 
   const { c } = useTheme()
   return (
     <View style={{ flex: wide ? (p.highlight ? 1.25 : 1) : undefined, minWidth: 0, backgroundColor: c.bg, padding: space.xl, gap: space.md, borderLeftWidth: wide && !first && !p.highlight ? 1 : 0, borderTopWidth: !wide && !first && !p.highlight ? 1 : 0, borderColor: c.line }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 20 }}>
-        <Text variant="micro" tone="muted" role="heading">
-          {p.name}
-        </Text>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 24 }}>
+        <Text variant="headline">{p.name}</Text>
         {mine ? <Badge label="Your plan" /> : null}
       </View>
       <View style={{ gap: space.sm, paddingTop: space.md }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }} accessible accessibilityLabel={yearly ? `${price} per year` : price}>
-          <Text variant="number" style={{ fontSize: p.highlight ? 60 : 44, lineHeight: p.highlight ? 62 : 62, letterSpacing: p.highlight ? -2.6 : -1.8 }}>
+          <Text variant="number" style={{ fontSize: 60, lineHeight: 62, letterSpacing: -2.6 }}>
             {price}
           </Text>
           {yearly ? (
@@ -235,7 +235,7 @@ function Tier({ p, price, yearly, cta, mine, first, wide, busy, onPress }: { p: 
           ) : null}
         </View>
         <Text variant="micro" tone="muted">
-          {p.priceNote} · {p.people}
+          {forWhom(p)}
         </Text>
       </View>
       <Text variant="bodyStrong" style={{ flexGrow: 1, paddingBottom: space.lg }}>
@@ -323,7 +323,8 @@ function PlanNames() {
       {PLANS.map((p) => (
         <View key={p.id} style={[wide ? styles.quarter : styles.cell, !wide && styles.narrow]}>
           <Text variant="micro" tone="muted" style={wide ? undefined : { fontSize: 11, lineHeight: 14 }} maxFontSizeMultiplier={1.3}>
-            {p.name}
+            {/* On a phone a two-word name always breaks in two, so neighbours never read as one phrase. */}
+            {wide ? p.name : p.name.replace(' ', '\n')}
           </Text>
         </View>
       ))}
@@ -338,25 +339,25 @@ function FeatureRow({ f, wide }: { f: Feature; wide: boolean }) {
     <View style={[styles.row, { borderColor: c.line, flexDirection: wide ? 'row' : 'column' }]}>
       <View style={[wide ? [styles.cell, { flex: undefined, width: '37.5%' }] : { paddingTop: space.md }, { flexDirection: 'row', justifyContent: 'flex-start', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }]}>
         <Text variant="callout">{f.label}</Text>
-        {f.soon ? <Badge label="Coming soon" /> : null}
       </View>
       <View style={{ flexDirection: 'row', width: wide ? '62.5%' : undefined }}>
-        {PLANS.map((p) => (
-          <View key={p.id} accessible accessibilityLabel={`${p.name}: ${typeof f.plans[p.id] === 'string' ? f.plans[p.id] : f.plans[p.id] ? 'included' : 'not included'}`} style={[wide ? styles.quarter : styles.cell, !wide && styles.narrow]}>
-            <Mark value={f.plans[p.id]} />
-          </View>
-        ))}
+        {PLANS.map((p) => {
+          const word = cellWord(f, f.plans[p.id])
+          return (
+            <View key={p.id} accessible accessibilityLabel={`${p.name}: ${word}`} style={[wide ? styles.quarter : styles.cell, !wide && styles.narrow]}>
+              <Text variant="micro" tone={word === 'Yes' ? 'ink' : 'muted'} style={wide ? undefined : { fontSize: 11, lineHeight: 15 }}>
+                {word}
+              </Text>
+            </View>
+          )
+        })}
       </View>
     </View>
   )
 }
 
-function Mark({ value }: { value: Cell }) {
-  const { c } = useTheme()
-  if (typeof value === 'string') return <Text variant="caption">{value}</Text>
-  if (value) return <Ionicons name="checkmark" size={18} color={c.ink} accessibilityLabel="Included" />
-  return <View accessibilityLabel="Not included" style={{ width: 10, height: 1, marginVertical: 9, backgroundColor: c.faint }} />
-}
+/** A cell in words, as on the site. A row for something not built yet says so in its cells, never "yes". */
+const cellWord = (f: Feature, v: Cell) => (typeof v === 'string' ? v : !v ? 'No' : f.soon ? 'Soon' : 'Yes')
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', borderTopWidth: 1 },

@@ -46,6 +46,8 @@ export default function Settings() {
   const paused = customer?.status === 'paused' || dash.data?.agent.status === 'paused'
   const revoked = customer?.authorizationRevokedAt != null
   const stopped = customer?.stoppedByPersonAt != null
+  // Before setup is done there is nothing at work: say so, and offer nothing to pause.
+  const notSetUp = customer?.onboardingStep !== 'done' && !stopped && !revoked
   const hosted = config.mode !== 'self'
 
   const toggle = useMutation({
@@ -82,9 +84,11 @@ export default function Settings() {
       <Section title={viewingName ? `${viewingName}'s agent` : 'Your agent'}>
         <Rows>
           <Row
-            label={stopped ? `Stopped by ${viewingName ?? 'them'}` : revoked ? 'Stopped: authorization withdrawn' : paused ? 'Paused' : 'Working'}
+            label={notSetUp ? 'Not set up yet' : stopped ? `Stopped by ${viewingName ?? 'them'}` : revoked ? 'Stopped: authorization withdrawn' : paused ? 'Paused' : 'Working'}
             detail={
-              stopped
+              notSetUp
+                ? `Starts when you finish setup and approve ${viewingName ? 'the' : 'your'} first letters.`
+                : stopped
                 ? `Nothing is sent or searched until ${viewingName ?? 'they'} allows it again, from the private link Sepia emailed them.`
                 : revoked
                   ? 'Nothing is sent or searched until a new authorization is signed.'
@@ -92,10 +96,10 @@ export default function Settings() {
                     ? 'No letters, replies or forms until you resume. Brokers may still answer what was sent.'
                     : 'Sends letters, reads replies and follows up.'
             }
-            trailing={<Toggle value={!paused} disabled={toggle.isPending || revoked} onChange={(on) => toggle.mutate(!on)} label={paused ? 'Resume agent' : 'Pause agent'} />}
+            trailing={notSetUp ? undefined : <Toggle value={!paused} disabled={toggle.isPending || revoked} onChange={(on) => toggle.mutate(!on)} label={paused ? 'Resume agent' : 'Pause agent'} />}
           >
             {toggle.error ? <Failed error={toggle.error} /> : null}
-            {config.mode !== 'cloud' || config.mock ? <Button label="Run a turn now" variant="secondary" size="sm" loading={runNow.isPending} disabled={revoked} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
+            {!notSetUp && (config.mode !== 'cloud' || config.mock) ? <Button label="Run a turn now" variant="secondary" size="sm" loading={runNow.isPending} disabled={revoked} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
           </Row>
           {hosted ? (
             <Row
@@ -195,7 +199,7 @@ export default function Settings() {
             </>
           ) : null}
           {hosted && viewingName ? <Row label="Email" detail={`What needs you for ${viewingName} is emailed to you, with your own. Change it on your own profile.`} last={Platform.OS === 'web'} /> : null}
-          {!hosted ? <Row label="No email from Sepia" detail="You run Sepia yourself, so it sends you nothing. Cards that need you appear on the dashboard." last={Platform.OS === 'web'} /> : null}
+          {!hosted ? <Row label="No email from Sepia" detail="You run Sepia yourself, so it sends you nothing. What needs you appears on the dashboard." last={Platform.OS === 'web'} /> : null}
           {Platform.OS !== 'web' ? (
             <Row label="Alerts on this phone" detail={pushState ?? 'A short alert when something needs you. It never shows names, brokers or listings.'} last>
               <Button

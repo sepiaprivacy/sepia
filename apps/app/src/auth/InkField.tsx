@@ -4,8 +4,8 @@ import { Text } from '../components/Text'
 import { useTheme } from '../theme/ThemeProvider'
 
 // The site's ink panels (apps/site/src/scripts/field.ts), standing still: a grid of the words the paperwork is made of,
-// with one shape drawn into it by brightness alone. `sepia` is the cuttlefish of the home page; `ring` is the site's
-// sign for a removed listing, an empty circle with one sepia dot left in it.
+// with one of the site's own shapes drawn into it by brightness alone. `envelope` is a letter on its way, `lens` the
+// audit, `ring` a listing that is gone: an empty circle with one sepia dot left in it. Never the logo (LOGO.md).
 
 const WORDS = 'DELETE · OPT OUT · § 1798.105 · § 1798.120 · DO NOT SELL · 45 DAYS · AUTHORIZED AGENT · ART. 17 GDPR · RIGHT TO ERASURE · CONFIRM IN WRITING · NO ID REQUIRED · REQ-1A2B3C4D · FINAL NOTICE · REMINDER · COMPLAINT PACKET · PIPEDA · UK GDPR · RE-SCAN · REMOVED · '
 /** Inside the shape the words run on without gaps, so its outline holds. */
@@ -15,40 +15,34 @@ const FONT = 10
 /** Geist Mono's advance is 0.6 em; the rest of the cell is letter spacing. */
 const TRACK = CELL - FONT * 0.6
 
-export type InkShape = 'sepia' | 'ring'
+export type InkShape = 'envelope' | 'lens' | 'ring'
 
-const segment = (x: number, y: number, ax: number, ay: number, bx: number, by: number) => {
+// Signed distances, copied from the site's field.ts: below zero is inside.
+type V = readonly [number, number]
+const circle = ([x, y]: V, cx: number, cy: number, r: number) => Math.hypot(x - cx, y - cy) - r
+const box = ([x, y]: V, cx: number, cy: number, bx: number, by: number, rad: number) => {
+  const qx = Math.abs(x - cx) - bx + rad
+  const qy = Math.abs(y - cy) - by + rad
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - rad
+}
+const segment = ([x, y]: V, ax: number, ay: number, bx: number, by: number, r: number) => {
   const h = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)))
-  return Math.hypot(x - ax - (bx - ax) * h, y - ay - (by - ay) * h)
+  return Math.hypot(x - ax - (bx - ax) * h, y - ay - (by - ay) * h) - r
 }
 
-/** In unit space, about -1 to 1: is this point part of the shape? */
-const INSIDE: Record<InkShape, (x: number, y: number) => boolean> = {
-  sepia: (px, y) => {
-    const x = Math.abs(px)
-    // Eyes stay open.
-    if (Math.hypot(x - 0.21, y - 0.12) < 0.1) return false
-    // The mantle: pointed at the top, round at the bottom.
-    const t = Math.max(0, (y + 0.95) / 1.05)
-    const half = y < 0.1 ? 0.58 * Math.sin(Math.min(1, t) ** 0.8 * (Math.PI / 2)) : 0.58 * Math.sqrt(Math.max(0, 1 - ((y - 0.1) / 0.44) ** 2))
-    if (y > -0.95 && y < 0.54) {
-      if (x < half) return true
-      // A thin gap keeps the fins apart from the body, as in the logo.
-      if (x < half + 0.045) return false
-    }
-    // Three scallops of fin on each side, then three arms.
-    if ([-0.2, 0.06, 0.32].some((fy, i) => Math.hypot(x - [0.6, 0.66, 0.56][i]!, y - fy) < 0.13)) return true
-    return segment(x, y, 0, 0.6, 0, 1) < 0.05 || segment(x, y, 0.27, 0.58, 0.34, 0.8) < 0.05 || segment(x, y, 0.34, 0.8, 0.52, 0.96) < 0.05
-  },
-  ring: (x, y) => Math.abs(Math.hypot(x, y) - 0.72) < 0.045,
+const SHAPES: Record<InkShape, (p: V) => number> = {
+  envelope: (p) => Math.max(box(p, 0, 0.02, 0.86, 0.56, 0.03), -Math.min(segment(p, -0.86, -0.54, 0, 0.12, 0.035), segment(p, 0.86, -0.54, 0, 0.12, 0.035))),
+  lens: (p) => Math.min(Math.abs(circle(p, -0.18, -0.18, 0.52)) - 0.1, segment(p, 0.24, 0.24, 0.78, 0.78, 0.11)),
+  ring: (p) => Math.abs(circle(p, 0, 0, 0.7)) - 0.035,
 }
 
 function build(cols: number, rows: number, shape: InkShape) {
-  const scale = Math.min(cols, rows) * 0.36
+  // As on the site: the shape fits the narrower side with room around it.
+  const scale = Math.min(cols * 0.42, rows * 0.36) * 0.9
   return Array.from({ length: rows }, (_, r) => {
     const runs: { text: string; on: boolean }[] = []
     for (let i = 0; i < cols; i++) {
-      const on = INSIDE[shape]((i + 0.5 - cols / 2) / scale, (r + 0.5 - rows / 2) / scale)
+      const on = SHAPES[shape]([(i + 0.5 - cols / 2) / scale, (r + 0.5 - rows / 2) / scale]) < 0
       const from = on ? SOLID : WORDS
       const ch = from[(i + r * 13) % from.length]!
       const last = runs[runs.length - 1]
@@ -60,7 +54,7 @@ function build(cols: number, rows: number, shape: InkShape) {
 }
 
 /** Decoration only: hidden from screen readers, never moves, takes no touches. */
-export const InkField = memo(function InkField({ shape = 'sepia' }: { shape?: InkShape }) {
+export const InkField = memo(function InkField({ shape = 'envelope' }: { shape?: InkShape }) {
   const { c } = useTheme()
   const [size, setSize] = useState<{ cols: number; rows: number } | null>(null)
   const lines = useMemo(() => (size ? build(size.cols, size.rows, shape) : []), [size, shape])

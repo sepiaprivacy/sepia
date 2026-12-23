@@ -2,7 +2,6 @@ import { router, useLocalSearchParams } from 'expo-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { AuthShell } from '../src/auth/AuthShell'
 import { useSession } from '../src/auth/session'
-import { Text } from '../src/components/Text'
 import { Button } from '../src/components/ui'
 
 /**
@@ -18,6 +17,7 @@ export default function EmailConfirmed() {
   const signedIn = session.status === 'signedIn' || session.status === 'none'
   return (
     <AuthShell
+      shape={ok ? undefined : 'ring'}
       title={ok ? 'Email confirmed.' : 'This link did not work.'}
       lead={
         ok
@@ -34,11 +34,6 @@ export default function EmailConfirmed() {
         }}
         style={{ alignSelf: 'flex-start' }}
       />
-      {signedIn || !ok ? null : (
-        <Text variant="callout" tone="muted">
-          You can also close this page. Nothing else is needed here.
-        </Text>
-      )}
     </AuthShell>
   )
 }

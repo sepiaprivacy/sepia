@@ -26,7 +26,8 @@ const MOCK_IMAGE = require('../assets/mock/form-confirmation.png')
 const SITE_STATUS: Record<PeopleSearchSiteRow['status'], { label: string; tone: 'good' | 'warn' | 'bad' | 'neutral' }> = {
   found: { label: 'Found', tone: 'bad' },
   possible: { label: 'Possibly you', tone: 'warn' },
-  not_found: { label: 'Not found', tone: 'good' },
+  // Not green: finding nothing does not prove there is nothing.
+  not_found: { label: 'Not found', tone: 'neutral' },
   error: { label: 'Search failed', tone: 'neutral' },
   pending: { label: 'Not searched yet', tone: 'neutral' },
   skipped: { label: 'Not searched', tone: 'neutral' },
@@ -101,7 +102,7 @@ export default function PeopleSearchScreen() {
       ? `Searching… ${d.scan!.sitesSearched} of ${d.scan!.sitesTotal} sites.`
       : d.scan
         ? `Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt)}: ${d.scan.sitesTotal} site${d.scan.sitesTotal === 1 ? '' : 's'}${d.scan.trigger === 'audit' ? ' (the ones Sepia can search with plain code)' : ''}.${d.nextScanAt ? ` The next one is ${shortDate(d.nextScanAt)}.` : ''}`
-        : 'Not scanned yet.'
+        : ''
 
   return (
     <>
@@ -119,20 +120,22 @@ export default function PeopleSearchScreen() {
                 </Notice>
               ) : null}
               {adding ? <Details focus={adding} /> : null}
-              <Section title="What it found" note={lastScan}>
-                <View>
-                  <Count label="Found" value={d.totals.found} first />
-                  <Count label={`Possibly ${you}`} value={d.totals.possible} />
-                  <Count label="Not found" value={d.totals.notFound} />
-                  <Count label="Sent, checking" value={d.totals.checking ?? sent} />
-                  <Count label="Checked gone" value={d.totals.removed ?? gone} />
-                </View>
+              <Section title={d.scan ? 'What it found' : 'Not scanned yet'} note={d.scan ? lastScan : undefined}>
+                {d.scan ? (
+                  <View>
+                    <Count label="Found" value={d.totals.found} first />
+                    <Count label={`Possibly ${you}`} value={d.totals.possible} />
+                    <Count label="Not found" value={d.totals.notFound} />
+                    <Count label="Sent, checking" value={d.totals.checking ?? sent} />
+                    <Count label="Checked gone" value={d.totals.removed ?? gone} />
+                  </View>
+                ) : null}
                 {MODE_NOTE[d.mode] ? (
                   <Text variant="callout" tone="muted">
                     {d.mode === 'approve' && name ? `You say which listings are ${name}. The agent then asks the site to remove each one and keeps proof.` : MODE_NOTE[d.mode]}
                   </Text>
                 ) : null}
-                <Button label={running ? 'Scanning…' : 'Scan now'} variant="secondary" loading={scan.isPending} disabled={running} onPress={() => scan.mutate()} style={{ alignSelf: 'flex-start' }} />
+                <Button label={running ? 'Scanning…' : 'Scan now'} variant={d.scan ? 'secondary' : 'primary'} loading={scan.isPending} disabled={running} onPress={() => scan.mutate()} style={{ alignSelf: 'flex-start' }} />
                 {scan.error ? (
                   <Text variant="caption" tone="danger" role="alert">
                     {scan.error instanceof Error ? scan.error.message : 'Could not start a scan.'}
@@ -159,13 +162,13 @@ export default function PeopleSearchScreen() {
               ) : null}
 
               {clean.length ? (
-                <Section title="Not found" note={name ? `No listing we could read is clearly ${name}. ${name} may still be listed.` : 'No listing we could read is clearly you. You may still be listed.'}>
+                <Section title="Not found" note={clean.every((s) => s.note) ? undefined : name ? `No listing we could read is clearly ${name}. ${name} may still be listed.` : 'No listing we could read is clearly you. You may still be listed.'}>
                   <SiteLines sites={clean} />
                 </Section>
               ) : null}
 
               {other.length ? (
-                <Section title="Not searched" note="Sites that could not be read this time, are not part of this scan, or need an account to search.">
+                <Section title={d.scan ? 'Not searched' : 'Sites it searches'} note={d.scan ? 'Sites that could not be read this time, are not part of this scan, or need an account to search.' : undefined}>
                   <SiteLines sites={other} />
                 </Section>
               ) : null}
@@ -231,9 +234,11 @@ function SiteLine({ site, last }: { site: PeopleSearchSiteRow; last: boolean }) 
             {[site.domain !== site.name && site.domain, site.searchedAt && shortDate(site.searchedAt)].filter(Boolean).join(' · ')}
           </Text>
         </Text>
-        <View style={{ paddingTop: 3 }}>
-          <Chip label={st.label} tone={st.tone} />
-        </View>
+        {site.status === 'pending' ? null : (
+          <View style={{ paddingTop: 3 }}>
+            <Chip label={st.label} tone={st.tone} />
+          </View>
+        )}
       </View>
       {site.resultsScreenshotUrl ? <Results site={site} /> : null}
     </View>

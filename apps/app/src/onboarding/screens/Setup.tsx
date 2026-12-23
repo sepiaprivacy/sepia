@@ -3,8 +3,8 @@ import { ActivityIndicator, View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys, useAuthorization } from '../../api'
 import { Disclosure } from '../../components/Disclosure'
-import { DocumentText, Sheet, SignatureLine } from '../../components/Sheet'
-import { Button, Checkbox, Notice } from '../../components/ui'
+import { SignSheet, useSignature } from '../../components/Signature'
+import { Button, Notice } from '../../components/ui'
 import { EmailList } from '../../profile/EmailList'
 import { Text } from '../../components/Text'
 import { config } from '../../lib/config'
@@ -16,8 +16,6 @@ import { DetailsForm } from '../../profile/DetailsForm'
 import { Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
-
-const norm = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
 /**
  * Which addresses go into letters. Brokers file people by email, so listing an address helps them find the record,
@@ -80,11 +78,9 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
   const doc = useAuthorization()
   const signer = doc.data?.signerName ?? ''
-  const [typed, setTyped] = useState('')
-  const [agree, setAgree] = useState(false)
-  const matches = !!signer && norm(typed) === norm(signer)
+  const signature = useSignature(signer)
   const sign = useMutation({
-    mutationFn: () => api.authorize({ signedName: typed.trim(), agree: true, textHash: doc.data!.textHash }),
+    mutationFn: (signedName: string) => api.authorize({ signedName, agree: true, textHash: doc.data!.textHash }),
     onSuccess: (next) => {
       qc.setQueryData(queryKeys.me, next)
       void qc.invalidateQueries({ queryKey: queryKeys.authorization })
@@ -97,9 +93,8 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
     },
   })
   const signError = sign.error instanceof Error ? sign.error.message : null
-  const problem = typed.length > 3 && !matches && signer ? `Type it exactly as: ${signer}` : signError
   return (
-    <Step footer={<Cta label={who.dep ? `Sign for ${who.first}` : 'Sign authorization'} disabled={!matches || !agree || !doc.data} loading={sign.isPending} onPress={() => sign.mutate()} />}>
+    <Step footer={<Cta label={who.dep ? `Sign for ${who.first}` : 'Sign authorization'} disabled={!doc.data || !signer} loading={sign.isPending} onPress={() => signature.attempt(sign.mutate)} />}>
       <View style={{ gap: space.md }}>
         <Headline text={who.dep ? `Sign for ${who.first}.` : 'Let your agent act for you.'} />
         <Lead>
@@ -119,41 +114,22 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
         </Notice>
       ) : null}
       {doc.data ? (
-        <Sheet>
-          <View style={{ padding: space.xl }} accessibilityLabel="Authorization text">
-            <DocumentText text={doc.data.text} />
-          </View>
-          <View style={{ paddingHorizontal: space.xl, paddingTop: space.lg, paddingBottom: space.xl, gap: space.sm, borderTopWidth: 1, borderTopColor: c.line }}>
-            <Text variant="micro" tone="muted">
-              {who.dep ? 'Type your own full legal name to sign' : 'Type your full legal name to sign'}
-            </Text>
-            <SignatureLine
-              label={who.dep ? 'Type your own full legal name to sign' : 'Type your full legal name to sign'}
-              value={typed}
-              onChangeText={setTyped}
-              placeholder={signer}
-              autoCapitalize="words"
-              autoCorrect={false}
-              autoComplete="name"
-              invalid={!!problem}
-            />
-            <Text variant="caption" tone={problem ? 'danger' : 'muted'} role={problem ? 'alert' : undefined}>
-              {problem ?? (who.dep ? `As saved on your profile: ${signer}` : `This is the name on your letters: ${signer}. If it is misspelled, go back and fix it before you sign.`)}
-            </Text>
-          </View>
-        </Sheet>
+        <SignSheet
+          text={doc.data.text}
+          signature={signature}
+          label={who.dep ? 'Type your own full legal name to sign' : 'Type your full legal name to sign'}
+          hint={who.dep ? `As saved on your profile: ${signer}` : `This is the name on your letters: ${signer}. If it is misspelled, go back and fix it before you sign.`}
+          error={signError}
+        >
+          {who.dep
+            ? `I may act for ${who.first}, as this authorization says. I have read it and I sign it electronically on ${who.first}'s behalf.`
+            : 'I have read this authorization and I sign it electronically.'}
+        </SignSheet>
       ) : doc.error ? null : (
         <View style={{ paddingVertical: space.xl }} role="progressbar" accessibilityLabel="Loading the authorization">
           <ActivityIndicator color={c.brand} />
         </View>
       )}
-      <Checkbox checked={agree} onChange={setAgree}>
-        <Text>
-          {who.dep
-            ? `I may act for ${who.first}, as this authorization says. I have read it and I sign it electronically on ${who.first}'s behalf.`
-            : 'I have read this authorization and I sign it electronically.'}
-        </Text>
-      </Checkbox>
     </Step>
   )
 }
@@ -213,7 +189,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
   const selfMode = config.mode === 'self'
   return (
     <Step footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
-      <Guide pose="envelope">Brokers are asked to reply here, not to your inbox.</Guide>
+      <Guide pose="envelope">{`Brokers are asked to reply here, not to ${who.dep ? `${who.first}'s` : 'your'} inbox.`}</Guide>
       <Headline text={selfMode ? 'Your letters go out from this address.' : `${who.Your} private Sepia address.`} />
       <Reveal delay={200}>
         <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line, paddingVertical: space.xl }} accessibilityLabel={`The privacy address is ${mailbox}`}>

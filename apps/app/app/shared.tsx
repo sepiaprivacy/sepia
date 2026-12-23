@@ -28,13 +28,13 @@ export default function Shared() {
   const q = useQuery({ queryKey: key, queryFn: () => api.sharedView(token ?? ''), enabled: !!token, retry: false })
   const stop = useMutation({ mutationFn: () => api.sharedStop(token ?? ''), onSuccess: (v) => qc.setQueryData(key, v) })
   const start = useMutation({ mutationFn: () => api.sharedStart(token ?? ''), onSuccess: (v) => qc.setQueryData(key, v) })
-  if (!token) return <AuthShell title="This link is incomplete." lead="This page opens from the private link in the email you were sent. The link is missing here." />
+  if (!token) return <AuthShell shape="ring" title="This link is incomplete." lead="This page opens from the private link in the email you were sent. The link is missing here." />
   if (q.isPending) return <Loading label="Loading" />
   const d = q.data
   if (!d) {
     const gone = q.error instanceof ApiError && q.error.status === 404
     return (
-      <AuthShell title={gone ? 'This link does not work.' : "This page didn't load."} lead={q.error instanceof Error ? q.error.message : 'Something went wrong.'}>
+      <AuthShell shape="ring" title={gone ? 'This link does not work.' : "This page didn't load."} lead={q.error instanceof Error ? q.error.message : 'Something went wrong.'}>
         {gone ? null : <Button label="Try again" size="lg" onPress={() => void q.refetch()} style={{ alignSelf: 'flex-start' }} />}
       </AuthShell>
     )
@@ -107,11 +107,6 @@ export default function Shared() {
         />
       </View>
 
-      <View>
-        <SectionTitle title="Every company written to" note={d.requests.length ? undefined : 'None yet.'} />
-        {d.requests.length ? <Rows rows={d.requests.map((r, i) => ({ key: `${r.broker}-${i}`, left: r.broker, note: r.sentAt ? `Sent ${shortDate(r.sentAt)}` : undefined, right: r.label }))} /> : null}
-      </View>
-
       {d.authorization ? (
         <View>
           <SectionTitle title="The authorization signed for you" note={`Signed by ${d.authorization.signedBy} on ${longDate(d.authorization.signedAt)}.`} />
@@ -120,6 +115,11 @@ export default function Shared() {
           </Sheet>
         </View>
       ) : null}
+
+      <View>
+        <SectionTitle title="Every company written to" note={d.requests.length ? undefined : 'None yet.'} />
+        {d.requests.length ? <Rows rows={d.requests.map((r, i) => ({ key: `${r.broker}-${i}`, left: r.broker, note: r.sentAt ? `Sent ${shortDate(r.sentAt)}` : undefined, right: r.label }))} /> : null}
+      </View>
     </Screen>
   )
 }

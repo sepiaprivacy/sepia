@@ -104,7 +104,7 @@ export function ArrowLink({ label, onPress, accessibilityLabel, style }: { label
       style={[{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' }, style]}
     >
       {({ hovered, pressed }: { pressed: boolean; hovered?: boolean }) => (
-        <Text variant="micro" style={{ textDecorationLine: hovered || pressed ? 'underline' : 'none' }}>
+        <Text variant="micro" style={{ fontSize: 13, lineHeight: 17, textDecorationLine: hovered || pressed ? 'underline' : 'none' }}>
           {label} →
         </Text>
       )}
@@ -147,7 +147,7 @@ export function Section({ title, note, right, children, stacked }: { title: stri
 
 /**
  * One line of a list: what it is, a quiet second line, and on the right a value, a control or an arrow. With `onPress`
- * the whole line is the link. `last` drops the hairline.
+ * the whole line is the link, or the button (`role`). `last` drops the hairline.
  */
 export function Row({
   label,
@@ -178,6 +178,8 @@ export function Row({
   children?: ReactNode
 }) {
   const { c } = useTheme()
+  // The arrow means "takes you somewhere". A line that answers, picks or unfolds has its word and no arrow.
+  const goes = !!onPress && role === 'link'
   const body = (hot: boolean) => (
     <View style={{ gap: space.md, paddingVertical: space.md, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
       <View style={{ flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' }}>
@@ -193,10 +195,10 @@ export function Row({
             detail
           )}
         </View>
-        {value || onPress ? (
-          <Text variant="micro" tone="muted" style={{ lineHeight: 24 }}>
+        {value || goes ? (
+          <Text variant="micro" tone={goes || !onPress ? 'muted' : 'ink'} style={[{ lineHeight: 24 }, !goes && onPress && role === 'button' ? { textDecorationLine: 'underline' } : null]}>
             {value}
-            {onPress ? `${value ? '  ' : ''}→` : ''}
+            {goes ? `${value ? '  ' : ''}→` : ''}
           </Text>
         ) : null}
         {trailing}
@@ -304,10 +306,13 @@ function State({ color, label, lines }: { color: string; label: string; lines?: 
   )
 }
 
+/** One that waits for the person says only that: the API's label goes on to name the state behind it, which reads as if the agent were at work. */
+export const standing = (group: Group, label: string) => (group === 'needs_you' ? 'Needs you' : label)
+
 /** Where a request stands. */
 export function Pill({ group, label }: { group: Group; label: string }) {
   const { c } = useTheme()
-  return <State color={c.group[group]} label={label} lines={1} />
+  return <State color={c.group[group]} label={standing(group, label)} lines={1} />
 }
 
 /** A result, in the tone it deserves. */
@@ -357,7 +362,7 @@ export function StackBar({ counts, height = 12 }: { counts: Partial<Record<Group
   return (
     <View role="img" style={{ flexDirection: 'row', height, gap: 2, borderRadius: 2, overflow: 'hidden' }} accessibilityLabel={groups.map((g) => `${g.label} ${counts[g.id]}`).join(', ')}>
       {groups.map((g) => (
-        <View key={g.id} style={{ flex: counts[g.id], minWidth: 3, backgroundColor: g.id === 'queued' ? c.sunken2 : c.group[g.id] }} />
+        <View key={g.id} style={{ flex: counts[g.id], minWidth: 3, backgroundColor: c.group[g.id] }} />
       ))}
     </View>
   )
@@ -414,14 +419,14 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
             fontWeight: 'normal',
             color: c.ink,
             backgroundColor: c.bg,
-            borderColor: error ? c.danger : focused ? c.ink : c.lineStrong,
+            borderColor: error ? c.danger : focused ? c.brand : c.lineStrong,
             borderWidth: focused ? 2 : 1,
             borderRadius: radius.md,
             paddingHorizontal: space.lg - (focused ? 1 : 0),
             minHeight: 52,
             fontSize: 17,
           },
-          // The border already shows focus, in ink: no second ring from the browser.
+          // The border already shows focus, in sepia like every other control: no second ring from the browser.
           NO_OUTLINE,
           style,
         ]}
@@ -441,10 +446,11 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
 })
 
 /** A labelled checkbox; the whole row is the target. */
-export function Checkbox({ checked, onChange, children, label }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; label?: string }) {
+export const Checkbox = forwardRef<ComponentRef<typeof Pressable>, { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; label?: string }>(function Checkbox({ checked, onChange, children, label }, ref) {
   const { c } = useTheme()
   return (
     <Pressable
+      ref={ref}
       role="checkbox"
       aria-checked={checked}
       accessibilityState={{ checked }}
@@ -461,7 +467,7 @@ export function Checkbox({ checked, onChange, children, label }: { checked: bool
       <View style={{ flex: 1 }}>{children}</View>
     </Pressable>
   )
-}
+})
 
 /** A small segmented choice (radio group). */
 export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { id: T; label: string }[]; onChange: (v: T) => void; label: string }) {

@@ -1,4 +1,4 @@
-import { useState, type ComponentRef, type ReactNode, type Ref } from 'react'
+import { createContext, useContext, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
 import { RefreshControl, ScrollView, View, type StyleProp, type ViewStyle } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { haptics } from '../lib/haptics'
@@ -8,9 +8,15 @@ import { Text } from './Text'
 
 const WIDTH = { wide: maxContentWidth, column: maxSectionWidth, reading: maxReadingWidth } as const
 
+/** Is the navigation rail showing? Set by the root layout. */
+export const RailContext = createContext(false)
+
+/** Beside the rail every page, and the way back over it, starts on one left edge. Without a rail a page is centred. */
+export const usePageEdge = () => ({ alignSelf: useContext(RailContext) ? 'flex-start' : 'center' }) as const
+
 /**
- * A scrolling page: safe areas, pull-to-refresh, and a centred column on wide screens: `wide` for the dashboard,
- * `column` for pages made of sections, `reading` for one column of text.
+ * A scrolling page: safe areas, pull-to-refresh, and a width on wide screens: `wide` for the dashboard, `column` for
+ * pages made of sections, `reading` for one column of text.
  */
 export function Screen({
   children,
@@ -40,6 +46,7 @@ export function Screen({
   const { c } = useTheme()
   const insets = useSafeAreaInsets()
   const { wide } = useLayout()
+  const edge = usePageEdge()
   const [refreshing, setRefreshing] = useState(false)
   return (
     <ScrollView
@@ -66,7 +73,7 @@ export function Screen({
         ) : undefined
       }
     >
-      <View style={[{ width: '100%', maxWidth: WIDTH[width], alignSelf: 'center', gap: space.xxl }, contentStyle]}>
+      <View style={[{ width: '100%', maxWidth: WIDTH[width], gap: space.xxl }, edge, contentStyle]}>
         {top}
         {title ? (
           <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>

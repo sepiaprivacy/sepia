@@ -58,7 +58,7 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
   const error = [remove.error, resend.error, inLetters.error].find((e) => e instanceof Error) as Error | undefined
 
   return (
-    <View style={{ gap: space.lg }}>
+    <View style={{ gap: space.xl }}>
       {emails.length || offerSignIn ? (
         <Rows>
           {emails.map((e, i) => {

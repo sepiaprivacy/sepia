@@ -12,6 +12,7 @@ import { SessionProvider, useSession } from '../src/auth/session'
 import { SignupConsentSync } from '../src/auth/SignupConsentSync'
 import { ConfirmProvider } from '../src/components/Confirm'
 import { BackBar, Rail } from '../src/components/Nav'
+import { RailContext } from '../src/components/Screen'
 import { configureForegroundNotifications, refreshPush } from '../src/lib/push'
 import { ProfileProvider } from '../src/profile/ProfileProvider'
 import { useAppFonts } from '../src/theme/fonts'
@@ -57,6 +58,7 @@ function Navigator() {
       <StatusBar style={c.scheme === 'dark' ? 'light' : 'dark'} />
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.bg }}>
         {rail ? <Rail /> : null}
+        <RailContext.Provider value={rail}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
             <Stack.Screen name="index" />
@@ -84,6 +86,7 @@ function Navigator() {
             <Stack.Screen name="shared" options={{ animation: 'fade', title: 'Sepia Privacy' }} />
           </Stack>
         </View>
+        </RailContext.Provider>
       </View>
     </>
   )
