@@ -99,7 +99,7 @@ export default function Settings() {
             trailing={notSetUp ? undefined : <Toggle value={!paused} disabled={toggle.isPending || revoked} onChange={(on) => toggle.mutate(!on)} label={paused ? 'Resume agent' : 'Pause agent'} />}
           >
             {toggle.error ? <Failed error={toggle.error} /> : null}
-            {!notSetUp && (config.mode !== 'cloud' || config.mock) ? <Button label="Run a turn now" variant="secondary" size="sm" loading={runNow.isPending} disabled={revoked} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
+            {!notSetUp && (config.mode !== 'cloud' || config.mock) ? <Button label="Check for work now" variant="secondary" size="sm" loading={runNow.isPending} disabled={revoked} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
           </Row>
           {hosted ? (
             <Row
