@@ -135,7 +135,7 @@ export async function sendEmailConfirmation(deps: Deps, userId: string, address:
       // self: the person's own mailbox is the only address the driver may send from (there is no notify domain).
       from: self ? `Sepia Privacy <${self}>` : `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`,
       to: address,
-      subject: 'Confirm this address for Sepia',
+      subject: 'Confirm this address for Sepia Privacy',
       text: `Confirm that brokers may know you by this address, so your agent can ask them to delete it:\n\n${link}\n\nIf you did not ask for this, ignore this email.`,
     })
   } catch (err) {

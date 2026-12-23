@@ -91,7 +91,7 @@ describe.skipIf(!DATABASE_URL || !dockerAvailable())('self mode with a real mail
       if (!mails.length) await new Promise((r) => setTimeout(r, 250))
     }
     expect(mails).toHaveLength(1)
-    expect(mails[0]).toMatchObject({ from: SELF, subject: 'Confirm this address for Sepia' })
+    expect(mails[0]).toMatchObject({ from: SELF, subject: 'Confirm this address for Sepia Privacy' })
     const link = mails[0]!.text.match(/https?:\/\/\S+/)![0]
 
     const res = await h.app.request(link)

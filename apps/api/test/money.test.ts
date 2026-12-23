@@ -128,7 +128,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     expect(failed.text).toContain(new Date(Date.now() + 365 * DAY).toISOString().slice(0, 10))
     await send(event(p.id, 'EXPIRATION', { expiration_at_ms: Date.now() - 1000 }))
     const ended = h.mail.lastTo('lapsing@example.com')!
-    expect(ended.subject).toBe('Your Sepia plan has ended')
+    expect(ended.subject).toBe('Your plan with Sepia Privacy has ended')
     expect(ended.text).toContain('what brokers answer is still filed')
     expect(ended.from).toContain('no-reply@')
     const feed = await h.deps.store.listEvents(p.id, {})
@@ -144,7 +144,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     await send(event(p.id, 'INITIAL_PURCHASE', { expiration_at_ms: ends }))
     expect((await h.callAs<BillingStatus>(p.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'sepia', removal: true })
     const ended = async () => (await h.deps.store.listEvents(p.id, {})).filter((e) => e.kind === 'plan_ended')
-    const mails = () => h.mail.outbox.filter((m) => m.to === 'ran-out@example.com' && m.subject === 'Your Sepia plan has ended')
+    const mails = () => h.mail.outbox.filter((m) => m.to === 'ran-out@example.com' && m.subject === 'Your plan with Sepia Privacy has ended')
     await new Promise((r) => setTimeout(r, 500))
     // The time is past and nothing has told Sepia yet: the plan reads as ended, and nothing was said.
     expect((await h.callAs<BillingStatus>(p.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'free', status: 'expired', removal: false })

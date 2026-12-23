@@ -50,7 +50,7 @@ export interface FieldDisclosure {
 export const FIELD_USE_LABEL: Record<FieldUse, string> = {
   letters: 'letters to data brokers',
   search: 'searching people-search sites',
-  matching: 'recognising your listings',
+  matching: 'recognizing your listings',
   opt_out_forms: 'opt-out forms',
   invitation: 'your household invitation',
   product_updates: 'optional product updates',
@@ -150,7 +150,7 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
     otherNames: f({
       id: 'otherNames',
       label: 'Other names',
-      why: 'Brokers keep old names. Your agent also searches people-search sites under a maiden name, nickname or earlier name you list, and recognises listings filed under it.',
+      why: 'Brokers keep old names. Your agent also searches people-search sites under a maiden name, nickname or earlier name you list, and recognizes listings filed under it.',
       usedFor: ['search', 'matching'],
       sentTo: [searching],
       required: false,

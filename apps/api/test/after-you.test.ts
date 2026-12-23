@@ -177,7 +177,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     expect((await h.call<Me>('GET', '/api/me', undefined, as(rosa))).json.customer).toMatchObject({ authorizationRevokedAt: expect.any(Number), stoppedByPersonAt: stopped.stoppedAt })
     expect((await h.deps.store.listAuthorizationRecords(rosa)).map((r) => r.kind)).toEqual(['signed', 'revoked'])
     expect((await h.deps.store.listEvents(rosa, {})).map((e) => e.kind)).toContain('stopped_by_person')
-    expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/asked Sepia to stop/)
+    expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/asked Sepia Privacy to stop/)
     expect(h.mail.lastTo('alice@example.com')!.text).toMatch(/cannot be signed again or resumed until they allow it themselves/)
     // Pressing it twice changes nothing more.
     expect((await h.callAs<SharedView>(null, 'POST', '/api/shared/stop', { token: linkToken })).json.stoppedAt).toBe(stopped.stoppedAt)
