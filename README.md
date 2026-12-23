@@ -65,8 +65,8 @@ each listing with a screenshot. No mailbox, no model key, no account.
 - **What leaves your computer:** your name and place, typed into the sites that are searched, and other names or past
   cities if you add them. Nothing goes to us.
 - **It sends nothing:** no letter, no form, no opt-out.
-- **In our test** (a Mac, a made-up "John Smith" in Chicago, 2026-12-23) it read all 7 sites in under 2 minutes. A name
-  that common brings up dozens of other people. Your birth year and past cities sort them.
+- **In our test** (a Mac, a made-up "John Smith" in Chicago, 2026-12-23) it read all 7 sites in 2 to 2½ minutes. A name
+  that common brings up dozens of other people. Your birth year and past cities put the likelier ones first.
 
 `scripts/dev.sh --self` later turns the same install into the full version. More, with what does not work yet:
 [docs/self-host.md](docs/self-host.md#just-want-to-see-where-you-are-listed).
