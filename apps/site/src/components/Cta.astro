@@ -31,7 +31,7 @@ const source = `site-cta-${Astro.url.pathname.split('/').filter(Boolean)[0]?.rep
 <style>
   .cta { padding-block: 40px 56px; }
   .cta__in { display: grid; gap: 28px; align-items: end; }
-  .cta .lede { margin-top: 14px; }
+  .cta .lede { margin-top: 14px; text-wrap: balance; }
   .cta__acts { display: flex; flex-wrap: wrap; gap: 8px; }
   @media (min-width: 900px) { .cta__in { grid-template-columns: 1fr auto; } }
 </style>

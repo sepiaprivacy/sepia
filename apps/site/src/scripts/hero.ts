@@ -323,7 +323,7 @@ export function hero(root: HTMLElement) {
     // which promised that brokers delete. The ink only sets the pace.
     const shown = q === 0 ? letters : q >= 0.95 ? 0 : Math.round((letters * alive) / Math.max(1, seen))
     if (shown !== lastCount) { for (const el of countEls) el.textContent = shown.toLocaleString('en-US'); lastCount = shown }
-    const status = q === 0 ? 'For sale' : q < 0.2 ? 'Sepia is writing' : q < 0.9 ? 'Reading replies' : 'Every letter sent'
+    const status = q === 0 ? 'For sale' : q < 0.2 ? 'Sepia is writing' : 'Reading replies'
     if (statusEl && status !== lastStatus) { statusEl.textContent = status; lastStatus = status }
     if (!motion) return
     if (cleanEl) cleanEl.style.opacity = String(seg(sNow, T.clean[0], T.clean[1]) * (1 - seg(sNow, T.clean[2], T.clean[3])))
