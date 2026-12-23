@@ -31,6 +31,7 @@ import { domainMatches, domainOf, isCommonName, matchListing, missingBirthDetail
 import { normalizeListingUrl, ProfileGoneError, type ListingRecord, type SiteQuery } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { mayAct, normName, startRefusal } from './authorization.ts'
+import { aboutThem, dependentName, withoutBirthYearAsk } from './about.ts'
 import { removalAccess } from './billing.ts'
 import { allowOtherNames, allowRemoval, allowSearch, type Refusal } from './identity.ts'
 import { listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
@@ -1041,7 +1042,9 @@ export async function peopleSearchRefFor(deps: Deps, userId: string, mail: Pick<
 
 export async function buildPeopleSearchReport(deps: Deps, userId: string): Promise<PeopleSearchReport> {
   const { store } = deps
-  const [mode, scan, results, listings, runs] = await Promise.all([store.peopleSearchMode(userId), store.latestScan(userId), store.latestSiteResults(userId), store.listListings(userId), store.listOptOutRuns(userId)])
+  const [mode, scan, results, listings, runs, customer, hints] = await Promise.all([store.peopleSearchMode(userId), store.latestScan(userId), store.latestSiteResults(userId), store.listListings(userId), store.listOptOutRuns(userId), store.getCustomer(userId), store.getSearchHints(userId)])
+  const about = dependentName(userId, customer?.legalName)
+  const reason = (r: string) => aboutThem(hints.birthYear ? withoutBirthYearAsk(r) : r, about)
   const base = `${deps.env.publicUrl}/api/people-search`
   const resultBySite = new Map(results.map((r) => [r.siteId, r]))
   const lastRun = new Map<string, (typeof runs)[number]>()
@@ -1058,7 +1061,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       locations: l.locations,
       relatives: l.relatives,
       verdict: l.verdict,
-      reasons: l.reasons,
+      reasons: l.reasons.map(reason),
       status: l.status,
       needs: l.needs,
       screenshotUrl: l.screenshotKey ? `${base}/listings/${l.id}/screenshot` : null,
@@ -1075,8 +1078,10 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       const r = resultBySite.get(site.id)
       const mine = listings.filter((l) => l.siteId === site.id && l.status !== 'rejected')
       let status: PeopleSearchSiteRow['status']
-      if (mine.some((l) => l.verdict === 'match' || l.approved)) status = 'found'
-      else if (mine.length) status = 'possible'
+      // A listing proven gone is not where the person is listed: the site counts by what is still up.
+      const up = mine.filter((l) => l.status !== 'removed')
+      if (up.some((l) => l.verdict === 'match' || l.approved)) status = 'found'
+      else if (up.length) status = 'possible'
       else if (!searchable(site)) status = 'skipped'
       else if (!r && scan?.trigger === 'audit' && !site.plainSearch) status = 'skipped'
       else if (r?.outcome === NOT_SEARCHABLE) status = 'skipped'
@@ -1091,7 +1096,9 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
           : status === 'error'
             ? r!.outcome === 'blocked'
               ? 'The site would not show results: it blocked the search or asked for payment.'
-              : `The search did not complete (${r!.outcome.replace('_', ' ')}).`
+              : r!.outcome === 'captcha_failed'
+                ? 'A human check stopped the search. Sepia does not get around those.'
+                : 'The search did not finish.'
             : status === 'not_found'
               ? 'None of the listings we could read is clearly you. That does not prove you are not listed.'
               : r?.outcome === POSTPONED
@@ -1127,7 +1134,8 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       sites: sites.filter((s) => s.status !== 'skipped').length,
       found: sites.filter((s) => s.status === 'found').length,
       possible: sites.filter((s) => s.status === 'possible').length,
-      notFound: sites.filter((s) => s.status === 'not_found').length,
+      // A site whose listing is gone is counted under `removed`, not here as well.
+      notFound: sites.filter((s) => s.status === 'not_found' && !s.listings.length).length,
       // "Removed" means proven: the listing's own page was read and no longer shows the person.
       removed: listings.filter((l) => l.status === 'removed').length,
       // Sent to the site, not yet proven gone.
