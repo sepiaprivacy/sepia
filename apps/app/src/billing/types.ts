@@ -55,10 +55,15 @@ export interface StorePackage {
 /**
  * The plan a store package sells, or null when the app does not sell it. Sepia sells yearly plans only, so a package
  * for any other period is never shown or bought, even when the store's offering contains one. A package belongs to a
- * plan and period by its identifier or its product id (`sepia_yearly`, `family:yearly`, see docs/billing.md).
+ * plan and period by its identifier or its product id (`sepia_yearly`, `family:yearly`, see docs/billing.md), and it
+ * is refused when either of the two reads as monthly.
  */
 export function yearlyPlan(pkg: { identifier: string; productId: string }): PaidPlan | null {
-  const pp = productPlan(pkg.identifier)?.period ? productPlan(pkg.identifier) : productPlan(pkg.productId)
+  const byPackage = productPlan(pkg.identifier)
+  const byProduct = productPlan(pkg.productId)
+  // The product is what the store charges for: a monthly one is never sold, whatever its package is called.
+  if (byPackage?.period === 'monthly' || byProduct?.period === 'monthly') return null
+  const pp = byPackage?.period ? byPackage : byProduct
   return pp?.period === 'yearly' ? pp.plan : null
 }
 
