@@ -15,7 +15,7 @@
 #      the browser container holds none of the secrets, refuses private addresses and refuses other host names.
 #   6. After approval the day's letters go out over SMTP. A broker's answer to one is read back over IMAP, read by the
 #      model behind MODEL_BASE_URL and recorded, and the request closes. Private mail in the same mailbox is ignored.
-#   7. Stopping and starting again keeps the data, and sends nothing twice.
+#   7. Stopping and starting again keeps the data, and the next agent turn sends no letter twice.
 #   8. The documented removal leaves no container, volume or image behind.
 #
 # What it never does: reach a broker, a people-search site or a model provider. The API and browser containers cannot
@@ -94,7 +94,19 @@ api() {
 }
 # mail N -> the Nth message of the throwaway mailbox, as the person's own mail program would read it
 mail() { curl -sS --max-time 10 -u "$SELF:smoke" "imap://127.0.0.1:${SMOKE_IMAP_PORT}/INBOX;MAILINDEX=$1" 2>/dev/null | tr -d '\r' || true; }
-mail_count() { curl -sS --max-time 10 -u "$SELF:smoke" "imap://127.0.0.1:${SMOKE_IMAP_PORT}/" -X 'STATUS INBOX (MESSAGES)' 2>/dev/null | grep -oE 'MESSAGES [0-9]+' | grep -oE '[0-9]+' || echo 0; }
+# mail_count -> how many messages the throwaway mailbox holds. Fails when the mail server does not say: no answer is not 0.
+mail_count() {
+  local n
+  for _ in $(seq 1 30); do
+    n="$(curl -sS --max-time 10 -u "$SELF:smoke" "imap://127.0.0.1:${SMOKE_IMAP_PORT}/" -X 'STATUS INBOX (MESSAGES)' 2>/dev/null | grep -oE 'MESSAGES [0-9]+' | grep -oE '[0-9]+' || true)"
+    if [ -n "$n" ]; then echo "$n"; return 0; fi
+    sleep 1
+  done
+  echo "the throwaway mail server did not answer" >&2
+  return 1
+}
+# letters_on_record -> how many letters the database holds as sent
+letters_on_record() { docker compose --profile self exec -T postgres psql -U sepia -d sepia -tAc "select count(*) from messages where direction = 'out'"; }
 # header MESSAGE NAME -> that header's value on one line (long ones are folded over several)
 header() { printf '%s\n' "$1" | sed '/^$/q' | perl -0777 -pe 's/\n[ \t]+/ /g' | sed -n "s/^$2: *//p" | head -n1; }
 # deliver FROM FILE -> puts a message into the mailbox over SMTP, as another mail server would
@@ -230,12 +242,14 @@ if [ "${SMOKE_OWN_BROWSER:-}" != 1 ]; then
   expect "first letters approved" "$(api POST /api/onboarding/approve)" '200 *"onboardingStep":"done"*'
   letters=0
   for _ in $(seq 1 60); do
-    letters=$(($(mail_count) - before))
+    now="$(mail_count)"
+    letters=$((now - before))
     [ "$letters" -lt 20 ] || break
     sleep 1
   done
   [ "$letters" = 20 ] || fail "expected the day's 20 letters in the throwaway mailbox, got $letters"
   pass "the day's 20 letters went out over SMTP"
+  expect "the database holds the same 20 letters" "$(letters_on_record)" 20
   letter="$(mail $((before + 1)))"
   broker="$(header "$letter" X-Original-To)"
   subject="$(header "$letter" Subject)"
@@ -279,9 +293,21 @@ if [ "${SMOKE_OWN_BROWSER:-}" != 1 ]; then
   expect "the closed request is still there" "$(api GET "/api/requests/$ref")" '200 *"state":"deleted"*'
   expect "setup is still done" "$(api GET /api/me)" '200 *"legalName":"Jordan Lee"*"onboardingStep":"done"*'
   expect "the day's letters are still counted" "$(api GET /api/dashboard)" '200 *"contacted":20*'
+  # The daily turn is hours away, so ask for one: it is the code that would send the day's letters again. The API's log
+  # is new since the restart, and nothing else starts a turn of the "user" kind.
+  expect "an agent turn is started after the restart" "$(api POST /api/agent/run)" '200 *"queued":true*'
+  turn=""
+  for _ in $(seq 1 60); do
+    turn="$(docker compose --profile self logs --no-log-prefix api | grep 'agent turn done' | grep -E 'trigger[^a-z]+user' || true)"
+    [ -z "$turn" ] || break
+    sleep 2
+  done
+  [ -n "$turn" ] || fail "the agent turn after the restart never finished"
+  pass "that turn ran to its end"
   # The throwaway mail server forgot its mail when it stopped, so anything in it now was sent after the restart.
-  sleep 5
-  [ "$(mail_count)" = 0 ] || fail "letters were sent again after the restart"
+  now="$(mail_count)"
+  [ "$now" = 0 ] || fail "letters were sent again after the restart: $now in the mailbox"
+  expect "the database still holds 20 letters" "$(letters_on_record)" 20
   pass "no letter was sent twice"
 fi
 
