@@ -9,7 +9,7 @@ import { Linked, LinkRow } from '../../src/components/Linked'
 import { MessageBody } from '../../src/components/MessageBody'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Button, Card, ErrorState, Loading, Notice, SectionTitle } from '../../src/components/ui'
+import { ArrowLink, Button, ErrorState, Loading, Notice, Row, Rows, Section } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
 import { relative } from '../../src/lib/format'
 import { optionLabel } from '../../src/lib/words'
@@ -31,7 +31,7 @@ export default function TaskScreen() {
       {q.isPending ? (
         <Loading label="Loading" />
       ) : (
-        <Screen width="column" topInset={false} onRefresh={() => q.refetch()}>
+        <Screen width="reading" topInset={false} onRefresh={() => q.refetch()}>
           {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
           {q.data ? <Detail task={q.data} /> : null}
         </Screen>
@@ -59,71 +59,77 @@ function Detail({ task }: { task: Task }) {
     },
     onError: () => setPicked(null),
   })
+  // The complaint card: the packet is a file to read and file with the regulator. Sepia never files it.
+  const packet = useMutation({ mutationFn: () => api.complaintPacket(task.id) })
   const open = task.status === 'open' && !done
   const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
   const options = task.options.length ? task.options : [undefined]
+  // What a reply meant is for the person to say: with several readings on offer, none is put forward.
+  const oneIsLikely = !addDetail && task.kind !== 'complaint' && options.length <= 2
   return (
     <>
-      <View style={{ gap: space.sm }}>
-        <Text variant="title" role="heading">
-          {task.title}
-        </Text>
-        <Text variant="caption" tone="faint">
+      <View style={{ gap: space.md }}>
+        <Text variant="title">{task.title}</Text>
+        <Text variant="micro" tone="muted">
           Asked {relative(task.createdAt)}
         </Text>
         {/* A card about mail that failed the sender check quotes its sender and subject: links in it get the warning. */}
-        <Linked text={task.body} variant="body" caution={task.kind === 'unclear_reply' && !task.ref} />
+        <Linked text={task.body} variant="body" tone="muted" caution={task.kind === 'unclear_reply' && !task.ref} />
+        {addDetail && open ? (
+          <View style={{ gap: space.sm }}>
+            <Button label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} style={{ alignSelf: 'flex-start' }} />
+            <Text variant="caption" tone="muted">
+              You add it under Details, and your agent finishes the removal with it.
+            </Text>
+          </View>
+        ) : null}
+        {task.kind === 'complaint' && open ? <Button label="Open the packet" loading={packet.isPending} onPress={() => packet.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
+        {packet.error ? <Notice tone="danger">{packet.error instanceof Error ? packet.error.message : 'Could not open the packet.'}</Notice> : null}
       </View>
 
       {task.messageId ? (
-        <View>
-          <SectionTitle title="The message this is about" />
-          <Card>
-            {message.isPending ? <Loading label="Loading the message" /> : message.data ? <MessageBody m={message.data} /> : <Text tone="muted">The message could not be loaded. Try again later.</Text>}
-          </Card>
+        <Section title="The message this is about" stacked>
+          {message.isPending ? <Loading label="Loading the message" /> : message.data ? <MessageBody m={message.data} subject /> : <Text tone="muted">The message could not be loaded. Try again later.</Text>}
+        </Section>
+      ) : null}
+
+      {task.link && done?.answer !== LISTING_ANSWERS.no ? (
+        <View style={{ marginVertical: -space.md }}>
+          <LinkRow label={task.link.label} url={task.link.url} last />
         </View>
       ) : null}
 
-      {task.link && done?.answer !== LISTING_ANSWERS.no ? <LinkRow label={task.link.label} url={task.link.url} /> : null}
-      {task.ref ? <Button label="See the whole request" variant="ghost" size="sm" icon="arrow-forward" onPress={() => router.push(`/request/${task.ref}`)} style={{ alignSelf: 'flex-start' }} /> : null}
-      {/* "Not me" deletes what the listing showed: once answered, there is a listing to see only if the card still links to one. */}
-      {task.kind === 'confirm_listing' && (open || (task.link && done?.answer !== LISTING_ANSWERS.no)) ? <Button label="See the listing and its screenshot" variant="ghost" size="sm" icon="arrow-forward" onPress={() => router.push('/people-search')} style={{ alignSelf: 'flex-start' }} /> : null}
-
       {open ? (
-        <View>
-          <SectionTitle title="Your answer" note="Under each choice: what Sepia does next." />
-          <View style={{ gap: space.sm }}>
-            {addDetail ? (
-              <Card style={{ gap: space.sm }}>
-                <Button label="Add it" icon="add" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} style={{ alignSelf: 'flex-start' }} />
-                <Text variant="caption" tone="muted">
-                  You add it under Details, and your agent finishes the removal with it.
-                </Text>
-              </Card>
-            ) : null}
-            {/* What a reply meant is for the person to say: with several readings on offer, none is put forward. */}
-            {options.map((opt, i) => (
-              <Card key={opt ?? 'ack'} style={{ gap: space.sm }}>
-                <Button label={opt ? optionLabel(opt, dependent) : 'Got it'} variant={i === 0 && !addDetail && options.length <= 2 ? 'primary' : 'secondary'} loading={resolve.isPending && picked === (opt ?? '')} disabled={resolve.isPending} onPress={() => resolve.mutate(opt)} style={{ alignSelf: 'flex-start' }} />
-                {opt && task.outcomes?.[opt] ? (
-                  <Text variant="caption" tone="muted">
-                    {task.outcomes[opt]}
-                  </Text>
-                ) : null}
-              </Card>
-            ))}
-          </View>
-          {resolve.error ? (
-            <Notice tone="danger" icon="alert-circle-outline">
-              {resolve.error instanceof Error ? resolve.error.message : 'Could not send your answer. Try again.'}
-            </Notice>
-          ) : null}
-        </View>
+        <Section title="Your answer" note="Under each choice: what Sepia does next." stacked>
+          <Rows>
+            {options.map((opt, i) => {
+              const label = opt ? optionLabel(opt, dependent) : 'Got it'
+              const next = opt ? task.outcomes?.[opt] : undefined
+              return oneIsLikely ? (
+                <View key={opt ?? 'ack'} style={{ gap: space.sm, paddingVertical: space.md }}>
+                  <Button label={label} variant={i === 0 ? 'primary' : 'secondary'} loading={resolve.isPending && picked === (opt ?? '')} disabled={resolve.isPending} onPress={() => resolve.mutate(opt)} style={{ alignSelf: 'flex-start' }} />
+                  {next ? (
+                    <Text variant="caption" tone="muted">
+                      {next}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : (
+                <Row key={opt ?? 'ack'} role="button" label={label} detail={next} value={resolve.isPending && picked === (opt ?? '') ? 'Sending' : 'Answer'} onPress={() => (resolve.isPending ? undefined : resolve.mutate(opt))} last={i === options.length - 1} />
+              )
+            })}
+          </Rows>
+          {resolve.error ? <Notice tone="danger">{resolve.error instanceof Error ? resolve.error.message : 'Could not send your answer. Try again.'}</Notice> : null}
+        </Section>
       ) : (
-        <Notice icon="checkmark-circle-outline" action={<Button label="Back to the dashboard" size="sm" variant="secondary" onPress={() => router.replace('/home')} style={{ alignSelf: 'flex-start' }} />}>
+        <Notice action={<Button label="Back to the dashboard" size="sm" variant="secondary" onPress={() => router.replace('/home')} style={{ alignSelf: 'flex-start' }} />}>
           {done?.answer ? `You answered: ${optionLabel(done.answer, dependent)}. ${done.next ?? 'Your agent takes it from here.'}` : 'This was answered already. Nothing more is needed here.'}
         </Notice>
       )}
+
+      {task.ref ? <ArrowLink label="See the whole request" onPress={() => router.push(`/request/${task.ref}`)} /> : null}
+      {/* "Not me" deletes what the listing showed: once answered, there is a listing to see only if the card still links to one. */}
+      {task.kind === 'confirm_listing' && (open || (task.link && done?.answer !== LISTING_ANSWERS.no)) ? <ArrowLink label="See the listing and its screenshot" onPress={() => router.push('/people-search')} /> : null}
     </>
   )
 }

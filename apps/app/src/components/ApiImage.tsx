@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Image, Platform, View, type ImageSourcePropType, type ImageStyle, type StyleProp } from 'react-native'
+import { Image, Platform, View, type ImageSourcePropType, type ImageStyle, type StyleProp } from 'react-native'
 import { resourceHeaders } from '../api/http'
 import { config } from '../lib/config'
 import { useTheme } from '../theme/ThemeProvider'
 import { Text } from './Text'
+import { PulseDot } from './ui'
 
 /**
  * An image served by the API behind the session (and X-Sepia-Profile for a dependent), e.g. a form-run screenshot.
@@ -51,9 +52,10 @@ export function ApiImage({ path, fallback, style, accessibilityLabel }: { path: 
   if (!source) {
     return (
       <View style={[{ alignItems: 'center', justifyContent: 'center', backgroundColor: c.sunken }, style as object]}>
-        <ActivityIndicator color={c.brand} />
+        <PulseDot />
       </View>
     )
   }
-  return <Image source={source} style={style} resizeMode="contain" accessibilityLabel={accessibilityLabel} />
+  // Height comes from the caller's aspect ratio: on web a bundled image would bring its own.
+  return <Image source={source} style={[{ height: 'auto' }, style]} resizeMode="contain" accessibilityLabel={accessibilityLabel} />
 }

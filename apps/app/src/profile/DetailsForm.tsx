@@ -6,7 +6,7 @@ import { validBirthDate } from '@sepia/core'
 import { api, queryKeys } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
-import { Button, Field } from '../components/ui'
+import { Actions, Button, Field } from '../components/ui'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
 import { space } from '../theme/tokens'
@@ -27,7 +27,7 @@ export function parseBirthDate(input: string): string | null {
 const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}` : '')
 
 /**
- * The optional people-search details: what helps your agent recognise your listings, and the birth details a few
+ * The optional people-search details: what helps your agent recognize your listings, and the birth details a few
  * sites' opt-outs require. Each field shows its disclosure from the field registry. `focus` opens with that field
  * first (from an "add your birth year" task). `setup` is the sign-up step: no full date of birth, and one button that
  * saves what was filled in and moves on.
@@ -103,7 +103,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
   )
 
   return (
-    <View style={{ gap: space.lg }}>
+    <View style={{ gap: space.xl }}>
       {setup ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
         <Field label="Places you lived before" value={pastCities} onChangeText={setPastCities} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
@@ -124,10 +124,10 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
       {setup ? (
         <Button label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
       ) : (
-      <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
-        <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} size="sm" loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
-        {onDone ? <Button label="Close" size="sm" variant="ghost" onPress={onDone} /> : null}
-      </View>
+        <Actions>
+          <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
+          {onDone ? <Button label="Close" variant="ghost" onPress={onDone} /> : null}
+        </Actions>
       )}
       {save.error ? (
         <Text variant="caption" tone="danger" role="alert">
