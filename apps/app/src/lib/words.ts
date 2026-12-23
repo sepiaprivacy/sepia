@@ -74,3 +74,9 @@ export const hasDetails = (h: SearchHintsInput | undefined): boolean => !!h && O
 
 /** Phone numbers that are too short to be one, so they are pointed out instead of dropped without a word. */
 export const shortPhones = (typed: string): string[] => typed.split(',').map((p) => p.trim()).filter((p) => p && p.replace(/\D/g, '').length < 7)
+
+/**
+ * Text cut at its web addresses: every second piece is an address. A full stop or comma after one belongs to the
+ * sentence, so it is neither underlined nor opened.
+ */
+export const splitLinks = (text: string): string[] => text.split(/(https:\/\/[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?])/)
