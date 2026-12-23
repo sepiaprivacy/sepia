@@ -210,7 +210,6 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
 
   it('withdrawing the authorization stops all new work, is recorded, and a new signature starts it again', async () => {
     await h.deps.store.scheduleWake(jordan, Date.now() + 86_400_000, { type: 'deadline', ref: 'req-x' })
-    const before = h.agent.calls.length
     const revoked = (await h.call<Me>('POST', '/api/authorization/revoke')).json
     // Setup is not undone: the person stays on their dashboard, with the withdrawal shown.
     expect(revoked.customer).toMatchObject({ authorizedAt: null, authorizationRevokedAt: expect.any(Number), status: 'paused', onboardingStep: 'done' })
@@ -231,6 +230,8 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
       expect(r.status, path).toBe(409)
       expect(r.json, path).toMatchObject({ error: 'authorization_required' })
     }
+    // Counted from here: a turn that began before the withdrawal may still have been starting when it came.
+    const before = h.agent.calls.length
     await h.deps.store.updateCustomer(jordan, { status: 'active' })
     await runAgentTurn(h.deps, { userId: jordan, trigger: { type: 'tick' } })
     expect(h.agent.calls.length).toBe(before)

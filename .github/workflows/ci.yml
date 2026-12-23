@@ -112,7 +112,8 @@ jobs:
         run: |
           docker network create drill
           docker run --detach --name drill-pg --network drill -e POSTGRES_USER=sepia -e POSTGRES_PASSWORD=sepia -e POSTGRES_DB=sepia postgres:17.5-alpine
-          for i in $(seq 1 30); do docker exec drill-pg pg_isready -q -U sepia -d sepia && break; sleep 1; done
+          # Over TCP: while the image sets itself up it runs a server on the socket only, before the database exists.
+          for i in $(seq 1 30); do docker exec drill-pg pg_isready -q -h 127.0.0.1 -U sepia -d sepia && break; sleep 1; done
           cat packages/db/drizzle/0*.sql | docker exec -i drill-pg psql -q -v ON_ERROR_STOP=1 -U sepia -d sepia
           docker exec drill-pg psql -q -v ON_ERROR_STOP=1 -U sepia -d sepia -c "insert into customers (user_id, created_at) select 'u' || g, 1 from generate_series(1, 200) g"
           docker build --quiet --tag sepia-backup:ci deploy/backup
