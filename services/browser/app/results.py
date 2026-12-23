@@ -66,6 +66,8 @@ _AGE = re.compile(r'\bage[ds]?\b[\s:]*(\d{2,3})\b|\b(\d{2,3})\s*(?:years? old|yr
 _BY_NAME = {name.lower(): code for code, name in STATE_NAMES.items()}
 _PLACE = re.compile(r"\b([A-Z][A-Za-z.'-]+(?: [A-Z][A-Za-z.'-]+){0,3}),\s*(" + '|'.join([*STATE_NAMES, *STATE_NAMES.values()]) + r')\b')
 _RELATIVES = re.compile(r'(?:may be related to|related to|relatives?|associates?|family)\s*:?\s*([^\n]*(?:\n[^\n:]{3,60}){0,4})', re.I)
+# A button's label right after the relatives ("View Details") has the shape of a name.
+_BUTTON = re.compile(r'\b(?:view|details?|see|show|more|open|full|report|profile|records?|background|address(?:es)?|phone)\b', re.I)
 _PERSON = re.compile(r"[A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'.-]*){1,3}")
 # Words that join two people or start a sentence: never a middle name.
 _NOT_A_NAME = r'(?!(?:and|or|of|the|to|is|in|at|on|for|with|aka|age|aged|related|lives|lived|from|born)\b)'
@@ -116,7 +118,7 @@ def card(href: str, text: str, first: str, last: str, link: str = '') -> Candida
 			places.append(place)
 	if age is None and not places:
 		return None
-	relatives = [r for r in _PERSON.findall(rel.group(1)) if r.lower() != shown.lower()] if rel else []
+	relatives = [r for r in _PERSON.findall(rel.group(1)) if r.lower() != shown.lower() and not _BUTTON.search(r)] if rel else []
 	return CandidateReport(listing_url=href, name=shown, age=age, locations=places, relatives=list(dict.fromkeys(relatives)))
 
 

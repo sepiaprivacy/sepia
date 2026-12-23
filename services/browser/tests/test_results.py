@@ -127,3 +127,8 @@ async def test_a_relatives_card_that_lists_the_person_is_not_theirs(monkeypatch,
 async def test_reads_last_name_first_and_hyphenated_surnames(monkeypatch, page):  # noqa: F811
 	found = await read(monkeypatch, page, CARD.format(name='PUBLIC, JANE Q', age=38, place='Oakland, CA', href='/r/8', label='View Details'))
 	assert [c.name for c in found] == ['PUBLIC, JANE Q']
+
+
+def test_a_buttons_label_is_not_a_relative():
+	c = results.parse_card('https://people.example/p/1', 'Jane Public, Age 38\nOakland, CA\nRelated to\nRiley Public, Sam Doe\nView Details\nOpen Report', 'Jane Public')
+	assert c.relatives == ['Riley Public', 'Sam Doe']
