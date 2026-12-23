@@ -29,8 +29,9 @@ up to 3 per site. You answer "Is this you?".
 - [uv](https://docs.astral.sh/uv/) and a browser: Google Chrome, Brave, Microsoft Edge or BrowserOS. Sepia opens it in a
   window of its own, with a profile of its own, never yours. Without them it uses the browser inside Docker, says so,
   and reads few sites. `scripts/dev.sh --audit --docker-browser` asks for that.
-- About 1.5 GB of disk for the images and half a gigabyte for the browser service, plus a few gigabytes while Docker
-  builds. The first build takes several minutes. With the browser inside Docker it is 7 GB of images.
+- About 2 GB of disk: 1.4 GB of images, half a gigabyte for the browser service, and 200 MB for the browser profile and
+  the data. Docker needs a few gigabytes more while it builds. The first build takes several minutes; with everything
+  downloaded before, it took 1 minute from `git clone` to running. With the browser inside Docker it is 7 GB of images.
 
 **What leaves your computer**
 
@@ -48,11 +49,14 @@ links the site's own opt-out page so you can ask yourself.
 
 We ran it on a Mac on 2026-12-23 with a made-up person with a very common name, John Smith in Chicago:
 
-- With a browser on the computer it read all 7 sites, in under 2 minutes. An earlier run that day read 5 of 7: Sepia
-  looked at two sites before their page had loaded. That is fixed.
+- With a browser on the computer it read all 7 sites in each of four runs, in 106 to 146 seconds. An earlier run that
+  day read 5 of 7: Sepia looked at two sites before their page had loaded. That is fixed.
 - The browser inside Docker read 1 of the 7 (2026-12-22).
-- It found 47 listings that could be him, on 6 sites. That is what a common name looks like without more facts. A birth
-  year and one past city ruled out 4 and put the ones of the right age first. A rarer name gives a much shorter list.
+- With only the name and place it found 47 listings that could be him, on 6 sites. That is what a common name looks like.
+  With a birth year and a past city from the start it found 72 on the same 6 sites, because it also searched the past
+  city, and put the ones of the right age first. Two such runs in a row gave the same counts. A rarer name should give a
+  much shorter list.
+- Nothing went out: after each run the database held no letter, no request, no form, no opt-out and no model call.
 - Two of the sites first show a page that checks the browser and goes away by itself. On a very slow connection it can
   take longer than Sepia waits, and the report then says the site was not read. Sepia does not get around such checks.
 - Not tested yet: Linux and Windows with a browser on the computer.
@@ -389,6 +393,9 @@ cd .. && rm -rf sepia                        # the code and .env
 For an install with a name of its own, the images and the profile carry it: `sepia-sam-api:local`,
 `~/.sepia/browser-profile-sepia-sam`. Removing one install leaves the others alone. Docker also keeps a build cache of
 several gigabytes. `docker builder prune` clears it, for every project on this computer.
+
+BrowserOS can leave a small helper program (`browseros-claw-server`) running after its window closes. It ends when you
+restart the computer.
 
 Deleting the install does not withdraw requests already sent, and brokers that deleted your data may collect it
 again later. Delete the mailbox at your mail provider last, once replies have stopped.
