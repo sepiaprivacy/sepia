@@ -123,7 +123,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     const grace = Date.now() + 10 * DAY
     await send(event(p.id, 'BILLING_ISSUE', { grace_period_expiration_at_ms: grace }))
     const failed = h.mail.lastTo('lapsing@example.com')!
-    expect(failed.subject).toBe('A payment for your Sepia plan failed')
+    expect(failed.subject).toBe('A payment for your plan with Sepia Privacy failed')
     expect(failed.text).toContain('Update it in the App Store')
     expect(failed.text).toContain(new Date(Date.now() + 365 * DAY).toISOString().slice(0, 10))
     await send(event(p.id, 'EXPIRATION', { expiration_at_ms: Date.now() - 1000 }))
@@ -249,7 +249,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     expect(res.json.subscription!.message).toContain('does not cancel your subscription')
     expect(res.json.subscription!.message).toContain('App Store')
     const mail = h.mail.lastTo('leaving@example.com')!
-    expect(mail.subject).toContain('subscription still needs cancelling')
+    expect(mail.subject).toContain('subscription still needs canceling')
     expect(mail.text).toContain('Settings, your name, Subscriptions')
     expect(await h.deps.store.getEntitlement(p.id)).toBeNull()
   })

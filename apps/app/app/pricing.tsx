@@ -11,7 +11,7 @@ import { LogoLockup } from '../src/components/Logo'
 import { BackBar } from '../src/components/Nav'
 import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { AUDIT_SITES } from '../src/data/fieldSites'
-import { Actions, Badge, Button, Dashes, Notice, Section } from '../src/components/ui'
+import { Actions, Badge, Button, Dash, Notice, Section } from '../src/components/ui'
 import { Text } from '../src/components/Text'
 import { REPO_URL } from '../src/lib/links'
 import { light, maxContentWidth, night, radius, space } from '../src/theme/tokens'
@@ -183,7 +183,11 @@ function HostedPricing() {
           </View>
 
           <Section title="What Sepia can’t do yet">
-            <Dashes items={LIMITS} />
+            <View style={{ gap: 10 }} role="list">
+              {LIMITS.map((l) => (
+                <Dash key={l}>{l}</Dash>
+              ))}
+            </View>
           </Section>
 
           {rivals.length > 0 ? (

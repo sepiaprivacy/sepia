@@ -254,18 +254,24 @@ export function Facts({ items, quiet }: { items: { k: string; v: ReactNode; tone
   )
 }
 
-/** A plain list: the site's short dash, then the words. */
-export function Dashes({ items }: { items: string[] }) {
+/** One line of a plain list: the site's short dash, then the words. */
+export function Dash({ children }: { children: ReactNode }) {
   const { c } = useTheme()
+  return (
+    <View style={{ flexDirection: 'row', gap: 10 }} role="listitem">
+      <View aria-hidden style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.faint }} />
+      <Text variant="callout" tone="muted" style={{ flex: 1 }}>
+        {children}
+      </Text>
+    </View>
+  )
+}
+
+export function Dashes({ items }: { items: string[] }) {
   return (
     <View style={{ gap: 10 }} role="list">
       {items.map((x) => (
-        <View key={x} style={{ flexDirection: 'row', gap: 10 }} role="listitem">
-          <View aria-hidden style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.faint }} />
-          <Text variant="callout" tone="muted" style={{ flex: 1 }}>
-            {x}
-          </Text>
-        </View>
+        <Dash key={x}>{x}</Dash>
       ))}
     </View>
   )
@@ -316,20 +322,24 @@ export function Chip({ label, tone = 'neutral' }: { label: string; tone?: Tone4 
   return <State color={{ neutral: c.faint, good: c.group.removed, warn: c.brand, bad: c.danger }[tone]} label={label} />
 }
 
-/** Facts on one mono line: "Email · acxiom.com · req-1a2b3c4d". The reference is set in sepia, as everywhere. */
+/** Facts on one mono line: "Email  acxiom.com  req-1a2b3c4d". The reference is set in sepia, as everywhere. */
 export function Meta({ items, reference }: { items: (string | null | undefined | false)[]; reference?: string }) {
   const { c } = useTheme()
+  // Pieces wrap whole, so a reference is never broken over two lines.
   const words = items.filter(Boolean) as string[]
   return (
-    <Text variant="mono" tone="muted" selectable>
-      {words.join('  ·  ')}
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg }}>
+      {words.map((w) => (
+        <Text key={w} variant="mono" tone="muted" selectable>
+          {w}
+        </Text>
+      ))}
       {reference ? (
-        <Text variant="mono" color={c.brand}>
-          {words.length ? '  ·  ' : ''}
+        <Text variant="mono" color={c.brand} selectable>
           {reference}
         </Text>
       ) : null}
-    </Text>
+    </View>
   )
 }
 
