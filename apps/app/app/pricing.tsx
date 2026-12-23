@@ -90,6 +90,7 @@ function HostedPricing() {
     <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.lg, alignItems: 'center' }}>
       <View style={{ width: '100%', maxWidth: 1100, gap: space.xxl }}>
         <View style={{ alignItems: 'center', gap: space.sm }}>
+          {b.signedIn ? <Button label="Back" size="sm" variant="secondary" onPress={() => (router.canGoBack() ? router.back() : router.replace('/home'))} style={{ alignSelf: 'flex-start' }} /> : null}
           <LogoMark size={36} />
           <Text variant="display" center>
             Search {AUDIT_SITES.length} people-search sites, free. Then Sepia writes to the brokers.
@@ -112,7 +113,7 @@ function HostedPricing() {
               // While sign-ups are closed these open the waitlist, so they say so.
               const cta = closed && !b.signedIn && p.id !== 'self' ? { ...plain, label: 'Join the waitlist' } : plain
               return (
-                <Card key={p.id} style={[{ flex: 1, gap: space.sm }, p.highlight && { borderColor: c.ink, borderWidth: 2 }]}>
+                <Card key={p.id} style={[{ gap: space.sm }, wide && { flex: 1 }, p.highlight && { borderColor: c.ink, borderWidth: 2 }]}>
                   {p.highlight || (b.live && b.signedIn && current === p.id) ? (
                     <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                       {p.highlight ? (
@@ -165,23 +166,22 @@ function HostedPricing() {
             “{TESTING}” means built, but not yet proven on real sites.
           </Text>
           <Card padded={false}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ minWidth: '100%' }}>
-              <View style={{ minWidth: 720, flex: 1 }}>
-                <Row header cells={['', ...PLANS.map((p) => p.name)]} />
-                {groups.map((g) => (
-                  <View key={g}>
-                    <View style={{ paddingHorizontal: space.md, paddingTop: space.lg, paddingBottom: space.xs }}>
-                      <Text variant="micro" tone="faint">
-                        {g.toUpperCase()}
-                      </Text>
-                    </View>
-                    {FEATURES.filter((f) => f.group === g).map((f) => (
-                      <FeatureRow key={f.label} f={f} />
-                    ))}
-                  </View>
+            {/* On a phone the four plans sit under each feature, so all of them are on screen. A table that scrolls
+                sideways showed only the free column, and read as if Sepia did nothing. */}
+            {wide ? <PlanNames /> : null}
+            {groups.map((g) => (
+              <View key={g}>
+                <View style={{ paddingHorizontal: space.md, paddingTop: space.lg, paddingBottom: space.xs }}>
+                  <Text variant="micro" tone="faint">
+                    {g.toUpperCase()}
+                  </Text>
+                </View>
+                {wide ? null : <PlanNames />}
+                {FEATURES.filter((f) => f.group === g).map((f) => (
+                  <FeatureRow key={f.label} f={f} wide={wide} />
                 ))}
               </View>
-            </ScrollView>
+            ))}
           </Card>
         </View>
 
@@ -292,11 +292,29 @@ function Row({ cells, header, strong }: { cells: string[]; header?: boolean; str
   )
 }
 
-function FeatureRow({ f }: { f: Feature }) {
+/** The plan names over their columns. */
+function PlanNames() {
+  const { c } = useTheme()
+  const { wide } = useLayout()
+  return (
+    <View style={[styles.row, { borderColor: c.line, backgroundColor: c.sunken }]}>
+      {wide ? <View style={[styles.cell, styles.first]} /> : null}
+      {PLANS.map((p) => (
+        <View key={p.id} style={[styles.cell, !wide && styles.narrow, { alignItems: 'center' }]}>
+          <Text variant="caption" tone="muted" center>
+            {p.name}
+          </Text>
+        </View>
+      ))}
+    </View>
+  )
+}
+
+function FeatureRow({ f, wide }: { f: Feature; wide: boolean }) {
   const { c } = useTheme()
   return (
-    <View style={[styles.row, { borderColor: c.line }]}>
-      <View style={[styles.cell, styles.first, { flexDirection: 'row', justifyContent: 'flex-start', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }]}>
+    <View style={[wide ? styles.row : { borderTopWidth: StyleSheet.hairlineWidth * 2 }, { borderColor: c.line }]}>
+      <View style={[wide ? [styles.cell, styles.first] : { paddingTop: space.md, paddingHorizontal: space.md }, { flexDirection: 'row', justifyContent: 'flex-start', gap: space.sm, alignItems: 'center', flexWrap: 'wrap' }]}>
         <Text variant="callout">{f.label}</Text>
         {f.soon && (
           <View style={{ backgroundColor: c.sunken, borderRadius: radius.sm, paddingHorizontal: 6, paddingVertical: 1 }}>
@@ -306,11 +324,13 @@ function FeatureRow({ f }: { f: Feature }) {
           </View>
         )}
       </View>
-      {PLANS.map((p) => (
-        <View key={p.id} style={[styles.cell, { alignItems: 'center' }]}>
-          <Mark value={f.plans[p.id]} />
-        </View>
-      ))}
+      <View style={wide ? { flex: PLANS.length, flexDirection: 'row' } : { flexDirection: 'row' }}>
+        {PLANS.map((p) => (
+          <View key={p.id} accessible accessibilityLabel={`${p.name}: ${typeof f.plans[p.id] === 'string' ? f.plans[p.id] : f.plans[p.id] ? 'included' : 'not included'}`} style={[styles.cell, !wide && styles.narrow, { alignItems: 'center' }]}>
+            <Mark value={f.plans[p.id]} />
+          </View>
+        ))}
+      </View>
     </View>
   )
 }
@@ -330,4 +350,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth * 2 },
   cell: { flex: 1, paddingVertical: space.md, paddingHorizontal: space.md, justifyContent: 'center' },
   first: { flex: 2.4 },
+  narrow: { paddingHorizontal: 4, paddingVertical: 10 },
 })

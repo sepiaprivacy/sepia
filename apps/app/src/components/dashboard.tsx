@@ -6,7 +6,9 @@ import Animated, { FadeOut, useAnimatedStyle, useReducedMotion, useSharedValue, 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, queryKeys, type ActivityItem, type Dashboard, type RequestRow, type Task } from '../api'
 import { haptics } from '../lib/haptics'
-import { relative, shortDate, time } from '../lib/format'
+import { brandName, relative, shortDate, time } from '../lib/format'
+import { optionLabel } from '../lib/words'
+import { useDependentName } from '../profile/ProfileProvider'
 import { useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { Text } from './Text'
@@ -75,6 +77,7 @@ export function TaskCard({ task }: { task: Task }) {
   // The complaint card: the packet is a file to read and file with the regulator. Sepia never files it.
   const packet = useMutation({ mutationFn: () => api.complaintPacket(task.id) })
   const color = c.group.needs_you
+  const dependent = useDependentName()
   // "MyLife won't remove you without your birth year. Add it?": the answer is the detail itself, in the details form.
   const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
   const open = () => router.push(`/task/${task.id}`)
@@ -107,7 +110,7 @@ export function TaskCard({ task }: { task: Task }) {
                 key={opt ?? 'ack'}
                 size="sm"
                 variant={i === 0 && !addDetail && task.kind !== 'complaint' ? 'primary' : 'secondary'}
-                label={opt ?? 'Got it'}
+                label={opt ? optionLabel(opt, dependent) : 'Got it'}
                 loading={resolve.isPending && picked === (opt ?? 'ok')}
                 disabled={resolve.isPending}
                 onPress={() => resolve.mutate(opt)}
@@ -151,7 +154,7 @@ export function RequestRowItem({ row }: { row: RequestRow }) {
     >
       <View style={{ flex: 1, gap: 2 }}>
         <Text variant="bodyStrong" numberOfLines={1}>
-          {row.broker}
+          {brandName(row.broker)}
         </Text>
         <Text variant="caption" tone="faint" numberOfLines={1}>
           {row.site || row.ref}

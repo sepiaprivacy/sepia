@@ -106,9 +106,9 @@ export function Chip({ label, icon, tone = 'neutral' }: { label: string; icon?: 
   const { c } = useTheme()
   const color = { neutral: c.muted, good: c.group.removed, warn: c.warn, bad: c.danger }[tone]
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.sm, borderWidth: 1, borderColor: c.line, paddingHorizontal: 10, minHeight: 28, backgroundColor: c.surface, alignSelf: 'flex-start' }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.sm, borderWidth: 1, borderColor: c.line, paddingHorizontal: 10, minHeight: 28, backgroundColor: c.surface, alignSelf: 'flex-start', maxWidth: '100%' }}>
       {icon ? <Ionicons name={icon} size={13} color={color} /> : <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
-      <Text variant="caption" tone="muted" numberOfLines={1}>
+      <Text variant="caption" tone="muted" numberOfLines={1} style={{ flexShrink: 1 }}>
         {label}
       </Text>
     </View>
@@ -167,7 +167,7 @@ export function StackBar({ counts, height = 10, onPick }: { counts: Partial<Reco
   return (
     <View style={{ flexDirection: 'row', height, gap: 2, borderRadius: height, overflow: 'hidden' }} accessibilityLabel={GROUPS.filter((g) => counts[g.id]).map((g) => `${g.label} ${counts[g.id]}`).join(', ')}>
       {GROUPS.filter((g) => counts[g.id]).map((g) => (
-        <Pressable key={g.id} onPress={onPress(onPick, g.id)} style={{ flex: counts[g.id], backgroundColor: c.group[g.id] }} accessibilityLabel={`${g.label}: ${counts[g.id]}`} role="button" />
+        <Pressable key={g.id} onPress={onPress(onPick, g.id)} style={{ flex: counts[g.id], minWidth: 4, backgroundColor: c.group[g.id] }} accessibilityLabel={`${g.label}: ${counts[g.id]}`} role="button" />
       ))}
     </View>
   )
@@ -330,9 +330,10 @@ const isText = (node: ReactNode): boolean => typeof node === 'string' || typeof 
 export function Notice({ children, icon = 'information-circle-outline', tone = 'brand', action }: { children: ReactNode; icon?: IconName; tone?: 'brand' | 'warn' | 'danger'; action?: ReactNode }) {
   const { c } = useTheme()
   const fg = { brand: c.brand, warn: c.warn, danger: c.danger }[tone]
-  const bg = { brand: c.brandSoft, warn: c.sunken, danger: c.dangerSoft }[tone]
+  // Outlined, not filled: its button is filled in the same quiet tone and would disappear on it.
+  const bg = { brand: c.brandSoft, warn: c.surface, danger: c.dangerSoft }[tone]
   return (
-    <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start', padding: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, backgroundColor: bg }} role={tone === 'danger' ? 'alert' : undefined}>
+    <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'flex-start', padding: space.md, paddingHorizontal: space.lg, borderRadius: radius.md, borderWidth: 1, borderColor: tone === 'warn' ? c.lineStrong : bg, backgroundColor: bg }} role={tone === 'danger' ? 'alert' : undefined}>
       <Ionicons name={icon} size={20} color={fg} style={{ marginTop: 2 }} />
       <View style={{ flex: 1, gap: space.sm }}>
         {isText(children) ? <Text variant="callout">{children}</Text> : children}

@@ -37,7 +37,9 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
           </>
         )}
         <Text variant="caption" tone="faint">
-          The audit is free. It searches people-search sites for your name and place. No letter or opt-out is sent until you approve it.
+          {who.dep
+            ? `The audit is free. It searches people-search sites for ${who.first}'s name and place. No letter or opt-out is sent until you approve it.`
+            : 'The audit is free. It searches people-search sites for your name and place. No letter or opt-out is sent until you approve it.'}
         </Text>
       </View>
     </Step>

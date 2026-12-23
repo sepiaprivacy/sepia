@@ -69,6 +69,8 @@ export default function AuthorizationScreen() {
   const d = doc.data
   const signer = d?.signerName ?? ''
   const matches = !!signer && norm(typed) === norm(signer)
+  // A managed adult said stop, from their own link: the API takes no signature until they allow it again.
+  const stopped = me.data?.customer?.stoppedByPersonAt != null
   const whose = them ? `${them}'s` : 'your'
 
   const askRevoke = async () => {
@@ -123,11 +125,13 @@ export default function AuthorizationScreen() {
           ) : d ? (
             <>
               <Notice tone={d.revokedAt ? 'warn' : 'brand'} icon={d.revokedAt ? 'hand-left-outline' : 'information-circle-outline'}>
-                {d.revokedAt
+                {stopped
+                  ? `${them ?? 'The person this profile is about'} asked Sepia to stop on ${longDate(me.data!.customer!.stoppedByPersonAt)}, so the authorization is withdrawn. Nothing is sent, submitted or searched in ${whose} name. Only ${them ?? 'they'} can allow it again, from the private link Sepia emailed them. After that you can sign here again.`
+                  : d.revokedAt
                   ? `The authorization was withdrawn on ${longDate(d.revokedAt)}. Nothing is sent, submitted or searched in ${whose} name. Sign below to start again.`
                   : 'No authorization is signed yet. Nothing is sent in your name until one is.'}
               </Notice>
-              {signer ? (
+              {stopped ? null : signer ? (
                 <Card style={{ gap: space.md }}>
                   <Text variant="bodyStrong">Sign {d.revokedAt ? 'a new authorization' : 'the authorization'}</Text>
                   <View style={{ borderRadius: radius.md, backgroundColor: c.sunken, padding: space.md }}>

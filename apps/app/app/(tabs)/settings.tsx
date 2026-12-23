@@ -21,9 +21,11 @@ import { useBilling } from '../../src/billing/useBilling'
 import { EmailList } from '../../src/profile/EmailList'
 import { longDate } from '../../src/lib/format'
 import { DetailsForm } from '../../src/profile/DetailsForm'
+import { placeFor } from '../../src/onboarding/places'
 import { clearAllOnboarding } from '../../src/onboarding/state'
 import { config, familiesEnabled } from '../../src/lib/config'
 import { noLettersEmailWarning } from '../../src/lib/format'
+import { householdLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { enablePush } from '../../src/lib/push'
 import { useTheme, type SchemePref } from '../../src/theme/ThemeProvider'
@@ -56,6 +58,7 @@ export default function Settings() {
   const noLettersEmail = noLettersEmailWarning(customer, viewingName ?? undefined)
   const paused = customer?.status === 'paused' || dash.data?.agent.status === 'paused'
   const revoked = customer?.authorizationRevokedAt != null
+  const stopped = customer?.stoppedByPersonAt != null
   const hosted = config.mode !== 'self'
 
   const toggle = useMutation({
@@ -74,7 +77,7 @@ export default function Settings() {
   return (
     <Screen title="Settings" width="column" top={<ViewingBanner />}>
       <Section title={viewingName ? `${viewingName}'s profile` : 'You'}>
-        <Row icon="person-outline" label={customer?.legalName ?? 'No name yet'} detail={[customer?.city, law ? `${law.place} · ${law.binding ? law.short : 'no privacy law on file'}` : null].filter(Boolean).join(' · ') || undefined} />
+        <Row icon="person-outline" label={customer?.legalName ?? 'No name yet'} detail={[customer?.city, law ? `${placeFor(customer?.jurisdiction, customer?.region)?.label ?? law.place} · ${law.binding ? law.short : 'no privacy law on file'}` : null].filter(Boolean).join(' · ') || undefined} />
         {customer?.legalName ? <Button label="Edit name or place" size="sm" variant="secondary" icon="create-outline" onPress={() => router.push('/edit-profile')} style={{ alignSelf: 'flex-start' }} /> : null}
         <Disclosure field={['legalName', 'place', 'jurisdiction']} />
         {viewingName ? (
@@ -90,7 +93,7 @@ export default function Settings() {
         <Section title="Family">
           {household ? (
             <>
-              <Row icon="people-outline" label={household.name} detail={`${household.members.filter((m) => m.status === 'active').length} protected${household.members.some((m) => m.status === 'invited') ? ` · ${household.members.filter((m) => m.status === 'invited').length} invited` : ''}${household.removed?.length ? ` · ${household.removed.length} removed, data still held` : ''}`} />
+              <Row icon="people-outline" label={household.name} detail={`${householdLine(household.members)}${household.removed?.length ? ` · ${household.removed.length} removed, data still held` : ''}`} />
               <Button label="Manage family" variant="secondary" size="sm" icon="arrow-forward" onPress={() => router.push('/family')} style={{ alignSelf: 'flex-start' }} />
             </>
           ) : (
@@ -106,9 +109,11 @@ export default function Settings() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
           <Ionicons name={paused ? 'pause-circle-outline' : 'play-circle-outline'} size={24} color={paused ? c.warn : c.group.removed} />
           <View style={{ flex: 1 }}>
-            <Text variant="bodyStrong">{revoked ? 'Stopped: authorization withdrawn' : paused ? 'Paused' : 'Working'}</Text>
+            <Text variant="bodyStrong">{stopped ? `Stopped by ${viewingName ?? 'them'}` : revoked ? 'Stopped: authorization withdrawn' : paused ? 'Paused' : 'Working'}</Text>
             <Text variant="caption" tone="muted">
-              {revoked
+              {stopped
+                ? `Nothing is sent or searched until ${viewingName ?? 'they'} allows it again, from the private link Sepia emailed them.`
+                : revoked
                 ? 'Nothing is sent or searched until a new authorization is signed.'
                 : paused
                   ? 'No letters, replies or forms until you resume. Brokers may still answer what was sent.'
@@ -143,12 +148,14 @@ export default function Settings() {
             detail={
               customer?.authorizedAt
                 ? `What lets Sepia act in ${viewingName ? `${viewingName}'s` : 'your'} name. Read the exact text you signed, or withdraw it: that stops all new work.`
-                : revoked
+                : stopped
+                  ? 'Nothing is sent, submitted or searched. You can sign again after they allow it.'
+                  : revoked
                   ? 'Nothing is sent, submitted or searched. Sign a new one to start again.'
                   : 'Nothing is sent in your name until it is signed.'
             }
           />
-          <Button label={customer?.authorizedAt ? 'Read or withdraw' : 'Read and sign'} size="sm" variant="secondary" icon="arrow-forward" onPress={() => router.push('/authorization')} style={{ alignSelf: 'flex-start' }} />
+          <Button label={customer?.authorizedAt ? 'Read or withdraw' : stopped ? 'See the history' : 'Read and sign'} size="sm" variant="secondary" icon="arrow-forward" onPress={() => router.push('/authorization')} style={{ alignSelf: 'flex-start' }} />
         </Section>
       ) : null}
 

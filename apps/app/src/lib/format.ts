@@ -1,14 +1,7 @@
 import type { Group } from '@sepia/contracts'
 
-/** "BeenVerified, LLC and its subsidiaries and affiliates" -> "BeenVerified". */
-export function brandName(name: string): string {
-  const cut = name
-    .replace(/\s+and its (subsidiaries|affiliates).*$/i, '')
-    .replace(/,?\s+(LLC|L\.L\.C\.|Inc\.?|Incorporated|Corp\.?|Corporation|Ltd\.?|Limited|LP|L\.P\.|Co\.|Company|Holdings|Technologies|sp\. z o\.o\.)\b\.?/gi, '')
-    .replace(/[,\s]+$/, '')
-    .trim()
-  return cut || name
-}
+/** The name people know a company by (core), for screens. Letters and the request page use the legal one. */
+export { shortName as brandName } from '@sepia/core'
 
 export function firstName(legalName: string | null | undefined): string {
   return (legalName ?? '').trim().split(/\s+/)[0] ?? ''
@@ -37,6 +30,15 @@ export function relative(at: number | null | undefined, now = Date.now()): strin
 export function shortDate(at: number | null | undefined): string {
   if (!at) return '—'
   return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+/**
+ * The day an answer is due. Letters state it as a UTC date ("by 2027-02-06"), so it is shown as that same day: in the
+ * evening in the US, local time would name the day before.
+ */
+export function dueDate(at: number | null | undefined): string {
+  if (!at) return '—'
+  return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
 export function longDate(at: number | null | undefined): string {

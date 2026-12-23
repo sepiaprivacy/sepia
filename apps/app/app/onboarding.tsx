@@ -47,14 +47,14 @@ export default function OnboardingRoute() {
       const done = server === 'done' && !isFinishing(local, kind)
       let start: Partial<OnboardingData> = local ?? {}
       if (!local && customer && server && server !== 'profile') {
-        start = { step: stepForServer(server, kind), legalName: customer.legalName ?? '', jurisdiction: customer.jurisdiction, city: customer.city ?? '' }
+        start = { step: stepForServer(server, kind), legalName: customer.legalName ?? '', jurisdiction: customer.jurisdiction, region: customer.region, city: customer.city ?? '' }
       }
       // Came back to carry on after keeping the audit only: pick up where removal starts.
       if (local?.completed && local.auditOnly) start = { ...local, completed: false, auditOnly: false, step: 'agent' }
       // What the server has saved wins over what was typed on this device.
       if (customer?.legalName) start.legalName = customer.legalName
       else if (!start.legalName) start.legalName = (dependent ? viewing?.name : null) ?? ''
-      if (customer?.jurisdiction) start.jurisdiction = customer.jurisdiction
+      if (customer?.jurisdiction) Object.assign(start, { jurisdiction: customer.jurisdiction, region: customer.region })
       if (!start.plan && intent) start.plan = intent === 'audit' ? 'free' : intent === 'family' ? 'family' : 'sepia'
       setInitial({ for: activeId, data: start, done })
     })
