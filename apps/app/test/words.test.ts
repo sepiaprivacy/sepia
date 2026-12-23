@@ -20,7 +20,8 @@ describe('"Needs you" on the dashboard', () => {
     const cards = [{ ref: 'a' }, { ref: 'b' }, { ref: 'c' }, { ref: null }]
     expect(needsYouNote(cards)).toBe('questions below: 3 about a company, 1 about something else')
     expect(needsYouNote(cards.slice(0, 2))).toBe('one company each, questions below')
-    expect(needsYouNote([{ ref: null }])).toBe('see the questions below')
+    expect(needsYouNote([{ ref: null }])).toBe('see the question below')
+    expect(needsYouNote([{ ref: null }, { ref: null }])).toBe('see the questions below')
     expect(needsYouNote([{ ref: 'a' }])).toBe('one company, question below')
     expect(needsYouNote([])).toBe('nothing right now')
   })

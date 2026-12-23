@@ -295,7 +295,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
   })
 
   it('email: the first confirmed deletion once, and a weekly summary that keeps "no data held" apart', async () => {
-    const digest = () => mailTo('jordan@example.com', /progress this week/)
+    const digest = () => mailTo('jordan@example.com', /progress with Sepia Privacy this week/)
     const milestone = () => mailTo('jordan@example.com', /confirmed it deleted/)
     const now = Date.now()
     // A child with requests of their own is part of the guardian's summary, without their name.
