@@ -189,18 +189,23 @@ async function refresh(deps: Deps, userId: string, now: number): Promise<void> {
   // A broker whose reply is held for the operator has answered: nobody is invited to complain about it until the
   // sender is decided. Approved, the reply is applied; rejected, the request comes back here.
   const held = atEnd.length ? await store.heldRefs(userId) : new Set<string>()
-  const ready = atEnd.filter((r) => !held.has(r.ref))
   const customer = await store.getCustomer(userId)
   if (!customer?.legalName) return
   const openTasks = new Set((await store.listTasks(userId, 'open')).map((t) => t.id))
   // The person answered a packet's card and that answer is not applied yet: the route closes the card first and
   // applies the answer after, and this refresh can run in between. Apply it here, so the answer is never lost to a
   // second card. Whoever comes second finds the packet settled.
+  let settled = false
   for (const p of all) {
     if (p.status !== 'ready' || !p.taskId || openTasks.has(p.taskId)) continue
     const card = await store.taskAnswer(userId, p.taskId)
-    if (card?.status === 'done') await settle(deps, userId, p, card.answer, now)
+    if (card?.status !== 'done') continue
+    await settle(deps, userId, p, card.answer, now)
+    settled = true
   }
+  // "I filed it" has just closed requests: read them again, or they would go straight into a second packet.
+  const waiting = settled ? (await store.listRequests(userId)).filter((r) => r.state === 'complaint_ready') : atEnd
+  const ready = waiting.filter((r) => !held.has(r.ref))
   const packets = await store.listComplaints(userId)
   const open = packets.filter((p) => p.status === 'ready')
 

@@ -168,7 +168,6 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
 
     // "Stop everything": stopped at once, the authorization signed for them withdrawn and recorded as withdrawn, and
     // the people who manage them are told.
-    const turnsBefore = h.agent.calls.filter((c) => c.userId === rosa).length
     const scanBefore = (await h.deps.store.latestScan(rosa))?.id ?? null
     const stopped = (await h.callAs<SharedView>(null, 'POST', '/api/shared/stop', { token: linkToken })).json
     expect(stopped).toMatchObject({ status: 'paused', stoppedAt: expect.any(Number), authorization: null })
@@ -183,6 +182,9 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     expect((await h.callAs<SharedView>(null, 'POST', '/api/shared/stop', { token: linkToken })).json.stoppedAt).toBe(stopped.stoppedAt)
     expect((await h.deps.store.listAuthorizationRecords(rosa)).map((r) => r.kind)).toEqual(['signed', 'revoked'])
 
+    // Counted once the stop stands: a turn that began just before it may still have been starting.
+    await new Promise((r) => setTimeout(r, 300))
+    const turnsBefore = h.agent.calls.filter((c) => c.userId === rosa).length
     // It is the person's stop, not a pause. The one who manages them cannot undo it: not by resuming, not by signing
     // for them again, not by a name change that carries a signature, and nothing can be started in their name.
     const refused = { status: 409, json: { error: 'stopped_by_person', message: expect.stringMatching(/Only they can allow it again/) } }

@@ -208,8 +208,7 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     expect((await h.call('POST', '/api/push-token', { token: 'short', platform: 'ios' })).status).toBe(400)
     expect((await h.call('POST', '/api/push-token', { token: 'ExponentPushToken[xyz123]', platform: 'ios' })).json).toEqual({ ok: true })
     const taskId = await h.deps.store.addTask(userId, { ref: null, kind: 'question', title: 'Use your old address?', body: 'A broker asks.', options: ['Yes', 'No'] })
-    await new Promise((r) => setTimeout(r, 50))
-    expect(pushes).toHaveLength(1)
+    await vi.waitFor(() => expect(pushes).toHaveLength(1), 5000)
     expect(pushes[0]!.url).toBe('https://exp.host/--/api/v2/push/send')
     // What leaves for Expo, Apple and Google is the same fixed, generic text for every task: nothing of the task itself.
     expect(pushes[0]!.body[0]).toEqual({ to: 'ExponentPushToken[xyz123]', title: 'Sepia', body: 'Something in your account needs you.', sound: 'default', data: { taskId, ref: null, kind: 'question' } })
