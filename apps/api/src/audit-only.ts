@@ -14,7 +14,7 @@ import type { BrowserClient, MailDriver, SearchRequest } from '@sepia/contracts'
 /** What a route answers when it is asked to start something this mode does not do. */
 export const AUDIT_ONLY_REFUSAL = {
   error: 'audit_only',
-  message: 'Sepia is running as an audit only: it sends and submits nothing. To turn on removal, add a mailbox and a model to .env and start it with scripts/dev.sh --self. Your data stays.',
+  message: 'Sepia is running as an audit only: it sends and submits nothing. To turn on removal, add a mailbox and a model to .env and start it with scripts/dev.sh --self --own-browser (or --self for the browser inside Docker). Your data stays.',
 } as const
 
 /** How a sentence about removal ends in this mode: "Sepia asks them to remove it once you ...". */

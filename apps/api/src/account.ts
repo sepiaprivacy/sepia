@@ -24,7 +24,7 @@
 
 import { DeleteAccountInput, EXPORTS_PER_HOUR, type AccountDeleted } from '@sepia/contracts'
 import { law, type JurisdictionId } from '@sepia/core'
-import type { DeletionCounts, StoredMessage } from '@sepia/db'
+import { isHidden, type DeletionCounts, type StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { subscriptionNotice } from './billing.ts'
 import type { Vars } from './tenancy.ts'
@@ -418,6 +418,8 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         reasons: l.reasons,
         status: l.status,
         youSaidItIsYou: l.approved,
+        // Not shown in the app: the details above say it is somebody else. Deleted by the next scan.
+        ruledOutByYourDetails: isHidden(l),
         needs: l.needs,
         firstSeen: iso(l.firstSeenAt),
         lastSeen: iso(l.lastSeenAt),

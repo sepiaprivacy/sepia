@@ -63,6 +63,13 @@ export interface ListingDetails {
   reasons: string[]
   /** How strongly it fits (`core.matchListing`): the order listings are shown in. Absent on records made before it was kept. */
   score?: number
+  /** The scan that read it knew that many people share the name: a later judgement, with fewer listings to go by, keeps to that. */
+  commonName?: boolean
+  /**
+   * A detail the person gave says this is somebody else. Not shown, not asked and not counted (`isHidden`), but kept
+   * until the next scan of its site or `expireUnanswered`: a detail typed wrong and then corrected brings it back.
+   */
+  ruledOut?: boolean
   /**
    * Only on a listing the customer said is not them: keyed digests of the phones and relatives it showed. They cannot
    * be read back; they only let another listing that shows the same phone or relative be recognised (`personKeys`).
@@ -78,6 +85,9 @@ export interface PersonKeys {
 
 /** The sentence left in an "Is this you?" card once it is answered or expires. The listing's details are not kept there. */
 export const ANSWERED_QUESTION_BODY = 'This question is closed. The listing it showed is not kept here.'
+
+/** Ruled out by the person's details, and not answered since: shown and counted nowhere. */
+export const isHidden = (l: Pick<ListingRecord, 'ruledOut' | 'status' | 'approved'>): boolean => !!l.ruledOut && l.status === 'found' && !l.approved
 
 export interface ListingRecord extends ListingDetails {
   id: string
@@ -186,8 +196,13 @@ export interface PeopleSearchStore {
    * and `reasons` in place of the old ones. Its opt-out history stays.
    */
   reopenListing(userId: string, id: string, reasons: string[]): Promise<void>
-  /** A new judgement of a listing nobody answered yet, from the facts it already showed. */
+  /** A new judgement of a listing nobody answered yet, from the facts it already showed. One that was ruled out is back. */
   judgeListing(userId: string, id: string, j: { verdict: Exclude<MatchVerdict, 'no'>; score: number; reasons: string[] }): Promise<void>
+  /**
+   * The person's details say these unanswered listings are somebody else's: hides them (`ListingDetails.ruledOut`) and
+   * closes their question. Returns how many.
+   */
+  ruleOut(userId: string, ids: readonly string[]): Promise<number>
   /**
    * Deletes listings nobody answered that turned out to be somebody else's, with their screenshots and their question.
    * One that was answered or approved meanwhile stays. Returns how many went.
@@ -280,6 +295,8 @@ export function createPeopleSearchStore(
       phones: d.phones,
       reasons: d.reasons,
       ...(d.score !== undefined ? { score: d.score } : {}),
+      ...(d.commonName ? { commonName: true } : {}),
+      ...(d.ruledOut ? { ruledOut: true } : {}),
       ...(d.notMine ? { notMine: d.notMine } : {}),
       verdict: row.verdict,
       status: row.status as ListingStatus,
@@ -325,15 +342,26 @@ export function createPeopleSearchStore(
   async function scrubListingQuestion(userId: string, taskId: string) {
     await db.update(tasks).set({ body: cipher.encrypt(ANSWERED_QUESTION_BODY) }).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId), eq(tasks.kind, 'confirm_listing')))
   }
-  /** What goes with a deleted "possibly you" listing: its screenshots, and its question with what that said about the person. */
+  /** Closes a listing's "Is this you?" unanswered, with what it said about the person. */
+  async function closeQuestion(userId: string, taskId: string) {
+    await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId), eq(tasks.status, 'open')))
+    await scrubListingQuestion(userId, taskId)
+  }
+  /** What goes with a deleted "possibly you" listing: its screenshots and its question. */
   async function cleanUp(gone: readonly { id: string; userId: string; taskId: string | null }[]) {
     for (const g of gone) {
       if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
-      if (!g.taskId) continue
-      await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, g.userId), eq(tasks.id, g.taskId), eq(tasks.status, 'open')))
-      await scrubListingQuestion(g.userId, g.taskId)
+      if (g.taskId) await closeQuestion(g.userId, g.taskId)
     }
     return gone.length
+  }
+  /** Rewrites the facts and verdict of a listing nobody answered. One answered or approved meanwhile stays as it is: false. */
+  async function rejudge(userId: string, lid: string, verdict: Exclude<MatchVerdict, 'no'>, patch: Partial<ListingDetails>): Promise<boolean> {
+    const open = and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid), eq(peopleSearchListings.status, 'found'), isNull(peopleSearchListings.approvedAt))
+    const [row] = await db.select({ details: peopleSearchListings.details }).from(peopleSearchListings).where(open)
+    if (!row) return false
+    const details = encJson({ ...decJson<ListingDetails>(row.details), ...patch })
+    return (await db.update(peopleSearchListings).set({ details, verdict, updatedAt: now() }).where(open).returning({ k: peopleSearchListings.id })).length > 0
   }
   const goneFields = { id: peopleSearchListings.id, userId: peopleSearchListings.userId, taskId: peopleSearchListings.taskId }
   async function getListing(userId: string, lid: string) {
@@ -597,13 +625,18 @@ export function createPeopleSearchStore(
       return cleanUp(gone)
     },
     async judgeListing(userId, lid, j) {
-      const l = await getListing(userId, lid)
-      if (!l || l.status !== 'found' || l.approved) return
-      const details: ListingDetails = { name: l.name, age: l.age, locations: l.locations, relatives: l.relatives, phones: l.phones, reasons: j.reasons, score: j.score }
-      await db
-        .update(peopleSearchListings)
-        .set({ details: encJson(details), verdict: j.verdict, updatedAt: now() })
-        .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid), eq(peopleSearchListings.status, 'found'), isNull(peopleSearchListings.approvedAt)))
+      await rejudge(userId, lid, j.verdict, { reasons: j.reasons, score: j.score, ruledOut: undefined })
+    },
+    async ruleOut(userId, ids) {
+      let n = 0
+      for (const lid of ids) {
+        // `possible`, whatever it was: expireUnanswered then deletes it if no scan does.
+        if (!(await rejudge(userId, lid, 'possible', { ruledOut: true }))) continue
+        const l = await getListing(userId, lid)
+        if (l?.taskId) await closeQuestion(userId, l.taskId)
+        n++
+      }
+      return n
     },
     async dropUnanswered(userId, ids) {
       if (!ids.length) return 0

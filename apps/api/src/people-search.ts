@@ -28,7 +28,7 @@ import {
   type SearchResult,
 } from '@sepia/contracts'
 import { domainMatches, domainOf, isCommonName, matchListing, missingBirthDetail, sameRecord, type MatchProfile, type MatchResult } from '@sepia/core'
-import { normalizeListingUrl, ProfileGoneError, type ListingRecord, type SiteQuery } from '@sepia/db'
+import { isHidden, normalizeListingUrl, ProfileGoneError, type ListingRecord, type SiteQuery } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { mayAct, normName, startRefusal } from './authorization.ts'
 import { aboutThem, dependentName, withoutBirthYearAsk } from './about.ts'
@@ -217,10 +217,11 @@ async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRe
   return { ...res, costUsd: spent }
 }
 
-async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: MatchProfile; legalName: string; city: string | null; region: string | null; birthYear: number | null; hints: SearchHintsInput } | null> {
+/** What this profile's listings are matched against. `given`: with these details in place of the saved ones. */
+async function matchProfileFor(deps: Deps, userId: string, given?: SearchHintsInput): Promise<{ profile: MatchProfile; legalName: string; city: string | null; region: string | null; birthYear: number | null; hints: SearchHintsInput } | null> {
   const c = await deps.store.getCustomer(userId)
   if (!c?.legalName) return null
-  const hints = await deps.store.getSearchHints(userId)
+  const hints = given ?? (await deps.store.getSearchHints(userId))
   const phones = (hints.phones ?? []).filter((p): p is string => !!p)
   // A full date of birth, when given, stands in for the year.
   const birthYear = hints.birthYear ?? (hints.birthDate ? Number(hints.birthDate.slice(0, 4)) : null)
@@ -385,19 +386,20 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   // Ended before it began (the name changed while it was queued): the scan queued behind it does the work.
   const status = (await store.getScan(userId, scanId))?.status
   if (status !== 'queued' && status !== 'running') return
-  const who = await matchProfileFor(deps, userId)
+  let who = await matchProfileFor(deps, userId)
   const customer = await store.getCustomer(userId)
   if (!who || !customer || customer.status === 'paused' || customer.status === 'deleting') {
     await store.updateScan(userId, scanId, { status: 'failed', finishedAt: Date.now() })
     return
   }
+  const { legalName } = who
   // Out of the queue: "running too long" is counted from here, not from when it was queued.
   await store.updateScan(userId, scanId, { status: 'running', startedAt: Date.now() })
   /**
    * Asked before every site and before anything is kept: is this scan still wanted? Not when it was ended (a name
    * change does that, profile.ts) or when the name on the profile is no longer the one it searches for.
    */
-  const superseded = async () => (await store.getScan(userId, scanId))?.status !== 'running' || normName((await store.getCustomer(userId))?.legalName ?? '') !== normName(who.legalName)
+  const superseded = async () => (await store.getScan(userId, scanId))?.status !== 'running' || normName((await store.getCustomer(userId))?.legalName ?? '') !== normName(legalName)
   // Listings put back to "found" by a name change are asked about again when this name finds them too.
   const renamed = (await store.countEvents(userId, 'name_changed', 0)) > 0
   const mode = await store.peopleSearchMode(userId)
@@ -409,7 +411,9 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   /** Approved listings whose address now shows another person than the one approved (site and address -> listing id). */
   const changed = new Map<string, string>()
   let commonName: boolean | null = null
-  const names = [who.legalName, ...(who.profile.otherNames ?? [])]
+  /** Sites that answered this scan's search. */
+  const read = new Set<string>()
+  let names = [legalName, ...(who.profile.otherNames ?? [])]
   const person = { legalName: who.legalName, ...(who.city ? { city: who.city } : {}), ...(who.region ? { region: who.region } : {}) }
 
   /**
@@ -454,7 +458,10 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     if (res.outcome !== 'found' && res.outcome !== 'none') counts.errors++
     const plausible = gathered.filter((g) => g.site.id === site.id && g.match.verdict !== 'no').length
     await store.addSiteResult(userId, scanId, site.id, { outcome: res.outcome, candidates: plausible, notes: res.notes, finalUrl: res.finalUrl, screenshot: res.screenshot, queries, steps: res.steps, costUsd: spent, ...(res.reason ? { reason: res.reason } : {}) })
-    if (res.outcome === 'found' || res.outcome === 'none') await checkGone(site, new Set(found.keys()), variants[0]?.inputs)
+    if (res.outcome === 'found' || res.outcome === 'none') {
+      read.add(site.id)
+      await checkGone(site, new Set(found.keys()), variants[0]?.inputs)
+    }
     searched++
     await store.updateScan(userId, scanId, { sitesSearched: searched })
   }
@@ -485,6 +492,13 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
    * own pages showed), what the customer already answered, and the phones on listings known to be theirs.
    */
   async function judge() {
+    // The person may have given a birth year or a past city while the sites were read (setup asks for them right after
+    // the scan starts). Judged by what they told us by now, or the report would list people those details rule out.
+    const latest = await matchProfileFor(deps, userId)
+    if (latest && normName(latest.legalName) === normName(legalName)) {
+      who = latest
+      names = [legalName, ...(who.profile.otherNames ?? [])]
+    }
     const stored = await store.listListings(userId)
     const key = (siteId: string, url: string) => `${siteId}|${normalizeListingUrl(url)}`
     const rejected = stored.filter((l) => l.status === 'rejected')
@@ -567,18 +581,22 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
 
   async function keep() {
     let questions = MAX_QUESTIONS
+    const key = (siteId: string, url: string) => `${siteId}|${normalizeListingUrl(url)}`
     // Kept as "possibly you" by an earlier scan, and ruled out by what is known now: it no longer waits in the report.
-    const no = new Set(gathered.filter((g) => g.match.verdict === 'no').map((g) => `${g.site.id}|${normalizeListingUrl(g.listing.listingUrl)}`))
-    await store.dropUnanswered(userId, (await store.listListings(userId, ['found'])).filter((l) => unanswered(l) && no.has(`${l.siteId}|${normalizeListingUrl(l.listingUrl)}`)).map((l) => l.id))
+    // One the person's details had hidden goes for good too, unless this scan found it and it fits after all.
+    const verdicts = new Map(gathered.map((g) => [key(g.site.id, g.listing.listingUrl), g.match.verdict]))
+    const waiting = (await store.listListings(userId, ['found'])).filter(unanswered)
+    const hidden = new Set(waiting.filter(isHidden).map((l) => l.id))
+    await store.dropUnanswered(userId, waiting.filter((l) => (verdicts.get(key(l.siteId, l.listingUrl)) ?? (hidden.has(l.id) && read.has(l.siteId) ? 'no' : null)) === 'no').map((l) => l.id))
     const order = gathered.filter((g) => g.match.verdict !== 'no').sort((a, b) => Number(b.match.verdict === 'match') - Number(a.match.verdict === 'match') || b.match.score - a.match.score)
     for (const { site, listing: c, match } of order) {
-      const other = changed.get(`${site.id}|${normalizeListingUrl(c.listingUrl)}`)
+      const other = changed.get(key(site.id, c.listingUrl))
       if (other) await dropApproval(other, site)
       const up = await store.upsertListing(userId, {
         siteId: site.id,
         listingUrl: c.listingUrl,
         verdict: match.verdict as 'match' | 'possible',
-        details: { name: c.name, age: c.age, locations: c.locations, relatives: c.relatives, phones: c.phones, reasons: match.reasons, score: match.score },
+        details: { name: c.name, age: c.age, locations: c.locations, relatives: c.relatives, phones: c.phones, reasons: match.reasons, score: match.score, ...(commonName ? { commonName } : {}) },
         screenshot: c.screenshot,
         scanId,
         now,
@@ -589,7 +607,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
         await onListingSeen(deps, userId, site, up.listing, true, null, mode, now)
         continue
       }
-      const fresh = up.created || (renamed && up.listing.status === 'found' && !up.listing.approved && !up.listing.taskId)
+      const fresh = up.created || hidden.has(up.listing.id) || (renamed && up.listing.status === 'found' && !up.listing.approved && !up.listing.taskId)
       const ask = match.verdict === 'match' || questions > 0
       if (fresh && match.verdict === 'possible') questions--
       const seen = await onListingSeen(deps, userId, site, up.listing, fresh && ask, up.previous, mode, now)
@@ -658,14 +676,19 @@ function notMineCheck(store: Deps['store'], rejected: readonly ListingRecord[]) 
 const unanswered = (l: ListingRecord) => l.status === 'found' && !l.approved && !!l.name && !l.reasons.includes(OLD_NAME_REASON) && !l.reasons.includes(OTHER_PERSON_REASON)
 
 /**
- * The person added or changed a detail that tells namesakes apart: judge the listings waiting for an answer again, at
- * once, from the facts they already showed. No site is asked. The ones that now fit best move to the top, and the ones
- * a detail rules out (another age, say) are deleted with their question: they are other people's. Returns how many.
+ * The person added or changed a detail that tells namesakes apart (`before`: the details until now): judge the listings
+ * waiting for an answer again, at once, from the facts they already showed. No site is asked. The ones that now fit
+ * best move to the top. The ones a detail rules out (another age, say) are hidden with their question, and come back
+ * when it is corrected. Returns how many were ruled out.
+ *
+ * A scan saw more than what is stored: the namesakes it did not keep, an email address on a listing's own page. So each
+ * listing is judged with the old details and with the new ones, and changes only where the two differ: what a scan
+ * decided is never undone by judging with less.
  */
-export async function judgeAgain(deps: Deps, userId: string, now = Date.now()): Promise<number> {
+export async function judgeAgain(deps: Deps, userId: string, before: SearchHintsInput): Promise<number> {
   const { store } = deps
-  const who = await matchProfileFor(deps, userId)
-  if (!who) return 0
+  const [who, was] = [await matchProfileFor(deps, userId), await matchProfileFor(deps, userId, before)]
+  if (!who || !was || JSON.stringify(who.profile) === JSON.stringify(was.profile)) return 0
   const all = await store.listListings(userId)
   const open = all.filter(unanswered)
   if (!open.length) return 0
@@ -673,18 +696,40 @@ export async function judgeAgain(deps: Deps, userId: string, now = Date.now()): 
   const sharesNotMine = notMineCheck(store, all.filter((l) => l.status === 'rejected'))
   const bySite = new Map<string, SearchCandidate[]>()
   for (const l of all) bySite.set(l.siteId, [...(bySite.get(l.siteId) ?? []), { ...l, screenshot: null }])
-  const commonName = [who.legalName, ...(who.profile.otherNames ?? [])].some(isCommonName) || pagesShowManyNamesakes(who.profile, [...bySite.values()])
-  const profile: MatchProfile = { ...who.profile, linked: { phones: mine.flatMap((l) => l.phones), relatives: mine.flatMap((l) => l.relatives) } }
-  const out: string[] = []
-  for (const l of open) {
+
+  /** As a scan judges them (`judge` in runScan): each by itself, then once more with the links to the sure ones. */
+  const judgeWith = (profile: MatchProfile): Map<string, MatchResult> => {
+    const commonName = [profile.legalName, ...(profile.otherNames ?? [])].some(isCommonName) || open.some((l) => l.commonName) || pagesShowManyNamesakes(profile, [...bySite.values()])
     // The age was read when the listing was last seen, so it is compared with the age the person had then.
-    const m = matchListing(profile, l, { now: l.lastSeenAt, commonName, sharesNotMine: sharesNotMine(l) })
-    if (m.verdict === 'no') out.push(l.id)
-    else await store.judgeListing(userId, l.id, { verdict: m.verdict, score: m.score, reasons: m.reasons })
+    const one = (l: ListingRecord, linked?: MatchProfile['linked']) => matchListing({ ...profile, ...(linked ? { linked } : {}) }, l, { now: l.lastSeenAt, commonName, sharesNotMine: sharesNotMine(l) })
+    const out = new Map(open.map((l) => [l.id, one(l)]))
+    const sure = open.filter((l) => out.get(l.id)!.verdict === 'match' || (l.verdict === 'match' && out.get(l.id)!.verdict !== 'no'))
+    for (const l of open) {
+      if (out.get(l.id)!.verdict === 'match') continue
+      const known = [...mine, ...sure.filter((s) => s.id !== l.id)]
+      out.set(l.id, one(l, { phones: known.flatMap((k) => k.phones), relatives: known.flatMap((k) => k.relatives) }))
+    }
+    return out
   }
-  const dropped = await store.dropUnanswered(userId, out)
-  if (dropped) await store.addEvent(userId, { actor: 'system', kind: 'ps_ruled_out', ref: null, summary: `Your details ruled out ${dropped} listing${dropped === 1 ? '' : 's'} that ${dropped === 1 ? 'does' : 'do'} not fit you. ${dropped === 1 ? 'It was' : 'They were'} deleted here.`, data: { listings: dropped } })
-  return dropped
+  const [then, now] = [judgeWith(was.profile), judgeWith(who.profile)]
+  const no: string[] = []
+  for (const l of open) {
+    const [a, b] = [then.get(l.id)!, now.get(l.id)!]
+    if (b.verdict === 'no') {
+      if (a.verdict !== 'no' && !isHidden(l)) no.push(l.id)
+      continue
+    }
+    const same = a.verdict === b.verdict
+    // Nothing about it changed, or a scan that knew more judged it otherwise: as it was.
+    if (!isHidden(l) && same && (l.verdict !== b.verdict || JSON.stringify(a) === JSON.stringify(b))) continue
+    await store.judgeListing(userId, l.id, { verdict: b.verdict, score: b.score, reasons: b.reasons })
+    // It fits again. Its question was closed when it was hidden, so it is asked anew.
+    const site = isHidden(l) && l.taskId ? getSite(l.siteId) : undefined
+    if (site) await askIsThisYou(deps, userId, site, { ...l, ...b, verdict: b.verdict }, await store.peopleSearchMode(userId))
+  }
+  const ruledOut = await store.ruleOut(userId, no)
+  if (ruledOut) await store.addEvent(userId, { actor: 'system', kind: 'ps_ruled_out', ref: null, summary: `Your details ruled out ${ruledOut} listing${ruledOut === 1 ? '' : 's'} that ${ruledOut === 1 ? 'does' : 'do'} not fit you. ${ruledOut === 1 ? 'It is' : 'They are'} no longer shown.`, data: { listings: ruledOut } })
+  return ruledOut
 }
 
 interface Gathered {
@@ -766,7 +811,9 @@ async function consentProblem(deps: Deps, userId: string): Promise<string | null
  */
 async function whatFollows(deps: Deps, userId: string): Promise<string> {
   if (deps.env.auditOnly) return `Sepia kept your answer. Nothing was sent. It asks them to remove it ${TURN_ON_REMOVAL}.`
-  if (!mayAct(deps, await deps.store.getCustomer(userId))) return 'Your agent removes it once you sign the authorization.'
+  const customer = await deps.store.getCustomer(userId)
+  if (!mayAct(deps, customer)) return 'Your agent removes it once you sign the authorization.'
+  if (awaitsApproval(deps, customer)) return 'Your agent asks them to remove it once you approve the first letters.'
   return (await removalAccess(deps, userId)).removal ? 'Your agent is asking them to remove it.' : 'Your agent removes it once you choose a paid plan.'
 }
 
@@ -815,17 +862,38 @@ async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite,
       // Not signed for: fall through and ask, like any other listing.
     }
   }
-  if (!ask) return null
+  if (ask) await askIsThisYou(deps, userId, site, listing, mode)
+  return null
+}
+
+/** Puts the "Is this you?" question about a listing in the person's queue. */
+async function askIsThisYou(deps: Deps, userId: string, site: PeopleSearchSite, listing: ListingRecord, mode: PeopleSearchMode): Promise<void> {
   const where = listing.locations.slice(0, 2).join('; ')
-  const taskId = await store.addTask(userId, {
+  const taskId = await deps.store.addTask(userId, {
     ref: null,
     kind: 'confirm_listing',
     title: listing.verdict === 'match' ? `Found you on ${site.name}?` : `Is this you on ${site.name}?`,
     body: `${site.name} lists ${listing.name}${listing.age ? `, ${listing.age}` : ''}${where ? ` (${where})` : ''}. ${listing.reasons.slice(0, 3).join(' ')} ${mode === 'dry_run' ? 'This is a test run: nothing is sent to the site.' : `If it is you, we ask ${site.name} to remove it.`}`,
     options: [LISTING_ANSWERS.yes, LISTING_ANSWERS.no],
   })
-  await store.setListingTask(userId, listing.id, taskId)
-  return null
+  await deps.store.setListingTask(userId, listing.id, taskId)
+}
+
+/**
+ * Self mode has no authorization to sign, so approving the first letters is where the person says "go": until then no
+ * opt-out is sent either. A "Yes, that's me" given in an audit (AUDIT_ONLY), where nothing could be sent, must not turn
+ * into a request behind their back once the install becomes a full one.
+ */
+export const awaitsApproval = (deps: Deps, customer: { firstLettersApprovedAt: number | null } | null): boolean => deps.env.mode === 'self' && !customer?.firstLettersApprovedAt
+
+/** Listings the person said are theirs whose opt-out Sepia starts once they approve (self mode). Not those that need a step or a detail only they can give. */
+export async function optOutsAwaitingApproval(deps: Deps, userId: string): Promise<number> {
+  if (deps.env.auditOnly || !awaitsApproval(deps, await deps.store.getCustomer(userId)) || (await deps.store.peopleSearchMode(userId)) === 'dry_run') return 0
+  const hints = await deps.store.getSearchHints(userId)
+  return (await deps.store.listListings(userId, OPT_OUT_DUE)).filter((l) => {
+    const site = getSite(l.siteId)
+    return l.approved && !!site && !siteNeeds(site) && !missingBirthDetail(site, hints)
+  }).length
 }
 
 /**
@@ -836,7 +904,8 @@ export async function wakeAgentIfDue(deps: Deps, userId: string, mode?: PeopleSe
   mode ??= await deps.store.peopleSearchMode(userId)
   if (mode === 'dry_run') return
   // Nothing is submitted in a person's name before they sign: no turn is started (or paid for) until then.
-  if (!mayAct(deps, await deps.store.getCustomer(userId))) return
+  const customer = await deps.store.getCustomer(userId)
+  if (!mayAct(deps, customer) || awaitsApproval(deps, customer)) return
   // Opt-outs are removal: a paid plan's (the audit itself is free). Approved listings wait for the plan to start.
   if (!(await removalAccess(deps, userId)).removal || !(await allowRemoval(deps, userId)).ok) return
   const due = (await deps.store.listListings(userId, OPT_OUT_DUE)).filter((l) => l.approved)
@@ -904,6 +973,8 @@ export async function answerListing(deps: Deps, userId: string, listingId: strin
  */
 export async function forgetOldName(deps: Deps, userId: string): Promise<number> {
   const { store } = deps
+  // What the old name's details had already ruled out is nobody's question any more.
+  await store.dropUnanswered(userId, (await store.listListings(userId, ['found'])).filter(isHidden).map((l) => l.id))
   const all = await store.listListings(userId)
   const stale = all.filter((l) => NOT_SUBMITTED.includes(l.status))
   for (const l of stale) {
@@ -989,7 +1060,7 @@ export async function saveHints(deps: Deps, userId: string, input: SearchHintsIn
   await store.addEvent(userId, { actor: 'user', kind: 'ps_hints_saved', ref: null, summary: 'You updated the details that help recognize and remove your listings.' })
   const told = TELLING_DETAILS.some((k) => next[k] != null && JSON.stringify(next[k]) !== JSON.stringify(before[k] ?? null))
 
-  const ruledOut = await judgeAgain(deps, userId)
+  const ruledOut = await judgeAgain(deps, userId, before)
   const waiting = (await store.listListings(userId, ['manual'])).filter((l) => l.needs === 'birthYear' || l.needs === 'birthDate' || l.needs === 'pick')
   let resumed = 0
   for (const l of waiting) {
@@ -1101,7 +1172,8 @@ const strongestFirst = (a: ListingRecord, b: ListingRecord) => place(a) - place(
 
 export async function buildPeopleSearchReport(deps: Deps, userId: string): Promise<PeopleSearchReport> {
   const { store } = deps
-  const [mode, scan, results, listings, runs, customer, hints] = await Promise.all([store.peopleSearchMode(userId), store.latestScan(userId), store.latestSiteResults(userId), store.listListings(userId), store.listOptOutRuns(userId), store.getCustomer(userId), store.getSearchHints(userId)])
+  const [mode, scan, results, stored, runs, customer, hints] = await Promise.all([store.peopleSearchMode(userId), store.latestScan(userId), store.latestSiteResults(userId), store.listListings(userId), store.listOptOutRuns(userId), store.getCustomer(userId), store.getSearchHints(userId)])
+  const listings = stored.filter((l) => !isHidden(l))
   const about = dependentName(userId, customer?.legalName)
   const reason = (r: string) => aboutThem(hints.birthYear ? withoutBirthYearAsk(r) : r, about)
   const base = `${deps.env.publicUrl}/api/people-search`

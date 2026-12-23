@@ -21,7 +21,7 @@ import { removalAccess } from './billing.ts'
 import { noticeAccountChange } from './notices.ts'
 import { describeDevice, ipHint } from './device.ts'
 import { draftsFor, letterPreview, sendEmailConfirmation } from './onboarding.ts'
-import { forgetOldName, startScan } from './people-search.ts'
+import { forgetOldName, optOutsAwaitingApproval, startScan } from './people-search.ts'
 import type { Vars } from './tenancy.ts'
 import { BROKERS, brokerSite, buildMe } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -176,6 +176,7 @@ export async function firstLetters(deps: Deps, profileId: string): Promise<First
     emails: customer.knownEmails.filter((e) => e.verifiedAt != null && e.letters !== false).map((e) => e.address),
     unconfirmed: customer.knownEmails.filter((e) => e.verifiedAt == null && e.letters !== false).map((e) => e.address),
     removal: (await removalAccess(deps, profileId)).removal,
+    optOuts: await optOutsAwaitingApproval(deps, profileId),
   }
 }
 

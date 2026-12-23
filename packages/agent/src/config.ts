@@ -51,6 +51,8 @@ export interface AgentConfig {
    * (core `formVoice`). Always `consumer` with MODE=self: someone running Sepia for themself signed nothing.
    */
   voice: Voice
+  /** MODE=self: nothing is signed there, so approving the first letters is the go for people-search opt-outs too. */
+  optOutsNeedApproval: boolean
   /** AUTHORIZED_AGENT_NAME: the agent's name as the signed authorization gives it. Used only with the agent voice. */
   agentName: string
   openrouterApiKey: string | undefined
@@ -113,6 +115,7 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
     browserModelStrong: env.BROWSER_MODEL_STRONG?.trim() || undefined,
     browserQueueWaitSeconds: int(env.BROWSER_QUEUE_WAIT_SECONDS, 120, 0, 3600),
     voice: env.MODE?.trim().toLowerCase() !== 'self' && env.REQUEST_VOICE?.trim().toLowerCase() === 'agent' ? 'agent' : 'consumer',
+    optOutsNeedApproval: env.MODE?.trim().toLowerCase() === 'self',
     // The same name the letters give (core AGENT_NAME), unless the operator's signed authorization names another.
     agentName: env.AUTHORIZED_AGENT_NAME?.trim() || AGENT_NAME,
     openrouterApiKey: env.OPENROUTER_API_KEY?.trim() || undefined,

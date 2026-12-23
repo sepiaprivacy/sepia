@@ -17,10 +17,12 @@ import { TURN_ON_REMOVAL } from './audit-only.ts'
 import { mayAct, withdrawn } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
+import { awaitsApproval, optOutsAwaitingApproval } from './people-search.ts'
 import type { Vars } from './tenancy.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
+const plural = (n: number) => (n === 1 ? 'listing' : `${n} listings`)
 const AGENT_READS = 'Your agent reads your answer on its next run.'
 const httpsOnly = (url: string | null | undefined) => (url && /^https:\/\//i.test(url) ? url : null)
 
@@ -32,9 +34,10 @@ export interface CardContext {
   about: string | null
   /**
    * What still stands between "yes, that's me" and the opt-out. `withdrawn` and `person` (a managed adult said stop):
-   * the answer itself is refused until that changes. `plan`, `authorization` (never signed) and `audit_only`: it is kept. Null: nothing.
+   * the answer itself is refused until that changes. `plan`, `authorization` (never signed), `approval` (self mode: the
+   * first letters are not approved yet) and `audit_only`: it is kept. Null: nothing.
    */
-  missing: 'authorization' | 'withdrawn' | 'plan' | 'person' | 'audit_only' | null
+  missing: 'authorization' | 'withdrawn' | 'plan' | 'person' | 'audit_only' | 'approval' | null
   /**
    * The id of the newest mail that came in for a request (or for a people-search listing's `ps-…` ref). Looked up
    * per card that needs it, by id only: the dashboard is polled every half minute and must never read the mailbox.
@@ -49,11 +52,11 @@ export async function cardContext(deps: Deps, profileId: string): Promise<CardCo
     if (!found.has(ref)) found.set(ref, deps.store.latestInboundId(profileId, ref))
     return found.get(ref)!
   }
-  const missing = deps.env.auditOnly ? ('audit_only' as const) : customer?.stoppedByPersonAt != null ? ('person' as const) : withdrawn(deps, customer) ? ('withdrawn' as const) : !access.removal ? ('plan' as const) : !mayAct(deps, customer) ? ('authorization' as const) : null
+  const missing = deps.env.auditOnly ? ('audit_only' as const) : customer?.stoppedByPersonAt != null ? ('person' as const) : withdrawn(deps, customer) ? ('withdrawn' as const) : !access.removal ? ('plan' as const) : !mayAct(deps, customer) ? ('authorization' as const) : awaitsApproval(deps, customer) ? ('approval' as const) : null
   return { requests: new Map(requests.map((r) => [r.ref, r])), mode, about: dependentName(profileId, customer?.legalName), missing, latestInbound }
 }
 
-const WHEN = { audit_only: TURN_ON_REMOVAL, plan: 'once you choose a paid plan', authorization: 'once you sign the authorization', withdrawn: 'once a new authorization is signed', person: 'once they allow Sepia to act for them again' } as const
+const WHEN = { audit_only: TURN_ON_REMOVAL, approval: 'once you approve the first letters', plan: 'once you choose a paid plan', authorization: 'once you sign the authorization', withdrawn: 'once a new authorization is signed', person: 'once they allow Sepia to act for them again' } as const
 
 export async function presentTask(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
   const out = await present(deps, profileId, task, ctx)
@@ -150,9 +153,12 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
     case 'question':
       out.outcomes = Object.fromEntries(task.options.map((o) => [o, AGENT_READS]))
       break
-    case 'approve_first_letters':
-      say({ Approve: 'Your agent starts sending the first letters.' })
+    case 'approve_first_letters': {
+      const n = await optOutsAwaitingApproval(deps, profileId)
+      if (n) out.body += ` This also starts the opt-out for the ${plural(n)} you said ${n === 1 ? 'is' : 'are'} you.`
+      say({ Approve: `Your agent starts sending the first letters${n ? ` and the opt-out${n === 1 ? '' : 's'}` : ''}.` })
       break
+    }
     default:
       break
   }

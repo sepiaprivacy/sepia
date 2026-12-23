@@ -11,7 +11,7 @@ import { letter, newRef, newRequest, type Request } from '@sepia/core'
 import type { Customer } from '@sepia/db'
 import { AUDIT_ONLY_REFUSAL } from './audit-only.ts'
 import { removalAccess } from './billing.ts'
-import { scanMayUseAi, startScan } from './people-search.ts'
+import { awaitsApproval, scanMayUseAi, startScan, wakeAgentIfDue } from './people-search.ts'
 import { BROKERS, brokerSite, onboardingStep } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -109,6 +109,7 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
   const step = onboardingStep(c, deps.env.mode)
   if (step === 'done') return
   if (step !== 'approve') throw new OnboardingError(`Finish the "${step}" step first`)
+  const held = awaitsApproval(deps, c)
   const at = Date.now()
   await deps.store.updateCustomer(userId, { firstLettersApprovedAt: at, status: 'active' })
   for (const t of await deps.store.listTasks(userId, 'open')) {
@@ -120,6 +121,8 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
   // not at the next daily tick; a profile never scanned gets its first.
   const last = await deps.store.latestScan(userId)
   if (!last || (last.trigger === 'audit' && last.status !== 'running' && (await scanMayUseAi(deps, userId)))) await startScan(deps, userId, 'scheduled')
+  // Listings the person said are theirs, in an audit or since, were waiting for this approval.
+  if (held) await wakeAgentIfDue(deps, userId)
 }
 
 export async function sendEmailConfirmation(deps: Deps, userId: string, address: string, opts: { letters?: boolean } = {}): Promise<void> {

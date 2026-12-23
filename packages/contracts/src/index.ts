@@ -803,6 +803,8 @@ export interface FirstLetters {
   unconfirmed: string[]
   /** false: this profile has no plan that sends letters (the free audit). */
   removal: boolean
+  /** Self mode: opt-outs that also start with the approval, for listings the person said are theirs. */
+  optOuts?: number
 }
 
 export interface MessageRow {
@@ -1020,7 +1022,7 @@ export const PEOPLE_SEARCH_ROUTES = {
   optOutScreenshot: 'GET /api/people-search/listings/:id/opt-out/screenshot', // -> image/png (latest opt-out attempt)
   coverage: 'GET /api/people-search/coverage', // -> { catalog, active, searchable, auditSites: string[], auditSources, checkedAt } (counted from the catalog)
   hints: 'GET /api/people-search/hints', // -> SearchHintsInput (what was saved)
-  saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true, ruledOut } (merged: omitted fields keep their value; ruledOut: unanswered listings the details ruled out)
+  saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true, ruledOut } (merged: omitted fields keep their value; ruledOut: unanswered listings the details ruled out, no longer in the report)
 } as const
 
 // ───────────────────────────── Billing: plans and the one entitlement per account ─────────────────────────────

@@ -242,13 +242,16 @@ export function optOutDue(l: Pick<AgentListing, 'status' | 'approved' | 'retryAt
   return OPT_OUT_DUE.includes(l.status) && (l.retryAt === null || l.retryAt <= now)
 }
 
+/** Opt-outs wait for the approval of the first letters (self mode). Mail can start a turn before that. */
+export const optOutsHeld = (turn: Pick<Turn, 'config' | 'profile'>): boolean => turn.config.optOutsNeedApproval && turn.profile.firstLettersApprovedAt === null
+
 /** A listing handed to the customer (manual, failed) leaves OPT_OUT_DUE, so it is never retried behind their back. */
 async function peopleSearchDue(turn: Turn, inbound: { id: string; ref: string | null; authentic: boolean }[]) {
   const s = turn.store
   if (!s.peopleSearchMode || !s.listListings) return { psMode: 'dry_run' as const, optOuts: [], psMail: 0 }
   const [psMode, listings] = await Promise.all([s.peopleSearchMode(turn.userId), s.listListings(turn.userId, [...OPT_OUT_DUE, ...AWAITING_MAIL])])
   const awaiting = new Set(listings.filter((l) => AWAITING_MAIL.includes(l.status)).map((l) => l.id))
-  const optOuts = psMode === 'dry_run' ? [] : listings.filter((l) => optOutDue(l, turn.now))
+  const optOuts = psMode === 'dry_run' || optOutsHeld(turn) ? [] : listings.filter((l) => optOutDue(l, turn.now))
   const psMail = inbound.filter((m) => m.authentic && isPeopleSearchRef(m.ref) && awaiting.has(listingIdOfRef(m.ref)) && !turn.handled.has(m.id)).length
   return { psMode, optOuts, psMail }
 }

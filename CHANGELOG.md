@@ -18,10 +18,13 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
-- **Saving a detail judges your listings again at once.** A birth year takes out the unanswered listings of people of
-  another age, and past cities, relatives and phone numbers move the ones that fit to the top. Before, that took a scan,
-  and listings a detail had ruled out stayed in the report for weeks.
-
+- **Saving a detail judges your listings again at once.** A birth year takes the unanswered listings of people of
+  another age out of the report, and past cities, relatives and phone numbers move the ones that fit to the top. Before,
+  that took a scan, and listings a detail had ruled out stayed in the report for weeks. A wrong year does no harm: correct
+  it, and the listings are back. The next scan of the site deletes the ones that are still ruled out. Details you save
+  while a scan runs count in that scan.
+- **Self mode: no opt-out before you approve the first letters.** "Yes, that's me" used to send a people-search opt-out
+  even before that. The answer is now kept, and the approval, which says how many are waiting, starts them.
 - **First letters go out by code.** The day's letters are sent at the start of every agent turn, before any model
   runs. A model that answers in words and calls no tool (a small local one, say) no longer leaves you without
   letters.
