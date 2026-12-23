@@ -2,7 +2,8 @@
 # Self-host smoke test: the documented path (docs/self-host.md), start to finish, on a throwaway install.
 #   scripts/smoke-self.sh            bring it up, run the checks, take it down again
 #   KEEP=1 scripts/smoke-self.sh     leave it running afterwards, to look around
-#   SMOKE_OWN_BROWSER=1 scripts/smoke-self.sh   also start with --own-browser (needs uv) and check the API reaches it
+#   SMOKE_OWN_BROWSER=1 scripts/smoke-self.sh   start with --own-browser (needs uv) and check the API reaches it;
+#                                               leaves out 6 and 7 below, because that browser can reach the internet
 #
 # What it proves:
 #   1. `scripts/dev.sh --self` creates .env, stops and names the settings that are missing.
@@ -12,12 +13,17 @@
 #      and is really read back over IMAP, up to the "Approve your first letters" card.
 #   5. The mailbox check reports the mailbox as working, the web app is served and carries the local token, and
 #      the browser container holds none of the secrets, refuses private addresses and refuses other host names.
+#   6. After approval the day's letters go out over SMTP. A broker's answer to one is read back over IMAP, read by the
+#      model behind MODEL_BASE_URL and recorded, and the request closes. Private mail in the same mailbox is ignored.
+#   7. Stopping and starting again keeps the data, and sends nothing twice.
+#   8. The documented removal leaves no container, volume or image behind.
 #
-# What it never does: approve the first letters. That would write to real brokers and search real people-search
-# sites. No model is called either: the model endpoint points at a closed local port.
+# What it never does: reach a broker, a people-search site or a model provider. The API and browser containers cannot
+# look up any name on the internet (scripts/smoke/compose.yml), which is checked before the letters are approved;
+# every letter goes to the throwaway mail server; and the model is a stand-in with one fixed rule.
 #
 # It needs Docker, curl, openssl and perl, and a checkout with no .env (it will not touch a real install). It runs as
-# its own compose project with its own ports and image names, and removes only what it created.
+# its own compose project with its own ports, and removes only what it created.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -38,7 +44,7 @@ export COMPOSE_PROJECT_NAME="${SMOKE_PROJECT:-sepia-smoke-$$}"
 [ "$COMPOSE_PROJECT_NAME" != sepia ] || fail "SMOKE_PROJECT must not be 'sepia': that is the name of a real local install."
 export COMPOSE_FILE="docker-compose.yml:scripts/smoke/compose.yml"
 export POSTGRES_PORT="${SMOKE_POSTGRES_PORT:-25432}" API_PORT="${SMOKE_API_PORT:-28787}" BROWSER_PORT="${SMOKE_BROWSER_PORT:-28790}" WEB_PORT="${SMOKE_WEB_PORT:-28081}"
-export SMOKE_IMAP_PORT="${SMOKE_IMAP_PORT:-23143}"
+export SMOKE_IMAP_PORT="${SMOKE_IMAP_PORT:-23143}" SMOKE_SMTP_PORT="${SMOKE_SMTP_PORT:-23025}"
 export OWN_BROWSER_PORT="${SMOKE_OWN_BROWSER_PORT:-28791}"
 API="http://localhost:${API_PORT}"
 WEB="http://localhost:${WEB_PORT}"
@@ -53,7 +59,7 @@ cleanup() {
   fi
   if [ "${KEEP:-}" = 1 ]; then
     say "Left running (KEEP=1). Project: $COMPOSE_PROJECT_NAME. Web app: $WEB"
-    echo "  Take it down:  COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE docker compose --profile self down -v && rm .env"
+    echo "  Take it down:  COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE docker compose --profile self down -v && docker image rm $COMPOSE_PROJECT_NAME-{api,browser,web}:local && rm .env"
   else
     # Only this run's own project, volumes, images and .env (and the own-browser service, if this run started it).
     if [ -f .data/own-browser.pid ]; then
@@ -63,7 +69,7 @@ cleanup() {
       rm -f .data/own-browser.pid .data/own-browser.log
     fi
     docker compose --profile self down -v --remove-orphans >/dev/null 2>&1 || true
-    docker image rm sepia-smoke-api:local sepia-smoke-browser:local sepia-smoke-web:local >/dev/null 2>&1 || true
+    docker image rm "$COMPOSE_PROJECT_NAME-api:local" "$COMPOSE_PROJECT_NAME-browser:local" "$COMPOSE_PROJECT_NAME-web:local" >/dev/null 2>&1 || true
     if [ -f .env ] && grep -qF "$MARK" .env; then rm -f .env; fi
   fi
   exit "$code"
@@ -86,6 +92,13 @@ api() {
   printf ' '
   cat "$out"; rm -f "$out"
 }
+# mail N -> the Nth message of the throwaway mailbox, as the person's own mail program would read it
+mail() { curl -sS --max-time 10 -u "$SELF:smoke" "imap://127.0.0.1:${SMOKE_IMAP_PORT}/INBOX;MAILINDEX=$1" 2>/dev/null | tr -d '\r' || true; }
+mail_count() { curl -sS --max-time 10 -u "$SELF:smoke" "imap://127.0.0.1:${SMOKE_IMAP_PORT}/" -X 'STATUS INBOX (MESSAGES)' 2>/dev/null | grep -oE 'MESSAGES [0-9]+' | grep -oE '[0-9]+' || echo 0; }
+# header MESSAGE NAME -> that header's value on one line (long ones are folded over several)
+header() { printf '%s\n' "$1" | sed '/^$/q' | perl -0777 -pe 's/\n[ \t]+/ /g' | sed -n "s/^$2: *//p" | head -n1; }
+# deliver FROM FILE -> puts a message into the mailbox over SMTP, as another mail server would
+deliver() { curl -sS --max-time 10 --mail-from "$1" --mail-rcpt "$SELF" -T "$2" "smtp://127.0.0.1:${SMOKE_SMTP_PORT}"; }
 # expect "<what>" "<got>" "<glob pattern>"
 expect() {
   # shellcheck disable=SC2254  # the third argument is a pattern on purpose
@@ -115,11 +128,10 @@ set_env SELF_MAILBOX "$SELF"
 set_env SMTP_HOST 127.0.0.1; set_env SMTP_PORT 3025; set_env SMTP_SECURE false; set_env SMTP_USER "$SELF"; set_env SMTP_PASS smoke
 set_env IMAP_HOST 127.0.0.1; set_env IMAP_PORT 3143; set_env IMAP_USER "$SELF"; set_env IMAP_PASS smoke
 echo "IMAP_SECURE=false" >> .env
-# A model endpoint nobody listens on: nothing can reach a real model provider from this test.
-set_env MODEL_BASE_URL http://127.0.0.1:9/v1; set_env AGENT_MODEL smoke-none
+# The stand-in model server in the same Docker network (scripts/smoke/model.mjs).
+set_env MODEL_BASE_URL http://model:11434/v1; set_env MODEL_API_KEY smoke-key; set_env AGENT_MODEL smoke-model
 # Belt and braces: even a letter sent by mistake would go to the throwaway server's own mailbox.
 set_env MAIL_REDIRECT_TO "$SELF"
-set_env PUBLIC_URL "$API"; set_env EXPO_PUBLIC_API_URL "$API"; set_env APP_URL "$WEB"
 started="$(mktemp)"
 if [ "${SMOKE_OWN_BROWSER:-}" = 1 ]; then
   [ ! -f .data/own-browser.pid ] || fail "an own-browser service from a real install is recorded in .data/own-browser.pid; stop it first"
@@ -129,6 +141,10 @@ else
 fi
 second="$(cat "$started")"; rm -f "$started"
 expect "says which version is starting" "$second" "*Starting Sepia 0.*(mode: self, profiles: self)*"
+for pair in "PUBLIC_URL=$API" "EXPO_PUBLIC_API_URL=$API" "APP_URL=$WEB"; do
+  grep -qxF "$pair" .env || fail "the addresses in .env did not follow the moved ports: no $pair"
+done
+pass "the addresses in .env follow the moved ports"
 expect "health answers in self mode" "$(curl -fsS "$API/api/health")" '*"ok":true*"mode":"self"*'
 
 # ── 3. only this computer's own app may use the API ──────────────────────────────────────────────
@@ -141,13 +157,13 @@ expect "the app itself: allowed" "$(api GET /api/me)" '200 *"onboardingStep":"pr
 
 # ── 4. setup through the API, with a real confirmation email ─────────────────────────────────────
 say "4. Setup"
-expect "profile saved" "$(api POST /api/onboarding/profile '{"legalName":"Jordan Lee","jurisdiction":"us-ca","city":"Oakland","region":"CA"}')" '200 *"onboardingStep":"emails"*'
+expect "profile saved" "$(api POST /api/onboarding/profile '{"legalName":"Jordan Lee","jurisdiction":"us-ca","city":"Oakland","region":"CA"}')" '200 *"onboardingStep":"approve"*'
 expect "address added, confirmation sent from the own mailbox" "$(api POST /api/onboarding/emails "{\"address\":\"$OTHER\"}")" '200 *"verifiedAt":null*'
 # MAIL_REDIRECT_TO sends every outgoing message to the Sepia mailbox itself, so that is where it is read.
 link=""
 for _ in $(seq 1 30); do
   for n in 1 2 3; do
-    mail="$(curl -sS --max-time 10 -u "$SELF:smoke" "imap://127.0.0.1:${SMOKE_IMAP_PORT}/INBOX;MAILINDEX=$n" 2>/dev/null || true)"
+    mail="$(mail $n)"
     link="$(printf '%s' "$mail" | perl -MMIME::QuotedPrint -0777 -ne 'print decode_qp($_)' | grep -oE 'https?://[^[:space:]]+/api/emails/confirm\?token=[^[:space:]]+' | head -n1 || true)"
     [ -z "$link" ] || break 2
   done
@@ -157,10 +173,9 @@ done
 pass "the confirmation email arrived over IMAP"
 expect "the email came from the own mailbox" "$mail" "*From: *<$SELF>*"
 expect "it was meant for the address being confirmed" "$mail" "*X-Original-To: $OTHER*"
-expect "the link confirms the address" "$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$link")" "302 $WEB/onboarding?email=confirmed"
-expect "setup reached 'Approve your first letters'" "$(api GET /api/me)" '200 *"onboardingStep":"approve"*'
+expect "the link confirms the address" "$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' "$link")" "302 $WEB/email-confirmed?status=ok"
+expect "setup is at 'Approve your first letters', with the address confirmed" "$(api GET /api/me)" '200 *"verifiedAt":1*"onboardingStep":"approve"*'
 expect "the approval card is on the dashboard" "$(api GET /api/dashboard)" '200 *"kind":"approve_first_letters"*'
-pass "stopping here on purpose: approving would write to real brokers"
 
 # ── 5. mailbox status, web app, browser container ────────────────────────────────────────────────
 say "5. Mailbox, web app, browser"
@@ -200,6 +215,85 @@ fi
 # plain `docker compose up -d` of the same .env gives too.
 expect "the browser refuses private addresses in self mode" "$(docker compose --profile self exec -T browser /app/.venv/bin/python -c 'from app.config import Settings; print(Settings.from_env().block_private)')" 'True*'
 expect "the browser service refuses another host name (DNS rebinding)" "$(curl -sS -o /dev/null -w '%{http_code}' -H 'host: evil.example' "http://localhost:${BROWSER_PORT}/health")" 400
+
+# ── 6. letters out, a broker's answer in ─────────────────────────────────────────────────────────
+# Not with --own-browser: that browser runs on this computer and can reach the internet, and approving starts a
+# people-search scan. The test stops before it.
+if [ "${SMOKE_OWN_BROWSER:-}" != 1 ]; then
+  say "6. Letters and a reply"
+  # Before anything is approved: neither container may be able to find a real broker or people-search site.
+  for box in api browser; do
+    expect "the $box container cannot look up names on the internet" "$(docker compose --profile self exec -T $box sh -c 'getent hosts localhost >/dev/null || echo broken; getent hosts example.com >/dev/null && echo CAN || echo cannot')" cannot
+  done
+  before="$(mail_count)"
+  expect "first letters approved" "$(api POST /api/onboarding/approve)" '200 *"onboardingStep":"done"*'
+  letters=0
+  for _ in $(seq 1 60); do
+    letters=$(($(mail_count) - before))
+    [ "$letters" -lt 20 ] || break
+    sleep 1
+  done
+  [ "$letters" = 20 ] || fail "expected the day's 20 letters in the throwaway mailbox, got $letters"
+  pass "the day's 20 letters went out over SMTP"
+  letter="$(mail $((before + 1)))"
+  broker="$(header "$letter" X-Original-To)"
+  subject="$(header "$letter" Subject)"
+  letter_id="$(header "$letter" Message-ID)"
+  ref="$(printf '%s' "$letter" | perl -MMIME::QuotedPrint -0777 -ne 'print decode_qp($_)' | grep -oE 'req-[0-9a-z]+' | head -n1)"
+  [ -n "$broker" ] && [ -n "$ref" ] && [ -n "$letter_id" ] || fail "the first letter has no recipient, reference or Message-ID"
+  expect "a letter is from the own mailbox, for a broker" "$letter" "*From: *$SELF*"
+  expect "the request is waiting for an answer" "$(api GET "/api/requests/$ref")" '200 *"state":"sent"*'
+  work="$(mktemp -d)"
+  # A private message, which is none of Sepia's business, and the broker's answer with the verdict line a mail provider
+  # adds when it receives a message.
+  printf 'From: Friend <friend@example.net>\r\nTo: %s\r\nSubject: Dinner on Friday\r\nMessage-ID: <smoke-private@example.net>\r\n\r\nSeven at my place?\r\n' "$SELF" > "$work/private"
+  printf 'Authentication-Results: mx.example.org; spf=pass smtp.mailfrom=%s; dkim=pass header.d=%s\r\nFrom: Privacy Team <%s>\r\nTo: %s\r\nSubject: Re: %s\r\nMessage-ID: <smoke-reply@%s>\r\nIn-Reply-To: %s\r\nReferences: %s\r\n\r\nHello,\r\n\r\nWe have deleted all personal information we held about you.\r\n\r\nPrivacy Team\r\n' \
+    "${broker#*@}" "${broker#*@}" "$broker" "$SELF" "$subject" "${broker#*@}" "$letter_id" "$letter_id" > "$work/reply"
+  deliver friend@example.net "$work/private"
+  deliver "$broker" "$work/reply"
+  rm -rf "$work"
+  answer=""
+  for _ in $(seq 1 90); do
+    answer="$(api GET "/api/requests/$ref")"
+    case "$answer" in *'"state":"deleted"'*) break ;; esac
+    sleep 2
+  done
+  expect "the answer was read over IMAP and the request is closed as deleted" "$answer" '200 *"state":"deleted"*'
+  expect "the broker's own words are kept with it" "$answer" '*We have deleted all personal information we held about you.*'
+  model_log="$(docker compose --profile self logs --no-log-prefix model)"
+  expect "the model behind MODEL_BASE_URL read it, twice before closing" "$model_log" '*model=smoke-model -> record_reply*model=smoke-model -> record_reply*'
+  case "$model_log" in *refused*) fail "the model server was called without MODEL_API_KEY" ;; esac
+  case "$(docker compose --profile self exec -T postgres pg_dump -U sepia sepia; docker compose --profile self logs api)" in
+    *smoke-private*|*friend@example.net*|*"Dinner on Friday"*) fail "private mail was stored or logged" ;;
+    *smoke-reply@*) pass "private mail in the same mailbox was not stored or logged" ;;
+    *) fail "could not read the database to check what was stored" ;;
+  esac
+
+  # ── 7. stop, start again ─────────────────────────────────────────────────────────────────────────
+  say "7. Stop and start again"
+  scripts/dev.sh --down >/dev/null 2>&1
+  [ -z "$(docker ps --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME")" ] || fail "containers are still running after scripts/dev.sh --down"
+  pass "scripts/dev.sh --down stops everything"
+  expect "the same command starts it again" "$(scripts/dev.sh --self 2>&1)" '*Sepia is running*'
+  expect "the closed request is still there" "$(api GET "/api/requests/$ref")" '200 *"state":"deleted"*'
+  expect "setup is still done" "$(api GET /api/me)" '200 *"legalName":"Jordan Lee"*"onboardingStep":"done"*'
+  expect "the day's letters are still counted" "$(api GET /api/dashboard)" '200 *"contacted":20*'
+  # The throwaway mail server forgot its mail when it stopped, so anything in it now was sent after the restart.
+  sleep 5
+  [ "$(mail_count)" = 0 ] || fail "letters were sent again after the restart"
+  pass "no letter was sent twice"
+fi
+
+# ── 8. remove it as documented ───────────────────────────────────────────────────────────────────
+if [ "${KEEP:-}" != 1 ]; then
+  say "8. Remove everything"
+  scripts/dev.sh --down >/dev/null 2>&1
+  docker compose --profile self down -v >/dev/null 2>&1
+  docker image rm "$COMPOSE_PROJECT_NAME-api:local" "$COMPOSE_PROJECT_NAME-browser:local" "$COMPOSE_PROJECT_NAME-web:local" >/dev/null
+  left="$(docker ps --all --quiet --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"; docker volume ls --quiet --filter "name=^${COMPOSE_PROJECT_NAME}_"; docker network ls --quiet --filter "name=^${COMPOSE_PROJECT_NAME}_"; docker image ls --quiet "$COMPOSE_PROJECT_NAME-*")"
+  [ -z "$left" ] || fail "something was left behind: $left"
+  pass "no container, volume, network or image is left"
+fi
 
 echo
 say "Self-host smoke test passed"
