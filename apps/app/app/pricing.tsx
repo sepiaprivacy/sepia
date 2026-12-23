@@ -92,10 +92,10 @@ function HostedPricing() {
         <View style={{ alignItems: 'center', gap: space.sm }}>
           <LogoMark size={36} />
           <Text variant="display" center>
-            Check {AUDIT_SITES.length} people-search sites, free. Then Sepia writes to the brokers.
+            Search {AUDIT_SITES.length} people-search sites, free. Then Sepia writes to the brokers.
           </Text>
           <Text variant="body" tone="muted" center style={{ maxWidth: 620 }}>
-            The free audit reads {AUDIT_SITES.length} people-search sites and shows what it finds, with screenshots. Sepia Privacy then writes to every broker on its list that takes email, reads the replies and follows up on each request.
+            The free audit searches {AUDIT_SITES.length} people-search sites and shows what it finds, with screenshots. A site that turns the search away is shown as could not be read. Sepia Privacy then writes to every broker on its list that takes email, reads the replies and follows up on each request.
           </Text>
         </View>
 

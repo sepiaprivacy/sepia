@@ -42,7 +42,7 @@ const LISTING_STATUS: Record<ListingStatus, string> = {
   removed: 'Gone: its page no longer shows you',
   reappeared: 'Back after it was removed: removing again',
   manual: 'Waiting',
-  failed: 'The opt-out kept failing',
+  failed: 'The opt-out did not go through. It is on our list to fix',
   id_refused: 'The site wanted an ID document. Sepia refused',
 }
 
@@ -120,7 +120,7 @@ export default function PeopleSearchScreen() {
                     {running
                       ? `Searching… ${d.scan!.sitesSearched} of ${d.scan!.sitesTotal} sites`
                       : d.scan
-                        ? `Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt)}: ${d.scan.sitesTotal} site${d.scan.sitesTotal === 1 ? '' : 's'}${d.scan.trigger === 'audit' ? ' (the ones that can be read without an account)' : ''}${d.nextScanAt ? ` · next ${shortDate(d.nextScanAt)}` : ''}`
+                        ? `Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt)}: ${d.scan.sitesTotal} site${d.scan.sitesTotal === 1 ? '' : 's'}${d.scan.trigger === 'audit' ? ' (the ones Sepia can search with plain code)' : ''}${d.nextScanAt ? ` · next ${shortDate(d.nextScanAt)}` : ''}`
                         : 'Not scanned yet.'}
                   </Text>
                   <Button label={running ? 'Scanning…' : 'Scan now'} size="sm" variant="secondary" icon="search" loading={scan.isPending} disabled={running} onPress={() => scan.mutate()} />
@@ -134,7 +134,7 @@ export default function PeopleSearchScreen() {
 
               {found.length ? (
                 <View>
-                  <SectionTitle title="Where you are listed" note="Each listing, with a screenshot of the page as we found it." />
+                  <SectionTitle title="Where you are listed" note="Each site, with a screenshot of up to 3 listings as we found them." />
                   <View style={{ gap: space.md }}>
                     {found.map((s) => (
                       <SiteCard key={s.siteId} site={s} onAdd={setAdding} />

@@ -24,6 +24,7 @@ export default function Shared() {
   const key = ['shared', token ?? ''] as const
   const q = useQuery({ queryKey: key, queryFn: () => api.sharedView(token ?? ''), enabled: !!token, retry: false })
   const stop = useMutation({ mutationFn: () => api.sharedStop(token ?? ''), onSuccess: (v) => qc.setQueryData(key, v) })
+  const start = useMutation({ mutationFn: () => api.sharedStart(token ?? ''), onSuccess: (v) => qc.setQueryData(key, v) })
   if (!token) {
     return (
       <Screen width="column" title="Sepia Privacy">
@@ -36,7 +37,7 @@ export default function Shared() {
   const askStop = async () => {
     const ok = await confirm({
       title: 'Stop everything?',
-      message: `Sepia stops at once: nothing more is sent or submitted in your name. ${d?.managedBy ?? 'The person who manages this'} is told that you asked. Letters already sent cannot be unsent.`,
+      message: `Sepia stops at once. The authorization signed for you is withdrawn, and nothing more is sent or submitted in your name. ${d?.managedBy ?? 'The person who manages this'} is told that you asked, and cannot start it again. Only you can, from this page. Letters already sent cannot be unsent.`,
       confirmLabel: 'Stop everything',
       destructive: true,
     })
@@ -57,9 +58,20 @@ export default function Shared() {
           </Card>
 
           {d.stoppedAt ? (
-            <Notice tone="warn" icon="hand-left-outline">
-              You asked for everything to stop on {longDate(d.stoppedAt)}. Nothing more is sent in your name. If you want your data deleted from Sepia too, write to {SUPPORT_EMAIL}.
-            </Notice>
+            <Card style={{ gap: space.md }}>
+              <Notice tone="warn" icon="hand-left-outline">
+                You asked for everything to stop on {longDate(d.stoppedAt)}. The authorization signed for you was withdrawn. Nothing more is sent in your name, and {d.managedBy ?? 'the person who manages this'} cannot start it again. If you want your data deleted from Sepia too, write to {SUPPORT_EMAIL}.
+              </Notice>
+              <Text variant="callout" tone="muted">
+                Changed your mind? You can allow it again. Nothing is sent until {d.managedBy ?? 'the person who manages this'} signs for you again.
+              </Text>
+              <Button label="Allow it again" variant="secondary" loading={start.isPending} onPress={() => start.mutate()} style={{ alignSelf: 'flex-start' }} />
+              {start.error ? (
+                <Text variant="caption" tone="danger" role="alert">
+                  {start.error instanceof Error ? start.error.message : 'That did not work. Try again.'}
+                </Text>
+              ) : null}
+            </Card>
           ) : (
             <Card style={{ gap: space.md }}>
               <Text variant="bodyStrong">{d.status === 'paused' ? 'It is paused right now.' : 'It is running.'}</Text>

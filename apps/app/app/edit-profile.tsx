@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { View } from 'react-native'
 import { router, Stack } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { COUNSEL_REVIEWED } from '@sepia/brand'
 import { LAWS, type JurisdictionId, type Law } from '@sepia/core'
 import { api, ApiError, queryKeys, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
@@ -94,7 +95,7 @@ function Place({ city: savedCity, jurisdiction: saved, who }: { city: string; ju
             <Button label={picking ? 'Done' : 'Change'} size="sm" variant="secondary" onPress={() => setPicking(!picking)} />
           </View>
           <Text variant="caption" tone="muted">
-            {law.binding ? `${law.name}: a right to have personal data deleted.` : 'No law here gives a right to deletion, so letters are polite requests.'}
+            {law.binding ? `Your letters name the ${law.name}.${COUNSEL_REVIEWED ? '' : ' A lawyer has not reviewed Sepia’s law table yet.'}` : 'Sepia has no privacy law on file for this place, so letters are polite requests.'}
           </Text>
         </View>
         {picking ? (

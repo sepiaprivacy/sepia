@@ -1,6 +1,6 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, ROUTES, type AccountDeleted, type AuthorizationView, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type MessageDetail, type MessageRow, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type SessionRow, type SharedView, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, ROUTES, type AccountDeleted, type AuthorizationView, type ComplaintPacket, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type MessageDetail, type MessageRow, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type SessionRow, type SharedView, type Task } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
@@ -10,7 +10,7 @@ import { ApiError, type Api, type ExportResult } from './types'
 const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES, ...PROFILE_ROUTES } as const
 type RouteName = keyof typeof ALL_ROUTES
 /** Routes that act on the signed-in user, not the active profile: they never carry X-Sepia-Profile. */
-const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), ...Object.keys(MARKETING_ROUTES), 'deleteAccount', 'purgeDependent', 'restoreDependent', 'shareView', 'sharedView', 'sharedStop', 'notifications', 'sessions', 'signOutEverywhere', 'pushToken', 'removePushToken'])
+const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), ...Object.keys(MARKETING_ROUTES), 'deleteAccount', 'purgeDependent', 'restoreDependent', 'shareView', 'sharedView', 'sharedStop', 'sharedStart', 'notifications', 'sessions', 'signOutEverywhere', 'pushToken', 'removePushToken'])
 
 /** What a person sees when the API cannot be reached. A self-hoster is told where it was looked for. */
 const OFFLINE = config.mode === 'cloud' ? "Can't reach Sepia. Check your connection and try again." : `Can't reach your Sepia API at ${config.apiUrl}. Check that it is running.`
@@ -78,6 +78,10 @@ async function exportData(): Promise<ExportResult> {
 /** The complaint packet a card offers (GET /api/tasks/:id/packet): a text file the person files with the regulator. */
 async function complaintPacket(taskId: string): Promise<ExportResult> {
   return download(route('taskPacket', { id: taskId }).path, 'text/plain', `sepia-complaint-packet-${new Date().toISOString().slice(0, 10)}.txt`)
+}
+
+async function complaintDocument(packetId: string): Promise<ExportResult> {
+  return download(route('complaintDocument', { id: packetId }).path, 'text/plain', `sepia-complaint-packet-${new Date().toISOString().slice(0, 10)}.txt`)
 }
 
 async function download(path: string, mime: string, fallbackName: string): Promise<ExportResult> {
@@ -184,12 +188,15 @@ export const httpApi: Api = {
 
   exportData,
   complaintPacket,
+  complaintDocument,
+  complaintFiled: (packetId) => call<ComplaintPacket>('complaintFiled', { params: { id: packetId } }),
   deleteAccount: (input) => call<AccountDeleted>('deleteAccount', { body: input }),
   purgeDependent: (profileId) => call<Household | null>('purgeDependent', { params: { profileId }, body: { confirm: 'DELETE' } }),
   restoreDependent: (profileId) => call<Household>('restoreDependent', { params: { profileId } }),
   shareView: (profileId, email) => call<{ ok: true }>('shareView', { params: { profileId }, body: { email } }),
   sharedView: (token) => call<SharedView>('sharedView', { body: { token } }),
   sharedStop: (token) => call<SharedView>('sharedStop', { body: { token } }),
+  sharedStart: (token) => call<SharedView>('sharedStart', { body: { token } }),
 
   peopleSearch: () => call<PeopleSearchReport>('peopleSearch'),
   startScan: () => call<PeopleSearchReport>('startScan'),

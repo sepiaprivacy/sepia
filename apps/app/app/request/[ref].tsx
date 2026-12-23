@@ -91,7 +91,7 @@ function nextStep(d: RequestDetail): string {
     case 'unreachable':
       return 'The address on the registry does not accept mail and the company has no web form we could use. Nothing more can be sent to it.'
     case 'escalated':
-      return 'The broker refused or did not answer after a reminder and a final notice. Nothing has been filed anywhere. This request is in your complaint packet, which you can file yourself.'
+      return 'The broker refused, or did not complete the request after Sepia followed up. Nothing has been filed anywhere. You can file a complaint yourself, with the packet Sepia prepares.'
     case 'queued':
       return 'Written and waiting its turn. Letters go out in daily batches.'
     default:
@@ -107,7 +107,7 @@ function Header({ d }: { d: RequestDetail }) {
   const info: [string, string, boolean?][] = [
     ['Sent', r.sentAt ? longDate(r.sentAt) : 'Not yet'],
     [binding ? 'Answer due' : 'Asked to answer by', r.dueAt ? `${shortDate(r.dueAt)} (${relative(r.dueAt)})` : '—', r.overdue],
-    ['Basis', law ? (binding ? `${law.short} · ${law.place}` : `A request: no law with a right to deletion in ${law.place}`) : r.law],
+    ['Basis', law ? (binding ? `${law.short} · ${law.place}` : `A request: no privacy law on file for ${law.place}`) : r.law],
     ['Follow-up', ['First letter', 'Reminder sent', 'Final notice sent'][r.escalation] ?? '—'],
   ]
   return (
@@ -147,9 +147,18 @@ function Header({ d }: { d: RequestDetail }) {
       {(r.standing ?? '') === 'escalated' && r.regulator && /^https:/.test(r.regulator.url) ? (
         <Card style={{ gap: space.md }}>
           <Text variant="bodyStrong">If you want to complain</Text>
-          <Text variant="callout" tone="muted">
-            This request is in your complaint packet for the {r.regulator.name}: one file with who each broker is, each letter with its date, the delivery records and each reply. You file it yourself. Sepia never files in your name. Open the packet from its card on Home, and say so there once you have filed it: the requests in it then close as "complaint filed". Your data export holds the packet too.
-          </Text>
+          {d.complaint ? (
+            <>
+              <Text variant="callout" tone="muted">
+                This request is in your complaint packet for the {r.regulator.name}: one file with who each broker is, each letter with its date, the delivery records and each reply. You file it yourself. Sepia never files in your name. Open the packet here, file it on the regulator's page, then say so. Your data export holds the packet too.
+              </Text>
+              <Packet id={d.complaint.id} companies={d.complaint.companies} requestRef={r.ref} />
+            </>
+          ) : (
+            <Text variant="callout" tone="muted">
+              Sepia is putting this request into a complaint packet for the {r.regulator.name}. It appears here when it is ready. You file it yourself. Sepia never files in your name.
+            </Text>
+          )}
           <LinkRow label={`${r.regulator.name}: file a complaint`} url={r.regulator.url} />
         </Card>
       ) : null}
@@ -161,6 +170,42 @@ function Header({ d }: { d: RequestDetail }) {
           </Text>
           <RecordAnswer d={d} />
         </Card>
+      ) : null}
+    </View>
+  )
+}
+
+/**
+ * The complaint packet this request is in: open it, and say when it was filed. The card on Home offers the same, but
+ * that card can be hidden for weeks ("Not now"), so the packet is always reachable from here.
+ */
+function Packet({ id, companies, requestRef }: { id: string; companies: number; requestRef: string }) {
+  const qc = useQueryClient()
+  const confirm = useConfirm()
+  const open = useMutation({ mutationFn: () => api.complaintDocument(id) })
+  const filed = useMutation({
+    mutationFn: () => api.complaintFiled(id),
+    onSuccess: () => {
+      haptics.success()
+      void qc.invalidateQueries({ queryKey: queryKeys.request(requestRef) })
+      void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+    },
+  })
+  const askFiled = async () => {
+    const all = companies === 1 ? 'This request closes' : `All ${companies} requests in the packet close`
+    if (await confirm({ title: 'You filed the complaint?', message: `${all} as "complaint filed". Sepia sends nothing to the regulator. You cannot change this afterwards.`, confirmLabel: 'I filed it' })) filed.mutate()
+  }
+  const error = open.error ?? filed.error
+  return (
+    <View style={{ gap: space.sm }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+        <Button size="sm" icon="document-text-outline" label="Open the packet" loading={open.isPending} onPress={() => open.mutate()} />
+        <Button size="sm" variant="secondary" label="I filed it" loading={filed.isPending} disabled={filed.isPending} onPress={() => void askFiled()} />
+      </View>
+      {error ? (
+        <Text variant="caption" tone="danger" role="alert">
+          {error instanceof Error ? error.message : 'That did not work. Try again.'}
+        </Text>
       ) : null}
     </View>
   )

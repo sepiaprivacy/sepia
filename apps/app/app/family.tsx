@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { View } from 'react-native'
 import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { DependentInput, InviteInput, REMOVED_DEPENDENT_DAYS, type Household, type HouseholdMember } from '@sepia/contracts'
+import { ATTESTATION_TEXT, ATTESTATION_VERSION, DependentInput, InviteInput, REMOVED_DEPENDENT_DAYS, type Household, type HouseholdMember } from '@sepia/contracts'
 import { api, queryKeys, useHousehold, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { useConfirm } from '../src/components/Confirm'
@@ -432,8 +432,9 @@ function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownPro
   const [relationship, setRelationship] = useState<'child' | 'managed_adult'>('child')
   const [attest, setAttest] = useState(false)
   const add = useMutation({
-    // The statement goes along exactly as shown below, so what is stored is what was agreed to.
-    mutationFn: () => api.addDependent({ legalName: legalName.trim().replace(/\s+/g, ' '), relationship, attest: true, statement }),
+    // The words shown below are the same ones the API stores (one text, in @sepia/contracts). The version goes along,
+    // so the API can refuse a page that showed older words.
+    mutationFn: () => api.addDependent({ legalName: legalName.trim().replace(/\s+/g, ' '), relationship, attest: true, statementVersion: ATTESTATION_VERSION }),
     onSuccess: (h) => {
       haptics.success()
       setLegalName('')
@@ -442,13 +443,8 @@ function AddDependent({ full, ownProfileReady, onDone }: { full: boolean; ownPro
     },
   })
   const words = legalName.trim().split(/\s+/).filter(Boolean)
-  const valid = attest && words.length >= 2 && DependentInput.safeParse({ legalName: legalName.trim(), relationship, attest: true }).success
-  const first = words[0] ?? 'this person'
-  const statement =
-    (relationship === 'child'
-      ? `I am ${first}'s parent or legal guardian, and I have the legal right to ask companies to delete ${first}'s personal information on their behalf.`
-      : `I am legally authorized to act for ${first} (for example under a power of attorney or guardianship), or ${first} has asked me in writing to manage this for them.`) +
-    ` I understand Sepia will act in ${first}'s name based on this statement, and that making it falsely may be unlawful.`
+  const valid = attest && words.length >= 2 && DependentInput.safeParse({ legalName: legalName.trim(), relationship, attest: true, statementVersion: ATTESTATION_VERSION }).success
+  const statement = ATTESTATION_TEXT[relationship]
   return (
     <Card style={{ flexGrow: 1, gap: space.md }}>
       <Text variant="headline">Add a dependent</Text>

@@ -96,7 +96,7 @@ function InkPanel({ aside }: { aside?: ReactNode }) {
         </Text>
         {aside ?? (
           <View style={{ gap: space.md, borderTopWidth: 1, borderTopColor: c.line, paddingTop: space.xl }}>
-            <Fact text="A free search of people-search sites, with a screenshot of each listing found." />
+            <Fact text="A free search of people-search sites, with a screenshot of up to 3 listings per site." />
             <Fact text="A deletion letter to every broker on Sepia’s list that takes email, from a private mailbox that replies come back to." />
             <Fact text="Never sends your ID. You approve before anything goes out." />
           </View>

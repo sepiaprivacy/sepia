@@ -37,7 +37,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
           </>
         )}
         <Text variant="caption" tone="faint">
-          The audit is free and takes a minute. Nothing is sent to anyone until you approve it.
+          The audit is free. It searches people-search sites for your name and place. No letter or opt-out is sent until you approve it.
         </Text>
       </View>
     </Step>
