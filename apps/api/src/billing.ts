@@ -344,7 +344,13 @@ async function coveredProfiles(deps: Deps, userId: string, plan: 'free' | PaidPl
  */
 export async function applyEntitlement(deps: Deps, userId: string, prev: EntitlementRecord | null, next: EntitlementInput, now = Date.now()): Promise<EntitlementRecord> {
   const saved = await deps.store.saveEntitlement(userId, next)
-  const was = isEntitled(await counted(deps, userId, prev), now)
+  const before = await counted(deps, userId, prev)
+  const was = isEntitled(before, now)
+  // Was a plan on that now ends? Asked at the last moment the stored record was in effect, not now. A plan that
+  // runs out at its normal end is reported after that moment (the store's EXPIRATION comes late, and so does one
+  // after a cancellation or a failed payment), so asked "now" it was already off and its end was never announced.
+  const lastMoment = before?.expiresAt != null ? Math.max(before.expiresAt, before.graceExpiresAt ?? 0) - 1 : now
+  const ran = isEntitled(before, Math.min(now, lastMoment))
   const live = await counted(deps, userId, saved)
   const is = isEntitled(live, now)
 
@@ -374,7 +380,7 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
         if (c?.firstLettersApprovedAt && c.status !== 'paused') await deps.jobs.enqueueTurn(id, { type: 'tick' })
       }
     }
-  } else if (was && !is) {
+  } else if (ran && !is && !(await endAnnounced(deps, userId))) {
     const what = saved.status === 'refunded' ? 'Your plan was refunded and has ended.' : 'Your plan has ended.'
     await add(billed ? `${what} Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.` : what, 'plan_ended')
     await email(
@@ -390,6 +396,28 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
     await add(`Your plan will not renew. It stays on until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}.`, 'plan_cancelled')
   }
   return saved
+}
+
+/** The end of the plan now in the record was already announced: said once, however many late events repeat it. */
+async function endAnnounced(deps: Deps, userId: string): Promise<boolean> {
+  const [ended, started] = await Promise.all([deps.store.eventStats(userId, 'plan_ended'), deps.store.eventStats(userId, 'plan_started')])
+  return ended.lastAt !== null && ended.lastAt >= (started.lastAt ?? 0)
+}
+
+/**
+ * The daily tick, for a lost webhook: a plan still marked on whose time (and grace) ran out more than a day ago is
+ * marked expired here, so its end is announced and the record says what is true. A day of slack leaves room for the
+ * store's own renewal event to arrive first.
+ */
+export async function expireLapsed(deps: Deps, now = Date.now()): Promise<number> {
+  let n = 0
+  for (const userId of await deps.store.listLapsedEntitlements(now - DAY)) {
+    const prev = await deps.store.getEntitlement(userId)
+    if (!prev || isEntitled(prev, now - DAY)) continue
+    await applyEntitlement(deps, userId, prev, { ...strip(prev), status: 'expired', willRenew: false }, now)
+    n++
+  }
+  return n
 }
 
 /** Re-read one account from RevenueCat and apply it. No-op (returns the cache) without REVENUECAT_SECRET_KEY. */

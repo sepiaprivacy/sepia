@@ -3,7 +3,7 @@
 import { PEOPLE_SEARCH_TURN_NOTE, readConfig, TurnHalted } from '@sepia/agent'
 import { createPinnedConnection, ProfileGoneError } from '@sepia/db'
 import { mayAct } from './authorization.ts'
-import { reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
+import { expireLapsed, reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { refreshComplaints } from './complaints.ts'
 import { sweepOrphans } from './account.ts'
 import { runAccountTick } from './account-tick.ts'
@@ -213,7 +213,9 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       },
       billingTick: async () => {
         const n = await scheduleReconciles(deps)
-        deps.log.info('billing tick', { reconciles: n })
+        // After the reconciles are queued: with the REST key they settle most accounts; this catches the rest.
+        const expired = await expireLapsed(deps)
+        deps.log.info('billing tick', { reconciles: n, expired })
       },
       peopleSearchTick: async () => {
         const n = await scheduleScans(deps)

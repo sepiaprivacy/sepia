@@ -27,12 +27,12 @@ import {
   type SearchRequest,
   type SearchResult,
 } from '@sepia/contracts'
-import { domainMatches, domainOf, isCommonName, matchListing, missingBirthDetail, type MatchProfile, type MatchResult } from '@sepia/core'
+import { domainMatches, domainOf, isCommonName, matchListing, missingBirthDetail, sameRecord, type MatchProfile, type MatchResult } from '@sepia/core'
 import { normalizeListingUrl, ProfileGoneError, type ListingRecord, type SiteQuery } from '@sepia/db'
 import type { Context, Hono } from 'hono'
-import { mayAct, normName, withdrawn, WITHDRAWN } from './authorization.ts'
+import { mayAct, normName, startRefusal } from './authorization.ts'
 import { removalAccess } from './billing.ts'
-import { allowRemoval, allowSearch } from './identity.ts'
+import { allowOtherNames, allowRemoval, allowSearch, type Refusal } from './identity.ts'
 import { listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
@@ -60,6 +60,11 @@ export const STILL_LISTED_GRACE_MS = 7 * DAY
 export const CONFIRMATION_DEADLINE_MS = 2 * DAY
 /** How long the email of an opt-out that was stopped after sending is still expected, so it is not given to another listing. */
 const STOPPED_MAIL_MS = 7 * DAY
+/**
+ * An opt-out that was stopped after its form went out: the record could not be confirmed as the person's, or they
+ * then said "Not me". Its confirmation email may still come, and must never be opened.
+ */
+const stoppedAfterSending = (l: ListingRecord, now: number) => ((l.status === 'manual' && l.needs === 'pick') || l.status === 'rejected') && l.submittedAt != null && now - l.submittedAt < STOPPED_MAIL_MS
 /**
  * "Possibly you" listings nobody answered are other people's records until proven otherwise. One that the monthly
  * re-scan no longer finds is deleted this long after it was last seen.
@@ -97,6 +102,7 @@ const SEARCH_FAILED = new Set(['failed', 'captcha_failed'])
 /** Found or confirmed, but no opt-out is out for it: what a name change puts back to "is this you?". */
 const NOT_SUBMITTED: readonly ListingStatus[] = ['found', 'confirmed', 'reappeared', 'manual', 'failed']
 const OLD_NAME_REASON = 'Found under the name this profile had before.'
+const OTHER_PERSON_REASON = 'This address showed a different person when you confirmed it.'
 
 export interface ScanJob {
   userId: string
@@ -206,18 +212,17 @@ async function searchWithRetry(deps: Deps, site: PeopleSearchSite, req: SearchRe
   return { ...res, costUsd: spent }
 }
 
-async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: MatchProfile; legalName: string; city: string | null; region: string | null; phone: string | null; birthYear: number | null; hints: SearchHintsInput } | null> {
+async function matchProfileFor(deps: Deps, userId: string): Promise<{ profile: MatchProfile; legalName: string; city: string | null; region: string | null; birthYear: number | null; hints: SearchHintsInput } | null> {
   const c = await deps.store.getCustomer(userId)
   if (!c?.legalName) return null
   const hints = await deps.store.getSearchHints(userId)
-  const phones = [c.phone, ...(hints.phones ?? [])].filter((p): p is string => !!p)
+  const phones = (hints.phones ?? []).filter((p): p is string => !!p)
   // A full date of birth, when given, stands in for the year.
   const birthYear = hints.birthYear ?? (hints.birthDate ? Number(hints.birthDate.slice(0, 4)) : null)
   return {
     legalName: c.legalName,
     city: c.city,
     region: c.region,
-    phone: c.phone,
     birthYear,
     hints: { ...hints, birthYear },
     profile: {
@@ -313,15 +318,21 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
 
 /**
  * Opt-outs waiting on a confirmation email, checked daily. No email two days after the form was sent: a site that is
- * known to send one gets the form again, once, and then the listing is marked failed so the operator sees it; a site
- * that may not send one at all moves on to "submitted", and a scan reads the listing's page to see if it is gone.
+ * known to send one gets the form again, once, and then the listing is marked failed so the operator sees it (the
+ * health check alerts, ops.ts); a site that may not send one at all moves on to "submitted". Either way a scan reads
+ * the listing's page to see if it is gone. The person gets no card: the forms went out, and there is nothing only
+ * they could do.
  */
 export async function settleWaiting(deps: Deps, userId: string, now = Date.now()): Promise<number> {
   const { store } = deps
   let settled = 0
-  for (const l of await store.listListings(userId, ['awaiting_email'])) {
+  const waiting = await store.listListings(userId, ['awaiting_email'])
+  // Sites where a stopped opt-out may still get its email: mail from them that names no listing is closed unopened
+  // (`peopleSearchRefFor`), so a missing email says nothing about the listings waiting there. They wait it out.
+  const stoppedSites = waiting.length ? new Set((await store.listListings(userId, ['manual', 'rejected'])).filter((l) => stoppedAfterSending(l, now)).map((l) => l.siteId)) : new Set<string>()
+  for (const l of waiting) {
     const since = Math.max(l.submittedAt ?? l.lastSeenAt, l.confirmMailAt ?? 0)
-    if (now - since < CONFIRMATION_DEADLINE_MS) continue
+    if (now - since < CONFIRMATION_DEADLINE_MS || stoppedSites.has(l.siteId)) continue
     const site = getSite(l.siteId)
     if (!site) continue
     settled++
@@ -334,9 +345,7 @@ export async function settleWaiting(deps: Deps, userId: string, now = Date.now()
     const attempts = l.attempts + 1
     if (attempts >= 2) {
       await store.setListingStatus(userId, l.id, 'failed', { attempts, retryAt: null })
-      const taskId = await store.addTask(userId, { ref: null, ...handoffTask('failed', site, attempts * 2) })
-      await store.setListingTask(userId, l.id, taskId)
-      await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_missing', ref: null, summary: `${site.name} never confirmed the opt-out by email, twice. It is marked as failed.`, data: { ...data, gaveUp: true } })
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_missing', ref: null, summary: `${site.name} did not confirm the opt-out after two requests. Sepia stops here. The next scan shows whether your listing is gone.`, data: { ...data, gaveUp: true } })
       continue
     }
     await store.setListingStatus(userId, l.id, 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
@@ -392,9 +401,11 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
   const counts = { found: 0, possible: 0, reappeared: 0, stillListed: 0, removed: 0, errors: 0, settled: 0 }
   const now = Date.now()
   const gathered: Gathered[] = []
+  /** Approved listings whose address now shows another person than the one approved (site and address -> listing id). */
+  const changed = new Map<string, string>()
   let commonName: boolean | null = null
   const names = [who.legalName, ...(who.profile.otherNames ?? [])]
-  const person = { legalName: who.legalName, ...(who.city ? { city: who.city } : {}), ...(who.region ? { region: who.region } : {}), ...(who.phone ? { phone: who.phone } : {}) }
+  const person = { legalName: who.legalName, ...(who.city ? { city: who.city } : {}), ...(who.region ? { region: who.region } : {}) }
 
   /**
    * Read one site's results: the legal name where they live now, then the other names and past cities they listed
@@ -449,7 +460,8 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
    * the site's words that the record is gone, and no longer shows the person. Anything else claims nothing.
    */
   async function checkGone(site: PeopleSearchSite, listed: ReadonlySet<string>, inputs: SearchRequest['inputs'] | undefined) {
-    const waiting = (await store.listListings(userId, SENT)).filter((l) => l.siteId === site.id && !listed.has(normalizeListingUrl(l.listingUrl))).slice(0, 10)
+    // Also a listing Sepia gave up on after its form went out: it may be gone all the same, and this is how that shows.
+    const waiting = (await store.listListings(userId, [...SENT, 'failed'])).filter((l) => l.siteId === site.id && (l.status !== 'failed' || l.submittedAt != null) && !listed.has(normalizeListingUrl(l.listingUrl))).slice(0, 10)
     if (!waiting.length || !inputs || !deps.browser.search) return
     const res = await deps.browser.search({ url: waiting[0]!.listingUrl, domains: site.domains, inputs, maxCandidates: 1, timeoutSeconds: 200, readUrls: waiting.map((l) => l.listingUrl), useAi: false }).catch(() => null)
     for (const l of waiting) {
@@ -472,7 +484,7 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     const key = (siteId: string, url: string) => `${siteId}|${normalizeListingUrl(url)}`
     const rejected = stored.filter((l) => l.status === 'rejected')
     const mine = stored.filter((l) => l.approved && l.status !== 'rejected')
-    // Already confirmed as theirs: still theirs, whatever the results page shows of it today.
+    // Already confirmed as theirs: still theirs, as long as the address still shows the record they confirmed.
     const known = new Map(mine.map((l) => [key(l.siteId, l.listingUrl), l]))
     const refused = new Set(rejected.map((l) => key(l.siteId, l.listingUrl)))
     // Decided once, from the result pages as the sites showed them (before any listing page added to a record).
@@ -494,6 +506,11 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
       const k = key(g.site.id, g.listing.listingUrl)
       if (refused.has(k)) return { verdict: 'no' as const, score: 0, reasons: ['You said this listing is not you.'] }
       const l = known.get(k)
+      // The approval was for a person, not for an address. A site can put the next namesake at the same address
+      // once a record is removed, so what it shows now is compared with what was approved. Another person there is
+      // never removed on the old approval: the listing is asked about again (`keep`), whatever else fits.
+      if (l && !changed.has(k) && !sameRecord(l, g.listing, { now, readAt: l.lastSeenAt })) changed.set(k, l.id)
+      if (changed.has(k)) return { verdict: 'possible' as const, score: 0, reasons: [OTHER_PERSON_REASON] }
       if (l) return { verdict: 'match' as const, score: 100, reasons: l.reasons }
       return matchListing({ ...who!.profile, ...(linked ? { linked } : {}) }, g.listing, { now, commonName: common, sharesNotMine: sharesNotMine(g.listing) })
     }
@@ -535,10 +552,25 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
     await store.addEvent(userId, { actor: 'agent', kind: 'ps_research', ref: null, summary: `Compared ${gathered.length} listings with your name and opened ${out.opened}: ${counts.settled} settled, ${unclear.length - counts.settled} still unclear.`, data: { scanId, costUsd: out.costUsd, budgetUsd: maxCostUsd } })
   }
 
+  /**
+   * An approved listing whose address now shows someone else. The approval is dropped first, before anything about
+   * the new person is stored on the listing, so no opt-out step can ever run on the old "yes" with the new person's
+   * facts. Nothing is sent or sent again for it, its old card is closed, and the person is asked "Is this you?".
+   */
+  async function dropApproval(listingId: string, site: PeopleSearchSite) {
+    const before = await store.getListing(userId, listingId)
+    if (!before) return
+    if (before.taskId) await store.resolveTask(userId, before.taskId, null, 'dismissed')
+    await store.reopenListing(userId, listingId, [OTHER_PERSON_REASON])
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_changed', ref: null, summary: `A listing on ${site.name} that you confirmed now shows a different person at the same address. Sepia sends nothing for it until you say whether it is you.`, data: { listingId, siteId: site.id, was: before.status } })
+  }
+
   async function keep() {
     let questions = MAX_QUESTIONS
     const order = gathered.filter((g) => g.match.verdict !== 'no').sort((a, b) => Number(b.match.verdict === 'match') - Number(a.match.verdict === 'match') || b.match.score - a.match.score)
     for (const { site, listing: c, match } of order) {
+      const other = changed.get(`${site.id}|${normalizeListingUrl(c.listingUrl)}`)
+      if (other) await dropApproval(other, site)
       const up = await store.upsertListing(userId, {
         siteId: site.id,
         listingUrl: c.listingUrl,
@@ -549,6 +581,11 @@ export async function runScan(deps: Deps, { userId, scanId, siteIds, audit }: Sc
         now,
       })
       counts[match.verdict === 'match' ? 'found' : 'possible']++
+      if (other) {
+        // Asked about what the address shows today, whatever else is waiting to be asked.
+        await onListingSeen(deps, userId, site, up.listing, true, null, mode, now)
+        continue
+      }
       const fresh = up.created || (renamed && up.listing.status === 'found' && !up.listing.approved && !up.listing.taskId)
       const ask = match.verdict === 'match' || questions > 0
       if (fresh && match.verdict === 'possible') questions--
@@ -709,8 +746,9 @@ async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite,
     const attempts = listing.attempts + 1
     const gaveUp = attempts >= OPT_OUT_ROUNDS
     await store.setListingStatus(userId, listing.id, gaveUp ? 'failed' : 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
-    if (gaveUp) await store.setListingTask(userId, listing.id, await store.addTask(userId, { ref: null, ...handoffTask('failed', site, attempts * 2) }))
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_still_listed', ref: null, summary: `Your listing on ${site.name} is still up after the opt-out.${gaveUp ? ' It is marked as failed.' : mode === 'dry_run' ? '' : ' Your agent is sending it again.'}`, data: { listingId: listing.id, siteId: site.id, attempts, gaveUp } })
+    // Given up: no card. The opt-outs went out and the site did not act; that is ours to look at (the health check
+    // alerts the operator), not a chore for the person.
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_still_listed', ref: null, summary: `Your listing on ${site.name} is still up after the opt-out.${gaveUp ? ' Sepia stops sending it. It is on our list to fix. You do not need to do anything.' : mode === 'dry_run' ? '' : ' Your agent is sending it again.'}`, data: { listingId: listing.id, siteId: site.id, attempts, gaveUp } })
     return 'still_listed'
   }
   if (listing.status !== 'found' || listing.approved) return null
@@ -861,6 +899,13 @@ export async function applyListingTaskAnswer(deps: Deps, userId: string, taskId:
   return true
 }
 
+/** An "other name" that may not be searched for this profile: the reason, as the API answers it. */
+export class HintsRefused extends Error {
+  constructor(readonly refusal: Refusal) {
+    super(refusal.message)
+  }
+}
+
 /** The details that can tell two records with one name apart. Adding one is a reason to try a stopped opt-out again. */
 const TELLING_DETAILS = ['birthYear', 'birthDate', 'relatives', 'pastCities'] as const
 
@@ -869,9 +914,16 @@ const TELLING_DETAILS = ['birthYear', 'birthDate', 'relatives', 'pastCities'] as
  * too. Listings waiting on a birth detail that is now given resume at once (their task closes, the agent wakes). An
  * opt-out stopped because the record could not be confirmed resumes only when a detail that tells records apart has
  * changed, and its failed rounds still count, so it cannot be sent again and again.
+ *
+ * Other names are searched like the legal name, so they are held to the same limits (identity.ts `allowOtherNames`):
+ * one that is refused throws `HintsRefused`, and nothing is saved.
  */
 export async function saveHints(deps: Deps, userId: string, input: SearchHintsInput): Promise<SearchHintsInput> {
   const { store } = deps
+  if (input.otherNames?.length) {
+    const names = await allowOtherNames(deps, userId, input.otherNames)
+    if (!names.ok) throw new HintsRefused(names)
+  }
   const before = await store.getSearchHints(userId)
   const merged: Record<string, unknown> = { ...before }
   for (const [k, v] of Object.entries(input)) {
@@ -894,12 +946,16 @@ export async function saveHints(deps: Deps, userId: string, input: SearchHintsIn
       // One more try with the new detail, as one more round: OPT_OUT_ROUNDS still ends it.
       if (!told) continue
       const attempts = l.attempts + 1
-      const gaveUp = attempts >= OPT_OUT_ROUNDS
+      if (attempts >= OPT_OUT_ROUNDS) {
+        // Which record is theirs is the one thing only the person can settle: the listing and its card stay as they
+        // are ("Which record is yours?"), and Sepia does not try again by itself.
+        await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: `Sepia could not tell which ${site.name} record is yours after several tries, so it does not try again by itself. You can still remove your own record on ${site.name}.`, data: { listingId: l.id, siteId: site.id, attempts: l.attempts, gaveUp: true } })
+        continue
+      }
       if (l.taskId && (await store.getTask(userId, l.taskId))?.status === 'open') await store.resolveTask(userId, l.taskId, 'Added')
-      await store.setListingStatus(userId, l.id, gaveUp ? 'failed' : 'confirmed', { needs: null, attempts, retryAt: null })
-      if (gaveUp) await store.setListingTask(userId, l.id, await store.addTask(userId, { ref: null, ...handoffTask('failed', site, attempts * 2) }))
-      await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: gaveUp ? `Sepia could not tell which ${site.name} record is yours after ${attempts} tries. It is marked as failed.` : `You added details. Your agent tries ${site.name}'s opt-out again with them.`, data: { listingId: l.id, siteId: site.id, attempts, gaveUp } })
-      if (!gaveUp) resumed++
+      await store.setListingStatus(userId, l.id, 'confirmed', { needs: null, attempts, retryAt: null })
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_detail_added', ref: null, summary: `You added details. Your agent tries ${site.name}'s opt-out again with them.`, data: { listingId: l.id, siteId: site.id, attempts, gaveUp: false } })
+      resumed++
       continue
     }
     await store.setListingStatus(userId, l.id, 'confirmed', { needs: null, attempts: 0, retryAt: null })
@@ -912,6 +968,22 @@ export async function saveHints(deps: Deps, userId: string, input: SearchHintsIn
   }
   if (resumed) await wakeAgentIfDue(deps, userId, await store.peopleSearchMode(userId))
   return next
+}
+
+/**
+ * The operator fixed what made a site's opt-out fail (`people-search retry <site id>`): every approved listing on that
+ * site that Sepia gave up on is due again, with its failed rounds forgotten, and its customer's agent is woken.
+ */
+export async function requeueFailedListings(deps: Deps, siteId: string): Promise<number> {
+  const site = getSite(siteId)
+  if (!site) return 0
+  const failed = await deps.store.failedListings(siteId)
+  for (const l of failed) {
+    await deps.store.setListingStatus(l.userId, l.id, 'confirmed', { attempts: 0, retryAt: null, needs: null })
+    await deps.store.addEvent(l.userId, { actor: 'system', kind: 'ps_requeued', ref: null, summary: `We are trying ${site.name}'s opt-out again.`, data: { listingId: l.id, siteId } })
+  }
+  for (const userId of new Set(failed.map((l) => l.userId))) await wakeAgentIfDue(deps, userId)
+  return failed.length
 }
 
 /** dry_run: write down exactly what would be submitted, with no browser and no network. */
@@ -936,26 +1008,30 @@ async function recordDryRunPlan(deps: Deps, userId: string, listing: ListingReco
  * Several listings can wait on one sender (two listings on one site; brands that share a mail domain). An email that
  * contains a waiting listing's own link is that listing's. Otherwise each waiting listing gets its own email, in the
  * order the opt-outs were sent, so a second email is never spent on a listing that already has one. The page behind
- * the link is then checked against the listing like any opt-out (the agent's pick check). A listing whose opt-out was
- * stopped after the form went out, or that the customer has since said is not them, still takes its email here; the
- * agent then closes it unopened.
+ * the link is then checked against the listing like any opt-out (the agent's pick check).
+ *
+ * A listing whose opt-out was stopped after the form went out, or that the customer has since said is not them, may
+ * still get its email, and that link must never be opened. Emails arrive in any order and most do not say which
+ * record they are for. So for a week after such a stop, every email from that sender that names no listing goes to
+ * the stopped listing, and the agent closes it unopened. An approved listing waiting on the same site gets no email
+ * meanwhile; it waits the week out and is then sent again (`settleWaiting`).
  */
 export async function peopleSearchRefFor(deps: Deps, userId: string, mail: Pick<InboundMail, 'from' | 'spf' | 'dkim'> & Partial<Pick<InboundMail, 'text' | 'html'>>, now = Date.now()): Promise<string | null> {
   if (mail.spf === 'fail' || mail.dkim === 'fail' || (mail.spf !== 'pass' && mail.dkim !== 'pass')) return null
   const sender = domainOf(mail.from)
   if (!sender) return null
-  // An opt-out stopped after its form was sent (the record could not be confirmed, or the customer then said "Not
-  // me") still gets its email, so the email is not spent on the next listing. Nothing acts on it: the agent closes
-  // mail for a listing that is not waiting.
-  const stopped = (l: ListingRecord) => ((l.status === 'manual' && l.needs === 'pick') || l.status === 'rejected') && l.submittedAt != null && now - l.submittedAt < STOPPED_MAIL_MS && l.confirmMailAt == null
+  const stopped = (l: ListingRecord) => stoppedAfterSending(l, now)
   const waiting = (await deps.store.listListings(userId, [...AWAITING_MAIL, 'manual', 'rejected'])).filter((l) => (AWAITING_MAIL.includes(l.status) || stopped(l)) && getSite(l.siteId)?.domains.some((d) => domainMatches(sender, d)))
   if (!waiting.length) return null
   const body = `${mail.text ?? ''}\n${mail.html ?? ''}`.toLowerCase()
   const bare = (url: string) => normalizeListingUrl(url).replace(/^https?:\/\/(www\.)?/i, '').toLowerCase()
-  const named = waiting.find((l) => body.includes(bare(l.listingUrl)))
+  const named = waiting.find((l) => !!l.listingUrl && body.includes(bare(l.listingUrl)))
   const sentAt = (l: ListingRecord) => l.submittedAt ?? l.lastSeenAt
   const expectsMail = (l: ListingRecord) => l.status !== 'submitted'
-  const next = [...waiting].sort((a, b) => Number(a.confirmMailAt != null) - Number(b.confirmMailAt != null) || Number(expectsMail(b)) - Number(expectsMail(a)) || sentAt(a) - sentAt(b))[0]!
+  // While a stopped opt-out's email may still come, it takes every email that does not say whose it is, whatever
+  // order they arrive in and however many came before.
+  const pool = waiting.some(stopped) ? waiting.filter(stopped) : waiting
+  const next = [...pool].sort((a, b) => Number(a.confirmMailAt != null) - Number(b.confirmMailAt != null) || Number(expectsMail(b)) - Number(expectsMail(a)) || sentAt(a) - sentAt(b))[0]!
   const hit = named ?? next
   await deps.store.setListingStatus(userId, hit.id, hit.status, { confirmMailAt: now })
   return `${PS_REF_PREFIX}${hit.id}`
@@ -1100,7 +1176,8 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     const profileId = c.get('profileId')
     const { isMe } = await input(c, ConfirmListingInput)
     // "That's me" asks for a removal. "Not me" stops one, and is always accepted.
-    if (isMe && withdrawn(deps, await store.getCustomer(profileId))) return c.json(WITHDRAWN, 409)
+    const stopped = isMe ? startRefusal(deps, await store.getCustomer(profileId)) : null
+    if (stopped) return c.json(stopped, 409)
     const done = await answerListing(deps, profileId, c.req.param('id'), isMe).catch((err) => {
       if (err instanceof ConsentError) return err
       throw err
@@ -1115,7 +1192,12 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
   app.post('/api/people-search/hints', async (c) => {
     const profileId = c.get('profileId')
     const hints = await input(c, SearchHintsInput)
-    await saveHints(deps, profileId, hints)
+    try {
+      await saveHints(deps, profileId, hints)
+    } catch (err) {
+      if (!(err instanceof HintsRefused)) throw err
+      return c.json({ error: err.refusal.error, message: err.refusal.message }, err.refusal.status)
+    }
     return c.json({ ok: true })
   })
 

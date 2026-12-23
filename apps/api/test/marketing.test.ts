@@ -2,6 +2,7 @@
 // one-click token, Postmark's SubscriptionChange and bounce webhooks, no double sends, and the lifecycle email.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import { MARKETING_CONSENT_WORDING, PROFILE_HEADER, type Household, type MarketingConsent, type Me } from '@sepia/contracts'
 import { authSchema, schema } from '@sepia/db'
 import type { MarketingMail, MarketingSender } from '@sepia/mail'
@@ -110,7 +111,7 @@ describe.skipIf(!DATABASE_URL)('marketing email', () => {
 
   it('belongs to the login: a guardian viewing a dependent changes only their own, and dependents are never recipients', async () => {
     await h.callAs(ann.token, 'POST', '/api/household', { name: 'The Anns' })
-    const hh = (await h.callAs<Household>(ann.token, 'POST', '/api/household/dependents', { legalName: 'Maya Ann', relationship: 'child', attest: true })).json
+    const hh = (await h.callAs<Household>(ann.token, 'POST', '/api/household/dependents', { legalName: 'Maya Ann', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     maya = hh.members.find((m) => m.kind === 'dependent')!.profileId
     await setConsent(ann, false, 'settings', { [PROFILE_HEADER]: maya })
     expect(await h.deps.store.currentConsent(maya)).toBeNull()

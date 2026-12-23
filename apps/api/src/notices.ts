@@ -199,11 +199,12 @@ export async function noticeExport(deps: NoticeDeps, loginId: string, dependent:
   )
 }
 
-export async function noticeAccountChange(deps: NoticeDeps, profileId: string, what: 'authorization_revoked' | 'name_changed' | 'stopped_by_person', now = Date.now()): Promise<void> {
+export async function noticeAccountChange(deps: NoticeDeps, profileId: string, what: 'authorization_revoked' | 'name_changed' | 'stopped_by_person' | 'allowed_by_person', now = Date.now()): Promise<void> {
   const text = {
     authorization_revoked: ['The authorization that lets Sepia act was withdrawn', 'Nothing more is sent or submitted until a new one is signed in Settings.'],
     name_changed: ['The legal name on a Sepia profile was changed', 'Letters sent from now on use the new name.'],
-    stopped_by_person: ['A person you manage asked Sepia to stop', 'They used their private link to stop everything done in their name. Their agent is paused. Please talk to them before starting it again.'],
+    stopped_by_person: ['A person you manage asked Sepia to stop', 'They used their private link to stop everything done in their name. The authorization signed for them is withdrawn and nothing more is sent. It cannot be signed again or resumed until they allow it themselves, from their own link.'],
+    allowed_by_person: ['A person you manage allowed Sepia to work for them again', 'They used their private link. Nothing is sent until the authorization is signed for them again in Settings.'],
   }[what]
   for (const loginId of await loginsFor(deps, profileId)) {
     await send(deps, loginId, text[0]!, [`${text[0]} on ${stamp(now)}${loginId === profileId ? '' : ', for someone you manage'}.`, '', text[1]!, '', `If this was not you: open Sepia, go to Settings, and choose "Sign out everywhere else" (${deps.env.appUrl}/settings). Then write to ${SUPPORT}.`], 'security')

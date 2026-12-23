@@ -8,7 +8,7 @@ import { call, createFakeBrowser, scriptedModel } from '@sepia/agent/testing'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { getSite } from '@sepia/broker-data/people-search'
 import { handleInbound } from '../src/inbound.ts'
-import { auditSites, runScan, scanSites, scheduleScans, RESCAN_INTERVAL_MS } from '../src/people-search.ts'
+import { auditSites, requeueFailedListings, runScan, scanSites, scheduleScans, RESCAN_INTERVAL_MS } from '../src/people-search.ts'
 import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.ts'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
@@ -235,20 +235,32 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     await h.deps.store.setListingStatus(me, a!.id, 'opted_out', { submittedAt: Date.now() - 8 * 86_400_000 })
     await scan()
     expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 1 })
-    // Sent again and still up a week later, twice more: the third failed round ends it, with one task for the person
-    // and a line the operator's report counts. It does not loop.
+    // Sent again and still up a week later, three times more: the fourth failed round ends it. It does not loop.
     await h.deps.store.setListingStatus(me, a!.id, 'submitted', { submittedAt: Date.now() - 8 * 86_400_000 })
     await scan()
     expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 2 })
     await h.deps.store.setListingStatus(me, a!.id, 'awaiting_email', { submittedAt: Date.now() - 8 * 86_400_000 })
     await scan()
-    const gaveUp = await h.deps.store.getListing(me, a!.id)
-    expect(gaveUp).toMatchObject({ status: 'failed', attempts: 3 })
-    expect(await h.deps.store.getTask(me, gaveUp!.taskId!)).toMatchObject({ status: 'open', kind: 'form_blocked', title: expect.stringMatching(/yourself/) })
-    const still = await eventsOf(h, me, 'ps_still_listed')
-    expect(still.map((e) => (e.data as { gaveUp: boolean }).gaveUp)).toEqual([false, false, true])
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 3 })
+    const cardsBefore = (await h.deps.store.listTasks(me)).length
+    await h.deps.store.setListingStatus(me, a!.id, 'opted_out', { submittedAt: Date.now() - 8 * 86_400_000 })
     await scan()
-    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'failed', attempts: 3 }) // seen again: nothing more happens
+    const gaveUp = await h.deps.store.getListing(me, a!.id)
+    expect(gaveUp).toMatchObject({ status: 'failed', attempts: 4 })
+    // The opt-outs went out and the site did not act. That is not a chore for the person: no card is written, the
+    // feed says it is on our list, and `failed` is what the operator's report and alert count.
+    expect((await h.deps.store.listTasks(me)).length).toBe(cardsBefore)
+    const still = await eventsOf(h, me, 'ps_still_listed')
+    expect(still.map((e) => (e.data as { gaveUp: boolean }).gaveUp)).toEqual([false, false, false, true])
+    expect(still.at(-1)!.summary).toBe('Your listing on SearchPeopleFree is still up after the opt-out. Sepia stops sending it. It is on our list to fix. You do not need to do anything.')
+    expect((await h.deps.store.waitingOnOperator()).failedListings.n).toBe(1)
+    await scan()
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'failed', attempts: 4 }) // seen again: nothing more happens
+    // After a fix the operator puts every given-up listing on that site back to work, with its failed rounds forgotten.
+    expect(await requeueFailedListings(h.deps, 'searchpeoplefree')).toBe(1)
+    expect(await h.deps.store.getListing(me, a!.id)).toMatchObject({ status: 'confirmed', attempts: 0, approved: true })
+    expect((await eventsOf(h, me, 'ps_requeued')).at(-1)!.summary).toBe("We are trying SearchPeopleFree's opt-out again.")
+    expect(await requeueFailedListings(h.deps, 'searchpeoplefree')).toBe(0)
 
     // Verified gone, then back in the results: opened again.
     await h.deps.store.setListingStatus(me, a!.id, 'removed')

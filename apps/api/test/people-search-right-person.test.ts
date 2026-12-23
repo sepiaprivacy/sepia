@@ -172,6 +172,51 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
     await h.deps.store.setModeOverride(me, null)
   })
 
+  it('an address Sepia knows is not trusted for ever: when it shows another person, nothing is sent again and the person is asked', async () => {
+    await reset()
+    const GONE = 'https://www.spokeo.com/Carl-Quillfeather/Ohio/Columbus/p7'
+    const SENT = 'https://www.usphonebook.com/carl-quillfeather/U7'
+    const mine = { age, locations: ['Columbus, OH'], relatives: ['Maya Quillfeather'] }
+    browser.searchScript = (req) => (req.url.startsWith('https://www.spokeo.com/') ? { outcome: 'found', candidates: [person(GONE, mine)] } : req.url.startsWith('https://www.usphonebook.com/') ? { outcome: 'found', candidates: [person(SENT, mine)] } : { outcome: 'none' })
+    await scan(['spokeo', 'usphonebook'])
+    const [gone, sent] = await Promise.all(['spokeo', 'usphonebook'].map(async (site) => (await h.deps.store.listListings(me)).find((l) => l.siteId === site)!))
+    // The person said "that's me" to both. One was removed since; the other's opt-out went out nine days ago.
+    for (const l of [gone!, sent!]) await h.deps.store.approveListing(me, l.id, true)
+    await h.deps.store.setListingStatus(me, gone!.id, 'removed')
+    await h.deps.store.setListingStatus(me, sent!.id, 'submitted', { submittedAt: Date.now() - 9 * DAY, recordKnown: true, pickChecked: true })
+    await h.deps.db.$client`update tasks set status = 'done'`
+
+    // The same record still at the same address: the approval stands (this is what "reappeared" and "sent again" are for).
+    await scan(['spokeo'])
+    expect(await h.deps.store.getListing(me, gone!.id)).toMatchObject({ status: 'reappeared', approved: true })
+    await h.deps.store.setListingStatus(me, gone!.id, 'removed')
+
+    // The next scan finds the same addresses showing somebody else with that name: 73, another family. (Sites reuse
+    // an address: the next namesake moves into the slot.) Neither is "back", and neither is sent again.
+    const stranger = { age: 73, locations: ['Columbus, OH'], relatives: ['Bob Stranger'] }
+    browser.searchScript = (req) => (req.url.startsWith('https://www.spokeo.com/') ? { outcome: 'found', candidates: [person(GONE, stranger)] } : req.url.startsWith('https://www.usphonebook.com/') ? { outcome: 'found', candidates: [person(SENT, stranger)] } : { outcome: 'none' })
+    await scan(['spokeo', 'usphonebook'])
+    for (const l of [gone!, sent!]) {
+      const now = (await h.deps.store.getListing(me, l.id))!
+      expect(now).toMatchObject({ status: 'found', approved: false, attempts: 0, verdict: 'possible', recordKnown: false, pickChecked: false })
+      // What is asked about is what the address shows today.
+      expect(now).toMatchObject({ age: 73, relatives: ['Bob Stranger'], reasons: ['This address showed a different person when you confirmed it.'] })
+    }
+    expect(await h.deps.store.listListings(me, ['confirmed', 'reappeared'])).toEqual([])
+    const asked = await questions()
+    expect(asked.map((t) => t.title).sort()).toEqual(['Is this you on Spokeo?', 'Is this you on US Phone Book?'])
+    expect(asked[0]!.body).toMatch(/lists Carl Quillfeather, 73.*This address showed a different person when you confirmed it/)
+    expect((await eventsOf(h, me, 'ps_listing_changed')).map((e) => (e.data as { was: string }).was).sort()).toEqual(['removed', 'submitted'])
+    // No "removing it again" and no "sending it again". (No listing is due, so no agent turn is started for one.)
+    expect((await eventsOf(h, me, 'ps_listing_reappeared')).filter((e) => (e.data as { listingId: string }).listingId === gone!.id)).toHaveLength(1)
+    expect(await eventsOf(h, me, 'ps_still_listed')).toEqual([])
+
+    // "Not me" settles it like any other listing; "that's me" would approve what is shown now, by their own word.
+    const q = asked.find((t) => t.title.includes('Spokeo'))!
+    expect((await h.call('POST', `/api/tasks/${q.id}/resolve`, { answer: 'Not me' })).status).toBe(200)
+    expect(await h.deps.store.getListing(me, gone!.id)).toMatchObject({ status: 'rejected', approved: false, name: '' })
+  })
+
   describe('confirmation emails', () => {
     const A = 'https://www.spokeo.com/Carl-Quillfeather/Ohio/Columbus/pA'
     const B = 'https://www.spokeo.com/Carl-Quillfeather/Ohio/Dayton/pB'
@@ -225,9 +270,15 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       // Sent again, and again nothing: no third try, and it shows as failed.
       await h.deps.store.setListingStatus(me, ids.A!, 'awaiting_email', { submittedAt: late })
       expect(await settleWaiting(h.deps, me, now)).toBe(1)
-      expect(await h.deps.store.getListing(me, ids.A!)).toMatchObject({ status: 'failed', attempts: 2 })
+      const given = (await h.deps.store.getListing(me, ids.A!))!
+      expect(given).toMatchObject({ status: 'failed', attempts: 2 })
       const events = await eventsOf(h, me, 'ps_confirmation_missing')
       expect(events.map((e) => (e.data as { gaveUp: boolean }).gaveUp)).toEqual([false, true])
+      // Two forms went out and the site confirmed neither by email. The person is told exactly that, and gets no card
+      // that says it "kept failing" and asks them to do it: there is nothing only they could do.
+      expect(events.at(-1)!.summary).toBe('Spokeo did not confirm the opt-out after two requests. Sepia stops here. The next scan shows whether your listing is gone.')
+      expect((await h.deps.store.listTasks(me, 'open')).filter((t) => t.kind === 'form_blocked')).toEqual([])
+      expect(given.taskId === null || (await h.deps.store.getTask(me, given.taskId))?.kind !== 'form_blocked').toBe(true)
       const health = await h.deps.store.peopleSearchHealth(0)
       expect(health.sites.find((s) => s.siteId === 'spokeo')!.listings).toMatchObject({ failed: 1, awaiting_email: 1 })
       // The daily tick does this for everyone.
@@ -246,13 +297,40 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       // C is on a brand that shares the mail domain, sent last.
       await h.deps.store.setListingStatus(me, ids.C!, 'awaiting_email', { submittedAt: now - 1000, confirmMailAt: null })
       const got = [await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=7')), await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=8')), await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=9'))]
-      // The first email is A's. Tied to B it would have confirmed A's unchecked removal and marked B confirmed.
-      expect(got.map(ref)).toEqual([`ps-${ids.A}`, `ps-${ids.B}`, `ps-${ids.C}`])
+      // One of these is A's, and none says which. Opened under B or C it would confirm A's unchecked removal. So while
+      // A's email may still come, every email that names no listing is A's: closed unopened by the agent.
+      expect(got.map(ref)).toEqual([`ps-${ids.A}`, `ps-${ids.A}`, `ps-${ids.A}`])
       expect(await h.deps.store.getListing(me, ids.A!)).toMatchObject({ status: 'manual', needs: 'pick' }) // it only receives; the agent closes it unopened
+      for (const id of [ids.B!, ids.C!]) expect(await h.deps.store.getListing(me, id)).toMatchObject({ status: 'awaiting_email', confirmMailAt: null })
+      // An email that names its listing is that listing's, whatever else waits.
+      const b = (await h.deps.store.getListing(me, ids.B!))!
+      expect(ref(await handleInbound(h.deps, mail(`Removal of ${b.listingUrl}. Confirm: https://www.spokeo.com/optout/confirm?t=11`)))).toBe(`ps-${ids.B}`)
+      await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { confirmMailAt: null })
       // A week on, a stopped opt-out no longer holds a place in the queue.
       await h.deps.store.setListingStatus(me, ids.A!, 'manual', { needs: 'pick', submittedAt: now - 8 * DAY, confirmMailAt: null })
       await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { confirmMailAt: null })
       expect(ref(await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=10')))).toBe(`ps-${ids.B}`)
+    })
+
+    it('the emails arrive the other way round: the stopped opt-out\'s link is never opened under the approved listing, which waits and is sent again', async () => {
+      const now = Date.now()
+      // B was sent first and waits, approved. A was sent after it and then stopped: its record could not be confirmed.
+      await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { attempts: 0, submittedAt: now - 3 * DAY, confirmMailAt: null })
+      await h.deps.store.setListingStatus(me, ids.A!, 'manual', { needs: 'pick', submittedAt: now - 3 * DAY + 1000, confirmMailAt: null })
+      await h.deps.store.setListingStatus(me, ids.C!, 'opted_out')
+      // A's email comes first. By send order it would be B's, and B's agent would open the link for A's record.
+      const got = [await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=21')), await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=22'))]
+      expect(got.map(ref)).toEqual([`ps-${ids.A}`, `ps-${ids.A}`])
+      expect(await h.deps.store.getListing(me, ids.B!)).toMatchObject({ status: 'awaiting_email', confirmMailAt: null })
+      // B's own email went the same way, so its absence says nothing: B is not counted as failed while the stop stands.
+      expect(await settleWaiting(h.deps, me, now)).toBe(0)
+      expect(await h.deps.store.getListing(me, ids.B!)).toMatchObject({ status: 'awaiting_email', attempts: 0 })
+      // A week after the stop, B is sent again, and from then on an email is B's.
+      await h.deps.store.setListingStatus(me, ids.A!, 'manual', { needs: 'pick', submittedAt: now - 8 * DAY })
+      expect(await settleWaiting(h.deps, me, now)).toBe(1)
+      expect(await h.deps.store.getListing(me, ids.B!)).toMatchObject({ status: 'confirmed', attempts: 1 })
+      await h.deps.store.setListingStatus(me, ids.B!, 'awaiting_email', { submittedAt: now, confirmMailAt: null })
+      expect(ref(await handleInbound(h.deps, mail('Confirm: https://www.spokeo.com/optout/confirm?t=23')))).toBe(`ps-${ids.B}`)
     })
 
     it('"Not me" after the form was sent: the listing is forgotten, the feed says what was already sent, and its email is not another listing\'s', async () => {

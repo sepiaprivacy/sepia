@@ -25,15 +25,23 @@ export const CARD_EVERY_DAYS = 7
 
 export const COMPLAINT_OPTIONS = ['I filed it', 'Not now']
 
-const REASON = {
-  silence: 'did not complete the request after a reminder and a final notice',
-  refused: 'refused the request twice',
-}
-
-/** Why a request is in the packet: `core` puts it there after two refusals, or after a reminder and a final notice went unanswered. */
-const reasonOf = (r: Request): keyof typeof REASON => (r.refusals >= 2 ? 'refused' : 'silence')
-
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+
+/**
+ * Why a request is in the packet, as a statement the person can file: `core` puts it there after two refusals, or
+ * after a reminder and a final notice went unanswered. A broker with no email address got all of that through its
+ * web form, and a visit to a form can fail. So for those the packet claims only what the record shows: the day the
+ * form was first submitted, and the days it was confirmed submitted again (`formDates`, the confirmed form runs).
+ * Never "a reminder and a final notice" for a letter that was not sent.
+ */
+export function reasonFor(r: Pick<Request, 'refusals' | 'channel' | 'sentAt'>, formDates: readonly number[] = []): string {
+  if (r.refusals >= 2) return 'refused the request twice'
+  if (r.channel !== 'form') return 'did not complete the request after a reminder and a final notice'
+  const first = r.sentAt ?? formDates[0]
+  const again = [...new Set(formDates.filter((at) => first !== undefined && at > first).map(day))].filter((d) => d !== day(first!))
+  return `did not complete the request submitted through its web form${first !== undefined ? ` on ${day(first)}` : ''}${again.length ? `; the same form was submitted again on ${listDays(again)}` : ''}`
+}
+const listDays = (days: string[]) => (days.length <= 1 ? days.join('') : `${days.slice(0, -1).join(', ')} and ${days.at(-1)}`)
 const minute = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 
 export interface Entry {
@@ -46,13 +54,19 @@ export interface Entry {
 }
 
 async function entryFor(deps: Deps, userId: string, request: Request): Promise<Entry> {
-  const [events, messages] = await Promise.all([deps.store.listEvents(userId, { ref: request.ref, limit: 500 }), deps.store.listMessages(userId, { ref: request.ref })])
+  const [events, messages, runs] = await Promise.all([
+    deps.store.listEvents(userId, { ref: request.ref, limit: 500 }),
+    deps.store.listMessages(userId, { ref: request.ref }),
+    request.channel === 'form' ? deps.store.listFormRuns(userId, request.ref) : [],
+  ])
   const b = BROKERS.get(request.brokerId)
+  // Only visits whose page confirmed the submission count as "submitted".
+  const formDates = runs.filter((x) => x.kind === 'form' && x.outcome === 'submitted').map((x) => x.at).sort((x, y) => x - y)
   return {
     request,
     broker: b?.name ?? request.brokerId,
     site: brokerSite(b),
-    reason: REASON[reasonOf(request)]!,
+    reason: reasonFor(request, formDates),
     events: [...events].sort((a, z) => a.at - z.at),
     // Only what was really sent, and replies that passed the sender check and are not waiting for it.
     messages: messages.filter((m) => m.direction === 'out' || (m.authentic && m.heldAt === null)),
@@ -164,13 +178,26 @@ export function refreshComplaints(deps: Deps, userId: string, now = Date.now()):
 
 async function refresh(deps: Deps, userId: string, now: number): Promise<void> {
   const { store } = deps
-  const [requests, packets] = await Promise.all([store.listRequests(userId), store.listComplaints(userId)])
-  const ready = requests.filter((r) => r.state === 'complaint_ready')
-  const open = packets.filter((p) => p.status === 'ready')
-  if (!ready.length && !open.length) return
+  const [requests, all] = await Promise.all([store.listRequests(userId), store.listComplaints(userId)])
+  const atEnd = requests.filter((r) => r.state === 'complaint_ready')
+  if (!atEnd.length && !all.some((p) => p.status === 'ready')) return
+  // A broker whose reply is held for the operator has answered: nobody is invited to complain about it until the
+  // sender is decided. Approved, the reply is applied; rejected, the request comes back here.
+  const held = atEnd.length ? await store.heldRefs(userId) : new Set<string>()
+  const ready = atEnd.filter((r) => !held.has(r.ref))
   const customer = await store.getCustomer(userId)
   if (!customer?.legalName) return
   const openTasks = new Set((await store.listTasks(userId, 'open')).map((t) => t.id))
+  // The person answered a packet's card and that answer is not applied yet: the route closes the card first and
+  // applies the answer after, and this refresh can run in between. Apply it here, so the answer is never lost to a
+  // second card. Whoever comes second finds the packet settled.
+  for (const p of all) {
+    if (p.status !== 'ready' || !p.taskId || openTasks.has(p.taskId)) continue
+    const card = await store.taskAnswer(userId, p.taskId)
+    if (card?.status === 'done') await settle(deps, userId, p, card.answer, now)
+  }
+  const packets = await store.listComplaints(userId)
+  const open = packets.filter((p) => p.status === 'ready')
 
   const byPlace = new Map<string, Request[]>()
   for (const r of ready) byPlace.set(r.jurisdiction, [...(byPlace.get(r.jurisdiction) ?? []), r])
@@ -244,18 +271,21 @@ export function applyComplaintAnswer(deps: Deps, userId: string, task: Task, ans
   return oneAtATime(userId, async () => {
     const packet = await deps.store.complaintForTask(userId, task.id)
     if (!packet || packet.status !== 'ready') return null
-    const now = Date.now()
-    if (answer === 'I filed it') return `complaint filed: ${await file(deps, userId, packet, now)} requests closed`
-    // "Not now", or the card was only acknowledged: the packet is kept, and the card comes back in a month if it is still unfiled.
-    await deps.store.saveComplaint({ ...packet, taskId: null, snoozedUntil: now + SNOOZE_DAYS * DAY, updatedAt: now })
-    await deps.store.addEvent(userId, { actor: 'user', kind: 'complaint_snoozed', ref: null, summary: `You set the complaint packet aside for now. It is kept, and Sepia asks again in ${SNOOZE_DAYS} days if it is still not filed.`, data: { complaintId: packet.id } })
-    return 'complaint packet set aside'
+    return settle(deps, userId, packet, answer, Date.now())
   })
+}
+
+async function settle(deps: Deps, userId: string, packet: ComplaintRecord, answer: string | null, now: number): Promise<string> {
+  if (answer === 'I filed it') return `complaint filed: ${await file(deps, userId, packet, now)} requests closed`
+  // "Not now", or the card was only acknowledged: the packet is kept, and the card comes back in a month if it is still unfiled.
+  await deps.store.saveComplaint({ ...packet, taskId: null, snoozedUntil: now + SNOOZE_DAYS * DAY, updatedAt: now })
+  await deps.store.addEvent(userId, { actor: 'user', kind: 'complaint_snoozed', ref: null, summary: `You set the complaint packet aside for now. It is kept, and Sepia asks again in ${SNOOZE_DAYS} days if it is still not filed.`, data: { complaintId: packet.id } })
+  return 'complaint packet set aside'
 }
 
 export function complaintRoutes(app: Hono<Vars>, deps: Deps): void {
   const { store } = deps
-  const names = async (userId: string) => new Map((await store.listRequests(userId)).map((r) => [r.ref, `${BROKERS.get(r.brokerId)?.name ?? r.brokerId}\u0000${r.state === 'complaint_filed' ? 'complaint filed' : r.state === 'complaint_ready' ? REASON[reasonOf(r)]! : `now ${r.state.replace(/_/g, ' ')}`}`]))
+  const names = async (userId: string) => new Map((await store.listRequests(userId)).map((r) => [r.ref, `${BROKERS.get(r.brokerId)?.name ?? r.brokerId}\u0000${r.state === 'complaint_filed' ? 'complaint filed' : r.state === 'complaint_ready' ? reasonFor(r) : `now ${r.state.replace(/_/g, ' ')}`}`]))
   const send = (c: { body: (data: string, status: 200, headers: Record<string, string>) => Response }, packet: ComplaintRecord) =>
     c.body(packet.document, 200, { 'content-type': 'text/plain; charset=utf-8', 'content-disposition': `attachment; filename="sepia-complaint-packet-${day(packet.updatedAt)}.txt"`, 'cache-control': 'private, no-store' })
 

@@ -3,6 +3,7 @@
 // adult, bob is an unrelated user, dave owns another household.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import { PROFILE_HEADER, type Dashboard, type Household, type InboundMail, type Me, type RequestDetail, type Task } from '@sepia/contracts'
 import { isEncrypted } from '@sepia/db'
 import { transition } from '@sepia/core'
@@ -120,7 +121,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
 
   it('owner adds a dependent (attestation recorded) and manages them end to end through the header', async () => {
     expect((await h.callAs(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Sam Lee', relationship: 'child' })).status).toBe(400) // no attest
-    const hh = (await h.callAs<Household>(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Sam Lee', relationship: 'child', attest: true })).json
+    const hh = (await h.callAs<Household>(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Sam Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     const sam = hh.members.find((m) => m.kind === 'dependent')!
     expect(sam).toMatchObject({ name: 'Sam Lee', role: 'member', status: 'active', isMe: false, canManage: true, onboardingStep: 'profile' })
     expect(sam.profileId).toMatch(/^prf_[0-9a-f]{32}$/)
@@ -262,7 +263,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
 
   it('members cannot invite, add dependents or remove people', async () => {
     expect((await h.callAs(t.carol!, 'POST', '/api/household/invites', { email: 'z@example.com' })).json).toMatchObject({ error: 'forbidden' })
-    expect((await h.callAs(t.carol!, 'POST', '/api/household/dependents', { legalName: 'Kid Diaz', relationship: 'child', attest: true })).status).toBe(403)
+    expect((await h.callAs(t.carol!, 'POST', '/api/household/dependents', { legalName: 'Kid Diaz', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).status).toBe(403)
     expect((await h.callAs(t.carol!, 'DELETE', `/api/household/members/${id.sam}`)).status).toBe(403)
     expect((await h.callAs(t.carol!, 'DELETE', `/api/household/members/${id.alice}`)).status).toBe(403)
     expect((await h.callAs(t.alice!, 'DELETE', `/api/household/members/${id.bob}`)).json).toMatchObject({ error: 'not_found' }) // not in this household
@@ -273,7 +274,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     await h.callAs(t.alice!, 'POST', '/api/household/invites', { email: 'eve@example.com' })
     const eveToken = inviteToken('eve@example.com')
     expect((await h.callAs(t.alice!, 'POST', '/api/household/invites', { email: 'frank@example.com' })).json).toMatchObject({ error: 'seats_full' })
-    expect((await h.callAs(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Kim Lee', relationship: 'child', attest: true })).status).toBe(409)
+    expect((await h.callAs(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Kim Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).status).toBe(409)
 
     // Expiry: an expired invite cannot be accepted and no longer holds a seat.
     await h.deps.db.$client`update household_members set invite_expires_at = ${Date.now() - 1000} where status = 'invited'`
@@ -361,7 +362,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
     await h.callAs(t.bob!, 'POST', '/api/household', { name: 'Stones' })
     expect((await h.callAs(t.bob!, 'POST', '/api/household/invites', { email: 'eve@example.com', role: 'admin' })).status).toBe(200)
     await h.callAs(t.eve!, 'POST', '/api/household/invites/accept', { token: inviteToken('eve@example.com') })
-    const hh = (await h.callAs<Household>(t.eve!, 'POST', '/api/household/dependents', { legalName: 'Grandpa Stone', relationship: 'managed_adult', attest: true })).json
+    const hh = (await h.callAs<Household>(t.eve!, 'POST', '/api/household/dependents', { legalName: 'Grandpa Stone', relationship: 'managed_adult', attest: true, statementVersion: ATTESTATION_VERSION })).json
     const gp = hh.members.find((m) => m.kind === 'dependent')!
     expect(gp.canManage).toBe(true)
     expect((await h.callAs(t.eve!, 'GET', '/api/me', undefined, as(gp.profileId))).status).toBe(200)

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { PROFILE_HEADER, type Household, type Me, type PeopleSearchReport } from '@sepia/contracts'
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { transition } from '@sepia/core'
-import { allowRemoval, allowSearch, ATTESTATION_TEXT, namesPerYear } from '../src/identity.ts'
+import { allowRemoval, allowSearch, ATTESTATION_TEXT, ATTESTATION_VERSION, namesPerYear } from '../src/identity.ts'
 import { startScan } from '../src/people-search.ts'
 import { DATABASE_URL, eventsOf, setup, type Harness } from './helpers.ts'
 
@@ -134,20 +134,25 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     expect((await change('Alex Rivera')).status).toBe(200)
   })
 
-  it('a dependent is searched only on the stored statement of the adult who added them, kept exactly as shown', async () => {
+  it('a dependent is searched only on the stored statement of the adult who added them, and the stored words are the server\'s own', async () => {
     await h.call('POST', '/api/household', { name: 'Home' })
-    const shown = "I am Sam's parent or legal guardian, and I have the legal right to ask companies to delete Sam's personal information on their behalf. I understand Sepia will act in Sam's name based on this statement, and that making it falsely may be unlawful."
-    const hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Sam Quillfeather', relationship: 'child', attest: true, statement: shown })).json
+    const hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Sam Quillfeather', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     const sam = hh.members.find((m) => m.kind === 'dependent')!.profileId
     const stored = (await h.deps.store.getAttestation(sam))!
-    expect(stored).toMatchObject({ byUserId: me, relationship: 'child', text: shown })
-    expect((await h.call('GET', '/api/profile/attestation', undefined, as(sam))).json).toMatchObject({ text: shown, relationship: 'child' })
+    expect(stored).toMatchObject({ byUserId: me, relationship: 'child', text: ATTESTATION_TEXT.child, version: ATTESTATION_VERSION })
+    expect((await h.call('GET', '/api/profile/attestation', undefined, as(sam))).json).toMatchObject({ text: ATTESTATION_TEXT.child, relationship: 'child' })
     expect((await h.call('GET', '/api/profile/attestation')).status).toBe(404) // the account holder vouches for nobody but acts for themselves
 
-    // A client that does not send the words gets the server's own, which it can fetch to show.
-    const hh2 = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Pat Quillfeather', relationship: 'managed_adult', attest: true })).json
+    // Words a client sends are never what is kept as "what was agreed to": they are ignored, and the server's stored.
+    const own = 'I have no right at all to act for this person, but here are forty characters.'
+    const hh2 = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Pat Quillfeather', relationship: 'managed_adult', attest: true, statementVersion: ATTESTATION_VERSION, statement: own })).json
     const pat = hh2.members.filter((m) => m.kind === 'dependent').map((m) => m.profileId).find((p) => p !== sam)!
     expect((await h.deps.store.getAttestation(pat))!.text).toBe(ATTESTATION_TEXT.managed_adult)
+    // A client that showed another version of the statement, or says nothing about what it showed, adds nobody.
+    const before = (await h.call<Household>('GET', '/api/household')).json.members.length
+    expect(await h.call('POST', '/api/household/dependents', { legalName: 'Old Words', relationship: 'child', attest: true, statementVersion: '2020-01-01' })).toMatchObject({ status: 409, json: { error: 'attestation_changed' } })
+    expect((await h.call('POST', '/api/household/dependents', { legalName: 'No Words', relationship: 'child', attest: true })).status).toBe(400)
+    expect((await h.call<Household>('GET', '/api/household')).json.members.length).toBe(before)
     expect((await h.call('GET', '/api/household/attestation')).json.text.child).toBe(ATTESTATION_TEXT.child)
 
     // No statement on file (a profile from before this rule): nothing is searched and nothing is removed.
@@ -175,7 +180,7 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     expect((await allowSearch(h.deps, me)).ok).toBe(true)
     expect((await allowSearch(h.deps, me)).ok).toBe(true)
     const add = async (legalName: string) => {
-      const hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName, relationship: 'managed_adult', attest: true })).json
+      const hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName, relationship: 'managed_adult', attest: true, statementVersion: ATTESTATION_VERSION })).json
       const id = hh.members.filter((m) => m.kind === 'dependent').map((m) => m.profileId).at(-1)!
       return id
     }
@@ -202,6 +207,58 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
     expect(await h.deps.store.forgetOldNames(Date.now() + 1000)).toBe(3)
     expect((await allowSearch(h.deps, c)).ok).toBe(true)
   })
+
+  it('"other names" are searched like the legal name, so they must be the same person\'s and they count against the account', async () => {
+    await h.deps.db.$client`delete from people_search_names`
+    const legal = (await h.deps.store.getCustomer(me))!.legalName!
+    const [first, last] = [legal.split(' ')[0]!, legal.split(' ').at(-1)!]
+    expect((await allowSearch(h.deps, me)).ok).toBe(true) // the legal name: 1 of the 3 this account may have searched
+    const save = (otherNames: string[] | null) => h.call('POST', '/api/people-search/hints', { otherNames })
+    const counted = async () => (await h.deps.db.$client`select 1 from people_search_names`).length
+    await save(null)
+
+    // Somebody else's name is not an "other name": refused, nothing saved, nothing counted. Nine in a row change nothing.
+    expect(await save(['Target Person'])).toMatchObject({ status: 400, json: { error: 'other_name_unrelated', message: expect.stringMatching(/shares neither the first name nor the surname/) } })
+    for (const x of 'ABCDEFGHI') expect((await save([`Target Person${x}`])).status).toBe(400)
+    expect((await h.deps.store.getSearchHints(me)).otherNames ?? []).toEqual([])
+    expect(await counted()).toBe(1)
+    // One stranger among real names refuses the lot.
+    expect((await save([`${first} Marchetti`, 'Target Person'])).status).toBe(400)
+    expect(await counted()).toBe(1)
+
+    // A maiden name keeps the first name: accepted, and it is one more name this account has had searched.
+    expect((await save([`${first} Marchetti`])).status).toBe(200)
+    expect(await counted()).toBe(2)
+    expect((await save([`${first} Marchetti`])).status).toBe(200) // saved again: not counted again
+    expect(await counted()).toBe(2)
+    expect((await save([`${first} Marchetti`, `Lex ${last}`])).status).toBe(200) // keeps the surname
+    expect(await counted()).toBe(3)
+
+    // The account's limit holds here too: the next new name is refused, and what was saved stays as it was.
+    expect(await save([`${first} Marchetti`, `Lex ${last}`, `${first} Okafor`])).toMatchObject({ status: 429, json: { error: 'name_limit' } })
+    expect((await h.deps.store.getSearchHints(me)).otherNames).toEqual([`${first} Marchetti`, `Lex ${last}`])
+    expect(await counted()).toBe(3)
+    // Other details are saved as before, and are not names.
+    expect((await h.call('POST', '/api/people-search/hints', { relatives: ['Riley Stranger'], pastCities: [{ city: 'Reno', region: 'NV' }] })).status).toBe(200)
+    expect(await counted()).toBe(3)
+
+    // So no search ever runs for a name that did not pass.
+    await h.deps.jobs.drain('people-search-scan')
+    await h.deps.db.$client`update people_search_scans set status = 'done' where user_id = ${me} and status in ('queued', 'running')`
+    browser.searches.length = 0
+    expect((await scanNow()).status).toBe(200)
+    const searched = new Set(browser.searches.map((x) => x.inputs.fullName))
+    expect([...searched].filter((n) => /Target|Okafor/.test(n))).toEqual([])
+    expect(searched.has(`${first} Marchetti`)).toBe(true)
+
+    // A name this account already had searched (the legal name the profile had before a change) may be kept as an
+    // other name whatever it shares: it was counted then.
+    await h.deps.store.recordSearchedName(me, 'Jamie Formername')
+    expect((await save([`${first} Marchetti`, 'Jamie Formername'])).status).toBe(200)
+    expect(await counted()).toBe(4)
+    await save(null)
+    await h.call('POST', '/api/people-search/hints', { relatives: null, pastCities: null })
+  })
 })
 
 describe.skipIf(!DATABASE_URL)('identity: self-hosted', () => {
@@ -214,6 +271,9 @@ describe.skipIf(!DATABASE_URL)('identity: self-hosted', () => {
       expect((await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan T. Person', jurisdiction: 'us-ca' })).status).toBe(200)
       expect((await allowSearch(h.deps, me)).ok).toBe(true)
       expect((await allowRemoval(h.deps, me)).ok).toBe(true)
+      // Their own machine, their own search: any other name, and none is counted.
+      expect((await h.call('POST', '/api/people-search/hints', { otherNames: ['Somebody Else', 'Another Name'] })).status).toBe(200)
+      expect(await h.deps.db.$client`select 1 from people_search_names`).toHaveLength(0)
       // An authorization on file (kept from a hosted account, say) is not wiped by the name-change route.
       const signed = { signedName: 'Jordan T. Person', signedAt: 1, ip: null, userAgent: null, version: 'v1' }
       await h.deps.store.updateCustomer(me, { authorization: signed })

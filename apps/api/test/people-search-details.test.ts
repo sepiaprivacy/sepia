@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { Me, PeopleSearchReport, SearchHintsInput, Task } from '@sepia/contracts'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { unzip } from '../src/zip.ts'
-import { DATABASE_URL, setup, signed, type Harness } from './helpers.ts'
+import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.ts'
 
 const MYLIFE = 'https://www.mylife.com/jordan-testperson/e1234'
 
@@ -94,13 +94,22 @@ describe.skipIf(!DATABASE_URL)('people-search details', () => {
     await stop(1)
     await save({ relatives: ['Riley Testperson'] })
     expect(await now()).toMatchObject({ status: 'manual', needs: 'pick', attempts: 1 })
-    // A past city is new: the second retry. Then a third detail: the rounds are used up, and it ends as failed.
+    // A past city is new: the second retry. A third detail: the third.
     await save({ pastCities: [{ city: 'Fresno', region: 'CA' }] })
     expect(await now()).toMatchObject({ status: 'confirmed', attempts: 2 })
     await stop(2)
     await save({ relatives: ['Riley Testperson', 'Sam Testperson'] })
-    expect(await now()).toMatchObject({ status: 'failed', needs: null, attempts: 3 })
-    expect((await tasks()).filter((t) => t.title === 'Remove your Spokeo listing yourself')).toHaveLength(1)
+    expect(await now()).toMatchObject({ status: 'confirmed', needs: null, attempts: 3 })
+    // Then the rounds are used up. Which record is theirs is the one thing only the person can settle, so the
+    // listing stays with its "Which record is yours?" card: no further try, and no "do it yourself, it kept failing".
+    const last = await stop(3)
+    await save({ relatives: ['Riley Testperson', 'Sam Testperson', 'Kim Testperson'] })
+    expect(await now()).toMatchObject({ status: 'manual', needs: 'pick', attempts: 3 })
+    expect((await tasks()).some((t) => t.id === last)).toBe(true)
+    expect((await tasks()).filter((t) => /yourself/.test(t.title))).toEqual([])
+    const said = (await eventsOf(h, me, 'ps_detail_added')).at(-1)!
+    expect(said.summary).toMatch(/could not tell which Spokeo record is yours after several tries, so it does not try again by itself/)
+    expect(said.data).toMatchObject({ gaveUp: true })
     await save({ relatives: null, pastCities: null, phones: null, otherNames: null })
     await h.deps.db.$client`delete from people_search_listings where id = ${listing.id}`
   })

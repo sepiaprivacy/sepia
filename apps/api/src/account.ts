@@ -258,7 +258,6 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
       city: customer?.city ?? null,
       region: customer?.region ?? null,
       country: customer?.country ?? null,
-      phone: customer?.phone ?? null,
       sepiaMailbox: customer?.mailbox ?? null,
       agentStatus: customer?.status ?? null,
       kind: dependent ? 'dependent' : 'own profile',
