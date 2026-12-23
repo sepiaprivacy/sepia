@@ -6,12 +6,12 @@ import { disclosureFor } from '../privacy/fields'
 import { haptics } from '../lib/haptics'
 import { space } from '../theme/tokens'
 import { Text } from './Text'
-import { Badge, Facts } from './ui'
+import { Facts } from './ui'
 
 /**
  * Under a personal-information field or group: what it is used for and who receives it, from the field registry,
  * with a "Why?" that opens the full explanation (and the sites, where it depends on the catalog). Never written per
- * screen: pass the field ids.
+ * screen: pass the field ids. Who receives it is always on screen: in the line while closed, in the table once open.
  */
 export function Disclosure({ field, open: initiallyOpen = false }: { field: PersonalFieldId | readonly PersonalFieldId[]; open?: boolean }) {
   const [open, setOpen] = useState(initiallyOpen)
@@ -20,7 +20,7 @@ export function Disclosure({ field, open: initiallyOpen = false }: { field: Pers
   return (
     <View style={{ gap: space.sm }}>
       <Text variant="caption" tone="muted">
-        {line.usedFor}. {line.sentTo}.{' '}
+        {line.usedFor}.{open ? '' : ` ${line.sentTo}.`}{' '}
         <Text
           variant="caption"
           tone="ink"
@@ -37,25 +37,21 @@ export function Disclosure({ field, open: initiallyOpen = false }: { field: Pers
           {open ? 'Hide' : 'Why?'}
         </Text>
       </Text>
-      {open ? <DisclosureDetail field={field} /> : null}
-    </View>
-  )
-}
-
-/** The full explanation: why, who receives it, what happens without it, how it is kept. */
-function DisclosureDetail({ field }: { field: PersonalFieldId | readonly PersonalFieldId[] }) {
-  const d = disclosureFor(field)
-  return (
-    <View style={{ gap: space.xs }}>
-      <Text variant="callout">{d.why}</Text>
-      <Facts
-        quiet
-        items={[
-          { k: 'Sent to', v: d.sentTo.length ? d.sentTo.join('. ') + '.' : 'No data broker or people-search site.' },
-          { k: 'Without it', v: d.withoutIt },
-          { k: 'Kept', v: d.storage },
-        ]}
-      />
+      {open ? (
+        <View style={{ gap: space.xs }}>
+          <Text variant="caption" tone="muted">
+            {d.why}
+          </Text>
+          <Facts
+            quiet
+            items={[
+              { k: 'Sent to', v: d.sentTo.length ? d.sentTo.join('. ') + '.' : 'No data broker or people-search site.' },
+              { k: 'Without it', v: d.withoutIt },
+              { k: 'Kept', v: d.storage },
+            ]}
+          />
+        </View>
+      ) : null}
     </View>
   )
 }
@@ -65,9 +61,13 @@ export function DisclosureEntry({ field }: { field: PersonalFieldId }) {
   const d = disclosureFor(field)
   return (
     <View style={{ gap: space.xs }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' }}>
-        <Text variant="bodyStrong">{d.label}</Text>
-        <Badge label={d.required ? 'Needed' : 'Optional'} />
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.lg }}>
+        <Text variant="bodyStrong" style={{ flexShrink: 1 }}>
+          {d.label}
+        </Text>
+        <Text variant="micro" tone="muted">
+          {d.required ? 'Needed' : 'Optional'}
+        </Text>
       </View>
       <Disclosure field={field} />
     </View>

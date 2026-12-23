@@ -2,7 +2,6 @@ import { useCallback, useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
-import Ionicons from '@expo/vector-icons/Ionicons'
 import Animated, { FadeInLeft, FadeInRight, FadeOutLeft, FadeOutRight, useReducedMotion } from 'react-native-reanimated'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys } from '../api'
@@ -10,8 +9,8 @@ import { familiesEnabled } from '../lib/config'
 import { Text } from '../components/Text'
 import { useProfile } from '../profile/ProfileProvider'
 import { PaletteOverride, useTheme } from '../theme/ThemeProvider'
-import { night, radius, space } from '../theme/tokens'
-import { ProgressHeader } from './components'
+import { night, space } from '../theme/tokens'
+import { ProgressHeader, stepColumn } from './components'
 import { placeOf } from './places'
 import { AgentScreen, JurisdictionScreen } from './screens/Plan'
 import { AuditScreen } from './screens/Audit'
@@ -130,21 +129,20 @@ export function OnboardingFlow({ initial, userId, profileId, subject }: { initia
     <SubjectContext.Provider value={subject}>
       <PaletteOverride palette={palette}>
         <View style={{ flex: 1, backgroundColor: palette.bg, paddingTop: insets.top }}>
-          <View style={{ paddingHorizontal: space.lg, width: '100%', maxWidth: 640, alignSelf: 'center' }}>
+          <View style={stepColumn}>
             {dependent ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.sm, paddingVertical: 6, paddingHorizontal: space.md, borderRadius: radius.sm, backgroundColor: palette.brandSoft, alignSelf: 'center' }}>
-                <Ionicons name="people-outline" size={15} color={palette.brand} />
-                <Text variant="caption" color={palette.brand} style={{ fontWeight: '600' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md, minHeight: 44, borderBottomWidth: 1, borderBottomColor: palette.line }}>
+                <Text variant="caption" color={palette.muted} style={{ flex: 1 }} numberOfLines={1}>
                   Setting up {subject.name ?? 'a family member'}
                 </Text>
                 <Pressable
                   role="button"
                   accessibilityLabel="Back to my profile"
-                  hitSlop={8}
                   onPress={async () => {
                     await switchTo(null)
                     router.replace('/')
                   }}
+                  style={{ minHeight: 44, justifyContent: 'center' }}
                 >
                   <Text variant="caption" color={palette.ink} style={{ textDecorationLine: 'underline' }}>
                     Back to me
@@ -152,13 +150,11 @@ export function OnboardingFlow({ initial, userId, profileId, subject }: { initia
                 </Pressable>
               </View>
             ) : null}
-            {step !== 'launch' ? <ProgressHeader progress={progress} phase={phaseOf(step)} onBack={index > 0 && !NO_BACK.has(step) ? ctl.back : undefined} /> : <View style={{ height: 44 }} />}
+            {step !== 'launch' ? <ProgressHeader progress={progress} phase={phaseOf(step)} onBack={index > 0 && !NO_BACK.has(step) ? ctl.back : undefined} /> : <View style={{ height: 50 }} />}
             {error ? (
-              <View role="alert" style={{ padding: space.sm }}>
-                <Text variant="callout" tone="danger" center>
-                  {error}
-                </Text>
-              </View>
+              <Text variant="callout" color={palette.danger} role="alert" style={{ paddingTop: space.md }}>
+                {error}
+              </Text>
             ) : null}
           </View>
           <View style={{ flex: 1, overflow: 'hidden' }}>

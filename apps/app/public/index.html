@@ -26,6 +26,8 @@
       /* These styles disable body scrolling if you are using <ScrollView> */
       body {
         overflow: hidden;
+        /* No single word left on the last line of a paragraph, as on the site. */
+        text-wrap: pretty;
       }
       /* These styles make the root element full-height */
       #root {
@@ -55,6 +57,7 @@
         background: var(--sepia);
         color: var(--paper);
       }
+      /* Text fields draw their own focus: a heavier rule in the same sepia. */
       :focus-visible {
         outline: 2px solid var(--sepia);
         outline-offset: 3px;

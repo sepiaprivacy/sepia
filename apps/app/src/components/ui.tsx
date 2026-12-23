@@ -26,12 +26,6 @@ export function Card({ children, style, padded = true }: { children: ReactNode; 
   return <View style={[{ backgroundColor: c.bg, borderColor: c.line, borderWidth: 1, borderRadius: radius.lg }, padded && { padding: space.lg }, style]}>{children}</View>
 }
 
-/** The words of a letter, a reply or an authorization: set on paper-2, like a sheet. */
-export function Sheet({ children }: { children: ReactNode }) {
-  const { c } = useTheme()
-  return <View style={{ backgroundColor: c.sunken, borderRadius: radius.md, padding: space.lg }}>{children}</View>
-}
-
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
 
 export interface ButtonProps extends Omit<PressableProps, 'children' | 'style'> {
