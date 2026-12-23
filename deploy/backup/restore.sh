@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck shell=busybox
 # Restore one backup into the database named by PG*. The target must exist and be empty: this never overwrites.
 #   restore.sh s3://sepia-files-123456789012/backups/sepia-20261222T031700Z.dump.enc
 #   restore.sh /path/to/sepia-20261222T031700Z.dump.enc        (or file:///path/...)

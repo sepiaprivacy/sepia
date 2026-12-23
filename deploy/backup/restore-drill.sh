@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck shell=busybox
 # Rehearse a restore, end to end, without touching the data: dump the database named by PG* exactly as the nightly
 # job does (backup.sh, encrypted), restore that dump into a new throwaway database on the same server (restore.sh),
 # compare every table, check that a wrong passphrase cannot read the dump, then drop the throwaway database.

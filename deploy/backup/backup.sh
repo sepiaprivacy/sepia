@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck shell=busybox
 # pg_dump (custom format, compressed), encrypted with BACKUP_PASSPHRASE, streamed to S3. Nothing is written to the
 # instance disk.
 #   PGHOST, PGUSER, PGPASSWORD, PGDATABASE   Postgres connection (set by docker-compose.prod.yml)
