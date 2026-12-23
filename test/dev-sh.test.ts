@@ -250,6 +250,37 @@ describe('scripts/dev.sh', () => {
       expect(s.value('AUDIT_ONLY')).toBe('1')
     })
 
+    it('names the command that keeps the browser of the audit, and says when opt-outs go', () => {
+      const s = sandbox()
+      const own = s.run(['--audit'], screen).out
+      expect(own).toMatch(/then:\n +scripts\/dev\.sh --self --own-browser\n/)
+      expect(own).toContain('get their opt-out once you approve in the app')
+      expect(s.run(['--audit', '--docker-browser']).out).toMatch(/then:\n +scripts\/dev\.sh --self\n/)
+    })
+
+    it('a later start without --own-browser stops the browser service of the audit', async () => {
+      const s = sandbox()
+      s.run(['--audit'], screen)
+      const service = Number(readFileSync(s.pidFile, 'utf8'))
+      expect(alive(service)).toBe(true)
+      s.fillIn(MAILBOX)
+      const full = s.run(['--self'])
+      expect(full.code, full.out).toBe(0)
+      expect(existsSync(s.pidFile)).toBe(false)
+      expect(await gone(service)).toBe(true)
+    })
+
+    it.each(['0', 'off', 'False', 'no'])('AUDIT_ONLY=%s is off, as the API reads it', (off) => {
+      const s = sandbox()
+      expect(s.run([]).code).toBe(0)
+      s.fillIn([`AUDIT_ONLY=${off}`])
+      expect(s.run([]).code).toBe(0)
+      s.fillIn(MAILBOX)
+      const full = s.run(['--self'])
+      expect(full.code, full.out).toBe(0)
+      expect(full.out).not.toContain('was an audit only')
+    })
+
     it('refuses flags that contradict it, and a dev start of an audit install', () => {
       const s = sandbox()
       expect(s.run(['--audit', '--self']).code).toBe(2)

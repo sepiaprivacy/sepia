@@ -19,6 +19,7 @@ self_flag=false
 web=false
 own_browser=false
 audit=false
+was_audit=false
 docker_browser=false
 down=false
 own_pidfile=.data/own-browser.pid
@@ -92,6 +93,9 @@ copied_from() {
   name="$(grep -E '^COMPOSE_PROJECT_NAME=' "$dir/.env" | tail -n1 | cut -d= -f2- || true)"
   [ "${name:-sepia}" != "$project" ] || printf '%s' "$dir"
 }
+# audit_on: is this install an audit only? As the API reads the setting (apps/api/src/env.ts): 0, off, false, no and
+# empty are "no".
+audit_on() { case "$(get_env AUDIT_ONLY | tr '[:upper:]' '[:lower:]')" in 1|on|true|yes) return 0 ;; *) return 1 ;; esac; }
 second_install="Each install needs a name and ports of its own. See 'A household' in docs/self-host.md."
 
 if [ "$down" = true ]; then
@@ -205,11 +209,12 @@ if [ "$mode" = self ]; then
       die "self mode needs these in .env: ${missing[*]}. See docs/self-host.md, then run scripts/dev.sh --self again. Only want to see where you are listed? scripts/dev.sh --audit needs none of them."
     fi
     # Everything is there, so an install that was an audit becomes the full one, with the same data.
-    [ -z "$(get_env AUDIT_ONLY)" ] || { say "Removal is on from now: this install was an audit only"; set_env AUDIT_ONLY ""; }
+    if audit_on; then say "Removal is on from now: this install was an audit only"; was_audit=true; fi
+    [ -z "$(get_env AUDIT_ONLY)" ] || set_env AUDIT_ONLY ""
   fi
 else
   [ "$own_browser" = false ] || die "--own-browser goes with --self or --audit."
-  [ -z "$(get_env AUDIT_ONLY)" ] || die "This install is an audit only (AUDIT_ONLY in .env). Start it with scripts/dev.sh --audit, or with --self to turn everything on."
+  ! audit_on || die "This install is an audit only (AUDIT_ONLY in .env). Start it with scripts/dev.sh --audit, or with --self to turn everything on."
   export MODE=dev EXPO_PUBLIC_MODE=dev MAIL_DRIVER=mailpit
   if [ "$web" = true ]; then export COMPOSE_PROFILES=dev,web; else export COMPOSE_PROFILES=dev; fi
   [ -n "$(get_env OPENROUTER_API_KEY)$(get_env MODEL_BASE_URL)" ] || say "Note: OPENROUTER_API_KEY is empty in .env; the agent and the browser service cannot call models until you set it (or MODEL_BASE_URL)."
@@ -289,7 +294,8 @@ if [ "$audit" = true ] && [ "$own_browser" = false ] && [ "$docker_browser" = fa
     echo "      For now Sepia reads the sites with the browser inside Docker. Most of them turn that one away."
   fi
 fi
-if [ "$own_browser" = true ]; then start_own_browser; fi
+# Without --own-browser the API uses the one inside Docker: a service left from an earlier run has nothing to do.
+if [ "$own_browser" = true ]; then start_own_browser; else stop_own_browser; fi
 
 # ── start ─────────────────────────────────────────────────────────────────────────────────────────
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json | head -n1)"
@@ -345,8 +351,9 @@ if [ "$audit" = true ]; then
   fi
   echo "  Nothing is sent or submitted to anyone. Your name and place are typed into the sites that are searched."
   echo
-  echo "  Want them to remove you? Add a mailbox and a model to .env (docs/self-host.md), then: scripts/dev.sh --self"
-  echo "  What you see now stays."
+  echo "  Want them to remove you? Add a mailbox and a model to .env (docs/self-host.md), then:"
+  echo "    scripts/dev.sh --self$([ "$own_browser" = false ] || printf ' --own-browser')"
+  echo "  What you see now stays. Listings you said are you get their opt-out once you approve in the app."
   echo
   echo "  Logs: docker compose logs -f api     Stop: scripts/dev.sh --down"
   exit 0
@@ -377,6 +384,11 @@ else
     warn "Sepia could not log in to your mailbox. The web app shows which setting to check, and so does:"
     echo "        docker compose logs api | grep 'mailbox problem'"
   fi
+fi
+if [ "$was_audit" = true ]; then
+  echo
+  echo "  Your details, listings and answers from the audit are still there. Listings you said are you get their opt-out"
+  echo "  once you approve the first letters in the app, or now if you approved them before."
 fi
 echo
 echo "  Logs: docker compose logs -f api browser     Stop: scripts/dev.sh --down"
