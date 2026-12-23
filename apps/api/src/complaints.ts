@@ -73,6 +73,8 @@ async function entryFor(deps: Deps, userId: string, request: Request): Promise<E
   }
 }
 
+/** The agent's own reading steps (a second reading, a quote that did not hold up) say nothing about what the company did. */
+const READING_STEP = /^(A reply seems to say that|One reply was not clear|Your agent's reading of a reply)/
 const RECORDED = new Set(['letter_sent', 'letter_delivered', 'letter_soft_bounce', 'letter_bounced', 'letter_failed', 'letter_complaint', 'deadline', 'complaint_ready', 'mail_received', 'agent.send_letters', 'agent.record_reply', 'agent.fill_form'])
 
 /** Who signed for the person, when it was not the person: the packet then speaks as that guardian, about them by name. */
@@ -125,7 +127,7 @@ export function packetDocument(input: { jurisdiction: JurisdictionId; legalName:
   ]
   entries.forEach((e, i) => {
     lines.push('', `==== ${i + 1}. ${e.broker} ====`, `Website: ${e.site || 'not on record'}`, `Reference: ${e.request.ref}`, `Request first sent: ${e.request.sentAt ? day(e.request.sentAt) : 'not on record'}${e.request.channel === 'form' ? ' (through their web form)' : ''}`, `What happened: ${e.broker} ${e.reason}.`, '', 'Timeline:')
-    for (const ev of e.events.filter((x) => RECORDED.has(x.kind))) lines.push(`  ${minute(ev.at)}  ${ev.summary}`)
+    for (const ev of e.events.filter((x) => RECORDED.has(x.kind) && !READING_STEP.test(x.summary))) lines.push(`  ${minute(ev.at)}  ${ev.summary}`)
     lines.push('', 'Correspondence, in order:')
     if (!e.messages.length) lines.push('  (no email on record: the request went through their web form)')
     for (const m of e.messages) {

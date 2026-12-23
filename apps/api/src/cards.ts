@@ -8,10 +8,13 @@
 import { isPeopleSearchRef, linksIn, PS_REF_PREFIX } from '@sepia/agent'
 import { getSite } from '@sepia/broker-data/people-search'
 import { LISTING_ANSWERS, type MessageDetail, type MessageRow, type Task } from '@sepia/contracts'
-import { law, type JurisdictionId, type Request } from '@sepia/core'
+import { law, shortName, type JurisdictionId, type Request } from '@sepia/core'
 import type { StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
+import { aboutThem, ASKS_BIRTH_YEAR, dependentName, withoutBirthYearAsk } from './about.ts'
 import { ANSWERS, REPLY_ANSWERS } from './answers.ts'
+import { mayAct } from './authorization.ts'
+import { removalAccess } from './billing.ts'
 import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
 import type { Vars } from './tenancy.ts'
 import { BROKERS } from './views.ts'
@@ -24,6 +27,10 @@ const httpsOnly = (url: string | null | undefined) => (url && /^https:\/\//i.tes
 export interface CardContext {
   requests: Map<string, Request>
   mode: string
+  /** The dependent's first name when this is a dependent's profile: their cards name them. Null: the person's own. */
+  about: string | null
+  /** What still stands between "yes, that's me" and the opt-out: a signature, a plan, or nothing. */
+  missing: 'authorization' | 'plan' | null
   /**
    * The id of the newest mail that came in for a request (or for a people-search listing's `ps-…` ref). Looked up
    * per card that needs it, by id only: the dashboard is polled every half minute and must never read the mailbox.
@@ -32,16 +39,29 @@ export interface CardContext {
 }
 
 export async function cardContext(deps: Deps, profileId: string): Promise<CardContext> {
-  const [requests, mode] = await Promise.all([deps.store.listRequests(profileId), deps.store.peopleSearchMode(profileId)])
+  const [requests, mode, customer, access] = await Promise.all([deps.store.listRequests(profileId), deps.store.peopleSearchMode(profileId), deps.store.getCustomer(profileId), removalAccess(deps, profileId)])
   const found = new Map<string, Promise<string | null>>()
   const latestInbound = (ref: string) => {
     if (!found.has(ref)) found.set(ref, deps.store.latestInboundId(profileId, ref))
     return found.get(ref)!
   }
-  return { requests: new Map(requests.map((r) => [r.ref, r])), mode, latestInbound }
+  const missing = !access.removal ? ('plan' as const) : !mayAct(deps, customer) ? ('authorization' as const) : null
+  return { requests: new Map(requests.map((r) => [r.ref, r])), mode, about: dependentName(profileId, customer?.legalName), missing, latestInbound }
 }
 
+const WHEN = { plan: 'once you choose a paid plan', authorization: 'once you sign the authorization' } as const
+
 export async function presentTask(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
+  const out = await present(deps, profileId, task, ctx)
+  const request = task.ref ? ctx.requests.get(task.ref) : undefined
+  const legal = request ? BROKERS.get(request.brokerId)?.name : undefined
+  // The name people know a company by. The register's full one ("..., LLC and its subsidiaries and affiliates") stays
+  // on the request page and in the letters.
+  const plain = (t: string) => aboutThem(legal ? t.replaceAll(legal, shortName(legal)) : t, ctx.about)
+  return { ...out, title: plain(out.title), body: plain(out.body) }
+}
+
+async function present(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
   const request = task.ref ? ctx.requests.get(task.ref) : undefined
   const broker = request ? BROKERS.get(request.brokerId) : undefined
   const out: Task = { ...task, messageId: task.messageId ?? null, link: null, outcomes: {} }
@@ -53,9 +73,15 @@ export async function presentTask(deps: Deps, profileId: string, task: Task, ctx
     const site = getSite(listing.siteId)
     const name = site?.name ?? 'the site'
     if (task.kind === 'confirm_listing') {
-      out.link = httpsOnly(listing.listingUrl) ? { label: `Open the listing on ${name}`, url: listing.listingUrl } : null
+      // "Not me" deleted what the listing showed: there is no listing to open or look at any more.
+      const gone = listing.status === 'rejected'
+      // What was written on the card holds only when Sepia may act. On the free audit, or before anything is signed,
+      // nothing is asked of a site yet, and the card says what is missing.
+      if (ctx.missing && ctx.mode !== 'dry_run') out.body = out.body.replace(/, we ask (.+) to remove it\.$/, `, we ask $1 to remove it ${WHEN[ctx.missing]}.`)
+      if (out.body.includes(ASKS_BIRTH_YEAR) && (await deps.store.getSearchHints(profileId)).birthYear) out.body = withoutBirthYearAsk(out.body)
+      out.link = !gone && httpsOnly(listing.listingUrl) ? { label: `Open the listing on ${name}`, url: listing.listingUrl } : null
       say({
-        [LISTING_ANSWERS.yes]: ctx.mode === 'dry_run' ? `Sepia writes down what it would send to ${name}. In test mode nothing is submitted.` : `Sepia asks ${name} to remove this listing and keeps proof.`,
+        [LISTING_ANSWERS.yes]: ctx.mode === 'dry_run' ? `Sepia writes down what it would send to ${name}. In test mode nothing is submitted.` : ctx.missing ? `Sepia keeps your answer. It asks ${name} to remove this listing ${WHEN[ctx.missing]}.` : `Sepia asks ${name} to remove this listing and keeps proof.`,
         [LISTING_ANSWERS.no]: 'Sepia leaves this listing alone and does not ask about it again.',
       })
       return out
