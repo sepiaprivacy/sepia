@@ -41,6 +41,13 @@ describe('docker-compose.yml (the local and self-host stack)', () => {
     expect(readFileSync(join(ROOT, 'scripts/dev.sh'), 'utf8')).not.toMatch(/export BROWSER_BLOCK_PRIVATE/)
   })
 
+  it('names the images after the install, so a second install never replaces the web app of the first', () => {
+    // The web image holds one install's API address and local token. With one name for all installs, building the
+    // second person's would change what the first person's next `docker compose up -d` starts.
+    for (const name of ['api', 'browser', 'web']) expect(service(name)).toContain(`image: \${COMPOSE_PROJECT_NAME:-sepia}-${name}:local`)
+    expect(compose).not.toMatch(/^\s*container_name:/m)
+  })
+
   it('publishes every port on this computer only', () => {
     const ports = [...compose.matchAll(/^\s*- "([^"]+)"/gm)].map((m) => m[1]!).filter((p) => /:\d+$/.test(p))
     expect(ports.length).toBeGreaterThanOrEqual(5)
