@@ -195,6 +195,32 @@ async def test_leaves_anything_else_alone(monkeypatch, page, html):
 	assert await fill(monkeypatch, page, html) == (False, 'https://people.example/')
 
 
+async def test_waits_for_a_form_that_appears_after_the_page(monkeypatch, page):
+	# menstoppingviolence.org and nationalpublicdata.com, 2026-12-23: looked at once, the page was still loading and had
+	# no form yet, so the search was given up.
+	late = f'<div id="here"></div><script>setTimeout(() => {{ here.innerHTML = {form(NAME + GO)!r} }}, 1200)</script>'
+	done, url = await fill(monkeypatch, page, late)
+	assert done and url == 'https://people.example/results?firstName=Jane&lname=Public'
+
+
+async def test_waits_for_the_page_to_load_before_it_searches(monkeypatch, page):
+	# The form's fields have no names; the site's own script builds the address, and it only runs once the page has
+	# loaded. Submitted before that, the search went to "/?" and found nothing.
+	async def slow_picture(route):
+		await asyncio.sleep(1.5)
+		await route.fulfill(content_type='image/png', body=b'')
+
+	await page.route('**/slow.png', slow_picture)
+	html = (
+		'<form><input placeholder="First name" id="f"><input placeholder="Last name" id="l">' + GO + '</form><img src="/slow.png">'
+		"<script>addEventListener('load', () => document.forms[0].addEventListener('submit', (e) => { e.preventDefault(); location.href = '/people/' + f.value + '-' + l.value }))</script>"
+	)
+	goto = page.goto
+	monkeypatch.setattr(page, 'goto', lambda url: goto(url, wait_until='commit'))
+	done, url = await fill(monkeypatch, page, html)
+	assert done and url == 'https://people.example/people/Jane-Public'
+
+
 def test_a_results_address_is_not_searched_again():
 	assert prefill.already_searched(request('https://people.example/find/jane-public/ca'))
 	assert prefill.already_searched(request('https://people.example/s?n=Jane%20Public'))
