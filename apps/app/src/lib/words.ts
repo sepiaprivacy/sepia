@@ -89,7 +89,14 @@ export function tooManyMaybes(d: Pick<PeopleSearchReport, 'sites'>, hints: Searc
 }
 
 /** What an audit-only install says about removal, wherever it would otherwise offer it. */
-export const AUDIT_ONLY_NOTE = 'Sepia only searches here. It sends no letter and submits no form or opt-out. To turn on removal, add a mailbox and a model to .env and start Sepia with scripts/dev.sh --self. Everything you see here stays.'
+export const AUDIT_ONLY_NOTE = 'Sepia only searches here. It sends no letter and submits no form or opt-out. To turn on removal, add a mailbox and a model to .env and start Sepia with scripts/dev.sh --self --own-browser (or --self for the browser inside Docker). Everything you see here stays. Listings you said are you get their opt-out once you approve the first letters, or at once if you did before.'
+
+/** What an audit-only install says about a listing the person said is them. Some sites need a step Sepia cannot take. */
+export function auditConfirmedNote(site: { manualOptOut: boolean; optOutUrl: string | null }): string {
+  const start = 'You said it is you. Nothing is sent now.'
+  if (site.manualOptOut) return `${start} Sepia cannot ask this site for you.${site.optOutUrl ? ' You can ask it yourself.' : ''}`
+  return `${start} Sepia asks the site to remove it once you turn on removal and approve.${site.optOutUrl ? ' You can also ask the site yourself.' : ''}`
+}
 
 /** The dashboard's one line about people-search. */
 export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now = Date.now()): string {

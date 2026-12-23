@@ -7,7 +7,7 @@ import { disclosureLine, LAWS } from '@sepia/core'
 import { peopleSearchSites, stateCode } from '../../../packages/broker-data/src/people-search.ts'
 import { isSafePath, worthReturningTo } from '../src/auth/memory'
 import { brandName, dueDate } from '../src/lib/format'
-import { byInterest, foldListings, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks, tooManyMaybes } from '../src/lib/words'
+import { AUDIT_ONLY_NOTE, auditConfirmedNote, byInterest, foldListings, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks, tooManyMaybes } from '../src/lib/words'
 import { disclosureFor } from '../src/privacy/fields'
 import { mayKeepProfile } from '../src/profile/keep'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
@@ -195,6 +195,20 @@ describe('what an audit-only install says it does with a detail', () => {
     expect([disclosureFor('birthYear', true).sentTo, disclosureFor('relatives', true).sentTo, disclosureFor('phones', true).sentTo]).toEqual([[], [], []])
     // The full install still says everything.
     expect(disclosureLine(disclosureFor('legalName')).usedFor).toMatch(/letters/)
+  })
+})
+
+describe('what an audit-only install says about removal', () => {
+  it('a confirmed listing: nothing now, and what turning removal on will do', () => {
+    const optOutUrl = 'https://example.com/optout'
+    expect(auditConfirmedNote({ manualOptOut: false, optOutUrl })).toBe('You said it is you. Nothing is sent now. Sepia asks the site to remove it once you turn on removal and approve. You can also ask the site yourself.')
+    // A site that wants a phone call: nothing is promised.
+    expect(auditConfirmedNote({ manualOptOut: true, optOutUrl })).toBe('You said it is you. Nothing is sent now. Sepia cannot ask this site for you. You can ask it yourself.')
+    expect(auditConfirmedNote({ manualOptOut: false, optOutUrl: null })).not.toContain('yourself')
+  })
+  it('names the start that keeps the own browser, and that opt-outs follow the approval', () => {
+    expect(AUDIT_ONLY_NOTE).toContain('scripts/dev.sh --self --own-browser')
+    expect(AUDIT_ONLY_NOTE).toContain('get their opt-out once you approve')
   })
 })
 

@@ -103,6 +103,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
             <Fact k="Today">{`These ${n} go first: people-search sites, then the brokers with the most deletion requests on record.`}</Fact>
             <Fact k="After that">{`Up to ${q.data.perDay} a day, until all ${q.data.byEmail} companies that take requests by email have heard from ${who.dep ? who.first : 'you'}.`}</Fact>
             {q.data.byForm ? <Fact k="Web forms">{`Another ${q.data.byForm} only take a web form: your agent tries those a few a day.`}</Fact> : null}
+            {q.data.optOuts ? <Fact k="Opt-outs">{`This also starts the opt-out for the ${q.data.optOuts === 1 ? 'listing' : `${q.data.optOuts} listings`} you said ${q.data.optOuts === 1 ? 'is' : 'are'} you.`}</Fact> : null}
             {q.data.emails.length ? (
               <Fact k={q.data.emails.length === 1 ? 'Email listed' : 'Emails listed'}>
                 {q.data.emails.map((e) => (

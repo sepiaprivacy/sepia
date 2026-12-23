@@ -135,7 +135,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
       )}
       {save.isSuccess && !setup ? (
         <Text variant="callout" tone="muted" role="status">
-          {save.data.ruledOut ? `${save.data.ruledOut} listing${save.data.ruledOut === 1 ? '' : 's'} did not fit and ${save.data.ruledOut === 1 ? 'is' : 'are'} gone from the report. ` : ''}The listings are in a new order now. Scan again to also search the places and names you added.
+          {save.data.ruledOut ? `${save.data.ruledOut} listing${save.data.ruledOut === 1 ? '' : 's'} did not fit and ${save.data.ruledOut === 1 ? 'is' : 'are'} no longer shown. ` : ''}The listings are in a new order now. Scan again to also search the places and names you added.
         </Text>
       ) : null}
       {save.error ? (
