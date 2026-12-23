@@ -115,7 +115,7 @@ export default function Invite() {
 function Privacy() {
   return (
     <Notice icon="lock-closed-outline">
-      <Text variant="callout">Your data stays yours. Family members see each other's totals, never each other's letters or emails.</Text>
+      <Text variant="callout">Your data stays yours. The household's owner and admins see your name and totals, never your letters or emails.</Text>
     </Notice>
   )
 }

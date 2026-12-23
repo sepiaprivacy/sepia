@@ -120,7 +120,7 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
 
 /** What each plan adds, from the shared feature table. */
 function highlights(id: BillablePlanId): string[] {
-  if (id === 'free') return ['Search of the people-search sites that can be read without an account', 'A screenshot of every listing found', 'No letters or opt-outs are sent']
+  if (id === 'free') return ['Search of the people-search sites Sepia can search with plain code', 'A screenshot of up to 3 listings per site', 'No letters or opt-outs are sent']
   if (id === 'family') return ['Everything in Sepia Privacy', 'Up to 4 people, each with their own agent', 'Children and adults you care for']
   return FEATURES.filter((f) => f.group === 'Remove it' && f.plans.sepia === true && f.plans.free === false)
     .slice(0, 3)
@@ -290,7 +290,7 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
           <Reveal delay={450}>
             <Lead>
               {auditOnly
-                ? 'Your free audit is on your dashboard, with a screenshot of every listing found. Choose a plan in Settings when you want them removed.'
+                ? 'Your free audit is on your dashboard, with a screenshot of up to 3 listings per site. Choose a plan in Settings when you want them removed.'
                 : who.dep
                   ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.`
                   : 'Your agent is sending its first letters now. Every letter and every reply will be on your dashboard.'}

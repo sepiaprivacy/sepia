@@ -18,7 +18,7 @@ const COPY: Record<Intent | 'default', { eyebrow: string; title: string; lead: s
   audit: {
     eyebrow: 'Free audit',
     title: 'Check where you are listed.',
-    lead: `Create your account to run your free audit. It starts as soon as you give your name and where you live, before you sign anything: Sepia reads ${AUDIT_SITES.length} people-search sites and shows you what it finds, with screenshots. No card.`,
+    lead: `Create your account to run your free audit. It starts as soon as you give your name and where you live, before you sign anything: Sepia searches ${AUDIT_SITES.length} people-search sites and shows you what it finds, with screenshots. No card.`,
   },
   protect: {
     eyebrow: 'Sepia Privacy',

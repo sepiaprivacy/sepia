@@ -27,7 +27,7 @@ const GROUPS: { title: string; note: string; ids: PersonalFieldId[] }[] = [
 /** Kept without being asked for. Listed here so the page is complete, and in the data export. */
 const RECORDED: { what: string; detail: string }[] = [
   { what: 'When you sign the authorization', detail: 'The exact text you signed, the name you typed, the time, your IP address and your browser. It is the proof that you authorized the letters sent in your name. Encrypted, in your export, deleted with your account.' },
-  { what: 'When you sign in', detail: 'For each device: when it signed in, its IP address and its browser. Settings shows the list and lets you sign the others out. Every sign-in is emailed to you, unless it comes from the same browser and network as a device already signed in.' },
+  { what: 'When you sign in', detail: 'For each device: when it signed in, a device label such as “Chrome on Mac” and the network part of its IP address. Settings shows the list and lets you sign the others out. Every sign-in is emailed to you, unless it comes from the same browser and network as a device already signed in.' },
   { what: 'What your agent did', detail: 'Every letter, reply, form attempt and screenshot, and the activity feed. That is your proof. It is in your export and deleted with your account.' },
   { what: 'Listings that might be you', detail: 'When a people-search site lists someone with your name, Sepia keeps what the listing showed and a screenshot so you can say whether it is you.' },
 ]

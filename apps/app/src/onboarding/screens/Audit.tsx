@@ -22,7 +22,7 @@ const STATUS: Record<PeopleSearchSiteRow['status'], { label: string; tone: 'good
 }
 
 /**
- * The free audit, as it happens: the people-search sites Sepia can read without an account, searched for the name
+ * The free audit, as it happens: the people-search sites Sepia can search with plain code, searched for the name
  * and place just given, each result shown the moment it exists. Nothing here is estimated or invented. From here a
  * person either sets up removal or keeps the audit and goes to their dashboard.
  */
@@ -63,7 +63,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
         </View>
       </View>
       <Lead>
-        These are sites that publish people’s names, addresses and relatives. The free audit reads the ones that can be searched without an account{d?.scan ? ` (${d.scan.sitesTotal} today)` : ''}. It is not every such site, and not being found
+        These are sites that publish people’s names, addresses and relatives. The free audit searches the ones Sepia can search with plain code{d?.scan ? ` (${d.scan.sitesTotal} today)` : ''}. It is not every such site, and not being found
         does not prove {who.dep ? `${who.first} is` : 'you are'} not listed.
       </Lead>
 
@@ -114,7 +114,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
 
       <Text variant="caption" tone="faint">
         {done
-          ? 'Screenshots of every listing are on your dashboard. Removal also writes to the data brokers on the official registries, which do not show up in a search like this.'
+          ? 'Your dashboard has a screenshot of up to 3 listings per site. Removal also writes to the data brokers on the official registries, which do not show up in a search like this.'
           : 'You do not have to wait: results keep arriving on your dashboard.'}
       </Text>
     </Step>

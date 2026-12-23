@@ -1,4 +1,4 @@
-import type { AccountDeleted, AuthorizationView, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, FirstLetters, Household, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, SessionRow, SharedView, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizationView, ComplaintPacket, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, FirstLetters, Household, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, SessionRow, SharedView, Task } from '@sepia/contracts'
 import type { z } from 'zod'
 
 export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
@@ -76,6 +76,10 @@ export interface Api {
   exportData(): Promise<ExportResult>
   /** The regulator complaint packet a "complaint" card offers, as a text file to read and file. */
   complaintPacket(taskId: string): Promise<ExportResult>
+  /** The same packet by its own id, from the request page (the card on Home may be hidden). */
+  complaintDocument(packetId: string): Promise<ExportResult>
+  /** The person says they filed the packet: every request in it closes as "complaint filed". */
+  complaintFiled(packetId: string): Promise<ComplaintPacket>
   deleteAccount(input: DeleteAccountInput): Promise<AccountDeleted>
   /** A guardian permanently deletes a dependent's data (DELETE /api/household/members/:id?purge=1). */
   purgeDependent(profileId: string): Promise<Household | null>
@@ -86,6 +90,7 @@ export interface Api {
   /** No sign-in: the token from that link is the key. */
   sharedView(token: string): Promise<SharedView>
   sharedStop(token: string): Promise<SharedView>
+  sharedStart(token: string): Promise<SharedView>
 
   // People-search: the audit scan report and "Is this you?" answers (the active profile).
   peopleSearch(): Promise<PeopleSearchReport>

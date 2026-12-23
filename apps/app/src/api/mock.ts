@@ -244,6 +244,8 @@ const FILED = 'I filed the complaint'
 const CLOSING: Record<string, string> = { 'They deleted my data': REPLY_OUTCOMES['They deleted my data']!, 'They hold nothing on me': REPLY_OUTCOMES['They hold nothing on me']! }
 
 const REGULATOR = LAWS['us-ca'].regulator
+/** The demo's one complaint packet. */
+const MOCK_PACKET = 'cmp_demo'
 
 interface Fixture {
   rows: RequestRow[]
@@ -784,8 +786,9 @@ function requestOf(ref: string): RequestDetail {
   // What the page lets the person record, as the API offers it (apps/api answers.ts `requestAnswers`).
   const answers: Record<string, string> = {}
   if (row.sentAt && !['deleted', 'no_record', 'not_a_broker', 'bounced', 'skipped', 'opted_out'].includes(row.state)) Object.assign(answers, CLOSING)
-  // A complaint is filed on its packet (the card), not on the request page.
-  return { request: { ...row, law: l.name, escalation: row.overdue ? 1 : 0, jurisdiction: law, binding: l.binding, regulator: l.regulator }, timeline, messages, formRuns, tasks, answers }
+  // A complaint is filed on its packet: from its card, or from the page of a request that is in it.
+  const complaint = row.state === 'complaint_ready' ? { id: MOCK_PACKET, companies: 1 } : null
+  return { request: { ...row, law: l.name, escalation: row.overdue ? 1 : 0, jurisdiction: law, binding: l.binding, regulator: l.regulator }, timeline, messages, formRuns, tasks, answers, complaint }
 }
 
 /** Pretend the person clicks the confirmation link a few seconds later. */
@@ -1273,6 +1276,16 @@ export const mockApi: Api = {
     }
     return { ...v, status: 'paused', stoppedAt: state.viewLink?.stoppedAt ?? Date.now() }
   },
+  async sharedStart(token) {
+    await load()
+    await wait(500)
+    const v = mockSharedView(token)
+    if (state.viewLink?.stoppedAt) {
+      state.viewLink.stoppedAt = null
+      await save()
+    }
+    return { ...v, stoppedAt: null }
+  },
   async leaveHousehold() {
     await load()
     await wait()
@@ -1282,6 +1295,16 @@ export const mockApi: Api = {
   },
 
   // ── your data ──
+
+  async complaintDocument() {
+    return mockApi.complaintPacket('')
+  },
+  async complaintFiled(packetId) {
+    await load()
+    await wait()
+    const now = Date.now()
+    return { id: packetId, regulator: REGULATOR.name, filingUrl: REGULATOR.url, status: 'filed', brokers: [], createdAt: now, updatedAt: now, filedAt: now }
+  },
 
   /** Mock packet: the demo has no stored letters to assemble, so it says what the real file holds. */
   async complaintPacket() {

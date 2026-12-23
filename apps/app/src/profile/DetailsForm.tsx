@@ -110,7 +110,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="relatives" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="Maiden names, nicknames or earlier names, separated by commas." autoCapitalize="words" />
+        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="Your own maiden name, nickname or earlier name, separated by commas. Each must share your first name or your surname." autoCapitalize="words" />
         <Disclosure field="otherNames" />
       </View>
       <View style={{ gap: space.sm }}>

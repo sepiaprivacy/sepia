@@ -74,7 +74,7 @@ export default function Settings() {
   return (
     <Screen title="Settings" width="column" top={<ViewingBanner />}>
       <Section title={viewingName ? `${viewingName}'s profile` : 'You'}>
-        <Row icon="person-outline" label={customer?.legalName ?? 'No name yet'} detail={[customer?.city, law ? `${law.place} · ${law.binding ? law.short : 'no privacy law with a right to deletion'}` : null].filter(Boolean).join(' · ') || undefined} />
+        <Row icon="person-outline" label={customer?.legalName ?? 'No name yet'} detail={[customer?.city, law ? `${law.place} · ${law.binding ? law.short : 'no privacy law on file'}` : null].filter(Boolean).join(' · ') || undefined} />
         {customer?.legalName ? <Button label="Edit name or place" size="sm" variant="secondary" icon="create-outline" onPress={() => router.push('/edit-profile')} style={{ alignSelf: 'flex-start' }} /> : null}
         <Disclosure field={['legalName', 'place', 'jurisdiction']} />
         {viewingName ? (
