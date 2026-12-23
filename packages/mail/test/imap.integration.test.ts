@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ImapFlow } from 'imapflow'
 import nodemailer from 'nodemailer'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createMailCheck, createMailDriver } from '../src/index.ts'
 
 const IMAGE = 'greenmail/standalone:2.1.16'
@@ -135,6 +135,23 @@ describe.skipIf(!hasDocker)('smtp driver: IMAP polling against a real server', (
     const fixed = createMailDriver(settings)
     expect((await fixed.poll()).map((m) => m.messageId)).toEqual(['<early@acme-data.com>'])
     expect(await fixed.poll()).toEqual([])
+  }, 60_000)
+
+  it('a search the mail server refuses is an error, not an empty mailbox', async () => {
+    const box = 'refused@example.org'
+    const driver = createMailDriver({ ...env(), SELF_MAILBOX: box, IMAP_USER: box, IMAP_STATE_FILE: join(filesDir, 'refused.json') })
+    await new Promise((r) => setTimeout(r, 1100))
+    const smtp = nodemailer.createTransport({ host: '127.0.0.1', port: smtpPort, secure: false, ignoreTLS: true })
+    await smtp.sendMail({ from: 'privacy@acme-data.com', to: box, subject: 'Re: Deletion request req-0000abcd', text: 'Deleted.', messageId: '<searched@acme-data.com>' })
+
+    // What imapflow returns, without throwing, when the server answers SEARCH with NO.
+    const search = vi.spyOn(ImapFlow.prototype, 'search').mockResolvedValueOnce(false)
+    try {
+      await expect(driver.poll()).rejects.toThrow('refused to search INBOX')
+    } finally {
+      search.mockRestore()
+    }
+    expect((await driver.poll()).map((m) => m.messageId)).toEqual(['<searched@acme-data.com>'])
   }, 60_000)
 
   it('the login check passes with working settings and names the setting that is wrong', async () => {
