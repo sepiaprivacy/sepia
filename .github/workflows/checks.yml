@@ -83,8 +83,17 @@ jobs:
       - name: install uv
         run: pipx install uv==0.7.3
 
-      # Tests that need a real Chromium are skipped when none is installed; the rest run against local fixtures.
+      - run: uv sync --frozen
+
+      # As in ci.yml. The runner has a chromium of its own, so the tests that drive a real browser are not skipped
+      # here, and without these two steps they hang until the job times out.
+      - name: Chromium, for the tests that drive a real browser against the local fixture site
+        run: uv run playwright install --with-deps chromium
+
+      # Ubuntu 24.04 does not let an ordinary user create the namespaces Chromium's sandbox needs.
+      - name: Let Chromium's sandbox start on this runner
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # "not llm": nothing here calls a model or a real website.
       - name: test
-        run: |
-          uv sync
-          uv run python -m pytest -q -m "not llm"
+        run: uv run python -m pytest -q -m "not llm"
