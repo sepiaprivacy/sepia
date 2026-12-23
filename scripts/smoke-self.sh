@@ -255,7 +255,7 @@ if [ "${SMOKE_OWN_BROWSER:-}" != 1 ]; then
   subject="$(header "$letter" Subject)"
   letter_id="$(header "$letter" Message-ID)"
   ref="$(printf '%s' "$letter" | perl -MMIME::QuotedPrint -0777 -ne 'print decode_qp($_)' | grep -oE 'req-[0-9a-z]+' | head -n1)"
-  [ -n "$broker" ] && [ -n "$ref" ] && [ -n "$letter_id" ] || fail "the first letter has no recipient, reference or Message-ID"
+  if [ -z "$broker" ] || [ -z "$ref" ] || [ -z "$letter_id" ]; then fail "the first letter has no recipient, reference or Message-ID"; fi
   expect "a letter is from the own mailbox, for a broker" "$letter" "*From: *$SELF*"
   expect "the request is waiting for an answer" "$(api GET "/api/requests/$ref")" '200 *"state":"sent"*'
   work="$(mktemp -d)"
