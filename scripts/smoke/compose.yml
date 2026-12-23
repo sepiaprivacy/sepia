@@ -2,20 +2,23 @@
 #
 # - A throwaway mail server (GreenMail, the image the mail tests use) stands in for the person's mailbox. It shares
 #   the API container's network, so the API reaches it on 127.0.0.1 exactly as it would a local mail bridge, on
-#   every platform. Its IMAP port is published so the script can read the confirmation email like a person would.
-# - Image names of their own, so a smoke run never replaces the images of a real local install.
+#   every platform. Its IMAP port is published so the script can read mail like a person would, and its SMTP port so
+#   the script can answer a letter like a broker would. It delivers to its own mailboxes only, never onward.
+# - A stand-in model server (model.mjs) that speaks the OpenAI API, for MODEL_BASE_URL.
+# - The API and the browser cannot look up any name on the internet: their DNS points at an address reserved for
+#   documentation, where nothing answers. Names inside the stack and host.docker.internal still work. So the smoke
+#   test may approve letters without a broker or a people-search site ever being contacted. scripts/smoke-self.sh
+#   checks this from inside both containers before it approves anything.
 
 services:
   api:
-    image: sepia-smoke-api:local
+    dns: [192.0.2.1]
     ports:
       - "127.0.0.1:${SMOKE_IMAP_PORT:-23143}:3143"
+      - "127.0.0.1:${SMOKE_SMTP_PORT:-23025}:3025"
 
   browser:
-    image: sepia-smoke-browser:local
-
-  web:
-    image: sepia-smoke-web:local
+    dns: [192.0.2.1]
 
   greenmail:
     image: greenmail/standalone:2.1.16
@@ -25,3 +28,13 @@ services:
       GREENMAIL_OPTS: -Dgreenmail.setup.test.all -Dgreenmail.hostname=0.0.0.0 -Dgreenmail.auth.disabled
     depends_on:
       - api
+
+  model:
+    image: node:22.16.0-bookworm-slim # the version in Dockerfile.api
+    profiles: ["self"]
+    init: true
+    environment:
+      SMOKE_MODEL_KEY: smoke-key
+    volumes:
+      - ./scripts/smoke/model.mjs:/model.mjs:ro
+    command: ["node", "/model.mjs"]
