@@ -4,7 +4,7 @@
 // here states what a law requires as a fact: until counsel signs the law table (lib/legal.ts COUNSEL_REVIEWED) the
 // answers say what the letters ask for and that the citations are unreviewed.
 import { LAWS, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS } from '@sepia/core'
-import { LIMITS, optOutsSoon, PACE, packetSoon } from '@sepia/brand'
+import { LIMITS, optOutsSoon, packetSoon } from '@sepia/brand'
 import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from './audit'
 import { COUNSEL_REVIEWED } from './legal'
 import { coverage } from './registry'
@@ -43,7 +43,7 @@ export const faq = [
   },
   {
     q: 'How long does it take?',
-    a: `Letters start the day you approve them, up to ${LETTERS_PER_DAY} a day on a yearly plan and ${PACE.monthly.lettersPerDay} a day on a plan paid by the month. At the yearly pace the first letters to the ${coverage.emailLabel} companies that take email need about ${weeksToWriteAll} weeks or more. Where a privacy law applies, the letter states the deadline, usually 45 days in the US. If the broker stays quiet, Sepia sends a reminder the day after the deadline and a final notice ${REMINDER_GRACE_DAYS} days later. If that is ignored too, ${NOTICE_GRACE_DAYS} days later the request goes into a complaint packet. You file complaints yourself; Sepia never files one in your name. ${packet}`,
+    a: `Letters start the day you approve them, up to ${LETTERS_PER_DAY} a day. At that pace the first letters to the ${coverage.emailLabel} companies that take email need about ${weeksToWriteAll} weeks or more. Where a privacy law applies, the letter states the deadline, usually 45 days in the US. If the broker stays quiet, Sepia sends a reminder the day after the deadline and a final notice ${REMINDER_GRACE_DAYS} days later. If that is ignored too, ${NOTICE_GRACE_DAYS} days later the request goes into a complaint packet. You file complaints yourself; Sepia never files one in your name. ${packet}`,
   },
   {
     q: 'What does the free audit check?',

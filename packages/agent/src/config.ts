@@ -26,7 +26,8 @@ export interface AgentConfig {
   rerequestAfterDays: number
   /**
    * LETTERS_PER_DAY_MONTHLY, FORMS_PER_DAY_MONTHLY: the pace of a plan paid by the month (docs/billing.md, "Pacing").
-   * A month's payment buys a month's share of the work.
+   * A month's payment buys a month's share of the work. No
+   * monthly plan is sold: this is the safety net for a monthly purchase that arrives anyway.
    */
   lettersPerDayMonthly: number
   formsPerDayMonthly: number

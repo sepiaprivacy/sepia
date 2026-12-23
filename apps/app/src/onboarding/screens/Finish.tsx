@@ -226,10 +226,10 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
                   <Text variant="headline" style={beta && p.id !== 'free' ? { textDecorationLine: 'line-through', color: c.faint } : undefined} accessibilityLabel={beta && p.id !== 'free' ? `Normally ${p.price}` : (p.priceNow ?? p.price)}>
-                    {!beta && p.prices.yearly ? `${p.prices.yearly.price}/year` : p.price}
+                    {!beta && p.yearly ? `${p.yearly.price}/year` : p.price}
                   </Text>
                   <Text variant="caption" tone={beta ? 'brand' : 'faint'} style={{ fontWeight: '600' }}>
-                    {beta ? (p.id === 'free' ? 'always free' : 'free in beta') : p.prices.monthly ? `or ${p.prices.monthly.price}/month` : p.priceNote}
+                    {beta ? (p.id === 'free' ? 'always free' : 'free in beta') : p.priceNote}
                   </Text>
                 </View>
                 <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: on ? c.ink : c.lineStrong, alignItems: 'center', justifyContent: 'center', marginTop: 2 }}>

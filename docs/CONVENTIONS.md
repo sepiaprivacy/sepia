@@ -95,7 +95,6 @@ that need it.
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
 | `REREQUEST_AFTER_DAYS` | agent | Ask a broker again this many days after it confirmed deletion or its request closed unanswered. `0` (default) is off; `365` is the yearly renewed request. By code, from the fixed `rerequest` letter, counted against `LETTERS_PER_DAY`: one renewed request per broker per period, and one left unanswered is chased like the first (a reminder, and a final notice where a law binds). docs/costs.md |
 | `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3 and 7 days. Then, where the broker takes email and has the request, the request goes on by letter; otherwise it goes to the operator's list (`pnpm --filter @sepia/api removals stuck`). "No form here" and "wants something we do not give" stop after two rounds. Our own outages are not counted: they are tried again after 15 minutes, 1 hour, 4 hours and then once a day (a browser service that was only full: an hour at most), and meanwhile no other browser job starts for that customer |
-| `LETTERS_PER_DAY_MONTHLY` / `FORMS_PER_DAY_MONTHLY` | agent | The same two for a plan paid by the month (default 3 and 1; never above the yearly pace). docs/billing.md "Pacing" |
 | `SPEND_CAP_MONTH_USD` / `SPEND_CAP_YEAR_USD` | agent, api | Model dollars per profile in any 30 days / 365 days (default 3 / 25; 0 = off). Over a cap no model call or browser run starts for that profile; letters and deadlines continue. docs/costs.md "Caps" |
 | `SPEND_CAP_SCAN_SHARE` | agent, api | The part of the month's and the year's cap that people-search scans may use (default 0.5; 0 to 1). The rest is only for reading replies, web forms and opt-outs, so one scan cannot use the whole month. docs/costs.md "Scans have a share" |
 | `SPEND_CAP_GLOBAL_DAY_USD` | agent, api | Model dollars for every profile together per UTC day (default 20; 0 = off). Over it all AI work waits for tomorrow and the API logs an error |
@@ -113,7 +112,8 @@ that need it.
   request only when they have gone)
 - `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean>; plan?: (profileId: string) => Promise<{ removal: boolean; period: 'monthly' | 'yearly' | null }>; held?: () => Promise<boolean>; log?: { error(msg: string, fields?: Record<string, unknown>): void } }): AgentRunner`
   (`removal`: the API's billing check; without a plan every tool that sends refuses and replies are only filed.
-  `plan`: the same with how the plan is paid, which sets the pace; it wins when both are given. docs/billing.md
+  `plan`: the same with how the plan is paid; it wins when both are given. Only yearly plans are sold. A monthly
+  period that arrives anyway works at a slower pace: docs/billing.md "Monthly plans are not sold"
   `held`: the operator's hold on outgoing work, asked before every step.
   `log`: where an error that must not stop a turn is reported, such as a spend-ledger write that failed.)
   and `export function checkBudget(store, caps, profileId, now)` (the spend caps, docs/costs.md) and

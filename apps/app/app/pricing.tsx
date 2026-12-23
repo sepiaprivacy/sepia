@@ -3,14 +3,14 @@ import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { Redirect, router } from 'expo-router'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { comparison, FEATURES, HIGHLIGHT_LABEL, LIMITS, PACE_NOTE, PLANS, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
+import { comparison, FEATURES, HIGHLIGHT_LABEL, LIMITS, PLANS, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
-import { billing, PLAN_RANK, type BillablePlanId, type BillingPeriod, type Plan } from '../src/billing'
+import { billing, PLAN_RANK, type BillablePlanId, type Plan } from '../src/billing'
 import { sourceHere, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { LogoMark } from '../src/components/Logo'
 import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { AUDIT_SITES } from '../src/data/fieldSites'
-import { Badge, Card, Button, Notice, Segmented } from '../src/components/ui'
+import { Badge, Card, Button, Notice } from '../src/components/ui'
 import { Text } from '../src/components/Text'
 import { REPO_URL } from '../src/lib/links'
 import { radius, space } from '../src/theme/tokens'
@@ -25,7 +25,8 @@ const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: '
  * Public pricing page: the plans, everything each includes, and what Sepia cannot do yet. Also the web landing's
  * /pricing. The comparison with other services shows only once their figures were checked first-hand (@sepia/brand).
  * Signed in with billing live, it is also where you buy, change, restore and manage your plan, with the store's real
- * prices (useBilling). Otherwise the prices are the published ones from @sepia/brand.
+ * yearly prices (useBilling). Otherwise the prices are the published ones from @sepia/brand. Plans are sold by the
+ * year only.
  */
 export default function Pricing() {
   // Hosted prices are for the hosted service. Someone running Sepia themselves pays nothing and is not shown them.
@@ -40,11 +41,10 @@ function HostedPricing() {
   const groups = [...new Set(FEATURES.map((f) => f.group))]
   const b = useBilling()
   const closed = useWaitlistClosed()
-  const [period, setPeriod] = useState<BillingPeriod>('yearly')
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ tone: 'brand' | 'warn' | 'danger'; text: string } | null>(null)
   const store = new Map(b.plans.map((p) => [p.id, p]))
-  const hasPrices = b.live && b.plans.some((p) => Object.keys(p.prices).length > 0)
+  const hasPrices = b.live && b.plans.some((p) => p.yearly)
   const current = b.status?.plan ?? 'free'
   const rivals = comparison(COVERAGE_LABEL)
 
@@ -62,7 +62,7 @@ function HostedPricing() {
 
   const buy = (p: Plan | undefined, id: BillablePlanId) =>
     run(id, async () => {
-      const res = await billing.purchase(id, period)
+      const res = await billing.purchase(id)
       if (!res.ok) {
         if (!res.cancelled) setNote({ tone: 'danger', text: res.message ?? 'The purchase did not go through.' })
         return
@@ -104,23 +104,11 @@ function HostedPricing() {
         {note ? <Notice tone={note.tone} icon={note.tone === 'brand' ? 'checkmark-circle-outline' : 'alert-circle-outline'}>{note.text}</Notice> : null}
 
         <View style={{ gap: space.md }}>
-          {hasPrices ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: wide ? 'center' : 'flex-start', gap: space.md, flexWrap: 'wrap' }}>
-              <Segmented label="Billing period" value={period} onChange={setPeriod} options={[{ id: 'yearly', label: 'Yearly' }, { id: 'monthly', label: 'Monthly' }]} />
-              {period === 'yearly' ? <Badge label="Best value" tone="brand" /> : null}
-            </View>
-          ) : null}
-          {/* A monthly plan works at a slower pace: said before anyone pays for one. */}
-          {hasPrices && period === 'monthly' ? (
-            <Text variant="caption" tone="muted" center={wide}>
-              {PACE_NOTE}
-            </Text>
-          ) : null}
           <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.md }}>
             {PLANS.map((p) => {
               const live = p.id !== 'self' ? store.get(p.id) : undefined
-              const price = hasPrices && p.id !== 'free' && p.id !== 'self' ? live?.prices[period] : undefined
-              const plain = ctaFor(p, b.live && b.signedIn ? b.status : null, period, !!price)
+              const price = hasPrices ? live?.yearly : undefined
+              const plain = ctaFor(p, b.live && b.signedIn ? b.status : null, !!price)
               // While sign-ups are closed these open the waitlist, so they say so.
               const cta = closed && !b.signedIn && p.id !== 'self' ? { ...plain, label: 'Join the waitlist' } : plain
               return (
@@ -139,25 +127,18 @@ function HostedPricing() {
                   ) : null}
                   <Text variant="headline">{p.name}</Text>
                   {price ? (
-                    <>
-                      <Text variant="number" accessibilityLabel={`${price.price} per ${period === 'yearly' ? 'year' : 'month'}`}>
-                        {price.price}
-                        <Text variant="callout" tone="muted">
-                          {period === 'yearly' ? ' /year' : ' /month'}
-                        </Text>
+                    <Text variant="number" accessibilityLabel={`${price.price} per year`}>
+                      {price.price}
+                      <Text variant="callout" tone="muted">
+                        {' /year'}
                       </Text>
-                      <Text variant="caption" tone="faint">
-                        {period === 'yearly' ? (price.perMonth ? `${price.perMonth}/month, billed yearly` : 'billed yearly') : live?.prices.yearly ? `or ${live.prices.yearly.price}/year` : 'billed monthly'} · {p.people}
-                      </Text>
-                    </>
+                    </Text>
                   ) : (
-                    <>
-                      <Text variant="number">{p.price}</Text>
-                      <Text variant="caption" tone="faint">
-                        {p.priceNote} · {p.people}
-                      </Text>
-                    </>
+                    <Text variant="number">{p.price}</Text>
                   )}
+                  <Text variant="caption" tone="faint">
+                    {p.priceNote} · {p.people}
+                  </Text>
                   <Text variant="callout" tone="muted" style={{ flexGrow: 1 }}>
                     {p.tagline}
                   </Text>
@@ -239,17 +220,18 @@ function HostedPricing() {
 }
 
 /** The button on one plan card, given the signed-in account's plan (null: not signed in, or billing not live). */
-function ctaFor(p: PlanInfo, s: BillingStatus | null, period: BillingPeriod, sellable: boolean): { label: string; disabled: boolean } {
+function ctaFor(p: PlanInfo, s: BillingStatus | null, sellable: boolean): { label: string; disabled: boolean } {
   if (!s || p.id === 'self') return { label: p.cta, disabled: false }
   const id = p.id as BillablePlanId
   const current = s.plan
   if (id === 'free') return { label: current === 'free' ? 'Your plan' : 'Included', disabled: true }
-  if (current === id && s.period === period) return { label: 'Your plan', disabled: true }
+  if (current === id && s.period === 'yearly') return { label: 'Your plan', disabled: true }
   // A plan is changed where it was bought: another store cannot replace it (it would charge twice).
   if (current !== 'free' && s.source && s.source !== sourceHere() && s.source !== 'promotional') return { label: `Change in ${SOURCE_NAME[s.source]}`, disabled: true }
   if (!sellable) return { label: 'Not available here yet', disabled: true }
   if (current === 'free') return { label: p.cta, disabled: false }
-  if (current === id) return { label: `Switch to ${period}`, disabled: false }
+  // The same plan on another period (an older purchase): the yearly one replaces it.
+  if (current === id) return { label: 'Switch to yearly', disabled: false }
   return { label: PLAN_RANK[id] > PLAN_RANK[current] ? `Upgrade to ${p.name}` : `Switch to ${p.name}`, disabled: false }
 }
 

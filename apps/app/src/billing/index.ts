@@ -25,7 +25,7 @@ export const betaBilling: BillingProvider = {
   kind: 'beta',
   async configure() {},
   async offerings() {
-    return billablePlans.map((p) => ({ ...p, priceNow: 'Free during beta', prices: {} }))
+    return billablePlans.map((p) => ({ ...p, priceNow: 'Free during beta', yearly: null }))
   },
   async purchase() {
     return { ok: true }
@@ -82,7 +82,7 @@ export const billing: BillingProvider = {
   },
   configure: (id) => active().configure(id),
   offerings: () => active().offerings(),
-  purchase: (plan, period) => active().purchase(plan, period),
+  purchase: (plan) => active().purchase(plan),
   restore: () => active().restore(),
   manageUrl: () => active().manageUrl(),
 }

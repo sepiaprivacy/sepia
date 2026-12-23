@@ -14,7 +14,7 @@ import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
 const JOBS: { icon: keyof typeof Ionicons.glyphMap; title: string; body: string }[] = [
-  { icon: 'mail-outline', title: 'Letters', body: `Sends a deletion letter to every broker on its list that takes email, up to ${PACE.yearly.lettersPerDay} a day on a yearly plan and ${PACE.monthly.lettersPerDay} a day on a monthly plan, from a mailbox used only for this.` },
+  { icon: 'mail-outline', title: 'Letters', body: `Sends a deletion letter to every broker on its list that takes email, up to ${PACE.lettersPerDay} a day, from a mailbox used only for this.` },
   { icon: 'chatbubbles-outline', title: 'Replies', body: 'Reads each reply, answers ID demands and refusals with fixed letters, and never sends a broker your ID.' },
   { icon: 'browsers-outline', title: 'Forms', body: "Tries brokers' web forms in its own browser and keeps a screenshot. This part is in testing, and some sites block it. A form it cannot complete is tracked and tried again." },
   { icon: 'alarm-outline', title: 'Follow-up', body: 'Keeps track of when each answer is due and sends a reminder and a final notice. If a broker bound by a law still refuses or stays silent, it prepares a complaint packet for you to file with the regulator yourself.' },

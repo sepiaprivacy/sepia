@@ -48,9 +48,6 @@ export function yearlyPrice(p: PlanInfo): number {
   return m ? Number(m[1]) : 0
 }
 
-/** "or $8/month" -> "$8/month", for the monthly line. */
-export const monthly = (p: PlanInfo) => p.priceNote.replace(/^or\s+/, '')
-
 export const paidPlans = PLANS.filter((p) => p.id === 'sepia' || p.id === 'family')
 
 export const fmt = (n: number) => n.toLocaleString('en-US')

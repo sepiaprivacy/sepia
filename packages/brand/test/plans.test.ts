@@ -18,9 +18,11 @@ describe('the plan table says only what the product does', () => {
     for (const line of copy) expect(line, line).not.toMatch(/\d{2,}/)
   })
 
-  it('keeps prices the owner set', () => {
+  it('keeps prices the owner set: yearly plans only', () => {
     const price = Object.fromEntries(PLANS.map((p) => [p.id, `${p.price} ${p.priceNote}`]))
-    expect(price).toEqual({ free: '$0 no card', sepia: '$69/year or $8/month', family: '$149/year or $15/month', self: 'Free open source' })
+    expect(price).toEqual({ free: '$0 no card', sepia: '$69/year billed yearly', family: '$149/year billed yearly', self: 'Free open source' })
+    // No plan is priced by the month, in any field.
+    for (const p of PLANS) expect(JSON.stringify(p), p.id).not.toMatch(/month/i)
   })
 
   it('marks forms, opt-outs and the wider search as in testing, never as a plain yes', () => {
