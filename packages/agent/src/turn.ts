@@ -48,6 +48,8 @@ export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
   noteSenderDomain?(brokerId: string, domain: string, seen: 'mail' | 'link'): Promise<void>
   /** Record what a provisional reply says without applying it, and take it out of the inbox. */
   holdMessage?(userId: string, messageId: string, kind: ReplyKind, quote: string): Promise<void>
+  /** References of requests with a reply held for the operator: their deadlines wait for that decision. */
+  heldRefs?(userId: string): Promise<Set<string>>
   /** Close a card (a request closed by itself, so nothing is waiting on the person). */
   resolveTask?(userId: string, id: string, answer: string | null, status?: 'done' | 'dismissed'): Promise<unknown>
   /** A card with the answer the person gave. */

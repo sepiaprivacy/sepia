@@ -35,11 +35,12 @@ export function splitName(legalName: string): { first: string; last: string } {
   return typed ? { first: typed.first, last: typed.last } : { first: legalName.trim().split(/\s+/)[0] ?? '', last: '' }
 }
 
-type SearchProfile = Pick<Profile, 'legalName' | 'city' | 'region' | 'phone'>
+type SearchProfile = Pick<Profile, 'legalName' | 'city' | 'region'>
 
 /**
- * The search for one site: its results URL and the only values the browser may type. Name, city and state; age and
- * phone only if the site's search takes them and we know them. Null when the site cannot be searched for this person.
+ * The search for one site: its results URL and the only values the browser may type. Name, city and state; an age
+ * only if the site's search takes one and we know the birth year. Never a phone number: a site whose search takes
+ * one is searched by name. Null when the site cannot be searched for this person.
  * `name` is the first and last name to search with, when it is not the usual reading of the legal name.
  */
 export function searchFor(site: PeopleSearchSite, profile: SearchProfile, hints: { birthYear?: number | null } = {}, now = Date.now(), name = splitName(profile.legalName)): { url: string; inputs: SearchInputs } | null {
@@ -56,7 +57,6 @@ export function searchFor(site: PeopleSearchSite, profile: SearchProfile, hints:
   if (city && site.searchInputs.includes('city')) inputs.city = city
   if (state && site.searchInputs.includes('state')) inputs.state = state
   if (age && site.searchInputs.includes('age')) inputs.age = String(age)
-  if (profile.phone && site.searchInputs.includes('phone')) inputs.phone = profile.phone
   return { url, inputs }
 }
 
@@ -98,7 +98,7 @@ export function searchVariants(
   add(profile)
   const others = [
     ...(hints.otherNames ?? []).map((legalName) => ({ ...profile, legalName })),
-    ...(hints.pastCities ?? []).map((p) => ({ legalName: profile.legalName, city: p.city, ...(p.region ? { region: p.region } : {}), ...(profile.phone ? { phone: profile.phone } : {}) })),
+    ...(hints.pastCities ?? []).map((p) => ({ legalName: profile.legalName, city: p.city, ...(p.region ? { region: p.region } : {}) })),
   ]
   for (const p of others) add(p)
   return out
@@ -166,18 +166,22 @@ const sameUrl = (a: string, b: string) => {
  *
  * A run counts when one of these holds:
  * - `typed_url`: the listing's link was really typed into the form (`typedKeys`), so the site was told which record.
+ *   The browser service refuses a click inside another person's row or card before it happens (`otherRecordClicks`
+ *   counts them), so a form that takes the link and then still shows a list cannot be sent for somebody else's row.
  * - `listing_url` / `facts`: the record the run says it chose was printed on a page of the run (`pickedOnPage`) and
  *   carries the listing's own link, or agrees with the listing's facts as surely as `core.matchListing()` demands.
  * - `nothing_to_choose`: no page of the run showed anyone of that surname (`sameNameShown` 0), as on a form that only
- *   takes an email address. Or, on the page behind a confirmation link (`step: 'link'`), the page named one person
- *   and the form before it had already told the site which record (`recordKnown`).
+ *   takes an email address. On the page behind a confirmation link (`step: 'link'`) that counts only when the form
+ *   before it passed this check (`pickChecked`): a page that says "confirmed" and names nobody proves nothing about
+ *   a form nobody checked. Or the link's page named one person and the form before it had already told the site
+ *   which record (`recordKnown`).
  *
  * A run that saw more than one fitting record never counts. Anything else is "not reported": the form may have made
  * the run choose, and nothing shows what it chose. A browser service that reports none of this fails closed.
  */
 export function checkPick(
-  listing: ListingFacts & { listingUrl: string; recordKnown?: boolean },
-  result: Pick<FillResult, 'picked' | 'fitting' | 'typedKeys' | 'pickedOnPage' | 'sameNameShown'>,
+  listing: ListingFacts & { listingUrl: string; recordKnown?: boolean; pickChecked?: boolean },
+  result: Pick<FillResult, 'picked' | 'fitting' | 'typedKeys' | 'pickedOnPage' | 'sameNameShown' | 'otherRecordClicks'>,
   step: 'form' | 'link',
   now = Date.now(),
 ): PickCheck {
@@ -202,7 +206,7 @@ export function checkPick(
     return { ok: false, reason: 'mismatch', detail: `The record chosen (${shown}) could not be confirmed as the approved listing.` }
   }
   if (result.typedKeys?.includes('listingUrl')) return { ok: true, by: 'typed_url' }
-  if (result.sameNameShown === 0) return { ok: true, by: 'nothing_to_choose' }
+  if (result.sameNameShown === 0 && (step === 'form' || listing.pickChecked)) return { ok: true, by: 'nothing_to_choose' }
   if (step === 'link' && listing.recordKnown && result.sameNameShown === 1) return { ok: true, by: 'nothing_to_choose' }
   return { ok: false, reason: 'not_reported', detail: "The form was not given the listing's link, and nothing shows which record it acted on." }
 }
@@ -223,6 +227,8 @@ export interface AgentListing extends ListingFacts {
   confirmMailAt?: number | null
   /** The opt-out form that was sent told the site which record this is (its link was typed, or the choice was checked). */
   recordKnown?: boolean
+  /** The form that was sent, or may have been, passed the right-record check (`checkPick`), whichever way. */
+  pickChecked?: boolean
 }
 
 /** Optional store methods for people-search. The Postgres store and the memory store implement them. */
@@ -230,7 +236,7 @@ export interface PeopleSearchAgentStore {
   peopleSearchMode(userId: string): Promise<PeopleSearchMode>
   listListings(userId: string, statuses?: readonly ListingStatus[]): Promise<AgentListing[]>
   getListing(userId: string, id: string): Promise<AgentListing | null>
-  setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null; submittedAt?: number | null; confirmMailAt?: number | null; recordKnown?: boolean }): Promise<void>
+  setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null; submittedAt?: number | null; confirmMailAt?: number | null; recordKnown?: boolean; pickChecked?: boolean }): Promise<void>
   setListingTask(userId: string, id: string, taskId: string | null): Promise<void>
   /** Evidence of an opt-out or confirmation-link attempt (screenshot kept). */
   addOptOutRun(userId: string, listingId: string, run: { kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }): Promise<string>
@@ -240,17 +246,27 @@ export interface PeopleSearchAgentStore {
   getSearchHints(userId: string): Promise<SearchHintsInput>
 }
 
-/** Opt-out rounds before the customer is asked; the wait after each failed round. */
-export const OPT_OUT_ROUNDS = 3
-export const OPT_OUT_BACKOFF_MS = [60 * 60_000, 6 * 60 * 60_000]
+/**
+ * Opt-out rounds before Sepia gives up on a listing, and the wait after each failed round: 1, 3 and 7 days, the same
+ * as a broker's web form (form-ladder.ts). A site that turns the browser away today often does so for days, and a
+ * person is not handed the work after an afternoon. Given up, the listing is `failed` and goes to the operator
+ * (the health check alerts), never to a card.
+ */
+export const OPT_OUT_ROUNDS = 4
+const DAY_MS = 24 * 60 * 60_000
+export const OPT_OUT_BACKOFF_MS = [DAY_MS, 3 * DAY_MS, 7 * DAY_MS]
 
 const BIRTH_WORDS: Record<BirthDetail, string> = { birthYear: 'birth year', birthDate: 'date of birth' }
 
 /** How a hand-off reason reads in a sentence ("it needs …"). */
 export const NEEDS_LABEL: Record<ListingNeeds, string> = { phone: 'a phone call', account: 'an account', birthYear: 'your birth year', birthDate: 'your date of birth', pick: 'you to say which record is yours' }
 
-/** One clear task with one action per hand-off reason. */
-export function handoffTask(reason: ListingNeeds | 'failed', site: { name: string; domains: string[]; optOutUrl: string }, tries = 0): { kind: Task['kind']; title: string; body: string; options: string[] } {
+/**
+ * One clear task with one action per hand-off reason. Only for what nobody but the person can do: a phone call, an
+ * account, a birth detail, saying which record is theirs. An opt-out that keeps failing is not one of them.
+ * `sent`: the form had already gone out when the run was stopped, so the card says so.
+ */
+export function handoffTask(reason: ListingNeeds, site: { name: string; domains: string[]; optOutUrl: string }, opts: { sent?: boolean } = {}): { kind: Task['kind']; title: string; body: string; options: string[] } {
   const where = site.optOutUrl !== 'unknown' ? site.optOutUrl : `https://${site.domains[0]}/`
   switch (reason) {
     case 'phone':
@@ -272,11 +288,11 @@ export function handoffTask(reason: ListingNeeds | 'failed', site: { name: strin
       return {
         kind: 'form_blocked',
         title: `Which ${site.name} record is yours?`,
-        body: `Sepia could not confirm that ${site.name}'s removal form was acting on your record and not on a relative's or a namesake's, so it stopped. It will not guess. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; we check that it is gone at the next scan.`,
+        body: opts.sent
+          ? `Sepia sent ${site.name}'s removal form, and afterwards could not confirm that the form acted on your record and not on a relative's or a namesake's. A request went to ${site.name}, and it may concern another person's record. Sepia does not count it, does not open its confirmation email and sends nothing more. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; we check that it is gone at the next scan.`
+          : `Sepia could not confirm that ${site.name}'s removal form was acting on your record and not on a relative's or a namesake's, so it stopped before sending anything. It will not guess. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; we check that it is gone at the next scan.`,
         options: ['I did it'],
       }
-    case 'failed':
-      return { kind: 'form_blocked', title: `Remove your ${site.name} listing yourself`, body: `Sepia tried ${site.name}'s opt-out ${tries} times over several hours and it kept failing. Open ${where} and submit it with your listing; we check that it is gone at the next monthly scan.`, options: ['I did it'] }
   }
 }
 

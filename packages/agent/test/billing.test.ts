@@ -7,7 +7,7 @@ import { readConfig } from '../src/config.ts'
 import { ALL_TOOLS, NO_PLAN, REMOVAL_TOOL_NAMES, STOPPED } from '../src/tools.ts'
 import type { Turn } from '../src/turn.ts'
 import { call } from '../src/testing/index.ts'
-import { DAY, setup, USER } from './fixture.ts'
+import { DAY, firstLetters, setup, USER } from './fixture.ts'
 
 const ARGS: Record<(typeof REMOVAL_TOOL_NAMES)[number], Record<string, unknown>> = {
   send_letters: { count: 3 },
@@ -124,10 +124,9 @@ describe('billing in the agent', () => {
   it('stopping while overdue reminders go out: the rest are not sent and no model run follows', async () => {
     let allowed = () => true
     const s = setup({ active: () => allowed() })
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     expect(s.mail.sent).toHaveLength(4)
-    const due = Math.max(...(await s.store.listRequests(USER)).map((r) => r.dueAt!))
+    const due = Math.max(...(await s.store.listRequests(USER)).flatMap((r) => (r.dueAt ? [r.dueAt] : [])))
     s.advance(due - s.now() + DAY)
 
     // Four reminders are due. The person stops Sepia as the first one leaves.
@@ -144,8 +143,7 @@ describe('billing in the agent', () => {
   it('a turn without a plan sends nothing, runs no model and holds deadlines until a plan starts', async () => {
     let paid = true
     const s = setup({ removal: () => paid })
-    s.model.queue(call('send_letters', { count: 1 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 1)
     expect(s.mail.sent).toHaveLength(1)
     const big = await s.requestFor('bigbroker')
 
@@ -171,8 +169,9 @@ describe('billing in the agent', () => {
 
   it('no removal callback (self-hosted, tests): removal is on', async () => {
     const s = setup()
-    s.model.queue(call('send_letters', { count: 1 }))
+    // The day's first letters go out by code, with no model run.
     await s.runner.runTurn(USER, { type: 'tick' })
-    expect(s.mail.sent).toHaveLength(1)
+    expect(s.mail.sent).toHaveLength(4)
+    expect(s.model.requests).toHaveLength(0)
   })
 })

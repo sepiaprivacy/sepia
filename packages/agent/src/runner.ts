@@ -27,7 +27,7 @@ import { settleForms } from './forms.ts'
 import { createPiHarness, providerPreferences, type AgentHarness, type HarnessResult, type HarnessRun, type HarnessTool } from './harness.ts'
 import { isPeopleSearchRef } from './people-search.ts'
 import { strongSystemPrompt, systemPrompt } from './skill.ts'
-import { ALL_TOOLS, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
+import { ALL_TOOLS, closeIdlePeopleSearchMail, HOLD_TOOLS, STRONG_TOOLS, type ToolDef, type ToolRun } from './tools.ts'
 import { applyReply, brokerText, computeDue, dayStart, describeDue, effectContext, filedOnHold, fileReply, hasWork, ledger, sentToday, stopped, type AgentStore, type Turn } from './turn.ts'
 
 /** What the customer's plan allows right now, as the API's billing check sees it. */
@@ -282,8 +282,12 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
   async function runDeadlines(turn: Turn, guard: Guard): Promise<boolean> {
     // A broker whose reply is waiting to be read has answered: no reminder tells it that it did not.
     const answered = new Set((await store.unhandledInbound(turn.userId)).filter((m) => m.authentic && m.ref).map((m) => m.ref))
+    // The same for a reply held until the operator has decided about its sender: it is marked handled, so it is not
+    // in the inbox, but the broker did answer. No reminder, final notice or complaint is built on top of it. The
+    // operator is alerted when one waits (apps/api ops.ts), and a rejected sender's reply is released again.
+    const held = (await store.heldRefs?.(turn.userId)) ?? new Set<string>()
     for (const r of await store.listRequests(turn.userId)) {
-      if (CLOSED.has(r.state) || answered.has(r.ref)) continue
+      if (CLOSED.has(r.state) || answered.has(r.ref) || held.has(r.ref)) continue
       const linkExpired = r.state === 'verify_needed' && (!r.verify || r.verify.until <= turn.now)
       if (!linkExpired && (r.dueAt === undefined || r.dueAt > turn.now)) continue
       const ctx = effectContext(turn, r, false)
@@ -412,6 +416,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // person sees the outcome of what was already sent; deadlines and approved opt-outs are due again when work
       // resumes.
       if (removal) {
+        await closeIdlePeopleSearchMail(turn)
         await finishClassified(turn)
         // Stopped by the person while the reminders were going out: no model run is paid for, and nothing is scheduled.
         if (!(await runDeadlines(turn, guard))) return { userId, trigger, toolCalls, model: '', costUsd: null, nextWakeAt: null }
@@ -424,7 +429,18 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const models: string[] = []
       let costUsd: number | null = null
       let stoppedEarly = false
-      const due = await computeDue(turn)
+      let due = await computeDue(turn)
+      // The day's first letters go out by code, before and whatever the model does. They need no model: code picks
+      // the brokers and writes every letter. A model that answers in words and calls no tool (a weak or local one)
+      // must not leave a person without letters, and no model run is paid for just to make this one fixed call. So
+      // they also go out over the spend cap, when no model may run at all.
+      const letters = removal && due.approved ? Math.min(due.lettersLeftToday, due.notContacted + due.drafts.length) : 0
+      if (letters > 0) {
+        await guard.check()
+        await wrap(ALL_TOOLS.filter((t) => t.name === 'send_letters'), turn, toolCalls, guard)[0]!.execute({ count: letters })
+        await guard.check()
+        due = await computeDue(turn)
+      }
       const userNote = trigger.type === 'user' && !!trigger.note
       // An answer to a question the agent asked reaches the model, in the customer's own words.
       const task = trigger.type === 'task_resolved' ? await store.taskAnswer?.(userId, trigger.taskId) : null
@@ -450,11 +466,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
         await noteStop(turn, res)
       }
       if (!ai) {
-        // Over the spend cap: no model, no browser. First letters need neither (code picks the brokers and writes
-        // them), so they still go out; replies, forms and opt-outs wait for room under the cap.
-        const letters = removal && due.approved ? Math.min(due.lettersLeftToday, due.notContacted + due.drafts.length) : 0
-        if (letters > 0) await wrap(ALL_TOOLS.filter((t) => t.name === 'send_letters'), turn, toolCalls, guard)[0]!.execute({ count: letters })
-        await guard.check()
+        // Over the spend cap: no model, no browser. The first letters went out above; replies, forms and opt-outs
+        // wait for room under the cap.
       } else if (!removal) {
         if (due.inbox)
           await read(

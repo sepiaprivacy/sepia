@@ -2,7 +2,7 @@ import { formValues, letter, newRequest, REMINDER_GRACE_DAYS } from '@sepia/core
 import { describe, expect, it } from 'vitest'
 import { FORM_GOAL, VERIFY_GOAL } from '../src/tools.ts'
 import { inbound, call, calls, say } from '../src/testing/index.ts'
-import { DAY, setup, T0, USER } from './fixture.ts'
+import { DAY, T0, USER, firstLetters, setup } from './fixture.ts'
 
 describe('a customer from approval to replies and deadlines', () => {
   it('holds first letters until approval and skips the model when nothing is due', async () => {
@@ -17,12 +17,12 @@ describe('a customer from approval to replies and deadlines', () => {
   it('runs the whole life of a customer', async () => {
     const s = setup()
 
-    // ── Day 1: the daily tick sends the day's letters, most-requested brokers first.
-    s.model.queue(call('send_letters', { count: 4 }), say('Sent 4 letters.'))
+    // ── Day 1: the daily tick sends the day's letters, most-requested brokers first. By code: no model is asked.
     const day1 = await s.runner.runTurn(USER, { type: 'tick' })
     expect(day1.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['send_letters', true]])
-    expect(day1.model).toBe('cheap')
-    expect(day1.costUsd).toBe(0)
+    expect(day1.model).toBe('')
+    expect(day1.costUsd).toBeNull()
+    expect(s.model.requests).toHaveLength(0)
     expect(s.mail.sent.map((m) => m.to)).toEqual(['privacy@bigbroker.com', 'privacy@peoplefind.com', 'privacy@acme-data.com', 'privacy@datacorp.io'])
 
     const profile = await s.profile()
@@ -48,7 +48,7 @@ describe('a customer from approval to replies and deadlines', () => {
     // A second tick the same day: the budget is used, so the model is not even asked.
     const again = await s.runner.runTurn(USER, { type: 'tick' })
     expect(again.toolCalls).toEqual([])
-    expect(s.model.requests).toHaveLength(2)
+    expect(s.model.requests).toHaveLength(0)
 
     // ── Day 2: replies arrive. One is forged, one comes from an address nobody has seen for that broker.
     s.advance(DAY)
@@ -73,7 +73,6 @@ describe('a customer from approval to replies and deadlines', () => {
         ['record_reply', { messageId: stranger, kind: 'verify_link', quote: 'Click https://evil.example/verify to confirm.' }],
       ),
       call('fill_form', { ref: acme.ref }),
-      call('send_letters', { count: 1 }),
       say('Done.'),
       // "Deleted" closes a request, so the stronger model reads that reply again before anything changes.
       (view) => {
@@ -85,6 +84,8 @@ describe('a customer from approval to replies and deadlines', () => {
     )
     const day2 = await s.runner.runTurn(USER, { type: 'inbound', messageId: deleted })
     expect(day2.toolCalls.map((c) => [c.tool, c.ok])).toEqual([
+      // The fifth broker's first letter, by code, before the model is asked anything.
+      ['send_letters', true],
       ['read_inbox', true],
       ['record_reply', true],
       ['record_reply', true],
@@ -92,14 +93,13 @@ describe('a customer from approval to replies and deadlines', () => {
       ['record_reply', true],
       ['record_reply', true],
       ['fill_form', true],
-      ['send_letters', true],
       ['read_inbox', true],
       ['record_reply', true],
     ])
     expect(day2.model).toBe('cheap + strong')
 
     // The model never saw the forged mail, only a count.
-    const seen = s.model.requests.slice(2).flatMap((r) => [r.prompt, ...r.lastResults]).join('\n')
+    const seen = s.model.requests.flatMap((r) => [r.prompt, ...r.lastResults]).join('\n')
     expect(seen).not.toContain('SPOOFED')
     expect(seen).toContain('1 unverified message set aside')
     // It names the customer's own request, so they get one card with buttons that work. No request changed.
@@ -156,23 +156,55 @@ describe('a customer from approval to replies and deadlines', () => {
     const day46 = await s.runner.runTurn(USER, { type: 'deadline', ref: pf.ref })
     expect(s.model.requests.length).toBe(before)
     expect(day46.costUsd).toBeNull()
-    const reminders = s.mail.sent.filter((m) => m.subject.startsWith('Reminder: '))
-    expect(reminders.map((m) => m.to).sort()).toEqual(['privacy@datacorp.io', 'privacy@peoplefind.com'])
-    expect(reminders.every((m) => m.inReplyTo)).toBe(true)
-    for (const id of ['peoplefind', 'datacorp']) {
-      const r = await s.requestFor(id)
-      expect(r.escalation).toBe(1)
-      expect(r.dueAt).toBe(s.now() + REMINDER_GRACE_DAYS * DAY)
-    }
+    const reminders = () => s.mail.sent.filter((m) => m.subject.startsWith('Reminder: '))
+    // DataCorp gets its reminder. PeopleFind does not yet: the reply held for the operator names its request, and
+    // nobody is reminded while it is not known whether that reply was theirs.
+    expect(reminders().map((m) => m.to).sort()).toEqual(['privacy@datacorp.io'])
+    expect(reminders().every((m) => m.inReplyTo)).toBe(true)
+    expect(await s.requestFor('datacorp')).toMatchObject({ escalation: 1, dueAt: s.now() + REMINDER_GRACE_DAYS * DAY })
+    expect(await s.requestFor('peoplefind')).toMatchObject({ escalation: 0, state: 'answered' })
     expect((await s.requestFor('acme')).escalation).toBe(0)
-    expect(s.store.events.filter((e) => e.kind === 'deadline')).toHaveLength(2)
+    expect(s.store.events.filter((e) => e.kind === 'deadline')).toHaveLength(1)
     expect(day46.nextWakeAt).toBe(T0 + 46 * DAY)
+
+    // The operator rejects the stranger's domain (the API then releases the held reply): the chase goes on.
+    s.store.messages.find((m) => m.id === stranger)!.held = false
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(reminders().map((m) => m.to).sort()).toEqual(['privacy@datacorp.io', 'privacy@peoplefind.com'])
+    expect(await s.requestFor('peoplefind')).toMatchObject({ escalation: 1, dueAt: s.now() + REMINDER_GRACE_DAYS * DAY })
+  })
+
+  it('sends the day\'s first letters whatever the model does: one that only answers in words leaves nobody without letters', async () => {
+    // A weak or local model: it never calls a tool. It is given something to do on every turn, so it does run.
+    const s = setup({ env: { LETTERS_PER_DAY: '2' } })
+    s.model.always(() => say('Done.'))
+    const note = { type: 'user', note: 'Please start.' } as const
+    const day1 = await s.runner.runTurn(USER, note)
+    expect(s.model.requests.length).toBeGreaterThan(0)
+    expect(day1.toolCalls).toEqual([{ tool: 'send_letters', ok: true, summary: 'Sent 2 deletion requests.' }])
+    expect(s.mail.sent.map((m) => m.to)).toEqual(['privacy@bigbroker.com', 'privacy@peoplefind.com'])
+    // Written down like any tool call, so the feed shows them.
+    expect(s.store.events.filter((e) => e.kind === 'agent.send_letters')).toHaveLength(1)
+    // And the next days, on the daily tick, with no model run at all: two a day until every broker has its letter.
+    const asked = s.model.requests.length
+    for (const _day of [2, 3]) {
+      s.advance(DAY)
+      await s.runner.runTurn(USER, { type: 'tick' })
+    }
+    expect(s.mail.sent.map((m) => m.to)).toEqual(['privacy@bigbroker.com', 'privacy@peoplefind.com', 'privacy@acme-data.com', 'privacy@datacorp.io', 'privacy@smallfry.net'])
+    expect(s.model.requests.length).toBe(asked)
+    // Never before the person approved them, and never without a plan that covers removal.
+    const waiting = setup({ approved: false })
+    await waiting.runner.runTurn(USER, note)
+    expect(waiting.mail.sent).toEqual([])
+    const unpaid = setup({ removal: () => false })
+    await unpaid.runner.runTurn(USER, note)
+    expect(unpaid.mail.sent).toEqual([])
   })
 
   it('answers needs_id from the form with the refusal letter; a failing form climbs a bounded ladder, then goes to the operator, never to the customer', async () => {
     const s = setup({ fill: (req) => (req.url.includes('acme') ? { outcome: 'captcha_failed', notes: 'captcha loop' } : { outcome: 'needs_id', missing: ['id_document'] }) })
-    s.model.queue(call('send_letters', { count: 4 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 4)
     s.advance(DAY)
     const a = await s.replyFrom('acme', 'Please use our privacy form.')
     const p = await s.replyFrom('peoplefind', 'Please use our privacy form.')
@@ -313,8 +345,7 @@ describe('a customer from approval to replies and deadlines', () => {
 
   it('confirms a verification link only on the broker domain and only if it is in the broker mail, with the confirm job and its own key', async () => {
     const s = setup()
-    s.model.queue(call('send_letters', { count: 1 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 1)
     const big = await s.requestFor('bigbroker')
     s.advance(DAY)
     const m = await s.replyFrom('bigbroker', 'Please confirm your request: https://bigbroker.com/confirm?t=abc123\nThanks.')
@@ -340,8 +371,7 @@ describe('a customer from approval to replies and deadlines', () => {
 
   it('asks the stronger model about unclear replies, and the customer if it is still unclear', async () => {
     const s = setup()
-    s.model.queue(call('send_letters', { count: 2 }))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 2)
     s.advance(DAY)
     const a = await s.replyFrom('bigbroker', 'Regarding your inquiry: our records search returned no matching consumer profile at this time.')
     const b = await s.replyFrom('peoplefind', 'Thank you for your message. Can you tell us which newsletter you mean?')

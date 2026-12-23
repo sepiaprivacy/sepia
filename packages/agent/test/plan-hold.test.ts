@@ -4,12 +4,11 @@
 
 import { describe, expect, it } from 'vitest'
 import { call, inbound, say } from '../src/testing/index.ts'
-import { DAY, setup, USER } from './fixture.ts'
+import { DAY, firstLetters, setup, USER } from './fixture.ts'
 
 async function started(opts: Parameters<typeof setup>[0] = {}) {
   const s = setup(opts)
-  s.model.queue(call('send_letters', { count: 4 }), say('Sent.'))
-  await s.runner.runTurn(USER, { type: 'tick' })
+  await firstLetters(s, 4)
   expect(s.mail.sent).toHaveLength(4)
   return s
 }
@@ -32,8 +31,9 @@ describe('on hold', () => {
     expect([...new Set(runs.map((r) => r.model))]).toEqual(['cheap', 'strong'])
     // Only the two filing tools were offered, both times: nothing that sends.
     for (const r of runs) expect([...r.tools].sort()).toEqual(['read_inbox', 'record_reply'])
-    // The model runs are in the ledger even though nobody is paying: they are what the cap counts.
-    expect(s.store.spend.filter((x) => x.kind === 'turn')).toHaveLength(3)
+    // The two readings are in the ledger even though nobody is paying: they are what the cap counts. (The first
+    // letters went out by code, with no model run.)
+    expect(s.store.spend.filter((x) => x.kind === 'turn')).toHaveLength(2)
     expect(res.nextWakeAt).toBeNull()
   })
 

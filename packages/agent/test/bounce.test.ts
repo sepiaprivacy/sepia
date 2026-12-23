@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { bounceRequest, isDeadRecipient } from '../src/effects.ts'
 import { call, say } from '../src/testing/index.ts'
-import { setup, USER } from './fixture.ts'
+import { firstLetters, setup, USER } from './fixture.ts'
 
 class DeadAddress extends Error {
   readonly deadRecipient = true
@@ -24,8 +24,8 @@ describe('dead broker addresses', () => {
       if (m.to === 'privacy@peoplefind.com') throw new DeadAddress('mail: privacy@peoplefind.com is inactive at Postmark')
       return send(m)
     }
-    s.model.queue(call('send_letters', { count: 3 }), say('Done.'))
-    const res = await s.runner.runTurn(USER, { type: 'tick' })
+    s.model.queue(say('Done.'))
+    const res = await firstLetters(s, 3)
     expect(res.toolCalls.map((c) => [c.tool, c.ok])).toEqual([['send_letters', true]])
     // Three tried in order (most-requested first): the dead one does not stop the loop.
     expect(s.mail.sent.map((m) => m.to)).toEqual(['privacy@bigbroker.com', 'privacy@acme-data.com'])
@@ -36,8 +36,7 @@ describe('dead broker addresses', () => {
 
   it('a bounce of the address the broker answered from only forgets that address', async () => {
     const s = setup()
-    s.model.queue(call('send_letters', { count: 1 }), say('Sent.'))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 1)
     const sent = await s.requestFor('bigbroker')
     const request = { ...sent, replyTo: 'case-9@tickets.bigbroker.com', replyMessageId: '<t9@tickets.bigbroker.com>' }
     await s.store.saveRequest(USER, request)
@@ -55,8 +54,7 @@ describe('dead broker addresses', () => {
 
   it('a repeated or late bounce of a reply address never marks the listed address dead', async () => {
     const s = setup()
-    s.model.queue(call('send_letters', { count: 1 }), say('Sent.'))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 1)
     const sent = await s.requestFor('bigbroker')
     await s.store.saveRequest(USER, { ...sent, replyTo: 'case-1@tickets.bigbroker.com', replyMessageId: '<t1@tickets.bigbroker.com>' })
     const ctx = async () => ({ userId: USER, store: s.store, mail: s.mail, profile: await s.profile(), broker: s.brokers.get('bigbroker')!, request: await s.requestFor('bigbroker'), now: s.now() })
@@ -73,8 +71,7 @@ describe('dead broker addresses', () => {
 
   it('a reminder refused for a dead address bounces the request', async () => {
     const s = setup()
-    s.model.queue(call('send_letters', { count: 1 }), say('Sent.'))
-    await s.runner.runTurn(USER, { type: 'tick' })
+    await firstLetters(s, 1)
     const r = await s.requestFor('bigbroker')
     expect(r.state).toBe('sent')
     s.mail.send = async () => {

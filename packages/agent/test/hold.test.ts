@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { createBrokerDirectory } from '../src/brokers.ts'
 import { createAgentRunner, TurnHalted } from '../src/index.ts'
 import { call, say } from '../src/testing/index.ts'
-import { BROKERS, DAY, setup, USER } from './fixture.ts'
+import { BROKERS, DAY, firstLetters, setup, USER } from './fixture.ts'
 
 /** What the API's mail driver and browser client throw while the hold is on (apps/api/src/ops.ts). */
 const onHold = () => Object.assign(new Error('Outgoing letters are on hold (operator switch).'), { held: true })
@@ -16,8 +16,7 @@ const onHold = () => Object.assign(new Error('Outgoing letters are on hold (oper
 async function sentFour() {
   const hold = { on: false, refuse: false }
   const s = setup({ held: () => hold.on })
-  s.model.queue(call('send_letters', { count: 4 }), say('Sent.'))
-  await s.runner.runTurn(USER, { type: 'tick' })
+  await firstLetters(s, 4)
   const send = s.mail.send
   s.mail.send = async (m) => {
     if (hold.on || hold.refuse) throw onHold()
@@ -50,7 +49,7 @@ describe('the hold switch and a running turn', () => {
     await s.runner.runTurn(USER, { type: 'tick' })
     expect(s.mail.sent).toHaveLength(8)
     expect(s.mail.sent.slice(4).every((m) => /reminder/i.test(m.subject + m.text))).toBe(true)
-    for (const r of await s.store.listRequests(USER)) expect(r.escalation).toBe(1)
+    for (const r of (await s.store.listRequests(USER)).filter((x) => x.state !== 'skipped')) expect(r.escalation).toBe(1)
     expect(s.store.events.some((e) => e.kind === 'letter_failed')).toBe(false)
   })
 
