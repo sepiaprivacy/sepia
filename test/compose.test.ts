@@ -48,6 +48,23 @@ describe('docker-compose.yml (the local and self-host stack)', () => {
     expect(compose).not.toMatch(/^\s*container_name:/m)
   })
 
+  it('keeps backups made in the project folder out of git and out of the images', () => {
+    // docs/self-host.md writes them there. They hold personal data.
+    for (const file of ['.gitignore', 'Dockerfile.api.dockerignore', 'deploy/Dockerfile.web.dockerignore']) {
+      const lines = readFileSync(join(ROOT, file), 'utf8').split('\n').map((l) => l.replace(/\/$/, ''))
+      for (const pattern of ['*.dump', 'sepia-files-*.tar', '.data']) expect(lines, `${file}: ${pattern}`).toContain(pattern)
+    }
+    const guide = readFileSync(join(ROOT, 'docs/self-host.md'), 'utf8')
+    expect(guide).toContain('> sepia-$(date +%F).dump')
+    expect(guide).toContain('> sepia-files-$(date +%F).tar')
+  })
+
+  it('the self-host guide only names commands that work without Node: everything runs in the containers', () => {
+    const guide = readFileSync(join(ROOT, 'docs/self-host.md'), 'utf8')
+    const bare = guide.split('\n').filter((l) => /pnpm --filter/.test(l.replace(/docker compose exec api pnpm --filter/g, '')))
+    expect(bare).toEqual([])
+  })
+
   it('publishes every port on this computer only', () => {
     const ports = [...compose.matchAll(/^\s*- "([^"]+)"/gm)].map((m) => m[1]!).filter((p) => /:\d+$/.test(p))
     expect(ports.length).toBeGreaterThanOrEqual(5)

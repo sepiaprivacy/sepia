@@ -5,6 +5,9 @@ and the browser that reads people-search sites and fills in broker forms runs on
 `MODE=self`. It is the same code as the hosted service, with no account, no payment and nobody else's server holding
 your data.
 
+**One install is for one person.** It has no accounts, one mailbox and one set of letters, all in one name. For a
+household, run one install per person on the same computer: see [A household](#a-household).
+
 Read "What works and what does not" before you start. Some things are rough, and this guide says which.
 
 ## What leaves your computer
@@ -22,15 +25,13 @@ Nothing goes to Sepia Privacy. There is no analytics and no phoning home in this
 
 ## What you need
 
-- **A computer that is on most of the day.** macOS, Linux or Windows (with WSL 2). 4 GB of free RAM and 5 GB of disk.
-  The agent wakes up for new mail and deadlines; if the computer sleeps, it catches up when it wakes.
+- **A computer that is on most of the day.** macOS, Linux or Windows (with WSL 2). 4 GB of free RAM and 15 GB of
+  free disk (the images take about 7 GB, and building them needs more). The agent wakes up for new mail and deadlines;
+  if the computer sleeps, it catches up when it wakes.
 - **Docker Desktop** (macOS/Windows) or Docker Engine with the Compose plugin 2.24+ (Linux).
 - **A dedicated mailbox** (strongly recommended, see below).
 - **A model**: an OpenRouter API key, or a model server of your own (see below).
 - `git`, `openssl` and `curl` (preinstalled on macOS and most Linux).
-
-One install serves one person. Households are not available in self mode yet: for a second person, run a second copy
-in another folder with its own mailbox and other ports.
 
 ## 1. Make a mailbox just for this
 
@@ -124,6 +125,9 @@ IMAP_USER=jordan.privacy@fastmail.com
 IMAP_PASS=<app password>
 ```
 
+If a password contains `$` or `#`, put it in single quotes: `SMTP_PASS='ab$cd'`. Without them Docker may read part of
+it as something else, and the login fails.
+
 Run `scripts/dev.sh --self` again. It builds the containers (several minutes the first time) and prints:
 
 ```
@@ -164,8 +168,10 @@ only about unclear ones. It is never read from `.env` (written there, it means `
 matching get your listings right, switch it on for your profile:
 
 ```sh
-pnpm --filter @sepia/api people-search mode local auto
+docker compose exec api pnpm --filter @sepia/api people-search mode local auto
 ```
+
+`mode local default` at the end instead goes back to what `.env` says.
 
 ### Use your own browser (recommended)
 
@@ -191,6 +197,43 @@ only when it is addressed as this computer (`localhost`, `127.0.0.1`) or by the 
 page that points its own domain at your computer is refused. If you reach it by another name or address, list that
 in `BROWSER_ALLOWED_HOSTS`.
 
+## A household
+
+One install cannot hold two people. Each person gets a copy of their own: another folder, another mailbox, another
+name in Docker and other ports. Do it together with the person, because the letters go out in their name.
+
+For a second person, here called Sam:
+
+```sh
+git clone <repo-url> sepia-sam && cd sepia-sam
+COMPOSE_PROJECT_NAME=sepia-sam API_PORT=8887 WEB_PORT=8181 BROWSER_PORT=8890 POSTGRES_PORT=5532 scripts/dev.sh --self
+```
+
+This writes Sam's name and ports into Sam's `.env`, with keys of its own, and lists what is missing. Fill in Sam's
+mailbox and a model as in step 3, then run the plain command in that folder:
+
+```sh
+scripts/dev.sh --self
+```
+
+Sam's web app is then on <http://localhost:8181> and yours stays on <http://localhost:8081>. For a third person choose
+another name and four other free ports. What to know:
+
+- Everything is separate: database, files, keys, letters, spend caps. One install does not accept the other's token
+  or web app. But anyone who uses this computer can open both web apps, because there is no sign-in.
+- Do not share a mailbox between two people. Both installs would read it, and brokers would mix the two up.
+- Installs may share an OpenRouter key or a local model. Each one counts its own spending.
+- In each folder, `scripts/dev.sh` and `docker compose` work on that person's install only. The name must not change
+  later: the data stays under the old one.
+- Each install uses about half a gigabyte of memory while idle, and more while its browser works. The second one needs
+  little extra disk, because the images share most of their content.
+- With `--own-browser`, also give each install its own `OWN_BROWSER_PORT` in `.env` (the first uses 8791). Each gets a
+  browser profile of its own (`~/.sepia/browser-profile-sepia-sam`).
+
+If you forget the name, the start script stops and says which folder the running install belongs to. It does not touch
+that install. We have run two installs side by side this way on macOS, from setup to a recorded reply, and removed one
+while the other kept working. With `--own-browser` we have run only one at a time.
+
 ## Day to day
 
 ```sh
@@ -215,8 +258,8 @@ Containers restart on their own after a reboot once Docker is running (`restart:
   after you change `.env`, run `scripts/dev.sh --self` to apply it.
 - **A web form does not go through.** Sepia tries it again on later days, a few rounds in all. Then the request
   goes on by letter where the broker takes email. Where it does not, the request is marked as one Sepia could not
-  finish, with the reason, and `pnpm --filter @sepia/api removals stuck` lists it. You are not asked to fill in a
-  broker's form yourself.
+  finish, with the reason, and `docker compose exec api pnpm --filter @sepia/api removals stuck` lists it. You are
+  not asked to fill in a broker's form yourself.
 - **A broker does not answer.** The deadline engine sends the follow-ups by itself. Each request's timeline shows
   what was sent and when.
 
@@ -237,7 +280,10 @@ The start script rebuilds the images, the API applies database migrations when i
 if `.env.example` has settings your `.env` does not (they use their defaults until you add them). Watch the
 repository's releases on GitHub to hear about new versions.
 
-To go back: check out the old tag and restore the dump (`pg_restore -U sepia -d sepia --clean`). Migrations only go
+Docker keeps the old images after an update. `docker image prune` removes the ones nothing uses, of every project on
+this computer.
+
+To go back, check out the old tag and restore the dump you made before the update, as below. Migrations only go
 forward.
 
 ## Back up
@@ -245,7 +291,22 @@ forward.
 - `.env` holds `ENCRYPTION_KEY`. Personal details in the database are encrypted with it. **Losing it means losing
   that data.** Keep a copy somewhere safe, apart from the database.
 - The database: `docker compose exec -T postgres pg_dump -U sepia -Fc sepia > sepia-$(date +%F).dump`
-- Files (raw mail, screenshots) are in the Docker volume `sepia_files`.
+- The files (raw mail, screenshots), while Sepia runs:
+  `docker compose exec -T api tar -C /data -cf - files > sepia-files-$(date +%F).tar`
+
+The personal details in both are encrypted with that key, but the database shows in plain text which brokers you wrote
+to. Keep both somewhere safe, outside the project folder.
+
+To restore a database dump, with the same `.env` in place:
+
+```sh
+scripts/dev.sh --down
+docker compose up -d --wait postgres
+docker compose exec -T postgres dropdb -U sepia --force sepia     # deletes what is in the database now
+docker compose exec -T postgres createdb -U sepia sepia
+docker compose exec -T postgres pg_restore -U sepia -d sepia < sepia-<date>.dump
+scripts/dev.sh --self
+```
 
 ## Removing everything
 
@@ -256,9 +317,13 @@ mail and screenshots from the database and the files volume. To remove the insta
 scripts/dev.sh --down
 docker compose --profile self down -v        # deletes the database and files volumes. There is no undo.
 docker image rm sepia-api:local sepia-browser:local sepia-web:local
-rm -rf ~/.sepia                              # the own-browser profile, if you used it
+rm -rf ~/.sepia/browser-profile              # the own-browser profile, if you used it
 cd .. && rm -rf sepia                        # the code and .env
 ```
+
+For an install with a name of its own, the images and the profile carry it: `sepia-sam-api:local`,
+`~/.sepia/browser-profile-sepia-sam`. Removing one install leaves the others alone. Docker also keeps a build cache of
+several gigabytes. `docker builder prune` clears it, for every project on this computer.
 
 Deleting the install does not withdraw requests already sent, and brokers that deleted your data may collect it
 again later. Delete the mailbox at your mail provider last, once replies have stopped.
@@ -278,7 +343,8 @@ again later. Delete the mailbox at your mail provider last, once replies have st
 - What goes to OpenRouter is sent with the rules "no data collection" and "zero data retention only". Set
   `OPENROUTER_PROVIDERS` in `.env` to allow only providers you choose. With `MODEL_BASE_URL` nothing goes to
   OpenRouter at all.
-- Your data lives in Docker volumes on this computer (`sepia_pgdata`, `sepia_files`). Personal details are
+- Your data lives in Docker volumes on this computer (`sepia_pgdata` and `sepia_files`, or your install's own name in
+  front). Personal details are
   encrypted in the database with `ENCRYPTION_KEY`.
 - The agent sends legal requests in your name, only from fixed templates, and never uploads ID documents.
 
@@ -290,8 +356,8 @@ again later. Delete the mailbox at your mail provider last, once replies have st
 | Bounced letters and a broken mailbox | Noticed and shown in the app. Sending is checked by logging in when Sepia starts and every 15 minutes while something is wrong, not by sending a test message. |
 | Broker web forms | Work when the site lets the browser in. Many forms ask for a human; with `--own-browser` you can pass that check in the window yourself. A form that never goes through ends by letter, or on the `removals stuck` list. |
 | People-search audit and opt-outs | Few sites readable from the Docker browser. Use your own browser. |
-| A local model | Wired and tested against a stand-in server. No particular local model is tested. |
-| More than one person | Not available. One install, one person. |
+| A local model | Wired and tested against a stand-in server, in the same Docker network and on the computer itself (macOS). No particular local model is tested. |
+| More than one person | One install, one person. A household runs [one install per person](#a-household), which is tested with two. |
 | iPhone and Android apps | Not for self mode. Web app only. |
 | Proton Mail | Not tested. |
 | Linux with `--own-browser` | Not tested. |
@@ -300,11 +366,13 @@ again later. Delete the mailbox at your mail provider last, once replies have st
 
 | Problem | Fix |
 |---|---|
-| `port is already allocated` | Something else uses 5432, 8787, 8790 or 8081. Set `POSTGRES_PORT`, `API_PORT`, `BROWSER_PORT` or `WEB_PORT` in `.env` (if you move `API_PORT`, also change `PUBLIC_URL` and `EXPO_PUBLIC_API_URL`; if you move `WEB_PORT`, also change `APP_URL`), then run with `--self` again so the web app is rebuilt. |
+| `port is already allocated` | Something else uses 5432, 8787, 8790 or 8081. Set `POSTGRES_PORT`, `API_PORT`, `BROWSER_PORT` or `WEB_PORT` in `.env`, then run `scripts/dev.sh --self` again. It changes the addresses in `.env` to match and rebuilds the web app. |
+| "The Docker project 'sepia' belongs to the copy of Sepia in ..." | Another folder on this computer already runs an install with this name. Start it from there, or give this one its own name and ports: [A household](#a-household). |
+| "Docker already holds a Sepia database" | There is data of an earlier install, but no `.env` here. Put that install's `.env` back: its data can only be read with the key in it. If you do not want the data, remove it with `docker compose --profile self down -v`. |
 | The web app says the request did not carry the local token | Start it with `scripts/dev.sh --self`, which builds the token into the web app. If you changed `SELF_API_TOKEN`, run it again. |
-| Gmail: `Username and Password not accepted` | Use an app password, and make sure 2-Step Verification is on. |
+| Gmail: `Username and Password not accepted` | Use an app password, and make sure 2-Step Verification is on. Put a password with `$` or `#` in single quotes in `.env`. |
 | "Sepia cannot use your mailbox" card | It names the settings. `docker compose logs api \| grep 'mailbox problem'` shows the same. Some providers need IMAP enabled in their settings. |
 | Adding an email address says the confirmation could not be sent | Sepia could not send from your mailbox. Check `SMTP_*`, then add the address again. |
-| Forms keep failing | Check `docker compose logs browser`. Try a stronger `BROWSER_MODEL`. A form that keeps failing stops after a few rounds: the request goes on by letter where the broker takes email, and otherwise `pnpm --filter @sepia/api removals stuck` lists it with the reason. |
+| Forms keep failing | Check `docker compose logs browser`. Try a stronger `BROWSER_MODEL`. A form that keeps failing stops after a few rounds: the request goes on by letter where the broker takes email, and otherwise `docker compose exec api pnpm --filter @sepia/api removals stuck` lists it with the reason. |
 | A people-search scan finds almost nothing | Expected with the Docker browser. Use `--own-browser`. |
 | The feed says the agent "paused the work that uses AI" | A spend cap was reached: by default $3 of model calls in any 30 days and $25 in any 12 months, so a mistake cannot run up your OpenRouter bill. Letters and deadlines continue. To let it spend more, raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` in `.env` (0 turns a cap off) and start Sepia again. What a real run costs is not measured yet: [costs.md](costs.md). |
