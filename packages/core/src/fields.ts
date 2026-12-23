@@ -289,7 +289,7 @@ function groupStorage(ds: readonly FieldDisclosure[]): string {
 }
 
 /** "Every data broker…" reads "Sent to every data broker…"; a site's name keeps its capital. */
-const lowerGeneric = (s: string) => (/^(Every|People-search|Your|The) /.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s)
+const lowerGeneric = (s: string) => (/^(Every|Only|People-search|Your|The) /.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s)
 
 /** The birth detail a site's opt-out still needs from this person, or null when it has what it requires. */
 export function missingBirthDetail(site: { formRequires?: readonly FormRequirement[] }, have: { birthYear?: number | null; birthDate?: string | null }): BirthDetail | null {
