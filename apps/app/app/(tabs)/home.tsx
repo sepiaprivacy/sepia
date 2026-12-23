@@ -138,7 +138,7 @@ export default function Home() {
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.md }}>
               <Tile label="Waiting" value={t.waiting} group="waiting" sub={t.overdue ? `${t.overdue} past the date an answer was due` : 'for the broker to answer'} warn={t.overdue > 0} onPress={() => openRequests('waiting')} />
               <Tile label="With Sepia" value={t.withSepia ?? 0} group="working" sub="forms and confirmations in progress" onPress={() => openRequests('working')} />
-              <Tile label="Needs you" value={d.tasks.length} group="needs_you" sub={needsYouNote(d.tasks, counts.needs_you ?? 0)} onPress={() => (d.tasks.length ? scroll.current?.scrollTo({ y: cardsAt.current, animated: true }) : openRequests('needs_you'))} />
+              <Tile label="Needs you" value={d.tasks.length} group="needs_you" sub={needsYouNote(d.tasks)} onPress={() => (d.tasks.length ? scroll.current?.scrollTo({ y: cardsAt.current, animated: true }) : openRequests('needs_you'))} />
               <Tile label="Stuck" value={t.stuck} group="stuck" sub={t.stuck ? `${t.unreachable ?? 0} unreachable, ${t.escalated ?? 0} refused or silent` : 'none'} onPress={() => openRequests('stuck')} />
             </View>
             <View style={{ gap: space.sm }}>
