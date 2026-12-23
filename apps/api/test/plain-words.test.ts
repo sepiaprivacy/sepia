@@ -4,6 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ATTESTATION_VERSION, LISTING_ANSWERS, PROFILE_HEADER, type Dashboard, type Household, type Me, type PeopleSearchReport, type RequestDetail, type SearchCandidate, type Task } from '@sepia/contracts'
+import { handoffTask } from '@sepia/agent'
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { aboutThem } from '../src/about.ts'
 import { BROKERS } from '../src/views.ts'
@@ -18,6 +19,17 @@ describe('aboutThem', () => {
     expect(aboutThem('Lists your state (OR) but not your city. If it is you, we ask Spokeo to remove it.', 'Maya')).toBe("Lists Maya's state (OR) but not the city. If it is Maya, we ask Spokeo to remove it.")
     // A name is text, never a pattern.
     expect(aboutThem('Is this you on Spokeo?', '$& Kim')).toBe('Is this $& Kim on Spokeo?')
+  })
+  it("a follow-up card for a child never sends the parent to the parent's own record or birth date", () => {
+    // PeopleFinders and CheckPeople are named in the texts about the birth year and the birth date.
+    const site = { name: 'Spokeo', domains: ['spokeo.com'], optOutUrl: 'https://www.spokeo.com/optout' }
+    const cards = [...(['phone', 'account', 'birthYear', 'birthDate', 'pick'] as const).map((r) => handoffTask(r, site)), handoffTask('pick', site, { sent: true })]
+    for (const c of cards) for (const text of [c.title, c.body]) expect(aboutThem(text, 'Maya')).not.toMatch(/\byour (own |full )?(record|listing|age|birth year|date of birth)\b/i)
+    const [, , year, date, pick] = cards.map((c) => aboutThem(c.body, 'Maya'))
+    expect(year).toMatch(/gets? Maya's age, not the year/)
+    expect(date).toContain("without Maya's full date of birth")
+    expect(pick).toContain("acting on Maya's record and not on a relative's")
+    expect(pick).toContain("Or remove Maya's own record at")
   })
 })
 
