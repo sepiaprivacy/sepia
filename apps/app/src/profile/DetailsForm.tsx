@@ -9,6 +9,7 @@ import { Text } from '../components/Text'
 import { Button, Field } from '../components/ui'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
+import { useLayout } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 
 const split = (s: string, sep: string) =>
@@ -34,6 +35,7 @@ const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/
  */
 export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYear' | 'birthDate'; onDone?: () => void; setup?: boolean }) {
   const qc = useQueryClient()
+  const { wide } = useLayout()
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const [birthYear, setBirthYear] = useState('')
   const [birthDate, setBirthDate] = useState('')
@@ -114,7 +116,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="relatives" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="Your own maiden name, nickname or earlier name, separated by commas. Each must share your first name or your surname." autoCapitalize="words" />
+        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="A maiden name, nickname or earlier name of the same person, separated by commas. Each must share the first name or the surname." autoCapitalize="words" />
         <Disclosure field="otherNames" />
       </View>
       <View style={{ gap: space.sm }}>
@@ -122,7 +124,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="phones" />
       </View>
       {setup ? (
-        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
+        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'flex-start' } : undefined} />
       ) : (
       <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
         <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} size="sm" loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
