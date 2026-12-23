@@ -4,7 +4,7 @@ the record to look for, so repeating them back must not count."""
 from __future__ import annotations
 
 from app.models import PickedRecord
-from app.seen import ClickedBlock, PageSeen, clicked_another, clicked_block, page_seen, picked_on_page, same_name_shown, surname_of, url_key
+from app.seen import ClickedBlock, PageSeen, another_record, clicked_another, clicked_block, page_seen, picked_on_page, same_name_shown, surname_of, url_key, wanted_record
 
 LIST = """Choose the record to remove
 John Smith, 36
@@ -114,3 +114,84 @@ def test_the_block_of_a_click_is_the_smallest_part_that_shows_the_surname():
 	assert clicked_block(Node('Accept cookies', Node('We use cookies. Accept cookies')), 'smith', 'https://people.example/') is None
 	assert clicked_block(None, 'smith', 'https://people.example/') is None
 	assert surname_of('John M Smith Jr') == 'smith' and surname_of('Cher') is None
+
+
+# ───────────── a click that must not happen ─────────────
+
+WANT = wanted_record({'name': 'John Smith', 'age': '36', 'places': ['Columbus, OH', 'Dayton, OH'], 'relatives': ['Mary Smith']}, {'listingUrl': 'https://www.people.example/p/john-smith-1/', 'fullName': 'John Smith'})
+
+
+def test_a_click_inside_another_persons_record_is_known_before_it_happens():
+	assert WANT is not None and WANT.link == 'people.example/p/john-smith-1' and WANT.age == 36 and WANT.cities == frozenset({'columbus', 'dayton'})
+	# The approved record: by its link, and without a link by what it prints.
+	assert not another_record(SON, WANT)
+	assert not another_record(ClickedBlock(page_url=SON.page_url, text=SON.text, hrefs=frozenset()), WANT)
+	assert not another_record(ClickedBlock(page_url=SON.page_url, text='John Smith\nAge: 37\nDayton, OH\nRemove', hrefs=frozenset()), WANT)
+	# The father (same name, same city, another age), the wife (another first name), a namesake in another city.
+	assert another_record(FATHER, WANT)
+	assert another_record(WIFE, WANT)
+	assert another_record(ClickedBlock(page_url=SON.page_url, text='John Smith\n71 years old\nColumbus, OH\nOpt out', hrefs=frozenset()), WANT)
+	assert another_record(ClickedBlock(page_url=SON.page_url, text='John Smith\nReno, NV\nRemove this record', hrefs=frozenset()), WANT)
+	# The father's card that also links to the son's page is the son's as far as a link can say: the link wins.
+	assert not another_record(ClickedBlock(page_url=SON.page_url, text=FATHER.text, hrefs=SON.hrefs), WANT)
+
+
+def test_a_click_that_is_in_nobodys_record_is_never_refused():
+	# A whole list, a line that only names the person, and a button whose words happen to hold a surname.
+	assert not another_record(WHOLE_LIST, WANT)
+	assert not another_record(ClickedBlock(page_url=SON.page_url, text='Remove John Smith from our site?\nConfirm', hrefs=frozenset()), WANT)
+	assert not another_record(ClickedBlock(page_url=SON.page_url, text='Smith records\nNext', hrefs=frozenset()), WANT)
+	page = wanted_record({'name': 'Alice Page'}, {})
+	assert page is not None and not another_record(ClickedBlock(page_url=SON.page_url, text='Next page', hrefs=frozenset()), page)
+	# A street number after the name is not an age.
+	assert not another_record(ClickedBlock(page_url=SON.page_url, text='John Smith, 12 Elm Street\nColumbus, OH', hrefs=frozenset()), WANT)
+	# No name to look for: nothing is watched.
+	assert wanted_record({}, {'listingUrl': 'https://people.example/p/1'}) is None and wanted_record({'name': 'Cher'}, {}) is None
+
+
+def test_the_guard_refuses_the_click_and_counts_it(monkeypatch):
+	import asyncio
+
+	from browser_use import ActionResult, Tools
+
+	from app.guard import GuardedTools
+
+	class Action:
+		def __init__(self, index: int):
+			self.index = index
+
+		def model_dump(self, exclude_unset: bool = True) -> dict:
+			return {'click': {'index': self.index}}
+
+	list_page = Node(LIST)
+	son = Node(SON.text, list_page)
+	Node('John Smith, 36', son, href='/p/john-smith-1')
+	father = Node(FATHER.text, list_page)
+	buttons = {1: Node('Remove this record', son), 2: Node('Remove this record', father)}
+
+	class Session:
+		async def get_element_by_index(self, index: int):
+			return buttons.get(index)
+
+		async def get_current_page_url(self) -> str:
+			return 'https://people.example/optout'
+
+		async def get_or_create_cdp_session(self):
+			raise RuntimeError('no browser in this test')
+
+	done: list[int] = []
+
+	async def passed_on(self, action, browser_session, *args, **kwargs):
+		done.append(action.index)
+		return ActionResult()
+
+	monkeypatch.setattr(Tools, 'act', passed_on)
+	tools = GuardedTools({'fullName': 'John Smith', 'listingUrl': 'https://people.example/p/john-smith-1'}, watch='John Smith', record=WANT)
+	refused = asyncio.run(tools.act(Action(2), Session()))
+	assert refused.error and 'another person' in refused.error
+	assert tools.refused_records == 1 and done == [] and not tools.submit_pressed and tools.clicked == []
+	allowed = asyncio.run(tools.act(Action(1), Session()))
+	assert not allowed.error and done == [1] and tools.refused_records == 1 and len(tools.clicked) == 1
+	# Without the listing's facts nothing is refused: a broker's form has no record to protect.
+	plain = GuardedTools({'fullName': 'John Smith'})
+	assert not asyncio.run(plain.act(Action(2), Session())).error

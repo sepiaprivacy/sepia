@@ -102,6 +102,9 @@ class FillResult(BaseModel):
 	sameNameShown: int | None = None
 	"""People with the `identify` name on one page of the run: 0 the surname was on no page, 2 or more a list of
 	namesakes. None when it is not known: no facts were given, or a page of the run could not be read."""
+	otherRecordClicks: int = 0
+	"""Clicks the guard refused because they were inside the row or card of somebody other than the approved listing
+	(app/seen.py `another_record`). They did not happen."""
 
 
 # ───────────── POST /search ─────────────
@@ -120,7 +123,6 @@ class SearchInputs(BaseModel):
 	city: str | None = Field(default=None, max_length=80)
 	state: str | None = Field(default=None, max_length=40)
 	age: str | None = Field(default=None, max_length=10)
-	phone: str | None = Field(default=None, max_length=40)
 
 	def as_values(self) -> dict[str, str | list[str]]:
 		return {k: v for k, v in self.model_dump().items() if isinstance(v, str) and v.strip()}
