@@ -141,7 +141,8 @@ expect "the app itself: allowed" "$(api GET /api/me)" '200 *"onboardingStep":"pr
 
 # ── 4. setup through the API, with a real confirmation email ─────────────────────────────────────
 say "4. Setup"
-expect "profile saved" "$(api POST /api/onboarding/profile '{"legalName":"Jordan Lee","jurisdiction":"us-ca","city":"Oakland","region":"CA"}')" '200 *"onboardingStep":"emails"*'
+# No email address is required, so the next step is the approval; none may be listed without being added.
+expect "profile saved, no address listed by itself" "$(api POST /api/onboarding/profile '{"legalName":"Jordan Lee","jurisdiction":"us-ca","city":"Oakland","region":"CA"}')" '200 *"knownEmails":[]*"onboardingStep":"approve"*'
 expect "address added, confirmation sent from the own mailbox" "$(api POST /api/onboarding/emails "{\"address\":\"$OTHER\"}")" '200 *"verifiedAt":null*'
 # MAIL_REDIRECT_TO sends every outgoing message to the Sepia mailbox itself, so that is where it is read.
 link=""
