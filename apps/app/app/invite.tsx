@@ -51,8 +51,8 @@ export default function Invite() {
 
   if (!valid) {
     return (
-      <AuthShell eyebrow="Invite" title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
-        <Button label="Go to Sepia" onPress={() => router.replace('/')} />
+      <AuthShell title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
+        <Button label="Open Sepia Privacy" size="lg" onPress={() => router.replace('/')} style={{ alignSelf: 'flex-start' }} />
       </AuthShell>
     )
   }
@@ -61,9 +61,8 @@ export default function Invite() {
   if (session.status === 'signedOut' && closed && mode === 'register') {
     return (
       <AuthShell
-        eyebrow="You're invited"
         title="This invite has to wait."
-        lead="Sepia isn't open to new accounts yet, so this invite can't be accepted today. We plan to open in early 2027. Join the waitlist and we plan to email you once when sign-ups open; then ask for a fresh invite."
+        lead="Sepia Privacy isn't open to new accounts yet, so this invite can't be accepted today. We plan to open in early 2027. Join the waitlist and we plan to email you once when sign-ups open; then ask for a fresh invite."
         aside={<Privacy />}
       >
         <Button label="Join the waitlist" size="lg" onPress={() => router.push('/register')} />
@@ -74,21 +73,21 @@ export default function Invite() {
 
   if (session.status === 'signedOut') {
     return (
-      <AuthShell
-        eyebrow="You're invited"
-        title="Join your family on Sepia."
+      <AuthForm
+        mode={mode}
+        title="Join your family on Sepia Privacy."
         lead={mode === 'register' ? 'Create your account to accept. You get your own agent and your own private dashboard.' : 'Sign in to accept the invite.'}
         aside={<Privacy />}
-      >
-        <AuthForm mode={mode} next={path} onSwitchMode={() => setMode(mode === 'register' ? 'signIn' : 'register')} />
-      </AuthShell>
+        next={path}
+        onSwitchMode={() => setMode(mode === 'register' ? 'signIn' : 'register')}
+      />
     )
   }
 
   const error = accept.error
   const already = error instanceof ApiError && error.status === 409
   return (
-    <AuthShell eyebrow="You're invited" title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the family plan that invited you.`} aside={<Privacy />}>
+    <AuthShell title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the family plan that invited you.`} aside="facts">
       <View style={{ gap: space.md }}>
         <Text variant="bodyStrong">What the household can see</Text>
         <Text tone="muted">The owner and admins see your name and your progress totals: how many companies were written to, how many requests are closed, and how many things need you.</Text>
@@ -114,8 +113,8 @@ export default function Invite() {
 
 function Privacy() {
   return (
-    <Notice icon="lock-closed-outline">
-      <Text variant="callout">Your data stays yours. The household's owner and admins see your name and totals, never your letters or emails.</Text>
-    </Notice>
+    <Text variant="callout" tone="muted">
+      Your data stays yours. The household's owner and admins see your name and totals, never your letters or emails.
+    </Text>
   )
 }

@@ -129,7 +129,7 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
           error={duplicate ? 'Already added.' : add.error instanceof Error ? add.error.message : null}
         />
         <Disclosure field="emails" />
-        <Button label="Add and send confirmation" variant="secondary" size="sm" disabled={!canAdd} loading={add.isPending} onPress={() => add.mutate(draft.trim())} style={{ alignSelf: 'flex-start' }} />
+        <Button label="Add and send confirmation" variant="secondary" disabled={!canAdd} loading={add.isPending} onPress={() => add.mutate(draft.trim())} style={{ alignSelf: 'flex-start' }} />
       </View>
     </View>
   )

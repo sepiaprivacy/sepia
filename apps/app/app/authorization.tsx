@@ -5,8 +5,9 @@ import { api, ApiError, queryKeys, useAuthorization, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { useConfirm } from '../src/components/Confirm'
 import { Screen } from '../src/components/Screen'
+import { DocumentText, Sheet } from '../src/components/Sheet'
 import { Text } from '../src/components/Text'
-import { Button, Checkbox, ErrorState, Field, Loading, Notice, Row, Rows, Section, Sheet } from '../src/components/ui'
+import { Button, Checkbox, ErrorState, Field, Loading, Notice, Row, Rows, Section } from '../src/components/ui'
 import { config } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
 import { longDate, time } from '../src/lib/format'
@@ -92,7 +93,7 @@ export default function AuthorizationScreen() {
                 title={`Signed ${longDate(d.current.signedAt)}`}
                 note={`By ${d.current.signedName}${d.current.onBehalfOf ? `, on behalf of ${d.current.onBehalfOf}` : ''}, at ${time(d.current.signedAt)}. Sepia keeps this exact text with the signature, and it is in your data export.`}
               >
-                <Sheet>
+                <Sheet padded>
                   <Text variant="callout" selectable>
                     {d.current.text ?? 'This authorization was signed before Sepia stored the text with each signature. Withdraw it and sign again to have the exact text on record.'}
                   </Text>
@@ -121,7 +122,7 @@ export default function AuthorizationScreen() {
               </Notice>
               {stopped ? null : signer ? (
                 <Section title={`Sign ${d.revokedAt ? 'a new authorization' : 'the authorization'}`}>
-                  <Sheet>
+                  <Sheet padded>
                     <Text variant="callout" selectable>
                       {d.text}
                     </Text>

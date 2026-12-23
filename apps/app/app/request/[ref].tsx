@@ -11,8 +11,9 @@ import { useConfirm } from '../../src/components/Confirm'
 import { TaskCard } from '../../src/components/dashboard'
 import { Linked, LinkRow } from '../../src/components/Linked'
 import { Screen } from '../../src/components/Screen'
+import { Sheet } from '../../src/components/Sheet'
 import { Text } from '../../src/components/Text'
-import { Actions, Button, Chip, ErrorState, Facts, Loading, Meta, Pill, Row, Rows, Section, Sheet } from '../../src/components/ui'
+import { Actions, Button, Chip, ErrorState, Facts, Loading, Meta, Pill, Row, Rows, Section } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
 import { brandName, dueDate, longDate, relative, shortDate, time } from '../../src/lib/format'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
@@ -279,7 +280,7 @@ function Message({ m, initiallyOpen, last }: { m: RequestDetail['messages'][numb
           <Text variant="caption" tone="muted" selectable>
             From {m.from} to {m.to}
           </Text>
-          <Sheet>
+          <Sheet padded>
             <Linked text={m.text} />
           </Sheet>
         </View>

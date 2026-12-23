@@ -8,8 +8,9 @@ import { api, ApiError, queryKeys, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { Disclosure } from '../src/components/Disclosure'
 import { Screen } from '../src/components/Screen'
+import { DocumentText, Sheet } from '../src/components/Sheet'
 import { Text } from '../src/components/Text'
-import { Actions, Button, Checkbox, Field, Loading, Notice, Row, Rows, Section, Sheet } from '../src/components/ui'
+import { Actions, Button, Checkbox, Field, Loading, Notice, Row, Rows, Section } from '../src/components/ui'
 import { needsAuthorization } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
 import { placeFor, placeOf, placesFor } from '../src/onboarding/places'
@@ -206,7 +207,7 @@ function Name({ current, signed, who }: { current: string; signed: boolean; who:
                   <Text variant="caption" tone="muted">
                     The authorization for the new name. It replaces the one in force when you sign.
                   </Text>
-                  <Sheet>
+                  <Sheet padded>
                     <Text variant="callout" selectable>
                       {preview.data.text}
                     </Text>

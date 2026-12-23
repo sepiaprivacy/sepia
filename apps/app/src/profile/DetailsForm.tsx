@@ -9,6 +9,7 @@ import { Text } from '../components/Text'
 import { Actions, Button, Field } from '../components/ui'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
+import { useLayout } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 
 const split = (s: string, sep: string) =>
@@ -34,6 +35,7 @@ const showDate = (iso: string | null | undefined) => (iso ? `${iso.slice(5, 7)}/
  */
 export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYear' | 'birthDate'; onDone?: () => void; setup?: boolean }) {
   const qc = useQueryClient()
+  const { wide } = useLayout()
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const [birthYear, setBirthYear] = useState('')
   const [birthDate, setBirthDate] = useState('')
@@ -103,7 +105,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
   )
 
   return (
-    <View style={{ gap: space.xl }}>
+    <View style={{ gap: space.xxl }}>
       {setup ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
         <Field label="Places you lived before" value={pastCities} onChangeText={setPastCities} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
@@ -114,7 +116,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="relatives" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="Your own maiden name, nickname or earlier name, separated by commas. Each must share your first name or your surname." autoCapitalize="words" />
+        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="A maiden name, nickname or earlier name of the same person, separated by commas. Each must share the first name or the surname." autoCapitalize="words" />
         <Disclosure field="otherNames" />
       </View>
       <View style={{ gap: space.sm }}>
@@ -122,7 +124,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="phones" />
       </View>
       {setup ? (
-        <Button label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} />
+        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'flex-start' } : undefined} />
       ) : (
         <Actions>
           <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />
@@ -130,7 +132,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         </Actions>
       )}
       {save.error ? (
-        <Text variant="caption" tone="danger" role="alert">
+        <Text variant="callout" tone="danger" role="alert">
           {save.error instanceof Error ? save.error.message : 'Could not save.'}
         </Text>
       ) : null}

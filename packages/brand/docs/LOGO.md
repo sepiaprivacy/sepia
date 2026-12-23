@@ -28,8 +28,10 @@ Android's safe zone, on an ink background set in `app.json`), `splash-icon.png` 
 mode) and `favicon.png` (64 px). It also writes `src/logo.ts`, the mark and lockup geometry, which the app draws with
 react-native-svg (`LogoMark`, `LogoLockup` in `apps/app/src/components/Logo.tsx`). Re-run it after `build-logo.mjs`.
 
-In the app the lockup heads the sign-in, register and invite screens; the mark stands in wherever the mascot used to
-on screens that should feel official (pricing, the sign-in callback, goodbye). The cartoon mascot stays in onboarding
+In the app the lockup heads every screen outside the app itself (sign-in, register, invites, the sign-in callback, the
+pages a link from an email opens, goodbye); on wide screens an ink panel beside it draws the cuttlefish in small type,
+as the site does (`apps/app/src/auth/InkField.tsx`), which is decoration and not the logo. The mark alone is for the
+waitlist letter and pricing. The cartoon mascot stays in onboarding
 and empty states only, small and static.
 
 ## Using it
