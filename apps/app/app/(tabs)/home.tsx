@@ -134,7 +134,7 @@ export default function Home() {
                   group={g.id}
                   label={g.label}
                   n={counts[g.id] ?? 0}
-                  sub={g.id === 'waiting' && t.overdue ? `${t.overdue} past the date an answer was due` : g.id === 'needs_you' ? needsYouLine(d.tasks) : g.id === 'stuck' ? `${t.unreachable ?? 0} unreachable, ${t.escalated ?? 0} refused or silent` : g.id === 'working' ? 'forms and confirmations in progress' : undefined}
+                  sub={g.id === 'waiting' && t.overdue ? `${t.overdue} past the date an answer was due` : g.id === 'needs_you' ? needsYouLine(d.tasks) : g.id === 'stuck' ? `${t.unreachable ?? 0} unreachable, ${t.escalated ?? 0} refused or silent` : g.id === 'removed' && t.optedOut ? `${t.confirmedDeleted} deleted, ${t.optedOut} opted out` : g.id === 'working' ? 'forms and confirmations in progress' : undefined}
                   warn={g.id === 'waiting' && t.overdue > 0}
                   onPress={() => (g.id === 'needs_you' && d.tasks.length ? scroll.current?.scrollTo({ y: cardsAt.current, animated: true }) : openRequests(g.id))}
                 />
