@@ -29,10 +29,10 @@ mode) and `favicon.png` (64 px). It also writes `src/logo.ts`, the mark and lock
 react-native-svg (`LogoMark`, `LogoLockup` in `apps/app/src/components/Logo.tsx`). Re-run it after `build-logo.mjs`.
 
 In the app the lockup heads every screen outside the app itself (sign-in, register, invites, the sign-in callback, the
-pages a link from an email opens, goodbye); on wide screens an ink panel beside it draws the cuttlefish in small type,
-as the site does (`apps/app/src/auth/InkField.tsx`), which is decoration and not the logo. The mark alone is for the
-waitlist letter and pricing. The cartoon mascot stays in onboarding
-and empty states only, small and static.
+pages a link from an email opens, goodbye), stands beside onboarding on wide screens, and tops the navigation rail. The
+ink panel beside the sign-in screens draws the site's own field shapes (an envelope, a lens, an empty ring:
+`apps/app/src/auth/InkField.tsx`), never the cuttlefish. The mark alone is for the waitlist letter. The cartoon mascot
+stays in onboarding and empty states only, small and static.
 
 ## Using it
 

@@ -131,6 +131,8 @@ const jsonLd = [{
     .matrix tr.grp { display: block; border: 0; }
     .matrix .grp th { display: block; padding: 40px 0 10px; }
     .grp__plans { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 14px; font-size: 0.6875rem; color: var(--faint); }
-    .grp__plans span { padding-right: 6px; }
+    /* Two-word names always break in two, so neighbours never read as one phrase. */
+    .grp__plans span { padding-right: 10px; word-spacing: 100vw; }
   }
+  @media (max-width: 359px) { .matrix td.note { word-spacing: 100vw; } }
 </style>

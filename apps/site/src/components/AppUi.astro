@@ -1,8 +1,8 @@
 ---
 // An example of the dashboard, redrawn in the site's paper and ink. It is an illustration, not a result: the page says
 // so next to it, the broker names are fictional, and every line in the feed is something the product does today
-// (nothing from the rows marked "in testing" or "soon" in @sepia/brand FEATURES). The activity log ticks while it's on
-// screen (src/scripts/scenes.ts).
+// (nothing from the rows marked "in testing" or "soon" in @sepia/brand FEATURES). The log stands still, newest first:
+// it is a dated record.
 import Mark from './Mark.astro'
 import { optOutsSoon } from '@sepia/brand'
 import { coverage } from '../lib/registry'
@@ -55,7 +55,7 @@ const feed = [
     </div>
     <div class="ui__part ui__side">
       <p class="label ui__l">Today</p>
-      <ol class="feed" data-feed>
+      <ol class="feed">
         {feed.map((f) => (
           <li class="feed__i">
             <span class="label feed__t">{f.t}</span>
@@ -85,9 +85,9 @@ const feed = [
   .seg { display: flex; gap: 2px; height: 10px; margin-top: 20px; }
   .seg span { min-width: 3px; }
   .seg--removed { background: var(--ink); }
-  .seg--waiting { background: var(--faint); }
+  .seg--waiting { background: color-mix(in srgb, var(--ink) 45%, var(--paper)); }
   .seg--needs { background: var(--sepia); }
-  .seg--escalating { background: var(--ink-3); }
+  .seg--escalating { background: var(--muted); }
   .seg--queued { background: var(--paper-3); }
   .legend { list-style: none; margin-top: 18px; color: var(--muted); font-size: 0.875rem; }
   .legend li { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
@@ -105,12 +105,8 @@ const feed = [
   .feed__t { color: var(--faint); padding-top: 2px; }
   .feed__ref { color: var(--faint); font-size: 0.75rem; margin-top: 2px; }
   .feed__i:nth-child(n + 7) { display: none; }
-  .feed__i:global(.is-new) { animation: arrive 1.2s var(--ease); }
-  @keyframes arrive { from { background: var(--paper-2); clip-path: inset(0 100% 0 0); } 40% { clip-path: inset(0 0 0 0); background: var(--paper-2); } to { background: transparent; } }
-  /* Small screens: four entries in a box of fixed height, so the page below never moves as the log ticks. */
   @media (max-width: 899px) {
     .ui__url, .ui__who { display: none; }
-    .feed { min-height: 348px; }
     .feed__i:nth-child(n + 5) { display: none; }
   }
   @media (min-width: 900px) {

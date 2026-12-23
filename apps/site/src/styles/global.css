@@ -13,7 +13,7 @@
   --ink-2: #2a2622;
   --ink-3: #3a3531;
   --sepia: #8a5a3b;
-  /* The accent as text on ink, where --sepia is too dark to read. The app's dark mode uses the same value. */
+  /* The accent as text on ink, where --sepia is too dark to read, and the focus ring there. The app's dark mode uses the same value. */
   --sepia-on-ink: #c99b76;
   /* Status only: a field that needs fixing. */
   --alert: #a63a2a;
@@ -64,6 +64,7 @@ code, pre, kbd, samp { font-family: var(--f-mono); font-variant-ligatures: none;
 th, strong, b { font-weight: 500; }
 ::selection { background: var(--sepia); color: var(--paper); }
 :focus-visible { outline: 2px solid var(--sepia); outline-offset: 3px; border-radius: 2px; }
+.ink :focus-visible, .nav :focus-visible { outline-color: var(--sepia-on-ink); }
 
 .wrap { width: 100%; max-width: var(--max); margin-inline: auto; padding-inline: var(--gutter); }
 

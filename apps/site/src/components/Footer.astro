@@ -3,6 +3,9 @@ import Mark from './Mark.astro'
 import GitHubMark from './GitHubMark.astro'
 import { WAITLIST, cta, links, nav, ctaLabel } from '../lib/site'
 import { coverage } from '../lib/registry'
+import { posts } from '../lib/blog'
+
+const items = (await posts()).length ? nav : nav.filter((n) => n.href !== '/blog')
 
 const year = new Date().getUTCFullYear()
 ---
@@ -18,7 +21,7 @@ const year = new Date().getUTCFullYear()
         <div>
           <p class="label ftr__h">Product</p>
           <ul>
-            {nav.map((n) => <li><a href={n.href}>{n.label}</a></li>)}
+            {items.map((n) => <li><a href={n.href}>{n.label}</a></li>)}
             <li><a {...cta('site-footer')}>{ctaLabel('Free audit')}</a></li>
             {!WAITLIST && <li><a href={links.signIn}>Sign in</a></li>}
           </ul>
