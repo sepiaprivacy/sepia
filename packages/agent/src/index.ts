@@ -3,7 +3,7 @@ export { checkBudget, checkScanBudget, describeStop, noteBudgetStop, noteScanSha
 export { createBrowserClient, type BrowserClientOptions } from './browser.ts'
 export { applyEffects, applyTransition, bounceRequest, brokerHasForm, isDeadRecipient, isHeld, sendLetter, tellOutcomes, LETTER_LABEL, UNCLEAR_OPTIONS, VOUCH_OPTIONS, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
 export { createPiHarness, openrouterModel, providerPreferences, type AgentHarness, type HarnessRun, type HarnessResult, type HarnessTool, type PiHarnessOptions, type ProviderPreferences } from './harness.ts'
-export { modelConfigured, modelSettings, type ModelSettings } from './endpoint.ts'
+export { browserModelConfigured, modelConfigured, modelSettings, type ModelSettings } from './endpoint.ts'
 export { createBrokerDirectory, letterOrder, letterQueue, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
 export { readConfig, DEFAULT_MODEL, DEFAULT_MODEL_STRONG, type AgentConfig, type SpendCaps } from './config.ts'
 export { ALL_TOOLS, TOOL_NAMES, REMOVAL_TOOL_NAMES, BROWSER_TOOL_NAMES, NO_PLAN, OVER_BUDGET, FORM_GOAL, VERIFY_GOAL } from './tools.ts'

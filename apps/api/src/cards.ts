@@ -13,6 +13,7 @@ import type { StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { aboutThem, ASKS_BIRTH_YEAR, dependentName, withoutBirthYearAsk } from './about.ts'
 import { ANSWERS, REPLY_ANSWERS } from './answers.ts'
+import { TURN_ON_REMOVAL } from './audit-only.ts'
 import { mayAct, withdrawn } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
@@ -31,9 +32,9 @@ export interface CardContext {
   about: string | null
   /**
    * What still stands between "yes, that's me" and the opt-out. `withdrawn` and `person` (a managed adult said stop):
-   * the answer itself is refused until that changes. `plan` and `authorization` (never signed): it is kept. Null: nothing.
+   * the answer itself is refused until that changes. `plan`, `authorization` (never signed) and `audit_only`: it is kept. Null: nothing.
    */
-  missing: 'authorization' | 'withdrawn' | 'plan' | 'person' | null
+  missing: 'authorization' | 'withdrawn' | 'plan' | 'person' | 'audit_only' | null
   /**
    * The id of the newest mail that came in for a request (or for a people-search listing's `ps-…` ref). Looked up
    * per card that needs it, by id only: the dashboard is polled every half minute and must never read the mailbox.
@@ -48,11 +49,11 @@ export async function cardContext(deps: Deps, profileId: string): Promise<CardCo
     if (!found.has(ref)) found.set(ref, deps.store.latestInboundId(profileId, ref))
     return found.get(ref)!
   }
-  const missing = customer?.stoppedByPersonAt != null ? ('person' as const) : withdrawn(deps, customer) ? ('withdrawn' as const) : !access.removal ? ('plan' as const) : !mayAct(deps, customer) ? ('authorization' as const) : null
+  const missing = deps.env.auditOnly ? ('audit_only' as const) : customer?.stoppedByPersonAt != null ? ('person' as const) : withdrawn(deps, customer) ? ('withdrawn' as const) : !access.removal ? ('plan' as const) : !mayAct(deps, customer) ? ('authorization' as const) : null
   return { requests: new Map(requests.map((r) => [r.ref, r])), mode, about: dependentName(profileId, customer?.legalName), missing, latestInbound }
 }
 
-const WHEN = { plan: 'once you choose a paid plan', authorization: 'once you sign the authorization', withdrawn: 'once a new authorization is signed', person: 'once they allow Sepia to act for them again' } as const
+const WHEN = { audit_only: TURN_ON_REMOVAL, plan: 'once you choose a paid plan', authorization: 'once you sign the authorization', withdrawn: 'once a new authorization is signed', person: 'once they allow Sepia to act for them again' } as const
 
 export async function presentTask(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
   const out = await present(deps, profileId, task, ctx)

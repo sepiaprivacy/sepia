@@ -9,6 +9,7 @@ import { brokers, lettersFor, type BrokerRecord } from '@sepia/broker-data'
 import type { LetterPreview } from '@sepia/contracts'
 import { letter, newRef, newRequest, type Request } from '@sepia/core'
 import type { Customer } from '@sepia/db'
+import { AUDIT_ONLY_REFUSAL } from './audit-only.ts'
 import { removalAccess } from './billing.ts'
 import { scanMayUseAi, startScan } from './people-search.ts'
 import { BROKERS, brokerSite, onboardingStep } from './views.ts'
@@ -46,7 +47,8 @@ export function draftsFor(c: Pick<Customer, 'jurisdiction'>, list: readonly Brok
 
 export async function advance(deps: Deps, userId: string): Promise<Customer> {
   let c = await deps.store.ensureCustomer(userId)
-  if (onboardingStep(c, deps.env.mode) !== 'mailbox') return c
+  // Audit only: there is no mailbox to set up and nothing to write. The step stays open until removal is turned on.
+  if (deps.env.auditOnly || onboardingStep(c, deps.env.mode) !== 'mailbox') return c
 
   let mailbox = deps.env.mode === 'self' && deps.env.selfMailbox ? deps.env.selfMailbox : await deps.mail.provisionMailbox(mailboxHint())
   // Never hand out the address of a deleted profile (account.ts tombstones it): its old brokers may still write to
@@ -102,6 +104,7 @@ export async function letterPreview(deps: Deps, userId: string): Promise<LetterP
 }
 
 export async function approveFirstLetters(deps: Deps, userId: string): Promise<void> {
+  if (deps.env.auditOnly) throw new OnboardingError(AUDIT_ONLY_REFUSAL.message)
   const c = await deps.store.ensureCustomer(userId)
   const step = onboardingStep(c, deps.env.mode)
   if (step === 'done') return
@@ -120,6 +123,7 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
 }
 
 export async function sendEmailConfirmation(deps: Deps, userId: string, address: string, opts: { letters?: boolean } = {}): Promise<void> {
+  if (deps.env.auditOnly) throw new OnboardingError(AUDIT_ONLY_REFUSAL.message)
   const { token, alreadyVerified } = await deps.store.addKnownEmail(userId, address, opts)
   if (alreadyVerified || !token) return
   const self = deps.env.mode === 'self' ? deps.env.selfMailbox : null

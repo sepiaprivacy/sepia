@@ -203,6 +203,7 @@ export interface StuckRequest {
 export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore {
   readonly db: Db
   // users and customers
+  /** Create the user, or give an existing one this email (self mode: the mailbox may be added later). */
   ensureUser(u: { id: string; email: string; name?: string | null }): Promise<void>
   getUser(id: string): Promise<{ id: string; email: string; name: string | null } | null>
   getCustomer(userId: string): Promise<Customer | null>
@@ -768,7 +769,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       await db
         .insert(user)
         .values({ id: u.id, email: u.email, name: u.name ?? '', emailVerified: true })
-        .onConflictDoNothing()
+        .onConflictDoUpdate({ target: user.id, set: { email: u.email } })
     },
 
     async getUser(userId) {

@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod/v4'
-import { createPiHarness, modelConfigured, modelSettings, readConfig } from '../src/index.ts'
+import { createPiHarness, browserModelConfigured, modelConfigured, modelSettings, readConfig } from '../src/index.ts'
 
 interface Seen {
   path: string
@@ -59,6 +59,13 @@ describe('MODEL_BASE_URL: settings', () => {
     expect(modelSettings({ MODEL_BASE_URL: 'http://localhost:11434/v1/', OPENROUTER_API_KEY: 'sk-or-x' })).toEqual({ baseUrl: 'http://localhost:11434/v1' })
     expect(modelSettings({ MODEL_BASE_URL: 'https://llm.example/v1', MODEL_API_KEY: 'k' })).toEqual({ baseUrl: 'https://llm.example/v1', apiKey: 'k' })
     expect(modelConfigured({ MODEL_BASE_URL: 'http://localhost:11434/v1' })).toBe(true)
+  })
+
+  it('knows when the browser service has no model: a base URL needs BROWSER_MODEL, an OpenRouter key does not', () => {
+    expect(browserModelConfigured({})).toBe(false)
+    expect(browserModelConfigured({ OPENROUTER_API_KEY: 'sk-or-x' })).toBe(true)
+    expect(browserModelConfigured({ MODEL_BASE_URL: 'http://localhost:11434/v1', AGENT_MODEL: 'a', OPENROUTER_API_KEY: 'sk-or-x' })).toBe(false)
+    expect(browserModelConfigured({ MODEL_BASE_URL: 'http://localhost:11434/v1', AGENT_MODEL: 'a', BROWSER_MODEL: 'b' })).toBe(true)
   })
 
   it('rejects an address that cannot work instead of quietly using OpenRouter', () => {

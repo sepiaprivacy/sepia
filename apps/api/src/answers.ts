@@ -25,6 +25,7 @@
 import { applyTransition } from '@sepia/agent'
 import type { Task } from '@sepia/contracts'
 import { CLOSED, transition, type Effect, type Event, type ReplyKind, type Request } from '@sepia/core'
+import { AUDIT_ONLY_REFUSAL } from './audit-only.ts'
 import { mayAct } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { applyComplaintAnswer } from './complaints.ts'
@@ -89,7 +90,7 @@ export async function answerStartsWork(deps: Deps, userId: string, task: Pick<Ta
 }
 
 export interface WorkRefusal {
-  error: 'authorization_required' | 'paused' | 'no_plan'
+  error: 'authorization_required' | 'paused' | 'no_plan' | 'audit_only'
   message: string
 }
 
@@ -98,6 +99,7 @@ export interface WorkRefusal {
  * has (runtime.ts, wiring.ts `agentMayAct`): an authorization in force, not paused, a plan that includes removal.
  */
 export async function workRefusal(deps: Deps, profileId: string): Promise<WorkRefusal | null> {
+  if (deps.env.auditOnly) return AUDIT_ONLY_REFUSAL
   const customer = await deps.store.getCustomer(profileId)
   if (!customer || !mayAct(deps, customer)) {
     const message = customer?.authorizationRevokedAt != null ? 'The authorization was withdrawn, so nothing is sent in your name. Sign a new one in Settings, then answer again.' : 'Nothing is sent in your name before the authorization is signed. Sign it, then answer again.'

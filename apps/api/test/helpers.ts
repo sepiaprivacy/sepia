@@ -28,9 +28,11 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
     // BROWSER_URL points at nothing: approving the first letters starts a people-search scan, and a test must never
     // reach a browser service that happens to run on this computer (it would search real sites). Tests that need a
     // browser pass a fake one.
+    // PEOPLE_SEARCH_AI=on needs a model on the browser service, so it comes with a key. No test reaches a model: the
+    // browser is a fake one, and the model loop (`harness`) is off unless a test puts a scripted one in.
     // BROWSER_STEP_COST_USD=0: the fake browser's steps are not model steps, so they cost nothing unless a test says so.
-    { MODE: mode, BROWSER_URL: 'http://127.0.0.1:9', DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, SELF_API_TOKEN: SELF_TOKEN, BROWSER_STEP_COST_USD: '0', ...opts.env },
-    { mail: opts.realMail ?? mail, agent: (d) => ((agentDeps = d), (agent = new StubAgentRunner({ store: d.store }))), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}), ...(opts.mailCheck ? { mailCheck: opts.mailCheck } : {}) },
+    { MODE: mode, BROWSER_URL: 'http://127.0.0.1:9', DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, SELF_API_TOKEN: SELF_TOKEN, BROWSER_STEP_COST_USD: '0', ...(opts.env?.PEOPLE_SEARCH_AI === 'on' ? { OPENROUTER_API_KEY: 'x' } : {}), ...opts.env },
+    { harness: null, mail: opts.realMail ?? mail, agent: (d) => ((agentDeps = d), (agent = new StubAgentRunner({ store: d.store }))), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}), ...(opts.mailCheck ? { mailCheck: opts.mailCheck } : {}) },
   )
   await startRuntime(deps, { schedules: false })
   const app = createApp(deps)

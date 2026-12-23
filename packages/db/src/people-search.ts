@@ -61,6 +61,8 @@ export interface ListingDetails {
   relatives: string[]
   phones: string[]
   reasons: string[]
+  /** How strongly it fits (`core.matchListing`): the order listings are shown in. Absent on records made before it was kept. */
+  score?: number
   /**
    * Only on a listing the customer said is not them: keyed digests of the phones and relatives it showed. They cannot
    * be read back; they only let another listing that shows the same phone or relative be recognised (`personKeys`).
@@ -184,6 +186,13 @@ export interface PeopleSearchStore {
    * and `reasons` in place of the old ones. Its opt-out history stays.
    */
   reopenListing(userId: string, id: string, reasons: string[]): Promise<void>
+  /** A new judgement of a listing nobody answered yet, from the facts it already showed. */
+  judgeListing(userId: string, id: string, j: { verdict: Exclude<MatchVerdict, 'no'>; score: number; reasons: string[] }): Promise<void>
+  /**
+   * Deletes listings nobody answered that turned out to be somebody else's, with their screenshots and their question.
+   * One that was answered or approved meanwhile stays. Returns how many went.
+   */
+  dropUnanswered(userId: string, ids: readonly string[]): Promise<number>
   findListingByTask(userId: string, taskId: string): Promise<ListingRecord | null>
   listOptOutRuns(userId: string, listingId?: string): Promise<OptOutRecord[]>
   /** Profiles with at least one finished scan (the monthly re-scan wakes these). */
@@ -270,6 +279,7 @@ export function createPeopleSearchStore(
       relatives: d.relatives,
       phones: d.phones,
       reasons: d.reasons,
+      ...(d.score !== undefined ? { score: d.score } : {}),
       ...(d.notMine ? { notMine: d.notMine } : {}),
       verdict: row.verdict,
       status: row.status as ListingStatus,
@@ -315,6 +325,17 @@ export function createPeopleSearchStore(
   async function scrubListingQuestion(userId: string, taskId: string) {
     await db.update(tasks).set({ body: cipher.encrypt(ANSWERED_QUESTION_BODY) }).where(and(eq(tasks.userId, userId), eq(tasks.id, taskId), eq(tasks.kind, 'confirm_listing')))
   }
+  /** What goes with a deleted "possibly you" listing: its screenshots, and its question with what that said about the person. */
+  async function cleanUp(gone: readonly { id: string; userId: string; taskId: string | null }[]) {
+    for (const g of gone) {
+      if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
+      if (!g.taskId) continue
+      await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, g.userId), eq(tasks.id, g.taskId), eq(tasks.status, 'open')))
+      await scrubListingQuestion(g.userId, g.taskId)
+    }
+    return gone.length
+  }
+  const goneFields = { id: peopleSearchListings.id, userId: peopleSearchListings.userId, taskId: peopleSearchListings.taskId }
   async function getListing(userId: string, lid: string) {
     const [row] = await db.select().from(peopleSearchListings).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     return row ? toListing(row) : null
@@ -572,15 +593,25 @@ export function createPeopleSearchStore(
       const gone = await db
         .delete(peopleSearchListings)
         .where(and(eq(peopleSearchListings.status, 'found'), eq(peopleSearchListings.verdict, 'possible'), isNull(peopleSearchListings.approvedAt), lt(peopleSearchListings.lastSeenAt, before)))
-        .returning({ id: peopleSearchListings.id, userId: peopleSearchListings.userId, taskId: peopleSearchListings.taskId })
-      for (const g of gone) {
-        if (/^[A-Za-z0-9_-]+$/.test(g.userId)) await files.deletePrefix?.(`screenshots/${g.userId}/ps/${g.id}/`)
-        // Its "Is this you?" question goes with it, and so does what the question said about the person.
-        if (!g.taskId) continue
-        await db.update(tasks).set({ status: 'dismissed', resolvedAt: now() }).where(and(eq(tasks.userId, g.userId), eq(tasks.id, g.taskId), eq(tasks.status, 'open')))
-        await scrubListingQuestion(g.userId, g.taskId)
-      }
-      return gone.length
+        .returning(goneFields)
+      return cleanUp(gone)
+    },
+    async judgeListing(userId, lid, j) {
+      const l = await getListing(userId, lid)
+      if (!l || l.status !== 'found' || l.approved) return
+      const details: ListingDetails = { name: l.name, age: l.age, locations: l.locations, relatives: l.relatives, phones: l.phones, reasons: j.reasons, score: j.score }
+      await db
+        .update(peopleSearchListings)
+        .set({ details: encJson(details), verdict: j.verdict, updatedAt: now() })
+        .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid), eq(peopleSearchListings.status, 'found'), isNull(peopleSearchListings.approvedAt)))
+    },
+    async dropUnanswered(userId, ids) {
+      if (!ids.length) return 0
+      const gone = await db
+        .delete(peopleSearchListings)
+        .where(and(eq(peopleSearchListings.userId, userId), inArray(peopleSearchListings.id, [...ids]), eq(peopleSearchListings.status, 'found'), isNull(peopleSearchListings.approvedAt)))
+        .returning(goneFields)
+      return cleanUp(gone)
     },
     async scanSpend(userId, since) {
       const [row] = await db

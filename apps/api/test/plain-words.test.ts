@@ -90,7 +90,7 @@ describe.skipIf(!DATABASE_URL)('plain and true words', () => {
 
   it('a birth year that was added is not asked for again', async () => {
     expect((await listingCard()).body).toContain('Your birth year would settle it.')
-    await h.call('POST', '/api/people-search/hints', { birthYear: 1950 })
+    await h.call('POST', '/api/people-search/hints', { birthYear: new Date().getUTCFullYear() - 40 }) // the age the listing shows
     expect((await listingCard()).body).not.toContain('birth year would settle')
     expect((await report()).sites.find((s) => s.siteId === 'spokeo')!.listings[0]!.reasons.join(' ')).not.toContain('birth year would settle')
     await h.call('POST', '/api/people-search/hints', { birthYear: null })

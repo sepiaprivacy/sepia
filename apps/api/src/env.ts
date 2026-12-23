@@ -20,6 +20,11 @@ export interface Env {
    * has no sign-in. SELF_API_TOKEN, or generated on first boot and kept next to the data (local-guard.ts).
    */
   selfApiToken: string | null
+  /**
+   * AUDIT_ONLY=1, self mode only: search and show, nothing else. No mailbox and no model are needed or used, and
+   * nothing can be sent or submitted (audit-only.ts says how that is enforced).
+   */
+  auditOnly: boolean
   databaseUrl: string
   publicUrl: string
   appUrl: string
@@ -109,6 +114,10 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     return v
   }
   const filesDir = resolve(raw.FILES_DIR || '.data/files')
+  // A typo here must not start the full program for someone who asked for the audit only.
+  if (raw.AUDIT_ONLY?.trim() && !/^(on|1|true|yes|off|0|false|no)$/i.test(raw.AUDIT_ONLY.trim())) throw new Error(`AUDIT_ONLY must be 1 or empty (got ${raw.AUDIT_ONLY})`)
+  const auditOnly = on(raw.AUDIT_ONLY)
+  if (auditOnly && mode !== 'self') throw new Error('AUDIT_ONLY is for MODE=self')
 
   let betterAuthSecret = raw.BETTER_AUTH_SECRET ?? ''
   let encryptionKey = raw.ENCRYPTION_KEY ?? ''
@@ -124,7 +133,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     }
   }
   // A custom model endpoint (MODEL_BASE_URL, e.g. Ollama) knows only its own model names; the defaults are OpenRouter ids.
-  if (raw.MODEL_BASE_URL?.trim() && !raw.AGENT_MODEL?.trim()) {
+  if (raw.MODEL_BASE_URL?.trim() && !raw.AGENT_MODEL?.trim() && !auditOnly) {
     throw new Error('AGENT_MODEL is required with MODEL_BASE_URL: name a model your endpoint serves (for Ollama, one from "ollama list")')
   }
   const billingMode = raw.BILLING_MODE?.trim() || 'beta'
@@ -168,6 +177,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     port: Number(raw.PORT) || PORTS.api,
     hostname: raw.HOST?.trim() || (mode === 'self' ? '127.0.0.1' : '0.0.0.0'),
     selfApiToken: mode === 'self' ? raw.SELF_API_TOKEN?.trim() || selfSecret(filesDir, '.api-token', 'hex') : null,
+    auditOnly,
     databaseUrl: raw.DATABASE_URL || 'postgres://sepia:sepia@localhost:5432/sepia',
     publicUrl: (raw.PUBLIC_URL || `http://localhost:${PORTS.api}`).replace(/\/$/, ''),
     appUrl: (raw.APP_URL || `http://localhost:${PORTS.app}`).replace(/\/$/, ''),
