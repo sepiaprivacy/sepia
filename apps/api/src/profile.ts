@@ -16,7 +16,7 @@ import { AuthorizationPreviewInput, ChangeNameInput, EditProfileInput, EmailAddr
 import { CLOSED, LAWS, law } from '@sepia/core'
 import type { Context, Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
-import { AuthorizationError, authorizationView, normName, revokeAuthorization, signAuthorization, withdrawn, WITHDRAWN } from './authorization.ts'
+import { AuthorizationError, authorizationView, normName, revokeAuthorization, signAuthorization, startRefusal, withdrawn } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { noticeAccountChange } from './notices.ts'
 import { describeDevice, ipHint } from './device.ts'
@@ -103,7 +103,7 @@ export async function saveProfile(deps: Deps, profileId: string, p: ProfileInput
   const moved = !!customer.jurisdiction && customer.jurisdiction !== p.jurisdiction
   // Once signed, the name stays spelled exactly as in the signed text, even for a change of capitals or spacing.
   const keep = customer.authorization && customer.legalName ? customer.legalName : legalName
-  await store.updateCustomer(profileId, { legalName: keep, jurisdiction: p.jurisdiction, city: p.city?.trim() || null, region: p.region ?? null, country: p.country ?? null, phone: p.phone ?? null })
+  await store.updateCustomer(profileId, { legalName: keep, jurisdiction: p.jurisdiction, city: p.city?.trim() || null, region: p.region ?? null, country: p.country ?? null })
   await store.addEvent(profileId, { actor: 'user', kind: 'profile_saved', ref: null, summary: 'You saved your profile.' })
   if (moved) await repointUnsent(deps, profileId)
   if (renamed) await afterNameChange(deps, profileId, false)
@@ -302,7 +302,8 @@ const STARTS_WORK = [/^\/api\/people-search\/scan$/, /^\/api\/onboarding\/approv
 export function requireAuthorization(deps: Deps) {
   return async (c: Context<Vars>, next: () => Promise<void>) => {
     if (deps.env.mode === 'self' || c.req.method !== 'POST' || !STARTS_WORK.some((r) => r.test(c.req.path))) return next()
-    if (withdrawn(deps, await deps.store.getCustomer(c.get('profileId')))) return c.json(WITHDRAWN, 409)
+    const refusal = startRefusal(deps, await deps.store.getCustomer(c.get('profileId')))
+    if (refusal) return c.json(refusal, 409)
     return next()
   }
 }

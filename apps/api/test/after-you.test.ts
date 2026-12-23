@@ -6,9 +6,11 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import { PROFILE_HEADER, REMOVED_DEPENDENT_DAYS, type Household, type Me, type SharedView } from '@sepia/contracts'
 import { transition } from '@sepia/core'
 import { EXPORT_COVERAGE, sweepOrphans } from '../src/account.ts'
+import { allowAgainByPerson, mayAct } from '../src/authorization.ts'
 import { deleteExpiredDependents } from '../src/account-tick.ts'
 import { handleInbound } from '../src/inbound.ts'
 import { StubBrowserClient } from '../src/stubs.ts'
@@ -61,9 +63,9 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     await h.authorize('Alice Lee')
     await h.call('POST', '/api/onboarding/approve')
     await h.call('POST', '/api/household', { name: 'The Lees' })
-    let hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true })).json
+    let hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     maya = hh.members.find((m) => m.kind === 'dependent')!.profileId
-    hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Rosa Lee', relationship: 'managed_adult', attest: true })).json
+    hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Rosa Lee', relationship: 'managed_adult', attest: true, statementVersion: ATTESTATION_VERSION })).json
     rosa = hh.members.find((m) => m.kind === 'dependent' && m.profileId !== maya)!.profileId
     for (const [id, name] of [[maya, 'Maya Lee'], [rosa, 'Rosa Lee']] as const) {
       await h.call('POST', '/api/onboarding/profile', { legalName: name, jurisdiction: 'us-ca' }, as(id))
@@ -164,16 +166,54 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     for (const bad of ['x'.repeat(43), linkToken.slice(0, -2) + 'zz']) expect((await h.callAs(null, 'POST', '/api/shared', { token: bad })).status).toBe(404)
     expect((await h.callAs(null, 'POST', '/api/shared', {})).status).toBe(400)
 
-    // "Stop everything": paused at once, recorded, and the people who manage them are told.
+    // "Stop everything": stopped at once, the authorization signed for them withdrawn and recorded as withdrawn, and
+    // the people who manage them are told.
+    const turnsBefore = h.agent.calls.filter((c) => c.userId === rosa).length
+    const scanBefore = (await h.deps.store.latestScan(rosa))?.id ?? null
     const stopped = (await h.callAs<SharedView>(null, 'POST', '/api/shared/stop', { token: linkToken })).json
-    expect(stopped).toMatchObject({ status: 'paused', stoppedAt: expect.any(Number) })
-    expect((await h.deps.store.getCustomer(rosa))!.status).toBe('paused')
+    expect(stopped).toMatchObject({ status: 'paused', stoppedAt: expect.any(Number), authorization: null })
+    expect(await h.deps.store.getCustomer(rosa)).toMatchObject({ status: 'paused', authorization: null, authorizationRevokedAt: expect.any(Number), stoppedByPersonAt: stopped.stoppedAt })
+    expect((await h.deps.store.listAuthorizationRecords(rosa)).map((r) => r.kind)).toEqual(['signed', 'revoked'])
     expect((await h.deps.store.listEvents(rosa, {})).map((e) => e.kind)).toContain('stopped_by_person')
     expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/asked Sepia to stop/)
+    expect(h.mail.lastTo('alice@example.com')!.text).toMatch(/cannot be signed again or resumed until they allow it themselves/)
+    // Pressing it twice changes nothing more.
+    expect((await h.callAs<SharedView>(null, 'POST', '/api/shared/stop', { token: linkToken })).json.stoppedAt).toBe(stopped.stoppedAt)
+    expect((await h.deps.store.listAuthorizationRecords(rosa)).map((r) => r.kind)).toEqual(['signed', 'revoked'])
 
-    // A new link replaces the old one, and links are limited per day.
+    // It is the person's stop, not a pause. The one who manages them cannot undo it: not by resuming, not by signing
+    // for them again, not by a name change that carries a signature, and nothing can be started in their name.
+    const refused = { status: 409, json: { error: 'stopped_by_person', message: expect.stringMatching(/Only they can allow it again/) } }
+    expect(await h.call('POST', '/api/agent/resume', undefined, as(rosa))).toMatchObject(refused)
+    expect(await h.authorize('Alice Lee', token, as(rosa))).toMatchObject(refused)
+    const again = (await h.call<{ textHash: string }>('GET', '/api/authorization?legalName=Rosa%20Maria%20Lee', undefined, as(rosa))).json
+    expect(await h.call('POST', '/api/profile/name', { legalName: 'Rosa Maria Lee', signedName: 'Alice Lee', agree: true, textHash: again.textHash }, as(rosa))).toMatchObject({ status: 409, json: { error: 'stopped_by_person' } })
+    expect(await h.call('POST', '/api/people-search/scan', undefined, as(rosa))).toMatchObject(refused)
+    expect(await h.call('POST', '/api/onboarding/approve', undefined, as(rosa))).toMatchObject(refused)
+    expect(await h.deps.store.getCustomer(rosa)).toMatchObject({ status: 'paused', authorization: null, legalName: 'Rosa Lee', stoppedByPersonAt: stopped.stoppedAt })
+    expect(mayAct(h.deps, await h.deps.store.getCustomer(rosa))).toBe(false)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(h.agent.calls.filter((c) => c.userId === rosa).length).toBe(turnsBefore)
+    expect((await h.deps.store.latestScan(rosa))?.id ?? null).toBe(scanBefore) // no new scan was queued
+
+    // A new link replaces the old one, and the stop stays: it is kept on the profile, not on the link.
     await h.call('POST', `/api/household/members/${rosa}/share`, { email: 'rosa@example.com' })
     expect((await h.callAs(null, 'POST', '/api/shared', { token: linkToken })).status).toBe(404)
+    const newToken = decodeURIComponent(h.mail.lastTo('rosa@example.com')!.text.match(/shared\?token=(\S+)/)![1]!)
+    expect((await h.callAs<SharedView>(null, 'POST', '/api/shared', { token: newToken })).json).toMatchObject({ status: 'paused', stoppedAt: stopped.stoppedAt })
+    expect(await h.call('POST', '/api/agent/resume', undefined, as(rosa))).toMatchObject(refused)
+
+    // Only the person lifts it, from their own page. Nothing starts by that: someone has to sign for them again.
+    const allowed = (await h.callAs<SharedView>(null, 'POST', '/api/shared/start', { token: newToken })).json
+    expect(allowed).toMatchObject({ status: 'paused', stoppedAt: null, authorization: null })
+    expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/allowed Sepia to work for them again/)
+    expect(await h.deps.store.getCustomer(rosa)).toMatchObject({ status: 'paused', authorization: null, stoppedByPersonAt: null })
+    expect((await h.authorize('Alice Lee', token, as(rosa))).status).toBe(200)
+    expect((await h.deps.store.getCustomer(rosa))!.authorization).toMatchObject({ signedName: 'Alice Lee', onBehalfOf: 'Rosa Lee' })
+    // The operator can lift a stop too (when the person asks), and there is nothing to lift now.
+    expect(await allowAgainByPerson(h.deps, rosa, 'operator')).toBe(false)
+
+    // Links are limited per day.
     await h.call('POST', `/api/household/members/${rosa}/share`, { email: 'rosa@example.com' })
     expect((await h.call('POST', `/api/household/members/${rosa}/share`, { email: 'rosa@example.com' })).status).toBe(429)
   })

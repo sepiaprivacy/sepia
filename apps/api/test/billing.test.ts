@@ -3,6 +3,7 @@
 // owner's plan, downgrade), the REST reconcile, and BILLING_MODE=beta treating everyone as paid. No network.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import { PROFILE_HEADER, type BillingStatus, type Household, type Me, type RevenueCatEvent } from '@sepia/contracts'
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
@@ -122,7 +123,7 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
   it('Family: the household gets 4 seats and every member is covered by the owner', async () => {
     const hh = (await h.callAs<Household>(alice.token, 'POST', '/api/household', { name: 'The Lees' })).json
     expect(hh).toMatchObject({ plan: 'family', seats: 4 })
-    sam = (await h.callAs<Household>(alice.token, 'POST', '/api/household/dependents', { legalName: 'Sam Lee', relationship: 'child', attest: true })).json.members.find((m) => m.kind === 'dependent')!.profileId
+    sam = (await h.callAs<Household>(alice.token, 'POST', '/api/household/dependents', { legalName: 'Sam Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json.members.find((m) => m.kind === 'dependent')!.profileId
     await h.callAs(alice.token, 'POST', '/api/household/invites', { email: 'bob@example.com' })
     const link = [...h.mail.outbox].reverse().find((m) => m.to === 'bob@example.com' && /invite\?token=/.test(m.text))!.text.match(/https?:\/\/\S+invite\?token=\S+/)![0]
     await h.callAs(bob.token, 'POST', '/api/household/invites/accept', { token: decodeURIComponent(new URL(link).searchParams.get('token')!) })
@@ -145,7 +146,7 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     expect((await household(alice))!.members).toHaveLength(3)
     expect(await status(bob)).toMatchObject({ removal: false, coveredBy: null })
     expect(await status(alice, as(sam))).toMatchObject({ removal: false })
-    expect((await h.callAs(alice.token, 'POST', '/api/household/dependents', { legalName: 'Max Lee', relationship: 'child', attest: true })).json).toMatchObject({ error: 'seats_full' })
+    expect((await h.callAs(alice.token, 'POST', '/api/household/dependents', { legalName: 'Max Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json).toMatchObject({ error: 'seats_full' })
 
     // Upgrade back: Family again, 4 seats, members covered.
     await send(event(alice.id, 'PRODUCT_CHANGE', { product_id: 'sepia_monthly', entitlement_ids: ['sepia'], new_product_id: 'family_monthly' }))

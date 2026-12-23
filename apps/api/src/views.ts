@@ -181,18 +181,21 @@ export async function buildDashboard(deps: Deps, userId: string): Promise<Dashbo
 export async function buildRequestDetail(deps: Deps, userId: string, ref: string): Promise<RequestDetail | null> {
   const r = await deps.store.getRequest(userId, ref)
   if (!r) return null
-  const [timeline, msgs, runs, open] = await Promise.all([
+  const [timeline, msgs, runs, open, packets] = await Promise.all([
     deps.store.listEvents(userId, { ref, limit: 500 }),
     deps.store.listMessages(userId, { ref }),
     deps.store.listFormRuns(userId, ref),
     deps.store.listTasks(userId, 'open'),
+    r.state === 'complaint_ready' ? deps.store.listComplaints(userId) : [],
   ])
+  const packet = packets.find((p) => p.status === 'ready' && p.refs.includes(ref))
   const l = law(r.jurisdiction)
   const ctx = open.some((t) => t.ref === ref) ? await cardContext(deps, userId) : null!
   return {
     request: { ...toRow(r, Date.now(), askedRefs(open)), law: l.name, escalation: r.escalation, jurisdiction: r.jurisdiction, binding: l.binding, regulator: l.regulator },
     tasks: await Promise.all(open.filter((t) => t.ref === ref).map((t) => presentTask(deps, userId, t, ctx))),
     answers: requestAnswers(r),
+    complaint: packet ? { id: packet.id, companies: packet.refs.length } : null,
     timeline: [...timeline].sort((a: ActivityItem, b: ActivityItem) => a.at - b.at),
     messages: msgs.map((m) => ({
       id: m.id,

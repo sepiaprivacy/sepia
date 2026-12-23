@@ -2,6 +2,7 @@
 // what happens after each, and the mailbox. Plus the notices that tell a person something happened. No network.
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import { PROFILE_HEADER, type Dashboard, type Household, type Me, type MessageDetail, type MessageRow, type RequestDetail, type SessionRow, type Task } from '@sepia/contracts'
 import { newRequest, transition, type Request } from '@sepia/core'
 import { MAILBOX_PAGE } from '../src/cards.ts'
@@ -244,7 +245,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect(JSON.stringify(pushes)).not.toMatch(/Spokeo|Jordan|Oakland|Riley/)
 
     await h.call('POST', '/api/household', { name: 'Home' })
-    const hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true })).json
+    const hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     const maya = hh.members.find((m) => m.kind === 'dependent')!.profileId
     pushes.length = 0
     await h.deps.store.addTask(maya, { ref: null, kind: 'question', title: 'About Maya Lee', body: 'Maya Lee detail', options: [] })

@@ -22,7 +22,7 @@ import { HouseholdError, newProfileId, type MemberRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { deleteProfileEverywhere } from './account.ts'
 import { counted, householdPlanFor } from './billing.ts'
-import { clientIp, recordAttestation } from './identity.ts'
+import { ATTESTATION_VERSION, clientIp, recordAttestation } from './identity.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, visibility, type Vars } from './tenancy.ts'
 import { sendViewLink, VIEW_LINKS_PER_DAY } from './shared-view.ts'
 import { askedRefs, onboardingStep, toRow, totalsFor } from './views.ts'
@@ -50,6 +50,7 @@ const ERRORS: Record<string, { status: 400 | 403 | 404 | 409 | 410 | 429; messag
   owner_cannot_leave: { status: 409, message: 'Remove everyone else first: the owner cannot leave a household with other people in it.' },
   removed_dependents_remain: { status: 409, message: 'You removed someone whose data is still held. Delete it or restore them first, so nobody is left behind with no one able to delete their data.' },
   not_removed: { status: 409, message: 'That person is not waiting to be restored or deleted.' },
+  attestation_changed: { status: 409, message: 'The statement you confirm has changed since this page was loaded. Reload, read it again, then confirm.' },
   not_a_managed_adult: { status: 409, message: 'A private link is for an adult you manage. A child is managed by their parent or guardian.' },
 }
 
@@ -191,17 +192,19 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
   })
 
   app.post('/api/household/dependents', async (c) => {
-    const { legalName, relationship, statement } = await input(c, DependentInput)
+    const { legalName, relationship, statementVersion } = await input(c, DependentInput)
     const userId = c.get('userId')
     const actor = await actorOf(c)
     if (!canAddPeople(actor)) refuse('forbidden')
+    // The client says which statement it showed. Another version is not what will be stored, so it is refused.
+    if (statementVersion !== ATTESTATION_VERSION) refuse('attestation_changed')
     const profileId = newProfileId()
     await store.addDependent({ householdId: actor.householdId, profileId, relationship, createdBy: userId })
     await store.ensureCustomer(profileId)
     await store.updateCustomer(profileId, { legalName: legalName.trim() })
-    // The attestation: who confirmed the right to act for this person, when, as what, and in which words. Kept
-    // exactly as shown; no scan or removal runs for a dependent without it (identity.ts).
-    const { at: attestedAt, version } = await recordAttestation(deps, { profileId, byUserId: userId, relationship, shown: statement, ip: clientIp(c) })
+    // The attestation: who confirmed the right to act for this person, when, as what, and in which words (the
+    // server's own). No scan or removal runs for a dependent without it (identity.ts).
+    const { at: attestedAt, version } = await recordAttestation(deps, { profileId, byUserId: userId, relationship, ip: clientIp(c) })
     await store.addEvent(profileId, {
       actor: 'user',
       kind: 'dependent_added',

@@ -7,7 +7,7 @@ import type { ComplaintPacket, Dashboard, InboundMail, Me, RequestDetail, SetAsi
 import { transition, type Request } from '@sepia/core'
 import { UNCLEAR_OPTIONS, VOUCH_OPTIONS } from '@sepia/agent'
 import { applyTaskAnswer } from '../src/answers.ts'
-import { cardText, COMPLAINT_OPTIONS, packetDocument, refreshComplaints, SNOOZE_DAYS } from '../src/complaints.ts'
+import { cardText, COMPLAINT_OPTIONS, packetDocument, reasonFor, refreshComplaints, SNOOZE_DAYS } from '../src/complaints.ts'
 import { handleInbound } from '../src/inbound.ts'
 import { removalReport } from '../src/removals.ts'
 import { decideSenderDomain, senderReport } from '../src/sender-domains.ts'
@@ -381,6 +381,110 @@ describe.skipIf(!DATABASE_URL)('letters through the API', () => {
       expect(await cards()).toEqual([])
       const { packets } = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json
       expect(packets.map((p) => p.status).sort()).toEqual(['filed', 'resolved'])
+    })
+
+    it('"Not now" is never lost when a refresh runs between the card closing and its answer being applied', async () => {
+      const later = Date.now() + 16 * DAY
+      const e = await ignored(10)
+      await refreshComplaints(h.deps, userId, later)
+      const [card] = await cards()
+      expect(card).toBeTruthy()
+      // What the route does first: the card is closed with its answer. Then, before the answer is applied, an agent
+      // turn ends and refreshes the packets. It must not write a second card and so lose the answer.
+      await h.deps.store.resolveTask(userId, card!.id, 'Not now')
+      await refreshComplaints(h.deps, userId, later)
+      expect(await cards()).toEqual([])
+      const [packet] = (await h.deps.store.listComplaints(userId)).filter((p) => p.status === 'ready')
+      expect(packet).toMatchObject({ taskId: null, snoozedUntil: later + SNOOZE_DAYS * DAY, refs: [e.ref] })
+      // The route then applies the same answer: it finds the packet settled, and nothing happens twice.
+      expect((await h.deps.store.listEvents(userId, {})).filter((x) => x.kind === 'complaint_snoozed')).toHaveLength(2) // this one, and the earlier test's
+    })
+
+    it('the request page opens the packet and takes "I filed it" itself: the card on Home may be hidden for weeks', async () => {
+      // The card was set aside in the test above, so no card offers the packet now.
+      expect(await cards()).toEqual([])
+      const ready = (await h.deps.store.listRequests(userId)).find((r) => r.state === 'complaint_ready')!
+      const detail = (await h.call<RequestDetail>('GET', `/api/requests/${ready.ref}`)).json
+      expect(detail.complaint).toEqual({ id: expect.stringMatching(/^cmp_/), companies: 1 })
+      const doc = await h.call<string>('GET', `/api/complaints/${detail.complaint!.id}/document`)
+      expect(doc.status).toBe(200)
+      expect(doc.json).toContain(`Reference: ${ready.ref}`)
+      // Another profile's packet id opens nothing.
+      expect((await h.call('GET', '/api/complaints/cmp_00000000-0000-0000-0000-000000000000/document')).status).toBe(404)
+      const filed = await h.call<ComplaintPacket>('POST', `/api/complaints/${detail.complaint!.id}/filed`)
+      expect(filed.json).toMatchObject({ status: 'filed', filedAt: expect.any(Number) })
+      expect((await get(ready.ref)).state).toBe('complaint_filed')
+      // A request that is in no open packet carries none.
+      expect((await h.call<RequestDetail>('GET', `/api/requests/${ready.ref}`)).json.complaint).toBeNull()
+    })
+
+    it('a broker whose reply is held for the operator is not put into a packet: nobody is invited to complain about a company that answered', async () => {
+      const later = Date.now() + 40 * DAY
+      const f = await ignored(11)
+      const g = await ignored(12)
+      // F answered "we deleted it", from a domain that is not on its list: the reply is held until the operator decides.
+      const own = await h.deps.store.lastOutbound(userId, f.ref)
+      const reply = await handleInbound(h.deps, mail({ from: 'privacy@held-vendor.example', subject: 'Re: your request', inReplyTo: own!.messageId, references: [own!.messageId], text: 'We confirm your data has been deleted.' }))
+      expect(reply).toMatchObject({ authentic: true, ref: f.ref, reason: 'new_sender' })
+      await h.deps.store.holdMessage(userId, (reply as { id: string }).id, 'deleted', 'We confirm your data has been deleted.')
+      expect(await h.deps.store.heldRefs(userId)).toEqual(new Set([f.ref]))
+
+      await refreshComplaints(h.deps, userId, later)
+      const [card] = await cards()
+      expect(card!.title).toBe('1 company did not comply: your complaint packet is ready')
+      const doc = (await h.call<string>('GET', `/api/tasks/${card!.id}/packet`)).json
+      expect(doc).toContain(`Reference: ${g.ref}`)
+      expect(doc).not.toContain(f.ref)
+      expect((await h.call<RequestDetail>('GET', `/api/requests/${f.ref}`)).json.complaint).toBeNull()
+      // The operator approves the sender: the reply is applied, the request closes as deleted, and it never was in a packet.
+      await decideSenderDomain(h.deps, f.brokerId, 'held-vendor.example', 'approved')
+      expect((await get(f.ref)).state).toBe('deleted')
+      await refreshComplaints(h.deps, userId, later)
+      expect((await cards()).map((c) => c.title)).toEqual(['1 company did not comply: your complaint packet is ready'])
+      await answer(card!, 'I filed it')
+    })
+
+    it('a broker reached only through its web form: the packet says what was submitted and when, never "a reminder and a final notice"', async () => {
+      // What `reasonFor` writes, by channel.
+      const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+      expect(reasonFor({ refusals: 0, channel: 'email', sentAt: T0 })).toBe('did not complete the request after a reminder and a final notice')
+      expect(reasonFor({ refusals: 2, channel: 'form', sentAt: T0 })).toBe('refused the request twice')
+      expect(reasonFor({ refusals: 0, channel: 'form', sentAt: T0 }, [T0])).toBe(`did not complete the request submitted through its web form on ${day(T0)}`)
+      const noon = Date.UTC(2026, 9, 3, 12)
+      // Two confirmed visits on one day are one date; the first visit is not "again".
+      expect(reasonFor({ refusals: 0, channel: 'form', sentAt: noon }, [noon, noon + 47 * DAY, noon + 47 * DAY + 60_000, noon + 63 * DAY])).toBe(
+        'did not complete the request submitted through its web form on 2026-10-03; the same form was submitted again on 2026-11-19 and 2026-12-05',
+      )
+
+      // End to end: a form-only broker, its form confirmed three times, silence each time.
+      const later = Date.now() + 60 * DAY
+      const draft = (await h.deps.store.listRequests(userId)).find((r) => r.state === 'draft' && r.channel === 'form')!
+      const name = BROKERS.get(draft.brokerId)!.name
+      let r = transition(draft, { type: 'form_submitted', at: T0 }).request
+      for (const at of [r.dueAt!, r.dueAt! + 16 * DAY, r.dueAt! + 27 * DAY]) {
+        const t = transition(r, { type: 'deadline', at })
+        r = t.request.state === 'complaint_ready' ? t.request : transition({ ...t.request, state: 'form_needed' }, { type: 'form_submitted', at: at + DAY }).request
+      }
+      expect(r).toMatchObject({ state: 'complaint_ready', channel: 'form', escalation: 2 })
+      await h.deps.store.saveRequest(userId, r)
+      const run = { outcome: 'submitted' as const, finalUrl: null, screenshot: null, notes: 'The page confirmed it.', steps: 3, model: 'm', seconds: 1 }
+      await h.deps.store.addFormRun(userId, r.ref, run, { url: 'https://broker.example/form', jobKey: `${r.ref}:form:1` })
+      // A visit that did not go through is not a submission.
+      await h.deps.store.addFormRun(userId, r.ref, { ...run, outcome: 'captcha_failed', notes: 'A human check stopped it.' }, { url: 'https://broker.example/form', jobKey: `${r.ref}:form:2` })
+      await refreshComplaints(h.deps, userId, later)
+      const [card] = await cards()
+      const doc = (await h.call<string>('GET', `/api/tasks/${card!.id}/packet`)).json
+      const today = day((await h.deps.store.listFormRuns(userId, r.ref)).find((x) => x.outcome === 'submitted')!.at)
+      const said = `${name} did not complete the request submitted through its web form on ${day(T0)}; the same form was submitted again on ${today}.`
+      expect(doc).toContain(`What happened: ${said}`)
+      expect(doc.split(`${name}`).length).toBeGreaterThan(2)
+      expect(doc).toContain(`: did not complete the request submitted through its web form on ${day(T0)}; the same form was submitted again on ${today}. Reference ${r.ref}.`)
+      const section = doc.slice(doc.indexOf(`Reference: ${r.ref}`))
+      expect(section).toContain('(through their web form)')
+      // Nothing in the packet claims a letter that was never written.
+      expect(doc).not.toMatch(/after a reminder and a final notice/)
+      const { packets } = (await h.call<{ packets: ComplaintPacket[] }>('GET', '/api/complaints')).json
+      expect(packets.find((p) => p.status === 'ready')!.brokers).toEqual([{ ref: r.ref, broker: name, reason: `did not complete the request submitted through its web form on ${day(T0)}` }])
     })
   })
 

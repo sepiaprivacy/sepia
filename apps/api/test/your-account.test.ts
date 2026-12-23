@@ -2,6 +2,7 @@
 // the authorization itself, and the first letters as they really go out. No network.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import { createBrokerDirectory, letterQueue } from '@sepia/agent'
 import { PROFILE_HEADER, type AuthorizationView, type FirstLetters, type Household, type Me, type PeopleSearchReport } from '@sepia/contracts'
 import { transition } from '@sepia/core'
@@ -258,7 +259,7 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
   it('a child with no email address is set up end to end, and the text the guardian signs says how they are related', async () => {
     const hh = (await h.call<Household>('POST', '/api/household', { name: 'Home' })).json
     expect(hh.members).toHaveLength(1)
-    let house = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true })).json
+    let house = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     const maya = house.members.find((m) => m.kind === 'dependent')!.profileId
     const M = as(maya)
     let m = (await h.call<Me>('POST', '/api/onboarding/profile', { legalName: 'Maya Lee', jurisdiction: 'us-ca' }, M)).json
@@ -275,7 +276,7 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect((await auth(M)).current).toMatchObject({ onBehalfOf: 'Maya Lee', relationship: 'child', signedName: 'Jordan Lee' })
 
     // An adult in their care: the page does not call the carer a parent.
-    house = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Rosa Lee', relationship: 'managed_adult', attest: true })).json
+    house = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Rosa Lee', relationship: 'managed_adult', attest: true, statementVersion: ATTESTATION_VERSION })).json
     const rosa = house.members.find((x) => x.kind === 'dependent' && x.profileId !== maya)!.profileId
     await h.call('POST', '/api/onboarding/profile', { legalName: 'Rosa Lee', jurisdiction: 'us-ca' }, as(rosa))
     const rosaText = (await auth(as(rosa))).text

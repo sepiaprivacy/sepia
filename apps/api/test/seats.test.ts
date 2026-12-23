@@ -4,6 +4,7 @@
 // may be added in 30 days.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import type { Household, Me } from '@sepia/contracts'
 import { newRequest, transition } from '@sepia/core'
 import { createFakeBrowser } from '@sepia/agent/testing'
@@ -29,7 +30,7 @@ describe.skipIf(!DATABASE_URL)('family seats', () => {
   })
 
   const add = async (name: string) => {
-    const res = await h.callAs<Household & { error?: string; message?: string }>(owner, 'POST', '/api/household/dependents', { legalName: name, relationship: 'child', attest: true })
+    const res = await h.callAs<Household & { error?: string; message?: string }>(owner, 'POST', '/api/household/dependents', { legalName: name, relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })
     return { status: res.status, error: res.json?.error, id: res.status === 200 ? res.json.members.filter((m) => m.kind === 'dependent').at(-1)!.profileId : '' }
   }
   const remove = (id: string) => h.callAs(owner, 'DELETE', `/api/household/members/${id}`)
@@ -124,7 +125,7 @@ describe.skipIf(!DATABASE_URL)('family seats: what counts as work, and how many 
   })
 
   const add = async (name: string) => {
-    const res = await h.callAs<Household & { error?: string }>(owner, 'POST', '/api/household/dependents', { legalName: name, relationship: 'child', attest: true })
+    const res = await h.callAs<Household & { error?: string }>(owner, 'POST', '/api/household/dependents', { legalName: name, relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })
     return { status: res.status, error: res.json?.error, id: res.status === 200 ? res.json.members.filter((m) => m.kind === 'dependent').at(-1)!.profileId : '' }
   }
   const remove = (id: string) => h.callAs(owner, 'DELETE', `/api/household/members/${id}`)

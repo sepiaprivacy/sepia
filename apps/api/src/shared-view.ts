@@ -3,7 +3,9 @@
 // An adult added to a household as "managed" has no login. The person who manages them can send them a private link
 // (POST /api/household/members/:profileId/share). Whoever holds the link sees, without signing in: who manages the
 // profile, the authorization that was signed for them, and every request made in their name with its status. They
-// can also stop it all with one button, which pauses the agent and tells the people who manage them.
+// can also stop it all with one button. That withdraws the authorization signed for them, deletes queued work, and
+// tells the people who manage them. The stop is kept on the profile (not on the link, which a new link replaces),
+// and while it stands nobody can sign for them or resume the agent. Only they can allow it again, from this page.
 //
 // The link shows no letters, replies, addresses or listings: it answers "what is being done for me", and a link can
 // be forwarded. Only a hash of the token is stored, and the address it was mailed to is not kept.
@@ -12,6 +14,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { ShareTokenInput, VIEW_LINK_DAYS, type SharedView } from '@sepia/contracts'
 import type { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
+import { allowAgainByPerson, stopByPerson } from './authorization.ts'
 import { noticeAccountChange } from './notices.ts'
 import type { Vars } from './tenancy.ts'
 import { toRow, totalsFor } from './views.ts'
@@ -62,7 +65,7 @@ async function view(deps: Deps, token: string): Promise<{ view: SharedView; prof
       authorization: a ? { signedAt: a.signedAt, signedBy: a.signedName, text: a.text ?? null } : null,
       totals: { contacted: t.contacted, confirmedDeleted: t.confirmedDeleted, noRecord: t.noRecord, optedOut: t.optedOut, waiting: t.waiting },
       requests: rows.filter((r) => r.sentAt != null || r.group === 'removed').map((r) => ({ broker: r.broker, label: r.label, sentAt: r.sentAt })),
-      stoppedAt: link.stoppedAt,
+      stoppedAt: customer.stoppedByPersonAt,
       expiresAt: link.expiresAt,
     },
   }
@@ -85,14 +88,18 @@ export function sharedViewRoutes(app: Hono<Vars>, deps: Deps) {
   app.post('/api/shared/stop', async (c) => {
     const key = await token(c.req.raw)
     const v = await view(deps, key)
-    if (!v.view.stoppedAt) {
-      const customer = await deps.store.getCustomer(v.profileId)
-      if (customer && customer.status !== 'paused') await deps.store.updateCustomer(v.profileId, { status: 'paused' })
-      await deps.jobs.forget(v.profileId)
+    if (await stopByPerson(deps, v.profileId)) {
       await deps.store.touchViewLink(v.tokenHash, { stopped: true })
-      await deps.store.addEvent(v.profileId, { actor: 'user', kind: 'stopped_by_person', ref: null, summary: 'The person this profile is about asked for everything to stop. The agent is paused.' })
       await noticeAccountChange(deps, v.profileId, 'stopped_by_person')
     }
+    return c.json((await view(deps, key)).view)
+  })
+
+  // The person takes their stop back. Nothing starts by it: someone has to sign for them again first.
+  app.post('/api/shared/start', async (c) => {
+    const key = await token(c.req.raw)
+    const v = await view(deps, key)
+    if (await allowAgainByPerson(deps, v.profileId, 'person')) await noticeAccountChange(deps, v.profileId, 'allowed_by_person')
     return c.json((await view(deps, key)).view)
   })
 }

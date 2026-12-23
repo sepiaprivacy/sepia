@@ -19,7 +19,7 @@ export const AUTHORIZATION_VERSION = '2026-12-22'
 
 export class AuthorizationError extends Error {
   constructor(
-    readonly code: 'authorization_changed' | 'authorization_required' | 'name_mismatch' | 'profile_incomplete' | 'guardian_incomplete' | 'not_needed',
+    readonly code: 'authorization_changed' | 'authorization_required' | 'name_mismatch' | 'profile_incomplete' | 'guardian_incomplete' | 'not_needed' | 'stopped_by_person',
     message: string,
     readonly status: 400 | 409 = 409,
   ) {
@@ -120,6 +120,8 @@ export async function signAuthorization(
   const now = Date.now()
   const a = await authorizationFor(deps, p.userId, p.profileId, { ...(p.legalName ? { legalName: p.legalName } : {}), now })
   if (!a.subject) throw new AuthorizationError('profile_incomplete', 'Finish the "profile" step first')
+  // The person the profile is about said stop. Nobody signs for them again until they allow it themselves.
+  if (a.customer.stoppedByPersonAt != null) throw new AuthorizationError('stopped_by_person', STOPPED_BY_PERSON.message)
   const dependent = p.profileId !== p.userId
   if (!a.signerName) throw new AuthorizationError('guardian_incomplete', 'Add your own legal name (your "profile" step) first: you sign as their guardian')
   if (normName(p.signedName) !== normName(a.signerName)) {
@@ -189,9 +191,42 @@ export async function revokeAuthorization(deps: Deps, userId: string, profileId:
   return true
 }
 
-/** May Sepia start work in this person's name? Self mode needs no authorization. */
-export function mayAct(deps: Pick<Deps, 'env'>, customer: Pick<Customer, 'authorization'> | null): boolean {
-  return !!customer && (deps.env.mode === 'self' || !!customer.authorization)
+/** What every route that would start work answers while a managed adult's own stop stands. */
+export const STOPPED_BY_PERSON = { error: 'stopped_by_person', message: 'The person this profile is about asked Sepia to stop everything done in their name. Only they can allow it again, from their own private link.' } as const
+
+/**
+ * A managed adult pressed "Stop everything" on their own page. It is the one voice they have, so it is more than a
+ * pause: the authorization signed for them is withdrawn and recorded as withdrawn, queued work is deleted, and the
+ * stop is kept on the profile. While it stands, no one can sign for them or resume the agent (the person who manages
+ * them included). Only the person lifts it (`allowAgainByPerson`), or the operator. Returns false when it already stood.
+ */
+export async function stopByPerson(deps: Deps, profileId: string, now = Date.now()): Promise<boolean> {
+  const { store } = deps
+  const customer = await store.getCustomer(profileId)
+  if (!customer || customer.stoppedByPersonAt != null) return false
+  const a = customer.authorization
+  if (a) await store.addAuthorizationRecord(profileId, { kind: 'revoked', version: a.version, textHash: a.textHash ?? null })
+  await store.updateCustomer(profileId, { authorization: null, authorizationRevokedAt: now, status: 'paused', stoppedByPersonAt: now })
+  const { deleted } = await deps.jobs.forget(profileId)
+  await store.addEvent(profileId, { actor: 'user', kind: 'stopped_by_person', ref: null, summary: 'The person this profile is about asked for everything to stop. The authorization signed for them is withdrawn. Only they can allow Sepia to work for them again.', data: { jobsCancelled: deleted } })
+  return true
+}
+
+/**
+ * The person lifts their own stop (their page), or the operator does (`ops clear-stop`). Nothing starts by this: the
+ * authorization stays withdrawn and the agent paused until someone signs for them again.
+ */
+export async function allowAgainByPerson(deps: Pick<Deps, 'store'>, profileId: string, by: 'person' | 'operator'): Promise<boolean> {
+  const customer = await deps.store.getCustomer(profileId)
+  if (!customer || customer.stoppedByPersonAt == null) return false
+  await deps.store.updateCustomer(profileId, { stoppedByPersonAt: null })
+  await deps.store.addEvent(profileId, { actor: by === 'person' ? 'user' : 'system', kind: 'stop_lifted', ref: null, summary: by === 'person' ? 'The person this profile is about allowed Sepia to work for them again. Nothing is sent until the authorization is signed again.' : 'The operator lifted the stop on this profile at the person\'s request. Nothing is sent until the authorization is signed again.' })
+  return true
+}
+
+/** May Sepia start work in this person's name? Self mode needs no authorization. Never while the person's own stop stands. */
+export function mayAct(deps: Pick<Deps, 'env'>, customer: (Pick<Customer, 'authorization'> & Partial<Pick<Customer, 'stoppedByPersonAt'>>) | null): boolean {
+  return !!customer && customer.stoppedByPersonAt == null && (deps.env.mode === 'self' || !!customer.authorization)
 }
 
 /** True while an authorization that was signed is withdrawn and no new one is in force (hosted and dev). */
@@ -201,3 +236,9 @@ export function withdrawn(deps: Pick<Deps, 'env'>, customer: Pick<Customer, 'aut
 
 /** What every route answers (409) when it would start work while the authorization is withdrawn. */
 export const WITHDRAWN = { error: 'authorization_required', message: 'The authorization was withdrawn, so nothing is sent or searched. Sign a new one in Settings to start again.' } as const
+
+/** Why nothing may be started for this profile now, as the API answers it (409): the person's own stop, or a withdrawal. Null when it may. */
+export function startRefusal(deps: Pick<Deps, 'env'>, customer: Pick<Customer, 'authorization' | 'authorizationRevokedAt' | 'stoppedByPersonAt'> | null): typeof STOPPED_BY_PERSON | typeof WITHDRAWN | null {
+  if (customer?.stoppedByPersonAt != null) return STOPPED_BY_PERSON
+  return withdrawn(deps, customer) ? WITHDRAWN : null
+}

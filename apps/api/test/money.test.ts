@@ -4,12 +4,13 @@
 // cancelled. No network.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import type { AccountDeleted, BillingStatus, Household, LetterPreview, Me, RevenueCatEvent } from '@sepia/contracts'
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { newRequest } from '@sepia/core'
 import { ProfileGoneError } from '@sepia/db'
 import { deleteProfileEverywhere } from '../src/account.ts'
-import { removalAccess } from '../src/billing.ts'
+import { expireLapsed, removalAccess } from '../src/billing.ts'
 import { runScan } from '../src/people-search.ts'
 import { noteGlobalStop, runAgentTurn } from '../src/runtime.ts'
 import { DATABASE_URL, setup, signed, type Harness } from './helpers.ts'
@@ -112,7 +113,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     expect(await perDay(monthly.token)).toBe(3)
     const hh = (await h.callAs<Household>(monthly.token, 'POST', '/api/household', { name: 'Monthly' })).json
     expect(hh.seats).toBe(4)
-    const kid = (await h.callAs<Household>(monthly.token, 'POST', '/api/household/dependents', { legalName: 'Kid Person', relationship: 'child', attest: true })).json.members.find((m) => m.kind === 'dependent')!.profileId
+    const kid = (await h.callAs<Household>(monthly.token, 'POST', '/api/household/dependents', { legalName: 'Kid Person', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json.members.find((m) => m.kind === 'dependent')!.profileId
     expect(await h.agentDeps.plan(kid)).toEqual({ removal: true, period: 'monthly' })
   })
 
@@ -134,6 +135,49 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     expect(feed.find((e) => e.kind === 'plan_ended')!.summary).toContain('Requests already sent keep their place')
     // Neither names a broker or a result.
     expect(`${failed.text}${ended.text}`).not.toMatch(/deleted your|Acme|listing/i)
+  })
+
+  it('a plan that runs out at its normal end is announced, once: the store reports it after the time has passed', async () => {
+    const p = await signUp(h, 'ran-out@example.com')
+    // Bought, with an end a moment away.
+    const ends = Date.now() + 400
+    await send(event(p.id, 'INITIAL_PURCHASE', { expiration_at_ms: ends }))
+    expect((await h.callAs<BillingStatus>(p.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'sepia', removal: true })
+    const ended = async () => (await h.deps.store.listEvents(p.id, {})).filter((e) => e.kind === 'plan_ended')
+    const mails = () => h.mail.outbox.filter((m) => m.to === 'ran-out@example.com' && m.subject === 'Your Sepia plan has ended')
+    await new Promise((r) => setTimeout(r, 500))
+    // The time is past and nothing has told Sepia yet: the plan reads as ended, and nothing was said.
+    expect((await h.callAs<BillingStatus>(p.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'free', status: 'expired', removal: false })
+    expect(await ended()).toEqual([])
+    // RevenueCat's EXPIRATION, as it really arrives: after the expiry.
+    expect(await send(event(p.id, 'EXPIRATION', { expiration_at_ms: ends }))).toMatchObject({ outcome: 'applied' })
+    expect(await ended()).toHaveLength(1)
+    expect((await ended())[0]!.summary).toContain('Your plan has ended.')
+    expect(mails()).toHaveLength(1)
+    // A late repeat of the news is not a second ending.
+    await send(event(p.id, 'EXPIRATION', { expiration_at_ms: ends }))
+    await send(event(p.id, 'CANCELLATION', { expiration_at_ms: ends }))
+    expect(await ended()).toHaveLength(1)
+    expect(mails()).toHaveLength(1)
+
+    // Bought again later: said as started, and its end is its own.
+    const again = Date.now() + 400
+    await send(event(p.id, 'INITIAL_PURCHASE', { expiration_at_ms: again }))
+    expect((await h.deps.store.listEvents(p.id, {})).filter((e) => e.kind === 'plan_started')).toHaveLength(2)
+    await new Promise((r) => setTimeout(r, 500))
+    // This time the webhook is lost. The daily billing tick leaves a day for the store's own event, then settles it.
+    expect(await expireLapsed(h.deps, Date.now())).toBe(0)
+    expect(await ended()).toHaveLength(1)
+    expect(await expireLapsed(h.deps, Date.now() + DAY + 1000)).toBe(1)
+    expect(await h.deps.store.getEntitlement(p.id)).toMatchObject({ status: 'expired', willRenew: false })
+    expect(await ended()).toHaveLength(2)
+    expect(mails()).toHaveLength(2)
+    expect(await expireLapsed(h.deps, Date.now() + 2 * DAY)).toBe(0)
+    // A plan still running is never touched by the tick.
+    const fine = await signUp(h, 'still-on@example.com')
+    await send(event(fine.id, 'INITIAL_PURCHASE'))
+    expect(await expireLapsed(h.deps, Date.now() + 2 * DAY)).toBe(0)
+    expect(await h.deps.store.getEntitlement(fine.id)).toMatchObject({ status: 'active' })
   })
 
   it('the service-wide daily stop is logged for the operator once a day', async () => {

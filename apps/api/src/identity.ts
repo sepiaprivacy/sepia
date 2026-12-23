@@ -6,10 +6,14 @@
 // - An account acts for its own holder, and for dependents an adult vouched for. The statement they agreed to is kept
 //   exactly as it was shown, and nothing runs for a dependent without one.
 // - One account may have only a few different names searched in a year, so it cannot be used to look people up.
+//   That counts every name a search is run for: each profile's legal name, and each "other name" a person lists
+//   (those are searched too). An other name must also keep the first name or the surname of the legal name.
 //
 // Self-hosted (MODE=self) is one person on their own machine with their own mailbox: none of this applies there.
 
 import { getConnInfo } from '@hono/node-server/conninfo'
+import { ATTESTATION_TEXT, ATTESTATION_VERSION } from '@sepia/contracts'
+import { relatedName } from '@sepia/core'
 import type { AttestationRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import type { Vars } from './tenancy.ts'
@@ -29,12 +33,7 @@ export const sameName = (a: string, b: string) => norm(a) === norm(b)
 /** A dependent has no login of its own; its profile id says so (packages/db `newProfileId`). */
 const isDependent = (profileId: string) => profileId.startsWith('prf_')
 
-export const ATTESTATION_VERSION = '2026-12-22'
-/** What is stored when a client did not send the words it showed. */
-export const ATTESTATION_TEXT: Record<AttestationRecord['relationship'], string> = {
-  child: 'I am this child\'s parent or legal guardian, and I have the legal right to ask companies to delete their personal information on their behalf. I understand Sepia will act in their name based on this statement, and that making it falsely may be unlawful.',
-  managed_adult: 'I am legally authorized to act for this adult (for example under a power of attorney or guardianship). I understand Sepia will act in their name based on this statement, and that making it falsely may be unlawful.',
-}
+export { ATTESTATION_TEXT, ATTESTATION_VERSION }
 
 export function clientIp(c: Context): string | null {
   const xff = c.req.header('x-forwarded-for')
@@ -46,18 +45,61 @@ export function clientIp(c: Context): string | null {
   }
 }
 
-/** Records the statement an adult agreed to when adding a dependent: the words as shown, who, when, from where. */
-export async function recordAttestation(deps: Deps, a: { profileId: string; byUserId: string; relationship: AttestationRecord['relationship']; shown?: string | undefined; ip: string | null }): Promise<AttestationRecord> {
-  const shown = a.shown?.trim()
-  const record: AttestationRecord = { profileId: a.profileId, byUserId: a.byUserId, relationship: a.relationship, version: ATTESTATION_VERSION, text: shown || ATTESTATION_TEXT[a.relationship], ip: a.ip, at: Date.now() }
+/**
+ * Records the statement an adult agreed to when adding a dependent: who, when, from where, and the words. The words
+ * are always the server's own (`ATTESTATION_TEXT`), never text a client sent: the caller has checked that the client
+ * showed this version. So the record proves what was agreed to.
+ */
+export async function recordAttestation(deps: Deps, a: { profileId: string; byUserId: string; relationship: AttestationRecord['relationship']; ip: string | null }): Promise<AttestationRecord> {
+  const record: AttestationRecord = { profileId: a.profileId, byUserId: a.byUserId, relationship: a.relationship, version: ATTESTATION_VERSION, text: ATTESTATION_TEXT[a.relationship], ip: a.ip, at: Date.now() }
   await deps.store.saveAttestation(record)
   return record
 }
 
 export interface Refusal {
-  status: 403 | 409 | 429
-  error: 'attestation_required' | 'name_limit' | 'profile_incomplete' | 'authorization_required'
+  status: 400 | 403 | 409 | 429
+  error: 'attestation_required' | 'name_limit' | 'profile_incomplete' | 'authorization_required' | 'other_name_unrelated'
   message: string
+}
+
+/** The account a profile's searches count on: its own login, or for a dependent the adult who vouched for them. */
+async function accountOf(deps: Deps, profileId: string): Promise<string | null> {
+  if (!isDependent(profileId)) return profileId
+  return (await deps.store.getAttestation(profileId))?.byUserId ?? null
+}
+
+/**
+ * May these be saved as the profile's "other names"? They are searched on the sites like the legal name, and a listing
+ * found under one can be confirmed and removed. So each one is held to the same rules as a legal name:
+ * - It is a name of the same person: it keeps the first name (or a nickname of it) or the surname of the legal name,
+ *   or the account already had it searched (the legal name the profile had before a change).
+ * - A name new to the account counts against the account's yearly limit, and is refused over it.
+ * Nothing is recorded unless every name passes.
+ */
+export async function allowOtherNames(deps: Deps, profileId: string, names: readonly string[]): Promise<{ ok: true } | ({ ok: false } & Refusal)> {
+  if (deps.env.mode === 'self' || !names.length) return { ok: true }
+  const c = await deps.store.getCustomer(profileId)
+  if (!c?.legalName) return { ok: false, status: 409, error: 'profile_incomplete', message: 'Add your legal name first.' }
+  const accountId = await accountOf(deps, profileId)
+  if (!accountId) return { ok: false, status: 403, error: 'attestation_required', message: 'Confirm that you may act for this person before Sepia searches for them.' }
+  const since = Date.now() - NAMES_WINDOW_MS
+  const limit = namesPerYear(deps.env.raw)
+  const fresh: string[] = []
+  let count = 0
+  for (const name of names) {
+    if (sameName(name, c.legalName)) continue
+    const seen = await deps.store.searchedNames(accountId, since, name)
+    count = seen.count
+    if (seen.known) continue
+    if (!relatedName(c.legalName, name)) return { ok: false, status: 400, error: 'other_name_unrelated', message: `"${name}" shares neither the first name nor the surname of the legal name on this profile. Other names are for the same person: a maiden name, a married name, a nickname.` }
+    if (!fresh.some((f) => sameName(f, name))) fresh.push(name)
+  }
+  if (fresh.length && count + fresh.length > limit) {
+    deps.log.warn('people-search name limit reached', { accountId, profileId, names: count, limit, otherNames: fresh.length })
+    return { ok: false, status: 429, error: 'name_limit', message: `This account has already had ${count} different names searched this year, and other names count too. Sepia is for you and your household, not for looking people up. Write to us if this is a mistake.` }
+  }
+  for (const name of fresh) await deps.store.recordSearchedName(accountId, name)
+  return { ok: true }
 }
 
 /**
@@ -68,12 +110,8 @@ export async function allowSearch(deps: Deps, profileId: string): Promise<{ ok: 
   const c = await deps.store.getCustomer(profileId)
   if (!c?.legalName) return { ok: false, status: 409, error: 'profile_incomplete', message: 'Add your legal name (and city and state) first.' }
   if (deps.env.mode === 'self') return { ok: true }
-  let accountId = profileId
-  if (isDependent(profileId)) {
-    const attested = await deps.store.getAttestation(profileId)
-    if (!attested) return { ok: false, status: 403, error: 'attestation_required', message: 'Confirm that you may act for this person before Sepia searches for them.' }
-    accountId = attested.byUserId
-  }
+  const accountId = await accountOf(deps, profileId)
+  if (!accountId) return { ok: false, status: 403, error: 'attestation_required', message: 'Confirm that you may act for this person before Sepia searches for them.' }
   const limit = namesPerYear(deps.env.raw)
   const seen = await deps.store.searchedNames(accountId, Date.now() - NAMES_WINDOW_MS, c.legalName)
   if (!seen.known && seen.count >= limit) {

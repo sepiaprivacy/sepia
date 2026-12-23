@@ -1,8 +1,9 @@
 // Operations: what the operator must learn without a customer telling them, and the one switch for an incident.
 //
 // The health check (pg-boss `ops-check`, every 10 minutes) looks at the job queue, the model, spend, the API's own
-// error log, the mail webhooks, the nightly backup, the browser service and the disk, and emails OPERATOR_EMAIL when
-// something is wrong: one email when a problem starts, a reminder every OPS_ALERT_REPEAT_HOURS while it lasts, and
+// error log, the mail webhooks, the nightly backup, the browser service, the disk and the work that waits on the
+// operator (stuck requests, sender domains to decide, people-search listings given up on), and emails OPERATOR_EMAIL
+// when something is wrong: one email when a problem starts, a reminder every OPS_ALERT_REPEAT_HOURS while it lasts, and
 // one when everything is fine again.
 // Alerts name queues, counts and times. Never a customer.
 //
@@ -28,6 +29,10 @@ import { errorsSince } from './log.ts'
 import type { Deps } from './wiring.ts'
 
 const MINUTE = 60_000
+/** Work that waits on the operator is said once it has waited this long (a day or two is ordinary). */
+export const WAITING_ALERT_AFTER_MS = 3 * 24 * 60 * MINUTE
+/** An opt-out that was sent and is still not proven gone after this long is worth a look. */
+export const OPT_OUT_UNPROVEN_ALERT_MS = 30 * 24 * 60 * MINUTE
 const HOUR = 60 * MINUTE
 
 export const OUTBOUND_PAUSED_KEY = 'outbound_paused'
@@ -252,6 +257,24 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
   const disk = await (probes.diskPercent ?? (() => diskPercentOf(env.filesDir)))()
   const diskMax = num(env.raw.OPS_DISK_MAX_PERCENT, 85, 50, 99)
   if (disk !== null && disk >= diskMax) add('disk_full', 'The disk is filling up', `${disk}% of the data disk is used. The database stops when it is full. Remove old images (docker image prune -af) or grow the disk.`)
+
+  // ── what waits on the operator: nothing else moves these, so they are said until they are dealt with ──
+  const waits = await store.waitingOnOperator()
+  const since = (at: number | null) => (at === null ? 'recently' : ago(at, now))
+  const old = (w: { n: number; oldestAt: number | null }, ms: number) => w.n > 0 && w.oldestAt !== null && now - w.oldestAt > ms
+  const some = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+  if (old(waits.stuck, WAITING_ALERT_AFTER_MS))
+    add('requests_stuck', 'Requests are waiting on the stuck list', `${some(waits.stuck.n, 'request is', 'requests are')} stuck, the oldest since ${since(waits.stuck.oldestAt)}. A stuck request has no deadline and no retry: it stays there until someone looks. Customers were told it is on our list. See them with: pnpm --filter @sepia/api removals stuck`)
+  if (old(waits.heldReplies, WAITING_ALERT_AFTER_MS))
+    add('senders_waiting', 'Broker replies are held until you decide about their sender', `${some(waits.heldReplies.n, 'reply is', 'replies are')} held because the sender's domain is not on the broker's list, the oldest since ${since(waits.heldReplies.oldestAt)}. Their requests stand still meanwhile: no reminder, no complaint. Approve or reject the domains with: pnpm --filter @sepia/api removals senders`)
+  const longUnproven = old(waits.unprovenOptOuts, OPT_OUT_UNPROVEN_ALERT_MS)
+  if (old(waits.failedListings, WAITING_ALERT_AFTER_MS) || longUnproven) {
+    const parts = [
+      ...(waits.failedListings.n ? [`${some(waits.failedListings.n, 'listing was', 'listings were')} given up on (the opt-out kept failing or was never confirmed), the oldest ${since(waits.failedListings.oldestAt)}`] : []),
+      ...(longUnproven ? [`the oldest opt-out that was sent and is not proven gone went out ${since(waits.unprovenOptOuts.oldestAt)}`] : []),
+    ]
+    add('listings_failed', 'People-search opt-outs need a look', `${parts.join('; ').replace(/^./, (c) => c.toUpperCase())}. Customers were told it is on our list. See which sites with: pnpm --filter @sepia/api removals. After a fix: pnpm --filter @sepia/api people-search retry <site id>`)
+  }
 
   // ── the switch itself: easy to forget once the incident is over ──
   if (await deps.outbound.paused()) {

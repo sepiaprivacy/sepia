@@ -28,7 +28,7 @@ import { answerStartsWork, applyRequestAnswer, applyTaskAnswer, workRefusal } fr
 import { complaintRoutes } from './complaints.ts'
 import { mailboxRoutes } from './mailbox.ts'
 import { advance, approveFirstLetters, letterPreview, OnboardingError } from './onboarding.ts'
-import { AuthorizationError, signAuthorization, withdrawn, WITHDRAWN } from './authorization.ts'
+import { AuthorizationError, signAuthorization, startRefusal, STOPPED_BY_PERSON } from './authorization.ts'
 import { acceptsAnswer, cardContext, cardRoutes, presentTask } from './cards.ts'
 import { addEmail, profileRoutes, requireAuthorization, saveProfile } from './profile.ts'
 import { sharedViewRoutes } from './shared-view.ts'
@@ -327,7 +327,7 @@ export function createApp(deps: Deps) {
     try {
       await signAuthorization(deps, { userId, profileId, signedName, textHash, ip: clientIp(c), userAgent: c.req.header('user-agent') ?? null })
     } catch (err) {
-      if (err instanceof AuthorizationError) return c.json(err.code === 'authorization_changed' ? { error: err.code, message: err.message } : { error: err.message }, err.status)
+      if (err instanceof AuthorizationError) return c.json(err.code === 'authorization_changed' || err.code === 'stopped_by_person' ? { error: err.code, message: err.message } : { error: err.message }, err.status)
       throw err
     }
     await advance(deps, profileId)
@@ -379,7 +379,8 @@ export function createApp(deps: Deps) {
     // Some answers start work in the person's name, here and now, outside an agent turn: a letter to the broker, or
     // an opt-out for a listing. They are refused while Sepia may not act, and the card stays open. Answers that only
     // close or record are always taken.
-    if (stored.kind === 'confirm_listing' && answer === LISTING_ANSWERS.yes && withdrawn(deps, await store.getCustomer(profileId))) return c.json(WITHDRAWN, 409)
+    const stopped = stored.kind === 'confirm_listing' && answer === LISTING_ANSWERS.yes ? startRefusal(deps, await store.getCustomer(profileId)) : null
+    if (stopped) return c.json(stopped, 409)
     if (await answerStartsWork(deps, profileId, task, answer ?? null)) {
       const refusal = await workRefusal(deps, profileId)
       if (refusal) return c.json(refusal, 409)
@@ -418,6 +419,8 @@ export function createApp(deps: Deps) {
   app.post('/api/agent/resume', async (c) => {
     const profileId = c.get('profileId')
     const customer = await store.ensureCustomer(profileId)
+    // A managed adult's own stop is not a pause the manager can undo.
+    if (customer.stoppedByPersonAt != null) return c.json(STOPPED_BY_PERSON, 409)
     if (customer.status === 'paused') {
       // Pause and resume in a loop is a way to make the agent run again and again: a few times a day is plenty.
       if (env.mode === 'cloud' && (await store.countEvents(profileId, 'resumed', Date.now() - 86_400_000)) >= RESUMES_PER_DAY) {

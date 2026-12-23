@@ -8,6 +8,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { ATTESTATION_VERSION } from '@sepia/contracts'
 import { PROFILE_HEADER, type AccountDeleted, type Household, type InboundMail, type Me } from '@sepia/contracts'
 import { transition } from '@sepia/core'
 import { unzip } from '../src/zip.ts'
@@ -94,10 +95,10 @@ describe.skipIf(!DATABASE_URL)('your data: export and deletion', () => {
     await populate(t.alice!, id.alice!, 'Alice Lee', 'Alice Lee')
     await populate(t.bob!, id.bob!, 'Bob Stone', 'Bob Stone')
     await h.callAs(t.alice!, 'POST', '/api/household', { name: 'The Lees' })
-    let hh = (await h.callAs<Household>(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true })).json
+    let hh = (await h.callAs<Household>(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     id.maya = hh.members.find((m) => m.kind === 'dependent')!.profileId
     await populate(t.alice!, id.maya!, 'Maya Lee', 'Alice Lee', as(id.maya!))
-    hh = (await h.callAs<Household>(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Noah Lee', relationship: 'child', attest: true })).json
+    hh = (await h.callAs<Household>(t.alice!, 'POST', '/api/household/dependents', { legalName: 'Noah Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     id.noah = hh.members.find((m) => m.kind === 'dependent' && m.profileId !== id.maya!)!.profileId
     await h.deps.store.addEvent(id.noah!, { actor: 'user', kind: 'note', ref: null, summary: 'Noah data' })
     await h.callAs(t.alice!, 'DELETE', `/api/household/members/${id.noah!}`) // detached: data kept
@@ -125,7 +126,11 @@ describe.skipIf(!DATABASE_URL)('your data: export and deletion', () => {
     for (const f of ['README.txt', 'profile.json', 'emails.json', 'authorization.json', 'requests.json', 'messages/index.txt', 'messages/index.json', 'form-runs/index.json', 'tasks.json', 'activity.json', 'household.json'])
       expect(names, f).toContain(f)
 
-    expect(JSON.parse(files.get('profile.json')!.toString())).toMatchObject({ legalName: 'Alice Lee', city: 'Oakland', phone: '+1 510 555 0100', sepiaMailbox: mailbox[id.alice!], kind: 'own profile' })
+    const profile = JSON.parse(files.get('profile.json')!.toString())
+    expect(profile).toMatchObject({ legalName: 'Alice Lee', city: 'Oakland', sepiaMailbox: mailbox[id.alice!], kind: 'own profile' })
+    // A profile holds no phone number. The one this client sent with the profile (populate) was not kept anywhere.
+    expect(profile).not.toHaveProperty('phone')
+    for (const [name, file] of files) expect(file.toString('latin1'), name).not.toContain('555 0100')
     // Alice put her sign-in address into her letters (populate), and the export says brokers are told it.
     expect(JSON.parse(files.get('emails.json')!.toString())).toEqual([{ address: 'alice@example.com', confirmedAt: expect.any(String), listedInLetters: true }])
     expect(JSON.parse(files.get('authorization.json')!.toString())).toMatchObject({ signedName: 'Alice Lee', version: expect.any(String) })
@@ -260,7 +265,7 @@ describe.skipIf(!DATABASE_URL)('your data: export and deletion', () => {
 
   it('a member deleting their account is removed from the household; the household carries on', async () => {
     await h.callAs(t.dave!, 'POST', '/api/household', { name: 'Hills' })
-    const hh = (await h.callAs<Household>(t.dave!, 'POST', '/api/household/dependents', { legalName: 'Lia Hill', relationship: 'child', attest: true })).json
+    const hh = (await h.callAs<Household>(t.dave!, 'POST', '/api/household/dependents', { legalName: 'Lia Hill', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     id.lia = hh.members.find((m) => m.kind === 'dependent')!.profileId
     await populate(t.dave!, id.dave!, 'Dave Hill', 'Dave Hill')
     await populate(t.dave!, id.lia!, 'Lia Hill', 'Dave Hill', as(id.lia!))

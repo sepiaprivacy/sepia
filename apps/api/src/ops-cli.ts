@@ -8,10 +8,12 @@
 //   pnpm --filter @sepia/api ops tombstones                print the keyed hashes of deleted profiles (before a restore)
 //   pnpm --filter @sepia/api ops redo-deletions <file>     after a restore: delete again who was deleted since the backup
 //   pnpm --filter @sepia/api ops encrypt-existing          once per release that encrypts more columns: encrypt old rows
+//   pnpm --filter @sepia/api ops clear-stop <profile id>   lift a managed adult's own stop, only when they ask you to
 //
 // Prints counts, times and queue names. Never a customer.
 
 import { readFile } from 'node:fs/promises'
+import { allowAgainByPerson } from './authorization.ts'
 import { loadDotEnv } from './env.ts'
 import { createLogger } from './log.ts'
 import { checkOps, OUTBOUND_PAUSED_KEY, runOpsCheck, setOutboundPaused } from './ops.ts'
@@ -20,7 +22,7 @@ import { runRetention } from './retention.ts'
 import { createDeps } from './wiring.ts'
 
 function usage(): never {
-  console.error('usage: ops status | check | hold-letters on [reason] | hold-letters off | retention | tombstones | redo-deletions <file> | encrypt-existing')
+  console.error('usage: ops status | check | hold-letters on [reason] | hold-letters off | retention | tombstones | redo-deletions <file> | encrypt-existing | clear-stop <profile id>')
   process.exit(2)
 }
 
@@ -63,6 +65,9 @@ try {
     console.log(`${hashes.profiles.length} deleted profiles and ${hashes.mailboxes.length} deleted mailboxes in the file; ${profiles} profiles were back in this database and are deleted again.`)
   } else if (command === 'encrypt-existing') {
     console.log(JSON.stringify(await deps.store.encryptExisting()))
+  } else if (command === 'clear-stop') {
+    if (!arg) usage()
+    console.log((await allowAgainByPerson(deps, arg, 'operator')) ? 'The stop is lifted. Nothing is sent until the authorization is signed again.' : 'No stop stands on that profile.')
   } else usage()
 } catch (err) {
   console.error(err instanceof Error ? err.message : err)

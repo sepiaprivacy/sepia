@@ -3,6 +3,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { BrowserClient, InboundMail, Me } from '@sepia/contracts'
+import { transition } from '@sepia/core'
 import { QUEUES } from '../src/jobs.ts'
 import { createLogger, errorsSince } from '../src/log.ts'
 import { TurnHalted } from '@sepia/agent'
@@ -303,6 +304,56 @@ describe.skipIf(!DATABASE_URL)('the health check', () => {
     expect(ids(await checkOps(ses, now, healthy))).toEqual(['tick_missed'])
     await sql()`delete from messages where message_id like '<ops-%'`
     await h.deps.store.setOpsState('ops_watch_started', { at: Date.now() })
+  })
+
+  it('what waits on the operator is said: stuck requests, replies held for a sender decision, listings given up on', async () => {
+    const DAY = 24 * HOUR
+    const now = Date.now()
+    const [first, second] = (await h.deps.store.listRequests(who.userId)).filter((r) => r.state === 'draft' && r.channel === 'email')
+    // A request on the stuck list ("It is on our list to fix. You do not need to do anything.").
+    const sent = transition(first!, { type: 'sent', at: now - 20 * DAY }).request
+    await h.deps.store.saveRequest(who.userId, transition(transition(sent, { type: 'reply', at: now - 19 * DAY, kind: 'wants_form' }).request, { type: 'stuck', at: now - 10 * DAY, reason: 'form_failing' }).request)
+    // A reply held until the operator decides about its sender.
+    await h.deps.store.saveRequest(who.userId, transition(second!, { type: 'sent', at: now - 20 * DAY }).request)
+    const held = await h.deps.store.addMessage(who.userId, { ref: second!.ref, direction: 'in', messageId: '<held-1@vendor.example>', mail: { from: 'privacy@vendor.example', to: who.mailbox, subject: 'Re: request', text: 'We confirm your data has been deleted.' } })
+    await h.deps.store.holdMessage(who.userId, held, 'deleted', 'We confirm your data has been deleted.')
+    // A people-search listing whose opt-out Sepia gave up on, and one sent long ago that nothing has proven gone.
+    const scanId = await h.deps.store.createScan(who.userId, { trigger: 'manual', mode: 'approve', sitesTotal: 2 })
+    await h.deps.store.updateScan(who.userId, scanId, { status: 'done', finishedAt: now })
+    const details = { name: 'Bea Lee', age: 40, locations: ['Oakland, CA'], relatives: [], phones: [], reasons: [] }
+    const failed = (await h.deps.store.upsertListing(who.userId, { siteId: 'spokeo', listingUrl: 'https://www.spokeo.com/Bea-Lee/p1', verdict: 'match', details, screenshot: null, scanId, now })).listing
+    const waiting = (await h.deps.store.upsertListing(who.userId, { siteId: 'mylife', listingUrl: 'https://www.mylife.com/bea-lee/p2', verdict: 'match', details, screenshot: null, scanId, now })).listing
+    await h.deps.store.setListingStatus(who.userId, failed.id, 'failed')
+    await h.deps.store.setListingStatus(who.userId, waiting.id, 'submitted', { submittedAt: now - 5 * DAY })
+    expect(await h.deps.store.waitingOnOperator()).toMatchObject({ stuck: { n: 1 }, heldReplies: { n: 1 }, failedListings: { n: 1 }, unprovenOptOuts: { n: 1 } })
+
+    // A day or two is ordinary: nothing is said yet.
+    expect(ids(await checkOps(h.deps, now, healthy))).toEqual([])
+    // After three days each is said, with the command that shows it, and with no customer in it.
+    const ago = now - 4 * DAY
+    await sql()`update requests set updated_at = ${ago} where user_id = ${who.userId} and state = 'stuck'`
+    await sql()`update messages set held_at = ${ago} where id = ${held}`
+    await sql()`update people_search_listings set updated_at = ${ago} where id = ${failed.id}`
+    const alerts = await checkOps(h.deps, now, healthy)
+    expect(ids(alerts)).toEqual(['listings_failed', 'requests_stuck', 'senders_waiting'])
+    const text = (id: string) => alerts.find((a) => a.id === id)!.detail
+    expect(text('requests_stuck')).toMatch(/^1 request is stuck, the oldest since 4 days ago\. .* pnpm --filter @sepia\/api removals stuck$/)
+    expect(text('senders_waiting')).toMatch(/^1 reply is held .* no reminder, no complaint\. .* pnpm --filter @sepia\/api removals senders$/)
+    expect(text('listings_failed')).toMatch(/^1 listing was given up on .* pnpm --filter @sepia\/api people-search retry <site id>$/)
+    expect(JSON.stringify(alerts)).not.toMatch(/Bea|vendor\.example|spokeo|mail\.localhost/)
+    // An opt-out that was sent and is still not proven gone after a month is worth a look by itself.
+    await sql()`delete from people_search_listings where id = ${failed.id}`
+    expect(ids(await checkOps(h.deps, now, healthy))).toEqual(['requests_stuck', 'senders_waiting'])
+    await sql()`update people_search_listings set submitted_at = ${now - 31 * DAY} where id = ${waiting.id}`
+    const month = await checkOps(h.deps, now, healthy)
+    expect(month.find((a) => a.id === 'listings_failed')!.detail).toMatch(/^The oldest opt-out that was sent and is not proven gone went out 31 days ago\./)
+
+    // Dealt with, each stops being said: the sender decided, the request re-queued or closed, the listing settled.
+    await h.deps.store.releaseHeld(who.userId, held)
+    await sql()`delete from people_search_listings where id = ${waiting.id}`
+    await sql()`delete from requests where user_id = ${who.userId} and ref in (${first!.ref}, ${second!.ref})`
+    await sql()`delete from messages where id = ${held}`
+    expect(ids(await checkOps(h.deps, now, healthy))).toEqual([])
   })
 
   it('emails the operator when a problem starts, reminds while it lasts, and says when it is over', async () => {
