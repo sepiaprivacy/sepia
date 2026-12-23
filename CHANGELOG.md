@@ -7,7 +7,20 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ## Unreleased
 
+### Added
+
+- **`scripts/dev.sh --audit`: see where you are listed, with nothing to fill in.** No mailbox, no model key, no account.
+  It searches the people-search sites plain code can read, with a browser on your computer when it can, and shows what
+  it finds. It can send or submit nothing. `scripts/dev.sh --self` later turns the same install into the full one.
+  New setting: `AUDIT_ONLY`. See [docs/self-host.md](docs/self-host.md#just-want-to-see-where-you-are-listed).
+- **A way through a long list of namesakes.** The people-search report shows the strongest listings first, three
+  "maybe you" per site, and folds the rest. When there are many it asks for the details that would narrow it.
+
 ### Changed
+
+- **Saving a detail judges your listings again at once.** A birth year takes out the unanswered listings of people of
+  another age, and past cities, relatives and phone numbers move the ones that fit to the top. Before, that took a scan,
+  and listings a detail had ruled out stayed in the report for weeks.
 
 - **First letters go out by code.** The day's letters are sent at the start of every agent turn, before any model
   runs. A model that answers in words and calls no tool (a small local one, say) no longer leaves you without
@@ -24,6 +37,11 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Fixed
 
+- **People-search works without a browser model.** With `MODEL_BASE_URL` set and no `BROWSER_MODEL`, every site failed
+  before a browser opened. Plain code now reads a site first, and only the model step is left out. The API no longer
+  asks for model searches then, so a scan no longer spends minutes on sites nothing here can read.
+- **Two of the seven audit sites no longer fail by chance.** Sepia looked for the search form once, sometimes before the
+  page had loaded. It now waits for the form and the page.
 - **A second install no longer takes over the first.** Every copy of Sepia used the same Docker project, so a second
   copy for another person replaced the first one's containers and opened its database. The start script now refuses
   that, and [docs/self-host.md](docs/self-host.md#a-household) says how to run one install per person. The images are

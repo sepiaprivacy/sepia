@@ -10,6 +10,65 @@ household, run one install per person on the same computer: see [A household](#a
 
 Read "What works and what does not" before you start. Some things are rough, and this guide says which.
 
+## Just want to see where you are listed?
+
+One command. No mailbox, no model key, no account.
+
+```sh
+git clone <repo-url> sepia && cd sepia
+scripts/dev.sh --audit
+```
+
+Then open <http://localhost:8081> and type your name and where you live. Sepia searches the people-search sites it can
+read with plain code (7 today) and shows what it finds: each listing with the reason it may be you, and a screenshot of
+up to 3 per site. You answer "Is this you?".
+
+**What it needs**
+
+- Docker, `git`, `openssl` and `curl`, as [below](#what-you-need).
+- [uv](https://docs.astral.sh/uv/) and a browser: Google Chrome, Brave, Microsoft Edge or BrowserOS. Sepia opens it in a
+  window of its own, with a profile of its own, never yours. Without them it uses the browser inside Docker, says so,
+  and reads few sites. `scripts/dev.sh --audit --docker-browser` asks for that.
+- About 1.5 GB of disk for the images and half a gigabyte for the browser service, plus a few gigabytes while Docker
+  builds. The first build takes several minutes. With the browser inside Docker it is 7 GB of images.
+
+**What leaves your computer**
+
+Your name, city and state are typed into the sites that are searched, and so are other names and past cities if you add
+them. Like any website you visit, those sites see your internet address. Your birth year, relatives and phone numbers
+stay here: they are only compared with what the sites show. Nothing goes to Sepia Privacy, and no AI model is used.
+
+**What it does not do**
+
+It sends no letter and submits no form or opt-out. That is not only hidden in the app: in this mode the API has no way
+to send mail or to submit a site's form (`AUDIT_ONLY=1` in `.env`). If you say "Yes, that's me", the answer is kept, and the app
+links the site's own opt-out page so you can ask yourself.
+
+**What to expect**
+
+We ran it on a Mac on 2026-12-23 with a made-up person with a very common name, John Smith in Chicago:
+
+- With a browser on the computer it read all 7 sites, in under 2 minutes. An earlier run that day read 5 of 7: Sepia
+  looked at two sites before their page had loaded. That is fixed.
+- The browser inside Docker read 1 of the 7 (2026-12-22).
+- It found 47 listings that could be him, on 6 sites. That is what a common name looks like without more facts. A birth
+  year and one past city ruled out 4 and put the ones of the right age first. A rarer name gives a much shorter list.
+- Two of the sites first show a page that checks the browser and goes away by itself. On a very slow connection it can
+  take longer than Sepia waits, and the report then says the site was not read. Sepia does not get around such checks.
+- Not tested yet: Linux and Windows with a browser on the computer.
+
+Seven sites are not all of them, and "not found" does not prove you are not listed.
+
+**When you want them to remove you**
+
+Fill in a mailbox and a model in `.env` (steps 1 to 3 below), then run `scripts/dev.sh --self`. It is the same install:
+your details, listings and answers stay. **Listings you said are you then get their opt-out sent**, where Sepia can do
+that. `scripts/dev.sh --audit` turns everything but the search off again.
+
+To stop, run `scripts/dev.sh --down`. To remove it, see [Removing everything](#removing-everything).
+
+The rest of this guide is about the full version.
+
 ## What leaves your computer
 
 Running it yourself does not mean nothing leaves the machine. This does:
@@ -89,9 +148,9 @@ Be clear about what you give up:
 - The agent works by calling tools. Models that do this unreliably (most small ones) end their turn without doing
   anything, or make calls that Sepia's checks reject. Nothing wrong gets sent, because letters are templates and every
   tool call is validated, but less gets done: replies stay unread and follow-ups wait.
-- Web forms and model-driven people-search need a model that reads images. Without `BROWSER_MODEL`, those jobs fail
-  with a message saying so, and brokers that only take a web form are not reached. Set `PEOPLE_SEARCH_AI=off` to keep
-  people-search to the sites plain code can read.
+- Web forms and model-driven people-search need a model that reads images. Without `BROWSER_MODEL`, web forms fail with
+  a message saying so, and brokers that only take a web form are not reached. People-search then keeps to the sites
+  plain code can read. `PEOPLE_SEARCH_AI=off` does the same when you do have such a model.
 - With one local model, the "second look" at unclear replies uses the same model, so it adds little.
 - Give the model a context window of at least 16,000 tokens. The agent's instructions and tool list alone take
   several thousand, and Ollama's default window is smaller than that: the model would silently lose part of them.
@@ -177,7 +236,8 @@ docker compose exec api pnpm --filter @sepia/api people-search mode local auto
 
 Many people-search sites turn away the browser inside Docker. In a test on 2026-12-22 the Docker browser could
 read 1 of the 7 sites the code-only audit covers; a normal browser on the same computer read all 7. So with the
-default setup, expect to see listings from very few sites.
+default setup, expect to see listings from very few sites. (`scripts/dev.sh --audit` uses your own browser by itself
+when it can. `--self` only when you ask, as here.)
 
 To use a browser installed on your computer (Chrome, Brave, Edge or BrowserOS), install
 [uv](https://docs.astral.sh/uv/) and start Sepia with:
@@ -237,7 +297,7 @@ while the other kept working. With `--own-browser` we have run only one at a tim
 ## Day to day
 
 ```sh
-scripts/dev.sh --self          # start (safe to run again; it only rebuilds what changed)
+scripts/dev.sh --self          # start (safe to run again; it only rebuilds what changed). An audit: --audit
 scripts/dev.sh --down          # stop (your data stays)
 docker compose logs -f api     # what the agent is doing
 ```
@@ -357,7 +417,8 @@ again later. Delete the mailbox at your mail provider last, once replies have st
 | Letters to brokers by email, replies, deadlines, follow-ups | Works. Tested end to end against a local mail server; not yet measured with a real mailbox over months. |
 | Bounced letters and a broken mailbox | Noticed and shown in the app. Sending is checked by logging in when Sepia starts and every 15 minutes while something is wrong, not by sending a test message. |
 | Broker web forms | Work when the site lets the browser in. Many forms ask for a human; with `--own-browser` you can pass that check in the window yourself. A form that never goes through ends by letter, or on the `removals stuck` list. |
-| People-search audit and opt-outs | Few sites readable from the Docker browser. Use your own browser. |
+| People-search audit | Works with your own browser: 7 of 7 sites in our test. From the Docker browser 1 of 7. |
+| People-search opt-outs | In testing. Use your own browser. |
 | A local model | Wired and tested against a stand-in server, in the same Docker network and on the computer itself (macOS). No particular local model is tested. |
 | More than one person | One install, one person. A household runs [one install per person](#a-household), which is tested with two. |
 | iPhone and Android apps | Not for self mode. Web app only. |
@@ -378,4 +439,6 @@ again later. Delete the mailbox at your mail provider last, once replies have st
 | Adding an email address says the confirmation could not be sent | Sepia could not send from your mailbox. Check `SMTP_*`, then add the address again. |
 | Forms keep failing | Check `docker compose logs browser`. Try a stronger `BROWSER_MODEL`. A form that keeps failing stops after a few rounds: the request goes on by letter where the broker takes email, and otherwise `docker compose exec api pnpm --filter @sepia/api removals stuck` lists it with the reason. |
 | A people-search scan finds almost nothing | Expected with the Docker browser. Use `--own-browser`. |
+| The report lists dozens of people who are not you | Many people share your name. Add your birth year (it rules out other ages), past cities, relatives and phone numbers under "Add details". The listings are judged again at once. |
+| "This install is an audit only" | You started it with plain `scripts/dev.sh`, which is for developing. Use `--audit`, or `--self` for everything. |
 | The feed says the agent "paused the work that uses AI" | A spend cap was reached: by default $3 of model calls in any 30 days and $25 in any 12 months, so a mistake cannot run up your OpenRouter bill. Letters and deadlines continue. To let it spend more, raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` in `.env` (0 turns a cap off) and start Sepia again. What a real run costs is not measured yet: [costs.md](costs.md). |

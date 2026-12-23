@@ -9,8 +9,8 @@ There are two ways to use it, from this one codebase:
 
 - **Hosted**, at [sepiaprivacy.com](https://sepiaprivacy.com): we run it for you. Sign-ups are on a waitlist until
   launch.
-- **Self-hosted**: you run it on your own computer for yourself, with your own mailbox and model key, free. See
-  [docs/self-host.md](docs/self-host.md).
+- **Self-hosted**: you run it on your own computer for yourself, free. One command shows where you are listed. Removal
+  needs your own mailbox and model key. See [docs/self-host.md](docs/self-host.md).
 
 The design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), the plan in [docs/ROADMAP.md](docs/ROADMAP.md) and
 what changed in [CHANGELOG.md](CHANGELOG.md).
@@ -43,12 +43,33 @@ Read this before you rely on it.
 **Known gaps:**
 
 - Many people-search sites turn away an automated browser. From the Docker browser, the code-only audit read 1 of 7
-  sites in our own test. A browser on your own computer does better (docs/self-host.md).
+  sites in our own test. A browser on your own computer read all 7 (docs/self-host.md).
 - Some broker forms stop an automated browser with a human check. When the agent cannot finish a form, the request
   goes on by letter where the broker has an address, and otherwise onto the operator's list. People-search opt-outs
   that need a phone call or an account are handed to the person.
 - Self-hosting is for one person per install (a household runs one install each), web app only, and a local model is experimental.
 - The hosted service is not open for sign-ups yet.
+
+## Just want to see where you are listed?
+
+```sh
+git clone https://github.com/sepiaprivacy/sepia.git && cd sepia
+scripts/dev.sh --audit
+```
+
+Then open <http://localhost:8081> and type your name and where you live. It searches 7 people-search sites and shows
+each listing with a screenshot. No mailbox, no model key, no account.
+
+- **It needs** Docker, [uv](https://docs.astral.sh/uv/), a browser (Chrome, Brave, Edge or BrowserOS) and a few gigabytes
+  of disk. Without uv or a browser it runs too, but reads few sites.
+- **What leaves your computer:** your name and place, typed into the sites that are searched, and other names or past
+  cities if you add them. Nothing goes to us.
+- **It sends nothing:** no letter, no form, no opt-out.
+- **In our test** (a Mac, a made-up "John Smith" in Chicago, 2026-12-23) it read all 7 sites in under 2 minutes. A name
+  that common brings up dozens of other people. Your birth year and past cities sort them.
+
+`scripts/dev.sh --self` later turns the same install into the full version. More, with what does not work yet:
+[docs/self-host.md](docs/self-host.md#just-want-to-see-where-you-are-listed).
 
 ## Run it yourself
 
@@ -95,7 +116,7 @@ scripts/smoke-self.sh                            # the self-host path, start to 
 - No test calls a model provider, a mail provider or a real broker site. The few that would are marked `live` or
   `llm` and are off unless you turn them on with your own keys.
 - `scripts/smoke-self.sh` needs a checkout without a `.env`. It builds the self-host stack as its own Docker project,
-  sets it up through the API against a throwaway mail server, sends the first letters there, answers one, has a
+  runs an audit with nothing filled in, sets it up through the API against a throwaway mail server, sends the first letters there, answers one, has a
   stand-in model read the answer, restarts the stack and removes it again.
 
 ### Layout

@@ -10,6 +10,7 @@ that need it.
 |---|---|---|
 | `MODE` | all | `dev` \| `self` \| `cloud` |
 | `COMPOSE_PROJECT_NAME` | docker compose, `scripts/dev.sh` | Name of this install in Docker (default `sepia`): prefix of its containers, volumes and images. One per install on a computer, never changed later. `scripts/dev.sh` refuses a name that belongs to another folder |
+| `AUDIT_ONLY` | api (self) | `1`: the audit and nothing else. No mailbox or model is needed or used. The mail driver and the browser's form filling are replaced by ones that refuse (`apps/api/src/audit-only.ts`), no agent turn runs and no profile has removal. `scripts/dev.sh --audit` writes it, `--self` clears it. Refused at startup outside self mode, or with a value that is not recognised |
 | `HOST`, `PORT` | api | Where the API listens. `HOST` unset: `127.0.0.1` in self mode, `0.0.0.0` otherwise. The Docker image sets `0.0.0.0`; compose publishes the port on `API_BIND` (127.0.0.1) only |
 | `SELF_API_TOKEN` | api (self) | Secret. Self mode has no sign-in, so every request carries `Authorization: Bearer <token>` (`apps/api/src/local-guard.ts`, which also checks Host and Origin). `scripts/dev.sh` generates it; unset, one is created under `FILES_DIR`. The web build gets it as `EXPO_PUBLIC_SELF_TOKEN` |
 | `DATABASE_URL` | api, agent | `postgres://sepia:sepia@localhost:5432/sepia` |
@@ -52,7 +53,7 @@ that need it.
 | `BACKUP_PASSPHRASE` | backup | Required in production: dumps are encrypted with it before upload. `BACKUP_UNENCRYPTED=yes` is the only way to run `backup.sh` without one |
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | Model ids: the default, and the one that gives unclear and closing replies their second reading. Set both to the same id and that model reads those replies twice. OpenRouter defaults when empty. Required with `MODEL_BASE_URL` (the strong one then defaults to `AGENT_MODEL`) |
 | `AGENT_MAX_STEPS` | agent | Model requests per turn (default 30); tool calls per turn are capped at the same number |
-| `BROWSER_MODEL` | browser | Vision-capable model id for form filling. No default with `MODEL_BASE_URL` |
+| `BROWSER_MODEL` | browser, api | Vision-capable model id for form filling. No default with `MODEL_BASE_URL`: without it people-search is plain code only (`browserModelConfigured`), and forms cannot be filled in |
 | `BROWSER_BLOCK_PRIVATE` | browser | Refuse a site whose address is loopback, private or cloud metadata. Unset: `true` when `MODE` is `self` or `cloud`, `false` in dev, so local fixtures work |
 | `BROWSER_ALLOWED_HOSTS` | browser | Extra names the service answers to, comma-separated. It always answers to `localhost`, `127.0.0.1`, `browser` and `host.docker.internal`, and gives 400 to a request addressed to any other name (DNS rebinding) |
 | `BROWSER_PROVIDER` | browser | `local` (default: Playwright's Chromium in the container) \| `agentcore` (Amazon Bedrock AgentCore Browser) \| `own` (a browser installed on this computer, visible, so the person can pass a human check) \| `cdp` (any hosted browser that gives out a Chrome DevTools websocket address). Anything else is rejected at startup |
@@ -101,7 +102,7 @@ that need it.
 | `SPEND_CAP_GLOBAL_DAY_USD` | agent, api | Model dollars for every profile together per UTC day (default 20; 0 = off). Over it all AI work waits for tomorrow and the API logs an error |
 | `BROWSER_STEP_COST_USD` | api | Dollars assumed per model step for a browser run that reports no cost (default 0.01). Those ledger rows are marked `estimated` |
 | `AGENT_MAX_COST_USD` / `AGENT_EARLY_STOPS_PER_DAY` | agent | Model dollars for one agent turn (default 0.25); turns cut short in 24 hours before retries wait for the daily check (default 4) |
-| `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls |
+| `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls. So does every scan with `AUDIT_ONLY`, or while the browser service has no model |
 | `NAME_CHANGES_PER_90_DAYS` | api | How often a profile's legal name may be changed in 90 days (default 2). Stops an account being used to look up one name after another |
 | `EXPO_PUBLIC_API_URL` | app | API base URL the Expo app calls |
 | `EXPO_PUBLIC_MODE` | app | Mirrors `MODE` so the app skips sign-in in `self` |

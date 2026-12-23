@@ -233,7 +233,9 @@ construction:
   a `navigate` there is refused, and a click that lands there is undone by going back.
 - Before the agent runs, code tries the site's own search form itself: it fills the first/last (or full) name, city and
   state fields from `inputs` and submits. If the fields are not clearly a people search, or a challenge page is showing,
-  or the form would post to an opt-out, account or payment page, it does nothing and the agent starts as usual. The
+  or the form would post to an opt-out, account or payment page, it does nothing and the agent starts as usual. It
+  waits for the form to appear and the page to load first. Without a model the search still runs: code reads the page,
+  and only the agent step is left out (`no_model_key` when code finds nothing). The
   agent then reads the results page (`app/prefill.py`).
 - The model's report is a pydantic `SearchReport`; listing links off the site's domains are dropped. Code, not the
   model, then opens each listing (pausing between them) and takes its screenshot.

@@ -394,9 +394,15 @@ describe('copy that depends on a switch follows the code behind the switch', () 
   })
 
   it('says the self-hosted audit needs what the start command really asks for', () => {
-    // scripts/dev.sh --self refuses to start without a mailbox and a model, so the page may not say the audit runs without a key.
-    expect(read('scripts/dev.sh')).toMatch(/self mode needs these in \.env/)
-    expect(read('apps/site/src/pages/self-host.astro')).not.toMatch(/runs without a key/i)
+    // scripts/dev.sh --self refuses to start without a mailbox and a model. Only --audit does without, and it sends
+    // nothing (audit-only.ts), so only next to that command may the page say so.
+    const script = read('scripts/dev.sh')
+    expect(script).toMatch(/self mode needs these in \.env/)
+    expect(script).toMatch(/if \[ "\$audit" = true \]; then[\s\S]{0,400}set_env AUDIT_ONLY 1/)
+    expect(read('apps/api/src/wiring.ts')).toMatch(/env\.auditOnly \? noMail\(\)/)
+    const page = read('apps/site/src/pages/self-host.astro')
+    expect(page).toMatch(/<code>scripts\/dev\.sh --audit<\/code>[^<]*needs no mailbox and no model key, and sends no letter, form or opt-out/)
+    expect(page.match(/no mailbox|no model key|without a key/gi)).toHaveLength(2)
   })
 })
 
