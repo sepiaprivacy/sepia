@@ -62,7 +62,7 @@ export async function noticeTaskCreated(deps: NoticeDeps, profileId: string, tas
     // Marked first, so cards arriving together cause one email, not one each.
     await deps.store.setNoticeState(loginId, { needsYouAt: now })
     const whose = loginId === profileId ? 'your' : 'a family member’s'
-    if (await send(deps, loginId, 'Sepia needs you for a moment', [`Something in ${whose} Sepia Privacy account needs a decision only you can make.`, '', `Open Sepia: ${deps.env.appUrl}/home`, '', 'Everything else keeps running while you decide.'], 'progress')) sent++
+    if (await send(deps, loginId, 'Sepia Privacy needs you for a moment', [`Something in ${whose} Sepia Privacy account needs a decision only you can make.`, '', `Open Sepia: ${deps.env.appUrl}/home`, '', 'Everything else keeps running while you decide.'], 'progress')) sent++
   }
   return sent
 }
@@ -153,7 +153,7 @@ export async function sendProgressNotices(deps: NoticeDeps, now = Date.now()): P
       if (key === state.digestKey && !needsYou) continue
       await deps.store.setNoticeState(loginId, { digestAt: now, digestKey: key })
       const lines = ['Where your removal requests stand today.', '', ...progress.flatMap((p) => [...progressLines(p), '']), needsYou ? `${plural(needsYou, 'thing')} need${needsYou === 1 ? 's' : ''} you: ${deps.env.appUrl}/home` : `Nothing needs you. Details: ${deps.env.appUrl}/home`]
-      if (await send(deps, loginId, 'Your Sepia progress this week', lines, 'progress')) out.digests++
+      if (await send(deps, loginId, 'Your progress with Sepia Privacy this week', lines, 'progress')) out.digests++
     } catch (err) {
       deps.log.warn('progress notice failed', { err })
     }
