@@ -26,7 +26,7 @@ export interface PlanInfo {
 export const HIGHLIGHT_LABEL = 'Removal included'
 
 export const PLANS: PlanInfo[] = [
-  { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'Check the people-search sites Sepia can read for listings about you.', people: 'You', cta: 'Run my free audit' },
+  { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'Search the people-search sites plain code can search for listings about you.', people: 'You', cta: 'Run my free audit' },
   { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'or $8/month', tagline: 'Sepia writes to the brokers on its list and follows up on each request.', people: 'You', cta: 'Start removal', highlight: true },
   { id: 'family', name: 'Sepia Family', price: '$149/year', priceNote: 'or $15/month', tagline: 'Everything in Sepia Privacy, for your household.', people: 'Up to 4 people', cta: 'Cover my family' },
   { id: 'self', name: 'Self-hosted', price: 'Free', priceNote: 'open source', tagline: 'Run the whole thing yourself. Your machine, your keys.', people: 'You', cta: 'Get the code' },
@@ -58,7 +58,7 @@ const all = (v: Cell): Record<PlanId, Cell> => ({ free: v, sepia: v, family: v, 
 const paid = (v: Cell = true): Record<PlanId, Cell> => ({ free: false, sepia: v, family: v, self: v })
 
 export const FEATURES: Feature[] = [
-  { group: 'See it', label: 'Audit of the people-search sites Sepia can read with plain code', plans: all(true) },
+  { group: 'See it', label: 'Audit of the people-search sites Sepia can search with plain code', plans: all(true) },
   // Only the listing screenshots are shown to the customer. The results-page screenshot is saved, and no screen or
   // export shows it yet, so the row does not offer it.
   { group: 'See it', label: 'A screenshot of up to 3 listings per site that may be you', plans: all(true) },
@@ -105,6 +105,7 @@ export const LIMITS: string[] = [
   'It cannot promise to get through a site’s human check (CAPTCHA). When a check stops a form, the attempt is recorded and tried again later.',
   'It does not file regulator complaints. You file them yourself.',
   'It does not ask a broker again once that broker has answered. Only people-search sites are re-checked each month.',
+  'It works within a limit on AI use per person. If your account reaches it, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.',
   optOutsSoon()
     ? 'It does not send people-search opt-outs yet. It finds the listings and shows them to you. It will not be able to finish an opt-out that needs a phone call, a text message or an account on the site.'
     : 'It cannot finish an opt-out that needs a phone call, a text message or an account on the site.',

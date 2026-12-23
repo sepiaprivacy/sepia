@@ -50,7 +50,7 @@ const jsonLd = [
 const steps = [
   {
     n: '001', t: 'Audit',
-    b: `As soon as you give your name and where you live, Sepia runs a free check of the ${audit.count} people-search sites it can read today: ${audit.list}. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you. The other ${audit.notScanned} sites in the catalog are named in your report as not scanned.`,
+    b: `As soon as you give your name and where you live, Sepia runs a free check. It searches ${audit.count} people-search sites: ${audit.list}. A site that turns the search away is shown as could not be read. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you. The other ${audit.notScanned} sites in the catalog are named in your report as not scanned.`,
     m: '$0 · no card',
   },
   {
@@ -77,7 +77,7 @@ const finalDay = timeline[timeline.length - 1]!
 const subject = firstLetter.subject
 ---
 
-<Base tagline="Stop being sold by data brokers" description={`Data brokers sell your name, address and phone number. Check ${audit.count} people-search sites with a free audit, then let Sepia Privacy write to the brokers on its list and follow up on each request.`} jsonLd={jsonLd}>
+<Base tagline="Stop being sold by data brokers" description={`Data brokers sell your name, address and phone number. Search ${audit.count} people-search sites with a free audit, then let Sepia Privacy write to the brokers on its list and follow up on each request.`} jsonLd={jsonLd}>
   <!-- Hero: the data globe, the ink, and the paper disc that opens onto the registry. -->
   <section class="hero" data-hero aria-labelledby="hero-h">
     <div class="hero__stage" data-stage>
@@ -113,9 +113,9 @@ const subject = firstLetter.subject
         <span class="reveal__disc" data-disc aria-hidden="true"></span>
         <div class="reveal__in" data-reveal-in>
           <div class="reveal__main">
-            <p class="label label--lg">What brokers admit · California Delete Act reports, synced {registry.syncedLabel}</p>
+            <p class="label label--lg">What brokers admit · California’s data broker registry, synced {registry.syncedLabel}</p>
             <p class="reveal__big num" data-big={registry.denied} aria-describedby="big-cap">{fmt(registry.denied)}</p>
-            <p id="big-cap" class="reveal__cap">deletion requests that data brokers reported denying in their latest filings. A denial can mean a refusal, or a request the broker said it could not verify. <span>California makes registered brokers publish these numbers under the 2023 Delete Act. These are the brokers’ own figures.</span></p>
+            <p id="big-cap" class="reveal__cap">deletion requests that data brokers reported denying in their latest filings. A denial can mean a refusal, or a request the broker said it could not verify. <span>California’s data broker registry publishes these figures. They are the brokers’ own.</span></p>
             <dl class="reveal__facts label">
               <div><dt>Received</dt><dd class="num">{fmt(registry.requests)}</dd></div>
               <div><dt>Registered brokers</dt><dd class="num">{fmt(registry.brokers)}</dd></div>
@@ -219,7 +219,7 @@ const subject = firstLetter.subject
   <section id="pricing" class="price ink" aria-labelledby="price-h">
     <div class="wrap">
       <div class="price__head">
-        <h2 id="price-h" class="h2">Check {audit.count} people-search sites, free.<br />Then Sepia writes to the brokers.</h2>
+        <h2 id="price-h" class="h2">Search {audit.count} people-search sites, free.<br />Then Sepia writes to the brokers.</h2>
         <a class="arrow-link" href="/pricing">Every feature, plan by plan</a>
       </div>
       <PlanGrid />
@@ -253,7 +253,7 @@ const subject = firstLetter.subject
     <div class="final__in">
       <p class="label label--lg">{coverage.label} companies · one agent · a letter to each</p>
       <h2 id="final-h" class="final__h">Be hard to find.</h2>
-      <p class="lede">{WAITLIST ? 'Sepia is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `Start with the free audit of ${audit.count} people-search sites. See what it finds, with screenshots, before you pay anything.`}</p>
+      <p class="lede">{WAITLIST ? 'Sepia is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `Start with the free audit. It searches ${audit.count} people-search sites. See what it finds, with screenshots, before you pay anything.`}</p>
       <div class="final__acts">
         <a class="btn btn--paper" {...cta('site-final')}>{ctaLabel('Run free audit')}</a>
         <a class="btn btn--ghost" href="/pricing">See plans</a>

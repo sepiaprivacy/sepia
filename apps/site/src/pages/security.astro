@@ -13,7 +13,7 @@ const stored = [
   { what: 'Letters, broker replies, raw email', why: 'Your record, and how the agent knows what happened.' },
   { what: 'Screenshots of search results, listings and form attempts', why: 'Your record of what was found and what was sent. They can show other people with a similar name.' },
   { what: 'Your signed authorization: the name you typed, the time, the version, your IP address and browser', why: 'Proof that you allowed Sepia to act for you.' },
-  { what: 'Your sign-in email, and sign-in sessions with IP address and browser', why: 'To sign you in and keep your account secure.' },
+  { what: 'Your sign-in email, and for each sign-in session a device label such as “Chrome on Mac” and the network part of the IP address', why: 'To sign you in and keep your account secure.' },
 ]
 const notStored = ['Driver’s license, passport or any ID document', 'Social Security number', 'Selfies or photos of you', 'Your bank or card details (payments go to the payment company)', 'Your everyday email inbox: we never connect to it']
 ---
@@ -77,7 +77,7 @@ const notStored = ['Driver’s license, passport or any ID document', 'Social Se
     <section class="blk" aria-labelledby="leave">
       <div class="blk__h"><h2 id="leave" class="h2">Take it with you, or erase it</h2></div>
       <dl class="trio">
-        <div><dt class="label label--lg">Export</dt><dd>Download your profile, requests, letters, replies, form screenshots and people-search listings as one archive. It does not yet include people-search screenshots, your sign-in sessions or your plan details.</dd></div>
+        <div><dt class="label label--lg">Export</dt><dd>Download one archive: your sign-in and devices, your plan, your profile and emails, the authorization as signed, every request with its history, every letter and reply, every screenshot, the people-search results, tasks and activity. It leaves out four internal records: what the AI work for your account cost us, which agent runs an operator hold put aside, the ids of payment notices already processed, and the scrambled record of a private link sent to an adult you manage.</dd></div>
         <div><dt class="label label--lg">Pause</dt><dd>One tap stops the agent. Nothing is sent until you resume.</dd></div>
         <div><dt class="label label--lg">Delete</dt><dd>Deleting your account deletes your profile, mailbox, letters, replies and screenshots from Sepia. Backups expire within about 30 days. It cannot recall letters already sent, and the companies above keep their own records for their own retention periods.</dd></div>
       </dl>

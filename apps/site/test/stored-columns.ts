@@ -12,7 +12,6 @@ export const ENCRYPTED: Record<string, { file: string; proof: RegExp; page: RegE
   'customers.legalName': { file: 'packages/db/src/store.ts', proof: /set\.legalName = enc\(/, page: /legal name, city and state/ },
   'customers.city': { file: 'packages/db/src/store.ts', proof: /set\.city = enc\(/, page: /legal name, city and state/ },
   'customers.region': { file: 'packages/db/src/store.ts', proof: /set\.region = enc\(/, page: /legal name, city and state/ },
-  'customers.phone': { file: 'packages/db/src/store.ts', proof: /set\.phone = enc\(/, page: /phone numbers/ },
   'messages.subject': { file: 'packages/db/src/store.ts', proof: /subject: cipher\.encrypt\(/, page: /subject and text of every letter/ },
   'messages.text': { file: 'packages/db/src/store.ts', proof: /text: cipher\.encrypt\(/, page: /subject and text of every letter/ },
   'messages.quote': { file: 'packages/db/src/store.ts', proof: /quote: enc\(/, page: /line the agent quoted/ },

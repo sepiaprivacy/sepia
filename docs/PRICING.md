@@ -13,21 +13,20 @@ account): [billing.md](billing.md). Store product ids: `sepia_yearly`, `sepia_mo
 
 | Plan | Price | Who it's for |
 |---|---|---|
-| **Free audit** | $0, no card | A check of the people-search sites Sepia can read with plain code, with screenshots |
+| **Free audit** | $0, no card | A search of the people-search sites Sepia can search with plain code, with screenshots |
 | **Sepia Privacy** | **$69/year** or $8/month | Letters to the brokers on Sepia's list and follow-up, for one person |
 | **Sepia Family** | **$149/year** or $15/month | Everything in Sepia Privacy, up to 4 people |
 | **Self-hosted** | Free, open source | The whole product on your own machine, with your own mailbox and OpenRouter key |
 
 ## What each plan includes
 
-✓ included, — not included, a word in a cell is a note. *(soon)* is not built yet, or built and not switched on for
-the hosted service. The two people-search opt-out rows are the second kind: the code exists, and the hosted default
-`PEOPLE_SEARCH_MODE` is `dry_run`, which submits nothing. They lose *(soon)* in the commit that makes `approve` the
-hosted default; the honesty test fails if the flag comes off while the default is still `dry_run`.
+✓ included, — not included, a word in a cell is a note. *(soon)* is not built yet. The people-search opt-out rows
+are built and in testing: on the hosted service the default `PEOPLE_SEARCH_MODE` is `approve`, so you confirm a
+listing is you and Sepia then submits the opt-out.
 
 | Feature | Free | Sepia | Family | Self-hosted |
 |---|---|---|---|---|
-| Audit of the people-search sites Sepia can read with plain code | ✓ | ✓ | ✓ | ✓ |
+| Audit of the people-search sites Sepia can search with plain code | ✓ | ✓ | ✓ | ✓ |
 | A screenshot of up to 3 listings per site that may be you | ✓ | ✓ | ✓ | ✓ |
 | Every site named in your report, including the ones not scanned | ✓ | ✓ | ✓ | ✓ |
 | Search of the other people-search sites in the catalog | — | in testing | in testing | in testing |
@@ -58,6 +57,7 @@ pricing page (`LIMITS` in `plans.ts`; the honesty test holds this copy and those
 - It cannot promise to get through a site’s human check (CAPTCHA). When a check stops a form, the attempt is recorded and tried again later.
 - It does not file regulator complaints. You file them yourself.
 - It does not ask a broker again once that broker has answered. Only people-search sites are re-checked each month.
+- It works within a limit on AI use per person. If your account reaches it, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.
 - It cannot finish an opt-out that needs a phone call, a text message or an account on the site.
 - There are no iPhone or Android apps yet. The web app works in a phone browser.
 

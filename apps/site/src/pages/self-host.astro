@@ -11,7 +11,7 @@ const single = PLANS.find((p) => p.id === 'sepia')!
 
 const steps = [
   { t: 'Make a mailbox just for this', b: 'A new address at Gmail, Fastmail or iCloud, with an app password. Brokers will write to it, so keep it out of your personal inbox.' },
-  { t: 'Choose a model', b: 'An OpenRouter key with a spending limit you set, or your own model server such as Ollama. A local model keeps every model call on your computer, and gets less done: it is experimental. We have not measured what a typical month costs yet. By default Sepia stops at $3 of model calls in any 30 days; you can raise that limit. The people-search audit alone runs without a key.' },
+  { t: 'Choose a model', b: 'An OpenRouter key with a spending limit you set, or your own model server such as Ollama. A local model keeps every model call on your computer, and gets less done: it is experimental. We have not measured what a typical month costs yet. By default Sepia stops AI work at $3 of model calls in any 30 days and $25 in any 365 days; you can change both limits.' },
   { t: 'Clone and start', b: 'The first run creates your settings file with fresh secrets and tells you what’s missing. Fill it in and run the same command again.' },
   { t: 'Open the app', b: 'The web app runs on your machine at localhost:8081. The setup steps are the same as the hosted version, without sign-in or the authorization page.' },
 ]
@@ -65,7 +65,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
         <h3>What still leaves your computer</h3>
         <p>Your requests go to the brokers, and your name is searched on people-search sites. Unless you use a local model, broker replies, your details and images of web pages go to OpenRouter and the company behind the model you pick. Nothing goes to us.</p>
         <h3>What works out of the box, and what does not</h3>
-        <p><strong>Letters and replies</strong> work once your mailbox and model are set. <strong>The people-search audit</strong> reads {audit.count} sites with plain code, but most of those sites turn away the browser inside Docker. To read them, run the browser service on your own computer with a visible browser, and pass each site’s human check yourself when one appears. The guide says how.</p>
+        <p><strong>Letters and replies</strong> work once your mailbox and model are set. <strong>The people-search audit</strong> searches {audit.count} sites with plain code, but most of those sites turn away the browser inside Docker. To read them, run the browser service on your own computer with a visible browser, and pass each site’s human check yourself when one appears. The guide says how.</p>
         <p><strong>People-search opt-outs</strong> follow <code>PEOPLE_SEARCH_MODE</code> in your <code>.env</code>: <code>dry_run</code> searches and plans but submits nothing, <code>approve</code> submits only the listings you confirmed. Check which one your file has. Opt-outs and broker web forms are in testing and will fail on some sites. Nothing has run start to finish against real brokers yet, so we can’t tell you a success rate.</p>
         <p>If you would rather not run Docker, the hosted plan is {single.price.replace('/year', ' a year')}: <a href="/pricing">see plans</a>.</p>
         <h3>The license, and the name</h3>
@@ -76,7 +76,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
     </section>
   </div>
 
-  <Cta title="Rather not run Docker?" body={WAITLIST ? 'We plan to open the hosted version in early 2027 and to email you once when sign-ups open.' : `The hosted audit is free and reads ${audit.count} people-search sites, with screenshots.`} secondary={{ href: REPO_URL, label: 'GitHub' }} />
+  <Cta title="Rather not run Docker?" body={WAITLIST ? 'We plan to open the hosted version in early 2027 and to email you once when sign-ups open.' : `The hosted audit is free and searches ${audit.count} people-search sites, with screenshots of what it finds.`} secondary={{ href: REPO_URL, label: 'GitHub' }} />
 </Base>
 
 <style>

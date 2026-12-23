@@ -28,7 +28,8 @@ Read this before you rely on it.
 - A deadline engine: reminders and follow-ups on the dates the laws set.
 - A browser agent for broker web forms, limited to the broker's own site and to the values it was given.
 - A people-search audit (which sites list you) and opt-outs for those sites.
-- The app for iPhone, Android and web; households; data export; account deletion.
+- A web app (the same Expo code targets iPhone and Android; no store apps yet, and the screens are type-checked,
+  not yet run on a device); households; data export; account deletion.
 - Self-hosting with Docker: one person, own mailbox over SMTP and IMAP, OpenRouter or any OpenAI-compatible model
   server.
 
@@ -43,8 +44,9 @@ Read this before you rely on it.
 
 - Many people-search sites turn away an automated browser. From the Docker browser, the code-only audit read 1 of 7
   sites in our own test. A browser on your own computer does better (docs/self-host.md).
-- Some broker forms stop an automated browser with a human check. When the agent cannot finish a form, it asks
-  the person.
+- Some broker forms stop an automated browser with a human check. When the agent cannot finish a form, the request
+  goes on by letter where the broker has an address, and otherwise onto the operator's list. People-search opt-outs
+  that need a phone call or an account are handed to the person.
 - Self-hosting is for one person per install, web app only, and a local model is experimental.
 - The hosted service is not open for sign-ups yet.
 

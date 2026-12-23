@@ -57,11 +57,11 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li><strong>Postmark:</strong> every email we send, with its content. That is the letters to brokers (your name, city and the email addresses in them) and the emails to you (sign-in links, confirmations, invitations).</li>
     <li><strong>Amazon Web Services:</strong> hosting, the database, file storage, backups, receiving email at your Sepia mailbox, and the remote browser that opens broker and people-search sites. Everything we store is on its servers.</li>
     <li><strong>RevenueCat, with Stripe on the web and Apple or Google in their stores:</strong> subscriptions. We give RevenueCat a random account id, not your name or email. The payment company you pay gets your payment details directly from you.</li>
-    <li><strong>Expo, with Apple and Google:</strong> phone notifications, if you turn them on. A notification carries the title and the first part of the card it is about, which can include a listing’s name, age and city.</li>
+    <li><strong>Expo, with Apple and Google:</strong> phone notifications, if you turn them on. A notification carries one fixed line saying something needs you, and ids the app uses to open the right card. Never what the card says.</li>
     <li><strong>Google:</strong> sign-in, if you choose it.</li>
     <li><strong>Our own email provider:</strong> what you write to us when you email support.</li>
   </ul>
-  <p><strong>Your household.</strong> Members of a household can see each other’s names. Owners and admins can also see each member’s progress totals. They can open the full profile only of a dependent they manage. Other adults’ letters, replies and details stay private to them.</p>
+  <p><strong>Your household.</strong> The owner and admins of a household see each member’s name and progress totals. Other members do not. Owners and admins can open the full profile only of a dependent they manage. Other adults’ letters, replies and details stay private to them.</p>
   <p><strong>Regulators.</strong> We do not send your information to a regulator. If you complain about a broker, you file the complaint yourself{packetSoon() ? '' : ', using the packet we prepare for you'}.</p>
   <p><strong>Legal and business reasons.</strong> We may disclose information when the law requires it, to protect people’s rights or safety, or to a successor if the business is reorganised or sold.</p>
   <p><strong>Never sold.</strong> {who} does not sell personal information collected through Sepia, and does not share it for advertising. This commitment stays with the information. It survives any later change to this policy, and it binds anyone who takes over the service. Changing it for information already collected would need your fresh, explicit consent.</p>
@@ -71,9 +71,9 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
 
   <h2>7. How long we keep it</h2>
   <ul>
-    <li><strong>While you have an account,</strong> we keep your profile, requests and evidence so we can follow up and spot listings that return. That includes listings and screenshots that turned out to be someone else with a similar name: we keep those too, so we do not ask you about them again.</li>
+    <li><strong>While you have an account,</strong> we keep your profile, requests and evidence so we can follow up and spot listings that return. A listing you say is not you is emptied at once, with its screenshot. Only a scrambled record that cannot be read back is kept, so we do not ask you about it again.</li>
     <li><strong>When you delete your account,</strong> we delete your profile, requests, letters, replies, screenshots and sign-in sessions from the live service.</li>
-    <li><strong>Database backups</strong> expire within about 30 days. Original copies of email that arrived at your Sepia mailbox expire from our mail-receiving storage within about 90 days of arrival.</li>
+    <li><strong>Database backups</strong> expire within about 30 days. The original copy of an email that arrives at your Sepia mailbox is deleted from our mail-receiving storage as soon as we have stored the message under our own key, usually within seconds. One we could not read or handle is deleted by a storage rule after 7 days.</li>
     <li><strong>What remains after that:</strong> a scrambled, one-way record of your Sepia mailbox address for up to a year, so it is never given to someone else; a count of what was deleted; and billing, support or legal records we need to keep.</li>
     <li><strong>What our providers keep:</strong> deleting your account does not delete the records our providers hold. Postmark keeps sent email for its own retention period, AI providers may keep requests under their own terms, and the payment companies keep purchase records.</li>
     <li><strong>If a dependent is removed</strong> from a household without being deleted, their agent stops but their data is kept until deletion is requested. The app offers permanent deletion, or you can email us.</li>

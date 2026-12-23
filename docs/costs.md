@@ -51,7 +51,7 @@ Volumes are for one person in California, first year.
 | People-search search read by plain code | The 7 sites of the free audit | $0 in model calls. **Measured** 2026-12-22. Cloud browser time: **not measured** | Partly |
 | A full paid scan | 43 sites, a second try on failure | $0 to about $5. **Computed** from the one $0.06 measurement, not measured as a whole | No. Ledger kind `scan` |
 | Listing research (telling namesakes apart) | Once per scan when listings are unclear | Capped at $0.01 a scan (`LISTING_RESEARCH_MAX_COST_USD`). **By design** | No. Ledger kind `research` |
-| People-search opt-outs | One per listing confirmed, two tries a round, three rounds | Same browser model as forms. **Not measured** | No. Ledger kind `opt_out` |
+| People-search opt-outs | One per listing confirmed, two tries a round, four rounds (1, 3 and 7 days apart) | Same browser model as forms. **Not measured** | No. Ledger kind `opt_out` |
 | Files (raw mail, screenshots) | **Assumed**: tens of megabytes | S3: $0.023 per GB a month. **List price** | No |
 
 What this table does not support: any figure for "cost per customer". The earlier version of this page said $1 to

@@ -7,7 +7,39 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ## Unreleased
 
-Nothing yet.
+### Changed
+
+- **First letters go out by code.** The day's letters are sent at the start of every agent turn, before any model
+  runs. A model that answers in words and calls no tool (a small local one, say) no longer leaves you without
+  letters.
+- **A people-search opt-out that keeps failing waits days, not hours.** It is tried again after 1, 3 and 7 days and
+  then marked as failed. It no longer becomes a "do it yourself" card.
+- **A profile has no phone number.** `POST /api/profile` no longer takes `phone`, and the `customers.phone` column
+  is dropped by the migration. No letter and no search ever carries one. Phone numbers you add for matching your
+  listings are kept as before and never leave your computer or the server.
+- **"Other names" must be your own.** Outside self mode an other name has to share your first name or your surname,
+  and each one counts against the account's yearly limit of searched names.
+- `ops encrypt-existing` also shortens what old sign-in sessions hold (a device label and the network part of the
+  IP address), and no longer overwrites a row that changed while it ran.
+
+### Fixed
+
+- A listing address Sepia already knew is no longer trusted when it shows a different person: you are asked again,
+  and nothing is sent on the old approval.
+- A reply held until its sender is checked no longer leads to a reminder, a final notice or a complaint packet.
+- A reminder sent through a broker's web form no longer restarts the whole response period, and says in the form
+  that it is a reminder.
+- A complaint packet for a broker reached only through its web form says what was submitted and when. It no longer
+  claims "a reminder and a final notice".
+- A plan that ends at its normal expiry is now announced in the feed and by email.
+- A confirmation link that simply confirms is counted again (the browser service now reports the page it read).
+
+### For operators
+
+- The health check also emails when requests sit on the stuck list, replies wait for a sender decision, or
+  people-search opt-outs were given up on, for three days or more.
+- New commands: `people-search retry <site id>`, `ops clear-stop <profile id>`.
+- This update has a database migration: run `pnpm --filter @sepia/api migrate` after updating.
 
 ## 0.1.0
 

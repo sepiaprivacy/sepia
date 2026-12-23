@@ -316,11 +316,14 @@ until this is run, once, after the deploy (it can run while the API is up, and r
 
 ```sh
 dc exec -T api pnpm -s --filter @sepia/api ops encrypt-existing
-# {"tasks":12,"events":340,"formRuns":8,"messages":51,"authorizations":3}   rows changed, by table
+# {"tasks":12,"events":340,"formRuns":8,"messages":51,"authorizations":3,"sessions":4}   rows changed, by table
 ```
 
 It covers cards (title, text, answer), activity lines and their data, form-run notes and final addresses, message
-sender, recipient, subject, text and quote, and the authorization's signed name, IP address and browser. Backups
+sender, recipient, subject, text and quote, and the authorization's signed name, IP address and browser. It also
+shortens sign-in sessions created before the API did that itself: the full IP address becomes its network part and
+the browser's own string a label such as "Chrome on Mac". Every write is "only if the row still holds what was
+read", so a person who withdraws an authorization or answers a card while it runs keeps what they did. Backups
 taken before it ran still hold the readable rows until they expire.
 
 ## When something is wrong
@@ -330,8 +333,11 @@ sign-in links) when something is wrong: once when a problem starts, again every 
 when everything is fine again. It reports: background jobs that failed for good or hang; the daily run not
 happening; model errors (key, credit, provider); letters that failed to send; an AI spend cap reached; a run of
 errors in the API log; no inbound mail or no delivery reports arriving; a failed or missing backup; the browser
-service not answering; the disk filling up; and the hold switch still being on. Alerts carry counts, queue names
-and times, never a customer.
+service not answering; the disk filling up; the hold switch still being on; and what waits on you for three days
+or more: requests on the stuck list (`removals stuck`), broker replies held until you approve or reject their
+sender (`removals senders`), and people-search opt-outs Sepia gave up on (`removals`, then `people-search retry
+<site id>` after a fix). Nothing else moves those, and their customers were told it is on our list. Alerts carry
+counts, queue names and times, never a customer.
 
 ```sh
 dc exec -T api pnpm -s --filter @sepia/api ops status     # what the check sees right now

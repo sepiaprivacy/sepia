@@ -1,10 +1,10 @@
 ---
 id: 2026-12-what-your-agent-does
 subject: What happens after your free audit
-preheader: The audit checks the sites Sepia can read. Here is what a plan adds.
+preheader: The audit searches a few people-search sites. Here is what a plan adds.
 segment: free_not_upgraded
 ---
-Thanks for trying Sepia. Your free audit checked the people-search sites Sepia can read. Here is what happens if you let your agent take it from there.
+Thanks for trying Sepia. Your free audit searched the people-search sites Sepia can search with plain code. Here is what happens if you let your agent take it from there.
 
 ## What your agent does
 
