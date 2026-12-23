@@ -67,7 +67,7 @@ _BY_NAME = {name.lower(): code for code, name in STATE_NAMES.items()}
 _PLACE = re.compile(r"\b([A-Z][A-Za-z.'-]+(?: [A-Z][A-Za-z.'-]+){0,3}),\s*(" + '|'.join([*STATE_NAMES, *STATE_NAMES.values()]) + r')\b')
 _RELATIVES = re.compile(r'(?:may be related to|related to|relatives?|associates?|family)\s*:?\s*([^\n]*(?:\n[^\n:]{3,60}){0,4})', re.I)
 # A button's label right after the relatives ("View Details") has the shape of a name.
-_BUTTON = re.compile(r'\b(?:view|details?|see|show|more|open|full|report|profile|records?|background|address(?:es)?|phone)\b', re.I)
+_BUTTON = re.compile(r'^(?:view|see|show|open|get)\b|\b(?:details|report|profile|records?)$', re.I)
 _PERSON = re.compile(r"[A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'.-]*){1,3}")
 # Words that join two people or start a sentence: never a middle name.
 _NOT_A_NAME = r'(?!(?:and|or|of|the|to|is|in|at|on|for|with|aka|age|aged|related|lives|lived|from|born)\b)'
