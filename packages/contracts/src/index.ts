@@ -1026,20 +1026,28 @@ export const PEOPLE_SEARCH_ROUTES = {
 /** RevenueCat entitlement identifiers. Family products grant both, so anything that checks `sepia` passes for Family. */
 export const ENTITLEMENTS = { sepia: 'sepia', family: 'family' } as const
 
-/** Store product ids. Google Play shows them as `<subscription>:<base plan>`, e.g. `sepia:yearly` (docs/billing.md). */
+/**
+ * Store product ids: the ones Sepia sells, yearly plans only. Google Play shows them as `<subscription>:<base plan>`,
+ * e.g. `sepia:yearly` (docs/billing.md).
+ */
 export const PRODUCTS = {
-  sepia: { yearly: 'sepia_yearly', monthly: 'sepia_monthly' },
-  family: { yearly: 'family_yearly', monthly: 'family_monthly' },
+  sepia: { yearly: 'sepia_yearly' },
+  family: { yearly: 'family_yearly' },
 } as const
 
 export type BillingMode = 'beta' | 'live'
 export type PaidPlan = 'sepia' | 'family'
+/**
+ * How a plan is paid. Only `yearly` is sold. `monthly` stays so that a monthly purchase that arrives anyway (an old
+ * product, a mistake in a store) is recognised and works at the slower pace (docs/billing.md, "Pacing").
+ */
 export type BillingPeriod = 'monthly' | 'yearly'
 
 /**
  * The plan and period of a store product (or RevenueCat package) id. Accepts the ids in docs/billing.md on every
  * store: `sepia_yearly` (App Store, Web Billing), `sepia:yearly` (Google Play subscription + base plan), and close
- * variants (`family-monthly`, `sepia_annual`, `com.sepiaprivacy.family.yearly`).
+ * variants (`sepia_annual`, `com.sepiaprivacy.family.yearly`). A monthly id (`family-monthly`) is read too, though no
+ * such product is sold.
  */
 export function productPlan(productId: string | null | undefined): { plan: PaidPlan; period: BillingPeriod | null } | null {
   if (!productId) return null
