@@ -3,6 +3,7 @@ import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import Sheet from '../components/Sheet.astro'
 import Cta from '../components/Cta.astro'
+import Toc from '../components/Toc.astro'
 import { LIMITS, optOutsSoon } from '@sepia/brand'
 import { LAWS, REMINDER_GRACE_DAYS, NOTICE_GRACE_DAYS } from '@sepia/core'
 import { coverage } from '../lib/registry'
@@ -53,18 +54,15 @@ const never = [
 
 const toc = [
   ['authorize', 'Authorization'], ['mailbox', 'Your mailbox'], ['audit', 'The audit'], ['letters', 'The letters'], ['clock', 'The clock'],
-  ['replies', 'Replies'], ['forms', 'Web forms'], ['escalation', 'Complaints'], ['stay', 'Checking again'], ['limits', 'What it can’t do yet'], ['never', 'Never'],
-]
+  ['replies', 'Replies'], ['forms', 'Web forms'], ['escalation', 'Complaints'], ['stay', 'Checking again'], ['limits', 'What it can’t do yet'], ['never', 'What it never does'],
+].map(([id, label]) => ({ id: id!, label: label! }))
 ---
 
 <Base title="How data broker removal works" og="how-it-works" description={`How Sepia Privacy asks data brokers to delete you: a free audit that searches ${audit.count} people-search sites, letters from a private mailbox, a deadline on every request, and a plain list of what it cannot do yet.`}>
-  <PageHead label="How it works" shape="envelope" title="Letters, replies, deadlines. Every step on record." lede="Sepia is an agent with one job, asking the companies that sell your data to delete it, and a short list of allowed moves. Here is every step, what it does at each, what is still in testing, and what it will never do." />
+  <PageHead shape="envelope" title="Letters, replies, deadlines. Every step on record." lede="Sepia is an agent with one job, asking the companies that sell your data to delete it, and a short list of allowed moves. Here is every step, what it does at each, what is still in testing, and what it will never do." />
 
   <div class="wrap doc">
-    <nav class="toc" aria-label="On this page">
-      <p class="label toc__h">On this page</p>
-      <ol>{toc.map(([id, t]) => <li><a class="label" href={`#${id}`}>{t}</a></li>)}</ol>
-    </nav>
+    <Toc items={toc} />
 
     <article class="doc__body">
       <section id="authorize" class="s">
@@ -101,7 +99,7 @@ const toc = [
           <p>Up to {LETTERS_PER_DAY} first letters go out per person per day, people-search sites and the most-requested brokers first, so the first letters take about {weeksToWriteAll} weeks. The hosted service starts slower than that while its sending domain is new.</p>
         </div>
         <div class="laws">
-          <p class="label laws__h">The laws the letters name · {usStates.length} US states + {abroad.length} more</p>
+          <h3 class="s__sub">The laws the letters name: {usStates.length} US states and {abroad.length} more</h3>
           <ul>
             {laws.map((l) => <li><span>{l.place}</span><span class="label">{l.short}</span><span class="label laws__d">{l.responseDays} days</span></li>)}
           </ul>
@@ -115,7 +113,7 @@ const toc = [
         <figure class="bar" aria-label={`Timeline: letter sent on day 0, deadline on day ${ca.responseDays}, final notice on day ${reminderDay + REMINDER_GRACE_DAYS}, complaint packet on day ${total}.`}>
           <div class="bar__track" aria-hidden="true">
             {clock.map((c, i) => (
-              <div class="bar__seg" style={`flex:${i === 0 ? 0 : c.day - clock[i - 1]!.day}`}>
+              <div class="bar__seg" style={`--span:${i === 0 ? 0 : c.day - clock[i - 1]!.day}`}>
                 <span class="bar__tick"></span>
                 <span class="label bar__d">Day {c.day}</span>
                 <span class="bar__l">{c.label}</span>
@@ -125,7 +123,7 @@ const toc = [
           <figcaption class="fine">For a California request. The reminder goes out the day after the deadline; each later step only happens if the broker still hasn’t answered.</figcaption>
         </figure>
         <div class="doc__letter">
-          <p class="label">The reminder, as sent · first letter {sentLabel}</p>
+          <h3 class="s__sub">The reminder, as sent after a first letter on {sentLabel}</h3>
           <Sheet letter={reminderLetter} date={timeline.find((t) => t.kind === 'reminder')!.date + ', 2026'} refText={REF} />
         </div>
       </section>
@@ -137,7 +135,7 @@ const toc = [
       </section>
 
       <section id="forms" class="s">
-        <h2 class="s__h">Web forms <span class="label">in testing</span></h2>
+        <h2 class="s__h">Web forms, in testing</h2>
         <div class="prose">
           <p>Some brokers take requests only through a web form, and most people-search sites take opt-outs only through theirs. Sepia has a browser agent that opens the form, fills it with values from your profile and saves a screenshot. It cannot upload files. It may tick a box such as “I am authorized to act for this person” or “I agree to the privacy policy”, and nothing that would be untrue.</p>
           <p>This part is built and in testing. It has not yet been proven on enough real sites to promise a result, and many sites block automated browsers or put a human check (CAPTCHA) in the way. Sepia cannot promise to get through one. When a form fails, the attempt is recorded with what happened, tried again later, and tracked so we can fix it. Your request page shows the reason, and where the broker has an address the request goes on by letter.</p>
@@ -162,12 +160,12 @@ const toc = [
 
       <section id="limits" class="s">
         <h2 class="s__h">What Sepia can’t do yet</h2>
-        <ul class="limits">{LIMITS.map((l) => <li>{l}</li>)}</ul>
+        <ul class="rules">{LIMITS.map((l) => <li>{l}</li>)}</ul>
       </section>
 
       <section id="never" class="s s--never ink">
         <h2 class="s__h">What the agent will never do</h2>
-        <ul class="never">{never.map((n) => <li>{n}</li>)}</ul>
+        <ul class="rules">{never.map((n) => <li>{n}</li>)}</ul>
       </section>
     </article>
   </div>
@@ -176,58 +174,47 @@ const toc = [
 </Base>
 
 <style>
-  .doc { display: grid; gap: 40px; padding-block: 64px 96px; }
-  .toc__h { color: var(--faint); margin-bottom: 12px; }
-  .toc ol { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
-  .toc a { display: inline-flex; align-items: center; height: 44px; padding: 0 10px; border-radius: 4px; background: var(--paper-2); text-decoration: none; }
-  .toc a:hover { background: var(--paper-3); }
+  .doc { display: grid; gap: 56px; padding-block: 48px 96px; }
   .doc__body { display: grid; gap: clamp(64px, 9vw, 112px); min-width: 0; }
   .s { scroll-margin-top: 120px; display: grid; gap: 20px; max-width: 760px; }
-  .s__h { font-size: clamp(1.625rem, 1.3rem + 1vw, 2.125rem); font-weight: 500; letter-spacing: -0.02em; line-height: 1.1; }
-  @media (min-width: 1000px) {
-    .doc { grid-template-columns: 220px 1fr; gap: 80px; }
-    .toc { position: sticky; top: 124px; align-self: start; }
-    .toc ol { display: grid; gap: 2px; }
-    .toc a { background: none; padding: 0; height: 28px; color: var(--muted); }
-    .toc a:hover { color: var(--ink); background: none; }
-  }
+  .s__h { font-size: clamp(1.625rem, 1.3rem + 1vw, 2.125rem); font-weight: 500; letter-spacing: -0.02em; line-height: 1.1; text-wrap: balance; }
+  .s__sub { font-size: 1.0625rem; font-weight: 500; letter-spacing: -0.01em; text-wrap: pretty; }
+  @media (min-width: 1000px) { .doc { grid-template-columns: 220px 1fr; gap: 80px; } }
 
   .laws { margin-top: 12px; }
-  .laws__h { color: var(--faint); }
   .laws ul { list-style: none; columns: 1; column-gap: 40px; margin-block: 14px; }
-  .laws li { display: grid; grid-template-columns: 1fr 76px 60px; gap: 8px; padding: 8px 0; border-top: 1px dashed var(--line); break-inside: avoid; font-size: 0.9375rem; align-items: baseline; }
+  .laws li { display: grid; grid-template-columns: 1fr 76px 60px; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); break-inside: avoid; font-size: 0.9375rem; align-items: baseline; }
   .laws__d { color: var(--faint); text-align: right; }
   @media (min-width: 720px) { .laws ul { columns: 2; } }
 
-  .bar { margin: 16px 0 0; }
-  .bar__track { display: flex; padding: 40px 0 56px; position: relative; }
-  .bar__track::before { content: ''; position: absolute; left: 0; right: 0; top: 40px; height: 1px; background: var(--ink); }
-  .bar__seg { position: relative; min-width: 0; }
-  .bar__seg:first-child { width: 0; }
-  .bar__tick { position: absolute; right: -4px; top: -4px; width: 9px; height: 9px; border-radius: 50%; background: var(--paper); box-shadow: 0 0 0 1px var(--ink); }
+  /* The clock: a list down a rail on phones, a line drawn to scale where there is room for its labels. */
+  .bar { margin: 12px 0 0; }
+  .bar__track { position: relative; display: grid; gap: 14px; padding: 4px 0 20px 24px; }
+  .bar__track::before { content: ''; position: absolute; left: 4px; top: 14px; bottom: 30px; width: 1px; background: var(--ink); }
+  .bar__seg { position: relative; display: grid; grid-template-columns: 72px 1fr; align-items: baseline; }
+  .bar__tick { position: absolute; left: -24px; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--paper); box-shadow: 0 0 0 1px var(--ink); }
   .bar__seg:nth-child(2) .bar__tick { background: var(--sepia); box-shadow: 0 0 0 1px var(--sepia); }
-  .bar__d { position: absolute; right: 0; bottom: 14px; white-space: nowrap; color: var(--faint); transform: translateX(50%); }
-  .bar__l { position: absolute; right: 0; top: 16px; white-space: nowrap; font-size: 0.875rem; font-weight: 500; transform: translateX(50%); }
-  .bar__seg:first-child .bar__d, .bar__seg:first-child .bar__l { transform: none; right: auto; left: -4px; }
-  .bar__seg:last-child .bar__d, .bar__seg:last-child .bar__l { transform: none; }
-  .bar__seg:nth-child(3) .bar__l { top: 36px; }
-  .bar__track { padding-bottom: 76px; }
-  .doc__letter { display: grid; gap: 12px; margin-top: 8px; }
-  .doc__letter > .label { color: var(--faint); }
+  .bar__d { color: var(--faint); }
+  .bar__l { font-weight: 500; }
+  @media (min-width: 720px) {
+    .bar__track { display: flex; gap: 0; padding: 40px 0 68px; }
+    .bar__track::before { left: 0; right: 0; top: 40px; bottom: auto; width: auto; height: 1px; }
+    .bar__seg { display: block; flex: var(--span); min-width: 0; }
+    .bar__seg:first-child { width: 0; }
+    .bar__tick { left: auto; right: -4px; top: -4px; }
+    .bar__d, .bar__l { position: absolute; right: -4px; text-align: right; }
+    .bar__d { bottom: 14px; white-space: nowrap; }
+    .bar__l { top: 16px; font-size: 0.875rem; line-height: 1.3; width: min-content; }
+    .bar__seg:first-child .bar__d, .bar__seg:first-child .bar__l { right: auto; left: -4px; text-align: left; white-space: nowrap; }
+  }
+  .doc__letter { display: grid; gap: 14px; margin-top: 16px; }
 
   .replies { margin: 0; }
-  .replies div { display: grid; gap: 4px; padding: 16px 0; border-top: 1px dashed var(--line); }
+  .replies div { display: grid; gap: 4px; padding: 16px 0; border-top: 1px solid var(--line); }
   .replies dt { font-weight: 500; font-size: 1.0625rem; }
   .replies dd { margin: 0; color: var(--muted); }
   @media (min-width: 720px) { .replies div { grid-template-columns: 2fr 3fr; gap: 32px; } }
 
-  .s__h .label { color: var(--sepia); margin-left: 8px; vertical-align: middle; }
-  .limits { list-style: none; display: grid; gap: 0; }
-  .limits li { padding: 12px 0; border-top: 1px dashed var(--line); color: var(--muted); }
-
-  .s--never { padding: 32px 24px; border-radius: 8px; max-width: none; }
-  .never { list-style: none; display: grid; gap: 0; }
-  .never li { padding: 12px 0 12px 28px; position: relative; border-top: 1px solid var(--line-ink); color: var(--on-ink-muted); }
-  .never li::before { content: '×'; position: absolute; left: 2px; top: 11px; font-family: var(--f-mono); color: var(--sepia); filter: brightness(1.5); }
-  @media (min-width: 900px) { .s--never { padding: 40px; } }
+  .s--never { padding: 32px 24px 20px; border-radius: 8px; }
+  @media (min-width: 900px) { .s--never { padding: 40px 40px 28px; } }
 </style>
