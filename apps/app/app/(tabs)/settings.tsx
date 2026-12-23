@@ -25,7 +25,7 @@ import { placeFor } from '../../src/onboarding/places'
 import { clearAllOnboarding } from '../../src/onboarding/state'
 import { config, familiesEnabled } from '../../src/lib/config'
 import { noLettersEmailWarning } from '../../src/lib/format'
-import { householdLine } from '../../src/lib/words'
+import { AUDIT_ONLY_NOTE, householdLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { enablePush } from '../../src/lib/push'
 import { useTheme, type SchemePref } from '../../src/theme/ThemeProvider'
@@ -60,6 +60,7 @@ export default function Settings() {
   const revoked = customer?.authorizationRevokedAt != null
   const stopped = customer?.stoppedByPersonAt != null
   const hosted = config.mode !== 'self'
+  const auditOnly = me.data?.auditOnly === true
 
   const toggle = useMutation({
     mutationFn: (pause: boolean) => (pause ? api.pauseAgent() : api.resumeAgent()),
@@ -105,6 +106,11 @@ export default function Settings() {
         </Section>
       ) : null}
 
+      {auditOnly ? (
+        <Section title="Removal">
+          <Row icon="search-outline" label="Off: this is an audit" detail={AUDIT_ONLY_NOTE} />
+        </Section>
+      ) : (
       <Section title={viewingName ? `${viewingName}'s agent` : 'Your agent'}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
           <Ionicons name={paused ? 'pause-circle-outline' : 'play-circle-outline'} size={24} color={paused ? c.warn : c.group.removed} />
@@ -138,6 +144,7 @@ export default function Settings() {
         ) : null}
         {config.mode !== 'cloud' || config.mock ? <Button label="Run a turn now" variant="secondary" size="sm" icon="flash-outline" loading={runNow.isPending} disabled={revoked} onPress={() => runNow.mutate()} style={{ alignSelf: 'flex-start' }} /> : null}
       </Section>
+      )}
 
       {hosted ? (
         <Section title="Authorization">
@@ -159,6 +166,8 @@ export default function Settings() {
         </Section>
       ) : null}
 
+      {auditOnly ? null : (
+      <>
       <Section title="Privacy mailbox">
         <Row
           icon="mail-outline"
@@ -184,6 +193,8 @@ export default function Settings() {
         ) : null}
         <EmailList signInOffer={!viewingName} />
       </Section>
+      </>
+      )}
 
       <Section title="Details for people-search sites">
         {editDetails ? (

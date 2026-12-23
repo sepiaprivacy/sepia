@@ -68,10 +68,10 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
     <Step footer={<Cta label="Continue" disabled={!selected} loading={saving} onPress={onContinue} />}>
       <View style={{ gap: space.md }}>
         {who.dep ? <Headline text={`Where does ${who.first} live?`} highlight="live" /> : <Headline text="Where do you live?" highlight="live" />}
-        <Lead>Where {who.dep ? `${who.first} lives` : 'you live'} decides which privacy law the letters name, if Sepia has one on file. The place also helps find the right listings.</Lead>
+        <Lead>{ctl.auditOnly ? 'The place helps find the right listings. Sites that search by place get your city and state.' : <>Where {who.dep ? `${who.first} lives` : 'you live'} decides which privacy law the letters name, if Sepia has one on file. The place also helps find the right listings.</>}</Lead>
         <Disclosure field="jurisdiction" />
       </View>
-      {law ? (
+      {law && !ctl.auditOnly ? (
         <Reveal delay={0} key={law.id}>
           <View style={{ flexDirection: 'row', gap: space.md, alignItems: 'center', padding: space.lg, borderRadius: radius.lg, backgroundColor: c.brandSoft }}>
             <Ionicons name="shield-checkmark" size={26} color={c.brand} />

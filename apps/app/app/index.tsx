@@ -58,11 +58,12 @@ export default function Gate() {
   if (local === undefined) return <Loading label="Loading Sepia" />
   const kind = activeId && viewing?.kind === 'dependent' ? 'dependent' : 'self'
   const server = me.data?.customer?.onboardingStep ?? 'profile'
-  const saved = reconcile(local, server, kind)
+  const auditOnly = me.data?.auditOnly === true
+  const saved = reconcile(local, server, kind, auditOnly)
   // No name and place yet: setup starts.
   if (server === 'profile') return <Redirect href="/onboarding" />
   // Finished, unless this device is in the middle of the closing screens.
-  if (server === 'done') return <Redirect href={isFinishing(saved, kind) ? '/onboarding' : '/home'} />
+  if (server === 'done') return <Redirect href={isFinishing(saved, kind, auditOnly) ? '/onboarding' : '/home'} />
   // In between: a setup in progress on this device carries on. Otherwise (the free audit was kept, or this is another
   // device) the dashboard opens, with the audit and an offer to finish setting up removal.
   if (saved && !saved.completed && !saved.auditOnly) return <Redirect href="/onboarding" />

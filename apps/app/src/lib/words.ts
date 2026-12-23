@@ -51,6 +51,43 @@ export function listingBadge(l: { status: ListingStatus; verdict: PeopleSearchLi
 /** A site where all listings found were proven gone. It is not where the person is listed any more. */
 export const siteGone = (s: Pick<PeopleSearchSiteRow, 'listings'>): boolean => s.listings.length > 0 && s.listings.every((l) => l.status === 'removed')
 
+/** "Maybe you" listings shown per site before "Show more". They come strongest first from the API. */
+export const MAYBES_FIRST = 3
+
+/**
+ * A site's listings in two parts: what is shown at once and what waits behind "Show more". Only guesses nobody has
+ * answered are folded: the person's own listings and the likely ones are always in sight.
+ */
+export function foldListings<L extends { status: ListingStatus; verdict: PeopleSearchListing['verdict'] }>(listings: readonly L[]): { first: L[]; more: L[] } {
+  let maybes = 0
+  const first: L[] = []
+  const more: L[] = []
+  for (const l of listings) (l.status === 'found' && l.verdict === 'possible' && ++maybes > MAYBES_FIRST ? more : first).push(l)
+  return { first, more }
+}
+
+/** Unanswered guesses, over every site, from which on the report asks for more details first. */
+const MANY_MAYBES = 8
+
+/**
+ * Many people share the name, so the list of guesses is long: say what would shorten it. Null when there are few. Only
+ * what the matching really does is promised: a birth year rules listings out, the other details move the right ones up.
+ */
+export function tooManyMaybes(d: Pick<PeopleSearchReport, 'sites'>, hints: SearchHintsInput | undefined, name: string | null): string | null {
+  const n = d.sites.flatMap((s) => s.listings).filter((l) => l.status === 'found' && l.verdict === 'possible').length
+  if (n < MANY_MAYBES) return null
+  const [you, your] = name ? [name, `${name}'s`] : ['you', 'your']
+  const year = hints?.birthYear || hints?.birthDate ? null : `${your} birth year, which rules out people of another age`
+  const rest = [hints?.pastCities?.length ? null : 'past cities', hints?.relatives?.length ? null : 'relatives', hints?.phones?.length ? null : 'phone numbers'].filter((x): x is string => !!x)
+  const others = rest.length ? `${rest.length > 1 ? `${rest.slice(0, -1).join(', ')} or ${rest.at(-1)}` : rest[0]}, which move the listings that fit to the top` : null
+  const start = `${n} listings could be ${you}. Many people share this name, and the strongest come first.`
+  if (!year && !others) return `${start} You gave every detail that helps, so what is left needs a look from you.`
+  return `${start} To narrow it down, add ${[year, others].filter(Boolean).join('. You can also add ')}.`
+}
+
+/** What an audit-only install says about removal, wherever it would otherwise offer it. */
+export const AUDIT_ONLY_NOTE = 'Sepia only searches here. It sends no letter and submits no form or opt-out. To turn on removal, add a mailbox and a model to .env and start Sepia with scripts/dev.sh --self. Everything you see here stays.'
+
 /** The dashboard's one line about people-search. */
 export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now = Date.now()): string {
   if (!d.scan) return 'Not searched yet. Open to start a search.'

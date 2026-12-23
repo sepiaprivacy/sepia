@@ -1,6 +1,6 @@
 import { Tabs } from 'expo-router/js-tabs'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import { useDashboard } from '../../src/api'
+import { useAuditOnly, useDashboard } from '../../src/api'
 import { useAuthGate } from '../../src/auth/guard'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { fonts, radius } from '../../src/theme/tokens'
@@ -18,6 +18,7 @@ function AppTabs() {
   const { c } = useTheme()
   const { wide } = useLayout()
   const dashboard = useDashboard()
+  const auditOnly = useAuditOnly()
   const needs = dashboard.data?.tasks.length ?? 0
   const icon =
     (name: IconName, active: IconName) =>
@@ -39,7 +40,7 @@ function AppTabs() {
       }}
     >
       <Tabs.Screen name="home" options={{ title: 'Home', tabBarIcon: icon('home-outline', 'home'), tabBarBadge: needs || undefined, tabBarBadgeStyle: { backgroundColor: c.group.needs_you, color: c.accentInk } }} />
-      <Tabs.Screen name="requests" options={{ title: 'Requests', tabBarIcon: icon('list-outline', 'list') }} />
+      <Tabs.Screen name="requests" options={{ title: 'Requests', ...(auditOnly ? { href: null } : {}), tabBarIcon: icon('list-outline', 'list') }} />
       <Tabs.Screen name="activity" options={{ title: 'Activity', tabBarIcon: icon('pulse-outline', 'pulse') }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: icon('settings-outline', 'settings') }} />
     </Tabs>

@@ -34,6 +34,11 @@ export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })
 }
 
+/** Self mode started with scripts/dev.sh --audit: Sepia searches and shows, and the API can send or submit nothing. */
+export function useAuditOnly(): boolean {
+  return useMe().data?.auditOnly === true
+}
+
 /** The dashboard, refreshed every 30s while the app is in the foreground (focusManager pauses it otherwise). */
 export function useDashboard() {
   return useQuery({ queryKey: queryKeys.dashboard, queryFn: () => api.dashboard(), refetchInterval: config.refreshMs, refetchIntervalInBackground: false })
