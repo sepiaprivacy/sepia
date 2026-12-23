@@ -43,6 +43,15 @@ export function modelConfigured(env: NodeJS.ProcessEnv): boolean {
   return !!(s.baseUrl || s.apiKey)
 }
 
+/**
+ * Does the browser service have a model? It reads the same settings (services/browser config.py `model_problem`): an
+ * OpenRouter key comes with a default model, MODEL_BASE_URL does not, so there BROWSER_MODEL must name one. False:
+ * sites are read by plain code only, and nothing that needs a model is asked of it.
+ */
+export function browserModelConfigured(env: NodeJS.ProcessEnv): boolean {
+  return modelSettings(env).baseUrl ? !!env.BROWSER_MODEL?.trim() : modelConfigured(env)
+}
+
 const PROVIDER = 'custom'
 /** Local servers such as Ollama take any key; the client library insists on a non-empty one. */
 export const NO_KEY = 'not-needed'

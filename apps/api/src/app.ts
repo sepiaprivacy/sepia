@@ -24,6 +24,7 @@ import { identityRoutes } from './identity.ts'
 import { applyListingTaskAnswer, peopleSearchRoutes, wakeAgentIfDue } from './people-search.ts'
 import { profileScope, type Vars } from './tenancy.ts'
 import { waitlistRoutes } from './waitlist.ts'
+import { AUDIT_ONLY_REFUSAL } from './audit-only.ts'
 import { answerStartsWork, applyRequestAnswer, applyTaskAnswer, workRefusal } from './answers.ts'
 import { complaintRoutes } from './complaints.ts'
 import { mailboxRoutes } from './mailbox.ts'
@@ -131,7 +132,7 @@ export function createApp(deps: Deps) {
       // reported below
     }
     // self: also whether the person's own mailbox works, so the start script can say so. `ok` stays about the API.
-    return c.json({ ok: db, mode: env.mode, db, time: Date.now(), ...(env.mode === 'self' ? { mail: mailHealthView(deps.mailHealth) } : {}) }, db ? 200 : 503)
+    return c.json({ ok: db, mode: env.mode, db, time: Date.now(), ...(env.auditOnly ? { auditOnly: true } : env.mode === 'self' ? { mail: mailHealthView(deps.mailHealth) } : {}) }, db ? 200 : 503)
   })
 
   if (deps.auth) {
@@ -437,6 +438,7 @@ export function createApp(deps: Deps) {
 
   app.post('/api/agent/run', async (c) => {
     if (env.mode === 'cloud') return c.json({ error: 'forbidden' }, 403)
+    if (env.auditOnly) return c.json(AUDIT_ONLY_REFUSAL, 409)
     const profileId = c.get('profileId')
     const jobId = await deps.jobs.enqueueTurn(profileId, { type: 'user', note: 'run now' })
     return c.json({ queued: true, jobId })

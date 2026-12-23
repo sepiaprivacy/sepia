@@ -104,6 +104,7 @@ export async function buildMe(deps: Deps, userId: string, profileId: string = us
   const [u, c, notices] = await Promise.all([deps.store.getUser(userId), deps.store.getCustomer(profileId), deps.store.getNoticeState(userId)])
   return {
     mode: deps.env.mode,
+    ...(deps.env.auditOnly ? { auditOnly: true } : {}),
     user: u,
     notifications: { email: !notices.emailOff },
     customer: c && {

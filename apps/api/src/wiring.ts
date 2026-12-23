@@ -3,6 +3,7 @@
 import type { AgentRunner, BrowserClient, MailDriver } from '@sepia/contracts'
 import { closeDb, createCipher, createDb, createStore, type AppStore, type Db, type FileStore } from '@sepia/db'
 import { createAuth, type Auth } from './auth.ts'
+import { noMail, searchOnly } from './audit-only.ts'
 import { mayAct } from './authorization.ts'
 import { createRevenueCatClient, removalAccess, type RevenueCatClient } from './billing.ts'
 import { loadEnv, type Env } from './env.ts'
@@ -59,7 +60,8 @@ export interface DepsOverrides {
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
   agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; held: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
-  harness?: AgentHarness
+  /** null: no model loop, whatever the settings say (tests, which must never reach a model provider). */
+  harness?: AgentHarness | null
   log?: Logger
   fetch?: typeof fetch
 }
@@ -88,7 +90,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const limits = createLimits(env)
   const outbound = createOutboundHold({ env, store: () => store! })
   // Every letter passes the hold switch, whoever sends it (the agent, code effects, a turn already running).
-  const mail: MailDriver = holdLetters(overrides.mail ?? createMailDriver(env.raw), outbound, env.notifyDomain)
+  const mail: MailDriver = env.auditOnly ? noMail() : holdLetters(overrides.mail ?? createMailDriver(env.raw), outbound, env.notifyDomain)
   const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), loginsFor: (profileId) => loginsFor({ store: store! }, profileId), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
   store = createStore(db, {
     cipher: createCipher(env.encryptionKey),
@@ -106,7 +108,8 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   // Every form too. A scan only searches, so it is not held.
-  const browser: BrowserClient = holdForms(overrides.browser ?? createBrowserClient(env.raw), outbound)
+  const service = overrides.browser ?? createBrowserClient(env.raw)
+  const browser: BrowserClient = env.auditOnly ? searchOnly(service) : holdForms(service, outbound)
   // Billing is enforced inside the agent too: without a plan its removal tools refuse, and a plan paid by the month
   // works at the monthly pace (apps/api/src/billing.ts).
   const plan = async (profileId: string): Promise<PlanStanding> => {
@@ -147,11 +150,11 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     mailEvents,
     inboundCopies: overrides.inboundCopies !== undefined ? overrides.inboundCopies : createInboundCopies(env.raw),
     // A replaced mail driver (tests) has no settings to check, unless the test brings its own check.
-    mailHealth: newMailHealth(overrides.mailCheck !== undefined ? overrides.mailCheck : overrides.mail ? null : createMailCheck(env.raw)),
+    mailHealth: newMailHealth(env.auditOnly ? null : overrides.mailCheck !== undefined ? overrides.mailCheck : overrides.mail ? null : createMailCheck(env.raw)),
     marketingMail,
     browser,
     agent,
-    harness: overrides.harness ?? (modelConfigured(env.raw) ? createPiHarness({ ...modelSettings(env.raw), routing: providerPreferences(env.raw) }) : null),
+    harness: env.auditOnly ? null : overrides.harness !== undefined ? overrides.harness : (modelConfigured(env.raw) ? createPiHarness({ ...modelSettings(env.raw), routing: providerPreferences(env.raw) }) : null),
     jobs,
     push,
     limits,

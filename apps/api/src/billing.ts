@@ -10,7 +10,7 @@
 //   are about to expire or have not been read for a week.
 // - Whether a plan is in effect is computed at read time (`isEntitled`) from status, expiry and grace period, so an
 //   expiry takes effect without any job running.
-// - Who gets removal (`removalAccess`): everyone while BILLING_MODE=beta and in self mode; otherwise an account with
+// - Who gets removal (`removalAccess`): everyone while BILLING_MODE=beta and in self mode (nobody with AUDIT_ONLY); otherwise an account with
 //   its own paid plan, or any active member (adult or dependent) of a household whose owner has Family. Free accounts
 //   keep the audit: the people-search scan and the report. The answer carries how the plan is paid, which sets the
 //   pace of the work (docs/billing.md, "Pacing").
@@ -239,7 +239,7 @@ export function createRevenueCatClient(secretKey: string, fetchImpl: typeof fetc
 /** `period`: how the covering plan is paid (null when no bought plan covers the profile: beta, self-hosted, free). */
 export type Access = { removal: boolean; coveredBy: BillingStatus['coveredBy']; period: BillingPeriod | null }
 
-type BillingDeps = { env: Pick<Env, 'mode' | 'billingMode' | 'billingSandbox' | 'billingSandboxAllow'>; store: AppStore }
+type BillingDeps = { env: Pick<Env, 'mode' | 'auditOnly' | 'billingMode' | 'billingSandbox' | 'billingSandboxAllow'>; store: AppStore }
 
 /**
  * The account's entitlement as far as it counts here. A test purchase (a store's sandbox, Stripe test mode) is not a
@@ -255,6 +255,7 @@ export async function counted<E extends Pick<EntitlementInput, 'sandbox'>>(deps:
 
 /** THE check: may Sepia remove this profile's data (letters, web forms, people-search opt-outs)? */
 export async function removalAccess(deps: BillingDeps, profileId: string, now = Date.now()): Promise<Access> {
+  if (deps.env.auditOnly) return { removal: false, coveredBy: null, period: null }
   if (deps.env.mode === 'self') return { removal: true, coveredBy: 'self', period: null }
   if (deps.env.billingMode === 'beta') return { removal: true, coveredBy: 'beta', period: null }
   const own = await counted(deps, profileId, await deps.store.getEntitlement(profileId))

@@ -49,6 +49,8 @@ export interface KnownEmail {
 
 export interface Me {
   mode: Mode
+  /** Self mode with AUDIT_ONLY=1: Sepia searches and shows, and can send or submit nothing. Absent: everything is on. */
+  auditOnly?: boolean
   user: { id: string; email: string; name: string | null } | null
   customer: {
     legalName: string | null
@@ -1018,7 +1020,7 @@ export const PEOPLE_SEARCH_ROUTES = {
   optOutScreenshot: 'GET /api/people-search/listings/:id/opt-out/screenshot', // -> image/png (latest opt-out attempt)
   coverage: 'GET /api/people-search/coverage', // -> { catalog, active, searchable, auditSites: string[], auditSources, checkedAt } (counted from the catalog)
   hints: 'GET /api/people-search/hints', // -> SearchHintsInput (what was saved)
-  saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true } (merged: omitted fields keep their value)
+  saveHints: 'POST /api/people-search/hints', // SearchHintsInput -> { ok: true, ruledOut } (merged: omitted fields keep their value; ruledOut: unanswered listings the details ruled out)
 } as const
 
 // ───────────────────────────── Billing: plans and the one entitlement per account ─────────────────────────────

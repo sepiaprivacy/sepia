@@ -44,6 +44,27 @@ describe('env: money safety', () => {
   })
 })
 
+describe('env: audit only', () => {
+  const self = { MODE: 'self', ENCRYPTION_KEY: 'k', SELF_API_TOKEN: 't' }
+
+  it('is off unless asked for, and is for self mode', () => {
+    expect(loadEnv(self).auditOnly).toBe(false)
+    expect(loadEnv({ ...self, AUDIT_ONLY: '' }).auditOnly).toBe(false)
+    expect(loadEnv({ ...self, AUDIT_ONLY: '0' }).auditOnly).toBe(false)
+    expect(loadEnv({ ...self, AUDIT_ONLY: '1' }).auditOnly).toBe(true)
+    expect(() => loadEnv({ MODE: 'dev', AUDIT_ONLY: '1' })).toThrow(/AUDIT_ONLY is for MODE=self/)
+    expect(() => loadEnv({ ...cloud, AUDIT_ONLY: '1' })).toThrow(/AUDIT_ONLY is for MODE=self/)
+  })
+
+  it('a typo stops the start instead of turning the full program on', () => {
+    expect(() => loadEnv({ ...self, AUDIT_ONLY: 'ture' })).toThrow(/AUDIT_ONLY must be 1 or empty/)
+  })
+
+  it('needs no model setting to be complete, because no model is used', () => {
+    expect(loadEnv({ ...self, AUDIT_ONLY: '1', MODEL_BASE_URL: 'http://localhost:11434/v1' }).auditOnly).toBe(true)
+  })
+})
+
 describe('env: a custom model endpoint', () => {
   it('needs AGENT_MODEL, because the default model ids are OpenRouter ids', () => {
     expect(() => loadEnv({ MODE: 'dev', MODEL_BASE_URL: 'http://localhost:11434/v1' })).toThrow(/AGENT_MODEL is required with MODEL_BASE_URL/)

@@ -111,6 +111,9 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   if (!customer) return deps.log.warn('turn for unknown customer', { userId })
   // Being deleted: nothing runs for this profile any more.
   if (customer.status === 'deleting') return deps.log.info('turn skipped: deleting', { trigger: trigger.type })
+  // Nothing to do in an audit-only install, and no model to do it with. What woke this turn is still in the database:
+  // the first turn after removal is turned on finds it.
+  if (deps.env.auditOnly) return deps.log.info('turn skipped: audit only', { trigger: trigger.type })
   // The operator's hold switch (ops.ts): nothing goes out, so no turn starts. Mail that arrived is already stored and
   // stays unhandled. Who was skipped and why they were woken is remembered, and queued again when the hold is cleared.
   const heldBack = async (how: string) => {
@@ -248,6 +251,6 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
           }
         : {}),
     },
-    { schedules: opts.schedules ?? true, pollMail: deps.mail.kind !== 'ses' },
+    { schedules: opts.schedules ?? true, pollMail: deps.mail.kind !== 'ses' && !deps.env.auditOnly },
   )
 }
