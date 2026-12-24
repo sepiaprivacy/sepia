@@ -30,6 +30,12 @@ export const WAITLIST = import.meta.env.PUBLIC_WAITLIST !== 'false'
 export const FOR_SALE = !WAITLIST && import.meta.env.PUBLIC_PLANS_FOR_SALE === 'true'
 /** Sign-ups are open and a plan comes from a code only. */
 export const BY_CODE = !WAITLIST && !FOR_SALE
+/**
+ * The operator holds every letter (docs/deploy.md "Open sign-ups"). PUBLIC_LETTERS_HELD=true adds one sentence wherever
+ * the site says how fast letters go out. The build cannot ask the server, so it is set and cleared with the hold.
+ */
+export const LETTERS_HELD = !WAITLIST && import.meta.env.PUBLIC_LETTERS_HELD === 'true'
+export const LETTERS_HELD_LINE = 'Letters to brokers have not started yet. Once they do, yours go out by themselves.'
 
 /**
  * Attributes for a sign-up CTA (spread onto the <a>). Open: the app's register link. Waitlist: the /waitlist page,
@@ -48,7 +54,7 @@ export const ctaLabel = (open: string, waitlist = 'Join the waitlist') => (WAITL
 export const planCta = (p: PlanInfo) => ctaLabel(BY_CODE && (p.id === 'sepia' || p.id === 'family') ? 'I have a code' : p.cta)
 
 /** For search engines: a plan is in stock only when somebody can really have it now. */
-export const availability = (p: PlanInfo) => `https://schema.org/${WAITLIST ? 'PreOrder' : FOR_SALE || p.id === 'free' || p.id === 'self' ? 'InStock' : 'PreOrder'}`
+export const availability = (p: PlanInfo) => `https://schema.org/${WAITLIST ? 'PreOrder' : FOR_SALE || p.id === 'free' || p.id === 'self' ? 'InStock' : 'OutOfStock'}`
 
 export const nav = [
   { href: '/how-it-works', label: 'How it works' },

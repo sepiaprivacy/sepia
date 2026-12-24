@@ -4,7 +4,7 @@ import PageHead from '../components/PageHead.astro'
 import Cta from '../components/Cta.astro'
 import GitHubMark from '../components/GitHubMark.astro'
 import { PLANS } from '@sepia/brand'
-import { REPO_URL, cta, ctaLabel, WAITLIST } from '../lib/site'
+import { BY_CODE, REPO_URL, cta, ctaLabel, WAITLIST } from '../lib/site'
 import { audit } from '../lib/audit'
 
 const single = PLANS.find((p) => p.id === 'sepia')!
@@ -80,7 +80,7 @@ const needs = ['A computer that is on most of the day (macOS, Linux, or Windows 
         <div class="prose">
           <p><strong>Letters and replies</strong> work once your mailbox and model are set. <strong>The people-search audit</strong> searches {audit.count} sites with plain code, but most of those sites turn away the browser inside Docker. To read them, run the browser service on your own computer with a visible browser, and pass each site’s human check yourself when one appears. The guide says how.</p>
           <p><strong>People-search opt-outs</strong> follow <code>PEOPLE_SEARCH_MODE</code> in your <code>.env</code>: <code>dry_run</code> searches and plans but submits nothing, <code>approve</code> submits only the listings you confirmed. Check which one your file has. Opt-outs and broker web forms are in testing and will fail on some sites. Nothing has run start to finish against real brokers yet, so we can’t tell you a success rate.</p>
-          <p>If you would rather not run Docker, the hosted plan is {single.price.replace('/year', ' a year')}: <a href="/pricing">see plans</a>.</p>
+          <p>If you would rather not run Docker, {BY_CODE ? 'the hosted audit is free. Hosted plans cannot be bought yet' : `the hosted plan is ${single.price.replace('/year', ' a year')}`}: <a href="/pricing">see plans</a>.</p>
         </div>
       </section>
       <section class="row">

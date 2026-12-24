@@ -90,6 +90,7 @@ jobs:
             PUBLIC_API_URL=https://${{ vars.API_HOST || 'api.sepiaprivacy.com' }}
             PUBLIC_WAITLIST=${{ vars.PUBLIC_WAITLIST || 'true' }}
             PUBLIC_PLANS_FOR_SALE=${{ vars.REVENUECAT_WEB_KEY && 'true' || 'false' }}
+            PUBLIC_LETTERS_HELD=${{ vars.PUBLIC_LETTERS_HELD || 'false' }}
             PUBLIC_LEGAL_ENTITY=${{ vars.PUBLIC_LEGAL_ENTITY }}
             PUBLIC_LEGAL_ADDRESS=${{ vars.PUBLIC_LEGAL_ADDRESS }}
             PUBLIC_LEGAL_EFFECTIVE=${{ vars.PUBLIC_LEGAL_EFFECTIVE }}

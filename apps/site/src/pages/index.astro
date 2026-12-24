@@ -6,7 +6,7 @@ import Edge from '../components/Edge.astro'
 import PlanGrid from '../components/PlanGrid.astro'
 import Compare from '../components/Compare.astro'
 import AppUi from '../components/AppUi.astro'
-import { availability, cta, fmt, SITE_URL, yearlyPrice, ctaLabel, WAITLIST } from '../lib/site'
+import { availability, cta, fmt, LETTERS_HELD, LETTERS_HELD_LINE, SITE_URL, yearlyPrice, ctaLabel, WAITLIST } from '../lib/site'
 import { registry, coverage, pct, CCPA_DAYS } from '../lib/registry'
 import { firstLetter, sentLabel, REF, SENT, profile, timeline } from '../lib/sample'
 import { audit, LETTERS_PER_DAY, LISTING_SHOTS, weeksToWriteAll } from '../lib/audit'
@@ -142,7 +142,7 @@ const subject = firstLetter.subject
     <div class="wrap steps__in">
       <div class="steps__head">
         <h2 id="steps-h" class="h2">A few minutes from you.<br />Then it’s Sepia’s job.</h2>
-        <p class="lede">You do the first step. After that the agent works through the list every day, about {weeksToWriteAll} weeks for the first letters, and asks you when a decision is yours.</p>
+        <p class="lede">You do the first step. After that the agent works through the list every day, about {weeksToWriteAll} weeks for the first letters, and asks you when a decision is yours.{LETTERS_HELD && ` ${LETTERS_HELD_LINE}`}</p>
       </div>
       <ol class="steps__list">
         {steps.map((s, i) => (

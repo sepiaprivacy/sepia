@@ -5,7 +5,7 @@
 // facts (what is encrypted, who receives data, the pricing table) match the lists they are written from.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { comparison, COUNSEL_REVIEWED, FEATURES, LIMITS, optOutsSoon, PLANS } from '@sepia/brand'
 import { ProfileInput, SearchInputs } from '../../../packages/contracts/src/index.ts'
 import { DAY, LAWS, letter, type LetterKind, type Profile, type Request } from '@sepia/core'
@@ -239,7 +239,7 @@ describe('claims the product cannot keep are not made anywhere', () => {
     // Vitest builds nothing, so the switch is on its default here: closed.
     for (const p of PLANS) expect(availability(p)).toBe('https://schema.org/PreOrder')
     // With sign-ups open and nothing for sale, only what a person can have now is in stock (checked on the build, below).
-    expect(read('apps/site/src/lib/site.ts')).toMatch(/WAITLIST \? 'PreOrder' : FOR_SALE \|\| p\.id === 'free' \|\| p\.id === 'self' \? 'InStock' : 'PreOrder'/)
+    expect(read('apps/site/src/lib/site.ts')).toMatch(/WAITLIST \? 'PreOrder' : FOR_SALE \|\| p\.id === 'free' \|\| p\.id === 'self' \? 'InStock' : 'OutOfStock'/)
   })
 
   it('never shows a button that sells a plan nobody can buy, and says so in one line', () => {
@@ -249,12 +249,74 @@ describe('claims the product cannot keep are not made anywhere', () => {
     const grid = read('apps/site/src/components/PlanGrid.astro')
     expect(grid).toContain('{planCta(p)}')
     expect(grid).not.toMatch(/ctaLabel\(p\.cta\)|>\{p\.cta\}/)
-    expect(grid).toContain('{BY_CODE && <p class="plans__line">Plans cannot be bought yet.')
+    expect(grid).toContain("{BY_CODE && 'Plans cannot be bought yet. A code unlocks removal, free, for a set time. '}")
     // The site and the app are built together, from one repository variable: they cannot disagree.
     expect(read('.github/workflows/deploy.yml')).toMatch(/PUBLIC_PLANS_FOR_SALE=\$\{\{ vars\.REVENUECAT_WEB_KEY && 'true' \|\| 'false' \}\}/)
     // The app shows the same line, and offers no plan to buy, when the API says nothing is for sale.
     for (const path of ['apps/app/app/plan.tsx', 'apps/app/app/pricing.tsx', 'apps/app/src/onboarding/screens/Finish.tsx']) expect(read(path), path).toMatch(/NOT_FOR_SALE/)
     expect(read('apps/app/src/lib/words.ts')).toContain('Plans cannot be bought yet. A code unlocks removal')
+  })
+
+  describe('built with sign-ups open, plans by code and letters held', () => {
+    const load = async (env: Record<string, string>) => {
+      vi.resetModules()
+      for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+      const site = await import('../src/lib/site')
+      const { faq: questions } = await import('../src/lib/faq')
+      vi.unstubAllEnvs()
+      vi.resetModules()
+      return { site, questions }
+    }
+    const legal = { PUBLIC_LEGAL_ENTITY: 'Example Labs LLC', PUBLIC_LEGAL_ADDRESS: '1 Example Street, Springfield, OH 45501', PUBLIC_LEGAL_EFFECTIVE: '2027-01-15' }
+    const open = { PUBLIC_WAITLIST: 'false', ...legal }
+
+    it('says where a code comes from, and search engines are not told of an offer that does not exist', async () => {
+      const { site, questions } = await load(open)
+      expect(site.BY_CODE).toBe(true)
+      expect(questions.find((f) => f.q === 'How do I get removal today?')!.a).toMatch(/Plans cannot be bought yet, so for now we give codes to a limited number of people\./)
+      expect(PLANS.map((p) => site.availability(p).split('/').pop())).toEqual(['InStock', 'OutOfStock', 'OutOfStock', 'InStock'])
+      // Once there is a store the question is gone, and so it is while the waitlist is on.
+      const sale = await load({ ...open, PUBLIC_PLANS_FOR_SALE: 'true' })
+      expect(sale.questions.some((f) => /access code/i.test(f.a))).toBe(false)
+      expect(faq.some((f) => /access code/i.test(f.a))).toBe(false)
+      expect(read('apps/site/src/pages/self-host.astro')).toContain("BY_CODE ? 'the hosted audit is free. Hosted plans cannot be bought yet'")
+    })
+
+    it('says that letters have not started wherever it says how fast they go, only while they are held', async () => {
+      const time = (q: typeof faq) => q.find((f) => f.q === 'How long does it take?')!.a
+      const held = await load({ ...open, PUBLIC_LETTERS_HELD: 'true' })
+      expect(time(held.questions)).toContain(held.site.LETTERS_HELD_LINE)
+      expect(time((await load(open)).questions)).not.toMatch(/have not started/)
+      for (const path of ['index.astro', 'how-it-works.astro']) expect(read(`apps/site/src/pages/${path}`), path).toContain('{LETTERS_HELD && ` ${LETTERS_HELD_LINE}`}')
+      expect(read('apps/site/src/components/PlanGrid.astro')).toContain('{LETTERS_HELD && LETTERS_HELD_LINE}')
+      expect(read('deploy/Dockerfile.web')).toMatch(/PUBLIC_LETTERS_HELD=\$\{PUBLIC_LETTERS_HELD\}/)
+      expect(read('.github/workflows/deploy.yml')).toMatch(/PUBLIC_LETTERS_HELD=\$\{\{ vars\.PUBLIC_LETTERS_HELD \|\| 'false' \}\}/)
+    })
+
+    it('loads no waitlist script, and the app shows no waitlist section', () => {
+      expect(read('apps/site/src/layouts/Base.astro')).toContain('{WAITLIST && <Waitlist />}')
+      expect(read('apps/app/app/your-information.tsx')).toContain("GROUPS.filter((g) => waitlist || !g.ids.includes('waitlistEmail'))")
+    })
+
+    it('the app ties a code to whoever typed it, and puts using a typed code first', () => {
+      const form = read('apps/app/src/auth/AuthForm.tsx')
+      expect(form).toContain('await remember({ email })')
+      expect(form).toContain("await remember('google')")
+      expect(read('apps/app/src/auth/CodeSync.tsx')).toContain('await memory.codeFor(email)')
+      expect(read('apps/app/src/onboarding/screens/Finish.tsx')).toContain("variant={byCode && codeTyped ? 'ghost' : 'primary'}")
+      expect(read('apps/app/src/billing/CodeField.tsx')).toContain("variant={typed ? 'primary' : 'secondary'}")
+    })
+
+    it('an old waitlist link in the app ends on our own page, not on a list of routes', () => {
+      expect(read('apps/app/app/+not-found.tsx')).toContain("This page isn't here.")
+      const { plugins } = JSON.parse(read('apps/app/app.json')).expo as { plugins: (string | [string, Record<string, unknown>])[] }
+      expect(plugins.find((p) => p[0] === 'expo-router')).toEqual(['expo-router', { sitemap: false }])
+    })
+
+    it('"code" on a plan means the access code: the source is called the source', () => {
+      expect(PLANS.find((p) => p.id === 'self')!.cta).toBe('View the source')
+      for (const path of COPY.filter((p) => /\.(astro|tsx?)$/.test(p) && p !== 'apps/site/src/pages/self-host.astro')) expect(read(path), path).not.toMatch(/get the code/i)
+    })
   })
 
   it('leaves no waitlist behind when sign-ups are open: every mention hangs on the switch', () => {

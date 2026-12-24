@@ -82,7 +82,8 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
   more than 60 random bits. A word you choose can be guessed: give it few uses.
 - **Limits.** Total uses (taken in one transaction with the code's row locked, so two people cannot take the last one),
   a last day, one use per account, and never twice for the same person: a new account with the same sign-in address, or
-  another spelling of it, is refused. A person can use a second, different code: the longer one counts.
+  another spelling of it, is refused. A person can use a second, different code when it gives more: a bigger plan, or a later end.
+  One that gives nothing more is refused and not used up.
 - **Guessing.** 10 tries a day per account and 50 per network address (`RATE_LIMIT_CODES_PER_LOGIN`,
   `RATE_LIMIT_CODES_PER_IP`). A wrong, used-up, disabled and expired code get the same answer. Codes are in no log.
 - **Where it is entered.** On sign-up (also from the link: the code is read, taken out of the address and kept on the
@@ -93,11 +94,14 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
   it is refunded the days left of the code still count.
 - **A family code** gives the household its 4 seats, by the ordinary [seat rules](#family-seats), and its end takes
   them back.
+- **The days run from the day it is used**, also while letters are held ([deploy.md](deploy.md#open-sign-ups)). Give enough
+  days to cover a hold.
 - **The end.** Off at its last moment, at read time. The daily tick then writes it in the feed and emails the person
   once ("Your plan with Sepia Privacy has ended"). Requests already sent keep their place.
 - **Cost.** `codes list` names the most the AI work of the uses left can cost, from the [spend caps](costs.md#caps): at the
   default caps at most $9 for a person with 90 days and $25 with a year; a household counts as its seats plus a
-  replacement a year. People who have a plan from the code already come on top.
+  replacement a year, and all of it stays under the daily stop for everybody over the time plans from the code can run
+  (until its last day, plus its days). People who have a plan from the code already come on top.
 - **In the beta** (`BILLING_MODE=beta`) codes are refused and not used up: every plan is on anyway.
 
 Code: `apps/api/src/access-codes.ts`, `apps/api/src/access-codes-cli.ts`, `packages/db/src/access-codes.ts`. Tests:

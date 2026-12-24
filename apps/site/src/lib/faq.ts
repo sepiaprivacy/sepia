@@ -8,6 +8,7 @@ import { LIMITS, optOutsSoon, packetSoon } from '@sepia/brand'
 import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from './audit'
 import { COUNSEL_REVIEWED } from './legal'
 import { coverage } from './registry'
+import { BY_CODE, LETTERS_HELD, LETTERS_HELD_LINE } from './site'
 
 const laws = Object.values(LAWS).filter((l) => l.binding)
 const usStates = laws.filter((l) => l.region === 'US').length
@@ -43,12 +44,20 @@ export const faq = [
   },
   {
     q: 'How long does it take?',
-    a: `You approve the first letter, and then up to ${LETTERS_PER_DAY} go out a day. At that pace the first letters to the ${coverage.emailLabel} companies that take email need about ${weeksToWriteAll} weeks or more. Where a privacy law applies, the letter states the deadline, usually 45 days in the US. If the broker stays quiet, Sepia sends a reminder the day after the deadline and a final notice ${REMINDER_GRACE_DAYS} days later. If that is ignored too, ${NOTICE_GRACE_DAYS} days later the request goes into a complaint packet. You file complaints yourself; Sepia never files one in your name. ${packet}`,
+    a: `You approve the first letter, and then up to ${LETTERS_PER_DAY} go out a day. At that pace the first letters to the ${coverage.emailLabel} companies that take email need about ${weeksToWriteAll} weeks or more.${LETTERS_HELD ? ` ${LETTERS_HELD_LINE}` : ''} Where a privacy law applies, the letter states the deadline, usually 45 days in the US. If the broker stays quiet, Sepia sends a reminder the day after the deadline and a final notice ${REMINDER_GRACE_DAYS} days later. If that is ignored too, ${NOTICE_GRACE_DAYS} days later the request goes into a complaint packet. You file complaints yourself; Sepia never files one in your name. ${packet}`,
   },
   {
     q: 'What does the free audit check?',
     a: `It starts as soon as you give your name and where you live, before you sign anything. It searches ${audit.count} people-search sites with plain code: ${audit.list}. A site that turns the search away is shown as could not be read. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you.${AUDIT_MAY_USE_AI ? ' If a listing is unclear, an AI model may open it to tell people with your name apart.' : ' No AI model is used for the free audit.'} Your report also names the other ${audit.notScanned} sites in Sepia’s catalog and says they were not scanned. A clean result does not prove you are not listed anywhere.`,
   },
+  ...(BY_CODE
+    ? [
+        {
+          q: 'How do I get removal today?',
+          a: 'With an access code. Plans cannot be bought yet, so for now we give codes to a limited number of people. A code turns on a plan, free, for a set time. It does not renew, and nothing is charged. The free audit is open to everyone.',
+        },
+      ]
+    : []),
   {
     q: 'What can’t Sepia do yet?',
     // The same list the pricing page, the walkthrough and the app print (a test holds every surface to it).
