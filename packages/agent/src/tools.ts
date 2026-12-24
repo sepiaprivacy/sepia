@@ -47,7 +47,7 @@ const removalTool = <S extends z.ZodType>(t: ToolDef<S>): ToolDef =>
   tool({
     ...t,
     run: async (args, turn) => {
-      if (!turn.removal) return fail(NO_PLAN, `Did not ${DOING[t.name] ?? 'go on'}: removal needs a paid plan.`)
+      if (!turn.removal) return fail(NO_PLAN, `Did not ${DOING[t.name] ?? 'go on'}: removal needs a plan.`)
       // The person stopped Sepia while this turn was running: nothing more goes out in their name.
       if (await stopped(turn)) return stoppedRun(t.name)
       return t.run(args, turn)

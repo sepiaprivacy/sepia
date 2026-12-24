@@ -3,7 +3,7 @@
 import { PEOPLE_SEARCH_TURN_NOTE, readConfig, TurnHalted } from '@sepia/agent'
 import { createPinnedConnection, ProfileGoneError } from '@sepia/db'
 import { mayAct } from './authorization.ts'
-import { expireLapsed, reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
+import { endGrants, expireLapsed, reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { refreshComplaints } from './complaints.ts'
 import { sweepOrphans } from './account.ts'
 import { runAccountTick } from './account-tick.ts'
@@ -131,6 +131,9 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
   // mail still runs a turn, and that turn only files it: unverified mail is set aside for the person, a broker's
   // answer is recorded (the agent refuses every step that sends).
   if (trigger.type !== 'inbound' && !(await removalAccess(deps, userId)).removal) return deps.log.info('turn skipped: no plan', { userId, trigger: trigger.type })
+  // Never a cent of model money for an account that is only on the free audit: no letter of its own is out, so no mail
+  // can be a broker's answer. It stays stored, and the first turn with a plan reads it.
+  if (trigger.type === 'inbound' && !(await removalAccess(deps, userId)).removal && !(await deps.store.listRequests(userId)).some((r) => r.sentAt != null)) return deps.log.info('turn skipped: free audit, nothing was sent', { userId })
   // Before first letters are approved, a turn runs only for mail or for people-search opt-outs (send_letters still
   // checks). Not for opt-outs in self mode: nothing was signed there, so they wait for the approval too.
   const peopleSearch = !awaitsApproval(deps, customer) && trigger.type === 'user' && trigger.note === PEOPLE_SEARCH_TURN_NOTE
@@ -219,7 +222,8 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
         const n = await scheduleReconciles(deps)
         // After the reconciles are queued: with the REST key they settle most accounts; this catches the rest.
         const expired = await expireLapsed(deps)
-        deps.log.info('billing tick', { reconciles: n, expired })
+        const codes = await endGrants(deps)
+        deps.log.info('billing tick', { reconciles: n, expired, codes })
       },
       peopleSearchTick: async () => {
         const n = await scheduleScans(deps)

@@ -81,8 +81,8 @@ describe.skipIf(!DATABASE_URL)('plain and true words', () => {
     env.billingMode = 'live'
     try {
       const card = await listingCard()
-      expect(card.body).toMatch(/we ask Spokeo to remove it once you choose a paid plan\.$/)
-      expect(card.outcomes?.[LISTING_ANSWERS.yes]).toContain('once you choose a paid plan')
+      expect(card.body).toMatch(/we ask Spokeo to remove it once you have a plan\.$/)
+      expect(card.outcomes?.[LISTING_ANSWERS.yes]).toContain('once you have a plan')
     } finally {
       env.billingMode = 'beta'
     }

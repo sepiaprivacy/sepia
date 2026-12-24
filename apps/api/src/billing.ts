@@ -14,12 +14,15 @@
 //   its own paid plan, or any active member (adult or dependent) of a household whose owner has Family. Free accounts
 //   keep the audit: the people-search scan and the report. The answer carries how the plan is paid, which sets the
 //   pace of the work (docs/billing.md, "Pacing").
+// - A plan can also come from an access code (access-codes.ts): free, for a set time, with no store behind it. It is
+//   kept in its own table (`access_grants`), never in `entitlements`, so no webhook and no reconcile can change or end
+//   it. `entitlementOf` puts the two together: everything below that asks "what plan is on" asks it.
 // - A test purchase (a store's sandbox) is recorded like any other but is not a plan on the production service
 //   (`counted`): BILLING_SANDBOX, BILLING_SANDBOX_ALLOW.
 
 import { timingSafeEqual } from 'node:crypto'
 import { ENTITLEMENTS, productPlan, RevenueCatSubscriber, RevenueCatWebhook, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEntitlementInfo, type RevenueCatEvent } from '@sepia/contracts'
-import type { AppStore, EntitlementInput, EntitlementRecord } from '@sepia/db'
+import type { AccessGrantRecord, AppStore, EntitlementInput, EntitlementRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { listed, type Env } from './env.ts'
 import type { Vars } from './tenancy.ts'
@@ -253,18 +256,47 @@ export async function counted<E extends Pick<EntitlementInput, 'sandbox'>>(deps:
   return email && listed(email, deps.env.billingSandboxAllow) ? e : null
 }
 
+/** When a plan from a code stops: on its day, or when the operator took it back. */
+const endOf = (g: AccessGrantRecord) => Math.min(g.expiresAt, g.revokedAt ?? Number.MAX_SAFE_INTEGER)
+
+/** A plan an access code gave, in the shape of an entitlement. It has an end, never renews and has no store. */
+export function entitlementFromGrant(g: AccessGrantRecord): EntitlementInput {
+  return { ...EMPTY_ENTITLEMENT, plan: g.plan, status: 'active', source: 'code', expiresAt: endOf(g) }
+}
+
+/**
+ * Which of an account's plans counts at `now`. The bigger plan first; between equals the one that was bought, so a
+ * purchase takes over from a code at once; then the one that lasts longest. With none on, the bought one if there
+ * ever was one, else the code that ended last: it says what the account had.
+ */
+export function pickEntitlement(bought: EntitlementInput | null, grants: readonly AccessGrantRecord[], now: number): EntitlementInput | null {
+  const end = (e: EntitlementInput) => e.expiresAt ?? Number.MAX_SAFE_INTEGER
+  const codes = grants.map(entitlementFromGrant).sort((a, b) => end(b) - end(a))
+  const on = [...(bought ? [bought] : []), ...codes].filter((e) => isEntitled(e, now))
+  // A stable sort: of two equal plans the bought one stays first, then the longest code.
+  if (on.length) return on.sort((a, b) => RANK[b.plan] - RANK[a.plan])[0]!
+  const last = codes[0] ?? null
+  return bought && bought.plan !== 'free' && (!last || end(bought) >= end(last)) ? bought : (last ?? bought)
+}
+
+/** The account's plan as it counts here at `now`: what it bought (`counted`) or what a code gave it. */
+export async function entitlementOf(deps: BillingDeps, userId: string, now = Date.now()): Promise<EntitlementInput | null> {
+  const [bought, grants] = await Promise.all([deps.store.getEntitlement(userId), deps.store.listAccessGrants(userId)])
+  return pickEntitlement(await counted(deps, userId, bought), grants, now)
+}
+
 /** THE check: may Sepia remove this profile's data (letters, web forms, people-search opt-outs)? */
 export async function removalAccess(deps: BillingDeps, profileId: string, now = Date.now()): Promise<Access> {
   if (deps.env.auditOnly) return { removal: false, coveredBy: null, period: null }
   if (deps.env.mode === 'self') return { removal: true, coveredBy: 'self', period: null }
   if (deps.env.billingMode === 'beta') return { removal: true, coveredBy: 'beta', period: null }
-  const own = await counted(deps, profileId, await deps.store.getEntitlement(profileId))
+  const own = await entitlementOf(deps, profileId, now)
   if (isEntitled(own, now)) return { removal: true, coveredBy: 'own', period: own!.period }
   const m = await deps.store.membershipOf(profileId)
   if (m?.status === 'active') {
     const owner = (await deps.store.listMembers(m.householdId)).find((x) => x.role === 'owner' && x.status === 'active')
     if (owner && owner.profileId !== profileId) {
-      const e = await counted(deps, owner.profileId, await deps.store.getEntitlement(owner.profileId))
+      const e = await entitlementOf(deps, owner.profileId, now)
       if (e?.plan === 'family' && isEntitled(e, now)) return { removal: true, coveredBy: 'household', period: e.period }
     }
   }
@@ -281,10 +313,16 @@ export function householdPlanFor(env: Pick<Env, 'familyBeta' | 'billingMode'>, o
   return { plan: isEntitled(owner, now) ? 'sepia' : 'free', seats: 1 }
 }
 
+/** Can a plan be bought? Only with a store behind the API: RevenueCat, which is told nothing without its key. */
+export const plansForSale = (env: Pick<Env, 'mode' | 'revenuecatSecretKey' | 'revenuecatWebhookAuth'>): boolean => env.mode !== 'self' && !!(env.revenuecatSecretKey || env.revenuecatWebhookAuth)
+
 export async function billingStatus(deps: Deps, userId: string, profileId: string, now = Date.now()): Promise<BillingStatus> {
-  const e = await deps.store.getEntitlement(userId)
+  const [bought, grants] = await Promise.all([deps.store.getEntitlement(userId), deps.store.listAccessGrants(userId)])
   const access = await removalAccess(deps, profileId, now)
-  const on = isEntitled(await counted(deps, userId, e), now)
+  const live = pickEntitlement(await counted(deps, userId, bought), grants, now)
+  const on = isEntitled(live, now)
+  // With nothing on, what is shown is what ended. A test purchase that does not count here is still shown as one.
+  const e = on ? live : pickEntitlement(bought, grants, now)
   const pending = e?.pendingProductId ? productPlan(e.pendingProductId) : null
   return {
     mode: deps.env.billingMode,
@@ -298,23 +336,26 @@ export async function billingStatus(deps: Deps, userId: string, profileId: strin
     expiresAt: e?.expiresAt ?? null,
     graceExpiresAt: e?.graceExpiresAt ?? null,
     willRenew: on && !!e?.willRenew,
-    managementUrl: e?.managementUrl ?? null,
+    // Also while a bigger plan from a code is on: a subscription that still renews must stay easy to find and cancel.
+    managementUrl: bought?.managementUrl ?? null,
     sandbox: e?.sandbox ?? false,
     removal: access.removal,
     coveredBy: access.coveredBy,
+    forSale: plansForSale(deps.env),
   }
 }
 
 // ───────────── applying a new state ─────────────
 
 const PLAN_NAME: Record<PaidPlan, string> = { sepia: 'Sepia Privacy', family: 'Sepia Family' }
-const STORE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'your Sepia billing page', promotional: 'Sepia', other: 'the store you bought it in' }
+const STORE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'your Sepia billing page', promotional: 'Sepia', code: 'Sepia', other: 'the store you bought it in' }
 
 const CANCEL_WHERE: Record<BillingSource, string> = {
   app_store: 'It was bought in the App Store and renews there until you cancel it. On your iPhone: Settings, your name, Subscriptions.',
   play_store: 'It was bought on Google Play and renews there until you cancel it. In the Play Store app: your profile picture, Payments and subscriptions, Subscriptions.',
   web: 'It was bought on the web and renews until you cancel it. Use the Manage subscription link in the receipt email you got when you bought it.',
   promotional: 'It renews until it is canceled where it was set up.',
+  code: 'It came from a code. It does not renew and nothing is charged.',
   other: 'It renews in the store you bought it in until you cancel it there.',
 }
 
@@ -338,23 +379,21 @@ async function coveredProfiles(deps: Deps, userId: string, plan: 'free' | PaidPl
   return ids
 }
 
-/**
- * Save a new state and act on what changed: the owner's household plan and seats follow it; when the plan comes into
- * effect every covered agent is woken (letters and opt-outs waiting since the audit start now); the activity feed says
- * what happened.
- */
-export async function applyEntitlement(deps: Deps, userId: string, prev: EntitlementRecord | null, next: EntitlementInput, now = Date.now()): Promise<EntitlementRecord> {
-  const saved = await deps.store.saveEntitlement(userId, next)
-  const before = await counted(deps, userId, prev)
-  const was = isEntitled(before, now)
-  // Was a plan on that now ends? Asked at the last moment the stored record was in effect, not now. A plan that
-  // runs out at its normal end is reported after that moment (the store's EXPIRATION comes late, and so does one
-  // after a cancellation or a failed payment), so asked "now" it was already off and its end was never announced.
-  const lastMoment = before?.expiresAt != null ? Math.max(before.expiresAt, before.graceExpiresAt ?? 0) - 1 : now
-  const ran = isEntitled(before, Math.min(now, lastMoment))
-  const live = await counted(deps, userId, saved)
-  const is = isEntitled(live, now)
+/** What an account had just before a change, for `planChanged` to compare with what it has now. */
+interface Before {
+  /** The plan that was on right before, or null. */
+  plan: EntitlementInput | null
+  /** A plan was on at the last moment the changed record was in effect. */
+  ran: boolean
+}
 
+/**
+ * Act on a change of an account's plan, wherever it came from (a store, or a code): the owner's household plan and
+ * seats follow it; when a plan comes into effect every covered agent is woken (letters and opt-outs waiting since the
+ * audit start now); the activity feed says what happened, and an end is also emailed. Returns whether it said so.
+ */
+async function planChanged(deps: Deps, userId: string, before: Before, live: EntitlementInput | null, now: number): Promise<boolean> {
+  const is = isEntitled(live, now)
   const m = await deps.store.membershipOf(userId)
   if (m?.role === 'owner' && m.status === 'active') {
     const h = await deps.store.getHousehold(m.householdId)
@@ -364,39 +403,101 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
       deps.log.info('household plan changed', { householdId: h.id, plan: want.plan, seats: want.seats })
     }
   }
-
-  const add = (summary: string, kind: string) => deps.store.addEvent(userId, { actor: 'system', kind, ref: null, summary, data: { plan: saved.plan, status: saved.status } })
   const billed = deps.env.billingMode === 'live'
-  // A line in the activity feed is seen only by someone who is looking. A plan ending or a payment failing is also
-  // emailed to the login's address: no removal results, no broker names, only what changed and what to do.
-  const email = async (subject: string, text: string) => {
-    const to = billed ? (await deps.store.getUser(userId))?.email : null
-    if (to) await deps.mail.send({ from: `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`, to, subject, text }).catch((err) => deps.log.warn('billing email not sent', { err }))
-  }
-  if (is && (!was || prev?.plan !== saved.plan)) {
-    await add(`${PLAN_NAME[saved.plan as PaidPlan]} is on.${deps.env.billingMode === 'live' ? ' Your agent is removing your data.' : ''}`, 'plan_started')
-    if (deps.env.billingMode === 'live') {
-      for (const id of await coveredProfiles(deps, userId, saved.plan)) {
-        const c = await deps.store.getCustomer(id)
-        if (c?.firstLettersApprovedAt && c.status !== 'paused') await deps.jobs.enqueueTurn(id, { type: 'tick' })
+  const data = { plan: live?.plan ?? 'free', status: live?.status ?? 'none' }
+  if (is && live && (!before.plan || before.plan.plan !== live.plan || (before.plan.source === 'code' && live.source !== 'code'))) {
+    const c = await deps.store.getCustomer(userId)
+    // Only what is true now: before the first letters are approved, or while letters are held, the agent sends nothing.
+    const working = billed && c?.firstLettersApprovedAt != null && c.status === 'active' && !(await deps.outbound.paused())
+    const free = live.source === 'code' && live.expiresAt ? ` It is free until ${dayOf(live.expiresAt)}, from your code. It does not renew and nothing is charged.` : ''
+    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_started', ref: null, summary: `${PLAN_NAME[live.plan as PaidPlan]} is on.${free}${working ? ' Your agent is removing your data.' : ''}`, data })
+    if (billed) {
+      for (const id of await coveredProfiles(deps, userId, live.plan)) {
+        const p = await deps.store.getCustomer(id)
+        if (p?.firstLettersApprovedAt && p.status !== 'paused') await deps.jobs.enqueueTurn(id, { type: 'tick' })
       }
     }
-  } else if (ran && !is && !(await endAnnounced(deps, userId))) {
-    const what = saved.status === 'refunded' ? 'Your plan was refunded and has ended.' : 'Your plan has ended.'
-    await add(billed ? `${what} Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.` : what, 'plan_ended')
-    await email(
+    return true
+  }
+  if (before.ran && !is && !(await endAnnounced(deps, userId))) {
+    const what = live?.status === 'refunded' ? 'Your plan was refunded and has ended.' : live?.source === 'code' ? 'The free plan from your code has ended.' : 'Your plan has ended.'
+    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_ended', ref: null, summary: billed ? `${what} Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.` : what, data })
+    const next = plansForSale(deps.env) ? `To carry on with removal, choose a plan in the app: ${deps.env.appUrl}` : `Plans cannot be bought yet. If you have another code, enter it in the app to carry on with removal: ${deps.env.appUrl}/plan`
+    await billingEmail(
+      deps,
+      userId,
       'Your plan with Sepia Privacy has ended',
-      `${what}\n\nWhat happens now: your agent sends nothing new. No new letters, web forms or opt-outs, and no reminders. Requests that were already sent keep their place, and what brokers answer is still filed, so you can see how each one ended. You can still run the free audit, and export or delete your data at any time.\n\nTo carry on with removal, choose a plan in the app: ${deps.env.appUrl}`,
+      `${what}\n\nWhat happens now: your agent sends nothing new. No new letters, web forms or opt-outs, and no reminders. Requests that were already sent keep their place, and what brokers answer is still filed, so you can see how each one ended. You can still run the free audit, and export or delete your data at any time.\n\n${next}`,
     )
-  } else if (is && saved.status === 'billing_issue' && prev?.status !== 'billing_issue') {
+    return true
+  }
+  return false
+}
+
+const dayOf = (ms: number) => new Date(ms).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
+
+/**
+ * A line in the activity feed is seen only by someone who is looking. A plan ending or a payment failing is also
+ * emailed to the login's address: no removal results, no broker names, only what changed and what to do.
+ */
+async function billingEmail(deps: Deps, userId: string, subject: string, text: string): Promise<void> {
+  const to = deps.env.billingMode === 'live' ? (await deps.store.getUser(userId))?.email : null
+  if (to) await deps.mail.send({ from: `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`, to, subject, text }).catch((err) => deps.log.warn('billing email not sent', { err }))
+}
+
+/** Save a new state of what the account bought, and act on what changed (`planChanged`). */
+export async function applyEntitlement(deps: Deps, userId: string, prev: EntitlementRecord | null, next: EntitlementInput, now = Date.now()): Promise<EntitlementRecord> {
+  const saved = await deps.store.saveEntitlement(userId, next)
+  const grants = await deps.store.listAccessGrants(userId)
+  const had = await counted(deps, userId, prev)
+  const was = pickEntitlement(had, grants, now)
+  // Was a plan on that now ends? Asked at the last moment the stored record was in effect, not now. A plan that
+  // runs out at its normal end is reported after that moment (the store's EXPIRATION comes late, and so does one
+  // after a cancellation or a failed payment), so asked "now" it was already off and its end was never announced.
+  const last = Math.min(now, had?.expiresAt != null ? Math.max(had.expiresAt, had.graceExpiresAt ?? 0) - 1 : now)
+  const bought = await counted(deps, userId, saved)
+  const live = pickEntitlement(bought, grants, now)
+  const said = await planChanged(deps, userId, { plan: isEntitled(was, now) ? was : null, ran: isEntitled(had, last) }, isEntitled(live, now) ? live : bought, now)
+  if (said || !isEntitled(bought, now)) return saved
+
+  const add = (summary: string, kind: string) => deps.store.addEvent(userId, { actor: 'system', kind, ref: null, summary, data: { plan: saved.plan, status: saved.status } })
+  if (saved.status === 'billing_issue' && prev?.status !== 'billing_issue') {
     const until = Math.max(saved.expiresAt ?? 0, saved.graceExpiresAt ?? 0)
     const fix = `Update it in ${STORE_NAME[saved.source ?? 'other']}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
     await add(`A payment for your plan failed. ${fix}`, 'plan_billing_issue')
-    await email('A payment for your plan with Sepia Privacy failed', `We could not take the payment for your plan with Sepia Privacy. ${fix}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
-  } else if (is && saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
+    await billingEmail(deps, userId, 'A payment for your plan with Sepia Privacy failed', `We could not take the payment for your plan with Sepia Privacy. ${fix}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
+  } else if (saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
     await add(`Your plan will not renew. It stays on until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}.`, 'plan_cancelled')
   }
   return saved
+}
+
+/** A code was used: act on the plan it gave. A longer run of the plan already on is said too, so the use is on record. */
+export async function grantStarted(deps: Deps, userId: string, grant: AccessGrantRecord, now = Date.now()): Promise<void> {
+  const [record, grants] = await Promise.all([deps.store.getEntitlement(userId), deps.store.listAccessGrants(userId)])
+  const bought = await counted(deps, userId, record)
+  const was = pickEntitlement(bought, grants.filter((g) => g.id !== grant.id), now)
+  const live = pickEntitlement(bought, grants, now)
+  const on = isEntitled(was, now) ? was : null
+  if (!(await planChanged(deps, userId, { plan: on, ran: false }, live, now)))
+    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_extended', ref: null, summary: `Your code keeps ${PLAN_NAME[grant.plan]} on until ${dayOf(grant.expiresAt)}. It does not renew and nothing is charged.`, data: { plan: grant.plan } })
+}
+
+/** A plan from a code came to its day, or was taken back: tell the person and give the household its plan back. Once. */
+export async function grantEnded(deps: Deps, grant: AccessGrantRecord, now = Date.now()): Promise<void> {
+  if (!grant.userId || !(await deps.store.endAccessGrant(grant.id))) return
+  const [record, grants] = await Promise.all([deps.store.getEntitlement(grant.userId), deps.store.listAccessGrants(grant.userId)])
+  const bought = await counted(deps, grant.userId, record)
+  const last = endOf(grant) - 1
+  const was = pickEntitlement(bought, grants, last)
+  await planChanged(deps, grant.userId, { plan: was, ran: isEntitled(was, last) }, pickEntitlement(bought, grants, now), now)
+}
+
+/** The daily tick: every plan from a code whose time is up. It was off from its last moment; this says so. */
+export async function endGrants(deps: Deps, now = Date.now()): Promise<number> {
+  const due = await deps.store.grantsToEnd()
+  for (const g of due) await grantEnded(deps, g, now)
+  return due.length
 }
 
 /** The end of the plan now in the record was already announced: said once, however many late events repeat it. */

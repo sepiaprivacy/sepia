@@ -27,10 +27,11 @@ export {
   type StoredMessage,
   type WakeScheduler,
 } from './store.ts'
-export { HouseholdError, newProfileId, type HouseholdErrorCode, type HouseholdRecord, type HouseholdStore, type MemberRecord, type Plan, type Role } from './households.ts'
+export { HouseholdError, newProfileId, SEAT_REPLACEMENTS, type HouseholdErrorCode, type HouseholdRecord, type HouseholdStore, type MemberRecord, type Plan, type Role } from './households.ts'
 export { type CampaignRecord, type ConsentInput, type ConsentRecord, type ConsentSource, type FirstAudit, type MarketingRecipient, type MarketingStore, type SendRecord, type SendStatus, type SuppressionReason } from './marketing.ts'
 export { normalizeWaitlistEmail, type WaitlistCounts, type WaitlistPlan, type WaitlistRecord, type WaitlistStore } from './waitlist.ts'
 export { type BillingStore, type EntitlementInput, type EntitlementPeriod, type EntitlementPlan, type EntitlementRecord, type EntitlementSource, type EntitlementStatus } from './billing.ts'
 export { browserRunCost, DELETED_PROFILE, type BrowserRun, type SpendEntry, type SpendKind, type SpendReport, type SpendStore } from './spend.ts'
 export { AGE_BUCKETS, TROUBLE_EVENTS, type AgeBucket, type HealthStore, type WeeklyHealth } from './health.ts'
 export { type AccountStore, type AuthorizationRecord, type AuthorizationRecordInput, type NoticeState, type SessionRecord, type ViewLinkRecord } from './account.ts'
+export { AccessCodeTaken, normalizeAccessCode, samePersonEmail, type AccessCodeRecord, type AccessCodeStore, type AccessGrantRecord, type AccessPlan, type RedeemResult } from './access-codes.ts'

@@ -128,6 +128,44 @@ describe('the hold switch and a running turn', () => {
     expect(await s.requestFor('formonly')).toMatchObject({ state: 'sent' })
   })
 
+  it('a confirmation link the hold refuses is not opened and not used up: it is opened once the hold is cleared', async () => {
+    const { s, hold } = await sentFour()
+    s.advance(DAY)
+    const link = 'https://bigbroker.com/confirm?t=abc123'
+    const m = await s.replyFrom('bigbroker', `Please confirm your request: ${link}`)
+    s.model.queue(call('read_inbox'), call('record_reply', { messageId: m, kind: 'verify_link', quote: 'confirm your request' }), say('Done.'))
+    await s.runner.runTurn(USER, { type: 'inbound', messageId: m })
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'verify_needed', links: [link] })
+
+    s.advance(2 * 60_000)
+    hold.refuse = true
+    await expect(s.runner.runTurn(USER, { type: 'tick' })).rejects.toEqual(halted('held'))
+    expect(s.browser.calls).toHaveLength(0)
+    expect(s.store.formRuns).toHaveLength(0)
+    expect(await s.requestFor('bigbroker')).toMatchObject({ state: 'verify_needed', links: [link] })
+
+    hold.refuse = false
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls.map((c) => c.url)).toEqual([link])
+  })
+
+  it('a people-search opt-out the hold refuses goes back to where it was, and is sent once the hold is cleared', async () => {
+    const { s, hold } = await sentFour()
+    s.store.modes.set(USER, 'auto')
+    const id = s.store.addListing(USER, { siteId: 'spokeo', listingUrl: 'https://www.spokeo.com/Jordan-Lee/California/Oakland/p1234', name: 'Jordan Lee', status: 'confirmed', approved: true })
+    hold.refuse = true
+    s.model.queue(call('people_search_opt_out', { listingId: id }))
+    await expect(s.runner.runTurn(USER, { type: 'tick' })).rejects.toEqual(halted('held'))
+    expect(s.browser.calls).toHaveLength(0)
+    expect(s.store.listings[0]).toMatchObject({ status: 'confirmed', approved: true })
+
+    hold.refuse = false
+    s.model.queue(call('people_search_opt_out', { listingId: id }), say('Done.'))
+    await s.runner.runTurn(USER, { type: 'tick' })
+    expect(s.browser.calls).toHaveLength(1)
+    expect(s.store.listings[0]!.status).not.toBe('confirmed')
+  })
+
   it('a written refusal of an ID demand that the hold refuses is done again later: the listing and the request go back', async () => {
     const spokeo = registry.find((b) => b.domains.includes('spokeo.com'))!
     const s = setup({ fill: () => ({ outcome: 'needs_id' }) })

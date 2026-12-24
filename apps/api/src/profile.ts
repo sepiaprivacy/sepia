@@ -32,6 +32,8 @@ export const MAX_KNOWN_EMAILS = 10
 const DAY = 86_400_000
 /** Confirmation emails a profile may cause in a day, over every address: nobody's inbox is flooded through Sepia. */
 export const EMAIL_CONFIRMATIONS_PER_DAY = 10
+/** The same in 30 days. A profile holds ten addresses, so this is each of them three times. */
+export const EMAIL_CONFIRMATIONS_PER_MONTH = 30
 const nameChangesAllowed = (deps: Deps) => {
   const n = Number(deps.env.raw.NAME_CHANGES_PER_90_DAYS)
   return Number.isInteger(n) && n >= 0 ? n : 2
@@ -152,6 +154,9 @@ export async function addEmail(deps: Deps, userId: string, profileId: string, ad
   if ((await store.countEvents(profileId, 'email_confirmation_sent', Date.now() - DAY)) >= EMAIL_CONFIRMATIONS_PER_DAY) {
     refuse(429, 'email_rate_limited', 'That is a lot of confirmation emails for one day. Try again tomorrow.')
   }
+  if (deps.env.mode !== 'self' && (await store.countEvents(profileId, 'email_confirmation_sent', Date.now() - 30 * DAY)) >= EMAIL_CONFIRMATIONS_PER_MONTH) {
+    refuse(429, 'email_rate_limited', 'That is a lot of confirmation emails for one month. Try again later.')
+  }
   await sendEmailConfirmation(deps, profileId, lower, { letters })
 }
 
@@ -163,7 +168,7 @@ export async function addEmail(deps: Deps, userId: string, profileId: string, ad
 export async function firstLetters(deps: Deps, profileId: string): Promise<FirstLetters> {
   const { store } = deps
   const customer = await store.ensureCustomer(profileId)
-  const [preview, stored] = await Promise.all([letterPreview(deps, profileId), store.listRequests(profileId)])
+  const [preview, stored, held] = await Promise.all([letterPreview(deps, profileId), store.listRequests(profileId), deps.outbound.paused()])
   // Before the mailbox step nothing is queued yet: count what will be.
   const byForm = (stored.length ? stored : draftsFor(customer)).filter((r) => r.state === 'draft' && r.channel !== 'email').length
   return {
@@ -176,6 +181,7 @@ export async function firstLetters(deps: Deps, profileId: string): Promise<First
     emails: customer.knownEmails.filter((e) => e.verifiedAt != null && e.letters !== false).map((e) => e.address),
     unconfirmed: customer.knownEmails.filter((e) => e.verifiedAt == null && e.letters !== false).map((e) => e.address),
     removal: (await removalAccess(deps, profileId)).removal,
+    held,
     optOuts: await optOutsAwaitingApproval(deps, profileId),
   }
 }

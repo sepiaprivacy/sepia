@@ -8,7 +8,8 @@ import { billingEvents, entitlements, households } from './schema.ts'
 export type EntitlementPlan = 'free' | 'sepia' | 'family'
 export type EntitlementPeriod = 'monthly' | 'yearly'
 export type EntitlementStatus = 'none' | 'active' | 'cancelled' | 'billing_issue' | 'paused' | 'expired' | 'refunded'
-export type EntitlementSource = 'app_store' | 'play_store' | 'web' | 'promotional' | 'other'
+/** `code` is never stored in this table: it marks a plan read from `access_grants` (apps/api/src/billing.ts `entitlementFromGrant`). */
+export type EntitlementSource = 'app_store' | 'play_store' | 'web' | 'promotional' | 'other' | 'code'
 
 export interface EntitlementRecord {
   userId: string
@@ -55,7 +56,10 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
       return row ? { ...row, period: row.period ?? null, source: row.source ?? null } : null
     },
 
-    async saveEntitlement(userId, e) {
+    async saveEntitlement(userId, { source, ...rest }) {
+      // This table is a copy of what the stores say. A plan from a code stored here would be erased by the next read.
+      if (source === 'code') throw new Error('a plan from an access code belongs in access_grants')
+      const e = { ...rest, source }
       const values = { ...e, userId, updatedAt: now() }
       const [row] = await db.insert(entitlements).values(values).onConflictDoUpdate({ target: entitlements.userId, set: { ...e, updatedAt: values.updatedAt } }).returning()
       return { ...row!, period: row!.period ?? null, source: row!.source ?? null }

@@ -132,7 +132,8 @@ What is in this archive
 
 account.json        Your sign-in: the email address you sign in with, your name and picture if you signed in
                     with Google, the devices signed in now (when, which browser or phone, the network address),
-                    phones registered for notifications, your plan, and your notification choices.
+                    phones registered for notifications, your plan, the plans access codes gave you, and your
+                    notification choices.
 profile.json        Your profile: legal name, where you live, phone, your Sepia mailbox, agent status, dates.
 emails.json         The email addresses brokers may know you by, when each was confirmed, and whether letters
                     list it.
@@ -200,6 +201,7 @@ export const EXPORT_COVERAGE: Record<string, string> = {
   people_search_listings: 'people-search.json (listings), people-search/listings/',
   people_search_opt_outs: 'people-search.json (optOuts), people-search/opt-outs/',
   entitlements: 'account.json (plan)',
+  access_grants: 'account.json (accessCodesUsed)',
   marketing_consents: 'marketing.json',
   marketing_suppressions: 'marketing.json',
   marketing_sends: 'marketing.json',
@@ -232,7 +234,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
 
   // The login itself: only in your own export (a dependent has no login).
   if (!dependent && deps.env.mode !== 'self') {
-    const [login, sessions, phones, billing, notices] = await Promise.all([store.getLoginRecord(userId), store.listSessions(userId), store.listPushTokens(userId), billingStatus(deps, userId, profileId, at), store.getNoticeState(userId)])
+    const [codes, login, sessions, phones, billing, notices] = await Promise.all([store.listAccessGrants(userId), store.getLoginRecord(userId), store.listSessions(userId), store.listPushTokens(userId), billingStatus(deps, userId, profileId, at), store.getNoticeState(userId)])
     yield entry(
       'account.json',
       json({
@@ -243,7 +245,8 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         createdAt: iso(login?.createdAt),
         signedInDevices: sessions.map((x) => ({ since: iso(x.createdAt), device: describeDevice(x.userAgent), userAgent: x.userAgent, ip: x.ip })),
         notificationDevices: phones.map((x) => ({ platform: x.platform, token: x.token })),
-        plan: { plan: billing.plan, period: billing.period, status: billing.status, boughtFrom: billing.source, expiresAt: iso(billing.expiresAt), willRenew: billing.willRenew, removalIncluded: billing.removal, coveredBy: billing.coveredBy },
+        plan: { plan: billing.plan, period: billing.period, status: billing.status, boughtFrom: billing.source === 'code' ? null : billing.source, freeFromCode: billing.source === 'code', expiresAt: iso(billing.expiresAt), willRenew: billing.willRenew, removalIncluded: billing.removal, coveredBy: billing.coveredBy },
+        accessCodesUsed: codes.map((g) => ({ plan: g.plan, usedAt: iso(g.startsAt), freeUntil: iso(g.expiresAt), endedEarlyAt: iso(g.revokedAt) })),
         notifications: { emailAboutProgress: !notices.emailOff, lastWeeklySummaryAt: iso(notices.digestAt), lastNeedsYouEmailAt: iso(notices.needsYouAt) },
       }),
     )

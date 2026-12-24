@@ -56,7 +56,7 @@ export async function cardContext(deps: Deps, profileId: string): Promise<CardCo
   return { requests: new Map(requests.map((r) => [r.ref, r])), mode, about: dependentName(profileId, customer?.legalName), missing, latestInbound }
 }
 
-const WHEN = { audit_only: TURN_ON_REMOVAL, approval: 'once you approve the first letters', plan: 'once you choose a paid plan', authorization: 'once you sign the authorization', withdrawn: 'once a new authorization is signed', person: 'once they allow Sepia to act for them again' } as const
+const WHEN = { audit_only: TURN_ON_REMOVAL, approval: 'once you approve the first letters', plan: 'once you have a plan', authorization: 'once you sign the authorization', withdrawn: 'once a new authorization is signed', person: 'once they allow Sepia to act for them again' } as const
 
 export async function presentTask(deps: Deps, profileId: string, task: Task, ctx: CardContext): Promise<Task> {
   const out = await present(deps, profileId, task, ctx)

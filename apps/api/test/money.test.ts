@@ -219,6 +219,10 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     const before = turnsFor(p.id).length
     await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'tick' } })
     expect(turnsFor(p.id).length).toBe(before)
+    // Only because a letter of theirs is out: a broker may be answering it.
+    await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'inbound', messageId: 'm0' } })
+    expect(turnsFor(p.id).length).toBe(before)
+    await h.deps.store.saveRequest(p.id, { ...newRequest('req-1a2b3c4d5e6f7a8b', 'spokeo', 'us-ca', 'email'), state: 'sent', sentAt: Date.now() - DAY, dueAt: Date.now() + 44 * DAY })
     await runAgentTurn(h.deps, { userId: p.id, trigger: { type: 'inbound', messageId: 'm1' } })
     expect(turnsFor(p.id).length).toBe(before + 1)
   })

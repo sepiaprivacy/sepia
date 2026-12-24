@@ -21,7 +21,7 @@ import { AcceptInviteInput, CreateHouseholdInput, DependentInput, InviteInput, P
 import { HouseholdError, newProfileId, type MemberRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { deleteProfileEverywhere } from './account.ts'
-import { counted, householdPlanFor } from './billing.ts'
+import { entitlementOf, householdPlanFor } from './billing.ts'
 import { ATTESTATION_VERSION, clientIp, recordAttestation } from './identity.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, visibility, type Vars } from './tenancy.ts'
 import { sendViewLink, VIEW_LINKS_PER_DAY } from './shared-view.ts'
@@ -138,7 +138,7 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     const userId = c.get('userId')
     await store.ensureCustomer(userId)
     // Seats come from the owner's plan: Sepia Family gives 4 (billing.ts householdPlanFor).
-    await store.createHousehold({ name: name.trim(), ownerProfileId: userId, ...householdPlanFor(env, await counted(deps, userId, await store.getEntitlement(userId)), Date.now()) })
+    await store.createHousehold({ name: name.trim(), ownerProfileId: userId, ...householdPlanFor(env, await entitlementOf(deps, userId), Date.now()) })
     await store.addEvent(userId, { actor: 'user', kind: 'household_created', ref: null, summary: 'You created a household.' })
     return view(c)
   })

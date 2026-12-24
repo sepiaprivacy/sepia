@@ -91,9 +91,9 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     await runAgentTurn(h.deps, { userId: carol.id, trigger: { type: 'tick' } })
     await runAgentTurn(h.deps, { userId: carol.id, trigger: { type: 'user', note: PEOPLE_SEARCH_TURN_NOTE } })
     expect(turnsFor(carol.id).length).toBe(before)
-    // Inbound mail still reaches the agent (it sets unverified mail aside; its removal tools refuse).
+    // Nor does mail to her Sepia address start one: nothing was ever sent for her, so no model is paid to read it.
     await runAgentTurn(h.deps, { userId: carol.id, trigger: { type: 'inbound', messageId: 'm1' } })
-    expect(turnsFor(carol.id).length).toBe(before + 1)
+    expect(turnsFor(carol.id).length).toBe(before)
     // The audit: the people-search scan runs for a free account.
     const scan = await h.callAs(carol.token, 'POST', '/api/people-search/scan')
     expect(scan.status).toBe(200)

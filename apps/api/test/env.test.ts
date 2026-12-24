@@ -35,6 +35,33 @@ describe('env: money safety', () => {
     expect(loadEnv({ MODE: 'self', ENCRYPTION_KEY: 'k' }).waitlistMode).toBe('off')
   })
 
+  it('the launch state starts: sign-ups open, plans enforced, no store yet', () => {
+    const launch = { ...cloud, WAITLIST_MODE: 'off', BILLING_MODE: 'live' }
+    expect(loadEnv(launch)).toMatchObject({ waitlistMode: 'off', billingMode: 'live', revenuecatSecretKey: null, revenuecatWebhookAuth: null, outboundPaused: false })
+    expect(loadEnv({ ...launch, OUTBOUND_PAUSED: '1' }).outboundPaused).toBe(true)
+    // Half a store is a mistake, not a launch without one.
+    expect(() => loadEnv({ ...launch, REVENUECAT_SECRET_KEY: 'sk' })).toThrow(/REVENUECAT_WEBHOOK_AUTH/)
+    expect(() => loadEnv({ ...launch, REVENUECAT_WEBHOOK_AUTH: 'Bearer x' })).toThrow(/REVENUECAT_SECRET_KEY/)
+    expect(() => loadEnv({ ...launch, COMPANY_POSTAL_ADDRESS: '' })).toThrow(/COMPANY_POSTAL_ADDRESS/)
+  })
+
+  it('open sign-ups never start with the staging redirect, which would catch other people’s sign-in links', () => {
+    const launch = { ...cloud, WAITLIST_MODE: 'off', ...live }
+    expect(() => loadEnv({ ...launch, MAIL_REDIRECT_TO: 'me@example.com' })).toThrow(/MAIL_REDIRECT_TO is set.*sign-in links.*OUTBOUND_PAUSED=1/)
+    expect(loadEnv({ ...launch, MAIL_REDIRECT_TO: '  ' }).waitlistMode).toBe('off')
+    // Staging, with sign-ups closed, may keep it. So may your own machine.
+    expect(loadEnv({ ...cloud, MAIL_REDIRECT_TO: 'me@example.com' }).waitlistMode).toBe('on')
+    expect(loadEnv({ MODE: 'dev', MAIL_REDIRECT_TO: 'me@example.com' }).waitlistMode).toBe('off')
+  })
+
+  it('open sign-ups never start while free accounts may call a model', () => {
+    const launch = { ...cloud, WAITLIST_MODE: 'off', ...live }
+    expect(() => loadEnv({ ...launch, PEOPLE_SEARCH_AI: 'on' })).toThrow(/PEOPLE_SEARCH_AI=on lets free accounts spend model money/)
+    for (const fine of ['', 'paid', 'off']) expect(loadEnv({ ...launch, PEOPLE_SEARCH_AI: fine }).waitlistMode).toBe('off')
+    // Every reason at once, so the operator fixes them in one go.
+    expect(() => loadEnv({ ...cloud, WAITLIST_MODE: 'off', COMPANY_POSTAL_ADDRESS: '', MAIL_REDIRECT_TO: 'me@example.com' })).toThrow(/BILLING_MODE=beta[\s\S]*COMPANY_POSTAL_ADDRESS[\s\S]*MAIL_REDIRECT_TO/)
+  })
+
   it('test purchases count in dev, not on the hosted service unless it says so', () => {
     expect(loadEnv({ MODE: 'dev' }).billingSandbox).toBe(true)
     expect(loadEnv(cloud)).toMatchObject({ billingSandbox: false, billingSandboxAllow: [] })

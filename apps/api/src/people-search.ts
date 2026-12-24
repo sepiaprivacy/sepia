@@ -814,7 +814,8 @@ async function whatFollows(deps: Deps, userId: string): Promise<string> {
   const customer = await deps.store.getCustomer(userId)
   if (!mayAct(deps, customer)) return 'Your agent removes it once you sign the authorization.'
   if (awaitsApproval(deps, customer)) return 'Your agent asks them to remove it once you approve the first letters.'
-  return (await removalAccess(deps, userId)).removal ? 'Your agent is asking them to remove it.' : 'Your agent removes it once you choose a paid plan.'
+  if (!(await removalAccess(deps, userId)).removal) return 'Your agent removes it once you have a plan.'
+  return (await deps.outbound.paused()) ? 'Your agent asks them to remove it as soon as letters and opt-outs start.' : 'Your agent is asking them to remove it.'
 }
 
 /**

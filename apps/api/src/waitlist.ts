@@ -1,6 +1,6 @@
 // The waitlist while sign-ups are closed (WAITLIST_MODE=on; docs/deploy.md "Waitlist"). contracts WAITLIST_ROUTES.
 //
-//   GET  /api/waitlist/status   { open } for the site and the app: open = sign-ups are open (WAITLIST_MODE=off)
+//   GET  /api/waitlist/status   { open, plans } for the site and the app: open = sign-ups are open (WAITLIST_MODE=off)
 //   POST /api/waitlist          { email, plan?, source?, website? } -> { ok: true }
 //
 // Both are public. POST answers exactly the same for a new address, one already on the list and a bot that filled the
@@ -14,6 +14,7 @@
 import { WaitlistInput, type WaitlistJoined, type WaitlistStatus } from '@sepia/contracts'
 import type { Context, Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { plansForSale } from './billing.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
@@ -63,7 +64,7 @@ export function waitlistRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowe
   const limiter = opts.limiter ?? createRateLimiter(WAITLIST_PER_IP, WINDOW_MS)
 
   app.get('/api/waitlist/status', (c) => {
-    const out: WaitlistStatus = { open: env.waitlistMode === 'off' }
+    const out: WaitlistStatus = { open: env.waitlistMode === 'off', plans: env.billingMode === 'beta' ? 'beta' : plansForSale(env) ? 'sale' : 'code' }
     c.header('cache-control', 'public, max-age=60')
     return c.json(out)
   })

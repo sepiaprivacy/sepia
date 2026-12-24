@@ -9,6 +9,7 @@
 //                   A phone carrier, an office or a campus puts many real people behind one address, so the two
 //                   per-address numbers are set for a busy shared address, not for one household.
 //   adding emails   each one is a confirmation email to an address the caller chose: per login and per address
+//   access codes    tries per login and per network address, so nobody can work through a list of words
 //   scans           per login, over every profile it manages (the per-profile daily limit is in people-search.ts)
 
 import { createHash } from 'node:crypto'
@@ -29,16 +30,21 @@ const DAY = 24 * HOUR
 
 export interface RateLimits {
   signInPerEmail: number
+  signInPerEmailDay: number
   signInPerIp: number
   signUpsPerIp: number
   emailsPerLogin: number
   emailsPerAddress: number
   scansPerLogin: number
+  codesPerLogin: number
+  codesPerIp: number
 }
 
 export const DEFAULT_RATE_LIMITS: RateLimits = {
   /** Sign-in links to one address per 15 minutes. A link lasts 15 minutes, so more is never needed. */
   signInPerEmail: 5,
+  /** The same per day: whoever types the address, one inbox is never flooded and the email plan is not used up. */
+  signInPerEmailDay: 10,
   /** Sign-in links asked for from one network address per hour (a carrier or office shares one). */
   signInPerIp: 60,
   /** New accounts from one network address per day. */
@@ -49,6 +55,10 @@ export const DEFAULT_RATE_LIMITS: RateLimits = {
   emailsPerAddress: 5,
   /** Scans one login may start per day, over all the profiles it manages (cloud only, like the per-profile limit). */
   scansPerLogin: 8,
+  /** Access codes one login may try per day, right or wrong. */
+  codesPerLogin: 10,
+  /** Access codes tried from one network address per day. */
+  codesPerIp: 50,
 }
 
 /** RATE_LIMIT_SIGN_IN_PER_EMAIL and friends. A value that is not a whole number of 1 or more keeps the default. */
@@ -60,11 +70,14 @@ export function readRateLimits(raw: NodeJS.ProcessEnv): RateLimits {
   const d = DEFAULT_RATE_LIMITS
   return {
     signInPerEmail: n('RATE_LIMIT_SIGN_IN_PER_EMAIL', d.signInPerEmail),
+    signInPerEmailDay: n('RATE_LIMIT_SIGN_IN_PER_EMAIL_DAY', d.signInPerEmailDay),
     signInPerIp: n('RATE_LIMIT_SIGN_IN_PER_IP', d.signInPerIp),
     signUpsPerIp: n('RATE_LIMIT_SIGN_UPS_PER_IP', d.signUpsPerIp),
     emailsPerLogin: n('RATE_LIMIT_EMAILS_PER_LOGIN', d.emailsPerLogin),
     emailsPerAddress: n('RATE_LIMIT_EMAILS_PER_ADDRESS', d.emailsPerAddress),
     scansPerLogin: n('RATE_LIMIT_SCANS_PER_LOGIN', d.scansPerLogin),
+    codesPerLogin: n('RATE_LIMIT_CODES_PER_LOGIN', d.codesPerLogin),
+    codesPerIp: n('RATE_LIMIT_CODES_PER_IP', d.codesPerIp),
   }
 }
 
@@ -79,6 +92,8 @@ export interface Limits {
   signUpAllowed(ip: string | null): boolean
   addEmail(userId: string, address: string): LimitResult
   scan(userId: string): LimitResult
+  /** An access code tried, right or wrong. */
+  redeemCode(userId: string, ip: string | null): LimitResult
 }
 
 /** Addresses are counted by a hash, so the limiter's memory holds no email address. */
@@ -88,22 +103,26 @@ export function createLimits(env: Pick<Env, 'raw'>, now: () => number = Date.now
   const max = readRateLimits(env.raw)
   const make = (limit: number, windowMs: number): RateLimiter => createRateLimiter(limit, windowMs, now)
   const signInEmail = make(max.signInPerEmail, 15 * MINUTE)
+  const signInEmailDay = make(max.signInPerEmailDay, DAY)
   const signInIp = make(max.signInPerIp, HOUR)
   const signUpIp = make(max.signUpsPerIp, DAY)
   const emailLogin = make(max.emailsPerLogin, HOUR)
   const emailAddress = make(max.emailsPerAddress, DAY)
   const scanLogin = make(max.scansPerLogin, DAY)
+  const codeLogin = make(max.codesPerLogin, DAY)
+  const codeIp = make(max.codesPerIp, DAY)
   /** Every limiter is charged even when an earlier one refuses, so splitting an attack over keys gains nothing. */
   const all = (...takes: { ok: boolean; retryAfter: number }[]): LimitResult => {
     const worst = takes.filter((t) => !t.ok).sort((a, b) => b.retryAfter - a.retryAfter)[0]
     return worst ? { ok: false, retryAfter: worst.retryAfter } : { ok: true }
   }
   return {
-    signIn: (email, ip) => all(signInEmail.take(keyOf(email)), ...(ip ? [signInIp.take(ip)] : [])),
+    signIn: (email, ip) => all(signInEmail.take(keyOf(email)), signInEmailDay.take(keyOf(email)), ...(ip ? [signInIp.take(ip)] : [])),
     signUp: (ip) => (ip ? all(signUpIp.take(ip)) : { ok: true }),
     signUpAllowed: (ip) => !ip || signUpIp.allows(ip),
     addEmail: (userId, address) => all(emailLogin.take(userId), emailAddress.take(keyOf(address))),
     scan: (userId) => all(scanLogin.take(userId)),
+    redeemCode: (userId, ip) => all(codeLogin.take(userId), ...(ip ? [codeIp.take(ip)] : [])),
   }
 }
 

@@ -194,7 +194,7 @@ describe.skipIf(!DATABASE_URL)('card answers with plans enforced (BILLING_MODE=l
 
     const r = await h.call('POST', `/api/tasks/${taskId}/resolve`, { answer: 'They refused' })
     expect(r.status).toBe(409)
-    expect(r.json).toMatchObject({ error: 'no_plan', message: expect.stringMatching(/paid plan/) })
+    expect(r.json).toMatchObject({ error: 'no_plan', message: expect.stringMatching(/needs a plan/) })
     expect(letters()).toEqual([])
     expect((await h.deps.store.getTask(free, taskId))?.status).toBe('open')
     expect((await h.call<Task>('POST', `/api/tasks/${taskId}/resolve`, { answer: 'They hold nothing on me' })).json.status).toBe('done')
