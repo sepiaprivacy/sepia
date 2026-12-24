@@ -8,6 +8,7 @@ import { LIMITS, optOutsSoon } from '@sepia/brand'
 import { LAWS, REMINDER_GRACE_DAYS, NOTICE_GRACE_DAYS } from '@sepia/core'
 import { coverage } from '../lib/registry'
 import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from '../lib/audit'
+import { LETTERS_HELD, LETTERS_HELD_LINE } from '../lib/site'
 import { COUNSEL_REVIEWED } from '../lib/legal'
 import { profile, reminderLetter, sentLabel, REF, timeline } from '../lib/sample'
 
@@ -96,7 +97,7 @@ const toc = [
         <div class="prose">
           <p>Sepia’s list has {coverage.label} companies for a US resident. The {coverage.emailLabel} with an email address get a letter. The other {coverage.formOnly} take requests only through a web form, which is in testing (see below). Most of these companies may hold nothing about you; the letter asks each one to say so. Each letter is your own request, sent for you by Sepia as your authorized agent, and it says so. It carries a reference like <span class="ref">{REF}</span> in the subject, so every reply files itself against the right request.</p>
           <p>Where Sepia has a privacy law on file for the place you live, the letter names it and states the deadline. Where it has none, the letter is a polite request, not a demand: one reminder follows, no threat, and a broker may decline it.</p>
-          <p>Up to {LETTERS_PER_DAY} first letters go out per person per day, people-search sites and the most-requested brokers first, so the first letters take about {weeksToWriteAll} weeks. The hosted service starts slower than that while its sending domain is new.</p>
+          <p>Up to {LETTERS_PER_DAY} first letters go out per person per day, people-search sites and the most-requested brokers first, so the first letters take about {weeksToWriteAll} weeks. The hosted service starts slower than that while its sending domain is new.{LETTERS_HELD && ` ${LETTERS_HELD_LINE}`}</p>
         </div>
         <div class="laws">
           <h3 class="s__sub">The laws the letters name: {usStates.length} US states and {abroad.length} more</h3>

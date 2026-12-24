@@ -2,7 +2,7 @@
 // The plans, on ink: the free audit, Sepia Privacy (printed on paper) and Sepia Family side by side, and self-hosting
 // as one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
 import { FEATURES, PLANS, type PlanId, type PlanInfo } from '@sepia/brand'
-import { BY_CODE, cta, links, planCta } from '../lib/site'
+import { BY_CODE, cta, LETTERS_HELD, LETTERS_HELD_LINE, links, planCta } from '../lib/site'
 import GitHubMark from './GitHubMark.astro'
 
 const by = (id: PlanId) => {
@@ -43,14 +43,14 @@ const self = PLANS.find((p) => p.id === 'self')!
       )
     })}
   </div>
-  <a class="self" href={links.register('self')} target="_blank" rel="noopener noreferrer" aria-label={`${self.name}: ${self.price}, ${self.priceNote}. ${self.tagline} Get the code on GitHub (opens in a new tab)`}>
+  <a class="self" href={links.register('self')} target="_blank" rel="noopener noreferrer" aria-label={`${self.name}: ${self.price}, ${self.priceNote}. ${self.tagline} ${self.cta} on GitHub (opens in a new tab)`}>
     <span class="self__name">{self.name}</span>
     <span class="label self__price">{self.price}, {self.priceNote}</span>
     <span class="self__tag">{self.tagline}</span>
-    <span class="label self__cta"><GitHubMark size={14} />Get the code</span>
+    <span class="label self__cta"><GitHubMark size={14} />{self.cta}</span>
   </a>
 </div>
-{BY_CODE && <p class="plans__line">Plans cannot be bought yet. A code unlocks removal, free, for a set time.</p>}
+{(BY_CODE || LETTERS_HELD) && <p class="plans__line">{BY_CODE && 'Plans cannot be bought yet. A code unlocks removal, free, for a set time. '}{LETTERS_HELD && LETTERS_HELD_LINE}</p>}
 
 <style>
   .plans { border: 1px solid var(--line-ink); border-radius: 8px; overflow: hidden; background: var(--line-ink); display: grid; gap: 1px; }

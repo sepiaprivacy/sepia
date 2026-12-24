@@ -227,7 +227,8 @@ does not start with the settings below, so it could not be rolled back to.
 
 1. **Email can reach everybody.** The Postmark account is approved (before that it sends only to your own domains), and
    its plan has room: count 3 emails for a free account in its first month, plus one per sign-in link, and up to 20
-   letters a day for every person with a plan once letters go out.
+   letters a day for every person with a plan once letters go out. Marketing email is not in `MAIL_PLAN_PER_MONTH`: if
+   it shares the plan, set that number lower.
 2. **Hold the letters first:** `dc exec -T api pnpm -s --filter @sepia/api ops hold-letters on "not started yet"`, and
    check that `ops status` says ON HOLD. To be safe across a restore, put `OUTBOUND_PAUSED=1` in `.env` as well.
 3. **Server `.env`:**
@@ -237,23 +238,28 @@ does not start with the settings below, so it could not be rolled back to.
    - `PEOPLE_SEARCH_AI` empty or `paid`.
    - `WAITLIST_MODE=off`.
 4. **GitHub variables:** `PUBLIC_LEGAL_ENTITY`, `PUBLIC_LEGAL_ADDRESS`, `PUBLIC_LEGAL_EFFECTIVE` (the site build fails
-   without all three), then `PUBLIC_WAITLIST=false`. `EXPO_PUBLIC_WAITLIST` and `REVENUECAT_WEB_KEY` empty.
+   without all three), `PUBLIC_LETTERS_HELD=true` (the site says that letters have not started), then
+   `PUBLIC_WAITLIST=false`. `EXPO_PUBLIC_WAITLIST` and `REVENUECAT_WEB_KEY` empty.
 5. **Deploy:** run the deploy workflow, so the site and the app are rebuilt and the API starts with the new `.env`. A
    setting that is missing or unsafe stops the API: `dc logs api` names it. Fix `.env` and run `./deploy.sh`.
 6. **Look:** `https://api.<domain>/api/waitlist/status` says `{"open":true,"plans":"code"}`. Sign up with an address that
    has no account. `ops status` still says ON HOLD.
 7. **Codes:** `dc exec -T api pnpm -s --filter @sepia/api codes create --plan sepia --uses 10 --days 90 --label friends`.
-   It prints the code and a link, once ([billing.md](billing.md#access-codes)).
+   It prints the code and a link, once ([billing.md](billing.md#access-codes)). **A code's days run while letters are
+   held**: 90 days used during a 60-day hold leave 30 days of removal. Give enough days to cover the hold, or hand codes
+   out when letters are about to start.
 
 **Start the letters** (separately, whenever you are ready): take `OUTBOUND_PAUSED=1` out of `.env` and `./deploy.sh`, then
 `ops hold-letters off`. Everything queued goes out at the daily pace, and Home stops saying that letters have not started.
+Then set `PUBLIC_LETTERS_HELD=false` and run the deploy workflow, so the site stops saying it too.
 
 **Close sign-ups again:** `WAITLIST_MODE=on` in `.env` and `./deploy.sh`. From that moment no new account is made;
 people who have one sign in as before, and their plans and codes go on. Then `PUBLIC_WAITLIST=true` and the deploy
 workflow, so the site shows the waitlist again. To stop the codes too: `codes disable <code id>` for each.
 
 What the operator hears: the health check emails `OPERATOR_EMAIL` when four fifths of `MAIL_PLAN_PER_MONTH` are used and
-when the provider refuses to send. In the second case that email cannot arrive either: `/api/health` then says
+when the provider refuses to send. In the second case that email may not arrive either (an account that is not approved
+yet can write to your own domains and to nobody else, and that does not clear the alert): `/api/health` then says
 `"email":"refused"`, so have your outside monitor alert when the answer does not contain `"email":"ok"`. A phone that is
 signed in to the app with `OPERATOR_EMAIL` is notified too (once there is a phone app).
 

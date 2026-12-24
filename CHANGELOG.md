@@ -17,7 +17,7 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 - **The hosted service can open before plans are for sale and before letters start.** `BILLING_MODE=live` no longer needs
   RevenueCat keys (both or neither). The app and the site then show prices, no buy button, and say so. While letters are
   held (`OUTBOUND_PAUSED`, `ops hold-letters on`), Home says that they have not started and start by themselves. The steps:
-  [docs/deploy.md](docs/deploy.md#open-sign-ups). New site build setting: `PUBLIC_PLANS_FOR_SALE`.
+  [docs/deploy.md](docs/deploy.md#open-sign-ups). New site build settings: `PUBLIC_PLANS_FOR_SALE`, `PUBLIC_LETTERS_HELD`.
 - **The operator hears when email stops.** The health check reports a mail provider that refuses to send (its limit is
   reached, the account is blocked) and, with the new setting `MAIL_PLAN_PER_MONTH`, a plan that is nearly used up. `/api/health` says so
   too, for a monitor outside the server. A sign-in link that could not be sent is said on the screen.
@@ -37,8 +37,12 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 - **With sign-ups open the API refuses `PEOPLE_SEARCH_AI=on`**, and a free account never starts an agent turn: mail to its
   Sepia address is kept and read once it has a plan.
 - **Fewer emails.** An account without a plan gets no weekly summary and at most one "needs you" email in 30 days. One
-  login gets at most 40 notices a month, one address at most 10 sign-in links a day
-  (`RATE_LIMIT_SIGN_IN_PER_EMAIL_DAY`), and a profile sends at most 30 confirmation emails in 30 days.
+  login gets at most 40 emails about its progress and 40 about its security a month. Confirmation emails have a limit per
+  network and per person too, which deleting the account does not reset (`RATE_LIMIT_EMAILS_PER_IP`,
+  `RATE_LIMIT_EMAILS_PER_PERSON`).
+- **Sign-in links are limited per address and network**, so nobody can lock somebody else out by asking for links to their
+  address. New settings: `RATE_LIMIT_SIGN_IN_PER_EMAIL_DAY`, `RATE_LIMIT_SIGN_IN_PER_EMAIL_ALL`,
+  `RATE_LIMIT_SIGN_IN_PER_IP_DAY`.
 - **Saving a detail judges your listings again at once.** A birth year takes the unanswered listings of people of
   another age out of the report, and past cities, relatives and phone numbers move the ones that fit to the top. Before,
   that took a scan, and listings a detail had ruled out stayed in the report for weeks. A wrong year does no harm: correct

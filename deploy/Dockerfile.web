@@ -53,6 +53,7 @@ ARG PUBLIC_API_URL=https://api.sepiaprivacy.com
 # true once plans can be bought (the workflow derives it from the RevenueCat web key). Otherwise the site shows the
 # prices, says plans cannot be bought yet, and its plan buttons ask for an access code.
 ARG PUBLIC_PLANS_FOR_SALE=false
+ARG PUBLIC_LETTERS_HELD=false
 # Who the terms and privacy policy are a contract with (docs/deploy.md "Legal identity"). Empty while the waitlist is
 # on: the pages say they are not in force yet. With PUBLIC_WAITLIST=false the site build fails unless all three are set.
 ARG PUBLIC_LEGAL_ENTITY=
@@ -62,6 +63,7 @@ ENV PUBLIC_APP_URL=${PUBLIC_APP_URL} \
     PUBLIC_WAITLIST=${PUBLIC_WAITLIST} \
     PUBLIC_API_URL=${PUBLIC_API_URL} \
     PUBLIC_PLANS_FOR_SALE=${PUBLIC_PLANS_FOR_SALE} \
+    PUBLIC_LETTERS_HELD=${PUBLIC_LETTERS_HELD} \
     PUBLIC_LEGAL_ENTITY=${PUBLIC_LEGAL_ENTITY} \
     PUBLIC_LEGAL_ADDRESS=${PUBLIC_LEGAL_ADDRESS} \
     PUBLIC_LEGAL_EFFECTIVE=${PUBLIC_LEGAL_EFFECTIVE}
