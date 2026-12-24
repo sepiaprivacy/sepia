@@ -33,7 +33,7 @@ importers:
         version: 3.1191.0
       '@better-auth/expo':
         specifier: 1.7.30
-        version: 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))))(better-call@1.4.6(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.4)(react@19.3.0))(expo-secure-store@58.0.4(expo@58.1.4))(expo-web-browser@58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))
+        version: 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))))(better-call@1.4.6(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.4)(react@19.3.0))(expo-secure-store@58.0.4(expo@58.1.4))(expo-web-browser@58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))
       '@hono/node-server':
         specifier: 2.1.13
         version: 2.1.13(hono@4.13.27)
@@ -57,10 +57,10 @@ importers:
         version: link:../../packages/mail
       better-auth:
         specifier: 1.7.30
-        version: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))
+        version: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))
       drizzle-orm:
         specifier: 0.45.4
-        version: 0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11)
+        version: 0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0)
       hono:
         specifier: 4.13.27
         version: 4.13.27
@@ -78,7 +78,7 @@ importers:
         version: 1.7.30(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.9(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5)
       '@better-auth/expo':
         specifier: 1.7.30
-        version: 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.9(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))))(better-call@1.4.9(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.4)(react@19.3.0))(expo-secure-store@58.0.4(expo@58.1.4))(expo-web-browser@58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))
+        version: 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.9(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))))(better-call@1.4.9(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.4)(react@19.3.0))(expo-secure-store@58.0.4(expo@58.1.4))(expo-web-browser@58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))
       '@expo/metro-runtime':
         specifier: 58.0.19
         version: 58.0.19(@expo/log-box@58.0.16)(expo@58.1.4)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
@@ -102,7 +102,7 @@ importers:
         version: 5.108.7(@types/react@19.3.3)(react@19.3.0)
       better-auth:
         specifier: 1.7.30
-        version: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))
+        version: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))
       better-call:
         specifier: 1.4.9
         version: 1.4.9(zod@4.6.7)
@@ -304,10 +304,10 @@ importers:
         version: link:../core
       drizzle-orm:
         specifier: 0.45.4
-        version: 0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11)
+        version: 0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0)
       postgres:
-        specifier: 3.4.11
-        version: 3.4.11
+        specifier: 4.3.0
+        version: 4.3.0
     devDependencies:
       drizzle-kit:
         specifier: 0.31.11
@@ -4749,9 +4749,9 @@ packages:
     resolution: {integrity: sha512-9ZhXKM/rw350N1ovuWHbGxnGh/SNJ4cnxHiM0rxE4VN41wsg8P8zWn9hv/buK00RP4WvlOyr/RBDiptyxVbkZQ==}
     engines: {node: '>=0.10.0'}
 
-  postgres@3.4.11:
-    resolution: {integrity: sha512-Nq+91BoO4YpEuINyPO+Vq61gyZSqLnhYxxlmTM4yFnJNljC8awbwLlIfUyWlLFLb05Vkx3pPfv6FSvCu/CA2CA==}
-    engines: {node: '>=12'}
+  postgres@4.3.0:
+    resolution: {integrity: sha512-szNqTXEd4J7oYteLv420B2uDz1dVciUuS15aLjiJUdLma3vRpgxXJgX6cbYiAK8BfLmSwhhdnqe8xgC5Dsuy2w==}
+    engines: {node: '>=18'}
 
   prettier@3.10.3:
     resolution: {integrity: sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==}
@@ -6823,18 +6823,18 @@ snapshots:
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
 
-  '@better-auth/drizzle-adapter@1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.2)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))':
+  '@better-auth/drizzle-adapter@1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.2)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))':
     dependencies:
       '@better-auth/core': 1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5)
       '@better-auth/utils': 0.5.2
     optionalDependencies:
-      drizzle-orm: 0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11)
+      drizzle-orm: 0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0)
 
-  '@better-auth/expo@1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))))(better-call@1.4.6(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.4)(react@19.3.0))(expo-secure-store@58.0.4(expo@58.1.4))(expo-web-browser@58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))':
+  '@better-auth/expo@1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))))(better-call@1.4.6(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.4)(react@19.3.0))(expo-secure-store@58.0.4(expo@58.1.4))(expo-web-browser@58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))':
     dependencies:
       '@better-auth/core': 1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5)
       '@better-fetch/fetch': 1.3.3
-      better-auth: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))
+      better-auth: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))
       better-call: 1.4.6(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
@@ -6844,11 +6844,11 @@ snapshots:
       expo-secure-store: 58.0.4(expo@58.1.4)
       expo-web-browser: 58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0))
 
-  '@better-auth/expo@1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.9(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))))(better-call@1.4.9(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.4)(react@19.3.0))(expo-secure-store@58.0.4(expo@58.1.4))(expo-web-browser@58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))':
+  '@better-auth/expo@1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.9(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))))(better-call@1.4.9(zod@4.6.7))(expo-constants@58.0.16)(expo-linking@58.0.17)(expo-network@58.0.6(expo@58.1.4)(react@19.3.0))(expo-secure-store@58.0.4(expo@58.1.4))(expo-web-browser@58.1.0(expo@58.1.4)(react-native@0.88.2(@babel/core@7.29.21)(@react-native/metro-config@0.88.1(@babel/core@7.29.21))(@types/react@19.3.3)(react@19.3.0)))':
     dependencies:
       '@better-auth/core': 1.7.30(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.9(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5)
       '@better-fetch/fetch': 1.3.3
-      better-auth: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))
+      better-auth: 1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1)))
       better-call: 1.4.9(zod@4.6.7)
       zod: 4.6.7
     optionalDependencies:
@@ -8815,10 +8815,10 @@ snapshots:
 
   baseline-browser-mapping@2.11.46: {}
 
-  better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))):
+  better-auth@1.7.30(@opentelemetry/api@1.10.0)(drizzle-kit@0.31.11)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))(pg@8.23.1)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(vitest@4.1.12(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.16)(yaml@2.9.1))):
     dependencies:
       '@better-auth/core': 1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5)
-      '@better-auth/drizzle-adapter': 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.2)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11))
+      '@better-auth/drizzle-adapter': 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.2)(drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0))
       '@better-auth/kysely-adapter': 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.2)(kysely@0.29.10)
       '@better-auth/memory-adapter': 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.2)
       '@better-auth/mongo-adapter': 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.10.0)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.2)
@@ -8836,7 +8836,7 @@ snapshots:
       zod: 4.6.7
     optionalDependencies:
       drizzle-kit: 0.31.11
-      drizzle-orm: 0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11)
+      drizzle-orm: 0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0)
       pg: 8.23.1
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
@@ -9179,12 +9179,12 @@ snapshots:
       esbuild: 0.25.12
       tsx: 4.23.16
 
-  drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@3.4.11):
+  drizzle-orm@0.45.4(@opentelemetry/api@1.10.0)(kysely@0.29.10)(pg@8.23.1)(postgres@4.3.0):
     optionalDependencies:
       '@opentelemetry/api': 1.10.0
       kysely: 0.29.10
       pg: 8.23.1
-      postgres: 3.4.11
+      postgres: 4.3.0
 
   dset@3.1.4: {}
 
@@ -10780,7 +10780,7 @@ snapshots:
     dependencies:
       xtend: 4.0.2
 
-  postgres@3.4.11: {}
+  postgres@4.3.0: {}
 
   prettier@3.10.3: {}
 
