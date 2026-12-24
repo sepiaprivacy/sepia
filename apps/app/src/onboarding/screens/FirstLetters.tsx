@@ -6,6 +6,7 @@ import { Sheet, SheetBody, SheetHead } from '../../components/Sheet'
 import { Button, Notice } from '../../components/ui'
 import { brandName, firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
+import { approveTitle } from '../../lib/words'
 import { useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 import { Cta, Fact, Facts, Headline, Lead, Reveal, Step } from '../components'
@@ -96,7 +97,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
         </>
       }
     >
-      <Headline text={who.dep ? `Ready to send ${who.first}'s first letters?` : `${first ? `${first}, ready` : 'Ready'} to send the first letters?`} />
+      <Headline text={approveTitle(first, who.dep ? who.first : null, q.data?.held === true)} />
       {q.data ? (
         <>
           <Facts>

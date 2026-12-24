@@ -3,6 +3,7 @@ import { View } from 'react-native'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { LISTING_ANSWERS } from '@sepia/contracts'
+import { useStanding } from '../../src/billing/useStanding'
 import { api, queryKeys, useMessage, useTask, type Task } from '../../src/api'
 import { useAuthGate } from '../../src/auth/guard'
 import { Linked, LinkRow } from '../../src/components/Linked'
@@ -61,6 +62,7 @@ function Detail({ task }: { task: Task }) {
   })
   // The complaint card: the packet is a file to read and file with the regulator. Sepia never files it.
   const packet = useMutation({ mutationFn: () => api.complaintPacket(task.id) })
+  const { noPlan } = useStanding()
   const open = task.status === 'open' && !done
   const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
   const options = task.options.length ? task.options : [undefined]
@@ -79,7 +81,7 @@ function Detail({ task }: { task: Task }) {
           <View style={{ gap: space.sm }}>
             <Button label="Add it" onPress={() => router.push({ pathname: '/people-search', params: { add: addDetail } })} style={{ alignSelf: 'flex-start' }} />
             <Text variant="caption" tone="muted">
-              You add it under Details, and your agent finishes the removal with it.
+              {noPlan ? 'You add it under Details. Your agent finishes the removal with it once you have a plan.' : 'You add it under Details, and your agent finishes the removal with it.'}
             </Text>
           </View>
         ) : null}

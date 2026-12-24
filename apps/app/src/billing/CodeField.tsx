@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { View } from 'react-native'
+import { forwardRef, useEffect, useState, type ComponentRef } from 'react'
+import { View, type TextInput } from 'react-native'
 import type { BillingStatus } from '@sepia/contracts'
 import { memory } from '../auth/memory'
 import { Button, Field } from '../components/ui'
@@ -8,9 +8,10 @@ import { space } from '../theme/tokens'
 import { useRedeemCode } from './useRedeemCode'
 
 /** The field itself, for the sign-up form too, where there is no account to use the code for yet. */
-export function CodeInput({ value, onChange, onSubmit, error, autoFocus }: { value: string; onChange: (v: string) => void; onSubmit?: () => void; error?: string | null; autoFocus?: boolean }) {
+export const CodeInput = forwardRef<ComponentRef<typeof TextInput>, { value: string; onChange: (v: string) => void; onSubmit?: () => void; error?: string | null; autoFocus?: boolean }>(function CodeInput({ value, onChange, onSubmit, error, autoFocus }, ref) {
   return (
     <Field
+      ref={ref}
       label="Access code"
       value={value}
       onChangeText={onChange}
@@ -26,13 +27,14 @@ export function CodeInput({ value, onChange, onSubmit, error, autoFocus }: { val
       error={error}
     />
   )
-}
+})
 
 /**
  * Enter an access code: on the plan step of setup, on Pricing and on Your plan. A code from a link, or one that did
- * not work at sign-up, is already filled in, with the reason beside it.
+ * not work at sign-up, is already filled in, with the reason beside it. Once there is a code in the field, using it is
+ * the main thing to do; `onTyped` lets the screen make its own button step back.
  */
-export function CodeField({ onUsed }: { onUsed?: (s: BillingStatus) => void }) {
+export const CodeField = forwardRef<ComponentRef<typeof TextInput>, { onUsed?: (s: BillingStatus) => void; onTyped?: (typed: boolean) => void }>(function CodeField({ onUsed, onTyped }, ref) {
   const redeem = useRedeemCode()
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -44,6 +46,8 @@ export function CodeField({ onUsed }: { onUsed?: (s: BillingStatus) => void }) {
       setError(p.error ?? null)
     })
   }, [])
+  const typed = !!code.trim()
+  useEffect(() => onTyped?.(typed), [typed, onTyped])
   const use = async () => {
     if (busy) return
     if (!code.trim()) return setError('Enter your code.')
@@ -63,6 +67,7 @@ export function CodeField({ onUsed }: { onUsed?: (s: BillingStatus) => void }) {
   return (
     <View style={{ gap: space.md, maxWidth: 420, width: '100%' }}>
       <CodeInput
+        ref={ref}
         value={code}
         onChange={(v) => {
           setCode(v)
@@ -71,7 +76,7 @@ export function CodeField({ onUsed }: { onUsed?: (s: BillingStatus) => void }) {
         onSubmit={() => void use()}
         error={error}
       />
-      <Button label="Use this code" variant="secondary" loading={busy} onPress={() => void use()} style={{ alignSelf: 'flex-start' }} />
+      <Button label="Use this code" variant={typed ? 'primary' : 'secondary'} loading={busy} onPress={() => void use()} style={{ alignSelf: 'flex-start' }} />
     </View>
   )
-}
+})

@@ -22,6 +22,26 @@ export interface PendingCode {
   error?: string
 }
 
+/** Who pressed the button with a code filled in: the address they typed, or Google, which does not tell it before. */
+export type CodeOwner = { email: string } | 'google'
+const GOOGLE = 'google'
+/** Google sign-in is one round trip. A code from one that was not finished is not left for whoever signs in next. */
+const GOOGLE_ROUND_TRIP_MS = 15 * 60_000
+
+/**
+ * Enough to recognise the address again, without leaving it on a shared computer. It decides only whether to use a code
+ * by itself: it protects nothing, so a small hash does (FNV-1a, twice, for 64 bits).
+ */
+export function ownerMark(email: string): string {
+  const s = email.trim().toLowerCase()
+  const fnv = (seed: number) => {
+    let h = seed
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0
+    return h.toString(16).padStart(8, '0')
+  }
+  return fnv(0x811c9dc5) + fnv(0x9747b28c)
+}
+
 export const memory = {
   async hasAccount(): Promise<boolean> {
     return (await kv.get<boolean>(HAS_ACCOUNT)) === true
@@ -64,9 +84,26 @@ export const memory = {
     await kv.remove(SIGNUP_CONSENT)
     return v && typeof v.optedIn === 'boolean' && typeof v.wordingVersion === 'string' ? { optedIn: v.optedIn, wordingVersion: v.wordingVersion } : null
   },
-  async setCode(pending: PendingCode | null) {
-    if (pending?.code.trim()) await kv.set(CODE, { ...pending, code: cleanCode(pending.code), at: Date.now() })
+  /** A code to use after sign-in needs its owner: without one it is used for nobody. */
+  async setCode(pending: PendingCode | null, owner?: CodeOwner) {
+    if (pending?.code.trim()) await kv.set(CODE, { ...pending, code: cleanCode(pending.code), at: Date.now(), ...(owner ? { owner: owner === 'google' ? GOOGLE : ownerMark(owner.email) } : {}) })
     else await kv.remove(CODE)
+  },
+  /**
+   * The code to use for the account that just signed in, or null. A code belongs to the person who typed it: when
+   * somebody else signs in on this device it is forgotten, neither used nor shown to them.
+   */
+  async codeFor(email: string): Promise<string | null> {
+    const pending = await memory.code()
+    if (!pending?.use) return null
+    const { owner, at } = (await kv.get<{ owner?: unknown; at: number }>(CODE))!
+    if (owner === ownerMark(email) || (owner === GOOGLE && Date.now() - at <= GOOGLE_ROUND_TRIP_MS)) return pending.code
+    await kv.remove(CODE)
+    return null
+  },
+  /** Sign-in started another way: a code that waited for a Google round trip is not for this one. */
+  async dropGoogleCode() {
+    if ((await kv.get<{ owner?: unknown }>(CODE))?.owner === GOOGLE) await kv.remove(CODE)
   },
   async code(): Promise<PendingCode | null> {
     const v = await kv.get<{ code?: unknown; use?: unknown; error?: unknown; at?: unknown }>(CODE)

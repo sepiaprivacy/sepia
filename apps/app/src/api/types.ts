@@ -168,7 +168,8 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   already_invited: 'That person already has an invite or is already a member.',
   owner_cannot_leave: "As the owner you can leave once everyone else has been removed and pending invites are revoked.",
   invite_expired: 'This invite has expired. Ask the person who invited you to send a new one.',
-  rate_limited: "That's a lot of requests in a short time. Wait a minute and try again.",
+  // Some of these limits last a minute and some a day or a month: the server's message says which.
+  rate_limited: '',
   invalid_input: "Something in that wasn't quite right. Check it and try again.",
   export_rate_limited: "You've downloaded this data 3 times in the last hour. Try again a little later.",
   // The server's message explains the household situation exactly; keep it.
@@ -183,7 +184,7 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   name_change_limit: '',
   authorization_changed: 'The authorization text has changed since it was shown. Read it again, then sign.',
   authorization_required: 'The authorization was withdrawn, so nothing is sent or searched. Sign a new one in Settings to start again.',
-  email_rate_limited: 'That is a lot of confirmation emails for one day. Try again tomorrow.',
+  email_rate_limited: '',
   too_many_emails: 'You can list up to 10 addresses. Remove one first.',
   subscription_active: '',
   removed_dependents_remain: 'You removed someone whose data is still held. Delete it or restore them first.',

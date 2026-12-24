@@ -5,6 +5,7 @@ import { LAWS, REPLY_WORDS } from '@sepia/core'
 import type { FormOutcome } from '@sepia/contracts'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, queryKeys, useRequestDetail, type RequestDetail } from '../../src/api'
+import { useStanding } from '../../src/billing/useStanding'
 import { MOCK_SCREENSHOT } from '../../src/api/mock'
 import { ApiImage } from '../../src/components/ApiImage'
 import { useConfirm } from '../../src/components/Confirm'
@@ -16,6 +17,7 @@ import { Text } from '../../src/components/Text'
 import { Actions, Button, Chip, ErrorState, Facts, Loading, Meta, Pill, Row, Rows, Section } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
 import { brandName, dueDate, longDate, relative, shortDate, time } from '../../src/lib/format'
+import { queuedLine, type Standing } from '../../src/lib/words'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { radius, space } from '../../src/theme/tokens'
 
@@ -75,7 +77,7 @@ export default function RequestScreen() {
 }
 
 /** What a state means for the person, in a sentence, so the page says what happens next. */
-function nextStep(d: RequestDetail): string {
+function nextStep(d: RequestDetail, standing: Standing): string {
   const r = d.request
   const binding = r.binding !== false
   switch (r.standing ?? r.group) {
@@ -102,13 +104,14 @@ function nextStep(d: RequestDetail): string {
     case 'escalated':
       return 'The broker refused, or did not complete the request after Sepia followed up. Nothing has been filed anywhere. You can file a complaint yourself, with the packet Sepia prepares.'
     case 'queued':
-      return 'Written and waiting its turn. Letters go out in daily batches.'
+      return queuedLine(standing)
     default:
       return 'Nothing more is sent to this company.'
   }
 }
 
 function Header({ d }: { d: RequestDetail }) {
+  const standing = useStanding()
   const { wide } = useLayout()
   const r = d.request
   const law = r.jurisdiction ? LAWS[r.jurisdiction] : undefined
@@ -119,7 +122,7 @@ function Header({ d }: { d: RequestDetail }) {
         <Text variant={wide ? 'display' : 'title'}>{r.broker}</Text>
         <Pill group={r.group} label={r.label} />
         <Text tone="muted" style={{ maxWidth: 560 }}>
-          {nextStep(d)}
+          {nextStep(d, standing)}
         </Text>
         <Meta items={[r.channel === 'form' ? 'Web form' : 'Email', r.site]} reference={r.ref} />
       </View>

@@ -6,6 +6,7 @@ import { LISTING_ANSWERS, type ListingNeeds, type ListingStatus } from '@sepia/c
 import { api, queryKeys, useAuditOnly, usePeopleSearch, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow } from '../src/api'
 import { MOCK_SCREENSHOT } from '../src/api/mock'
 import { useBilling } from '../src/billing/useBilling'
+import { useStanding } from '../src/billing/useStanding'
 import { ApiImage } from '../src/components/ApiImage'
 import { LinkRow, useOpenLink } from '../src/components/Linked'
 import { config } from '../src/lib/config'
@@ -16,7 +17,7 @@ import { Actions, Button, Chip, ErrorState, Loading, Meta, Notice, Section, Sect
 import { DetailsForm } from '../src/profile/DetailsForm'
 import { haptics } from '../src/lib/haptics'
 import { relative, shortDate } from '../src/lib/format'
-import { AUDIT_ONLY_NOTE, auditConfirmedNote, foldListings, listingBadge, optionLabel, siteGone, tooManyMaybes } from '../src/lib/words'
+import { AUDIT_ONLY_NOTE, auditConfirmedNote, foldListings, listingBadge, listingsNote, optionLabel, optOutNext, siteGone, tooManyMaybes } from '../src/lib/words'
 import { useDependentName } from '../src/profile/ProfileProvider'
 import { useLayout, useTheme } from '../src/theme/ThemeProvider'
 import { radius, space } from '../src/theme/tokens'
@@ -33,16 +34,14 @@ const SITE_STATUS: Record<PeopleSearchSiteRow['status'], { label: string; tone: 
   skipped: { label: 'Not searched', tone: 'neutral' },
 }
 
-const LISTING_STATUS: Record<ListingStatus, string> = {
+const LISTING_STATUS: Record<Exclude<ListingStatus, 'confirmed' | 'reappeared'>, string> = {
   found: 'Waiting for your answer',
-  confirmed: 'You said it is you: opt-out is next',
   rejected: 'Not you',
   // "Removed" is only said once the listing's own page was read and no longer shows the person (status removed).
   submitted: 'Opt-out sent: checking that it is gone',
   awaiting_email: 'Waiting for the site’s confirmation email',
   opted_out: 'The site confirmed the request: checking that it is gone',
   removed: 'Gone: its page no longer shows you',
-  reappeared: 'Back after it was removed: removing again',
   manual: 'Waiting',
   failed: 'The opt-out did not go through. It is on our list to fix',
   id_refused: 'The site wanted an ID document. Sepia refused',
@@ -62,11 +61,7 @@ type AddDetail = 'birthYear' | 'birthDate'
 type Adding = AddDetail | 'any'
 const isAddDetail = (v: unknown): v is AddDetail => v === 'birthYear' || v === 'birthDate'
 
-const MODE_NOTE: Record<PeopleSearchReport['mode'], string | null> = {
-  dry_run: 'Test mode: your agent searches and takes screenshots, but never submits anything to these sites.',
-  approve: 'You say which listings are you. Your agent then asks the site to remove each one and keeps proof.',
-  auto: null,
-}
+const DRY_RUN_NOTE = 'Test mode: your agent searches and takes screenshots, but never submits anything to these sites.'
 
 /** The free audit's people-search report: per site, found / possibly / not found, with screenshots and links. */
 export default function PeopleSearchScreen() {
@@ -84,7 +79,8 @@ export default function PeopleSearchScreen() {
   })
   const d = q.data
   const billing = useBilling()
-  const noPlan = config.mode !== 'self' && billing.status?.mode === 'live' && billing.status.removal === false
+  const standing = useStanding()
+  const noPlan = standing.noPlan
   const auditOnly = useAuditOnly()
   const hints = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
   const running = d?.scan?.status === 'running'
@@ -136,9 +132,9 @@ export default function PeopleSearchScreen() {
                     <Count label="Checked gone" value={d.totals.removed ?? gone} />
                   </View>
                 ) : null}
-                {auditOnly || MODE_NOTE[d.mode] ? (
+                {auditOnly || d.mode !== 'auto' ? (
                   <Text variant="callout" tone="muted">
-                    {auditOnly ? AUDIT_ONLY_NOTE : d.mode === 'approve' && name ? `You say which listings are ${name}. The agent then asks the site to remove each one and keeps proof.` : MODE_NOTE[d.mode]}
+                    {auditOnly ? AUDIT_ONLY_NOTE : d.mode === 'dry_run' ? DRY_RUN_NOTE : listingsNote(standing, name)}
                   </Text>
                 ) : null}
                 <Button label={running ? 'Scanning…' : 'Scan now'} variant={d.scan ? 'secondary' : 'primary'} loading={scan.isPending} disabled={running} onPress={() => scan.mutate()} style={{ alignSelf: 'flex-start' }} />
@@ -302,6 +298,7 @@ function Results({ site }: { site: PeopleSearchSiteRow }) {
 }
 
 function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing: PeopleSearchListing; onAdd: (d: AddDetail) => void }) {
+  const standing = useStanding()
   const { c } = useTheme()
   const { wide } = useLayout()
   const qc = useQueryClient()
@@ -348,7 +345,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
           {listing.listingUrl.replace(/^https:\/\/(www\.)?/, '')}
         </Text>
         <Text variant="callout">
-          {auditOnly && listing.status === 'confirmed' ? auditConfirmedNote(site) : `${LISTING_STATUS[listing.status]}${listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}.`}
+          {auditOnly && listing.status === 'confirmed' ? auditConfirmedNote(site) : `${listing.status === 'confirmed' || listing.status === 'reappeared' ? optOutNext(listing.status, standing) : LISTING_STATUS[listing.status]}${listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}.`}
         </Text>
         {listing.status === 'manual' && isAddDetail(listing.needs) ? (
           <Button label={listing.needs === 'birthYear' ? 'Add your birth year' : 'Add your date of birth'} size="sm" onPress={() => onAdd(listing.needs as AddDetail)} style={{ alignSelf: 'flex-start' }} />

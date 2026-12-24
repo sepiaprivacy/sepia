@@ -126,7 +126,7 @@ export default function PlanScreen() {
             {s.coveredBy === 'household' || (paid && s.source !== 'code') ? null : (
               <Section title={s.source === 'code' && paid ? 'Another code' : 'Use a code'}>
                 <Text variant="callout" tone="muted">
-                  A code turns on a plan, free, for a set time. It does not renew, and nothing is charged.
+                  A code turns on a plan, free, for a set time. It does not renew, and nothing is charged.{b.byCode && !paid ? ' For now we give codes to a limited number of people.' : ''}
                 </Text>
                 <CodeField onUsed={(next) => setNote({ tone: 'brand', text: next.plan === 'free' ? 'Your code was used.' : `${NAME[next.plan]} is on. ${codePlanLine(next)}` })} />
               </Section>

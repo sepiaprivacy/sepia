@@ -138,6 +138,8 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   const { plans, status, live, byCode, sync } = useBilling()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // A code in the field: using it is the main thing on the screen, and going on without it the other one.
+  const [codeTyped, setCodeTyped] = useState(false)
   // What the server enforces decides the wording, not whether this build happens to have a store key.
   const beta = status?.mode !== 'live'
   /** The server enforces plans, but this device has no store to buy one from. */
@@ -186,6 +188,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
       footer={
         <Cta
           label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : chosen === 'family' ? `Continue with ${plan.name}` : beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`}
+          variant={byCode && codeTyped ? 'ghost' : 'primary'}
           loading={busy}
           disabled={!plan}
           onPress={async () => {
@@ -218,7 +221,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
         <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : byCode ? `${NOT_FOR_SALE} The audit stays free.` : 'Removal needs a plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
       </View>
       {byCode ? (
-        <CodeField />
+        <CodeField onTyped={setCodeTyped} />
       ) : cannotBuy ? (
         <Notice tone="warn">
           Plans cannot be bought on this device yet. You can keep the free audit, and choose a plan later from Settings on a device that can.

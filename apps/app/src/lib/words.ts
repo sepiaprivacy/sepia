@@ -1,7 +1,7 @@
 // What the screens say, worked out apart from how it is drawn, so it can be tested: who a sentence is about, which
 // numbers go together, and what is still true about a listing.
 
-import { LISTING_ANSWERS, type BillingStatus, type HouseholdMember, type ListingStatus, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow, type RequestRow, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { LISTING_ANSWERS, type BillingStatus, type Dashboard, type HouseholdMember, type ListingStatus, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow, type RequestRow, type SearchHintsInput, type Task } from '@sepia/contracts'
 import { longDate, relative } from './format'
 
 /** The label on a card's button. A dependent's card is read by the adult who manages them, and must not say "me". */
@@ -102,6 +102,73 @@ export const lettersHeld = (sent: boolean): string =>
   sent
     ? 'Letters are on hold right now. What was already sent stays as it is. The rest is queued and goes out by itself: there is nothing you need to do.'
     : 'Letters have not started yet. Nothing has been sent in your name. Yours are queued, and they start by themselves: there is nothing you need to do.'
+
+/** What stands between a person and removal right now, as the sentences below need it (useStanding). */
+export interface Standing {
+  /** Plans are enforced and this profile has none: nothing new is sent. */
+  noPlan: boolean
+  /** The operator holds every letter: what is due is queued. */
+  held: boolean
+}
+
+/** The agent's line in Settings: what it is, and what that means. Only what is true for this profile now. */
+export function agentStanding(s: Standing & { setUp: boolean; stopped: boolean; revoked: boolean; paused: boolean; /** Letters went out before. */ sent: boolean }, name: string | null): { label: string; detail: string } {
+  if (s.stopped) return { label: `Stopped by ${name ?? 'them'}`, detail: `Nothing is sent or searched until ${name ?? 'they'} ${name ? 'allows' : 'allow'} it again, from the private link Sepia emailed them.` }
+  if (s.revoked) return { label: 'Stopped: authorization withdrawn', detail: 'Nothing is sent or searched until a new authorization is signed.' }
+  if (s.setUp && s.paused) return { label: 'Paused', detail: 'No letters, replies or forms until you resume. Brokers may still answer what was sent.' }
+  if (s.noPlan) return { label: 'No plan', detail: s.sent ? 'Nothing new is sent. What brokers answer is still filed.' : 'Nothing is sent. The free audit searches and shows what it finds.' }
+  if (!s.setUp) return { label: 'Not set up yet', detail: `Starts when you finish setup and approve ${name ? 'the' : 'your'} first letters.` }
+  if (s.held) return s.sent ? { label: 'On hold', detail: 'Letters are on hold. The rest goes out by itself.' } : { label: 'Ready', detail: 'Letters have not started yet. They start by themselves.' }
+  return { label: 'Working', detail: 'Sends letters, reads replies and follows up.' }
+}
+
+/** Beside the title on Home and Activity. A next run is named only when that run will do something. */
+export function agentLine(agent: Pick<Dashboard['agent'], 'status' | 'nextRunAt' | 'held'>, s: Pick<Standing, 'noPlan'>): string {
+  if (agent.status === 'paused') return 'Agent paused'
+  if (agent.status === 'working') return 'Agent working…'
+  return `Agent idle${agent.nextRunAt && !agent.held && !s.noPlan ? ` · next run ${relative(agent.nextRunAt)}` : ''}`
+}
+
+/** On a request that has not gone out yet. */
+export const queuedLine = (s: Standing): string => (s.noPlan ? 'Written. It goes out once you have a plan.' : s.held ? 'Written and waiting its turn.' : 'Written and waiting its turn. Letters go out in daily batches.')
+
+/** Under the scan: what the person does with a listing, and what follows (search mode "approve"). */
+export function listingsNote(s: Standing, name: string | null): string {
+  const start = `You say which listings are ${name ?? 'you'}.`
+  const agent = name ? 'the agent' : 'your agent'
+  if (s.noPlan) return `${start} With a plan, ${agent} asks the site to remove each one and keeps proof.`
+  if (s.held) return `${start} Once letters start, ${agent} asks the site to remove each one and keeps proof.`
+  return `${start} ${agent.replace(/^./, (c) => c.toUpperCase())} then asks the site to remove each one and keeps proof.`
+}
+
+/** On a listing the person said is them, or one that came back, whose opt-out is still to go. */
+export function optOutNext(status: 'confirmed' | 'reappeared', s: Standing): string {
+  const start = status === 'confirmed' ? 'You said it is you' : 'Back after it was removed'
+  if (s.noPlan) return `${start}. The opt-out waits for a plan`
+  if (s.held) return `${start}. The opt-out waits until letters start`
+  return status === 'confirmed' ? `${start}: opt-out is next` : `${start}: removing again`
+}
+
+/** The heading of the approval screen. While letters are held nothing is about to be sent. */
+export function approveTitle(first: string | null, dependent: string | null, held: boolean): string {
+  if (held) return dependent ? `Approve ${dependent}'s first letters?` : first ? `${first}, approve the first letters?` : 'Approve the first letters?'
+  return dependent ? `Ready to send ${dependent}'s first letters?` : `${first ? `${first}, ready` : 'Ready'} to send the first letters?`
+}
+
+/** What the email about progress is, in Settings. An account that only has the audit gets one kind of it. */
+export const progressEmails = (auditOnly: boolean): string =>
+  `${auditOnly ? 'When your audit has a question for you, at most once in 30 days.' : 'When something needs you (at most one a day), when the first broker confirms a deletion, and a weekly summary if anything changed. Counts only, never a broker’s reply or a listing.'} Email about the security of your account (a new sign-in, a download of your data) cannot be turned off.`
+
+/** On Home, when the code from sign-up gave nothing. `why`: the server's words, which already say what to do. */
+export const codeFailed = (why: string): string => why.replace(/^That code does not work\./, 'Your code did not work.')
+
+/** The button on a paid plan while plans come from a code only. null: the ordinary button. */
+export function codeCta(id: 'sepia' | 'family', s: Pick<BillingStatus, 'plan' | 'coveredBy'> | null): { label: string; disabled: boolean } | null {
+  if (s?.plan === id) return null
+  // Nothing to enter a code for: a bigger plan is on, or the household's plan covers them.
+  if (s?.coveredBy === 'household' || (s?.plan === 'family' && id === 'sepia')) return { label: 'Included', disabled: true }
+  return { label: 'I have a code', disabled: false }
+}
 
 /** What an audit-only install says about removal, wherever it would otherwise offer it. */
 export const AUDIT_ONLY_NOTE = 'Sepia only searches here. It sends no letter and submits no form or opt-out. To turn on removal, add a mailbox and a model to .env and start Sepia with scripts/dev.sh --self --own-browser (or --self for the browser inside Docker). Everything you see here stays. Listings you said are you get their opt-out once you approve the first letters, or at once if you did before.'
