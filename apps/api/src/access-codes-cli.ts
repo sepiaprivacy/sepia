@@ -66,6 +66,7 @@ try {
     console.log(`${made.id}: ${made.plan}, free for ${days} days from the day it is used, ${maxUses} ${maxUses === 1 ? 'use' : 'uses'}, last day ${day(redeemUntil - 1)} (UTC).`)
     console.log(`Worst case for AI work if every use is taken: ${usd(worstCaseUsd(made, maxUses, caps))}.`)
     if (v.code !== undefined) console.log('You chose the word yourself, so it can be guessed. Keep the number of uses small.')
+    if (await deps.outbound.paused()) console.log('Letters are on hold now, and the days of a code run from the day it is used, also while letters wait. Give enough days, or hand the code out when letters are about to start.')
     if (env.billingMode !== 'live') console.log('BILLING_MODE is not live: every account has every plan now, and codes cannot be used until it is.')
   } else if (command === 'list') {
     const all = await store.listAccessCodes()

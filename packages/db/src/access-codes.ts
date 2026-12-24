@@ -46,8 +46,8 @@ export interface AccessCodeStore {
   listAccessCodes(): Promise<(AccessCodeRecord & { active: number })[]>
   /** No further use. Plans it already gave go on. Returns false when there is no such code. */
   disableAccessCode(id: string): Promise<boolean>
-  /** The plan behind a code that can be used right now, or null. Changes nothing. */
-  peekAccessCode(code: string): Promise<AccessPlan | null>
+  /** What a code that can be used right now gives, or null. Changes nothing. */
+  peekAccessCode(code: string): Promise<{ plan: AccessPlan; days: number } | null>
   redeemAccessCode(r: { code: string; userId: string; email: string }): Promise<RedeemResult>
   /** Every plan a code gave this account, oldest first. */
   listAccessGrants(userId: string): Promise<AccessGrantRecord[]>
@@ -125,7 +125,7 @@ export function createAccessCodeStore(db: Db, cipher: Cipher, now: () => number)
 
     async peekAccessCode(code) {
       const [row] = await db.select().from(accessCodes).where(eq(accessCodes.codeHash, hashOf(code)))
-      return row && usable(row, now()) ? row.plan : null
+      return row && usable(row, now()) ? { plan: row.plan, days: row.days } : null
     },
 
     async redeemAccessCode({ code, userId, email }) {

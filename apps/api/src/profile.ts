@@ -137,15 +137,16 @@ async function repointUnsent(deps: Deps, profileId: string): Promise<void> {
 }
 
 /** Add an address brokers may know. The sign-in email is already proven; any other gets a confirmation link. */
-export async function addEmail(deps: Deps, userId: string, profileId: string, address: string, letters = true): Promise<void> {
+export async function addEmail(deps: Deps, userId: string, profileId: string, address: string, opts: { letters?: boolean; ip: string | null }): Promise<void> {
+  const letters = opts.letters ?? true
   const { store } = deps
   const lower = address.trim().toLowerCase()
   const customer = await store.ensureCustomer(profileId)
   const existing = customer.knownEmails.find((e) => e.address.toLowerCase() === lower)
   if (existing?.verifiedAt != null) return
   if (!existing && customer.knownEmails.length >= MAX_KNOWN_EMAILS) refuse(400, 'too_many_emails', `At most ${MAX_KNOWN_EMAILS} addresses`)
-  const login = deps.env.mode === 'self' || profileId !== userId ? null : await store.getUser(userId)
-  if (login?.email && login.email.toLowerCase() === lower) {
+  const login = deps.env.mode === 'self' ? null : ((await store.getUser(userId))?.email ?? null)
+  if (profileId === userId && login?.toLowerCase() === lower) {
     await store.addVerifiedEmail(profileId, lower)
     if (!letters) await store.setEmailLetters(profileId, lower, false)
     await store.addEvent(profileId, { actor: 'user', kind: 'email_confirmed', ref: null, summary: letters ? 'You added your sign-in email to your letters.' : 'You added your sign-in email. It is not listed in letters.' })
@@ -157,6 +158,10 @@ export async function addEmail(deps: Deps, userId: string, profileId: string, ad
   if (deps.env.mode !== 'self' && (await store.countEvents(profileId, 'email_confirmation_sent', Date.now() - 30 * DAY)) >= EMAIL_CONFIRMATIONS_PER_MONTH) {
     refuse(429, 'email_rate_limited', 'That is a lot of confirmation emails for one month. Try again later.')
   }
+  // Counted by login, target address, person and network too (limits.ts), in memory: a second account or a new one after
+  // a deletion has no events of its own yet.
+  const rate = deps.limits.addEmail({ id: userId, email: login }, lower, opts.ip)
+  if (!rate.ok) throw new HTTPException(429, { res: Response.json({ error: 'rate_limited', message: 'Too many confirmation emails were asked for. Try again later.' }, { status: 429, headers: { 'retry-after': String(rate.retryAfter) } }) })
   await sendEmailConfirmation(deps, profileId, lower, { letters })
 }
 
@@ -254,7 +259,7 @@ export function profileRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts: {
     const customer = await store.ensureCustomer(profileId)
     const found = customer.knownEmails.find((e) => e.address.toLowerCase() === address.toLowerCase())
     if (!found) refuse(404, 'not_found', 'That address is not on this profile.')
-    if (found!.verifiedAt == null) await addEmail(deps, c.get('userId'), profileId, address)
+    if (found!.verifiedAt == null) await addEmail(deps, c.get('userId'), profileId, address, { ip: opts.clientIp(c) })
     return c.json(await me(c))
   })
 

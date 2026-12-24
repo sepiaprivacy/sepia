@@ -159,9 +159,10 @@ export function createPostmarkPoster(cfg: { apiUrl?: string | undefined; attempt
       if (res.status === 429) throw new MailSendError(`mail: Postmark rate limit, try again later (${message})`, 'rate_limited', recipient, { ...info, retryable: true })
       if (res.status >= 500) throw new MailSendError(`mail: Postmark error ${res.status} (${message})`, 'unavailable', recipient, { ...info, retryable: true })
       // Postmark's own codes: 405 "not allowed to send" (the plan's emails are used up); 412 and 413 the account waits
-      // for approval or may not send; 10 the server token is wrong or gone.
+      // for approval or may not send; 400 and 401 our own sender is not set up or not confirmed there; 10 the server
+      // token is wrong or gone.
       if (code === 405) throw new MailSendError(`mail: Postmark's sending limit is reached (${message})`, 'sending_limit', recipient, { ...info, retryable: true })
-      if (code === 412 || code === 413 || code === 10) throw new MailSendError(`mail: Postmark does not let this account send (${message})`, 'account_blocked', recipient, { ...info, retryable: true })
+      if (code === 412 || code === 413 || code === 400 || code === 401 || code === 10) throw new MailSendError(`mail: Postmark does not let this account send (${message})`, 'account_blocked', recipient, { ...info, retryable: true })
       // A staging redirect address bouncing says nothing about the broker's address.
       if (code === 406) throw new MailSendError(`mail: ${recipient} is inactive at Postmark (it bounced or complained before)`, 'recipient_inactive', recipient, { ...info, deadRecipient: !redirected })
       if (code === 300 && /'to'/i.test(message)) throw new MailSendError(`mail: invalid recipient address ${recipient} (${message})`, 'invalid_address', recipient, { ...info, deadRecipient: !redirected })

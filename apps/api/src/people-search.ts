@@ -773,7 +773,7 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
     await store.setListingStatus(userId, listing.id, 'manual', { needs: missing, retryAt: null })
     const taskId = await store.addTask(userId, { ref: null, ...handoffTask(missing, site) })
     await store.setListingTask(userId, listing.id, taskId)
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_handoff', ref: null, summary: `${site.name} won't remove your listing without ${NEEDS_LABEL[missing]}. Add it and your agent finishes the removal.`, data: { listingId: listing.id, siteId: site.id, reason: missing } })
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_handoff', ref: null, summary: `${site.name} won't remove your listing without ${NEEDS_LABEL[missing]}. Add it and your agent finishes the removal${(await removalAccess(deps, userId)).removal ? '' : ' once you have a plan'}.`, data: { listingId: listing.id, siteId: site.id, reason: missing } })
     return
   }
   await store.setListingStatus(userId, listing.id, 'confirmed', { needs: null })
@@ -811,10 +811,11 @@ async function consentProblem(deps: Deps, userId: string): Promise<string | null
  */
 async function whatFollows(deps: Deps, userId: string): Promise<string> {
   if (deps.env.auditOnly) return `Sepia kept your answer. Nothing was sent. It asks them to remove it ${TURN_ON_REMOVAL}.`
+  // The plan first, as on the cards (cards.ts): without one, signing or approving starts nothing.
+  if (!(await removalAccess(deps, userId)).removal) return 'Your agent removes it once you have a plan.'
   const customer = await deps.store.getCustomer(userId)
   if (!mayAct(deps, customer)) return 'Your agent removes it once you sign the authorization.'
   if (awaitsApproval(deps, customer)) return 'Your agent asks them to remove it once you approve the first letters.'
-  if (!(await removalAccess(deps, userId)).removal) return 'Your agent removes it once you have a plan.'
   return (await deps.outbound.paused()) ? 'Your agent asks them to remove it as soon as letters and opt-outs start.' : 'Your agent is asking them to remove it.'
 }
 
@@ -838,7 +839,7 @@ async function onListingSeen(deps: Deps, userId: string, site: PeopleSearchSite,
   if (previous === 'removed') {
     // Back after it was gone. Already approved, so it is submitted again (never in dry_run).
     await store.setListingStatus(userId, listing.id, 'reappeared', { attempts: 0, retryAt: null })
-    await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_reappeared', ref: null, summary: `Your listing on ${site.name} is back after it was removed.${mode === 'dry_run' || deps.env.auditOnly ? '' : ' Your agent is removing it again.'}`, data: { listingId: listing.id, siteId: site.id } })
+    await store.addEvent(userId, { actor: 'system', kind: 'ps_listing_reappeared', ref: null, summary: `Your listing on ${site.name} is back after it was removed.${mode === 'dry_run' || deps.env.auditOnly ? '' : ` ${await whatFollows(deps, userId)}`}`, data: { listingId: listing.id, siteId: site.id } })
     return 'reappeared'
   }
   if (previous && SENT.includes(previous)) {
@@ -1204,6 +1205,8 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
     }
   }
 
+  // The last scan was the free audit, and a plan has started since: the full scan comes with the next daily run.
+  const fullScanComes = scan?.trigger === 'audit' && (await removalAccess(deps, userId)).removal && (await scanMayUseAi(deps, userId, { quiet: true }))
   const sites: PeopleSearchSiteRow[] = peopleSearchSites
     .filter((s) => s.active)
     .map((site) => {
@@ -1224,7 +1227,9 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
         status === 'skipped'
           ? r?.outcome === NOT_SEARCHABLE
             ? 'Not scanned. Its search needs a detail your profile does not have, such as your city and state.'
-            : `Not scanned. ${searchable(site) ? 'It is not part of the free audit.' : site.noSearch ?? 'It cannot be searched without an account.'}`
+            : searchable(site) && fullScanComes
+              ? 'Not scanned yet. It is part of your plan, and this search is in testing.'
+              : `Not scanned. ${searchable(site) ? 'It is not part of the free audit.' : site.noSearch ?? 'It cannot be searched without an account.'}`
           : status === 'error'
             ? r!.outcome === 'blocked'
               ? 'The site would not show results: it blocked the search or asked for payment.'

@@ -7,11 +7,13 @@ import type { BrowserClient, Dashboard, FirstLetters, InboundMail, Me, PeopleSea
 import { createFakeBrowser } from '@sepia/agent/testing'
 import { brokers } from '@sepia/broker-data'
 import { MailSendError } from '@sepia/mail'
-import { randomCode } from '../src/access-codes.ts'
+import { randomCode, revokeCode } from '../src/access-codes.ts'
 import { createApp } from '../src/app.ts'
 import { EMAIL_CONFIRMATIONS_PER_DAY, EMAIL_CONFIRMATIONS_PER_MONTH } from '../src/profile.ts'
-import { createLimits } from '../src/limits.ts'
+import { workRefusal } from '../src/answers.ts'
+import { createLimits, networkOf, whenAgain } from '../src/limits.ts'
 import { createLogger } from '../src/log.ts'
+import { isOurs } from '../src/mail-watch.ts'
 import { FREE_NEEDS_YOU_EVERY_MS, NOTICES_PER_MONTH, noticeExport, noticeSignIn, noticeTaskCreated, sendProgressNotices } from '../src/notices.ts'
 import { checkOps, releaseHeldTurns, runOpsCheck, setOutboundPaused, OutboundPausedError, type OpsProbes } from '../src/ops.ts'
 import { runAgentTurn } from '../src/runtime.ts'
@@ -136,24 +138,36 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
   })
 
   it('and it can never cause more than the ceilings, however it is used', async () => {
-    // Sign-in links to one address: five in 15 minutes, ten a day, whoever types it.
+    // Sign-in links to one address: five in 15 minutes and ten a day from one network, fifty a day from all together.
     let t = 0
     const limits = createLimits({ raw: {} }, () => t)
-    let links = 0
+    const links = [0, 0]
     for (let m = 0; m < 24 * 60; m += 5) {
       t = m * 60_000
-      if (limits.signIn('target@example.com', null).ok) links++
+      if (limits.signIn('target@example.com', '203.0.113.9').ok) links[0]!++
+      for (let n = 1; n <= 8; n++) if (limits.signIn('flooded@example.com', `198.51.100.${n}`).ok) links[1]!++
     }
-    expect(links).toBe(10)
+    expect(links).toEqual([10, 50])
+    // And one network, whatever addresses it types: 200 a day, or a script could use up a small email plan in a week.
+    let network = 0
+    for (let i = 0; i < 24 * 60; i++) {
+      t = (24 * 60 + i) * 60_000
+      if (limits.signIn(`victim${i}@example.com`, '203.0.113.200').ok) network++
+    }
+    expect(network).toBe(200)
 
-    // Notices of every kind to one login: one number for the whole month.
+    // Security emails to one login in a month. The operator hears once that the number was reached.
     const eve = await signUp('eve')
     const before = inbox(eve.email).length
+    const said: string[] = []
+    const errors = vi.spyOn(h.deps.log, 'error').mockImplementation((m) => void said.push(m))
     for (let i = 0; i < NOTICES_PER_MONTH + 15; i++) {
       if (i % 2) await noticeExport(h.deps, eve.id, false)
       else await noticeSignIn(h.deps, { id: `s${i}`, userId: eve.id, userAgent: `Browser ${i}`, ipAddress: null })
     }
+    errors.mockRestore()
     expect(inbox(eve.email).length - before).toBe(NOTICES_PER_MONTH)
+    expect(said.filter((m) => m === 'a login reached its monthly number of security emails')).toHaveLength(1)
 
     // Confirmation emails to other addresses: per day, and in 30 days.
     const fay = await signUp('fay')
@@ -166,12 +180,133 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
     expect(inbox('more@example.org')).toHaveLength(0)
   })
 
+  it('nobody can lock somebody else out of signing in: the number is per address and network', async () => {
+    const ask = (from: string) => h.callAs(null, 'POST', '/api/auth/sign-in/magic-link', { email: 'victim@example.com', callbackURL: 'http://localhost:8081/' }, { 'x-forwarded-for': from })
+    const tries = []
+    for (let i = 0; i < 12; i++) tries.push(await ask('203.0.113.9'))
+    expect(tries.map((r) => r.status)).toEqual([...Array(5).fill(200), ...Array(7).fill(429)])
+    expect(tries.at(-1)!.json.message).toBe('Too many sign-in links were asked for. Try again in a few minutes.')
+    expect((await ask('198.51.100.1')).status).toBe(200)
+
+    // Also after a whole day of it, and the words say how long it lasts.
+    let t = 0
+    const limits = createLimits({ raw: {} }, () => t)
+    let last = limits.signIn('victim@example.com', '203.0.113.9')
+    for (let m = 5; m < 20 * 60; m += 5) {
+      t = m * 60_000
+      last = limits.signIn('victim@example.com', '203.0.113.9')
+    }
+    expect(last.ok ? '' : whenAgain(last)).toBe('Try again tomorrow.')
+    expect(limits.signIn('victim@example.com', '198.51.100.1').ok).toBe(true)
+  })
+
+  it('one home counts as one network, also with IPv6', () => {
+    expect(networkOf('2001:db8:1:2:aaaa::1')).toBe(networkOf('2001:0db8:1:2:bbbb:cccc:dddd:eeee'))
+    expect(networkOf('2001:db8::1')).toBe('2001:db8:0:0::/64')
+    expect(networkOf('2001:db8:1:3::1')).not.toBe(networkOf('2001:db8:1:2::1'))
+    expect([networkOf('203.0.113.9'), networkOf('::ffff:203.0.113.9'), networkOf(null)]).toEqual(['203.0.113.9', '::ffff:203.0.113.9', null])
+  })
+
+  it('confirmation emails: many accounts behind one address share its number, and a new account does not start again', async () => {
+    let n = 0
+    const add = (token: string, from: string) => h.callAs(token, 'POST', '/api/onboarding/emails', { address: `stranger${n++}@example.org` }, { 'x-forwarded-for': from })
+    const tenFrom = async (name: string, from: string) => {
+      const who = await signUp(name)
+      await h.callAs(who.token, 'POST', '/api/onboarding/profile', { legalName: 'Sam Testperson', jurisdiction: 'us-ca' })
+      const out = []
+      for (let i = 0; i < 10; i++) out.push((await add(who.token, from)).status)
+      return { who, sent: out.filter((s) => s === 200).length }
+    }
+    // One network: thirty a day, whichever account asks.
+    const shared = '203.0.113.50'
+    expect((await tenFrom('net1', shared)).sent).toBe(10)
+    expect((await tenFrom('net2', shared)).sent).toBe(10)
+    expect((await tenFrom('net3', shared)).sent).toBe(10)
+    expect((await tenFrom('net4', shared)).sent).toBe(0)
+    // One person: thirty in 30 days, also when the account is deleted and made again, from another network each time.
+    for (let round = 0; round < 3; round++) {
+      const { who, sent } = await tenFrom('again', `198.51.100.${50 + round}`)
+      expect(sent).toBe(10)
+      expect((await h.callAs(who.token, 'DELETE', '/api/account', { confirm: 'DELETE' })).status).toBe(200)
+    }
+    const { who, sent } = await tenFrom('again', '198.51.100.60')
+    expect(sent).toBe(0)
+    // Asking for the link again is counted like asking for it the first time.
+    await h.deps.store.addKnownEmail(who.id, 'pending@example.org')
+    expect((await h.callAs(who.token, 'POST', '/api/emails/resend', { address: 'pending@example.org' }, { 'x-forwarded-for': '198.51.100.60' })).status).toBe(429)
+    expect(inbox('pending@example.org')).toHaveLength(0)
+  })
+
+  it('a month full of progress email never costs somebody a security email', async () => {
+    const kit = await signUp('kit')
+    await h.deps.store.ensureCustomer(kit.id)
+    await h.deps.store.setNoticeState(kit.id, { sentMonth: new Date().toISOString().slice(0, 7), sentCount: NOTICES_PER_MONTH })
+    expect(await noticeTaskCreated(h.deps, kit.id, { kind: 'confirm_listing' })).toBe(0)
+    expect(await noticeExport(h.deps, kit.id, false)).toBe(true)
+    expect(await noticeSignIn(h.deps, { id: 's-new', userId: kit.id, userAgent: 'Other browser', ipAddress: null })).toBe(true)
+    expect(inbox(kit.email).map((m) => m.subject)).toEqual(['Your Sepia Privacy sign-in link', 'Your data was downloaded from Sepia Privacy', 'New sign-in to your Sepia Privacy account'])
+  })
+
+  it('without a plan, "that is me" promises removal with a plan, not with a signature', async () => {
+    const lea = await signUp('lea')
+    await audit(lea, 'lea')
+    const listings = (await h.callAs<PeopleSearchReport>(lea.token, 'GET', '/api/people-search')).json.sites.flatMap((s) => s.listings)
+    for (const l of listings) expect((await h.callAs(lea.token, 'POST', `/api/people-search/listings/${l.id}/confirm`, { isMe: true })).status).toBe(200)
+    const said = [...(await eventsOf(h, lea.id, 'ps_listing_confirmed')), ...(await eventsOf(h, lea.id, 'ps_handoff'))].map((e) => e.summary)
+    expect(said).toHaveLength(listings.length)
+    // Also where the site first wants a detail. (A site that needs a phone call or an account promises nothing.)
+    for (const line of said.filter((l) => !/cannot do for you yet/.test(l))) expect(line).toMatch(/(Your agent removes it|your agent finishes the removal) once you have a plan\.$/)
+    expect(said.some((l) => l.includes('finishes the removal'))).toBe(true)
+    const card = (await h.callAs<Dashboard>(lea.token, 'GET', '/api/dashboard')).json.tasks.find((x) => x.kind === 'add_detail')!
+    expect(card.body).toContain('Add it and your agent finishes the removal once you have a plan, or remove the listing yourself')
+  })
+
+  it('after a plan has ended, mail about requests already sent is said as what it is', async () => {
+    const moe = await signUp('moe')
+    await h.callAs(moe.token, 'POST', '/api/onboarding/profile', { legalName: 'Moe Testperson', jurisdiction: 'us-ca' })
+    const code = randomCode()
+    const { id: codeId } = await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', days: 90, maxUses: 1, redeemUntil: Date.now() + DAY })
+    await h.callAs(moe.token, 'POST', '/api/billing/code', { code })
+    expect((await h.authorize('Moe Testperson', moe.token)).status).toBe(200)
+    expect((await h.callAs(moe.token, 'POST', '/api/onboarding/approve')).status).toBe(200)
+    const now = Date.now()
+    const NEEDS = 'Sepia Privacy needs you for a moment'
+    const last = () => inbox(moe.email).at(-1)!
+
+    // With a plan while letters are held: nothing keeps running, so the email does not say so.
+    expect(await noticeTaskCreated(h.deps, moe.id, { kind: 'unclear_reply' }, now)).toBe(1)
+    expect(last().subject).toBe(NEEDS)
+    expect(last().text).not.toMatch(/keeps running/)
+    await setOutboundPaused(h.deps, false)
+    try {
+      expect(await noticeTaskCreated(h.deps, moe.id, { kind: 'unclear_reply' }, now + 21 * HOUR)).toBe(1)
+      expect(last().text).toMatch(/Everything else keeps running while you decide/)
+
+      // The plan ends with one request out: a broker's answer is not "a question of your free audit", and it does not
+      // wait for 30 days.
+      const request = (await h.deps.store.listRequests(moe.id))[0]!
+      await h.deps.store.saveRequest(moe.id, { ...request, state: 'sent', sentAt: now, dueAt: now + 40 * DAY })
+      expect(await revokeCode(h.deps, codeId)).toBe(1)
+      for (const at of [now + 42 * HOUR, now + 63 * HOUR]) {
+        expect(await noticeTaskCreated(h.deps, moe.id, { kind: 'unclear_reply' }, at)).toBe(1)
+        expect(last().subject).toBe(NEEDS)
+        expect(last().text).not.toMatch(/keeps running|free audit/)
+      }
+    } finally {
+      await setOutboundPaused(h.deps, true)
+    }
+  })
+
   it('with a code everything is set up and approved, and still nothing leaves: it is queued, said, and goes out by itself', async () => {
     const gil = await signUp('gil')
     await audit(gil, 'gil')
     const code = randomCode()
     await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', days: 90, maxUses: 1, redeemUntil: Date.now() + DAY })
     expect((await h.callAs(gil.token, 'POST', '/api/billing/code', { code })).status).toBe(200)
+    // The sites the free audit left out are part of the plan now, and the report says so.
+    const notes = (await h.callAs<PeopleSearchReport>(gil.token, 'GET', '/api/people-search')).json.sites.map((s) => s.note)
+    expect(notes.filter((n) => n === 'Not scanned yet. It is part of your plan, and this search is in testing.').length).toBeGreaterThan(0)
+    expect(notes.join(' ')).not.toMatch(/not part of the free audit/)
     expect((await h.authorize(legal('gil'), gil.token)).status).toBe(200)
     expect((await h.callAs<FirstLetters>(gil.token, 'GET', '/api/onboarding/first-letters')).json).toMatchObject({ removal: true, held: true })
     expect((await h.callAs(gil.token, 'POST', '/api/onboarding/approve')).status).toBe(200)
@@ -229,6 +364,11 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
     const r = await h.callAs(hal.token, 'POST', `/api/tasks/${taskId}/resolve`, { answer: 'They refused' })
     expect(r).toMatchObject({ status: 409, json: { error: 'letters_held' } })
     expect((await h.deps.store.getTask(hal.id, taskId))!.status).toBe('open')
+    // Without a plan it is the plan that is missing, held or not: it would not be sent later either.
+    expect(await workRefusal(h.deps, hal.id)).toMatchObject({ error: 'letters_held' })
+    const { id: granted } = (await h.deps.store.listAccessGrants(hal.id))[0]!
+    await h.deps.db.$client`update access_grants set expires_at = ${Date.now() - 1000} where id = ${granted}`
+    expect(await workRefusal(h.deps, hal.id)).toMatchObject({ error: 'no_plan' })
     // One that only closes is taken.
     expect((await h.callAs(hal.token, 'POST', `/api/tasks/${taskId}/resolve`, { answer: 'They deleted my data' })).status).toBe(200)
   })
@@ -291,9 +431,22 @@ describe.skipIf(!DATABASE_URL)('when email itself fails', () => {
   })
 
   it('a refusal about one message is not an alert; an account that may not send is', async () => {
-    refuse = new MailSendError('mail: invalid recipient', 'invalid_address', 'x@example.com')
-    await h.call('POST', '/api/auth/sign-in/magic-link', { email: 'x1@example.com', callbackURL: 'http://localhost:8081/' })
+    const ask = (email: string) => h.call('POST', '/api/auth/sign-in/magic-link', { email, callbackURL: 'http://localhost:8081/' })
+    const sent = await ask('fine@example.com')
+    const errors = vi.spyOn(h.deps.log, 'error')
+    for (const [i, code] of (['recipient_inactive', 'invalid_address', 'rejected'] as const).entries()) {
+      refuse = new MailSendError('mail: refused for x@example.com', code, 'x@example.com')
+      const r = await ask(`dead${i}@example.com`)
+      // The same answer as for a link that went out: it says nothing about the address, and "later" would not help.
+      expect([r.status, r.json]).toEqual([200, sent.json])
+    }
+    expect(errors).not.toHaveBeenCalled() // or a few requests for a dead address would alert the operator
+    errors.mockRestore()
+    expect((await h.call('GET', '/api/health')).json).toMatchObject({ email: 'ok' })
     expect(await ids()).toEqual([])
+    // The provider unreachable: that is about everybody, and the person is told.
+    refuse = new MailSendError('mail: unreachable', 'unavailable', 'x@example.com', { retryable: true })
+    expect((await ask('dead9@example.com')).status).toBe(503)
     refuse = new MailSendError('mail: pending approval', 'account_blocked', 'x@example.com')
     await h.call('POST', '/api/auth/sign-in/magic-link', { email: 'x2@example.com', callbackURL: 'http://localhost:8081/' })
     expect(await ids()).toEqual(['mail_refused'])
@@ -302,6 +455,36 @@ describe.skipIf(!DATABASE_URL)('when email itself fails', () => {
     await h.call('POST', '/api/auth/sign-in/magic-link', { email: 'x3@example.com', callbackURL: 'http://localhost:8081/' })
     expect((await checkOps(h.deps, Date.now(), healthy))[0]!.detail).toMatch(/sending limit is reached/)
     refuse = null
+  })
+
+  it('an account that is not approved yet may still write to us: that clears nothing', async () => {
+    // What such an account can do: mail to our own domains, and here the operator.
+    const send = h.mail.send
+    h.mail.send = async (m) => {
+      if (!/@(example\.net|mail\.localhost|localhost)$/.test(m.to)) throw new MailSendError('mail: pending approval', 'account_blocked', m.to)
+      return { messageId: '<x@mail.localhost>' }
+    }
+    try {
+      const now = Date.now()
+      expect((await h.call('POST', '/api/auth/sign-in/magic-link', { email: 'y1@example.com', callbackURL: 'http://localhost:8081/' })).status).toBe(503)
+      // The alert itself arrives, and the state stays.
+      expect(await runOpsCheck(h.deps, now + DAY, healthy)).toMatchObject({ emailed: true, alerts: [{ id: 'mail_refused' }] })
+      await h.deps.mail.send({ from: 'Sepia Privacy <no-reply@mail.localhost>', to: 'team@mail.localhost', subject: 's', text: 't' })
+      expect((await runOpsCheck(h.deps, now + DAY + 10 * 60_000, healthy)).alerts.map((a) => a.id)).toEqual(['mail_refused'])
+      expect((await h.call('GET', '/api/health')).json).toMatchObject({ email: 'refused' })
+    } finally {
+      h.mail.send = send
+    }
+    // Approved: the first email to anybody else shows it.
+    await h.signIn('y2@example.com')
+    h.setToken(null)
+    expect((await h.call('GET', '/api/health')).json).toMatchObject({ email: 'ok' })
+  })
+
+  it('knows which addresses are ours', () => {
+    const env = { operatorEmail: 'Ops@Example.net', notifyDomain: 'notify.example.com', mailDomain: 'mail.example.com' }
+    for (const to of ['ops@example.net', 'Ops <ops@example.net>', 'a@notify.example.com', 'a@mail.example.com', 'a@example.com']) expect(isOurs(to, env), to).toBe(true)
+    for (const to of ['a@example.net', 'a@example.org', 'a@other.example.com', 'a@com']) expect(isOurs(to, env), to).toBe(false)
   })
 
   it('warns while email still works: four fifths of the plan', async () => {

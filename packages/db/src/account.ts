@@ -34,9 +34,10 @@ export interface NoticeState {
   firstDeletionAt?: number
   /** What the last weekly summary said, so an unchanged week sends nothing. Counts only. */
   digestKey?: string
-  /** How many notices went to this login in a calendar month (UTC), for the monthly ceiling. */
+  /** How many notices went to this login in a calendar month (UTC), for the monthly ceilings: progress and security apart. */
   sentMonth?: string
   sentCount?: number
+  securityCount?: number
 }
 
 export interface SessionRecord {
