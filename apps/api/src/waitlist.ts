@@ -92,6 +92,13 @@ export function waitlistRoutes(app: Hono<Vars>, deps: Deps, opts: { originAllowe
         return c.json({ error: 'rate_limited', message: 'Too many sign-ups from this network. Try again in a little while.' }, 429)
       }
 
+      // Sign-ups are open: nobody waits, so no address is collected any more. A page from before that is still open in
+      // somebody's browser is told so (outside the hosted service the route keeps working, for development).
+      if (env.mode === 'cloud' && env.waitlistMode === 'off') {
+        if (isForm) return c.redirect(siteBase, 303)
+        return c.json({ error: 'signups_open', message: 'Sepia Privacy is open. You can create your account now.' }, 409)
+      }
+
       let body: unknown = {}
       if (isForm) {
         const form = await c.req.parseBody()

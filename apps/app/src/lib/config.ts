@@ -28,11 +28,17 @@ export const config = {
   /**
    * Mock only: how the fake billing behaves. beta (default): every plan free, as in production today. live: a fake
    * store with real-looking prices, purchases and a current plan (EXPO_PUBLIC_MOCK_BILLING=live, web: `?billing=live`).
+   * code: plans enforced and none for sale, so only an access code gives one (`?billing=code`). Any code works except
+   * ones that start with NO.
    */
   mockBilling:
     process.env.EXPO_PUBLIC_MOCK_BILLING === 'live' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('billing=live'))
       ? ('live' as const)
-      : ('beta' as const),
+      : process.env.EXPO_PUBLIC_MOCK_BILLING === 'code' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('billing=code'))
+        ? ('code' as const)
+        : ('beta' as const),
+  /** Mock only: letters are held for everyone, as when sign-ups open before letters start (`?held=1`). */
+  mockHeld: process.env.EXPO_PUBLIC_MOCK_HELD === '1' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('held=1')),
   scheme: 'sepiaprivacy',
   /** Refresh cadence for the dashboard while the app is in the foreground. */
   refreshMs: 30_000,

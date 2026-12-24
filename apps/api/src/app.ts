@@ -18,6 +18,7 @@ import { HEARTBEAT } from './ops.ts'
 import { localGuard } from './local-guard.ts'
 import { handleMailEvent } from './mail-events.ts'
 import { mailHealthView } from './mail-health.ts'
+import { mailRefused } from './mail-watch.ts'
 import { handleMarketingMailEvent, isMarketingStream, marketingPublicRoutes, marketingRoutes } from './marketing.ts'
 import { WebhookError } from '@sepia/mail'
 import { householdErrorResponse, householdRoutes } from './household.ts'
@@ -132,8 +133,11 @@ export function createApp(deps: Deps) {
     } catch {
       // reported below
     }
+    // The hosted service: whether our own email goes out. When it does not, the alert email cannot arrive either, so a
+    // monitor outside the server is what notices (docs/deploy.md "When something is wrong").
+    const email = env.mode === 'cloud' && db ? { email: (await mailRefused(store).catch(() => null)) ? 'refused' : 'ok' } : {}
     // self: also whether the person's own mailbox works, so the start script can say so. `ok` stays about the API.
-    return c.json({ ok: db, mode: env.mode, db, time: Date.now(), ...(env.auditOnly ? { auditOnly: true } : env.mode === 'self' ? { mail: mailHealthView(deps.mailHealth) } : {}) }, db ? 200 : 503)
+    return c.json({ ok: db, mode: env.mode, db, time: Date.now(), ...email, ...(env.auditOnly ? { auditOnly: true } : env.mode === 'self' ? { mail: mailHealthView(deps.mailHealth) } : {}) }, db ? 200 : 503)
   })
 
   if (deps.auth) {

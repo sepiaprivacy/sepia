@@ -74,7 +74,7 @@ interface MockState {
   /** Export times per profile, for the same 3-per-hour limit the API enforces. */
   exports?: Record<string, number[]>
   /** The account's plan, for the fake store (EXPO_PUBLIC_MOCK_BILLING=live). */
-  billing?: { plan: 'free' | 'sepia' | 'family'; since: number }
+  billing?: { plan: 'free' | 'sepia' | 'family'; since: number; code?: boolean }
   /** Product updates: the account's consent records, newest last (append-only, like the API). */
   marketing?: { optedIn: boolean; source: 'signup' | 'settings'; at: number; wordingVersion: string | null }[]
   /** Email about progress and things that need you (on unless turned off). */
@@ -708,13 +708,13 @@ function nameFromEmail(email: string): string {
 // ───────────────────────────── billing ─────────────────────────────
 
 function mockBillingState(): NonNullable<MockState['billing']> {
-  return state.billing ?? (config.mockStart === 'dashboard' ? { plan: 'family', since: Date.now() - 38 * DAY } : { plan: 'free', since: 0 })
+  return state.billing ?? (config.mockStart === 'dashboard' && config.mockBilling !== 'code' ? { plan: 'family', since: Date.now() - 38 * DAY } : { plan: 'free', since: 0 })
 }
 
 /** The fake store's purchase, always yearly: the plan starts now (an upgrade or downgrade replaces the old one at once). */
-export async function mockBillingPurchase(plan: 'sepia' | 'family') {
+export async function mockBillingPurchase(plan: 'sepia' | 'family', code = false) {
   await load()
-  state.billing = { plan, since: Date.now() }
+  state.billing = { plan, since: Date.now(), code }
   if (state.household && myMember()?.role === 'owner') Object.assign(state.household, plan === 'family' ? { plan: 'family', seats: 4 } : { plan, seats: 1 })
   await save()
 }
@@ -722,23 +722,25 @@ export async function mockBillingPurchase(plan: 'sepia' | 'family') {
 function mockBillingStatus(): BillingStatus {
   const b = mockBillingState()
   const paid = b.plan !== 'free'
-  const live = config.mockBilling === 'live'
-  const source = Platform.OS === 'web' ? 'web' : Platform.OS === 'ios' ? 'app_store' : 'play_store'
+  const live = config.mockBilling !== 'beta'
+  const code = paid && b.code
+  const source: BillingStatus['source'] = code ? 'code' : Platform.OS === 'web' ? 'web' : Platform.OS === 'ios' ? 'app_store' : 'play_store'
   return {
-    mode: config.mockBilling,
+    mode: live ? 'live' : 'beta',
     plan: paid ? b.plan : 'free',
-    period: paid ? 'yearly' : null,
+    period: paid && !code ? 'yearly' : null,
     status: paid ? 'active' : 'none',
     source: paid ? source : null,
-    productId: paid ? `${b.plan}_yearly` : null,
+    productId: paid && !code ? `${b.plan}_yearly` : null,
     pending: null,
-    expiresAt: paid ? b.since + 365 * DAY : null,
+    expiresAt: paid ? b.since + (code ? 90 : 365) * DAY : null,
     graceExpiresAt: null,
-    willRenew: paid,
+    willRenew: paid && !code,
     managementUrl: paid && source === 'web' ? 'https://billing.revenuecat.com/manage/demo' : null,
-    sandbox: true,
+    sandbox: !code,
     removal: !live || paid,
     coveredBy: !live ? 'beta' : paid ? 'own' : null,
+    forSale: config.mockBilling === 'live',
   }
 }
 
@@ -983,6 +985,7 @@ export const mockApi: Api = {
       emails: c.knownEmails.filter((e) => e.verifiedAt).map((e) => e.address),
       unconfirmed: c.knownEmails.filter((e) => !e.verifiedAt).map((e) => e.address),
       removal: mockBillingStatus().removal,
+      held: config.mockHeld,
     }
   },
   async approveFirstLetters() {
@@ -1010,12 +1013,19 @@ export const mockApi: Api = {
     const agent: Dashboard['agent'] = {
       lastRunAt: p.lastRunAt,
       nextRunAt: paused ? null : (p.lastRunAt ?? generatedAt) + 3 * HOUR,
-      status: paused ? 'paused' : p.workingUntil > generatedAt ? 'working' : 'idle',
+      status: paused ? 'paused' : p.workingUntil > generatedAt && !config.mockHeld ? 'working' : 'idle',
+      held: config.mockHeld,
     }
     if (!c.firstLettersApprovedAt) {
       return { generatedAt, totals: totalsOf([], 0), requests: [], tasks: [], activity: [], agent }
     }
     const f = fixture(c)
+    if (config.mockHeld) {
+      // Letters are held: everything is queued, nothing was ever sent, and the feed says no more than what happened.
+      const queued = rowsOf(p, f).map((r) => ({ ...r, state: 'draft' as const, label: 'Queued', group: 'queued' as const, standing: 'queued' as const, sentAt: null, dueAt: null, overdue: false }))
+      const did: ActivityItem = { id: 'held-approved', at: c.firstLettersApprovedAt, actor: 'user', kind: 'approved', ref: null, summary: 'You approved the first letters.' }
+      return { generatedAt, totals: totalsOf(queued, 0), requests: queued, tasks: [], activity: [did], agent }
+    }
     const tasks = [...f.tasks.map((t) => ({ ...t, status: p.taskStatus[t.id] ?? t.status })), ...mockPeopleSearchTasks(c.firstLettersApprovedAt)]
     const open = tasks.filter((t) => t.status === 'open')
     const rows = rowsOf(p, f)
@@ -1446,6 +1456,15 @@ export const mockApi: Api = {
   async syncBilling() {
     await load()
     await wait(300)
+    return mockBillingStatus()
+  },
+
+  async redeemCode(code) {
+    await load()
+    await wait(500)
+    const word = code.toUpperCase().replace(/[^A-Z0-9]/g, '')
+    if (!word || word.startsWith('NO')) throw new ApiError(400, 'That code does not work. Check the spelling, or ask whoever gave it to you.', 'invalid_code')
+    await mockBillingPurchase(word.includes('FAMILY') ? 'family' : 'sepia', true)
     return mockBillingStatus()
   },
 

@@ -6,7 +6,7 @@ import Edge from '../components/Edge.astro'
 import PlanGrid from '../components/PlanGrid.astro'
 import Compare from '../components/Compare.astro'
 import AppUi from '../components/AppUi.astro'
-import { cta, fmt, SITE_URL, yearlyPrice, ctaLabel, WAITLIST } from '../lib/site'
+import { availability, cta, fmt, SITE_URL, yearlyPrice, ctaLabel, WAITLIST } from '../lib/site'
 import { registry, coverage, pct, CCPA_DAYS } from '../lib/registry'
 import { firstLetter, sentLabel, REF, SENT, profile, timeline } from '../lib/sample'
 import { audit, LETTERS_PER_DAY, LISTING_SHOTS, weeksToWriteAll } from '../lib/audit'
@@ -16,8 +16,6 @@ import { faq } from '../lib/faq'
 const stateLaws = Object.values(LAWS).filter((l) => l.region === 'US' && l.binding).length
 const slow = registry.slowest
 const rivals = comparison(coverage.label)
-// Nobody can buy while the waitlist is on, so search engines are not told the plans are in stock.
-const availability = `https://schema.org/${WAITLIST ? 'PreOrder' : 'InStock'}`
 
 const jsonLd = [
   {
@@ -33,7 +31,7 @@ const jsonLd = [
       price: yearlyPrice(p),
       priceCurrency: 'USD',
       url: `${SITE_URL}/pricing`,
-      availability,
+      availability: availability(p),
       ...(yearlyPrice(p) > 0 ? { priceSpecification: { '@type': 'UnitPriceSpecification', price: yearlyPrice(p), priceCurrency: 'USD', unitText: 'YEAR' } } : {}),
     })),
   },
@@ -246,7 +244,7 @@ const subject = firstLetter.subject
     <canvas data-art data-globe aria-hidden="true"></canvas>
     <div class="final__in">
       <h2 id="final-h" class="final__h">Be hard to find.</h2>
-      <p class="lede">{WAITLIST ? 'Sepia Privacy is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `Start with the free audit. It searches ${audit.count} people-search sites. See what it finds, with screenshots, before you pay anything.`}</p>
+      <p class="lede">{WAITLIST ? 'Sepia Privacy is not open yet. We plan to open in early 2027 and to email you once when sign-ups open.' : `Start with the free audit. It searches ${audit.count} people-search sites. See what it finds, with screenshots, before you decide anything.`}</p>
       <div class="final__acts">
         <a class="btn btn--paper" {...cta('site-final')}>{ctaLabel('Run free audit')}</a>
         <a class="btn btn--ghost" href="/pricing">See plans</a>

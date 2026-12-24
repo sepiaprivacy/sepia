@@ -25,6 +25,7 @@ readable in backups taken before it ran until those backups expire (30 days).
 | The activity feed: each line and the data kept with it | `events` | yes (the kind of event and its time are readable) |
 | Web form runs: notes, the final address, the screenshot | `form_runs`, file store | yes (outcome, model and timing are readable) |
 | Listings that are the person's, opt-out runs and their screenshots | `people_search_*`, file store | yes |
+| Plans that access codes gave: which plan, from when until when | `access_grants` | no. With it a keyed hash of the code and the sign-in address, which cannot be read back. |
 | The request list: which broker, which state, dates | `requests` | no (no personal content) |
 | The Sepia mailbox address | `customers.mailbox` | no. New mailboxes get a random address with no name in it. Mailboxes made before that keep theirs. |
 | Sign-in email, and name and picture from Google sign-in | `user` (Better Auth) | no: sign-in looks the address up |
@@ -62,6 +63,7 @@ The retention job runs every day at 07:20 UTC (`pnpm --filter @sepia/api ops ret
 | The tombstone of a deleted mailbox | 365 days | A keyed hash, never the address. It lets the API drop late broker mail for that address and never hand the address to someone else. |
 | A keyed hash of the deleted profile's id | 365 days, in the deletion log | It cannot be turned back into the id. It is how a restored backup is cleaned of that person again, mailbox or not. Deletions made before this was added left only the mailbox tombstone. |
 | The deletion log | no limit | One row per deletion: time, kind and row counts. No name or address, and no id (the keyed hash above is emptied after 365 days). |
+| That a person used an access code: a keyed hash of the code and their sign-in address, with the plan and its dates | until the code can no longer be used (its last day, or when the operator disables it), then deleted by the next daily run | So a code works once per person, also after deleting the account and signing up again. The account's id is removed from it at once. |
 | Container logs | 5 files of 10 MB per container | Ids, counts and outcomes only. No names, addresses or message text. |
 | What brokers, the mail provider, the model provider and the app stores hold | their own periods | Outside Sepia's systems. Requests to model providers ask for no data collection and zero retention (`OPENROUTER_ZDR`, docs/CONVENTIONS.md). |
 

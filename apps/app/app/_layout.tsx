@@ -9,6 +9,7 @@ import * as SplashScreen from 'expo-splash-screen'
 import * as SystemUI from 'expo-system-ui'
 import { QueryProvider } from '../src/api/QueryProvider'
 import { SessionProvider, useSession } from '../src/auth/session'
+import { CodeSync } from '../src/auth/CodeSync'
 import { SignupConsentSync } from '../src/auth/SignupConsentSync'
 import { ConfirmProvider } from '../src/components/Confirm'
 import { BackBar, Rail } from '../src/components/Nav'
@@ -105,6 +106,7 @@ function Root() {
         <ProfileProvider>
           <ConfirmProvider>
             <SignupConsentSync />
+            <CodeSync />
             <Navigator />
           </ConfirmProvider>
         </ProfileProvider>

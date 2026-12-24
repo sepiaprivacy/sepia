@@ -5,16 +5,17 @@ import { FEATURES } from '@sepia/brand'
 import { useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
 import { ArrowLink, Notice } from '../../components/ui'
-import { billing, shortPrice, type BillablePlanId } from '../../billing'
+import { billablePlans, billing, shortPrice, type BillablePlanId } from '../../billing'
+import { CodeField } from '../../billing/CodeField'
 import { useBilling } from '../../billing/useBilling'
 import { config } from '../../lib/config'
 import { firstName } from '../../lib/format'
-import { forWhom } from '../../lib/words'
+import { codePlanLine, forWhom, NOT_FOR_SALE } from '../../lib/words'
 import { haptics } from '../../lib/haptics'
 import { enablePush } from '../../lib/push'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
-import { ChoiceMark, Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
+import { ChoiceMark, Cta, Fact, Facts, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -134,7 +135,7 @@ function highlights(id: BillablePlanId, beta: boolean): string[] {
  */
 export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; onAuditOnly: () => void }) {
   const { c } = useTheme()
-  const { plans, status, live, sync } = useBilling()
+  const { plans, status, live, byCode, sync } = useBilling()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // What the server enforces decides the wording, not whether this build happens to have a store key.
@@ -144,6 +145,32 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   const chosen = cannotBuy ? 'free' : (ctl.data.plan ?? 'sepia')
   const plan = plans.find((p) => p.id === chosen)
   const offered = plans.filter((p) => !cannotBuy || p.id === 'free')
+  // A plan is on already: a code used at sign-up or right here, or a plan bought before. Nothing is left to choose.
+  if (status && !beta && status.plan !== 'free') {
+    const name = status.plan === 'family' ? 'Sepia Family' : 'Sepia Privacy'
+    return (
+      <Step
+        footer={
+          <Cta
+            label="Set up removal"
+            onPress={() => {
+              ctl.update({ plan: status.plan })
+              ctl.next()
+            }}
+          />
+        }
+      >
+        <Guide pose="proud" />
+        <View style={{ gap: space.md }}>
+          <Headline text={`${name} is on.`} />
+          <Lead>{status.source === 'code' ? codePlanLine(status) : 'Removal is part of your plan.'}</Lead>
+        </View>
+        <Text variant="callout" tone="muted">
+          Next you choose what the letters say and sign that Sepia may send them. Nothing goes out until you approve it.
+        </Text>
+      </Step>
+    )
+  }
   const note =
     chosen === 'family'
       ? "Next, you'll name your household and invite the people you live with."
@@ -151,7 +178,9 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
         ? null
         : beta
           ? 'During the beta every plan includes removal, this one too. You can change plans in Settings.'
-          : 'The free audit searches and reports. Nothing is sent to anyone. You can start removal later from Settings or your dashboard.'
+          : byCode
+            ? null
+            : 'The free audit searches and reports. Nothing is sent to anyone. You can start removal later from Settings or your dashboard.'
   return (
     <Step
       footer={
@@ -185,72 +214,78 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
       }
     >
       <View style={{ gap: space.md }}>
-        <Headline text="Choose your plan." />
-        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : 'Removal needs a paid plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
+        <Headline text={byCode ? 'Removal needs a plan.' : 'Choose your plan.'} />
+        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : byCode ? `${NOT_FOR_SALE} The audit stays free.` : 'Removal needs a plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
       </View>
-      {cannotBuy ? (
+      {byCode ? (
+        <CodeField />
+      ) : cannotBuy ? (
         <Notice tone="warn">
-          Paid plans cannot be bought on this device yet. You can keep the free audit, and choose a plan later from Settings on a device that can.
+          Plans cannot be bought on this device yet. You can keep the free audit, and choose a plan later from Settings on a device that can.
         </Notice>
       ) : null}
-      <View role="radiogroup" accessibilityLabel="Plans" style={{ borderWidth: 1, borderColor: c.lineStrong, borderRadius: radius.lg, overflow: 'hidden' }}>
-        {offered.map((p, i) => {
-          const on = p.id === chosen
-          const price = !beta && p.yearly ? `${shortPrice(p.yearly.price)}/year` : p.price
-          const was = beta && p.id !== 'free'
-          return (
-            <Pressable
-              key={p.id}
-              role="radio"
-              aria-checked={on}
-              accessibilityState={{ selected: on }}
-              accessibilityLabel={`${p.name}, ${p.price}, ${p.priceNow ?? ''}. ${p.tagline}`}
-              onPress={() => {
-                haptics.select()
-                ctl.update({ plan: p.id })
-              }}
-              style={{
-                borderTopWidth: i ? 1 : 0,
-                borderTopColor: c.line,
-                backgroundColor: on ? c.sunken : 'transparent',
-                padding: space.lg + space.xs,
-                gap: space.sm,
-              }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-                <ChoiceMark on={on} />
-                <Text variant="headline" role={undefined} style={{ flex: 1 }}>
-                  {p.name}
-                </Text>
-                <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was ? `Normally ${p.price}` : (p.priceNow ?? p.price)}>
-                  {price}
-                </Text>
-              </View>
-              <View style={{ paddingLeft: 20 + space.md, gap: space.sm }}>
-                <Text variant="micro" tone="muted">
-                  {beta && p.id !== 'free' ? 'Free in beta · ' : ''}
-                  {forWhom(p)}
-                </Text>
-                <Text variant="callout" tone={on ? 'ink' : 'muted'}>
-                  {p.tagline}
-                </Text>
-                {on ? (
-                  <View style={{ gap: space.xs, paddingTop: space.xs }}>
-                    {highlights(p.id, beta).map((f) => (
-                      <View key={f} style={{ flexDirection: 'row', gap: 9 }}>
-                        <View style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.muted }} />
-                        <Text variant="callout" tone="muted" style={{ flex: 1 }}>
-                          {f}
-                        </Text>
-                      </View>
-                    ))}
-                  </View>
-                ) : null}
-              </View>
-            </Pressable>
-          )
-        })}
-      </View>
+      {byCode ? (
+        <PlansAhead />
+      ) : (
+        <View role="radiogroup" accessibilityLabel="Plans" style={{ borderWidth: 1, borderColor: c.lineStrong, borderRadius: radius.lg, overflow: 'hidden' }}>
+          {offered.map((p, i) => {
+            const on = p.id === chosen
+            const price = !beta && p.yearly ? `${shortPrice(p.yearly.price)}/year` : p.price
+            const was = beta && p.id !== 'free'
+            return (
+              <Pressable
+                key={p.id}
+                role="radio"
+                aria-checked={on}
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={`${p.name}, ${p.price}, ${p.priceNow ?? ''}. ${p.tagline}`}
+                onPress={() => {
+                  haptics.select()
+                  ctl.update({ plan: p.id })
+                }}
+                style={{
+                  borderTopWidth: i ? 1 : 0,
+                  borderTopColor: c.line,
+                  backgroundColor: on ? c.sunken : 'transparent',
+                  padding: space.lg + space.xs,
+                  gap: space.sm,
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+                  <ChoiceMark on={on} />
+                  <Text variant="headline" role={undefined} style={{ flex: 1 }}>
+                    {p.name}
+                  </Text>
+                  <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was ? `Normally ${p.price}` : (p.priceNow ?? p.price)}>
+                    {price}
+                  </Text>
+                </View>
+                <View style={{ paddingLeft: 20 + space.md, gap: space.sm }}>
+                  <Text variant="micro" tone="muted">
+                    {beta && p.id !== 'free' ? 'Free in beta · ' : ''}
+                    {forWhom(p)}
+                  </Text>
+                  <Text variant="callout" tone={on ? 'ink' : 'muted'}>
+                    {p.tagline}
+                  </Text>
+                  {on ? (
+                    <View style={{ gap: space.xs, paddingTop: space.xs }}>
+                      {highlights(p.id, beta).map((f) => (
+                        <View key={f} style={{ flexDirection: 'row', gap: 9 }}>
+                          <View style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.muted }} />
+                          <Text variant="callout" tone="muted" style={{ flex: 1 }}>
+                            {f}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </View>
+              </Pressable>
+            )
+          })}
+        </View>
+      )}
       {note ? (
         <Text variant="callout" tone="muted">
           {note}
@@ -262,6 +297,25 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   )
 }
 
+/** What a plan does and what it will cost, as facts: nothing here can be picked, because nothing is for sale. */
+function PlansAhead() {
+  return (
+    <Facts>
+      {(['sepia', 'family'] as const).map((id) => {
+        const p = billablePlans.find((x) => x.id === id)!
+        return (
+          <Fact key={id} k={p.name}>
+            <Text variant="callout">{p.tagline}</Text>
+            <Text variant="callout" tone="muted">
+              {p.price.replace('/year', ' per year')}. {forWhom(p)}.
+            </Text>
+          </Fact>
+        )
+      })}
+    </Facts>
+  )
+}
+
 export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onFinish: () => void }) {
   const { c } = useTheme()
   const who = useWho(ctl.data.legalName)
@@ -270,11 +324,12 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
   }, [])
   const first = firstName(ctl.data.legalName) || 'friend'
   const family = !who.dep && ctl.data.plan === 'family'
-  // With billing live and no paid plan (yet), only the free audit runs: say so instead of promising letters.
+  // With billing live and no plan (yet), only the free audit runs: say so instead of promising letters.
   const auditOnly = useBilling().status?.removal === false
   // What the server will really send on day one (the letters still queued, capped at the daily number).
   const letters = useFirstLetters(!auditOnly)
-  const sending = letters.data ? Math.min(letters.data.perDay, letters.data.first.length || letters.data.perDay) : 0
+  const held = letters.data?.held === true
+  const sending = letters.data && !held ? Math.min(letters.data.perDay, letters.data.first.length || letters.data.perDay) : 0
   return (
     <Step footer={<Cta label={family ? 'Set up my family' : who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} onPress={onFinish} />}>
       <Guide pose="celebrating" />
@@ -282,10 +337,12 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
         <Headline size="display" text={who.dep ? `${who.first} is set up.` : `You're all set, ${first}.`} />
         <Lead>
           {auditOnly
-            ? 'Your free audit is on your dashboard, with a screenshot of up to 3 listings per site. Choose a plan in Settings when you want them removed.'
-            : who.dep
-              ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.`
-              : 'Your agent is sending its first letters now. Every letter and every reply will be on your dashboard.'}
+            ? 'Your free audit is on your dashboard, with a screenshot of up to 3 listings per site. With a plan, Sepia asks the sites and the brokers to remove you.'
+            : held || !letters.data
+              ? `Everything is approved. ${who.dep ? `${who.first}'s` : 'Your'} dashboard shows when the letters go out, and every reply.`
+              : who.dep
+                ? `${who.first}'s agent is sending the first letters now. You'll see every reply in ${who.first}'s dashboard.`
+                : 'Your agent is sending its first letters now. Every letter and every reply will be on your dashboard.'}
         </Lead>
       </View>
       {auditOnly || !sending ? null : (

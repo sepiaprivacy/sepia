@@ -62,6 +62,14 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
     expect((await h.call('GET', '/api/waitlist/status')).json).toEqual({ open: true, plans: 'code' })
   })
 
+  it('collects no more waitlist addresses', async () => {
+    const r = await h.call('POST', '/api/waitlist', { email: 'late@example.com' }, { origin: 'https://sepiaprivacy.com' })
+    expect(r).toMatchObject({ status: 409, json: { error: 'signups_open' } })
+    const form = await h.app.request('/api/waitlist', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://sepiaprivacy.com' }, body: 'email=late%40example.com' })
+    expect([form.status, form.headers.get('location')]).toEqual([303, 'https://sepiaprivacy.com'])
+    expect(await h.deps.store.listWaitlist()).toEqual([])
+  })
+
   it('anybody signs in by their own link while letters are held, and the free audit runs to the end by plain code', async () => {
     const ann = await signUp('ann')
     await audit(ann, 'ann')
@@ -262,6 +270,8 @@ describe.skipIf(!DATABASE_URL)('when email itself fails', () => {
     const r = await h.call('POST', '/api/auth/sign-in/magic-link', { email: 'new@example.com', callbackURL: 'http://localhost:8081/' })
     expect(r.status).toBe(503)
     expect(r.json.message).toBe('We cannot send email right now, so your sign-in link did not go out. Try again a little later.')
+    // A monitor outside the server sees it, whoever's email is down.
+    expect((await h.call('GET', '/api/health')).json).toMatchObject({ ok: true, email: 'refused' })
     const alert = (await checkOps(h.deps, Date.now(), healthy)).find((a) => a.id === 'mail_refused')!
     expect(alert.detail).toMatch(/the plan's sending limit is reached\. Sign-in links do not arrive/)
     expect(alert.detail).not.toContain('new@example.com')
@@ -276,6 +286,7 @@ describe.skipIf(!DATABASE_URL)('when email itself fails', () => {
     refuse = null
     await h.signIn('new@example.com')
     h.setToken(null)
+    expect((await h.call('GET', '/api/health')).json).toMatchObject({ email: 'ok' })
     expect(await ids()).toEqual([])
   })
 

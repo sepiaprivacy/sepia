@@ -26,7 +26,7 @@ import type { BrowserClient, MailDriver, SearchRequest } from '@sepia/contracts'
 import { heartbeatKey } from '@sepia/db'
 import { QUEUES } from './jobs.ts'
 import { errorsSince } from './log.ts'
-import { MAIL_REFUSED_KEY } from './mail-watch.ts'
+import { mailRefused } from './mail-watch.ts'
 import type { Deps } from './wiring.ts'
 
 const MINUTE = 60_000
@@ -225,8 +225,8 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
 
   // ── our own email: without it nobody can sign in ──
   const mailed = await store.mailSent()
-  const refused = (await store.getOpsState(MAIL_REFUSED_KEY))?.value
-  if (typeof refused?.at === 'number' && refused.at > (mailed.lastAt ?? 0)) {
+  const refused = await mailRefused(store)
+  if (refused) {
     const why = refused.why === 'limit' ? "the plan's sending limit is reached" : 'the account may not send (not approved yet, blocked, or a wrong token)'
     add('mail_refused', 'The mail provider refuses to send our email', `Since ${ago(refused.at, now)} no email has gone out: ${why}. Sign-in links do not arrive, so nobody new can come in. Raise the plan or fix the account at the provider. This clears by itself with the next email that goes out.`)
   }

@@ -1,8 +1,8 @@
 // What the screens say, worked out apart from how it is drawn, so it can be tested: who a sentence is about, which
 // numbers go together, and what is still true about a listing.
 
-import { LISTING_ANSWERS, type HouseholdMember, type ListingStatus, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow, type RequestRow, type SearchHintsInput, type Task } from '@sepia/contracts'
-import { relative } from './format'
+import { LISTING_ANSWERS, type BillingStatus, type HouseholdMember, type ListingStatus, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow, type RequestRow, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { longDate, relative } from './format'
 
 /** The label on a card's button. A dependent's card is read by the adult who manages them, and must not say "me". */
 export function optionLabel(option: string, name: string | null): string {
@@ -87,6 +87,21 @@ export function tooManyMaybes(d: Pick<PeopleSearchReport, 'sites'>, hints: Searc
   if (!year && !others) return `${start} You gave every detail that helps, so what is left needs a look from you.`
   return `${start} To narrow it down, add ${[year, others].filter(Boolean).join('. You can also add ')}.`
 }
+
+/** Where a plan is offered while there is no store: the one line about it, everywhere the same (the site says it too). */
+export const NOT_FOR_SALE = 'Plans cannot be bought yet. A code unlocks removal, free, for a set time.'
+
+/** A plan from a code: that it is free, until when, and what happens then. */
+export const codePlanLine = (s: Pick<BillingStatus, 'expiresAt'>): string => `Free until ${longDate(s.expiresAt)}, from your code. It ends on that day. It does not renew, and nothing is charged.`
+
+/**
+ * On Home while the operator holds all letters. The one place that explains it; other screens only promise nothing.
+ * `sent`: something of this person's went out before the hold.
+ */
+export const lettersHeld = (sent: boolean): string =>
+  sent
+    ? 'Letters are on hold right now. What was already sent stays as it is. The rest is queued and goes out by itself: there is nothing you need to do.'
+    : 'Letters have not started yet. Nothing has been sent in your name. Yours are queued, and they start by themselves: there is nothing you need to do.'
 
 /** What an audit-only install says about removal, wherever it would otherwise offer it. */
 export const AUDIT_ONLY_NOTE = 'Sepia only searches here. It sends no letter and submits no form or opt-out. To turn on removal, add a mailbox and a model to .env and start Sepia with scripts/dev.sh --self --own-browser (or --self for the browser inside Docker). Everything you see here stays. Listings you said are you get their opt-out once you approve the first letters, or at once if you did before.'

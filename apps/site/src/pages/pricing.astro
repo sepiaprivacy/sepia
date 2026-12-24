@@ -6,7 +6,7 @@ import PlanGrid from '../components/PlanGrid.astro'
 import Compare from '../components/Compare.astro'
 import Edge from '../components/Edge.astro'
 import Cta from '../components/Cta.astro'
-import { SITE_URL, WAITLIST, paidPlans, yearlyPrice } from '../lib/site'
+import { SITE_URL, availability, FOR_SALE, WAITLIST, paidPlans, yearlyPrice } from '../lib/site'
 import { coverage } from '../lib/registry'
 import { audit, weeksToWriteAll } from '../lib/audit'
 
@@ -15,8 +15,6 @@ const family = PLANS.find((p) => p.id === 'family')!
 const single = PLANS.find((p) => p.id === 'sepia')!
 const perPerson = (yearlyPrice(family) / 4).toFixed(2).replace(/\.00$/, '')
 const rivals = comparison(coverage.label)
-// Nobody can buy while the waitlist is on, so search engines are not told the plans are in stock.
-const availability = `https://schema.org/${WAITLIST ? 'PreOrder' : 'InStock'}`
 /** A cell of the table. A row for something not built yet says so in its cells, never "yes". */
 const cell = (f: Feature, id: PlanId) => {
   const v = f.plans[id]
@@ -31,12 +29,12 @@ const jsonLd = [{
   description: 'Data broker removal requests by an AI agent: deletion letters, replies answered, deadlines tracked and a monthly re-check of people-search sites.',
   brand: { '@type': 'Brand', name: brand.name },
   url: `${SITE_URL}/pricing`,
-  offers: PLANS.map((p) => ({ '@type': 'Offer', name: p.name, price: yearlyPrice(p), priceCurrency: 'USD', url: `${SITE_URL}/pricing`, availability })),
+  offers: PLANS.map((p) => ({ '@type': 'Offer', name: p.name, price: yearlyPrice(p), priceCurrency: 'USD', url: `${SITE_URL}/pricing`, availability: availability(p) })),
 }]
 ---
 
 <Base title="Data broker removal pricing" og="pricing" description={`Sepia Privacy pricing: a free audit, ${single.price} for one person, ${family.price} for a household of up to four, or free and open source if you host it yourself.`} jsonLd={jsonLd}>
-  <PageHead shape="coin" title={`Search ${audit.count} people-search sites, free. Then Sepia writes to the brokers.`} lede={`The free audit searches ${audit.count} people-search sites and shows what it finds, with screenshots. A site that turns the search away is shown as could not be read. A plan sends a deletion letter to each of the ${coverage.emailLabel} brokers on Sepia’s list that take email, reads the replies and follows up on each request. Cancel any time; your letters and replies stay yours to export.`} />
+  <PageHead shape="coin" title={`Search ${audit.count} people-search sites, free. Then Sepia writes to the brokers.`} lede={`The free audit searches ${audit.count} people-search sites and shows what it finds, with screenshots. A site that turns the search away is shown as could not be read. A plan sends a deletion letter to each of the ${coverage.emailLabel} brokers on Sepia’s list that take email, reads the replies and follows up on each request. ${WAITLIST || FOR_SALE ? 'Cancel any time; your' : 'Your'} letters and replies stay yours to export.`} />
 
   <Edge from="paper" />
   <section class="ink plans-sec" aria-labelledby="plans-h">

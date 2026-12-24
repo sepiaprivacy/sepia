@@ -68,7 +68,8 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
     },
   })
   const valid = name.trim().length >= 1 && name.trim().length <= 80
-  const beta = useBilling().status?.mode !== 'live'
+  const b = useBilling()
+  const beta = b.status?.mode !== 'live'
   return (
     <>
       <Section title="One plan for your household">
@@ -81,7 +82,7 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
         <Field label="Household name" value={name} onChangeText={(v) => (setTouched(true), setName(v))} placeholder="The Rivera family" autoFocus={autoFocus} maxLength={80} onSubmitEditing={() => valid && create.mutate()} error={errorText(create.error)} />
         <Button label="Create household" disabled={!valid} loading={create.isPending} onPress={() => create.mutate()} style={{ alignSelf: 'flex-start' }} />
         <Text variant="caption" tone="muted">
-          {beta ? "Sepia Family covers up to 4 people. It is free while we're in beta." : 'Sepia Family is $149/year for up to 4 people. You choose it under Plan in Settings.'}
+          {beta ? "Sepia Family covers up to 4 people. It is free while we're in beta." : b.status?.plan === 'family' ? 'Your plan covers up to 4 people.' : b.byCode ? 'Sepia Family covers up to 4 people. It cannot be bought yet: a family code turns it on, under Plan in Settings.' : 'Sepia Family is $149/year for up to 4 people. You choose it under Plan in Settings.'}
         </Text>
       </Section>
       <Section title="What family members can see">

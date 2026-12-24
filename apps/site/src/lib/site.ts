@@ -12,6 +12,8 @@ export const SITE_URL = `https://${brand.domain}`
 export const links = {
   audit: `${APP_URL}/register?intent=audit`,
   register: (plan: PlanInfo['id']) => (plan === 'self' ? REPO_URL : plan === 'free' ? `${APP_URL}/register?intent=audit` : `${APP_URL}/register?plan=${plan}`),
+  /** Sign-up with the access code field open. */
+  code: `${APP_URL}/register?code=`,
   signIn: `${APP_URL}/sign-in`,
   repo: REPO_URL,
 }
@@ -21,18 +23,32 @@ export const links = {
 export const API_URL = (import.meta.env.PUBLIC_API_URL || (import.meta.env.DEV ? 'http://localhost:8787' : `https://api.${brand.domain}`)).replace(/\/$/, '')
 /** Sign-ups closed: every sign-up CTA opens the waitlist form and "Sign in" is hidden. PUBLIC_WAITLIST=false opens them. */
 export const WAITLIST = import.meta.env.PUBLIC_WAITLIST !== 'false'
+/**
+ * Plans can be bought. Off until PUBLIC_PLANS_FOR_SALE=true (the deploy workflow sets it when the app has a store key).
+ * With sign-ups open and this off, prices are shown, no button offers to sell one, and a code is the way to a plan.
+ */
+export const FOR_SALE = !WAITLIST && import.meta.env.PUBLIC_PLANS_FOR_SALE === 'true'
+/** Sign-ups are open and a plan comes from a code only. */
+export const BY_CODE = !WAITLIST && !FOR_SALE
 
 /**
  * Attributes for a sign-up CTA (spread onto the <a>). Open: the app's register link. Waitlist: the /waitlist page,
  * which components/Waitlist.astro opens as a dialog instead when JavaScript runs. `source` says where it was clicked.
  */
 export function cta(source: string, plan?: PlanInfo['id']): Record<string, string> {
+  if (BY_CODE && (plan === 'sepia' || plan === 'family')) return { href: links.code }
   if (!WAITLIST || plan === 'self') return { href: plan ? links.register(plan) : links.audit }
   return { href: `/waitlist${plan ? `?plan=${plan}` : ''}`, 'data-waitlist': source, ...(plan ? { 'data-plan': plan } : {}) }
 }
 
 /** The label for a sign-up CTA: while the waitlist is on, a button says what it opens. */
 export const ctaLabel = (open: string, waitlist = 'Join the waitlist') => (WAITLIST ? waitlist : open)
+
+/** The label on a plan's button. A plan nobody can buy yet is not offered: its button asks for the code instead. */
+export const planCta = (p: PlanInfo) => ctaLabel(BY_CODE && (p.id === 'sepia' || p.id === 'family') ? 'I have a code' : p.cta)
+
+/** For search engines: a plan is in stock only when somebody can really have it now. */
+export const availability = (p: PlanInfo) => `https://schema.org/${WAITLIST ? 'PreOrder' : FOR_SALE || p.id === 'free' || p.id === 'self' ? 'InStock' : 'PreOrder'}`
 
 export const nav = [
   { href: '/how-it-works', label: 'How it works' },

@@ -2,7 +2,7 @@
 // The plans, on ink: the free audit, Sepia Privacy (printed on paper) and Sepia Family side by side, and self-hosting
 // as one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
 import { FEATURES, PLANS, type PlanId, type PlanInfo } from '@sepia/brand'
-import { cta, links, ctaLabel } from '../lib/site'
+import { BY_CODE, cta, links, planCta } from '../lib/site'
 import GitHubMark from './GitHubMark.astro'
 
 const by = (id: PlanId) => {
@@ -38,7 +38,7 @@ const self = PLANS.find((p) => p.id === 'self')!
           <ul class="plan__list">
             {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' && f.label !== 'People covered' ? `${f.label} (${f.plans[p.id]})` : f.label === 'People covered' ? `${f.plans[p.id]} people` : f.label}</li>)}
           </ul>
-          <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} {...cta('site-pricing', p.id)}>{ctaLabel(p.cta)}</a>
+          <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} {...cta('site-pricing', p.id)}>{planCta(p)}</a>
         </article>
       )
     })}
@@ -50,10 +50,12 @@ const self = PLANS.find((p) => p.id === 'self')!
     <span class="label self__cta"><GitHubMark size={14} />Get the code</span>
   </a>
 </div>
+{BY_CODE && <p class="plans__line">Plans cannot be bought yet. A code unlocks removal, free, for a set time.</p>}
 
 <style>
   .plans { border: 1px solid var(--line-ink); border-radius: 8px; overflow: hidden; background: var(--line-ink); display: grid; gap: 1px; }
   .plans__grid { display: grid; gap: 1px; }
+  .plans__line { margin-top: 20px; font-size: 0.9375rem; color: var(--on-ink-muted); text-wrap: pretty; }
   .plan { background: var(--ink); padding: 24px 22px 22px; display: flex; flex-direction: column; color: var(--on-ink); }
   .plan__name { font-size: 1.125rem; font-weight: 500; letter-spacing: -0.01em; line-height: 1.3; }
   .plan__price { display: flex; align-items: baseline; gap: 10px; margin-top: 24px; }

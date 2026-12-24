@@ -7,7 +7,8 @@
 //   is the same account's plan on the others. The API learns about purchases from RevenueCat (webhook + REST) and is
 //   what enforces them; the app only shows and sells.
 // - `beta`: no store. Used when the API says BILLING_MODE=beta (the default: every plan behaves as paid and nothing
-//   is charged), when the platform's EXPO_PUBLIC_REVENUECAT_*_KEY is absent, signed out, and in mock mode (which can
+//   is charged), when nothing is for sale (the API has no store: a plan comes from an access code only), when the
+//   platform's EXPO_PUBLIC_REVENUECAT_*_KEY is absent, signed out, and in mock mode (which can
 //   fake a store with EXPO_PUBLIC_MOCK_BILLING=live).
 //
 // The plan screens talk to `billing` (or `useBilling`) only, so switching providers never touches the UI.

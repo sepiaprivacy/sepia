@@ -20,6 +20,7 @@ import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_
 import { faq } from '../src/lib/faq'
 import { legalFacts } from '../src/lib/legal'
 import { coverage } from '../src/lib/registry'
+import { availability } from '../src/lib/site'
 import * as sample from '../src/lib/sample'
 import { encrypted, notEncrypted, recipients } from '../src/lib/security'
 import { CREDENTIALS, ENCRYPTED, MIXED, OTHER, PLAIN_PERSONAL } from './stored-columns'
@@ -232,9 +233,40 @@ describe('claims the product cannot keep are not made anywhere', () => {
     for (const path of files('apps/site/src/pages', /\.astro$/)) {
       const text = read(path)
       if (!text.includes('schema.org/')) continue
-      expect(text, path).not.toMatch(/availability: 'https:\/\/schema\.org\/InStock'/)
-      if (text.includes('availability')) expect(text, path).toContain("WAITLIST ? 'PreOrder' : 'InStock'")
+      expect(text, path).not.toMatch(/schema\.org\/InStock/)
+      if (text.includes('availability')) expect(text, path).toContain('availability: availability(p)')
     }
+    // Vitest builds nothing, so the switch is on its default here: closed.
+    for (const p of PLANS) expect(availability(p)).toBe('https://schema.org/PreOrder')
+    // With sign-ups open and nothing for sale, only what a person can have now is in stock (checked on the build, below).
+    expect(read('apps/site/src/lib/site.ts')).toMatch(/WAITLIST \? 'PreOrder' : FOR_SALE \|\| p\.id === 'free' \|\| p\.id === 'self' \? 'InStock' : 'PreOrder'/)
+  })
+
+  it('never shows a button that sells a plan nobody can buy, and says so in one line', () => {
+    const lib = read('apps/site/src/lib/site.ts')
+    expect(lib).toMatch(/FOR_SALE = !WAITLIST && import\.meta\.env\.PUBLIC_PLANS_FOR_SALE === 'true'/)
+    // The plan buttons take their words and their link from the one switch, never from the plan table directly.
+    const grid = read('apps/site/src/components/PlanGrid.astro')
+    expect(grid).toContain('{planCta(p)}')
+    expect(grid).not.toMatch(/ctaLabel\(p\.cta\)|>\{p\.cta\}/)
+    expect(grid).toContain('{BY_CODE && <p class="plans__line">Plans cannot be bought yet.')
+    // The site and the app are built together, from one repository variable: they cannot disagree.
+    expect(read('.github/workflows/deploy.yml')).toMatch(/PUBLIC_PLANS_FOR_SALE=\$\{\{ vars\.REVENUECAT_WEB_KEY && 'true' \|\| 'false' \}\}/)
+    // The app shows the same line, and offers no plan to buy, when the API says nothing is for sale.
+    for (const path of ['apps/app/app/plan.tsx', 'apps/app/app/pricing.tsx', 'apps/app/src/onboarding/screens/Finish.tsx']) expect(read(path), path).toMatch(/NOT_FOR_SALE/)
+    expect(read('apps/app/src/lib/words.ts')).toContain('Plans cannot be bought yet. A code unlocks removal')
+  })
+
+  it('leaves no waitlist behind when sign-ups are open: every mention hangs on the switch', () => {
+    // A page or component that says the word must read the switch (or be the form itself, drawn only by one that does).
+    const only = new Set(['apps/site/src/components/WaitlistForm.astro'])
+    const says = files('apps/site/src', /\.(astro|ts)$/).filter((path) => /waitlist|not open yet|early 2027|sign-ups open/i.test(read(path)))
+    expect(says.length).toBeGreaterThan(5)
+    for (const path of says.filter((x) => !only.has(x) && x !== 'apps/site/src/layouts/Base.astro' && x !== 'apps/site/src/scripts/engine.ts' && x !== 'apps/site/src/layouts/Legal.astro')) expect(read(path), path).toMatch(/\bWAITLIST\b/)
+    // The legal pages' notice hangs on the legal facts, which a build with sign-ups open cannot be without.
+    expect(read('apps/site/src/layouts/Legal.astro')).toMatch(/!legal\.complete && <><strong>Not in force yet/)
+    // And the page itself is not built.
+    expect(read('apps/site/src/pages/[waitlist].astro')).toMatch(/getStaticPaths = \(\) => \(WAITLIST \? \[/)
   })
 
   it('shows no competitor table until a figure was checked first-hand', () => {
@@ -558,6 +590,29 @@ describe('terms and privacy policy name a real company before anyone can sign up
     const lib = read('apps/site/src/lib/legal.ts')
     expect(lib).not.toMatch(/entity: '[^']+'|address: '[^']+'/)
     expect(read('deploy/Dockerfile.web')).toMatch(/ARG PUBLIC_LEGAL_ENTITY=\nARG PUBLIC_LEGAL_ADDRESS=\nARG PUBLIC_LEGAL_EFFECTIVE=\n/)
+  })
+})
+
+describe('an access code and held letters, in the app', () => {
+  it('leaves the address at once, and is in no link, no path to come back to and no log', () => {
+    expect(read('apps/app/app/register.tsx')).toContain('router.setParams({ code: undefined })')
+    // What goes into the email and the server's address: the callback, which carries only `next`.
+    expect(read('apps/app/src/auth/client.ts')).not.toMatch(/code\b/)
+    expect(read('apps/app/src/auth/session.tsx')).toMatch(/await memory\.setCode\(null\)/) // signing out forgets it
+    for (const path of ['apps/app/app/register.tsx', 'apps/app/src/auth/CodeSync.tsx', 'apps/app/src/billing/CodeField.tsx', 'apps/app/src/billing/useRedeemCode.ts']) expect(read(path), path).not.toMatch(/console\.|\?code=\$\{|pathname:[^}]*code: code/)
+    // Used by a press of a button, never by opening a link.
+    expect(read('apps/app/app/register.tsx')).toMatch(/setCode\(\{ code, use: false \}\)/)
+  })
+
+  it('no plan is offered for sale when the API has none to sell: the store is not even contacted', () => {
+    const b = read('apps/app/src/billing/useBilling.ts')
+    expect(b).toMatch(/bindBilling\(\{ mode: signedIn && status\.data\?\.forSale \? status\.data\.mode : 'beta'/)
+    expect(b).toMatch(/live: status\.data\?\.mode === 'live' && status\.data\.forSale && kind !== 'beta'/)
+  })
+
+  it('explains on Home, and nowhere else, that letters have not started', () => {
+    const says = ['apps/app/app/(tabs)/home.tsx', 'apps/app/app/(tabs)/requests.tsx', 'apps/app/app/(tabs)/activity.tsx', 'apps/app/app/(tabs)/settings.tsx', 'apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/onboarding/screens/FirstLetters.tsx'].filter((path) => /lettersHeld\(/.test(read(path)))
+    expect(says).toEqual(['apps/app/app/(tabs)/home.tsx'])
   })
 })
 

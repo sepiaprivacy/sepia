@@ -2,7 +2,7 @@
 import Legal from '../layouts/Legal.astro'
 import { optOutsSoon, packetSoon, phoneAppsSoon, TESTING } from '@sepia/brand'
 import { legal, operator } from '../lib/legal'
-import { links } from '../lib/site'
+import { BY_CODE, links } from '../lib/site'
 const mail = `mailto:${legal.email}`
 ---
 
@@ -35,8 +35,9 @@ const mail = `mailto:${legal.email}`
 
   <h2>6. Plans, renewal and cancellation</h2>
   <ul>
-    <li><strong>Prices.</strong> Current plans are on our <a href="/pricing">pricing page</a>. The price, billing period and any tax are shown before you buy. If we offer paid features free during a beta, we will ask before charging you.</li>
-    <li><strong>Automatic renewal.</strong> Paid plans are billed yearly and renew automatically each year at the then-current price, and your payment method is charged until you cancel.</li>
+    <li><strong>Prices.</strong> {BY_CODE && 'Plans cannot be bought yet; what follows about buying applies once they can. '}Current plans are on our <a href="/pricing">pricing page</a>. The price, billing period and any tax are shown before you buy. If we offer paid features free during a beta, we will ask before charging you.</li>
+    <li><strong>Access codes.</strong> A code turns on a plan free, for a set time. The app shows the plan and its last day. It does not renew and nothing is charged. A code works once per person. We may end a plan from a code early if the code was shared or used against these terms, and we will tell you when we do. After it ends, the free audit stays, and nothing already done is undone.</li>
+    <li><strong>Automatic renewal.</strong> Plans you buy are billed yearly and renew automatically each year at the then-current price, and your payment method is charged until you cancel.</li>
     <li><strong>How to cancel.</strong> Cancel at any time from Manage subscription in the app, or in the App Store or Google Play if you bought there. If you have trouble, email us and we will help. To avoid the next charge, cancel before the renewal date; Apple asks for at least 24 hours. You keep the plan until the end of the period you paid for.</li>
     <li><strong>Refunds.</strong> Apple and Google decide refunds for purchases made in their stores. For web purchases, email us. Except where the law gives you a refund or a right to withdraw, payments already made are not refundable.</li>
     <li><strong>Price changes.</strong> We will tell you before a new price applies to your renewal, and ask for your agreement where required, so you can cancel first.</li>
