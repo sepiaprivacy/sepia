@@ -87,7 +87,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
     <Step
       footer={
         <>
-          <Cta label={n ? `Approve and send ${n} letter${n === 1 ? '' : 's'}` : 'Approve and start'} disabled={!q.data} loading={approve.isPending} onPress={() => approve.mutate()} />
+          <Cta label={q.data?.held ? 'Approve the letters' : n ? `Approve and send ${n} letter${n === 1 ? '' : 's'}` : 'Approve and start'} disabled={!q.data} loading={approve.isPending} onPress={() => approve.mutate()} />
           {approve.error ? (
             <Text tone="danger" variant="callout" role="alert">
               {approve.error instanceof Error ? approve.error.message : 'Could not approve. Try again.'}
@@ -100,7 +100,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
       {q.data ? (
         <>
           <Facts>
-            <Fact k="Today">{`These ${n} go first: people-search sites, then the brokers with the most deletion requests on record.`}</Fact>
+            <Fact k={q.data.held ? 'First' : 'Today'}>{`These ${n} go first: people-search sites, then the brokers with the most deletion requests on record.`}</Fact>
             <Fact k="After that">{`Up to ${q.data.perDay} a day, until all ${q.data.byEmail} companies that take requests by email have heard from ${who.dep ? who.first : 'you'}.`}</Fact>
             {q.data.byForm ? <Fact k="Web forms">{`Another ${q.data.byForm} only take a web form: your agent tries those a few a day.`}</Fact> : null}
             {q.data.optOuts ? <Fact k="Opt-outs">{`This also starts the opt-out for the ${q.data.optOuts === 1 ? 'listing' : `${q.data.optOuts} listings`} you said ${q.data.optOuts === 1 ? 'is' : 'are'} you.`}</Fact> : null}

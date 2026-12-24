@@ -7,8 +7,8 @@ document.
 
 There are two ways to use it, from this one codebase:
 
-- **Hosted**, at [sepiaprivacy.com](https://sepiaprivacy.com): we run it for you. Sign-ups are on a waitlist until
-  launch.
+- **Hosted**, at [sepiaprivacy.com](https://sepiaprivacy.com): we run it for you. The site says whether sign-ups are
+  open. The audit is free.
 - **Self-hosted**: you run it on your own computer for yourself, free. One command shows where you are listed. Removal
   needs your own mailbox and model key. See [docs/self-host.md](docs/self-host.md).
 
@@ -48,7 +48,7 @@ Read this before you rely on it.
   goes on by letter where the broker has an address, and otherwise onto the operator's list. People-search opt-outs
   that need a phone call or an account are handed to the person.
 - Self-hosting is for one person per install (a household runs one install each), web app only, and a local model is experimental.
-- The hosted service is not open for sign-ups yet.
+- Plans on the hosted service cannot be bought yet. An access code gives one, free, for a set time.
 
 ## Just want to see where you are listed?
 

@@ -106,6 +106,8 @@ export interface Api {
   billing(): Promise<BillingStatus>
   /** Re-reads the plan from RevenueCat now: after a purchase or a restore. */
   syncBilling(): Promise<BillingStatus>
+  /** Uses an access code: a plan, free, for a set time. Always for the signed-in account. */
+  redeemCode(code: string): Promise<BillingStatus>
 
   // Product updates (opt-in marketing email): always the signed-in login's own choice, never the active profile's.
   marketingConsent(): Promise<MarketingConsent>
@@ -146,6 +148,11 @@ export type ApiErrorCode =
   | 'not_removed'
   | 'not_a_managed_adult'
   | 'invalid_link'
+  | 'invalid_code'
+  | 'code_already_used'
+  | 'code_not_needed'
+  | 'plan_already_on'
+  | 'letters_held'
 
 /** What we tell people for each code; the server's own message is the fallback (and wins when the copy is empty). */
 const FRIENDLY: Record<ApiErrorCode, string> = {
@@ -183,6 +190,12 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   not_removed: 'That person is not waiting to be restored or deleted.',
   not_a_managed_adult: 'A private link is for an adult you manage.',
   invalid_link: 'This link is not valid any more. Ask the person who sent it for a new one.',
+  // The server's words are the ones to show: they say what to do with the code, and never why it failed.
+  invalid_code: '',
+  code_already_used: '',
+  code_not_needed: '',
+  plan_already_on: '',
+  letters_held: '',
 }
 
 export class ApiError extends Error {

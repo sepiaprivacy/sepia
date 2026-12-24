@@ -15,7 +15,7 @@ import { FamilyCard } from '../../src/family/FamilyCard'
 import { useDependentName, useProfile } from '../../src/profile/ProfileProvider'
 import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
 import { dayLabel, firstName, GROUPS, longDate, nf, shortDate, time } from '../../src/lib/format'
-import { AUDIT_ONLY_NOTE, needsYouNote, peopleSearchLine } from '../../src/lib/words'
+import { AUDIT_ONLY_NOTE, lettersHeld, needsYouNote, NOT_FOR_SALE, peopleSearchLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
@@ -53,6 +53,8 @@ export default function Home() {
   // With plans enforced and none on this profile, nothing is sent: say so, and say where to change it.
   const noPlan = config.mode !== 'self' && billing.status?.mode === 'live' && billing.status.removal === false
   const auditOnly = me.data?.auditOnly === true
+  // Letters are held for everyone. Said here, once, to the people it concerns: those whose letters would be going out.
+  const held = d?.agent.held === true && setupDone && !paused && !revoked && !stoppedByThem && !noPlan
   const t = d?.totals
   const whom = activeId ? name || 'them' : 'you'
   const whose = activeId ? `${name || 'their'}'s` : 'your'
@@ -82,28 +84,28 @@ export default function Home() {
         </Notice>
       ) : null}
 
+      {held ? <Notice>{lettersHeld((t?.contacted ?? 0) > 0 || !!search?.totals.checking || !!search?.totals.removed)}</Notice> : null}
+
       {noPlan ? (
         <Section title="You are on the free audit">
           <Text tone="muted">
-            Sepia searches people-search sites and shows what it finds. It sends no letters and no opt-outs without a plan{t && t.queued ? `, so ${nf(t.queued)} requests are written and waiting` : ''}.
+            Sepia searches people-search sites and shows what it finds. With a plan it also asks the sites and the data brokers to delete {activeId ? 'their' : 'your'} data{t && t.queued ? `: ${nf(t.queued)} requests are queued for that` : ''}. {billing.byCode ? NOT_FOR_SALE : ''}
           </Text>
-          <Button label="See plans" onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />
+          <Button label={billing.byCode ? 'Use a code' : 'See plans'} variant={billing.byCode ? 'secondary' : 'primary'} onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />
         </Section>
       ) : null}
 
       {auditOnly ? (
         <Notice>This is an audit. {AUDIT_ONLY_NOTE}</Notice>
-      ) : !setupDone ? (
+      ) : !setupDone && !noPlan ? (
         <Section title="Removal is not set up yet">
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: space.lg }}>
             <Text tone="muted" style={{ flex: 1 }}>
-              {noPlan
-                ? 'Your audit below is free and stays here. To have Sepia ask the brokers to delete your data, choose a plan and finish setup.'
-                : `Your audit is below. To have Sepia ask the brokers to delete ${activeId ? 'their' : 'your'} data, finish setup: a few steps, and nothing is sent until you approve it.`}
+              Your audit is below. To have Sepia ask the brokers to delete {activeId ? 'their' : 'your'} data, finish setup: a few steps, and nothing is sent until you approve it.
             </Text>
             <Sepia pose="neutral" size={72} />
           </View>
-          <Button label="Set up removal" variant={noPlan ? 'secondary' : 'primary'} onPress={() => router.push('/onboarding')} style={{ alignSelf: 'flex-start' }} />
+          <Button label="Set up removal" onPress={() => router.push('/onboarding')} style={{ alignSelf: 'flex-start' }} />
         </Section>
       ) : null}
 
@@ -116,7 +118,7 @@ export default function Home() {
             <Text variant="headline" style={{ maxWidth: 380 }}>
               {t.confirmedDeleted === 1 ? 'company says it' : 'companies say they'} deleted {activeId ? `${name || 'their'}'s` : 'your'} data,{' '}
               <Text variant="headline" role="none" tone="muted">
-                out of {nf(t.contacted)} written to so far.{t.contacted === 0 ? (paused || noPlan ? ' No letters have gone out.' : ' The first letters go out shortly.') : ''}
+                out of {nf(t.contacted)} written to so far.{t.contacted === 0 ? (paused || noPlan || held ? ' No letters have gone out.' : ' The first letters go out shortly.') : ''}
               </Text>
             </Text>
             <View style={{ gap: space.xs, maxWidth: 380 }}>

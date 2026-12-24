@@ -20,7 +20,7 @@ export function sourceHere(): BillingSource {
   return Platform.OS === 'ios' ? 'app_store' : Platform.OS === 'android' ? 'play_store' : 'web'
 }
 
-export const SOURCE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'the Sepia Privacy website', promotional: 'Sepia', other: 'the store you bought it in' }
+export const SOURCE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'the Sepia Privacy website', promotional: 'Sepia', code: 'Sepia', other: 'the store you bought it in' }
 /** "in the App Store", "on the Sepia Privacy website": where a plan is changed or canceled. */
 export const sourceAt = (s: BillingSource): string => `${s === 'web' ? 'on' : 'in'} ${SOURCE_NAME[s]}`
 
@@ -37,8 +37,9 @@ export function useBilling() {
   const userId = me.data?.user?.id ?? (config.mock ? 'mock-user' : null)
 
   useEffect(() => {
-    void bindBilling({ mode: signedIn && status.data ? status.data.mode : 'beta', userId: signedIn ? userId : null })
-  }, [signedIn, status.data?.mode, userId])
+    // Nothing for sale: no store is contacted, whatever keys this build has.
+    void bindBilling({ mode: signedIn && status.data?.forSale ? status.data.mode : 'beta', userId: signedIn ? userId : null })
+  }, [signedIn, status.data?.mode, status.data?.forSale, userId])
 
   const kind = useBillingKind()
   const offerings = useQuery({ queryKey: billingKeys.offerings(kind), queryFn: () => billing.offerings(), staleTime: 5 * 60_000 })
@@ -62,7 +63,9 @@ export function useBilling() {
     signedIn,
     status: status.data ?? null,
     /** The API enforces plans, and this platform can sell them. */
-    live: status.data?.mode === 'live' && kind !== 'beta',
+    live: status.data?.mode === 'live' && status.data.forSale && kind !== 'beta',
+    /** The API enforces plans and none can be bought anywhere yet: only an access code gives one. */
+    byCode: status.data?.mode === 'live' && !status.data.forSale,
     kind,
     plans,
     loading: offerings.isLoading || (signedIn && status.isLoading),

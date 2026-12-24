@@ -6,6 +6,9 @@ prices: [PRICING.md](PRICING.md) (source of truth in code: `packages/brand/src/p
 **Plans are sold by the year only**: Sepia Privacy at $69 a year and Sepia Family at $149 a year. No monthly plan is
 sold for now ([what the code still does about one, and how to add it back](#monthly-plans-are-not-sold)).
 
+**A plan can also come from an access code**: free, for a set time, with no store ([Access codes](#access-codes)). That is how
+people get removal before RevenueCat and Stripe are set up.
+
 Nothing changes in production until you set `BILLING_MODE=live`. Until then (`beta`, the default) every account
 behaves as paid, as it always has, and the app shows "Free during beta".
 
@@ -60,6 +63,52 @@ Where it is enforced (`apps/api/src/billing.ts` `removalAccess`, the one check):
 In `self` mode everything is always on (self-hosting is free). Tests: `apps/api/test/billing.test.ts`,
 `apps/api/test/billing-state.test.ts`, `apps/api/test/money.test.ts`, `apps/api/test/seats.test.ts`,
 `packages/agent/test/billing.test.ts`, `packages/agent/test/hold.test.ts`, `packages/agent/test/spend.test.ts`.
+
+## Access codes
+
+A code gives a person a plan free for a set time. No card, no store. It ends on its day like any plan, never renews and
+never charges.
+
+```sh
+pnpm --filter @sepia/api codes create --plan sepia --uses 10 --days 90 --label friends
+#   --plan sepia|family   --uses 1 to 10000   --days 1 to 1098   optional: --label TEXT
+#   --code WORD (a word you choose, 8+ letters or digits)   --until YYYY-MM-DD (the last day it can be used; default 90 days)
+pnpm --filter @sepia/api codes list               # uses left, how many people have a plan from it, last day, worst-case AI cost
+pnpm --filter @sepia/api codes disable <code id>  # no further use; plans it gave go on until their day
+pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan it gave now; each person is told
+```
+
+- **The code is shown once**, with a link (`/register?code=…`). Only a keyed hash of it is stored. A code Sepia makes has
+  more than 60 random bits. A word you choose can be guessed: give it few uses.
+- **Limits.** Total uses (taken in one transaction with the code's row locked, so two people cannot take the last one),
+  a last day, one use per account, and never twice for the same person: a new account with the same sign-in address, or
+  another spelling of it, is refused. A person can use a second, different code: the longer one counts.
+- **Guessing.** 10 tries a day per account and 50 per network address (`RATE_LIMIT_CODES_PER_LOGIN`,
+  `RATE_LIMIT_CODES_PER_IP`). A wrong, used-up, disabled and expired code get the same answer. Codes are in no log.
+- **Where it is entered.** On sign-up (also from the link: the code is read, taken out of the address and kept on the
+  device until the sign-in link is opened there), on the plan step of setup, on Pricing and on Your plan.
+- **One check.** The plan is a row in `access_grants`, never in `entitlements`, which is a copy of what the stores say.
+  `entitlementOf` (`apps/api/src/billing.ts`) puts the two together and `removalAccess` asks it. So no webhook and no
+  reconcile can change or erase a plan from a code. A purchase of the same or a bigger plan takes over at once, and if
+  it is refunded the days left of the code still count.
+- **A family code** gives the household its 4 seats, by the ordinary [seat rules](#family-seats), and its end takes
+  them back.
+- **The end.** Off at its last moment, at read time. The daily tick then writes it in the feed and emails the person
+  once ("Your plan with Sepia Privacy has ended"). Requests already sent keep their place.
+- **Cost.** `codes list` names the most the AI work of the uses left can cost, from the [spend caps](costs.md#caps): at the
+  default caps at most $9 for a person with 90 days and $25 with a year; a household counts as its seats plus a
+  replacement a year. People who have a plan from the code already come on top.
+- **In the beta** (`BILLING_MODE=beta`) codes are refused and not used up: every plan is on anyway.
+
+Code: `apps/api/src/access-codes.ts`, `apps/api/src/access-codes-cli.ts`, `packages/db/src/access-codes.ts`. Tests:
+`apps/api/test/access-codes.test.ts`, `apps/api/test/open-signups.test.ts`.
+
+### Before there is a store
+
+`BILLING_MODE=live` with no RevenueCat keys is a complete state: plans are enforced, free accounts get the audit, and
+only a code gives a plan. The API reports `forSale: false`; the app and the site show the prices, no buy button, and one
+line that plans cannot be bought yet. Setting both keys (one alone is refused at startup) and the app's store key turns
+the buying screens on. People on a code keep it.
 
 ## Pacing
 
@@ -235,6 +284,10 @@ sign-ups while every account is treated as paid would give each new account the 
 Set `BILLING_MODE=live`, keep the waitlist on (`WAITLIST_ALLOW` lets testers in), or set `ALLOW_OPEN_BETA=1` to
 accept the cost knowingly.
 
+With sign-ups open it also refuses `PEOPLE_SEARCH_AI=on` (free accounts would spend model money), `MAIL_REDIRECT_TO`
+(sign-in links of new people would go to one address) and an empty `COMPANY_POSTAL_ADDRESS`. A free account never
+starts an agent turn, not even for mail to its Sepia address, until a request of its own was sent.
+
 ## Setup (by hand, once)
 
 You need: Apple Developer account with the Paid Apps agreement signed, Google Play Console with a payments profile,
@@ -310,7 +363,7 @@ products in each store: a monthly plan is not sold for now.
    | `EXPO_PUBLIC_REVENUECAT_WEB_KEY` | GitHub → repository **variable** `REVENUECAT_WEB_KEY` | Public `rcb_…` key; the deploy workflow passes it to `deploy/Dockerfile.web` |
    | `BILLING_MODE` | API `.env` | `beta` until step 9 |
 
-   With `BILLING_MODE=live` in cloud the API refuses to start without both secrets.
+   With `BILLING_MODE=live` in cloud the API needs both secrets or neither: neither means there is no store yet.
 
 ### 7. Builds
 

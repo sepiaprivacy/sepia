@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { comparison, FEATURES, LIMITS, PLANS, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
 import { billing, PLAN_RANK, shortPrice, type BillablePlanId, type Plan } from '../src/billing'
+import { CodeField } from '../src/billing/CodeField'
 import { sourceHere, sourceAt, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { LogoLockup } from '../src/components/Logo'
 import { BackBar } from '../src/components/Nav'
@@ -13,12 +14,12 @@ import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { AUDIT_SITES } from '../src/data/fieldSites'
 import { Actions, Badge, Button, Dash, Notice, Section } from '../src/components/ui'
 import { Text } from '../src/components/Text'
-import { forWhom } from '../src/lib/words'
+import { codePlanLine, forWhom, NOT_FOR_SALE } from '../src/lib/words'
 import { REPO_URL } from '../src/lib/links'
 import { light, maxContentWidth, night, radius, space } from '../src/theme/tokens'
 import { PaletteOverride, useLayout, useTheme } from '../src/theme/ThemeProvider'
 import { config } from '../src/lib/config'
-import { useWaitlistClosed } from '../src/waitlist'
+import { usePlansStand, useWaitlistClosed } from '../src/waitlist'
 
 const PLAN_NAME: Record<BillablePlanId, string> = { free: 'Free audit', sepia: 'Sepia Privacy', family: 'Sepia Family' }
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
@@ -44,6 +45,9 @@ function HostedPricing() {
   const groups = [...new Set(FEATURES.map((f) => f.group))]
   const b = useBilling()
   const closed = useWaitlistClosed()
+  const stand = usePlansStand()
+  /** Prices are shown, and nothing can be bought: the account's own answer once signed in, the service's before. */
+  const byCode = b.signedIn ? b.byCode : closed === false && stand === 'code'
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ tone: 'brand' | 'warn' | 'danger'; text: string } | null>(null)
   const store = new Map(b.plans.map((p) => [p.id, p]))
@@ -85,6 +89,8 @@ function HostedPricing() {
   const choose = (p: PlanInfo) => {
     if (p.id === 'self') return void Linking.openURL(REPO_URL)
     if (b.live && b.signedIn && p.id !== 'free') return void buy(store.get(p.id), p.id)
+    // Nothing is for sale: the plan's button leads to where a code is entered.
+    if (byCode && p.id !== 'free') return void router.push(b.signedIn ? '/plan' : { pathname: '/register', params: { intent: p.id === 'family' ? 'family' : 'protect', code: '' } })
     // Signed-in visitors are bounced from /register to the gate, which resumes wherever they are.
     router.push({ pathname: '/register', params: { intent: p.id === 'free' ? 'audit' : p.id === 'family' ? 'family' : 'protect' } })
   }
@@ -92,10 +98,10 @@ function HostedPricing() {
   const card = (p: PlanInfo) => {
     const live = p.id !== 'self' ? store.get(p.id) : undefined
     const price = hasPrices ? live?.yearly : undefined
-    const plain = ctaFor(p, b.live && b.signedIn ? b.status : null, !!price)
+    const plain = ctaFor(p, (b.live || b.byCode) && b.signedIn ? b.status : null, !!price, byCode)
     // While sign-ups are closed these open the waitlist, so they say so.
     const cta = closed && !b.signedIn && p.id !== 'self' ? { ...plain, label: 'Join the waitlist' } : plain
-    return { price: price ? shortPrice(price.price) : p.price.replace(/\/year$/, ''), yearly: !!price || p.price.endsWith('/year'), cta, mine: b.live && b.signedIn && current === p.id }
+    return { price: price ? shortPrice(price.price) : p.price.replace(/\/year$/, ''), yearly: !!price || p.price.endsWith('/year'), cta, mine: (b.live || b.byCode) && b.signedIn && current === p.id }
   }
   const self = PLANS.find((p) => p.id === 'self')!
 
@@ -115,7 +121,7 @@ function HostedPricing() {
           </View>
 
           {b.signedIn && b.status?.mode === 'beta' ? <Notice>Every plan is free while we're in beta, letters to brokers included. When paid plans start, we'll ask first, and nothing already done is undone.</Notice> : null}
-          {b.live && b.signedIn && b.status ? <YourPlan status={b.status} busy={busy} onManage={() => void run('manage', b.manage)} onRestore={() => void restore()} /> : null}
+          {(b.live || b.byCode) && b.signedIn && b.status ? <YourPlan store={b.live} status={b.status} busy={busy} onManage={() => void run('manage', b.manage)} onRestore={() => void restore()} /> : null}
           {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
 
           <View style={{ gap: space.md }}>
@@ -149,6 +155,7 @@ function HostedPricing() {
                 </Pressable>
               </View>
             </PaletteOverride>
+            {byCode ? <Text style={{ maxWidth: 680 }}>{NOT_FOR_SALE}</Text> : null}
             {b.live && b.signedIn ? (
               <Text variant="caption" tone="muted" style={{ maxWidth: 680 }}>
                 {Platform.OS === 'ios'
@@ -160,6 +167,12 @@ function HostedPricing() {
               </Text>
             ) : null}
           </View>
+
+          {b.signedIn && b.status?.mode === 'live' && !(current !== 'free' && b.status.source !== 'code') && b.status.coveredBy !== 'household' ? (
+            <Section title="Use a code">
+              <CodeField onUsed={(s) => setNote({ tone: 'brand', text: `${PLAN_NAME[s.plan]} is on. ${codePlanLine(s)}` })} />
+            </Section>
+          ) : null}
 
           <View style={{ gap: space.lg }}>
             <View style={{ gap: space.xs }}>
@@ -247,27 +260,32 @@ function Tier({ p, price, yearly, cta, mine, first, wide, busy, onPress }: { p: 
 }
 
 /** The button on one plan card, given the signed-in account's plan (null: not signed in, or billing not live). */
-function ctaFor(p: PlanInfo, s: BillingStatus | null, sellable: boolean): { label: string; disabled: boolean } {
+function ctaFor(p: PlanInfo, s: BillingStatus | null, sellable: boolean, byCode: boolean): { label: string; disabled: boolean } {
+  // No button offers to sell what cannot be bought: it asks for the code instead.
+  if (byCode && (p.id === 'sepia' || p.id === 'family') && s?.plan !== p.id) return { label: 'I have a code', disabled: false }
   if (!s || p.id === 'self') return { label: p.cta, disabled: false }
   const id = p.id as BillablePlanId
   const current = s.plan
   if (id === 'free') return { label: current === 'free' ? 'Your plan' : 'Included', disabled: true }
-  if (current === id && s.period === 'yearly') return { label: 'Your plan', disabled: true }
+  if (current === id && (s.period === 'yearly' || byCode)) return { label: 'Your plan', disabled: true }
   // A plan is changed where it was bought: another store cannot replace it (it would charge twice).
-  if (current !== 'free' && s.source && s.source !== sourceHere() && s.source !== 'promotional') return { label: `Change ${sourceAt(s.source)}`, disabled: true }
+  if (current !== 'free' && s.source && s.source !== sourceHere() && s.source !== 'promotional' && s.source !== 'code') return { label: `Change ${sourceAt(s.source)}`, disabled: true }
   if (!sellable) return { label: 'Not available here yet', disabled: true }
   if (current === 'free') return { label: p.cta, disabled: false }
+  // On a plan from a code, buying takes over at once.
+  if (s.source === 'code') return { label: p.cta, disabled: false }
   // The same plan on another period (an older purchase): the yearly one replaces it.
   if (current === id) return { label: 'Switch to yearly', disabled: false }
   return { label: PLAN_RANK[id] > PLAN_RANK[current] ? `Upgrade to ${p.name}` : `Switch to ${p.name}`, disabled: false }
 }
 
 /** The account's plan: what it is, when it renews or ends, payment problems, and manage / restore. */
-function YourPlan({ status: s, busy, onManage, onRestore }: { status: BillingStatus; busy: string | null; onManage: () => void; onRestore: () => void }) {
+function YourPlan({ status: s, store, busy, onManage, onRestore }: { status: BillingStatus; /** There is a store here: purchases can be managed and restored. */ store: boolean; busy: string | null; onManage: () => void; onRestore: () => void }) {
   const paid = s.plan !== 'free'
   const until = s.expiresAt ? day(Math.max(s.expiresAt, s.graceExpiresAt ?? 0)) : null
   let detail: string
-  if (!paid) detail = s.coveredBy === 'household' ? "Covered by your household's Sepia Family plan." : s.status === 'refunded' ? 'Your plan was refunded. The free audit continues.' : s.status === 'expired' ? 'Your plan has ended. The free audit continues; choose a plan to start the letters again.' : 'The audit is free. Choose a plan to have Sepia write to the brokers on its list.'
+  if (!paid) detail = s.coveredBy === 'household' ? "Covered by your household's Sepia Family plan." : s.status === 'refunded' ? 'Your plan was refunded. The free audit continues.' : s.status === 'expired' ? 'Your plan has ended. The free audit continues. With a plan the letters start again.' : 'The audit is free. With a plan, Sepia writes to the brokers on its list.'
+  else if (s.source === 'code') detail = codePlanLine(s)
   else if (s.status === 'billing_issue') detail = `A payment failed. Update it ${sourceAt(s.source ?? 'other')}${until ? `: your plan stays on until ${until}` : ''}.`
   else if (s.status === 'cancelled' || s.status === 'paused' || !s.willRenew) detail = until ? `Ends ${until}. It will not renew.` : 'It will not renew.'
   else detail = `${s.period === 'monthly' ? 'Monthly' : 'Yearly'}${until ? `, renews ${until}` : ''}. Billed through ${SOURCE_NAME[s.source ?? 'other']}.`
@@ -290,10 +308,12 @@ function YourPlan({ status: s, busy, onManage, onRestore }: { status: BillingSta
           </Text>
         ) : null}
       </View>
-      <Actions>
-        {paid || s.managementUrl ? <Button label="Manage subscription" variant="secondary" size="sm" loading={busy === 'manage'} onPress={onManage} /> : null}
-        <Button label="Restore purchases" variant={paid || s.managementUrl ? 'ghost' : 'secondary'} size="sm" loading={busy === 'restore'} onPress={onRestore} />
-      </Actions>
+      {store ? (
+        <Actions>
+          {(paid && s.source !== 'code') || s.managementUrl ? <Button label="Manage subscription" variant="secondary" size="sm" loading={busy === 'manage'} onPress={onManage} /> : null}
+          <Button label="Restore purchases" variant={paid || s.managementUrl ? 'ghost' : 'secondary'} size="sm" loading={busy === 'restore'} onPress={onRestore} />
+        </Actions>
+      ) : null}
     </Section>
   )
 }

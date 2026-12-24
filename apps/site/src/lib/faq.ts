@@ -43,7 +43,7 @@ export const faq = [
   },
   {
     q: 'How long does it take?',
-    a: `Letters start the day you approve them, up to ${LETTERS_PER_DAY} a day. At that pace the first letters to the ${coverage.emailLabel} companies that take email need about ${weeksToWriteAll} weeks or more. Where a privacy law applies, the letter states the deadline, usually 45 days in the US. If the broker stays quiet, Sepia sends a reminder the day after the deadline and a final notice ${REMINDER_GRACE_DAYS} days later. If that is ignored too, ${NOTICE_GRACE_DAYS} days later the request goes into a complaint packet. You file complaints yourself; Sepia never files one in your name. ${packet}`,
+    a: `You approve the first letter, and then up to ${LETTERS_PER_DAY} go out a day. At that pace the first letters to the ${coverage.emailLabel} companies that take email need about ${weeksToWriteAll} weeks or more. Where a privacy law applies, the letter states the deadline, usually 45 days in the US. If the broker stays quiet, Sepia sends a reminder the day after the deadline and a final notice ${REMINDER_GRACE_DAYS} days later. If that is ignored too, ${NOTICE_GRACE_DAYS} days later the request goes into a complaint packet. You file complaints yourself; Sepia never files one in your name. ${packet}`,
   },
   {
     q: 'What does the free audit check?',

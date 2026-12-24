@@ -148,7 +148,8 @@ postmark_return_path_domains = ["mail.sepiaprivacy.com", "notify.sepiaprivacy.co
 7. **Staging round trip:** sign in (magic link from `notify.`), let a letter go out (redirected to you), reply to it
    from your mailbox and check that the reply is matched to the request. In Postmark → Activity, the letter shows on
    `broker-letters` and the webhook delivery shows as 200.
-8. **Go live:** remove `MAIL_REDIRECT_TO`, `./deploy.sh`.
+8. **Go live:** remove `MAIL_REDIRECT_TO`, `./deploy.sh`. Letters go to brokers from then on: hold them first
+   ("Stop outgoing letters at once") if they should not yet.
 
 **Roll back:** empty `MAIL_OUTBOUND_DRIVER` and `./deploy.sh`; SES sends again (once it is out of the sandbox).
 
@@ -183,8 +184,8 @@ Until sign-ups open, Sepia runs behind a waitlist. Two switches, both on in prod
 
 | Switch | Where | Effect |
 |---|---|---|
-| `WAITLIST_MODE=on` | server `.env` (API) | No new account is created by any method (magic link or Google); an address without an account gets no sign-in email; existing accounts sign in as usual. `GET /api/waitlist/status` says `{ "open": false }`, so the app's /register shows the waitlist form. |
-| `PUBLIC_WAITLIST=true` | site build arg (repository variable `PUBLIC_WAITLIST`, default `true`) | Every "Free audit", "Run free audit" and plan CTA on sepiaprivacy.com opens the waitlist form; "Sign in" is hidden. |
+| `WAITLIST_MODE=on` | server `.env` (API) | No new account is created by any method (magic link or Google); an address without an account gets no sign-in email; existing accounts sign in as usual. `GET /api/waitlist/status` says `"open": false`, so the app's /register shows the waitlist form. |
+| `PUBLIC_WAITLIST=true` | site build arg (repository variable `PUBLIC_WAITLIST`, default `true`) | Every "Free audit", "Run free audit" and plan CTA on sepiaprivacy.com opens the waitlist form; "Sign in" is hidden. With `false` there is no waitlist page, form or sentence on the site. |
 
 Sign-ups go to `POST /api/waitlist` (one encrypted row per address, deduped by a keyed hash; `SITE_ORIGIN` sets which
 site origins may call it). No email is sent to people on the list yet: outbound email is in test mode. The hook for a
@@ -212,15 +213,49 @@ under terms that name no company.
 
 The API holds the same line on its side, because `WAITLIST_MODE` is the switch that really creates accounts: in cloud
 mode it refuses to start with `WAITLIST_MODE=off` until `COMPANY_POSTAL_ADDRESS` (the company's legal name and postal
-address) is set in `/opt/sepia/.env`.
+address) is set in `/opt/sepia/.env`. The full list of what it refuses is in "Open sign-ups" below.
 
-**Open sign-ups:** set the three legal variables above and `COMPANY_POSTAL_ADDRESS`. Set `BILLING_MODE=live`
-first: the API refuses to start with sign-ups open while every account is treated as paid, unless
-`ALLOW_OPEN_BETA=1` ([billing.md](billing.md#safety-check-at-start-up)). Then set `WAITLIST_MODE=off` in
-`/opt/sepia/.env` and the repository variable `PUBLIC_WAITLIST=false`,
-then redeploy (push to `main`, or re-run the deploy workflow, so the site is rebuilt; `./deploy.sh` alone restarts the
-API with the new `.env`). Invite links or an operator override that let one person past the waitlist are not built
-yet; until then, the owner tests with an account that already exists.
+### Open sign-ups
+
+What opens: anybody makes an account and gets the free audit. An access code gives a plan, free, for a set time. Plans
+cannot be bought until RevenueCat is set up, and the site and the app say so. Letters can wait: with the hold on,
+nothing goes to a broker, and what was approved is queued and starts by itself when the hold ends.
+
+Names only below; values go in `/opt/sepia/.env` or in GitHub → Settings → Variables, never in the repository. `dc` is
+the alias from "Everyday operations". Keep the order. First deploy this release with the settings you have: an older one
+does not start with the settings below, so it could not be rolled back to.
+
+1. **Email can reach everybody.** The Postmark account is approved (before that it sends only to your own domains), and
+   its plan has room: count 3 emails for a free account in its first month, plus one per sign-in link, and up to 20
+   letters a day for every person with a plan once letters go out.
+2. **Hold the letters first:** `dc exec -T api pnpm -s --filter @sepia/api ops hold-letters on "not started yet"`, and
+   check that `ops status` says ON HOLD. To be safe across a restore, put `OUTBOUND_PAUSED=1` in `.env` as well.
+3. **Server `.env`:**
+   - `MAIL_REDIRECT_TO` empty. With sign-ups open the API refuses to start with it: sign-in links would go to one address.
+   - `BILLING_MODE=live`. Leave `REVENUECAT_SECRET_KEY` and `REVENUECAT_WEBHOOK_AUTH` both empty until there is a store.
+   - `COMPANY_POSTAL_ADDRESS`, `OPERATOR_EMAIL`, `MAIL_PLAN_PER_MONTH` (what the Postmark plan includes).
+   - `PEOPLE_SEARCH_AI` empty or `paid`.
+   - `WAITLIST_MODE=off`.
+4. **GitHub variables:** `PUBLIC_LEGAL_ENTITY`, `PUBLIC_LEGAL_ADDRESS`, `PUBLIC_LEGAL_EFFECTIVE` (the site build fails
+   without all three), then `PUBLIC_WAITLIST=false`. `EXPO_PUBLIC_WAITLIST` and `REVENUECAT_WEB_KEY` empty.
+5. **Deploy:** run the deploy workflow, so the site and the app are rebuilt and the API starts with the new `.env`. A
+   setting that is missing or unsafe stops the API: `dc logs api` names it. Fix `.env` and run `./deploy.sh`.
+6. **Look:** `https://api.<domain>/api/waitlist/status` says `{"open":true,"plans":"code"}`. Sign up with an address that
+   has no account. `ops status` still says ON HOLD.
+7. **Codes:** `dc exec -T api pnpm -s --filter @sepia/api codes create --plan sepia --uses 10 --days 90 --label friends`.
+   It prints the code and a link, once ([billing.md](billing.md#access-codes)).
+
+**Start the letters** (separately, whenever you are ready): take `OUTBOUND_PAUSED=1` out of `.env` and `./deploy.sh`, then
+`ops hold-letters off`. Everything queued goes out at the daily pace, and Home stops saying that letters have not started.
+
+**Close sign-ups again:** `WAITLIST_MODE=on` in `.env` and `./deploy.sh`. From that moment no new account is made;
+people who have one sign in as before, and their plans and codes go on. Then `PUBLIC_WAITLIST=true` and the deploy
+workflow, so the site shows the waitlist again. To stop the codes too: `codes disable <code id>` for each.
+
+What the operator hears: the health check emails `OPERATOR_EMAIL` when four fifths of `MAIL_PLAN_PER_MONTH` are used and
+when the provider refuses to send. In the second case that email cannot arrive either: `/api/health` then says
+`"email":"refused"`, so have your outside monitor alert when the answer does not contain `"email":"ok"`. A phone that is
+signed in to the app with `OPERATOR_EMAIL` is notified too (once there is a phone app).
 
 ## Backups
 
@@ -331,7 +366,8 @@ taken before it ran still hold the readable rows until they expire.
 **You are told.** Every 10 minutes the API checks itself and emails `OPERATOR_EMAIL` (through the same mail path as
 sign-in links) when something is wrong: once when a problem starts, again every 12 hours while it lasts, and once
 when everything is fine again. It reports: background jobs that failed for good or hang; the daily run not
-happening; model errors (key, credit, provider); letters that failed to send; an AI spend cap reached; a run of
+happening; model errors (key, credit, provider); letters that failed to send; the mail provider refusing to send
+(its limit, a blocked account) and an email plan nearly used up; an AI spend cap reached; a run of
 errors in the API log; no inbound mail or no delivery reports arriving; a failed or missing backup; the browser
 service not answering; the disk filling up; the hold switch still being on; and what waits on you for three days
 or more: requests on the stuck list (`removals stuck`), broker replies held until you approve or reject their
@@ -347,7 +383,7 @@ dc exec -T api pnpm -s --filter @sepia/api removals       # which brokers and si
 
 The check runs inside the API, so it cannot tell you that the whole server is down or that mail itself is broken.
 For that, point an uptime monitor outside the server at `https://api.<domain>/api/health` and have it alert a
-different address or your phone. That is the one piece this repository cannot provide.
+different address or your phone when it does not answer or the answer lacks `"email":"ok"`. That is the one piece this repository cannot provide.
 
 **Stop outgoing letters at once** (a wrong template, a bad release, anything going out in customers' names that
 should not):
@@ -356,9 +392,12 @@ should not):
 dc exec -T api pnpm -s --filter @sepia/api ops hold-letters on "why"
 ```
 
-Within 5 seconds no letter leaves, no web form is started and no agent turn starts. A turn that is already
+Within 5 seconds no letter leaves, no web form, opt-out or confirmation link is started and no agent turn starts. A turn that is already
 running stops before its next step. Inbound mail is still received, checked and stored, customers can still sign
 in, and people-search scans still search (a scan submits nothing).
+
+While it is on, Home tells each customer whose letters wait that letters are held and go out by themselves. A card
+answer that would make Sepia write at once is refused with that reason, and the card stays open.
 
 What was due stays due. A reminder, final notice or answer to a broker that the hold refuses is not recorded as
 sent or as failed: the request goes back to where it was. Every turn that was skipped or stopped is remembered

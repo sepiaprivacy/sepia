@@ -1,37 +1,30 @@
 ---
-// The waitlist as a page: where every sign-up CTA links (the dialog opens over the page instead when JavaScript runs),
+// The waitlist as a page, built at /waitlist only while the waitlist is on (getStaticPaths): with sign-ups open there is
+// no such page. It is where every sign-up CTA links (the dialog opens over the page instead when JavaScript runs),
 // and where the API sends a form post made without JavaScript: #joined, #invalid or #busy shows by :target.
 import Base from '../layouts/Base.astro'
 import Mark from '../components/Mark.astro'
 import WaitlistForm from '../components/WaitlistForm.astro'
-import { WAITLIST, links } from '../lib/site'
+import { WAITLIST } from '../lib/site'
+
+export const getStaticPaths = () => (WAITLIST ? [{ params: { waitlist: 'waitlist' } }] : [])
 ---
 
 <Base title="Waitlist" description="Sepia Privacy is not open yet. Leave your email and we plan to tell you once, when sign-ups open." noindex>
   <section class="wlp">
     <div class="wlp__copy">
-      {WAITLIST ? (
-        <>
-          <div class="wlp__form">
-            <div id="joined" class="wlp__joined ink" tabindex="-1">
-              <Mark size={34} />
-              <div>
-                <p class="h2">You’re on the list.</p>
-                <p class="wlp__joined-b">We plan to send one email, when sign-ups open. Until then, nothing.</p>
-              </div>
-            </div>
-            <p id="invalid" class="wlp__flag" tabindex="-1">That email address didn’t look right. Try again.</p>
-            <p id="busy" class="wlp__flag" tabindex="-1">Too many sign-ups from this network. Try again in a little while.</p>
-            <WaitlistForm id="wlp" source="site-waitlist" />
+      <div class="wlp__form">
+        <div id="joined" class="wlp__joined ink" tabindex="-1">
+          <Mark size={34} />
+          <div>
+            <p class="h2">You’re on the list.</p>
+            <p class="wlp__joined-b">We plan to send one email, when sign-ups open. Until then, nothing.</p>
           </div>
-        </>
-      ) : (
-        <>
-          <h1 class="h1">Sepia is open.</h1>
-          <p class="lede">No waitlist any more. Start with the free audit.</p>
-          <div><a class="btn btn--ink" href={links.audit}>Run free audit</a></div>
-        </>
-      )}
+        </div>
+        <p id="invalid" class="wlp__flag" tabindex="-1">That email address didn’t look right. Try again.</p>
+        <p id="busy" class="wlp__flag" tabindex="-1">Too many sign-ups from this network. Try again in a little while.</p>
+        <WaitlistForm id="wlp" source="site-waitlist" />
+      </div>
     </div>
     <div class="wlp__panel ink" aria-hidden="true">
       <canvas data-art data-field="ring" data-x="0.5" data-y="0.5" data-scale="0.9"></canvas>

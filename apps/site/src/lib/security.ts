@@ -3,6 +3,7 @@
 // provider is added), change the line in the same commit. test/honesty.test.ts sorts every text and JSON column of the
 // schema under one of these lines (test/stored-columns.ts) and fails on a column or a credential nobody has placed.
 import { SIGN_IN_EMAIL_IN_LETTERS } from './audit'
+import { BY_CODE, WAITLIST } from './site'
 
 /** Encrypted by the application (AES-256-GCM, packages/db/src/crypto.ts) before it reaches the database or storage. */
 export const encrypted: { what: string; where: string }[] = [
@@ -20,7 +21,7 @@ export const encrypted: { what: string; where: string }[] = [
   { what: 'People-search listings: the details read from a listing, its address, the searches that were run, and scan and opt-out notes', where: 'packages/db/src/people-search.ts' },
   { what: 'Files: our copy of each raw email, and every screenshot', where: 'packages/db/src/store.ts (files.put)' },
   { what: 'Your household’s name, and the address an invitation was sent to', where: 'packages/db/src/households.ts' },
-  { what: 'Your waitlist email address, and the IP address and browser recorded with your product-updates choice', where: 'packages/db/src/waitlist.ts, packages/db/src/marketing.ts' },
+  { what: `${WAITLIST ? 'Your waitlist email address' : 'The address you left to be told when Sepia opens, if you left one'}, and the IP address and browser recorded with your product-updates choice`, where: 'packages/db/src/waitlist.ts, packages/db/src/marketing.ts' },
   { what: 'If you sign in with Google: Google’s sign-in tokens (with the sign-in system’s own key)', where: 'apps/api/src/auth.ts (encryptOAuthTokens)' },
 ]
 
@@ -30,7 +31,7 @@ export const notEncrypted: { what: string; where: string }[] = [
   { what: 'If you sign in with Google: the name and picture link Google gives us, and your Google account id', where: 'packages/db/src/auth-schema.ts (user, account)' },
   { what: 'For each sign-in session: a device label such as “Chrome on Mac” and the network part of the IP address. Never the full address or the browser’s own string', where: 'apps/api/src/auth.ts (session), apps/api/src/device.ts' },
   { what: 'Your Sepia mailbox address. It is random and holds nothing of your name', where: 'apps/api/src/onboarding.ts' },
-  { what: 'Where you live as a country and a law (for example “California”), which brokers were written to, request statuses and dates, what kind of answer each reply was, your plan, household roles, notification tokens and your notification choices', where: 'packages/db/src/schema.ts' },
+  { what: 'Where you live as a country and a law (for example “California”), which brokers were written to, request statuses and dates, what kind of answer each reply was, your plan and whether a code gave it, household roles, notification tokens and your notification choices', where: 'packages/db/src/schema.ts' },
   { what: 'For each web-form attempt: its outcome, a short reason code and which kinds of detail were filled in or missing. Never the values', where: 'packages/db/src/store.ts (form runs)' },
   { what: 'Complaint packets: which regulator, which requests and whether you filed it. The packet itself is encrypted', where: 'packages/db/src/letters.ts (complaints)' },
   { what: 'Which people-search sites were searched, which of them showed a listing and its status. What the listing says is encrypted', where: 'packages/db/src/schema.ts (people_search tables)' },
@@ -62,7 +63,7 @@ export const recipients: { who: string; gets: string; why: string }[] = [
   },
   {
     who: 'RevenueCat, with Stripe, Apple or Google taking the payment',
-    gets: 'A random account id and your plan. Not your name or email from us. The company you pay gets your payment details from you.',
+    gets: `${BY_CODE ? 'Nothing yet, because plans cannot be bought. Once they can: a' : 'A'} random account id and your plan. Not your name or email from us. The company you pay gets your payment details from you.`,
     why: 'Subscriptions.',
   },
   {

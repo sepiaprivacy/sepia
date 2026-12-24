@@ -83,6 +83,7 @@ function NoSignIn({ children }: { children: ReactNode }) {
 async function forgetUser() {
   await setActiveProfile(null)
   await memory.setReturnTo(null)
+  await memory.setCode(null)
   await clearAllOnboarding()
 }
 

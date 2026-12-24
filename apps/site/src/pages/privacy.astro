@@ -2,6 +2,7 @@
 import Legal from '../layouts/Legal.astro'
 import { packetSoon } from '@sepia/brand'
 import { legal, operator } from '../lib/legal'
+import { BY_CODE, WAITLIST } from '../lib/site'
 const mail = `mailto:${legal.email}`
 const who = legal.entity || 'The company that operates Sepia Privacy'
 ---
@@ -13,7 +14,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
   <ul>
     <li>We do not sell your personal information, and we do not share it for advertising. That commitment stays with the information: see section 5.</li>
     <li>We send data brokers and people-search sites the details they need to find and delete your records. That is the service you ask us for.</li>
-    <li>Outside companies help run the service and receive some of your information to do it: an AI provider, an email provider, a hosting provider, a payment provider and, if you turn notifications on, a notification provider. Section 5 names each one and says what it gets.</li>
+    <li>Outside companies help run the service and receive some of your information to do it: an AI provider, an email provider, a hosting provider{BY_CODE ? '' : ', a payment provider'} and, if you turn notifications on, a notification provider. Section 5 names each one and says what it gets.</li>
     <li>We never ask for an identity document or a Social Security number.</li>
     <li>You can export or delete your data from the app at any time.</li>
   </ul>
@@ -27,7 +28,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li><strong>Requests and correspondence:</strong> the letters we send for you, messages received at your Sepia mailbox, forms we fill, and the status of every request.</li>
     <li><strong>Search results:</strong> people-search listings that may be about you, with screenshots. These can show your age, addresses, phone numbers and relatives, and may include other people with a similar name.</li>
     <li><strong>Household details:</strong> the household’s name, its members and their roles, and the email addresses of people you invite.</li>
-    <li><strong>Plan details:</strong> your plan, billing period, status and where you bought it. Card details go to the payment provider; we do not receive your full card number.</li>
+    <li><strong>Plan details:</strong> your plan, billing period, status and where you bought it, or that an access code gave it and until when. {BY_CODE ? 'Plans cannot be bought yet, so we ask for no card. Once they can, card' : 'Card'} details go to the payment provider; we do not receive your full card number.</li>
     <li><strong>Technical details:</strong> for each sign-in session, the browser or device type and the network part of the IP address (not the full address); a notification token if you turn notifications on; and service logs used to keep Sepia working and secure.</li>
     <li><strong>Messages to us:</strong> what you send when you contact support.</li>
   </ul>
@@ -38,7 +39,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li>To find listings about you, and to send, track, follow up and prove deletion and opt-out requests.</li>
     <li>To read replies from brokers and respond to them.</li>
     <li>To run your account, household and plan, and to send you sign-in links and service messages.</li>
-    <li>If you join the waitlist, to email you when sign-ups open.</li>
+    <li>{WAITLIST ? 'If you join the waitlist, to email you when sign-ups open.' : 'If you asked us, before Sepia opened, to tell you when it does: to email you that once.'}</li>
     <li>If you opt in, to send you occasional product updates. This is off unless you turn it on, and you can unsubscribe at any time.</li>
     <li>To answer your questions, prevent abuse, fix problems and keep the service secure.</li>
     <li>To learn which broker processes work, using totals that do not identify you.</li>
@@ -56,7 +57,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li><strong>OpenRouter, and the AI model providers it routes to:</strong> what section 4 lists, so the agent can read replies, search sites and fill forms. They handle it under their own terms. We cannot promise how long a provider keeps a request, and we name no fixed list of model providers yet.</li>
     <li><strong>Postmark:</strong> every email we send, with its content. That is the letters to brokers (your name, city and the email addresses in them) and the emails to you (sign-in links, confirmations, invitations).</li>
     <li><strong>Amazon Web Services:</strong> hosting, the database, file storage, backups, receiving email at your Sepia mailbox, and the remote browser that opens broker and people-search sites. Everything we store is on its servers.</li>
-    <li><strong>RevenueCat, with Stripe on the web and Apple or Google in their stores:</strong> subscriptions. We give RevenueCat a random account id, not your name or email. The payment company you pay gets your payment details directly from you.</li>
+    <li><strong>RevenueCat, with Stripe on the web and Apple or Google in their stores:</strong> subscriptions. {BY_CODE && 'Not in use yet, because plans cannot be bought. Once they can: '}{BY_CODE ? 'we' : 'We'} give RevenueCat a random account id, not your name or email. The payment company you pay gets your payment details directly from you.</li>
     <li><strong>Expo, with Apple and Google:</strong> phone notifications, if you turn them on. A notification carries one fixed line saying something needs you, and ids the app uses to open the right card. Never what the card says.</li>
     <li><strong>Google:</strong> sign-in, if you choose it.</li>
     <li><strong>Our own email provider:</strong> what you write to us when you email support.</li>
@@ -74,7 +75,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li><strong>While you have an account,</strong> we keep your profile, requests and evidence so we can follow up and spot listings that return. A listing you say is not you is emptied at once, with its screenshot. Only a scrambled record that cannot be read back is kept, so we do not ask you about it again.</li>
     <li><strong>When you delete your account,</strong> we delete your profile, requests, letters, replies, screenshots and sign-in sessions from the live service.</li>
     <li><strong>Database backups</strong> expire within about 30 days. The original copy of an email that arrives at your Sepia mailbox is deleted from our mail-receiving storage as soon as we have stored the message under our own key, usually within seconds. One we could not read or handle is deleted by a storage rule after 7 days.</li>
-    <li><strong>What remains after that:</strong> a scrambled, one-way record of your Sepia mailbox address for up to a year, so it is never given to someone else; a count of what was deleted; and billing, support or legal records we need to keep.</li>
+    <li><strong>What remains after that:</strong> a scrambled, one-way record of your Sepia mailbox address for up to a year, so it is never given to someone else; if you used an access code, a scrambled record that it was used, for as long as that code works, so it works once per person; a count of what was deleted; and billing, support or legal records we need to keep.</li>
     <li><strong>What our providers keep:</strong> deleting your account does not delete the records our providers hold. Postmark keeps sent email for its own retention period, AI providers may keep requests under their own terms, and the payment companies keep purchase records.</li>
     <li><strong>If a dependent is removed</strong> from a household without being deleted, their agent stops but their data is kept until deletion is requested. The app offers permanent deletion, or you can email us.</li>
   </ul>

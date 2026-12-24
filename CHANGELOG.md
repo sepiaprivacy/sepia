@@ -9,6 +9,19 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **Access codes: a plan free for a set time, with no store.** `pnpm --filter @sepia/api codes create | list | disable |
+  revoke`. A person enters the code at sign-up (or opens its link), in setup, on Pricing or on Your plan. Only for a
+  service you host for others (`BILLING_MODE=live`); there are no plans when you run Sepia for yourself. New settings:
+  `RATE_LIMIT_CODES_PER_LOGIN`, `RATE_LIMIT_CODES_PER_IP`. See [docs/billing.md](docs/billing.md#access-codes). New
+  tables `access_codes` and `access_grants`.
+- **The hosted service can open before plans are for sale and before letters start.** `BILLING_MODE=live` no longer needs
+  RevenueCat keys (both or neither). The app and the site then show prices, no buy button, and say so. While letters are
+  held (`OUTBOUND_PAUSED`, `ops hold-letters on`), Home says that they have not started and start by themselves. The steps:
+  [docs/deploy.md](docs/deploy.md#open-sign-ups). New site build setting: `PUBLIC_PLANS_FOR_SALE`.
+- **The operator hears when email stops.** The health check reports a mail provider that refuses to send (its limit is
+  reached, the account is blocked) and, with the new setting `MAIL_PLAN_PER_MONTH`, a plan that is nearly used up. `/api/health` says so
+  too, for a monitor outside the server. A sign-in link that could not be sent is said on the screen.
+
 - **`scripts/dev.sh --audit`: see where you are listed, with nothing to fill in.** No mailbox, no model key, no account.
   It searches the people-search sites plain code can read, with a browser on your computer when it can, and shows what
   it finds. It can send or submit nothing. `scripts/dev.sh --self` later turns the same install into the full one.
@@ -18,6 +31,14 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **Security: `MAIL_REDIRECT_TO` no longer catches sign-in links on the hosted service**, and the API refuses to start with
+  it while sign-ups are open. If you host Sepia for others with this setting on, sign-in links now go to the person who
+  asked.
+- **With sign-ups open the API refuses `PEOPLE_SEARCH_AI=on`**, and a free account never starts an agent turn: mail to its
+  Sepia address is kept and read once it has a plan.
+- **Fewer emails.** An account without a plan gets no weekly summary and at most one "needs you" email in 30 days. One
+  login gets at most 40 notices a month, one address at most 10 sign-in links a day
+  (`RATE_LIMIT_SIGN_IN_PER_EMAIL_DAY`), and a profile sends at most 30 confirmation emails in 30 days.
 - **Saving a detail judges your listings again at once.** A birth year takes the unanswered listings of people of
   another age out of the report, and past cities, relatives and phone numbers move the ones that fit to the top. Before,
   that took a scan, and listings a detail had ruled out stayed in the report for weeks. A wrong year does no harm: correct

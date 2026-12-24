@@ -205,6 +205,7 @@ export const httpApi: Api = {
   saveSearchHints: (input) => call<{ ruledOut: number }>('saveHints', { body: input }),
   billing: () => call<BillingStatus>('billing'),
   syncBilling: () => call<BillingStatus>('syncBilling'),
+  redeemCode: (code) => call<BillingStatus>('redeemCode', { body: { code } }),
   marketingConsent: () => call<MarketingConsent>('marketingConsent'),
   setMarketingConsent: (input) => call<MarketingConsent>('setMarketingConsent', { body: input }),
 }

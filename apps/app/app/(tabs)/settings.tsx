@@ -183,7 +183,11 @@ export default function Settings() {
                     : plan.plan === 'free'
                       ? plan.removal
                         ? 'Removal is on for you.'
-                        : 'Sepia searches and reports. Letters and opt-outs need a plan.'
+                        : plan.forSale
+                          ? 'Sepia searches and reports. Letters and opt-outs need a plan.'
+                          : 'Sepia searches and reports. Letters and opt-outs need a plan, and a code gives one.'
+                      : plan.source === 'code'
+                        ? `Free until ${longDate(plan.expiresAt)}, from your code.`
                       : plan.status === 'billing_issue'
                         ? 'A payment failed. Open Manage to fix it.'
                         : plan.willRenew

@@ -15,6 +15,13 @@ import type { Logger } from './log.ts'
 /** ops_state: `{ at, why }`, the last time the provider refused to send anything. */
 export const MAIL_REFUSED_KEY = 'mail_refused'
 
+/** Has the provider refused since the last email that went out? Then when and why, else null. */
+export async function mailRefused(store: Pick<AppStore, 'getOpsState' | 'mailSent'>): Promise<{ at: number; why: Refusal } | null> {
+  const [state, sent] = await Promise.all([store.getOpsState(MAIL_REFUSED_KEY), store.mailSent()])
+  const { at, why } = (state?.value ?? {}) as { at?: unknown; why?: unknown }
+  return typeof at === 'number' && at > (sent.lastAt ?? 0) ? { at, why: why === 'blocked' ? 'blocked' : 'limit' } : null
+}
+
 export type Refusal = 'limit' | 'blocked'
 
 /** Does this failure say that no email goes out now, whoever it is for? null: it is about one message or a hiccup. */

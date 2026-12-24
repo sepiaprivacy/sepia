@@ -3,8 +3,9 @@ import { ActivityIndicator, Linking, Pressable, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { AddEmailInput, MARKETING_CONSENT_WORDING } from '@sepia/contracts'
 import { brand } from '@sepia/brand'
+import { CodeInput } from '../billing/CodeField'
 import { Disclosure } from '../components/Disclosure'
-import { Button, Checkbox, Field } from '../components/ui'
+import { ArrowLink, Button, Checkbox, Field } from '../components/ui'
 import { Text } from '../components/Text'
 import { config } from '../lib/config'
 import { haptics } from '../lib/haptics'
@@ -22,7 +23,7 @@ const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() })
  * on first sign-in, so the two differ only in copy. Draws its own frame (AuthShell), so that the heading says what to
  * do next once the link is on its way.
  */
-export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts', shape }: { mode: 'register' | 'signIn'; next?: string | null; onSwitchMode?: () => void; title: string; lead: string; aside?: ReactNode | 'facts'; shape?: InkShape }) {
+export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts', shape, code }: { mode: 'register' | 'signIn'; next?: string | null; onSwitchMode?: () => void; title: string; lead: string; aside?: ReactNode | 'facts'; shape?: InkShape; /** Sign-up only: offer to enter an access code. `open`: show the field at once. */ code?: { value: string; onChange: (v: string) => void; open: boolean } }) {
   const { c } = useTheme()
   const session = useSession()
   const [email, setEmail] = useState('')
@@ -31,15 +32,21 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
   const [error, setError] = useState<string | null>(null)
   // Opt-in only: unticked until the person ticks it. Kept on the device until the account exists (SignupConsentSync).
   const [updates, setUpdates] = useState(false)
+  const [codeOpen, setCodeOpen] = useState(!!code?.open || !!code?.value)
   const valid = validEmail(email)
-  const rememberUpdates = () => (mode === 'register' ? memory.setSignupConsent(updates, MARKETING_CONSENT_WORDING.version) : Promise.resolve())
+  /** What was chosen on this form waits on the device until the account exists (SignupConsentSync, CodeSync). */
+  const remember = async () => {
+    if (mode !== 'register') return
+    await memory.setSignupConsent(updates, MARKETING_CONSENT_WORDING.version)
+    if (code) await memory.setCode(code.value.trim() ? { code: code.value, use: true } : null)
+  }
 
   const send = async () => {
     if (!valid) return setError('Enter a valid email address.')
     setBusy('email')
     setError(null)
     try {
-      await rememberUpdates()
+      await remember()
       await session.sendMagicLink(email, { next })
       setSent(email.trim())
       haptics.success()
@@ -54,7 +61,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
     setBusy('google')
     setError(null)
     try {
-      await rememberUpdates()
+      await remember()
       await session.signInWithGoogle?.({ next })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not continue with Google.')
@@ -145,6 +152,11 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
         error={error}
         help={mode === 'register' ? "No password. We'll email you a link that signs you in." : undefined}
       />
+      {!code ? null : codeOpen ? (
+        <CodeInput value={code.value} onChange={code.onChange} onSubmit={() => void send()} />
+      ) : (
+        <ArrowLink label="I have a code" onPress={() => setCodeOpen(true)} />
+      )}
       {mode === 'register' ? (
         <View style={{ gap: space.xs }}>
           <Checkbox checked={updates} onChange={setUpdates} label={MARKETING_CONSENT_WORDING.text}>

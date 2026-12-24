@@ -25,7 +25,7 @@ const forced = flag === '1' || flag === 'true' || (config.mock && typeof globalT
 const path = (name: keyof typeof WAITLIST_ROUTES) => WAITLIST_ROUTES[name].split(' ')[1]!
 
 async function fetchStatus(): Promise<WaitlistStatus> {
-  if (config.mock) return { open: true }
+  if (config.mock) return { open: !forced, plans: config.mockBilling === 'live' ? 'sale' : config.mockBilling }
   const res = await fetch(config.apiUrl + path('waitlistStatus'), { headers: { accept: 'application/json' }, credentials: 'omit' })
   if (!res.ok) throw new Error(`waitlist status ${res.status}`)
   return (await res.json()) as WaitlistStatus
@@ -47,12 +47,22 @@ async function join(input: WaitlistInput): Promise<void> {
   if (!res.ok) throw new Error('Something went wrong on our side. Try again in a minute.')
 }
 
+const useStatus = () => useQuery({ queryKey: ['waitlist-status'], queryFn: fetchStatus, staleTime: 60_000, retry: 1 })
+
+/**
+ * Where plans stand, for a page that is shown before sign-in: `beta` (free for everyone), `code` (only by access code),
+ * `sale`. null until it is known, and when the API cannot be reached: then nothing is claimed either way.
+ */
+export function usePlansStand(): WaitlistStatus['plans'] | null {
+  return useStatus().data?.plans ?? null
+}
+
 /**
  * closed: show the waitlist. null while the API is asked (the screen waits rather than flash the wrong form). If the
  * API cannot be reached the normal form shows: the API refuses new accounts itself when sign-ups are closed.
  */
 export function useWaitlistClosed(): boolean | null {
-  const q = useQuery({ queryKey: ['waitlist-status'], queryFn: fetchStatus, enabled: !forced, staleTime: 60_000, retry: 1 })
+  const q = useStatus()
   if (forced) return true
   if (q.isPending) return null
   return q.data ? !q.data.open : false
