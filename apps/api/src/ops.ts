@@ -26,6 +26,7 @@ import type { BrowserClient, MailDriver, SearchRequest } from '@sepia/contracts'
 import { heartbeatKey } from '@sepia/db'
 import { QUEUES } from './jobs.ts'
 import { errorsSince } from './log.ts'
+import { MAIL_REFUSED_KEY } from './mail-watch.ts'
 import type { Deps } from './wiring.ts'
 
 const MINUTE = 60_000
@@ -38,6 +39,10 @@ const HOUR = 60 * MINUTE
 export const OUTBOUND_PAUSED_KEY = 'outbound_paused'
 const ALERTS_KEY = 'alerts'
 const WATCH_START_KEY = 'ops_watch_started'
+/** When the operator's phone was last told that email is down: at most once per OPS_ALERT_REPEAT_HOURS. */
+const OPERATOR_PUSH_KEY = 'operator_push'
+/** The share of the month's emails (MAIL_PLAN_PER_MONTH) from which the operator is warned, while email still works. */
+const MAIL_PLAN_WARN = 0.8
 
 /** Heartbeat names (packages/db ops.ts `touchHeartbeat`). The backup container writes `backup` itself (backup.sh). */
 export const HEARTBEAT = { inbound: 'inbound-webhook', delivery: 'delivery-webhook', backup: 'backup' } as const
@@ -53,7 +58,7 @@ export const WATCHED_EVENTS = { ai: ['agent_error'], turnBudget: ['agent_budget'
 /** Turns stopped by their own limit in 24 hours before it is worth an email. */
 const TURN_BUDGET_STOPS = 5
 /** The alert's own log line, and the line about a missing OPERATOR_EMAIL: not errors to alert about again. */
-const OWN_ERRORS = new Set(['ops alert', 'ops alerts cannot be emailed: OPERATOR_EMAIL is not set', 'ops alert email failed'])
+const OWN_ERRORS = new Set(['ops alert', 'ops alerts cannot be emailed: OPERATOR_EMAIL is not set', 'ops alert email failed', 'the mail provider refuses to send'])
 
 export class OutboundPausedError extends Error {
   /** How the agent recognises it (packages/agent `isHeld`): the work stays due and is never recorded as failed. */
@@ -218,6 +223,16 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
   const loggedTotal = logged.reduce((t, [, n]) => t + n, 0)
   if (loggedTotal >= num(env.raw.OPS_ERRORS_PER_HOUR, 3, 1, 10_000)) add('errors_logged', 'The API is logging errors', `${loggedTotal} errors in the last hour: ${logged.sort((a, b) => b[1] - a[1]).slice(0, 5).map(([msg, n]) => `"${msg}" ${n}`).join(', ')}. See the API container's log.`)
 
+  // ── our own email: without it nobody can sign in ──
+  const mailed = await store.mailSent()
+  const refused = (await store.getOpsState(MAIL_REFUSED_KEY))?.value
+  if (typeof refused?.at === 'number' && refused.at > (mailed.lastAt ?? 0)) {
+    const why = refused.why === 'limit' ? "the plan's sending limit is reached" : 'the account may not send (not approved yet, blocked, or a wrong token)'
+    add('mail_refused', 'The mail provider refuses to send our email', `Since ${ago(refused.at, now)} no email has gone out: ${why}. Sign-in links do not arrive, so nobody new can come in. Raise the plan or fix the account at the provider. This clears by itself with the next email that goes out.`)
+  }
+  const plan = num(env.raw.MAIL_PLAN_PER_MONTH, 0, 0, 100_000_000)
+  if (plan > 0 && mailed.n >= plan * MAIL_PLAN_WARN) add('mail_plan', 'The email plan is nearly used up', `${mailed.n} of ${plan} emails (MAIL_PLAN_PER_MONTH) went out this month. At the limit the provider stops everything, sign-in links included. Raise the plan now.`)
+
   // ── mail webhooks: silence is the failure ──
   const beat = async (name: string) => {
     const at = (await store.getOpsState(heartbeatKey(name)))?.value.at
@@ -288,12 +303,13 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
  * Run the check and tell the operator what changed: a new problem at once, a lasting one again every
  * OPS_ALERT_REPEAT_HOURS (default 12), and "all clear" once when the last problem is gone.
  */
-export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'>, now = Date.now(), probes: OpsProbes = {}): Promise<{ alerts: OpsAlert[]; emailed: boolean }> {
+export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'> & Partial<Pick<Deps, 'push'>>, now = Date.now(), probes: OpsProbes = {}): Promise<{ alerts: OpsAlert[]; emailed: boolean }> {
   const { env, store, log } = deps
   const alerts = await checkOps(deps, now, probes)
   const repeatMs = num(env.raw.OPS_ALERT_REPEAT_HOURS, 12, 1, 24 * 7) * HOUR
   const sent = ((await store.getOpsState(ALERTS_KEY))?.value ?? {}) as Record<string, number>
-  const due = alerts.filter((a) => now - (sent[a.id] ?? 0) >= repeatMs)
+  // The hold is something the operator did, sometimes for weeks: a reminder a day is enough to not forget it.
+  const due = alerts.filter((a) => now - (sent[a.id] ?? 0) >= (a.id === 'outbound_paused' ? Math.max(repeatMs, 24 * HOUR) : repeatMs))
   const cleared = Object.keys(sent).length > 0 && alerts.length === 0
   for (const a of alerts) log.error('ops alert', { alert: a.id, title: a.title, detail: a.detail })
   const next = Object.fromEntries(alerts.map((a) => [a.id, due.includes(a) ? now : sent[a.id]!]))
@@ -324,6 +340,11 @@ export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'o
   } catch (err) {
     // The mail provider being down may be the incident itself. The alert stays due, so the next check tries again.
     log.error('ops alert email failed', { err })
+    // Email is how alerts travel, so when email is what broke, the operator's phone is told instead (if the app on it
+    // is signed in with OPERATOR_EMAIL and has notifications on).
+    const told = (await store.getOpsState(OPERATOR_PUSH_KEY))?.value.at
+    const login = typeof told === 'number' && now - told < repeatMs ? null : await store.loginByEmail(env.operatorEmail)
+    if (login && deps.push && (await deps.push.notifyOperator(login)).sent) await store.setOpsState(OPERATOR_PUSH_KEY, { at: now })
     return { alerts, emailed: false }
   }
 }

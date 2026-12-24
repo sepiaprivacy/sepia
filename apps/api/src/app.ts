@@ -8,6 +8,7 @@ import { ProfileGoneError } from '@sepia/db'
 import { Hono, type Context } from 'hono'
 import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
+import { accessCodeRoutes } from './access-codes.ts'
 import { accountRoutes } from './account.ts'
 import { billingRoutes, billingWebhookRoute } from './billing.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
@@ -274,6 +275,7 @@ export function createApp(deps: Deps) {
   peopleSearchRoutes(app, deps, input)
   identityRoutes(app, deps, input)
   billingRoutes(app, deps)
+  accessCodeRoutes(app, deps, input, { clientIp })
   marketingRoutes(app, deps, input)
   complaintRoutes(app, deps)
   mailboxRoutes(app, deps)

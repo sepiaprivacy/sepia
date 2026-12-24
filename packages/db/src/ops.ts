@@ -56,6 +56,12 @@ export interface OpsStore {
   waitingOnOperator(): Promise<WaitingOnOperator>
   getOpsState(key: string): Promise<OpsState | null>
   setOpsState(key: string, value: Record<string, unknown>): Promise<void>
+  /** Count one email that went out, in the current calendar month (UTC). */
+  countMailSent(): Promise<void>
+  /** Emails sent this calendar month (UTC), and when the last one went out. */
+  mailSent(): Promise<{ n: number; lastAt: number | null }>
+  /** The login behind an address, or null (the operator's own account, for a push when email is down). */
+  loginByEmail(email: string): Promise<string | null>
   /** Record that something happened now (a webhook arrived). Written at most once a minute per name. */
   touchHeartbeat(name: string): Promise<void>
   opsCounts(opts: { since: number; eventKinds: readonly string[] }): Promise<OpsCounts>
@@ -78,6 +84,7 @@ export interface OpsStore {
   takeHeldTurns(): Promise<{ userId: string; trigger: AgentTrigger }[]>
 }
 
+const MAIL_SENT_KEY = 'mail_sent'
 export const heartbeatKey = (name: string) => `heartbeat:${name}`
 
 export function createOpsStore(db: Db, cipher: Cipher, now: () => number): OpsStore {
@@ -108,6 +115,27 @@ export function createOpsStore(db: Db, cipher: Cipher, now: () => number): OpsSt
         one(db.select({ n, oldestAt: sql`min(${peopleSearchListings.submittedAt})` }).from(peopleSearchListings).where(inArray(peopleSearchListings.status, ['submitted', 'awaiting_email', 'opted_out']))),
       ])
       return { stuck, heldReplies, failedListings, unprovenOptOuts }
+    },
+    async countMailSent() {
+      const at = now()
+      const month = new Date(at).toISOString().slice(0, 7)
+      // One statement, so two emails sent at the same moment are both counted. A new month starts at 1.
+      await db
+        .insert(opsState)
+        .values({ key: MAIL_SENT_KEY, value: { month, n: 1 }, updatedAt: at })
+        .onConflictDoUpdate({
+          target: opsState.key,
+          set: { value: sql`jsonb_build_object('month', ${month}::text, 'n', case when ${opsState.value}->>'month' = ${month} then (${opsState.value}->>'n')::int + 1 else 1 end)`, updatedAt: at },
+        })
+    },
+    async mailSent() {
+      const [row] = await db.select().from(opsState).where(eq(opsState.key, MAIL_SENT_KEY))
+      const same = row?.value.month === new Date(now()).toISOString().slice(0, 7)
+      return { n: same ? Number(row!.value.n) : 0, lastAt: row?.updatedAt ?? null }
+    },
+    async loginByEmail(email) {
+      const [row] = await db.select({ id: user.id }).from(user).where(sql`lower(${user.email}) = ${email.trim().toLowerCase()}`)
+      return row?.id ?? null
     },
     async touchHeartbeat(name) {
       const t = now()

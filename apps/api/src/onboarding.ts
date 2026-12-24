@@ -115,7 +115,7 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
   for (const t of await deps.store.listTasks(userId, 'open')) {
     if (t.kind === 'approve_first_letters') await deps.store.resolveTask(userId, t.id, 'Approve')
   }
-  await deps.store.addEvent(userId, { actor: 'user', kind: 'approved', ref: null, summary: 'You approved the first letters. Your agent is starting.' })
+  await deps.store.addEvent(userId, { actor: 'user', kind: 'approved', ref: null, summary: `You approved the first letters.${(await deps.outbound.paused()) ? '' : ' Your agent is starting.'}` })
   await deps.jobs.enqueueTurn(userId, { type: 'tick' })
   // The audit ran when the profile was saved (profile.ts). A plan that searches more sites gets its full scan now,
   // not at the next daily tick; a profile never scanned gets its first.

@@ -90,13 +90,17 @@ export async function answerStartsWork(deps: Deps, userId: string, task: Pick<Ta
 }
 
 export interface WorkRefusal {
-  error: 'authorization_required' | 'paused' | 'no_plan' | 'audit_only'
+  error: 'authorization_required' | 'paused' | 'no_plan' | 'audit_only' | 'letters_held'
   message: string
 }
+
+/** Answers that make Sepia write at once wait while letters are held: the card stays, and nothing is sent or lost. */
+export const LETTERS_HELD: WorkRefusal = { error: 'letters_held', message: 'Letters are on hold for everyone right now, so this answer cannot be sent yet. The question stays here. You can still close or skip the request.' }
 
 /**
  * Why Sepia may not start work for this profile right now, or null when it may. The same three locks an agent turn
  * has (runtime.ts, wiring.ts `agentMayAct`): an authorization in force, not paused, a plan that includes removal.
+ * And the operator's hold on everything that goes out.
  */
 export async function workRefusal(deps: Deps, profileId: string): Promise<WorkRefusal | null> {
   if (deps.env.auditOnly) return AUDIT_ONLY_REFUSAL
@@ -105,8 +109,10 @@ export async function workRefusal(deps: Deps, profileId: string): Promise<WorkRe
     const message = customer?.authorizationRevokedAt != null ? 'The authorization was withdrawn, so nothing is sent in your name. Sign a new one in Settings, then answer again.' : 'Nothing is sent in your name before the authorization is signed. Sign it, then answer again.'
     return { error: 'authorization_required', message }
   }
+  // The operator's hold (ops.ts). Refused before the card is closed, so the answer is not lost.
+  if (await deps.outbound.paused()) return LETTERS_HELD
   if (customer.status === 'paused') return { error: 'paused', message: 'The agent is paused, so nothing is sent. Resume it in Settings, then answer again.' }
-  if (!(await removalAccess(deps, profileId)).removal) return { error: 'no_plan', message: 'This answer makes Sepia write to the company, and removal needs a paid plan. You can still close or skip the request.' }
+  if (!(await removalAccess(deps, profileId)).removal) return { error: 'no_plan', message: 'This answer makes Sepia write to the company, and removal needs a plan. You can still close or skip the request.' }
   return null
 }
 

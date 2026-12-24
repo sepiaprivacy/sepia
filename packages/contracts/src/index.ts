@@ -185,7 +185,13 @@ export interface Dashboard {
   requests: RequestRow[]
   tasks: Task[]
   activity: ActivityItem[]
-  agent: { lastRunAt: number | null; nextRunAt: number | null; status: 'idle' | 'working' | 'paused' }
+  agent: {
+    lastRunAt: number | null
+    nextRunAt: number | null
+    status: 'idle' | 'working' | 'paused'
+    /** The operator holds all outgoing letters, forms and opt-outs. They are queued and go out when the hold ends. */
+    held: boolean
+  }
 }
 
 export interface RequestDetail {
@@ -803,6 +809,8 @@ export interface FirstLetters {
   unconfirmed: string[]
   /** false: this profile has no plan that sends letters (the free audit). */
   removal: boolean
+  /** Letters are held for everyone (Dashboard.agent.held): approving queues them, and none goes out today. */
+  held: boolean
   /** Self mode: opt-outs that also start with the approval, for listings the person said are theirs. */
   optOuts?: number
 }
@@ -1071,7 +1079,8 @@ export function productPlan(productId: string | null | undefined): { plan: PaidP
  * during the store's grace period. paused: (Google Play) paused from the next renewal. expired, refunded: ended.
  */
 export type EntitlementStatus = 'none' | 'active' | 'cancelled' | 'billing_issue' | 'paused' | 'expired' | 'refunded'
-export type BillingSource = 'app_store' | 'play_store' | 'web' | 'promotional' | 'other'
+/** `code`: given free by an access code, for a set time. It never renews and never charges (docs/billing.md). */
+export type BillingSource = 'app_store' | 'play_store' | 'web' | 'promotional' | 'other' | 'code'
 
 export interface BillingStatus {
   mode: BillingMode
@@ -1095,7 +1104,17 @@ export interface BillingStatus {
   removal: boolean
   /** Why removal is on: beta, self-hosted, the account's own plan, or the household owner's Family plan. */
   coveredBy: 'beta' | 'self' | 'own' | 'household' | null
+  /** Plans can be bought at all. false: there is no store behind this service yet, and only a code gives a plan. */
+  forSale: boolean
 }
+
+/**
+ * An access code, as typed or from a link. Case, spaces and dashes do not matter. Errors: `invalid_code` (400: wrong,
+ * used up or expired, all with the same words), `code_already_used` (409: by this person), `plan_already_on` (409),
+ * `rate_limited` (429).
+ */
+export const RedeemCodeInput = z.object({ code: z.string().trim().min(1).max(80) })
+export type RedeemCodeInput = z.infer<typeof RedeemCodeInput>
 
 // RevenueCat's wire shapes: only the fields the API reads; everything else passes through untouched.
 
@@ -1163,6 +1182,7 @@ export type RevenueCatSubscriber = z.infer<typeof RevenueCatSubscriber>
 
 export const BILLING_ROUTES = {
   billing: 'GET /api/billing/me', // -> BillingStatus (the signed-in account; `removal` for the acting profile)
+  redeemCode: 'POST /api/billing/code', // RedeemCodeInput -> BillingStatus (the signed-in account's own plan)
   syncBilling: 'POST /api/billing/sync', // -> BillingStatus (re-reads RevenueCat now: after a purchase or restore)
   revenuecatWebhook: 'POST /api/billing/revenuecat', // RevenueCat webhook (Authorization: REVENUECAT_WEBHOOK_AUTH)
 } as const
@@ -1236,6 +1256,8 @@ export interface WaitlistJoined {
 export interface WaitlistStatus {
   /** true: sign-ups are open (WAITLIST_MODE=off). false: show the waitlist form. */
   open: boolean
+  /** Where plans stand, for pages shown before sign-in: free for everyone in the beta, only by code, or for sale. */
+  plans: 'beta' | 'code' | 'sale'
 }
 
 export const WAITLIST_ROUTES = {

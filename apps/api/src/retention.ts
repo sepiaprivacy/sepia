@@ -20,11 +20,13 @@ export interface RetentionCounts {
   sessions: number
   signInLinks: number
   staleScans: number
+  /** Uses of access codes left by deleted accounts, once the code can no longer be used. */
+  spentCodeUses: number
 }
 
 export async function runRetention(deps: Pick<Deps, 'env' | 'store' | 'log'>, now = Date.now()): Promise<RetentionCounts> {
   const { env, store, log } = deps
-  const counts: RetentionCounts = { rejectedListings: 0, resultScreenshots: 0, files: 0, sessions: 0, signInLinks: 0, staleScans: 0 }
+  const counts: RetentionCounts = { rejectedListings: 0, resultScreenshots: 0, files: 0, sessions: 0, signInLinks: 0, staleScans: 0, spentCodeUses: 0 }
   const remove = async (key: string) => {
     await store.deleteFile(key)
     counts.files++
@@ -56,6 +58,8 @@ export async function runRetention(deps: Pick<Deps, 'env' | 'store' | 'log'>, no
   counts.sessions = auth.sessions
   counts.signInLinks = auth.verifications
   counts.staleScans = await store.failStaleScans(now - STALE_SCAN_MS, QUEUES.scan)
+
+  counts.spentCodeUses = await store.forgetSpentUses()
 
   log.info('retention run done', { ...counts })
   return counts

@@ -34,7 +34,8 @@ that need it.
 | `POSTMARK_SERVER_TOKEN`, `POSTMARK_NOTIFY_SERVER_TOKEN` | mail (cloud) | Postmark server token; optional second server for customer email (defaults to the first) |
 | `POSTMARK_LETTERS_STREAM`, `POSTMARK_NOTIFY_STREAM` | mail (cloud) | Transactional stream ids: `broker-letters` (MAIL_DOMAIN), `outbound` (NOTIFY_DOMAIN) |
 | `POSTMARK_WEBHOOK_SECRET` | api, mail (cloud) | Basic auth password Postmark sends to `POST /api/mail/postmark` (24+ characters; required in cloud with Postmark) |
-| `MAIL_REDIRECT_TO` | mail | Staging safety: every outbound letter goes here instead |
+| `MAIL_REDIRECT_TO` | mail, api | Staging safety: every outbound email goes here instead. With `MODE=cloud` sign-in links never do, and the API refuses to start with it and `WAITLIST_MODE=off`: sign-in links of new people would go to one address. To open sign-ups with no letter going out, use `OUTBOUND_PAUSED` |
+| `MAIL_PLAN_PER_MONTH` | api | Emails the provider's plan includes per calendar month (UTC). From four fifths of it the health check warns the operator. Empty: no early warning. A provider that refuses to send is always reported (`apps/api/src/mail-watch.ts`) |
 | `POSTMARK_BROADCAST_STREAM` | api, mail (cloud) | Postmark Broadcast stream for opt-in marketing email: `product-updates`. Must differ from the letters and notify streams. docs/marketing.md |
 | `MARKETING_DOMAIN`, `MARKETING_FROM` | api, mail | Marketing sending domain and From: `news.sepiaprivacy.com`, `Sepia Privacy <updates@news.sepiaprivacy.com>`. Must differ from `MAIL_DOMAIN` and `NOTIFY_DOMAIN` |
 | `COMPANY_POSTAL_ADDRESS` | api | Legal name and postal address in every marketing email (CAN-SPAM). Empty: marketing email refuses to send, and the hosted service cannot open sign-ups |
@@ -46,9 +47,9 @@ that need it.
 | `OPENROUTER_ZDR` | agent, browser | `off` drops the "zero data retention endpoints only" rule (for a model with no such endpoint). Default on |
 | `INBOUND_TRUST_STORED_VERDICTS` | api (cloud) | `1`: mail collected from the inbound bucket after an outage is checked against the `Authentication-Results: amazonses.com` header SES stores with it, so the agent can act on it. Default off: such mail is kept and shown to the customer as unverified. Turn on only after checking a real stored message (`apps/api/src/inbound-copy.ts`) |
 | `OPERATOR_EMAIL` | api | Where the health check emails alerts. Empty: alerts only reach the log (an error is logged at every start in cloud) |
-| `OUTBOUND_PAUSED` | api | `1`: hold every outgoing letter and web form and stop agent turns; inbound mail is still received. Without a restart: `pnpm --filter @sepia/api ops hold-letters on` |
+| `OUTBOUND_PAUSED` | api | `1`: hold every outgoing letter, web form, opt-out and confirmation link and stop agent turns. What was due is queued and goes out when the hold ends. Sign-in, account email, audits and inbound mail go on, and the app says that letters have not started. Without a restart: `pnpm --filter @sepia/api ops hold-letters on` |
 | `OPS_ALERT_REPEAT_HOURS`, `OPS_INBOUND_SILENT_HOURS`, `OPS_BACKUP_MAX_AGE_HOURS`, `OPS_DISK_MAX_PERCENT`, `OPS_ERRORS_PER_HOUR`, `OPS_EXPECT_BACKUP` | api | Health check thresholds (defaults 12, 72, 26, 85, 3; the backup check is on in cloud) |
-| `RATE_LIMIT_SIGN_IN_PER_EMAIL`, `_SIGN_IN_PER_IP`, `_SIGN_UPS_PER_IP`, `_EMAILS_PER_LOGIN`, `_EMAILS_PER_ADDRESS`, `_SCANS_PER_LOGIN` | api | Rate limits (defaults 5 per 15 min, 60 per hour, 50 per day, 20 per hour, 5 per day, 8 per day). `apps/api/src/limits.ts` |
+| `RATE_LIMIT_SIGN_IN_PER_EMAIL`, `_SIGN_IN_PER_EMAIL_DAY`, `_SIGN_IN_PER_IP`, `_SIGN_UPS_PER_IP`, `_EMAILS_PER_LOGIN`, `_EMAILS_PER_ADDRESS`, `_SCANS_PER_LOGIN`, `_CODES_PER_LOGIN`, `_CODES_PER_IP` | api | Rate limits (defaults 5 per 15 min, 10 per day, 60 per hour, 50 per day, 20 per hour, 5 per day, 8 per day, 10 per day, 50 per day). `apps/api/src/limits.ts` |
 | `RETENTION_REJECTED_LISTING_DAYS`, `RETENTION_RESULTS_SCREENSHOT_DAYS` | api | Days before a "not me" listing is emptied (7) and a results-page screenshot is deleted (30). [retention.md](retention.md) |
 | `BACKUP_PASSPHRASE` | backup | Required in production: dumps are encrypted with it before upload. `BACKUP_UNENCRYPTED=yes` is the only way to run `backup.sh` without one |
 | `AGENT_MODEL` / `AGENT_MODEL_STRONG` | agent | Model ids: the default, and the one that gives unclear and closing replies their second reading. Set both to the same id and that model reads those replies twice. OpenRouter defaults when empty. Required with `MODEL_BASE_URL` (the strong one then defaults to `AGENT_MODEL`) |
@@ -80,17 +81,18 @@ that need it.
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
 | `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides. Never in the free audit. What a scan spent is stored on the scan (`people_search_scans.cost_micros`) |
 | `FAMILY_BETA` | api | `1` gives new households 4 seats (Family) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
-| `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). docs/billing.md |
-| `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. Required in cloud when `BILLING_MODE=live` |
-| `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404. Required in cloud when live |
+| `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). Live without the RevenueCat keys: nobody can buy a plan, and an access code gives one. docs/billing.md |
+| `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. In cloud with `BILLING_MODE=live`: set it together with the next one, or neither (no store yet) |
+| `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404 |
 | `BILLING_SANDBOX` | api | `on`: test purchases (a store's sandbox) count as a plan. Default `off` in cloud, `on` in dev and self. docs/billing.md "Test purchases" |
 | `BILLING_SANDBOX_ALLOW` | api | Emails or domains whose test purchases count while `BILLING_SANDBOX` is off: the App Review demo account, the team |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider |
-| `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. In cloud, `off` is refused at startup until `COMPANY_POSTAL_ADDRESS` is set. docs/deploy.md "Waitlist" |
+| `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. In cloud, `off` is refused at startup until `COMPANY_POSTAL_ADDRESS` is set, and with `BILLING_MODE=beta`, `MAIL_REDIRECT_TO` or `PEOPLE_SEARCH_AI=on`. docs/deploy.md "Open sign-ups" |
 | `WAITLIST_ALLOW` | api | Emails or domains (comma-separated) that may still create an account while `WAITLIST_MODE=on`: the team and testers |
 | `ALLOW_OPEN_BETA` | api | `1`: let the hosted API start with `WAITLIST_MODE=off` and `BILLING_MODE=beta`. Without it that pair is refused: every new account would get the paid service free |
 | `SITE_ORIGIN` | api | Marketing site origin(s) allowed to call `/api/waitlist`, comma-separated (default `https://sepiaprivacy.com`; plus localhost:4321 outside cloud) |
 | `PUBLIC_WAITLIST` | site (build) | `true` (default): sign-up CTAs open the waitlist form, Sign in hidden \| `false`: they link to the app |
+| `PUBLIC_PLANS_FOR_SALE` | site (build) | `true`: plans can be bought. Anything else: the site shows the prices, says plans cannot be bought yet, and its plan buttons ask for a code. The deploy workflow sets it from the `REVENUECAT_WEB_KEY` variable, so the site and the app never disagree |
 | `PUBLIC_API_URL` | site (build) | API the waitlist form posts to (default `https://api.sepiaprivacy.com`; `http://localhost:8787` in `astro dev`) |
 | `PUBLIC_LEGAL_ENTITY`, `PUBLIC_LEGAL_ADDRESS`, `PUBLIC_LEGAL_EFFECTIVE` | site (build) | The legal entity that runs the hosted service, its postal address (one line) and the day the terms and privacy policy take effect (`YYYY-MM-DD`). Never committed. Empty while `PUBLIC_WAITLIST=true`: the pages say they are not in force yet. With `PUBLIC_WAITLIST=false` the build fails unless all three are set |
 | `EXPO_PUBLIC_WAITLIST` | app | `true`: /register shows the waitlist without asking the API (otherwise `GET /api/waitlist/status` decides) |
@@ -135,6 +137,8 @@ that need it.
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
 - `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
+- `apps/api`: `pnpm --filter @sepia/api codes create --plan sepia|family --uses N --days D [--label TEXT] [--code WORD] [--until DAY] | list | disable <code id> | revoke <code id>`
+  (operator only: access codes, docs/billing.md "Access codes")
 - `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing|clear-stop <profile id>`
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,

@@ -138,7 +138,9 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   }
   const billingMode = raw.BILLING_MODE?.trim() || 'beta'
   if (billingMode !== 'beta' && billingMode !== 'live') throw new Error(`BILLING_MODE must be beta or live (got ${raw.BILLING_MODE})`)
-  if (mode === 'cloud' && billingMode === 'live') {
+  // Live needs no store: without one nobody can buy a plan, and only an access code gives one (docs/billing.md). Half a
+  // store is a mistake: purchases would arrive and not be believed, or be believed and never read back.
+  if (mode === 'cloud' && billingMode === 'live' && (raw.REVENUECAT_SECRET_KEY?.trim() || raw.REVENUECAT_WEBHOOK_AUTH?.trim())) {
     need('REVENUECAT_SECRET_KEY')
     need('REVENUECAT_WEBHOOK_AUTH')
   }
@@ -148,8 +150,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   if (automations && !postalAddress) throw new Error('MARKETING_AUTOMATIONS=on needs COMPANY_POSTAL_ADDRESS: every marketing email must carry the postal address')
   const waitlistMode = raw.WAITLIST_MODE?.trim().toLowerCase() || (mode === 'cloud' ? 'on' : 'off')
   if (waitlistMode !== 'on' && waitlistMode !== 'off') throw new Error(`WAITLIST_MODE must be on or off (got ${raw.WAITLIST_MODE})`)
-  // Two things must be true before the hosted service opens sign-ups. Both are checked, and one error names every
-  // one that is missing, so the operator fixes them in one go.
+  // What must be true before the hosted service opens sign-ups. All of it is checked, and one error names every
+  // thing that is missing, so the operator fixes them in one go.
   const blocked: string[] = []
   // Open sign-ups while nothing is charged would give every new account the whole paid service at our cost.
   if (mode === 'cloud' && waitlistMode === 'off' && billingMode === 'beta' && !on(raw.ALLOW_OPEN_BETA)) {
@@ -162,6 +164,15 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   // under terms that name no company because only one of the two switches was flipped.
   if (mode === 'cloud' && waitlistMode === 'off' && !postalAddress) {
     blocked.push('WAITLIST_MODE=off opens sign-ups, and that needs COMPANY_POSTAL_ADDRESS: the legal name and postal address of the company that runs this service. Nobody may sign up under terms that name no company.')
+  }
+  // The staging redirect sends every email to one address, sign-in links included: nobody else could get in, and the
+  // person at that address could open other people's accounts.
+  if (mode === 'cloud' && waitlistMode === 'off' && raw.MAIL_REDIRECT_TO?.trim()) {
+    blocked.push('MAIL_REDIRECT_TO is set, so sign-in links for new people would go to that address and not to them. Empty it. To keep letters from going out, hold them instead: OUTBOUND_PAUSED=1, or "ops hold-letters on" (docs/deploy.md "Open sign-ups").')
+  }
+  // With `on` every account gets scans that call a model, whoever pays for them.
+  if (mode === 'cloud' && waitlistMode === 'off' && billingMode === 'live' && raw.PEOPLE_SEARCH_AI?.trim().toLowerCase() === 'on') {
+    blocked.push('PEOPLE_SEARCH_AI=on lets free accounts spend model money. Set it to paid (the default) or off before opening sign-ups.')
   }
   if (blocked.length) throw new Error(blocked.join(' '))
   const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)

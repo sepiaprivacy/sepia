@@ -156,12 +156,13 @@ export const askedRefs = (tasks: { ref: string | null }[]): Set<string> => new S
 
 export async function buildDashboard(deps: Deps, userId: string): Promise<Dashboard> {
   const now = Date.now()
-  const [ctx, open, activity, customer, working] = await Promise.all([
+  const [ctx, open, activity, customer, working, held] = await Promise.all([
     cardContext(deps, userId),
     deps.store.listTasks(userId, 'open'),
     deps.store.listEvents(userId, { limit: 80 }),
     deps.store.getCustomer(userId),
     deps.jobs.isWorking(userId),
+    deps.outbound.paused(),
   ])
   const asked = askedRefs(open)
   const requests = [...ctx.requests.values()].map((r) => toRow(r, now, asked))
@@ -176,6 +177,7 @@ export async function buildDashboard(deps: Deps, userId: string): Promise<Dashbo
       lastRunAt: customer?.lastAgentRunAt ?? null,
       nextRunAt: customer?.nextAgentRunAt ?? null,
       status: customer?.status === 'paused' || customer?.status === 'deleting' ? 'paused' : working ? 'working' : 'idle',
+      held,
     },
   }
 }

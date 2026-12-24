@@ -539,6 +539,46 @@ export const entitlements = pgTable('entitlements', {
   updatedAt: ms('updated_at').notNull(),
 }, (t) => [index('entitlements_expires').on(t.expiresAt)])
 
+/**
+ * Access codes (docs/billing.md "Access codes"): a word that gives a person a plan free, for a set time. The operator
+ * makes them (`pnpm --filter @sepia/api codes`). Only a keyed hash of the code is stored: it is shown once, when it is made.
+ */
+export const accessCodes = pgTable('access_codes', {
+  id: text('id').primaryKey(),
+  codeHash: text('code_hash').notNull(),
+  /** The operator's own note ("friends"). Never about a person. */
+  label: text('label'),
+  plan: text('plan').$type<'sepia' | 'family'>().notNull(),
+  /** How long the plan lasts from the day it is used. */
+  days: integer('days').notNull(),
+  maxUses: integer('max_uses').notNull(),
+  uses: integer('uses').notNull().default(0),
+  /** The code cannot be used from this moment on. */
+  redeemUntil: ms('redeem_until').notNull(),
+  disabledAt: ms('disabled_at'),
+  createdAt: ms('created_at').notNull(),
+}, (t) => [uniqueIndex('access_codes_hash').on(t.codeHash)])
+
+/**
+ * One use of a code: the plan it gave, to whom and until when. Kept apart from `entitlements`, which is a copy of
+ * what RevenueCat says, so nothing a store sends can change or erase it. `person_key` is a keyed hash of the code and
+ * the sign-in address: it stops the same person using a code again on a new account. When the account is deleted
+ * `user_id` is emptied and only that hash stays, until the code can no longer be used (retention.ts).
+ */
+export const accessGrants = pgTable('access_grants', {
+  id: text('id').primaryKey(),
+  codeId: text('code_id').notNull(),
+  userId: text('user_id'),
+  personKey: text('person_key').notNull(),
+  plan: text('plan').$type<'sepia' | 'family'>().notNull(),
+  startsAt: ms('starts_at').notNull(),
+  expiresAt: ms('expires_at').notNull(),
+  /** The operator took it back before its day. */
+  revokedAt: ms('revoked_at'),
+  /** The end of this plan was dealt with (the person was told, the household updated). */
+  endedAt: ms('ended_at'),
+}, (t) => [uniqueIndex('access_grants_code_person').on(t.codeId, t.personKey), uniqueIndex('access_grants_code_user').on(t.codeId, t.userId), index('access_grants_user').on(t.userId)])
+
 // ───────────── Marketing email: opt-in product updates (docs/marketing.md) ─────────────
 // Keyed by the login (Better Auth user id = the account's own profile id). Dependents have no login, so no rows.
 

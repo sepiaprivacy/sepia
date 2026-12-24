@@ -1,9 +1,13 @@
 // Email from Sepia to the customer about their own account. Two kinds, kept apart:
 //
 // - Progress (a person can turn these off in Settings): "something needs you" (at most one a day, however many cards
-//   appear), the first confirmed deletion, and a weekly summary when anything changed.
+//   appear), the first confirmed deletion, and a weekly summary when anything changed. Without a plan there is no
+//   removal to sum up: a free account gets no weekly summary, and at most one "needs you" a month.
 // - Security (always sent): a sign-in that is not the same browser on the same network address as a session already
 //   signed in, a download of the data export, a withdrawn authorization, a changed legal name. Someone with access to the inbox or an unlocked phone cannot do these quietly.
+//
+// One login gets at most NOTICES_PER_MONTH of them, whatever happens: the email plan is shared by everybody, and
+// nobody's inbox is filled through Sepia.
 //
 // Every email goes to the login's own sign-in address, from the notify domain, never from a customer mailbox. They
 // carry counts and what to do next, not broker replies, listings or other people's names. A dependent has no login:
@@ -11,6 +15,7 @@
 // machine, and their mailbox is for broker letters).
 
 import type { Task, Totals } from '@sepia/contracts'
+import { removalAccess } from './billing.ts'
 import { describeDevice } from './device.ts'
 import { toRow, totalsFor } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -19,10 +24,15 @@ const HOUR = 3_600_000
 const DAY = 24 * HOUR
 /** At most one "needs you" email in this long, whatever number of cards arrive. */
 export const NEEDS_YOU_EVERY_MS = 20 * HOUR
+/** The same without a plan: the audit asks its questions once, and nothing waits for the answers. */
+export const FREE_NEEDS_YOU_EVERY_MS = 30 * DAY
 export const DIGEST_EVERY_MS = 7 * DAY
+/** Notices of every kind to one login in a calendar month. Ordinary use is a handful; this stops a loop or abuse. */
+export const NOTICES_PER_MONTH = 40
 const SUPPORT = 'privacy@sepiaprivacy.com'
 
 type NoticeDeps = Pick<Deps, 'env' | 'store' | 'mail' | 'log'>
+type TickDeps = NoticeDeps & Pick<Deps, 'outbound'>
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const stamp = (ms: number) => new Date(ms).toUTCString().replace(':00 GMT', ' UTC').replace(' GMT', ' UTC')
@@ -39,10 +49,18 @@ async function send(deps: NoticeDeps, loginId: string, subject: string, lines: s
   if (deps.env.mode === 'self') return false
   const user = await deps.store.getUser(loginId)
   if (!user?.email) return false
-  if (kind === 'progress' && (await deps.store.getNoticeState(loginId)).emailOff) return false
+  const state = await deps.store.getNoticeState(loginId)
+  if (kind === 'progress' && state.emailOff) return false
+  const month = new Date().toISOString().slice(0, 7)
+  const sent = state.sentMonth === month ? (state.sentCount ?? 0) : 0
+  if (sent >= NOTICES_PER_MONTH) {
+    deps.log.warn('notice not sent: this login had its monthly number', { kind })
+    return false
+  }
   const footer = kind === 'progress' ? `You can turn these emails off in Settings: ${deps.env.appUrl}/settings` : `You get this email because it is about the security of your account. Questions: ${SUPPORT}`
   try {
     await deps.mail.send({ from: `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`, to: user.email, subject, text: [...lines, '', footer].join('\n') })
+    await deps.store.setNoticeState(loginId, { sentMonth: month, sentCount: sent + 1 })
     return true
   } catch (err) {
     // A notice that cannot be sent never fails the action that caused it.
@@ -58,9 +76,14 @@ export async function noticeTaskCreated(deps: NoticeDeps, profileId: string, tas
   let sent = 0
   for (const loginId of await loginsFor(deps, profileId)) {
     const state = await deps.store.getNoticeState(loginId)
-    if (state.emailOff || (state.needsYouAt ?? 0) > now - NEEDS_YOU_EVERY_MS) continue
+    const { removal } = await removalAccess(deps, profileId, now)
+    if (state.emailOff || (state.needsYouAt ?? 0) > now - (removal ? NEEDS_YOU_EVERY_MS : FREE_NEEDS_YOU_EVERY_MS)) continue
     // Marked first, so cards arriving together cause one email, not one each.
     await deps.store.setNoticeState(loginId, { needsYouAt: now })
+    if (!removal) {
+      if (await send(deps, loginId, 'Your Sepia Privacy audit has a question for you', ['Your free audit has a question only you can answer.', '', `Open Sepia: ${deps.env.appUrl}/home`, '', 'You get this email at most once in 30 days.'], 'progress')) sent++
+      continue
+    }
     const whose = loginId === profileId ? 'your' : 'a family member’s'
     if (await send(deps, loginId, 'Sepia Privacy needs you for a moment', [`Something in ${whose} Sepia Privacy account needs a decision only you can make.`, '', `Open Sepia: ${deps.env.appUrl}/home`, '', 'Everything else keeps running while you decide.'], 'progress')) sent++
   }
@@ -125,7 +148,7 @@ async function profilesOf(deps: NoticeDeps, loginId: string): Promise<{ id: stri
  * The daily pass over every login: the first-deletion milestone (once), and the weekly summary when something
  * changed since the last one or something is waiting for the person. Returns how many emails went out.
  */
-export async function sendProgressNotices(deps: NoticeDeps, now = Date.now()): Promise<{ milestones: number; digests: number }> {
+export async function sendProgressNotices(deps: TickDeps, now = Date.now()): Promise<{ milestones: number; digests: number }> {
   const out = { milestones: 0, digests: 0 }
   if (deps.env.mode === 'self') return out
   const logins = new Set<string>()
@@ -136,6 +159,9 @@ export async function sendProgressNotices(deps: NoticeDeps, now = Date.now()): P
       if (state.emailOff) continue
       const progress: Progress[] = []
       for (const p of await profilesOf(deps, loginId)) {
+        // Without a plan nothing is removed, so there is nothing to sum up. A plan that ended keeps the summary for
+        // as long as requests that were sent are still being answered.
+        if (!(await removalAccess(deps, p.id, now)).removal && !(await deps.store.listRequests(p.id)).some((r) => r.sentAt != null)) continue
         const one = await progressOf(deps, p.id, p.own, now)
         if (one) progress.push(one)
       }
@@ -152,7 +178,7 @@ export async function sendProgressNotices(deps: NoticeDeps, now = Date.now()): P
       const needsYou = progress.reduce((n, p) => n + p.needsYou, 0)
       if (key === state.digestKey && !needsYou) continue
       await deps.store.setNoticeState(loginId, { digestAt: now, digestKey: key })
-      const lines = ['Where your removal requests stand today.', '', ...progress.flatMap((p) => [...progressLines(p), '']), needsYou ? `${plural(needsYou, 'thing')} need${needsYou === 1 ? 's' : ''} you: ${deps.env.appUrl}/home` : `Nothing needs you. Details: ${deps.env.appUrl}/home`]
+      const lines = ['Where your removal requests stand today.', '', ...((await deps.outbound.paused()) ? ['Letters are on hold for everyone right now. Yours are queued and go out by themselves.', ''] : []), ...progress.flatMap((p) => [...progressLines(p), '']), needsYou ? `${plural(needsYou, 'thing')} need${needsYou === 1 ? 's' : ''} you: ${deps.env.appUrl}/home` : `Nothing needs you. Details: ${deps.env.appUrl}/home`]
       if (await send(deps, loginId, 'Your progress with Sepia Privacy this week', lines, 'progress')) out.digests++
     } catch (err) {
       deps.log.warn('progress notice failed', { err })

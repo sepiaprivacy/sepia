@@ -1,0 +1,109 @@
+// Access codes (docs/billing.md "Access codes"): a word that gives a person a plan free, for a set time. No card and
+// no store. The operator makes them with `pnpm --filter @sepia/api codes` (access-codes-cli.ts).
+//
+//   POST /api/billing/code   { code } -> BillingStatus
+//
+// What a code gives goes through the one check every plan goes through (billing.ts `removalAccess`), ends on its day
+// like any plan, never renews and never charges.
+//
+// Guessing: a random code has 60 bits, and tries are limited per account and per network address (limits.ts). A wrong,
+// a used-up, a disabled and an expired code all get the same answer, so trying tells nobody which words exist. The
+// code itself is never logged and never stored, only a keyed hash of it (packages/db/src/access-codes.ts).
+
+import { randomInt } from 'node:crypto'
+import { RedeemCodeInput, type PaidPlan } from '@sepia/contracts'
+import { SEAT_REPLACEMENTS, type AccessCodeRecord } from '@sepia/db'
+import type { Context, Hono } from 'hono'
+import { billingStatus, entitlementOf, FAMILY_SEATS, grantEnded, grantStarted, isEntitled, removalAccess } from './billing.ts'
+import { tooMany } from './limits.ts'
+import type { Vars } from './tenancy.ts'
+import type { Deps } from './wiring.ts'
+
+type Input = <T>(c: Context, schema: { safeParse(v: unknown): { success: true; data: T } | { success: false; error: { issues: unknown[] } } }) => Promise<T>
+
+const DAY = 86_400_000
+/** No I, L, O, U, 0 or 1: a code is read out and typed by hand. */
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTVWXYZ'
+const SYMBOLS = 13
+/** A word the operator chooses is easier to guess, so it may not also be short. */
+export const MIN_CHOSEN = 8
+export const MAX_DAYS = 3 * 366
+export const MAX_USES = 10_000
+
+/** A random code, e.g. SEPIA-7K3QF-M2XWA-9PD. More than 60 bits. */
+export function randomCode(): string {
+  const s = Array.from({ length: SYMBOLS }, () => ALPHABET[randomInt(ALPHABET.length)]).join('')
+  return `SEPIA-${s.slice(0, 5)}-${s.slice(5, 10)}-${s.slice(10)}`
+}
+
+/** How many people one use of a code can cover over its life: a household's seats plus its replacements each year. */
+const peopleOf = (c: Pick<AccessCodeRecord, 'plan' | 'days'>) => (c.plan === 'family' ? FAMILY_SEATS + SEAT_REPLACEMENTS * Math.ceil(c.days / 365) : 1)
+
+/**
+ * The most the AI work of `uses` uses of a code can cost, in dollars, from the spend caps (docs/costs.md "Caps"): per
+ * person the smaller of the monthly cap for every 30 days begun and the yearly cap for every year begun, and never more
+ * than the daily stop for everybody allows. null: no cap is set, so there is no limit to name.
+ */
+export function worstCaseUsd(c: Pick<AccessCodeRecord, 'plan' | 'days'>, uses: number, caps: { monthUsd: number; yearUsd: number; globalDayUsd: number }): number | null {
+  const each = Math.min(caps.monthUsd > 0 ? caps.monthUsd * Math.ceil(c.days / 30) : Infinity, caps.yearUsd > 0 ? caps.yearUsd * Math.ceil(c.days / 365) : Infinity)
+  const all = Math.min(uses > 0 ? each * peopleOf(c) * uses : 0, caps.globalDayUsd > 0 ? caps.globalDayUsd * c.days : Infinity)
+  return Number.isFinite(all) ? all : null
+}
+
+/** Uses that are left right now: none once the code is disabled or past its last day. */
+export const usesLeft = (c: AccessCodeRecord, now = Date.now()): number => (c.disabledAt !== null || now >= c.redeemUntil ? 0 : Math.max(0, c.maxUses - c.uses))
+
+/** Take back every plan a code gave, and stop the code. The people are told, like at the end of any plan. */
+export async function revokeCode(deps: Deps, codeId: string): Promise<number | null> {
+  if (!(await deps.store.disableAccessCode(codeId))) return null
+  let n = 0
+  for (const g of await deps.store.liveGrantsOf(codeId)) {
+    const ended = await deps.store.revokeAccessGrant(g.id)
+    if (!ended) continue
+    await grantEnded(deps, ended)
+    n++
+  }
+  return n
+}
+
+const RANK: Record<'free' | PaidPlan, number> = { free: 0, sepia: 1, family: 2 }
+
+const INVALID = { error: 'invalid_code', message: 'That code does not work. Check the spelling, or ask whoever gave it to you.' } as const
+const USED = { error: 'code_already_used', message: 'You have used this code before. A code works once per person.' } as const
+
+export function accessCodeRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts: { clientIp(c: Context): string | null }) {
+  const { store, env } = deps
+  app.post('/api/billing/code', async (c) => {
+    if (env.mode === 'self') return c.json({ error: 'not_available_in_self_mode', message: 'You run Sepia yourself: there are no plans, so there is no code to use.' }, 404)
+    const { code } = await input(c, RedeemCodeInput)
+    // The code belongs to the login, whichever profile is open: a dependent is covered by the household's plan.
+    const userId = c.get('userId')
+    // In the beta every plan is on already. Using a code now would only waste its days.
+    if (env.billingMode !== 'live') return c.json({ error: 'code_not_needed', message: 'Every plan is free during the beta. Keep your code for later.' }, 409)
+    const rate = deps.limits.redeemCode(userId, opts.clientIp(c))
+    if (!rate.ok) {
+      deps.log.warn('access code tries rate limited')
+      return tooMany(c, rate, 'Too many codes were tried. Try again tomorrow.')
+    }
+    const plan = await store.peekAccessCode(code)
+    if (plan) {
+      // Said before the code is used: it would give nothing they do not have. A bigger plan always goes through, and
+      // so does a code on top of a code (the longer one counts).
+      const now = Date.now()
+      const [mine, access] = await Promise.all([entitlementOf(deps, userId, now), removalAccess(deps, userId, now)])
+      const bought = isEntitled(mine, now) && mine!.source !== 'code' ? RANK[mine!.plan] : 0
+      if (Math.max(bought, access.coveredBy === 'household' ? RANK.family : 0) >= RANK[plan]) return c.json({ error: 'plan_already_on', message: 'You already have this plan, so the code was not used. Keep it for later.' }, 409)
+    }
+    const email = (await store.getUser(userId))?.email
+    if (!email) return c.json(INVALID, 400)
+    const out = await store.redeemAccessCode({ code, userId, email })
+    if (!out.ok) {
+      // No code in the log: what was typed may be a real one with a typo.
+      deps.log.info('access code refused', { why: out.why })
+      return out.why === 'already_used' ? c.json(USED, 409) : c.json(INVALID, 400)
+    }
+    deps.log.info('access code used', { codeId: out.grant.codeId, plan: out.grant.plan, days: Math.round((out.grant.expiresAt - out.grant.startsAt) / DAY) })
+    await grantStarted(deps, userId, out.grant)
+    return c.json(await billingStatus(deps, userId, c.get('profileId')))
+  })
+}

@@ -12,6 +12,7 @@ import { createJobs, type Jobs } from './jobs.ts'
 import { createInboundCopies, type InboundCopies } from './inbound-copy.ts'
 import { createLimits, type Limits } from './limits.ts'
 import { createLogger, type Logger } from './log.ts'
+import { watchMail } from './mail-watch.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
 import { loginsFor, noticeSignIn, noticeTaskCreated } from './notices.ts'
 import { createPush, type Push } from './push.ts'
@@ -90,7 +91,12 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const limits = createLimits(env)
   const outbound = createOutboundHold({ env, store: () => store! })
   // Every letter passes the hold switch, whoever sends it (the agent, code effects, a turn already running).
-  const mail: MailDriver = env.auditOnly ? noMail() : holdLetters(overrides.mail ?? createMailDriver(env.raw), outbound, env.notifyDomain)
+  // Behind it every send is watched: counted against the email plan, and the operator told when the provider refuses.
+  const watched = (driver: MailDriver) => watchMail(driver, { store: () => store!, log })
+  const mail: MailDriver = env.auditOnly ? noMail() : holdLetters(watched(overrides.mail ?? createMailDriver(env.raw)), outbound, env.notifyDomain)
+  // Sign-in links on the hosted service never follow the staging redirect (MAIL_REDIRECT_TO): a link opens an account,
+  // so it goes to the address of that account or nowhere. (With sign-ups open the redirect is refused at startup.)
+  const signInMail: MailDriver = env.mode === 'cloud' && env.raw.MAIL_REDIRECT_TO?.trim() && !overrides.mail ? watched(createMailDriver({ ...env.raw, MAIL_REDIRECT_TO: '' })) : mail
   const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), loginsFor: (profileId) => loginsFor({ store: store! }, profileId), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
   store = createStore(db, {
     cipher: createCipher(env.encryptionKey),
@@ -131,7 +137,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
       ? null
       : createAuth({
           db,
-          mail,
+          mail: signInMail,
           env,
           limits,
           log: log.child({ component: 'auth' }),

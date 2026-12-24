@@ -12,10 +12,11 @@ import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
 import { createHouseholdStore, seatWorked, type HouseholdStore } from './households.ts'
 import { createAccountStore, type AccountStore } from './account.ts'
+import { createAccessCodeStore, type AccessCodeStore } from './access-codes.ts'
 import { createBillingStore, type BillingStore } from './billing.ts'
 import { createMarketingStore, type MarketingStore } from './marketing.ts'
 import { createLettersStore, senderDomain, type LettersStore } from './letters.ts'
-import { billingEvents, brokerStats, complaints, customers, deletionLog, entitlements, events, formRuns, heldTurns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, seatLog, spend, tasks, waitlist } from './schema.ts'
+import { accessGrants, billingEvents, brokerStats, complaints, customers, deletionLog, entitlements, events, formRuns, heldTurns, householdMembers, households, mailboxTombstones, messages, pushTokens, requests, seatLog, spend, tasks, waitlist } from './schema.ts'
 import { createSpendStore, DELETED_PROFILE, type SpendStore } from './spend.ts'
 import { createHealthStore, type HealthStore } from './health.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
@@ -200,7 +201,7 @@ export interface StuckRequest {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore {
   readonly db: Db
   // users and customers
   /** Create the user, or give an existing one this email (self mode: the mailbox may be added later). */
@@ -550,6 +551,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     db,
     ...createHouseholdStore(db, cipher, now),
     ...createBillingStore(db, now),
+    ...createAccessCodeStore(db, cipher, now),
     ...marketing,
     ...peopleSearch,
     ...waitlistStore,
@@ -1205,6 +1207,9 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         // person cancels it (docs/billing.md, "Account deletion").
         counts.entitlements = (await tx.delete(entitlements).where(eq(entitlements.userId, userId)).returning({ k: entitlements.userId })).length
         await tx.delete(billingEvents).where(eq(billingEvents.userId, userId))
+        // A code this person used stays used: the row keeps a keyed hash of the code and their address and nothing else
+        // that leads to them, so the same person cannot use it again on a new account (access-codes.ts).
+        counts.accessGrants = (await tx.update(accessGrants).set({ userId: null }).where(eq(accessGrants.userId, userId)).returning({ k: accessGrants.id })).length
         // Marketing consent history, suppression and sends go with the account (docs/marketing.md).
         Object.assign(counts, await marketing.deleteMarketing(tx, userId))
         Object.assign(counts, await account.deleteAccountRows(tx, userId))

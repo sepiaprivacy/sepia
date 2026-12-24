@@ -123,12 +123,19 @@ export function createAuth(deps: {
             log.warn('sign-up rate limited: a notice was sent instead of a link')
             return
           }
-          await mail.send({
-            from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
-            to: email,
-            subject: 'Your Sepia Privacy sign-in link',
-            text: `Sign in to Sepia Privacy:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
-          })
+          await mail
+            .send({
+              from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
+              to: email,
+              subject: 'Your Sepia Privacy sign-in link',
+              text: `Sign in to Sepia Privacy:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
+            })
+            .catch((err) => {
+              // Never "check your inbox" for a link that did not go out. The operator hears of it from the health check.
+              // The error's own text can name the address, so only its kind is logged.
+              log.error('sign-in link could not be sent', { why: (err as { code?: string }).code ?? (err as Error).name })
+              throw new APIError('SERVICE_UNAVAILABLE', { code: 'email_unavailable', message: 'We cannot send email right now, so your sign-in link did not go out. Try again a little later.' })
+            })
           log.info('magic link sent')
         },
       }),

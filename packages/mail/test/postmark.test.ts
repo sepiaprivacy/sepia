@@ -160,9 +160,13 @@ describe('postmark driver: sending', () => {
     expect(n).toBe(3)
   })
 
-  it('a bad server token is a plain refusal', async () => {
+  it('says when the refusal is about our account and not about the message: used-up plan, not approved, wrong token', async () => {
     const m = mockFetch([err(401, 10, 'Bad or missing Server API token.')])
-    await expect(driver(m.fetch).send(letter)).rejects.toMatchObject({ code: 'rejected', status: 401, providerCode: 10 })
+    await expect(driver(m.fetch).send(letter)).rejects.toMatchObject({ code: 'account_blocked', status: 401, providerCode: 10, deadRecipient: false })
+    for (const [postmark, code] of [[405, 'sending_limit'], [412, 'account_blocked'], [413, 'account_blocked']] as const) {
+      const refused = mockFetch([err(422, postmark, 'Not allowed to send.')])
+      await expect(driver(refused.fetch).send(letter)).rejects.toMatchObject({ code, retryable: true, deadRecipient: false })
+    }
   })
 
   it('needs POSTMARK_SERVER_TOKEN; MAIL_DRIVER=postmark points at MAIL_OUTBOUND_DRIVER', () => {

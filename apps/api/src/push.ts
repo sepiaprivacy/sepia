@@ -21,14 +21,32 @@ const isExpoToken = (t: string) => /^Expo(nent)?PushToken\[.+\]$/.test(t)
 
 export interface Push {
   notifyTask(userId: string, task: Task): Promise<{ sent: number }>
+  /** The operator's own phones, when an alert cannot be emailed (ops.ts). Fixed words: nothing about a customer. */
+  notifyOperator(userId: string): Promise<{ sent: number }>
 }
 
 /** What a push says: nothing about the person, the broker or the listing. It passes through Expo, Apple and Google. */
-export const PUSH_TEXT = { title: 'Sepia Privacy', own: 'Something in your account needs you.', other: 'Something needs you for a family member.' } as const
+export const PUSH_TEXT = { title: 'Sepia Privacy', own: 'Something in your account needs you.', other: 'Something needs you for a family member.', operator: 'Sepia cannot send email. Look at the server.' } as const
 
 export function createPush(deps: { store: () => AppStore; log: Logger; fetch?: typeof fetch; loginsFor?: (profileId: string) => Promise<string[]> }): Push {
   const doFetch = deps.fetch ?? fetch
   return {
+    async notifyOperator(userId) {
+      try {
+        const tokens = (await deps.store().listPushTokens(userId)).map((t) => t.token).filter(isExpoToken)
+        if (!tokens.length) return { sent: 0 }
+        const res = await doFetch(EXPO_PUSH_URL, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify(tokens.map((to) => ({ to, title: PUSH_TEXT.title, body: PUSH_TEXT.operator, sound: 'default' }))),
+        })
+        return { sent: res.ok ? tokens.length : 0 }
+      } catch (err) {
+        deps.log.warn('operator push failed', { err })
+        return { sent: 0 }
+      }
+    },
+
     async notifyTask(userId, task) {
       const found = new Map<string, boolean>()
       try {

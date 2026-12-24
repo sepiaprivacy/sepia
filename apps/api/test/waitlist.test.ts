@@ -63,7 +63,7 @@ describe.skipIf(!DATABASE_URL)('waitlist API (sign-ups open: dev)', () => {
   it('reports whether sign-ups are open', async () => {
     const r = await h.call('GET', '/api/waitlist/status', undefined, { origin: SITE })
     expect(r.status).toBe(200)
-    expect(r.json).toEqual({ open: true })
+    expect(r.json).toEqual({ open: true, plans: 'beta' })
   })
 
   it('validates the email, plan and source', async () => {
@@ -192,7 +192,7 @@ describe.skipIf(!DATABASE_URL)('waitlist mode on: sign-ups closed', () => {
   })
 
   it('says sign-ups are closed', async () => {
-    expect((await h.call('GET', '/api/waitlist/status')).json).toEqual({ open: false })
+    expect((await h.call('GET', '/api/waitlist/status')).json).toEqual({ open: false, plans: 'beta' })
   })
 
   it('a new address gets no sign-in link and no account; the answer is the same', async () => {
