@@ -3,10 +3,11 @@ import { Pressable, View } from 'react-native'
 import { router } from 'expo-router'
 import Animated, { FadeOut } from 'react-native-reanimated'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useStanding } from '../billing/useStanding'
 import { api, queryKeys, type ActivityItem, type Dashboard, type RequestRow, type Task } from '../api'
 import { haptics } from '../lib/haptics'
 import { brandName, relative, shortDate, time } from '../lib/format'
-import { optionLabel } from '../lib/words'
+import { agentLine, optionLabel } from '../lib/words'
 import { useDependentName } from '../profile/ProfileProvider'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
@@ -18,12 +19,7 @@ import { Actions, ArrowLink, Button, Pill, PulseDot, standing } from './ui'
 export function AgentStatus({ agent }: { agent: Dashboard['agent'] }) {
   const { c } = useTheme()
   const working = agent.status === 'working'
-  const label =
-    agent.status === 'paused'
-      ? 'Agent paused'
-      : working
-        ? 'Agent working…'
-        : `Agent idle${agent.nextRunAt ? ` · next run ${relative(agent.nextRunAt)}` : ''}`
+  const label = agentLine(agent, useStanding())
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24, alignSelf: 'flex-start' }} accessibilityLabel={label} accessibilityLiveRegion="polite" aria-live="polite">
       <PulseDot on={working} color={agent.status === 'paused' || working ? c.brand : c.faint} />

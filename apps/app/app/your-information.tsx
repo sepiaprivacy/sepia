@@ -11,6 +11,7 @@ import { Text } from '../src/components/Text'
 import { Dashes, Notice, Row, Rows, Section } from '../src/components/ui'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
+import { useWaitlistClosed } from '../src/waitlist'
 
 /** The groups the screen shows, in order. Every field in the registry appears exactly once. */
 const GROUPS: { title: string; note: string; ids: PersonalFieldId[] }[] = [
@@ -20,7 +21,7 @@ const GROUPS: { title: string; note: string; ids: PersonalFieldId[] }[] = [
   { title: 'Birth details', note: 'Optional. Sent only to a site that won’t remove you without them, and to the AI model that fills its form.', ids: ['birthYear', 'birthDate'] },
   { title: 'Family', note: 'Only when you invite someone to your household.', ids: ['inviteEmail'] },
   { title: 'Email from Sepia', note: 'Optional, and off unless you turn it on.', ids: ['productUpdates'] },
-  { title: 'Waitlist', note: 'Only if you joined the waitlist before Sepia opened.', ids: ['waitlistEmail'] },
+  { title: 'Waitlist', note: 'Only if you join the waitlist before Sepia opens.', ids: ['waitlistEmail'] },
 ]
 
 /** Kept without being asked for. Listed here so the page is complete, and in the data export. */
@@ -37,6 +38,8 @@ const NEVER = ['ID numbers or Social Security numbers', 'Driver’s licenses or 
 export default function YourInformation() {
   const { c } = useTheme()
   const auditOnly = useAuditOnly()
+  // Sign-ups are open: nobody can join a waitlist any more. The privacy policy covers who did before.
+  const waitlist = useWaitlistClosed() === true
   return (
     <>
       <Stack.Screen options={{ title: 'Your information' }} />
@@ -46,7 +49,7 @@ export default function YourInformation() {
             This page covers everything Sepia can do. Right now it is an audit only: your name, your place, and the other names and past cities you add are typed into the sites that are searched. Nothing else leaves this computer.
           </Notice>
         ) : null}
-        {GROUPS.map((g) => (
+        {GROUPS.filter((g) => waitlist || !g.ids.includes('waitlistEmail')).map((g) => (
           <Section key={g.title} title={g.title} note={g.note}>
             {g.ids.map((id, i) => (
               <View key={id} style={i > 0 ? { borderTopWidth: 1, borderTopColor: c.line, paddingTop: space.md } : undefined}>

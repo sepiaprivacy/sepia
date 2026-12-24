@@ -30,7 +30,12 @@
       "backgroundColor": "#F1EEE7"
     },
     "plugins": [
-      "expo-router",
+      [
+        "expo-router",
+        {
+          "sitemap": false
+        }
+      ],
       "expo-secure-store",
       "expo-web-browser",
       [

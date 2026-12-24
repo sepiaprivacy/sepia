@@ -13,7 +13,7 @@ import { useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { AuthShell } from './AuthShell'
 import type { InkShape } from './InkField'
-import { memory } from './memory'
+import { memory, type CodeOwner } from './memory'
 import { useSession } from './session'
 
 const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).success
@@ -35,10 +35,11 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
   const [codeOpen, setCodeOpen] = useState(!!code?.open || !!code?.value)
   const valid = validEmail(email)
   /** What was chosen on this form waits on the device until the account exists (SignupConsentSync, CodeSync). */
-  const remember = async () => {
+  const remember = async (owner: CodeOwner) => {
+    if (mode !== 'register' || !code) await memory.dropGoogleCode()
     if (mode !== 'register') return
     await memory.setSignupConsent(updates, MARKETING_CONSENT_WORDING.version)
-    if (code) await memory.setCode(code.value.trim() ? { code: code.value, use: true } : null)
+    if (code) await memory.setCode(code.value.trim() ? { code: code.value, use: true } : null, owner)
   }
 
   const send = async () => {
@@ -46,7 +47,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
     setBusy('email')
     setError(null)
     try {
-      await remember()
+      await remember({ email })
       await session.sendMagicLink(email, { next })
       setSent(email.trim())
       haptics.success()
@@ -61,7 +62,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
     setBusy('google')
     setError(null)
     try {
-      await remember()
+      await remember('google')
       await session.signInWithGoogle?.({ next })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not continue with Google.')
@@ -83,6 +84,8 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
               <Text style={{ fontSize: 17, lineHeight: 25, fontWeight: '500' }}>{sent}</Text>.
             </Text>
             <Text tone="muted">Open it on this device and you'll land right back here. The link works once and expires in 15 minutes.</Text>
+            {/* An address our mail provider refuses gets the same answer as any other, so this is where it is said. */}
+            <Text tone="muted">Nothing there after a few minutes? Check the address or use another one.</Text>
           </View>
         }
       >

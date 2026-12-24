@@ -10,6 +10,7 @@ import { mockAuth } from '../../src/api/mock'
 import { setActiveProfile } from '../../src/api/profile'
 import { useSession } from '../../src/auth/session'
 import { useBilling } from '../../src/billing/useBilling'
+import { useStanding } from '../../src/billing/useStanding'
 import { Disclosure } from '../../src/components/Disclosure'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
@@ -19,7 +20,7 @@ import { longDate, noLettersEmailWarning } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
 import { enablePush } from '../../src/lib/push'
 import { kv } from '../../src/lib/storage'
-import { AUDIT_ONLY_NOTE, householdLine } from '../../src/lib/words'
+import { agentStanding, AUDIT_ONLY_NOTE, householdLine, progressEmails } from '../../src/lib/words'
 import { placeFor } from '../../src/onboarding/places'
 import { clearAllOnboarding } from '../../src/onboarding/state'
 import { DetailsForm } from '../../src/profile/DetailsForm'
@@ -48,6 +49,9 @@ export default function Settings() {
   const stopped = customer?.stoppedByPersonAt != null
   // Before setup is done there is nothing at work: say so, and offer nothing to pause.
   const notSetUp = customer?.onboardingStep !== 'done' && !stopped && !revoked
+  const standing = useStanding()
+  const sent = (dash.data?.totals.contacted ?? 0) > 0
+  const agent = agentStanding({ ...standing, setUp: !notSetUp, stopped, revoked, paused, sent }, viewingName)
   const hosted = config.mode !== 'self'
   const auditOnly = me.data?.auditOnly === true
 
@@ -93,18 +97,8 @@ export default function Settings() {
       <Section title={viewingName ? `${viewingName}'s agent` : 'Your agent'}>
         <Rows>
           <Row
-            label={notSetUp ? 'Not set up yet' : stopped ? `Stopped by ${viewingName ?? 'them'}` : revoked ? 'Stopped: authorization withdrawn' : paused ? 'Paused' : 'Working'}
-            detail={
-              notSetUp
-                ? `Starts when you finish setup and approve ${viewingName ? 'the' : 'your'} first letters.`
-                : stopped
-                ? `Nothing is sent or searched until ${viewingName ?? 'they'} allows it again, from the private link Sepia emailed them.`
-                : revoked
-                  ? 'Nothing is sent or searched until a new authorization is signed.'
-                  : paused
-                    ? 'No letters, replies or forms until you resume. Brokers may still answer what was sent.'
-                    : 'Sends letters, reads replies and follows up.'
-            }
+            label={agent.label}
+            detail={agent.detail}
             trailing={notSetUp ? undefined : <Toggle value={!paused} disabled={toggle.isPending || revoked} onChange={(on) => toggle.mutate(!on)} label={paused ? 'Resume agent' : 'Pause agent'} />}
           >
             {toggle.error ? <Failed error={toggle.error} /> : null}
@@ -326,6 +320,8 @@ function Failed({ error }: { error: unknown }) {
 function EmailNotices() {
   const qc = useQueryClient()
   const me = useMe()
+  const dash = useDashboard()
+  const { noPlan } = useStanding()
   const set = useMutation({
     mutationFn: (on: boolean) => api.setNotifications(on),
     onSuccess: (next) => {
@@ -337,7 +333,7 @@ function EmailNotices() {
   return (
     <Row
       label="Email about your progress"
-      detail="When something needs you (at most one a day), when the first broker confirms a deletion, and a weekly summary if anything changed. Counts only, never a broker’s reply or a listing. Email about the security of your account (a new sign-in, a download of your data) is always sent."
+      detail={progressEmails(noPlan && !dash.data?.totals.contacted)}
       trailing={<Toggle value={on} disabled={set.isPending} onChange={(v) => set.mutate(v)} label={on ? 'Turn off email about your progress' : 'Turn on email about your progress'} />}
     >
       {set.error ? <Failed error={set.error} /> : null}

@@ -5,6 +5,8 @@ import Animated, { FadeIn } from 'react-native-reanimated'
 import type { Group } from '@sepia/contracts'
 import { useDashboard, useMe, usePeopleSearch } from '../../src/api'
 import { useBilling } from '../../src/billing/useBilling'
+import { usePendingCode } from '../../src/billing/useRedeemCode'
+import { useStanding } from '../../src/billing/useStanding'
 import { config } from '../../src/lib/config'
 import { ActivityRow, AgentStatus, TaskCard } from '../../src/components/dashboard'
 import { Screen } from '../../src/components/Screen'
@@ -15,7 +17,7 @@ import { FamilyCard } from '../../src/family/FamilyCard'
 import { useDependentName, useProfile } from '../../src/profile/ProfileProvider'
 import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
 import { dayLabel, firstName, GROUPS, longDate, nf, shortDate, time } from '../../src/lib/format'
-import { AUDIT_ONLY_NOTE, lettersHeld, needsYouNote, NOT_FOR_SALE, peopleSearchLine } from '../../src/lib/words'
+import { AUDIT_ONLY_NOTE, codeFailed, lettersHeld, needsYouNote, NOT_FOR_SALE, peopleSearchLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
@@ -43,6 +45,10 @@ export default function Home() {
     router.push({ pathname: '/requests', params: { filter } })
   }
 
+  // Before any return: the code from sign-up that gave nothing, to say so where they would expect the plan.
+  const code = usePendingCode()
+  // With plans enforced and none on this profile, nothing is sent: say so, and say where to change it.
+  const { noPlan, held: lettersOnHold } = useStanding()
   if (q.isPending || me.isPending) return <Loading label="Loading your dashboard" />
 
   const setupDone = customer?.onboardingStep === 'done'
@@ -50,11 +56,9 @@ export default function Home() {
   // A managed adult said stop, from their own link. Nobody here can undo that, so nothing here offers to.
   const stoppedByThem = customer?.stoppedByPersonAt != null
   const paused = customer?.status === 'paused'
-  // With plans enforced and none on this profile, nothing is sent: say so, and say where to change it.
-  const noPlan = config.mode !== 'self' && billing.status?.mode === 'live' && billing.status.removal === false
   const auditOnly = me.data?.auditOnly === true
   // Letters are held for everyone. Said here, once, to the people it concerns: those whose letters would be going out.
-  const held = d?.agent.held === true && setupDone && !paused && !revoked && !stoppedByThem && !noPlan
+  const held = lettersOnHold && setupDone && !paused && !revoked && !stoppedByThem && !noPlan
   const t = d?.totals
   const whom = activeId ? name || 'them' : 'you'
   const whose = activeId ? `${name || 'their'}'s` : 'your'
@@ -89,7 +93,7 @@ export default function Home() {
       {noPlan ? (
         <Section title="You are on the free audit">
           <Text tone="muted">
-            Sepia searches people-search sites and shows what it finds. With a plan it also asks the sites and the data brokers to delete {activeId ? 'their' : 'your'} data{t && t.queued ? `: ${nf(t.queued)} requests are queued for that` : ''}. {billing.byCode ? NOT_FOR_SALE : ''}
+            Sepia searches people-search sites and shows what it finds. With a plan it also asks the sites and the data brokers to delete {activeId ? 'their' : 'your'} data{t && t.queued ? `: ${nf(t.queued)} requests are queued for that` : ''}. {code?.error ? codeFailed(code.error) : billing.byCode ? NOT_FOR_SALE : ''}
           </Text>
           <Button label={billing.byCode ? 'Use a code' : 'See plans'} variant={billing.byCode ? 'secondary' : 'primary'} onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />
         </Section>

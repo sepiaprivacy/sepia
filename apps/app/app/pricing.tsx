@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { useRef, useState, type ComponentRef } from 'react'
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, View, type TextInput } from 'react-native'
 import { Redirect, router, Stack } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { comparison, FEATURES, LIMITS, PLANS, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
@@ -14,7 +14,7 @@ import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { AUDIT_SITES } from '../src/data/fieldSites'
 import { Actions, Badge, Button, Dash, Notice, Section } from '../src/components/ui'
 import { Text } from '../src/components/Text'
-import { codePlanLine, forWhom, NOT_FOR_SALE } from '../src/lib/words'
+import { codeCta, codePlanLine, forWhom, NOT_FOR_SALE } from '../src/lib/words'
 import { REPO_URL } from '../src/lib/links'
 import { light, maxContentWidth, night, radius, space } from '../src/theme/tokens'
 import { PaletteOverride, useLayout, useTheme } from '../src/theme/ThemeProvider'
@@ -50,6 +50,9 @@ function HostedPricing() {
   const byCode = b.signedIn ? b.byCode : closed === false && stand === 'code'
   const [busy, setBusy] = useState<string | null>(null)
   const [note, setNote] = useState<{ tone: 'brand' | 'warn' | 'danger'; text: string } | null>(null)
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null)
+  const codeField = useRef<ComponentRef<typeof TextInput>>(null)
+  const codeAt = useRef(0)
   const store = new Map(b.plans.map((p) => [p.id, p]))
   const hasPrices = b.live && b.plans.some((p) => p.yearly)
   const current = b.status?.plan ?? 'free'
@@ -89,8 +92,14 @@ function HostedPricing() {
   const choose = (p: PlanInfo) => {
     if (p.id === 'self') return void Linking.openURL(REPO_URL)
     if (b.live && b.signedIn && p.id !== 'free') return void buy(store.get(p.id), p.id)
-    // Nothing is for sale: the plan's button leads to where a code is entered.
-    if (byCode && p.id !== 'free') return void router.push(b.signedIn ? '/plan' : { pathname: '/register', params: { intent: p.id === 'family' ? 'family' : 'protect', code: '' } })
+    // Nothing is for sale: the plan's button leads to where a code is entered, further down this page once signed in.
+    if (byCode && p.id !== 'free' && b.signedIn) {
+      if (!codeField.current) return void router.push('/plan')
+      scroll.current?.scrollTo({ y: codeAt.current, animated: true })
+      // On the web the browser would jump to a focused field; the scroll above goes there instead.
+      return void (codeField.current as { focus(o?: { preventScroll: boolean }): void }).focus({ preventScroll: true })
+    }
+    if (byCode && p.id !== 'free') return void router.push({ pathname: '/register', params: { intent: p.id === 'family' ? 'family' : 'protect', code: '' } })
     // Signed-in visitors are bounced from /register to the gate, which resumes wherever they are.
     router.push({ pathname: '/register', params: { intent: p.id === 'free' ? 'audit' : p.id === 'family' ? 'family' : 'protect' } })
   }
@@ -108,7 +117,7 @@ function HostedPricing() {
   return (
     <>
       <Stack.Screen options={{ headerShown: b.signedIn, header: () => <BackBar /> }} />
-      <ScrollView style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingTop: b.signedIn ? space.lg : insets.top + space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}>
+      <ScrollView ref={scroll} keyboardShouldPersistTaps="handled" style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingTop: b.signedIn ? space.lg : insets.top + space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}>
         <View style={{ width: '100%', maxWidth: maxContentWidth, gap: wide ? space.xxxl : space.xxl, ...edge }}>
           <View style={{ gap: space.lg }}>
             {b.signedIn ? null : <LogoLockup height={28} />}
@@ -169,9 +178,11 @@ function HostedPricing() {
           </View>
 
           {b.signedIn && b.status?.mode === 'live' && !(current !== 'free' && b.status.source !== 'code') && b.status.coveredBy !== 'household' ? (
+            <View onLayout={(e) => (codeAt.current = e.nativeEvent.layout.y)}>
             <Section title="Use a code">
-              <CodeField onUsed={(s) => setNote({ tone: 'brand', text: `${PLAN_NAME[s.plan]} is on. ${codePlanLine(s)}` })} />
+              <CodeField ref={codeField} onUsed={(s) => setNote({ tone: 'brand', text: `${PLAN_NAME[s.plan]} is on. ${codePlanLine(s)}` })} />
             </Section>
+            </View>
           ) : null}
 
           <View style={{ gap: space.lg }}>
@@ -262,7 +273,8 @@ function Tier({ p, price, yearly, cta, mine, first, wide, busy, onPress }: { p: 
 /** The button on one plan card, given the signed-in account's plan (null: not signed in, or billing not live). */
 function ctaFor(p: PlanInfo, s: BillingStatus | null, sellable: boolean, byCode: boolean): { label: string; disabled: boolean } {
   // No button offers to sell what cannot be bought: it asks for the code instead.
-  if (byCode && (p.id === 'sepia' || p.id === 'family') && s?.plan !== p.id) return { label: 'I have a code', disabled: false }
+  const code = byCode && (p.id === 'sepia' || p.id === 'family') ? codeCta(p.id, s) : null
+  if (code) return code
   if (!s || p.id === 'self') return { label: p.cta, disabled: false }
   const id = p.id as BillablePlanId
   const current = s.plan
