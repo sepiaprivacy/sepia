@@ -27,6 +27,6 @@
     "@astrojs/check": "0.9.12",
     "@fontsource/geist": "5.3.1",
     "@fontsource/geist-mono": "5.3.1",
-    "typescript": "5.8.3"
+    "typescript": "7.0.2"
   }
 }
