@@ -93,6 +93,8 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
       })
       return out
     }
+    // Adding the detail starts nothing while something else is missing, like the answer above.
+    if (ctx.missing && task.kind === 'add_detail') out.body = out.body.replace('your agent finishes the removal,', `your agent finishes the removal ${WHEN[ctx.missing]},`)
     const optOut = site && site.optOutUrl !== 'unknown' ? httpsOnly(site.optOutUrl) : null
     if (task.kind === 'verify_email') {
       out.messageId = await ctx.latestInbound(`${PS_REF_PREFIX}${listing.id}`)

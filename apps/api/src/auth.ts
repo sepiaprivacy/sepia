@@ -11,7 +11,7 @@
 
 import { expo } from '@better-auth/expo'
 import { authSchema, type Db } from '@sepia/db'
-import type { MailDriver } from '@sepia/contracts'
+import type { MailDriver, OutboundMail } from '@sepia/contracts'
 import { betterAuth } from 'better-auth'
 import { eq } from 'drizzle-orm'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
@@ -21,6 +21,7 @@ import type { Env } from './env.ts'
 import { forwardedIp, type Limits } from './limits.ts'
 import { describeDevice, ipHint } from './device.ts'
 import type { Logger } from './log.ts'
+import { aboutOneAddress } from './mail-watch.ts'
 
 /** Origins the Expo app uses in development (Metro web, Expo Go). Only trusted outside cloud. */
 export const EXPO_DEV_ORIGINS = ['http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:19006', 'http://localhost:19000', 'exp://']
@@ -57,6 +58,27 @@ export function createAuth(deps: {
   const hasAccount = async (email: string) => {
     const [row] = await deps.db.select({ id: authSchema.user.id }).from(authSchema.user).where(eq(authSchema.user.email, email.trim().toLowerCase()))
     return !!row
+  }
+  /**
+   * Send an email of the sign-in page. When no email goes out at all, the person is told instead of being sent to an
+   * empty inbox, and the operator hears of it from the health check. When only this address is refused (it bounced
+   * before, or does not exist), the answer is the one for a sent link: anything else would tell whoever typed the
+   * address something about it, and "try later" would be wrong. The page itself says to check the address.
+   */
+  const deliver = async (m: OutboundMail): Promise<boolean> => {
+    try {
+      await mail.send(m)
+      return true
+    } catch (err) {
+      // The error's own text can name the address, so only its kind is logged.
+      const why = (err as { code?: string }).code ?? (err as Error).name
+      if (aboutOneAddress(err)) {
+        log.warn('sign-in email refused for its address', { why })
+        return false
+      }
+      log.error('sign-in link could not be sent', { why })
+      throw new APIError('SERVICE_UNAVAILABLE', { code: 'email_unavailable', message: 'We cannot send email right now, so your sign-in link did not go out. Try again a little later.' })
+    }
   }
   return betterAuth({
     appName: 'Sepia',
@@ -114,7 +136,7 @@ export function createAuth(deps: {
           // opened. The email says so instead. The API answers the caller the same either way, so the answer never
           // tells anyone whether an address has an account.
           if (!known && deps.limits && !deps.limits.signUpAllowed(forwardedIp(ctx?.request?.headers))) {
-            await mail.send({
+            await deliver({
               from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
               to: email,
               subject: 'Sepia Privacy could not start your account today',
@@ -123,20 +145,13 @@ export function createAuth(deps: {
             log.warn('sign-up rate limited: a notice was sent instead of a link')
             return
           }
-          await mail
-            .send({
-              from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
-              to: email,
-              subject: 'Your Sepia Privacy sign-in link',
-              text: `Sign in to Sepia Privacy:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
-            })
-            .catch((err) => {
-              // Never "check your inbox" for a link that did not go out. The operator hears of it from the health check.
-              // The error's own text can name the address, so only its kind is logged.
-              log.error('sign-in link could not be sent', { why: (err as { code?: string }).code ?? (err as Error).name })
-              throw new APIError('SERVICE_UNAVAILABLE', { code: 'email_unavailable', message: 'We cannot send email right now, so your sign-in link did not go out. Try again a little later.' })
-            })
-          log.info('magic link sent')
+          const sent = await deliver({
+            from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
+            to: email,
+            subject: 'Your Sepia Privacy sign-in link',
+            text: `Sign in to Sepia Privacy:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
+          })
+          if (sent) log.info('magic link sent')
         },
       }),
       bearer({ requireSignature: true }),

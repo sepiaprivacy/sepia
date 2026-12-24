@@ -228,7 +228,7 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
   const refused = await mailRefused(store)
   if (refused) {
     const why = refused.why === 'limit' ? "the plan's sending limit is reached" : 'the account may not send (not approved yet, blocked, or a wrong token)'
-    add('mail_refused', 'The mail provider refuses to send our email', `Since ${ago(refused.at, now)} no email has gone out: ${why}. Sign-in links do not arrive, so nobody new can come in. Raise the plan or fix the account at the provider. This clears by itself with the next email that goes out.`)
+    add('mail_refused', 'The mail provider refuses to send our email', `Our email to other people is refused, last ${ago(refused.at, now)}: ${why}. Sign-in links do not arrive, so nobody new can come in. Raise the plan or fix the account at the provider. An email to you or to our own domains may still arrive. This clears by itself with the next email that goes out to anybody else.`)
   }
   const plan = num(env.raw.MAIL_PLAN_PER_MONTH, 0, 0, 100_000_000)
   if (plan > 0 && mailed.n >= plan * MAIL_PLAN_WARN) add('mail_plan', 'The email plan is nearly used up', `${mailed.n} of ${plan} emails (MAIL_PLAN_PER_MONTH) went out this month. At the limit the provider stops everything, sign-in links included. Raise the plan now.`)

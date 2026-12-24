@@ -109,10 +109,10 @@ export async function workRefusal(deps: Deps, profileId: string): Promise<WorkRe
     const message = customer?.authorizationRevokedAt != null ? 'The authorization was withdrawn, so nothing is sent in your name. Sign a new one in Settings, then answer again.' : 'Nothing is sent in your name before the authorization is signed. Sign it, then answer again.'
     return { error: 'authorization_required', message }
   }
-  // The operator's hold (ops.ts). Refused before the card is closed, so the answer is not lost.
-  if (await deps.outbound.paused()) return LETTERS_HELD
   if (customer.status === 'paused') return { error: 'paused', message: 'The agent is paused, so nothing is sent. Resume it in Settings, then answer again.' }
   if (!(await removalAccess(deps, profileId)).removal) return { error: 'no_plan', message: 'This answer makes Sepia write to the company, and removal needs a plan. You can still close or skip the request.' }
+  // The operator's hold (ops.ts), last: it is the only one that ends by itself. Refused before the card is closed, so the answer is not lost.
+  if (await deps.outbound.paused()) return LETTERS_HELD
   return null
 }
 

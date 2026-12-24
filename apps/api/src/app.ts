@@ -13,7 +13,7 @@ import { accountRoutes } from './account.ts'
 import { billingRoutes, billingWebhookRoute } from './billing.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
-import { bodyLimits, tooMany } from './limits.ts'
+import { bodyLimits, tooMany, whenAgain } from './limits.ts'
 import { HEARTBEAT } from './ops.ts'
 import { localGuard } from './local-guard.ts'
 import { handleMailEvent } from './mail-events.ts'
@@ -149,7 +149,7 @@ export function createApp(deps: Deps) {
       const rate = deps.limits.signIn(body.email, clientIp(c))
       if (rate.ok) return next()
       log.warn('sign-in link rate limited', { reqId: c.get('reqId') })
-      return tooMany(c, rate, 'Too many sign-in links were asked for. Try again in a few minutes.')
+      return tooMany(c, rate, `Too many sign-in links were asked for. ${whenAgain(rate)}`)
     })
     // Signing out ends notifications on that device: what this sign-in registered goes before the session does.
     // (A session that only ran out keeps its devices: push.ts says why.)
@@ -304,16 +304,9 @@ export function createApp(deps: Deps) {
     const { address, letters } = await input(c, AddEmailInput)
     const customer = await store.ensureCustomer(profileId)
     const known = customer.knownEmails.find((e) => e.address.toLowerCase() === address.toLowerCase())
-    // Each call can send a confirmation email to an address the caller chose. An already confirmed one sends nothing,
-    // and neither does the login's own sign-in address (it was proven by signing in).
-    const own = env.mode !== 'self' && profileId === c.get('userId') ? (await store.getUser(profileId))?.email?.toLowerCase() : undefined
-    if (known?.verifiedAt == null && address.toLowerCase() !== own) {
-      const rate = deps.limits.addEmail(c.get('userId'), address)
-      if (!rate.ok) return tooMany(c, rate, 'Too many confirmation emails were asked for. Try again later.')
-    }
     // An address added here is one brokers may hold: it goes into letters unless the person says otherwise.
     if (known && letters !== undefined) await store.setEmailLetters(profileId, address, letters)
-    await addEmail(deps, c.get('userId'), profileId, address, letters ?? true)
+    await addEmail(deps, c.get('userId'), profileId, address, { letters: letters ?? true, ip: clientIp(c) })
     await advance(deps, profileId)
     return c.json(await me(c))
   })

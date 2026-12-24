@@ -42,11 +42,13 @@ const peopleOf = (c: Pick<AccessCodeRecord, 'plan' | 'days'>) => (c.plan === 'fa
 /**
  * The most the AI work of `uses` uses of a code can cost, in dollars, from the spend caps (docs/costs.md "Caps"): per
  * person the smaller of the monthly cap for every 30 days begun and the yearly cap for every year begun, and never more
- * than the daily stop for everybody allows. null: no cap is set, so there is no limit to name.
+ * than the daily stop for everybody allows over the whole time these plans can run: the uses are taken on different days,
+ * the last on the code's last day. null: no cap is set, so there is no limit to name.
  */
-export function worstCaseUsd(c: Pick<AccessCodeRecord, 'plan' | 'days'>, uses: number, caps: { monthUsd: number; yearUsd: number; globalDayUsd: number }): number | null {
+export function worstCaseUsd(c: Pick<AccessCodeRecord, 'plan' | 'days' | 'redeemUntil'>, uses: number, caps: { monthUsd: number; yearUsd: number; globalDayUsd: number }, now = Date.now()): number | null {
+  const period = c.days + Math.max(0, Math.ceil((c.redeemUntil - now) / DAY))
   const each = Math.min(caps.monthUsd > 0 ? caps.monthUsd * Math.ceil(c.days / 30) : Infinity, caps.yearUsd > 0 ? caps.yearUsd * Math.ceil(c.days / 365) : Infinity)
-  const all = Math.min(uses > 0 ? each * peopleOf(c) * uses : 0, caps.globalDayUsd > 0 ? caps.globalDayUsd * c.days : Infinity)
+  const all = Math.min(uses > 0 ? each * peopleOf(c) * uses : 0, caps.globalDayUsd > 0 ? caps.globalDayUsd * period : Infinity)
   return Number.isFinite(all) ? all : null
 }
 
@@ -85,14 +87,16 @@ export function accessCodeRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts
       deps.log.warn('access code tries rate limited')
       return tooMany(c, rate, 'Too many codes were tried. Try again tomorrow.')
     }
-    const plan = await store.peekAccessCode(code)
-    if (plan) {
-      // Said before the code is used: it would give nothing they do not have. A bigger plan always goes through, and
-      // so does a code on top of a code (the longer one counts).
+    const offer = await store.peekAccessCode(code)
+    if (offer) {
+      // Said before the code is used: it would give nothing they do not have, and a code works once per person. A bigger
+      // plan always goes through, and so does a code that lasts longer than the one they are on.
       const now = Date.now()
       const [mine, access] = await Promise.all([entitlementOf(deps, userId, now), removalAccess(deps, userId, now)])
       const bought = isEntitled(mine, now) && mine!.source !== 'code' ? RANK[mine!.plan] : 0
-      if (Math.max(bought, access.coveredBy === 'household' ? RANK.family : 0) >= RANK[plan]) return c.json({ error: 'plan_already_on', message: 'You already have this plan, so the code was not used. Keep it for later.' }, 409)
+      if (Math.max(bought, access.coveredBy === 'household' ? RANK.family : 0) >= RANK[offer.plan]) return c.json({ error: 'plan_already_on', message: 'You already have this plan, so the code was not used. Keep it for later.' }, 409)
+      const until = now + offer.days * DAY
+      if ((await store.listAccessGrants(userId)).some((g) => g.revokedAt === null && RANK[g.plan] >= RANK[offer.plan] && g.expiresAt >= until)) return c.json({ error: 'plan_already_on', message: 'Your plan already runs longer than this code gives, so the code was not used. Keep it for later.' }, 409)
     }
     const email = (await store.getUser(userId))?.email
     if (!email) return c.json(INVALID, 400)

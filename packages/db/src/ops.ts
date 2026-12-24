@@ -56,10 +56,13 @@ export interface OpsStore {
   waitingOnOperator(): Promise<WaitingOnOperator>
   getOpsState(key: string): Promise<OpsState | null>
   setOpsState(key: string, value: Record<string, unknown>): Promise<void>
-  /** Count one email that went out, in the current calendar month (UTC). */
-  countMailSent(): Promise<void>
-  /** Emails sent this calendar month (UTC), and when the last one went out. */
-  mailSent(): Promise<{ n: number; lastAt: number | null }>
+  /**
+   * Count one email that went out, in the current calendar month (UTC). `outside`: it went to somebody who is not us,
+   * which shows that the provider lets us send.
+   */
+  countMailSent(outside: boolean): Promise<void>
+  /** Emails sent this calendar month (UTC), and when the last one to somebody outside went out. */
+  mailSent(): Promise<{ n: number; lastOutsideAt: number | null }>
   /** The login behind an address, or null (the operator's own account, for a push when email is down). */
   loginByEmail(email: string): Promise<string | null>
   /** Record that something happened now (a webhook arrived). Written at most once a minute per name. */
@@ -116,22 +119,22 @@ export function createOpsStore(db: Db, cipher: Cipher, now: () => number): OpsSt
       ])
       return { stuck, heldReplies, failedListings, unprovenOptOuts }
     },
-    async countMailSent() {
+    async countMailSent(outside) {
       const at = now()
       const month = new Date(at).toISOString().slice(0, 7)
       // One statement, so two emails sent at the same moment are both counted. A new month starts at 1.
       await db
         .insert(opsState)
-        .values({ key: MAIL_SENT_KEY, value: { month, n: 1 }, updatedAt: at })
+        .values({ key: MAIL_SENT_KEY, value: { month, n: 1, lastOutsideAt: outside ? at : null }, updatedAt: at })
         .onConflictDoUpdate({
           target: opsState.key,
-          set: { value: sql`jsonb_build_object('month', ${month}::text, 'n', case when ${opsState.value}->>'month' = ${month} then (${opsState.value}->>'n')::int + 1 else 1 end)`, updatedAt: at },
+          set: { value: sql`jsonb_build_object('month', ${month}::text, 'n', case when ${opsState.value}->>'month' = ${month} then (${opsState.value}->>'n')::int + 1 else 1 end, 'lastOutsideAt', ${outside ? sql`${at}::bigint` : sql`${opsState.value}->'lastOutsideAt'`})`, updatedAt: at },
         })
     },
     async mailSent() {
       const [row] = await db.select().from(opsState).where(eq(opsState.key, MAIL_SENT_KEY))
       const same = row?.value.month === new Date(now()).toISOString().slice(0, 7)
-      return { n: same ? Number(row!.value.n) : 0, lastAt: row?.updatedAt ?? null }
+      return { n: same ? Number(row!.value.n) : 0, lastOutsideAt: typeof row?.value.lastOutsideAt === 'number' ? row.value.lastOutsideAt : null }
     },
     async loginByEmail(email) {
       const [row] = await db.select({ id: user.id }).from(user).where(sql`lower(${user.email}) = ${email.trim().toLowerCase()}`)

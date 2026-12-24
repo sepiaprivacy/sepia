@@ -55,12 +55,19 @@ describe('a code', () => {
 
   it('states the worst case from the spend caps', () => {
     const caps = { monthUsd: 3, yearUsd: 25, globalDayUsd: 0 }
-    expect(worstCaseUsd({ plan: 'sepia', days: 30 }, 10, caps)).toBe(30)
-    expect(worstCaseUsd({ plan: 'sepia', days: 365 }, 10, caps)).toBe(250) // the yearly cap is the lower one
-    expect(worstCaseUsd({ plan: 'family', days: 365 }, 2, caps)).toBe(250) // four seats and one replacement each
-    expect(worstCaseUsd({ plan: 'sepia', days: 365 }, 1000, { ...caps, globalDayUsd: 20 })).toBe(7300) // the daily stop for everybody
-    expect(worstCaseUsd({ plan: 'sepia', days: 365 }, 0, caps)).toBe(0)
-    expect(worstCaseUsd({ plan: 'sepia', days: 365 }, 1, { monthUsd: 0, yearUsd: 0, globalDayUsd: 0 })).toBeNull()
+    const now = Date.UTC(2027, 0, 1)
+    const code = (plan: 'sepia' | 'family', days: number, openDays = 90) => ({ plan, days, redeemUntil: now + openDays * DAY })
+    expect(worstCaseUsd(code('sepia', 30), 10, caps, now)).toBe(30)
+    expect(worstCaseUsd(code('sepia', 365), 10, caps, now)).toBe(250) // the yearly cap is the lower one
+    expect(worstCaseUsd(code('family', 365), 2, caps, now)).toBe(250) // four seats and one replacement each
+    expect(worstCaseUsd(code('sepia', 365), 0, caps, now)).toBe(0)
+    expect(worstCaseUsd(code('sepia', 365), 1, { monthUsd: 0, yearUsd: 0, globalDayUsd: 0 }, now)).toBeNull()
+    // The daily stop for everybody, over the whole time plans from the code can run: the last use may be taken on the
+    // code's last day. 120 days at $20, not 30.
+    const stop = { ...caps, globalDayUsd: 20 }
+    expect(worstCaseUsd(code('sepia', 30), 1000, stop, now)).toBe(2400)
+    expect(worstCaseUsd(code('sepia', 365), 1000, stop, now)).toBe(9100)
+    expect(worstCaseUsd(code('sepia', 365, -1), 1000, stop, now)).toBe(7300)
   })
 })
 
@@ -268,6 +275,28 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     expect(await eventsOf(h, jo.id, 'plan_ended')).toHaveLength(0)
   })
 
+  it('a code that gives nothing more is not used up: the person can keep it', async () => {
+    const usesOf = async (id: string) => (await h.deps.store.listAccessCodes()).find((c) => c.id === id)!.uses
+    const pam = await person('pam')
+    await use(pam, (await make({ days: 90 })).code)
+    const shorter = await make({ days: 30, maxUses: 1 })
+    expect(await use(pam, shorter.code)).toMatchObject({ status: 409, json: { error: 'plan_already_on', message: 'Your plan already runs longer than this code gives, so the code was not used. Keep it for later.' } })
+    expect(await usesOf(shorter.id)).toBe(0)
+    expect(await eventsOf(h, pam.id, 'plan_extended')).toHaveLength(0)
+    // A bigger plan always goes through, however short.
+    expect((await use(pam, (await make({ plan: 'family', days: 60 })).code)).json).toMatchObject({ plan: 'family' })
+    // The smaller plan under it: refused while family lasts at least as long, taken when it reaches further.
+    const under = await make({ days: 45 })
+    expect((await use(pam, under.code)).status).toBe(409)
+    expect(await usesOf(under.id)).toBe(0)
+    const longer = await make({ days: 200 })
+    expect((await use(pam, longer.code)).status).toBe(200)
+    expect(await usesOf(longer.id)).toBe(1)
+    // Later, when the plans have ended, the code that was kept works.
+    await endAt(pam.id, Date.now() - 1000)
+    expect((await use(pam, shorter.code)).json).toMatchObject({ plan: 'sepia', removal: true })
+  })
+
   it('can be taken back: every plan it gave ends now, and each person is told', async () => {
     const { code, id } = await make({ days: 90 })
     const [kim, lou] = [await person('kim'), await person('lou')]
@@ -316,6 +345,10 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     expect(made.ok).toBe(true)
     const code = made.out.match(/^Code: (\S+)$/m)![1]!
     expect(made.out).toContain(`https://app.example.com/register?code=${code}`)
+    expect(made.out).not.toMatch(/on hold/)
+    // While letters are held the operator is told that the days run all the same.
+    const held = await run(process.execPath, ['--import', 'tsx', 'src/access-codes-cli.ts', 'create', '--plan', 'sepia', '--uses', '1', '--days', '30'], { cwd, env: { ...env, OUTBOUND_PAUSED: '1' } })
+    expect(held.stdout).toMatch(/Letters are on hold now, and the days of a code run from the day it is used/)
     const id = made.out.match(/^(code_\w+): family, free for 180 days/m)![1]!
     const nia = await person('nia')
     expect((await use(nia, code)).json).toMatchObject({ plan: 'family' })

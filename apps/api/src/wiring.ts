@@ -92,7 +92,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const outbound = createOutboundHold({ env, store: () => store! })
   // Every letter passes the hold switch, whoever sends it (the agent, code effects, a turn already running).
   // Behind it every send is watched: counted against the email plan, and the operator told when the provider refuses.
-  const watched = (driver: MailDriver) => watchMail(driver, { store: () => store!, log })
+  const watched = (driver: MailDriver) => watchMail(driver, { env, store: () => store!, log })
   const mail: MailDriver = env.auditOnly ? noMail() : holdLetters(watched(overrides.mail ?? createMailDriver(env.raw)), outbound, env.notifyDomain)
   // Sign-in links on the hosted service never follow the staging redirect (MAIL_REDIRECT_TO): a link opens an account,
   // so it goes to the address of that account or nowhere. (With sign-ups open the redirect is refused at startup.)
@@ -105,7 +105,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     // A new card: the person's phone (generic text) and, at most once a day, their email (notices.ts).
     onTaskCreated: (userId, task) => {
       void push.notifyTask(userId, task)
-      void noticeTaskCreated({ env, store: store!, mail, log }, userId, task).catch((err) => log.warn('needs-you notice failed', { err }))
+      void noticeTaskCreated({ env, store: store!, mail, log, outbound }, userId, task).catch((err) => log.warn('needs-you notice failed', { err }))
     },
     peopleSearchMode: envPeopleSearchMode(env.raw),
     browserStepUsd: readConfig(env.raw).browserStepUsd,
