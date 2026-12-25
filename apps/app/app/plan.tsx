@@ -49,7 +49,7 @@ export default function PlanScreen() {
   const auditOnly = useAuditOnly()
   const me = useMe()
   const [busy, setBusy] = useState<string | null>(null)
-  const [note, setNote] = useState<Pick<Outcome, 'tone' | 'text'> | null>(null)
+  const [note, setNote] = useState<Pick<Outcome, 'tone' | 'text' | 'plan'> | null>(null)
   if (gate) return gate
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -111,7 +111,7 @@ export default function PlanScreen() {
               {/* A plan alone sends nothing: the letters still need a signature and an approval. */}
               {s.removal && me.data?.customer && me.data.customer.onboardingStep !== 'done' ? <Button label="Set up removal" onPress={() => router.push('/onboarding')} style={{ alignSelf: 'flex-start' }} /> : null}
             </Section>
-            {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
+            {note && (!note.plan || note.plan === s.plan) ? <Notice tone={note.tone}>{note.text}</Notice> : null}
 
             {/* A code works beside a store too. On a plan that was bought it would give nothing, so it is not asked for. */}
             {!rules.codes || s.coveredBy === 'household' || (paid && s.source !== 'code') ? null : (
@@ -159,12 +159,11 @@ export default function PlanScreen() {
                             ) : null}
                           </View>
                           <Text variant="callout" tone="muted">
-                            {p?.tagline} {p?.people && id === 'family' ? `${p.people}.` : ''}
-                            {note ? ` ${note}` : ''}
+                            {[p?.tagline, id === 'family' && p?.people ? `${p.people}.` : null, note].filter(Boolean).join(' ')}
                           </Text>
                           {/* A button only where it does something. The rest is said in words. */}
                           {buys(step) ? (
-                            <Button label={stepLabel(step, id)} variant={!paid && id === 'family' ? 'secondary' : 'primary'} disabled={!!busy && busy !== id} loading={busy === id} onPress={() => void buy(id)} style={{ alignSelf: 'flex-start' }} />
+                            <Button label={stepLabel(step, id)} variant={paid || id === 'family' ? 'secondary' : 'primary'} disabled={!!busy && busy !== id} loading={busy === id} onPress={() => void buy(id)} style={{ alignSelf: 'flex-start' }} />
                           ) : (
                             <Text variant="micro">{stepLabel(step, id)}</Text>
                           )}

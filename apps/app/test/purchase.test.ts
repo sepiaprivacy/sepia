@@ -39,7 +39,7 @@ function shop(api: (BillingStatus | Error)[], result: PurchaseResult = { ok: tru
 describe('buying a plan', () => {
   it('is on when the API says so, also when RevenueCat needs a moment', async () => {
     const { s, log } = shop([status(), status(), status(), bought('sepia')])
-    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: 'Sepia Privacy is on.', on: true })
+    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: 'Sepia Privacy is on.', on: true, plan: 'sepia' })
     expect(log.bought).toEqual(['sepia'])
     expect(log.open).toEqual([true, false])
     expect(log.waited).toBeGreaterThan(0)
@@ -47,7 +47,7 @@ describe('buying a plan', () => {
 
   it('never says a plan is on because the store said so: it stops waiting, and looks again at the next start', async () => {
     const { s, log } = shop([status()])
-    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: CONFIRMING, on: false })
+    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: CONFIRMING, on: false, plan: 'free' })
     expect(log.open).toEqual([true])
     // The same when the API cannot be reached after the purchase.
     const down = shop([status(), new Error('offline')])
@@ -74,9 +74,17 @@ describe('buying a plan', () => {
   it('an upgrade waits for Family; a downgrade says when it starts and what stays until then', async () => {
     expect(await buyPlan(shop([bought('sepia'), bought('sepia'), bought('family')]).s, 'family')).toMatchObject({ text: 'Sepia Family is on.', on: true })
     const end = Date.UTC(2027, 5, 1, 12)
-    const { s, log } = shop([bought('family', { expiresAt: end })])
+    const family = bought('family', { expiresAt: end })
+    const { s, log } = shop([family, family, { ...family, pending: { plan: 'sepia', period: 'yearly' } }])
     expect((await buyPlan(s, 'sepia'))!.text).toBe('Sepia Privacy starts when your plan renews on June 1, 2027. Until then Sepia Family stays on.')
-    expect(log.waited).toBe(0)
+    // It waited for the news of the change, which comes by webhook, and no longer.
+    expect(log.syncs).toBe(3)
+  })
+
+  it('names the plan that is on, when the store account had a bigger one from another Sepia account', async () => {
+    const out = (await buyPlan(shop([status(), bought('family')]).s, 'sepia'))!
+    expect(out).toMatchObject({ on: true, plan: 'family' })
+    expect(out.text).toMatch(/^Sepia Family is on\. The store says you had it already/)
   })
 
   it('a plan from a code is not mistaken for the one just bought', async () => {
@@ -94,7 +102,7 @@ describe('buying a plan', () => {
 
   it('waiting for an approval: said, and remembered for the next start', async () => {
     const { s, log } = shop([status()], purchaseProblem('20', 'ios'))
-    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: PENDING, on: false })
+    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: PENDING, on: false, plan: 'free' })
     expect(log.open).toEqual([true])
   })
 
@@ -109,7 +117,7 @@ describe('buying a plan', () => {
 
   it('a tester is told that nobody was charged and nothing is on', async () => {
     const test = status({ sandbox: true, status: 'expired', source: 'app_store', expiresAt: Date.now() + DAY })
-    expect(await buyPlan(shop([status(), test]).s, 'sepia')).toEqual({ tone: 'warn', text: TEST_ONLY, on: false })
+    expect(await buyPlan(shop([status(), test]).s, 'sepia')).toEqual({ tone: 'warn', text: TEST_ONLY, on: false, plan: 'free' })
   })
 })
 
@@ -132,7 +140,7 @@ describe('what went wrong, in words', () => {
 
 describe('restoring', () => {
   it('says what the API found, not what the phone believes', async () => {
-    expect(await restorePlan(shop([bought('family')], { ok: true }, { ok: true, active: true }).s)).toEqual({ tone: 'brand', text: 'Restored: Sepia Family.', on: true })
+    expect(await restorePlan(shop([bought('family')], { ok: true }, { ok: true, active: true }).s)).toEqual({ tone: 'brand', text: 'Restored: Sepia Family.', on: true, plan: 'family' })
     expect((await restorePlan(shop([status()]).s)).text).toBe('No purchase was found for this account.')
     expect((await restorePlan(shop([status()], { ok: true }, { ok: true, active: true }).s)).text).toBe(CONFIRMING)
     expect((await restorePlan(shop([status()], { ok: true }, { ok: false, message: 'Nothing was restored.' }).s)).tone).toBe('danger')

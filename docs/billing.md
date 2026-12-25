@@ -22,6 +22,7 @@ behaves as paid, as it always has, and the app shows "Free during beta".
 | Android | Google Play subscription | `react-native-purchases` |
 | Web | RevenueCat Web Billing, which charges through **your Stripe account** connected to RevenueCat | `@revenuecat/purchases-js` |
 
+- **What each app may show** differs by store: [the rules](#what-each-app-may-show).
 - The RevenueCat **App User ID is the Better Auth user id**. Every SDK is configured with it after sign-in, so a plan
   bought on the iPhone is the same account's plan on Android and the web, and the reverse.
 - The API keeps a cached copy per account (`entitlements` table) and is the only thing that enforces it. It is written
@@ -40,6 +41,73 @@ Stripe); Stripe Checkout features such as its own coupon
 and tax flows are not used. If we ever outgrow Web Billing, RevenueCat can also track subscriptions made directly in
 Stripe Billing (its Stripe integration), so moving the web to Stripe Checkout later does not change the API: the
 entitlement still comes from RevenueCat.
+
+## What each app may show
+
+Read in the stores' own words on 2026-12-25. They change: read them again before the first submission and before changing
+`apps/app/src/billing/rules.ts`, the one place in the code. Tests: `apps/app/test/store-rules.test.ts`,
+`test/store-rules.test.ts`.
+
+| | iPhone | Android | Web |
+|---|---|---|---|
+| Buying a plan | App Store only | Google Play only | our checkout |
+| Prices | the App Store's own, or none | Google Play's own, or none | published, or the checkout's |
+| Entering an access code | **no**, and a code is not named | yes | yes |
+| A plan from the web or a code | works | works | works |
+| A link or button to buy or change on the web | no | no | it is the web |
+| Canceling a plan bought here | one tap, Apple's own sheet | one tap, Google Play | one tap |
+| Canceling a plan bought elsewhere | words that say where | words that say where | a link |
+
+**Apple** ([App Review Guidelines, 3.1](https://developer.apple.com/app-store/review/guidelines/#payments)):
+
+- *3.1.1*: "If you want to unlock features or functionality within your app [...] you must use in-app purchase. Apps may
+  not use their own mechanisms to unlock content or functionality, such as license keys [...]". An access code is such a
+  mechanism, also when it is free. So the iPhone app has no field for one, no line that says one exists, and the API
+  refuses one that comes from it (`code_not_in_app`). A sign-up link with a code stays in Safari
+  (`deploy/Caddyfile`), where it works.
+- *3.1.3(b)*: apps that run on several platforms "may allow users to access content, subscriptions, or features they have
+  acquired [...] on other platforms or your web site [...] provided those items are also available as in-app purchases
+  within the app". So a plan from the web or a code works on the iPhone, and **the plans have to be for sale in the iPhone
+  app before plans are sold on the web while that app is in the store**. The order of the steps below follows from this.
+- *3.1.1(a)*: outside the United States an app may not include "buttons, external links, or other calls to action that
+  direct customers to purchasing mechanisms other than in-app purchase". In the United States it may, without an
+  entitlement. **We do not use that**: the app would have to tell storefronts apart, what Apple may charge for such a sale
+  is still in the courts, and a second way to buy is a second way to be charged twice. It does not touch the first rule: a
+  link is allowed there, a license key is not.
+- *3.1.2(c)*, [Schedule 2, 3.8(b)](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/)
+  and [subscriptions](https://developer.apple.com/app-store/subscriptions/): next to the button stand the name, the length,
+  the full price (the largest number), what one gets, the terms and the privacy policy, and a way to restore
+  (`src/billing/SaleTerms.tsx`).
+- *2.3.10* asks apps not to name other platforms. Only somebody whose own plan is on Google Play reads that name, because
+  they have to know where to cancel it.
+
+**Google** ([Payments](https://support.google.com/googleplay/android-developer/answer/9858738),
+[its explanation](https://support.google.com/googleplay/android-developer/answer/10281818),
+[Subscriptions](https://support.google.com/googleplay/android-developer/answer/9900533)):
+
+- Features that are paid for in the app need Google Play's billing. The rule is about "requiring or accepting payment".
+  Our codes are given and never sold, and nothing in the policy forbids an app's own free codes as Apple does. So the
+  Android app takes them. **Never sell a code**, and never write that one can be bought: that would be another way to pay.
+- "Within an app, developers may not lead users to a payment method other than Google Play's billing system". Hence no link
+  to the web's billing. Google has a program for links in the United States (with reporting and fees since October 2026). We
+  are not in it.
+- Prices "must match the pricing displayed in the user-facing Play billing interface": the app shows the one Google Play
+  returns and never the one from our site.
+- The terms, the renewal and the price are visible without another tap, and canceling is linked from the plan page.
+
+**Today, with no store keys.** The iPhone app has the free audit and says "plans are not in this app yet": no price, no
+button, no code. Android says that plans cannot be bought yet and takes a code. A plan somebody has works in both. This
+breaks no rule we found, but Apple decides at review, and an app that unlocks something it does not sell invites a question.
+**Our advice: submit the iPhone app for the first time together with the two subscriptions**, not before.
+
+**The stores' own codes**, for giving a plan away inside their rules:
+
+- *App Store*: [offer codes](https://developer.apple.com/documentation/storekit/supporting-offer-codes-in-your-app) on
+  `sepia_yearly` or `family_yearly`, for example free for a year. Single-use or one word for many, up to 1,000,000 a quarter
+  per app. People redeem them in the App Store or with a link. The plan **renews at the full price** unless they cancel,
+  which our own codes never do: say so wherever you give one out. Afterwards they open Your plan in the app, which picks it up.
+- *Google Play*: [promo codes](https://support.google.com/googleplay/android-developer/answer/6321495) give a free trial
+  of 3 to 90 days (10,000 single-use codes a quarter per subscription). They renew too.
 
 ## What each plan unlocks (enforced server-side)
 
@@ -86,7 +154,7 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
   One that gives nothing more is refused and not used up.
 - **Guessing.** 10 tries a day per account and 50 per network address (`RATE_LIMIT_CODES_PER_LOGIN`,
   `RATE_LIMIT_CODES_PER_IP`). A wrong, used-up, disabled and expired code get the same answer. Codes are in no log.
-- **Where it is entered.** On sign-up (also from the link: the code is read, taken out of the address and kept on the
+- **Where it is entered.** On the web and in the Android app, never in the iPhone app ([why](#what-each-app-may-show)). On sign-up (also from the link: the code is read, taken out of the address and kept on the
   device until the sign-in link is opened there), on the plan step of setup, on Pricing and on Your plan.
 - **One check.** The plan is a row in `access_grants`, never in `entitlements`, which is a copy of what the stores say.
   `entitlementOf` (`apps/api/src/billing.ts`) puts the two together and `removalAccess` asks it. So no webhook and no
@@ -110,9 +178,37 @@ Code: `apps/api/src/access-codes.ts`, `apps/api/src/access-codes-cli.ts`, `packa
 ### Before there is a store
 
 `BILLING_MODE=live` with no RevenueCat keys is a complete state: plans are enforced, free accounts get the audit, and
-only a code gives a plan. The API reports `forSale: false`; the app and the site show the prices, no buy button, and one
-line that plans cannot be bought yet. Setting both keys (one alone is refused at startup) and the app's store key turns
+only a code gives a plan. The API reports `forSale: false`; the web app and the site show the prices, no buy button, and
+one line that plans cannot be bought yet. The phone apps show no price ([the rules](#what-each-app-may-show)). Setting both keys (one alone is refused at startup) and the app's store key turns
 the buying screens on. People on a code keep it.
+
+## Buying on a phone
+
+`apps/app/src/billing/`: `purchase.ts` (the steps and the words), `offer.ts` (what can be done about a plan),
+`problems.ts` (what went wrong, in our words), `provider.native.ts` (RevenueCat's SDK). The plan page and the plan step of
+setup share them.
+
+| What happens | What the person sees |
+|---|---|
+| Purchase | The API reads RevenueCat before the payment sheet opens (a plan bought elsewhere since is not bought twice) and after it, up to 20 seconds. "Sepia Privacy is on" is said when the API says so, never because the store did |
+| Upgrade to Family | At once. Apple refunds the unused part; Google charges the difference and keeps the renewal date |
+| Downgrade to Sepia | At the renewal, with the date, and who is not covered after it |
+| Sheet closed | Nothing |
+| Ask to Buy, a slow card | "Waiting for approval". The phone remembers that a purchase is open, for this account, and asks the store at every start until it has ended |
+| Connection lost after the money | "If you were charged, the plan starts by itself." Never "nothing was charged", never "try again". Same memory as above |
+| Refused, not allowed, not available | One sentence, and the button is back |
+| A plan from another store | No button to buy. Where it is changed, in words |
+| Covered by a household | No button to buy: a plan of their own would charge twice |
+| Store not reachable | "The prices could not be read", and Try again |
+| Another person signs in on the phone | RevenueCat is switched to their id. The plan stays with the account that bought it, until somebody presses Restore |
+| Restore in another Sepia account | The plan moves there. The account that lost it gets an email that says what happened and how to bring it back |
+| Test purchase on the live service | "Nobody was charged, and it does not turn on a plan here" |
+
+- **Who is made known to RevenueCat.** Only somebody who opens a page that sells plans, or has a purchase open. Not
+  everybody who has the app. It gets the account id, the purchase, the store's country and the fixed value that tracking
+  was never asked for (`$attConsentStatus`, sent by the SDK), and it sees the IP address of the phone. Device ids and
+  diagnostics are switched off, and the SDK logs errors only.
+- **Trying it without accounts**: [apps/app/storekit/README.md](../apps/app/storekit/README.md).
 
 ## Pacing
 
@@ -136,12 +232,12 @@ Not solved: someone who is refunded by the store after two weeks has had two wee
 ### Monthly plans are not sold
 
 The owner's decision: no monthly plans for now. Nothing public offers or prices one, no store has a monthly product
-(see [Setup](#setup-by-hand-once)), and the app shows and buys only a plan's yearly package, even when the store's
+(see [The way to live](#the-way-to-live)), and the app shows and buys only a plan's yearly package, even when the store's
 offering contains another (`apps/app/src/billing/types.ts` `yearlyPlan`, tested in `apps/app/test/billing.test.ts`).
 A package is read by its name and by its product id, and it is refused when either one reads as monthly: a monthly
 product attached to the `sepia_yearly` package by mistake is not shown or bought. The app goes by these ids alone.
 It does not read the billing period a store has set on a product, so each yearly product must renew yearly in its
-store ([Setup](#setup-by-hand-once)).
+store ([The way to live](#the-way-to-live)).
 `apps/site/test/honesty.test.ts` bans the words of a monthly offer from the site, the app and the pricing docs.
 
 **The safety net.** A monthly purchase could still arrive: an old product, a mistake in a store, a grant made by
@@ -170,7 +266,7 @@ Code: `apps/api/src/billing.ts` `removalAccess` (the `period`), `apps/api/src/on
 1. Decide the prices and the pace, and whether the slower pace above still fits them.
 2. Stores: create `sepia_monthly` and `family_monthly` (App Store and Web Billing; on Google Play a `monthly` base
    plan, P1M, on each subscription), at the same subscription level as the yearly product of the same plan. Attach
-   the entitlements and add the packages to the `default` offering, as in Setup step 5.
+   the entitlements and add the packages to the `default` offering, as in step 5 of [The way to live](#the-way-to-live).
 3. `packages/contracts` `PRODUCTS`: add the monthly ids.
 4. App: let `yearlyPlan` (`apps/app/src/billing/types.ts`) accept the monthly period, give `purchase` the period
    back, and put a period choice on `apps/app/app/plan.tsx` and `apps/app/app/pricing.tsx`. Say the slower pace
@@ -242,7 +338,7 @@ Code: `apps/api/src/runtime.ts` (`runAgentTurn`), `packages/agent/src/runner.ts`
 `packages/agent/src/turn.ts` (`fileReply`).
 
 Not done on hold: confirmation links are not opened (it costs a browser run and counts as sending). A link that
-expires before the plan is back is lost. Say so to anyone who asks, and see "Go live" for beta users.
+expires before the plan is back is lost. Say so to anyone who asks, and see step 10 of [The way to live](#the-way-to-live) for beta users.
 
 ## How each event is handled
 
@@ -255,14 +351,21 @@ expires before the plan is back is lost. Say so to anyone who asks, and see "Go 
 | Payment fails | `BILLING_ISSUE` (`grace_period_expiration_at_ms`) | Stays on through the store's grace period; the person is told where to fix it, in the feed and by email |
 | Ends | `EXPIRATION` | On hold: nothing new is sent, requests keep their state, replies are still filed. The person is emailed |
 | Refund | `CANCELLATION` (`CUSTOMER_SUPPORT`) | Off at once; `REFUND_REVERSED` turns it back on |
-| Upgrade Sepia → Family | `PRODUCT_CHANGE` | Family now: 4 seats, members covered |
-| Downgrade, or a change of period | `PRODUCT_CHANGE`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal (household back to 1 seat: nobody is removed, members just stop being covered) |
-| Restore with another Sepia account | `TRANSFER` | Both accounts re-read from RevenueCat |
+| Upgrade Sepia → Family | App Store and web: `PRODUCT_CHANGE` and `RENEWAL`. Google Play: `PRODUCT_CHANGE` without `new_product_id`, and `INITIAL_PURCHASE` | Family now: 4 seats, members covered |
+| Downgrade, or a change of period | `PRODUCT_CHANGE` with `new_product_id`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal (household back to 1 seat: nobody is removed, members just stop being covered) |
+| Restore with another Sepia account | `TRANSFER` | The plan ends for the one and starts for the other; the first is told why. Both are re-read from RevenueCat |
 | Store paused (Google Play) | `SUBSCRIPTION_PAUSED` | On until the period ends |
+| RevenueCat cannot reach the store | `TEMPORARY_ENTITLEMENT_GRANT` (names no product) | Re-read from RevenueCat, which has it for a day |
+| The renewal is late | nothing yet | A plan set to renew stays on 6 hours past its end ([RevenueCat's own advice](https://www.revenuecat.com/docs/customers/google-play-renewal-extensions)) |
 
 Delivery is **idempotent** (event ids are recorded; a redelivery is acknowledged and skipped) and **ordered** (an event
-older than the last one applied is skipped). Unknown users and RevenueCat anonymous ids are acknowledged and ignored.
-The REST read always wins over the event reading.
+older than the last one applied is skipped). Events of one account are handled one after the other, because RevenueCat sends
+the notices of a failed payment at the same moment. Every event of a known account is followed by a read. Unknown users and RevenueCat anonymous ids are acknowledged and ignored.
+The REST read always wins over the event reading. It names a Google Play plan in two fields (`sepia` and `yearly`), which the
+API puts together to the id everything else uses (`sepia:yearly`). Checked against RevenueCat's
+[events](https://www.revenuecat.com/docs/integrations/webhooks/event-types-and-fields),
+[flows](https://www.revenuecat.com/docs/integrations/webhooks/event-flows) and
+[customer](https://www.revenuecat.com/docs/api-v1/customer-info-model) pages on 2026-12-25.
 
 A plan is changed in the store it was bought in: the app disables changing a plan bought in another store (it would
 charge twice).
@@ -271,7 +374,8 @@ charge twice).
 
 A purchase made in a store's sandbox (or Stripe test mode) is recorded and flagged `sandbox`, and **is not a plan on
 the production service**: no removal, no agent, no family seats. Otherwise anyone with a tester build would get the
-paid service for nothing.
+paid service for nothing. One account can have both, such as a customer who also tries a test build: the test purchase never
+replaces or ends the real plan. RevenueCat's Test Store counts as a test, whatever it says about itself.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -292,122 +396,159 @@ With sign-ups open it also refuses `PEOPLE_SEARCH_AI=on` (free accounts would sp
 (sign-in links of new people would go to one address) and an empty `COMPANY_POSTAL_ADDRESS`. A free account never
 starts an agent turn, not even for mail to its Sepia address, until a request of its own was sent.
 
-## Setup (by hand, once)
+## The way to live
 
-You need: Apple Developer account with the Paid Apps agreement signed, Google Play Console with a payments profile,
-a Stripe account, and a RevenueCat account. Product ids below are the ones the code expects
-(`packages/contracts` `PRODUCTS`; the app also accepts `sepia:yearly`-style Play ids). Create only the two yearly
-products in each store: a monthly plan is not sold for now.
+In this order: each step needs the one before it. You do the steps with accounts, contracts, passwords and money. Product
+ids are the ones the code expects (`packages/contracts` `PRODUCTS`). Create only the two yearly products in each store.
 
-### 1. RevenueCat project
+### 1. Accounts and contracts
 
-1. Create a project "Sepia Privacy".
-2. Add three apps: **App Store** (bundle id `com.sepiaprivacy.app`), **Play Store** (package `com.sepiaprivacy.app`)
-   and **Web Billing** (see step 4).
-3. **Entitlements** (Product catalog → Entitlements): create exactly `sepia` and `family`.
+1. **Apple Developer Program**, as the company. App Store Connect → Business: sign the **Paid Apps agreement**, add the bank
+   account and the tax forms. Until it says *Active* no product loads in any build, also not in a test. This can take days.
+2. **Apple Small Business Program**, if the company qualifies (lower commission): apply before the first sale.
+3. **Google Play Console**, as the company, with a **payments profile** (bank account, tax).
+4. **Stripe**, for the web.
+5. **RevenueCat**: a project "Sepia Privacy" on the **Pro plan**, because webhooks are part of that one
+   ([pricing](https://www.revenuecat.com/pricing)).
 
 ### 2. App Store Connect
 
-1. App → Subscriptions → create one **subscription group** "Sepia". Put **Family above Sepia** in the group's level
-   order (level 1 = Family), so Sepia → Family is an upgrade (immediate) and Family → Sepia a downgrade (at renewal).
-2. Create two auto-renewable subscriptions in that group, and no others (monthly plans are not sold):
+1. The app with bundle id `com.sepiaprivacy.app`. App → Subscriptions → one **subscription group**, "Sepia".
+2. Two auto-renewable subscriptions, and no others:
 
-   | Product id | Duration | Price (US) |
-   |---|---|---|
-   | `family_yearly` | 1 year | $149.00 |
-   | `sepia_yearly` | 1 year | $69.00 |
-3. Turn on **Billing Grace Period** (App → Subscriptions → Billing Grace Period, 16 days) so a failed payment does not
-   cut anyone off at once.
-4. Create an **In-App Purchase key** (Users and Access → Integrations → In-App Purchase) and upload it to the
-   RevenueCat App Store app, with the App Store Connect API key and the shared secret RevenueCat asks for.
-5. Set the **App Store Server Notifications** (v2) production and sandbox URLs to the ones RevenueCat shows for the app.
-6. Add the subscriptions' review screenshots and the review notes App Review needs (it buys in the sandbox).
+   | Product id | Level | Duration | Price (US) | Display name |
+   |---|---|---|---|---|
+   | `family_yearly` | **1** | 1 year | $149.00 | Sepia Family |
+   | `sepia_yearly` | **2** | 1 year | $69.00 | Sepia Privacy |
+
+   Family has to be **above** Sepia: that makes Sepia → Family an upgrade (now) and the other way a downgrade (at renewal).
+3. **Family Sharing: off** for both. Shared, one $69 plan would be a plan for six Sepia accounts.
+4. No introductory offer or free trial: the app says nothing about one, and Apple asks for it.
+5. **Billing Grace Period**: 16 days, all renewals.
+6. **In-App Purchase key** (Users and Access → Integrations → In-App Purchase): make it, for step 5.
+7. For review: a screenshot of the plan page for each subscription, and notes with the demo account. Put its email into
+   `BILLING_SANDBOX_ALLOW` first, because review buys in the sandbox against the live API.
 
 ### 3. Google Play Console
 
-1. Monetize → Subscriptions: create two subscriptions, **`sepia`** and **`family`**, each with one auto-renewing
-   **base plan**: **`yearly`** (P1Y). RevenueCat names them `sepia:yearly` and `family:yearly`. Prices as above.
-2. Turn on a **grace period** (and account hold) for each base plan.
-3. Give RevenueCat access: a Google Cloud service account with the Play Console permissions RevenueCat lists, its
-   JSON key uploaded to the RevenueCat Play Store app.
-4. Real-time developer notifications: create the Pub/Sub topic RevenueCat shows and set it in Play Console.
-5. Play needs an uploaded build that uses the Billing library before products can be bought: upload a development
-   build (step 7) to the internal testing track first.
+1. Play needs an uploaded build that has the billing library before products can be made: upload a `production` build to the
+   internal testing track first (apps/app/README.md "Store builds").
+2. Monetize → Subscriptions: two subscriptions, **`sepia`** and **`family`**, each with one auto-renewing **base plan** with the
+   id **`yearly`** (P1Y) at $69.00 and $149.00. RevenueCat calls them `sepia:yearly` and `family:yearly`. No offers.
+3. On each base plan: a **grace period**, and account hold.
+4. A Google Cloud **service account** with the permissions RevenueCat lists, and its JSON key, for step 5.
+5. **Real-time developer notifications** to the topic RevenueCat shows. A downgrade on Google Play
+   [does not work without them](https://www.revenuecat.com/docs/subscription-guidance/managing-subscriptions).
 
-### 4. Stripe and RevenueCat Web Billing
+### 4. Stripe and Web Billing
 
-1. In RevenueCat → Web Billing app: **connect your Stripe account** (RevenueCat charges through it).
-2. Create two Web Billing products: `sepia_yearly` and `family_yearly`, prices as above, renewing yearly.
-3. Set the customer portal / support email and the app name shown on the checkout and on receipts.
-4. Plan changes on the web: check in RevenueCat's Web Billing docs whether product changes are enabled for your
-   project. Until they are, a web subscriber changes plan from **Manage subscription** (cancel, then buy the new
-   plan); the API's ordering and REST reconcile keep the overlap correct (the higher plan wins).
+1. RevenueCat → apps → **Web Billing**: connect the Stripe account, app name "Sepia Privacy", support email.
+2. Products `sepia_yearly` ($69.00) and `family_yearly` ($149.00), renewing yearly.
+3. Allow the change between the two in both directions
+   ([subscription changes](https://www.revenuecat.com/docs/web/web-billing/product-setup)): people change plan in the
+   customer portal.
 
-### 5. Products, entitlements and the offering
+### 5. RevenueCat
 
-1. Import all six products (2 App Store, 2 Play, 2 Web) into RevenueCat.
-2. Attach entitlements: every `sepia_*` product → **`sepia`**; every `family_*` product → **`family` and `sepia`**.
-3. Create one offering, `default`, marked **current**, with two packages per platform. Use these **package
-   identifiers** (custom packages), each pointing at the matching product on every store:
-   `sepia_yearly`, `family_yearly`. The app maps packages to plans by these ids, and ignores a package that is not
-   yearly.
+1. Apps: **App Store** (bundle id `com.sepiaprivacy.app`, the In-App Purchase key and an App Store Connect API key),
+   **Play Store** (package `com.sepiaprivacy.app`, the service account key), Web Billing (step 4).
+2. App Store Connect → App Information → **App Store Server Notifications**: version 2, both URLs as RevenueCat shows them.
+3. **Entitlements**: exactly `sepia` and `family`.
+4. Import the six products. Every `sepia` product → **`sepia`**. Every `family` product → **`family` and `sepia`**.
+5. One **offering**, `default`, current, with two custom packages: **`sepia_yearly`** and **`family_yearly`**, each with the
+   matching product of all three stores.
+6. Project settings → General → Transferring purchases: **Transfer to new App User ID** (the default). A plan then goes to who
+   restores it with the Apple or Google account that is charged for it, also after they deleted their Sepia account.
+   "Keep with original" would leave those people charged with no plan. The price of it: one plan can be moved from person to
+   person. Each move is a `TRANSFER` in the log.
+7. **Webhook** (Integrations → Webhooks): `https://api.sepiaprivacy.com/api/billing/revenuecat`, both environments, all apps, all
+   events. Authorization header value: `Bearer ` and the output of `openssl rand -hex 32`.
 
-### 6. Webhook and keys
+### 6. Keys, and where each goes
 
-1. RevenueCat → Integrations → **Webhooks**: URL `https://api.sepiaprivacy.com/api/billing/revenuecat`, all events,
-   both environments. Set the **Authorization header value** to a long random string, e.g. `Bearer <openssl rand -hex 32>`.
-2. Keys go here (no secret is ever in the repo):
+| Value | Where | Notes |
+|---|---|---|
+| `REVENUECAT_WEBHOOK_AUTH` | API `.env` on the server | Exactly the Authorization header value of the webhook |
+| `REVENUECAT_SECRET_KEY` | API `.env` on the server | RevenueCat → API keys → **secret** key, API **v1**. Never in an app |
+| `EXPO_PUBLIC_REVENUECAT_IOS_KEY` | EAS environment variables, `production` (and `preview`) | Public, `appl_…`. A build refuses anything else |
+| `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | the same | Public, `goog_…`. A build refuses anything else |
+| `EXPO_PUBLIC_REVENUECAT_WEB_KEY` | GitHub → repository **variable** `REVENUECAT_WEB_KEY` | Public, `rcb_…`. **Not yet**: step 10. It turns on buying on the web, and the site's words with it |
+| `REVENUECAT_CHECK_KEY` | nowhere: only in the shell, for step 7 | Secret key, API **v2**, read-only on project configuration. Delete it afterwards |
 
-   | Value | Where | Notes |
-   |---|---|---|
-   | `REVENUECAT_WEBHOOK_AUTH` | API `.env` on the server | Exactly the Authorization header value from step 1 |
-   | `REVENUECAT_SECRET_KEY` | API `.env` on the server | RevenueCat → API keys → **secret** key (v1). Never in the app |
-   | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` | EAS environment variables (iOS builds) | Public `appl_…` key |
-   | `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | EAS environment variables (Android builds) | Public `goog_…` key |
-   | `EXPO_PUBLIC_REVENUECAT_WEB_KEY` | GitHub → repository **variable** `REVENUECAT_WEB_KEY` | Public `rcb_…` key; the deploy workflow passes it to `deploy/Dockerfile.web` |
-   | `BILLING_MODE` | API `.env` | `beta` until step 9 |
+The API needs both secrets or neither, or it does not start. **With both set the API says that plans are for sale**, and an
+app without its own store key then says that plans cannot be bought in it yet. Codes go on working.
 
-   With `BILLING_MODE=live` in cloud the API needs both secrets or neither: neither means there is no store yet.
+### 7. The check
 
-### 7. Builds
+```sh
+REVENUECAT_CHECK_KEY=… REVENUECAT_SECRET_KEY=… REVENUECAT_WEBHOOK_AUTH=… EXPO_PUBLIC_REVENUECAT_IOS_KEY=… \
+  pnpm --filter @sepia/api store-check
+```
 
-- Native purchases need a build installed on a real phone (`eas build --profile preview`, or TestFlight and the internal track), not Expo Go:
-  Expo Go has no StoreKit or Play Billing (the SDK falls back to a preview mode that cannot charge).
-- `app.json` declares the Play billing permission; `react-native-purchases` needs no config plugin.
-- Without a platform's key the app keeps the `beta` provider on that platform.
+Reads the project and asks our webhook. It says what is right and what is not (products, periods, prices, entitlements, the
+offering, the webhook, whose key is whose), prints no key, and changes nothing; RevenueCat makes one empty customer called
+`sepia-setup-check`. At the end it lists what no key can read. Go on when it says "Nothing wrong".
 
-### 8. Test
+### 8. Try it with test accounts
 
-Keep `BILLING_MODE=beta` in production meanwhile; test against a staging API with `BILLING_MODE=live` and
-`BILLING_SANDBOX=on` (test purchases do not count otherwise).
+Against a staging API with `BILLING_MODE=live` and `BILLING_SANDBOX=on`, or against the live one with the testers' emails in
+`BILLING_SANDBOX_ALLOW`. "Me" is `GET /api/billing/me`.
 
-- **iOS**: a Sandbox Apple Account (App Store Connect → Users and Access → Sandbox). Sign into it on the device under
-  Settings → App Store → Sandbox Account, install the `preview` build, buy. Sandbox renewals are accelerated
-  (a year renews every hour) and stop after a few renewals, which also exercises expiration.
-  Test cancel and refund from the sandbox account settings; billing issues with the sandbox "fail renewals" toggle.
-- **Android**: add license testers (Play Console → Setup → License testing) and install from the internal testing
-  track. Test cards can be set to "always approves", "always declines" (billing issue) or "slow".
-- **Web**: RevenueCat Web Billing sandbox uses Stripe test mode: card `4242 4242 4242 4242`, any future date and CVC;
-  `4000 0000 0000 0341` fails on renewal (billing issue); `4000 0000 0000 9995` declines.
-- **Webhook**: RevenueCat → Webhooks → "Send test event" must return 200 (`outcome: test`).
-- Check after each step: `GET /api/billing/me` for the account, the activity feed ("Sepia Family is on", "Your plan has
-  ended"), and the household's seats.
-- Locally without any account: `EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MOCK_BILLING=live pnpm --filter @sepia/app web`
-  (or `?billing=live` on the web) shows the purchase screens against a fake store.
+| Do | App Store | Google Play | Web | Expected |
+|---|---|---|---|---|
+| Set up | A Sandbox Apple Account, a TestFlight or `preview` build on a real iPhone | A license tester, the build from the internal track | Web Billing sandbox | Prices in the tester's currency, on the plan page and in setup |
+| Buy Sepia | Confirm | "Test card, always approves" | `4242 4242 4242 4242` | "Sepia Privacy is on." Me: `plan: sepia`, `period: yearly`, the right `source`, `sandbox: true` |
+| Close the sheet | Cancel | Back | Close | Nothing is said |
+| Decline | Sandbox account settings: Allow Purchases & Renewals off | "Test card, always declines" | `4000 0000 0000 9995` | One sentence, the button is back, Me unchanged |
+| Wait for approval | [Enable Ask to Buy](https://developer.apple.com/documentation/storekit/testing-ask-to-buy-in-the-sandbox-environment) in the sandbox account's settings (iOS 27.2 or later) | "Slow test card, approves after a few minutes" | | "Waiting for approval". Close the app. Approved: the plan is there at the next start |
+| Upgrade | Family | Family | in the portal | Family at once, 4 seats |
+| Downgrade | Sepia | Sepia | in the portal | Family stays, "Changes to Sepia Privacy at the next renewal", then it does |
+| Cancel | Manage or cancel subscription | the same | the same | "Canceled. It stays on until …" |
+| Fail a renewal | Allow Purchases & Renewals off, after buying | switch the card to "always declines" | `4000 0000 0000 0341` | "A payment failed", an email, the plan on through the grace period, then "has ended" |
+| Refund | not in the sandbox: with the real purchase of step 9 | Play Console → Orders | RevenueCat → customer | Off at once, "Your plan was refunded" |
+| Two accounts, one phone | sign out, sign in as another, Restore | the same | | The plan moves, the first account gets the email |
+| Reinstall | delete, install, sign in | the same | | The plan is there without Restore |
 
-### 9. Go live
+Renewals are faster there: a year is an hour in Apple's sandbox and half an hour in Google's, and they stop by themselves after
+some renewals, which also tries the end. RevenueCat → Webhooks → "Send test event" answers 200 with `outcome: test`.
 
-1. All of the above works on staging; App Review has approved the build with the subscriptions attached.
-2. Ship the app builds with the public keys.
-3. Set `BILLING_MODE=live` in the production API `.env` and restart the API (`docker compose up -d api`).
-4. From that moment free accounts keep the audit and need a plan for removal. Accounts that were onboarded during the
-   beta are free accounts too; tell them first (the app has said "When paid plans start, we'll ask first").
-   Their agents go on hold: requests keep their state and replies are still filed, but no reminder or confirmation
-   link goes out until they have a plan. To give them time, grant each a dated promotional entitlement in
-   RevenueCat before the switch.
-   Household seats are not rewritten on the switch: they follow each owner's next entitlement change; coverage
-   follows the owner's plan at once.
-5. To roll back, set `BILLING_MODE=beta` again: everyone is paid again immediately, and no billing data is lost.
+### 9. The phone apps go to the stores, with the subscriptions
+
+1. `production` builds with both keys. In App Store Connect, **add both subscriptions to the version** before submitting: the
+   first subscriptions are reviewed with an app version, and a build whose products are not approved shows "The prices could
+   not be read".
+2. App Privacy and Data safety: Purchases and User ID, linked to the person, for app functionality, not for tracking
+   ([what RevenueCat says](https://www.revenuecat.com/docs/platform-resources/apple-platform-resources/apple-app-privacy)).
+   Its page asks to tick Analytics for its own charts too.
+3. Release by hand, and wait a day: a new product can take
+   [about 24 hours](https://www.revenuecat.com/docs/test-and-launch/launch-checklist) to reach every App Store.
+4. Buy one plan with a real card on each platform, see it in Me with `sandbox: false`, and refund it.
+
+### 10. The switch
+
+`BILLING_MODE=live` is on already since sign-ups opened. What is left is the web:
+
+1. Set the GitHub variable `REVENUECAT_WEB_KEY` and deploy. The web app's plan page and the site then sell, together. Not
+   before the iPhone app with its subscriptions is in the store ([3.1.3(b)](#what-each-app-may-show)).
+2. Buy one plan on the web with a real card, and refund it.
+3. **What people see that day.**
+   - *On a code*: nothing changes. The plan goes on, free, until its day. Buying takes over at once, and the page offers it.
+   - *On the free audit*: "See plans" and prices where it said that plans cannot be bought yet. Nobody is charged by itself.
+   - *Beta users of a service that still runs `BILLING_MODE=beta`* (not ours any more): they become free accounts at the
+     switch, and their agents go on hold. Requests keep their state and replies are filed. Tell them first, and give each a
+     code (`codes create`), so that nothing stops.
+   - *Old phone apps built without a store key*: they say that plans are not in this app yet. Raise `APP_MIN_VERSION_*` only
+     if you want them gone.
+4. **Back**: remove the GitHub variable and deploy, and the web sells nothing. In the stores: remove the subscriptions from
+   sale. Plans that were bought go on. Never go back to `BILLING_MODE=beta` with sign-ups open: every account would be paid,
+   and the API refuses to start that way.
+
+### Builds
+
+- Purchases need a real build: Expo Go has no StoreKit or Play Billing. `app.json` declares the Play billing permission;
+  `react-native-purchases` needs no config plugin.
+- Locally without any account, on the web: `EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MOCK_BILLING=live pnpm --filter @sepia/app web`
+  (or `?billing=live`) shows the purchase screens against a fake store.
 
 ## Account deletion
 

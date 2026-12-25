@@ -4,6 +4,7 @@
 //
 //   DATABASE_URL=postgres://… pnpm --filter @sepia/api local-stack [--port 8797] [--plans live|beta] [--fresh] [--set KEY=VALUE]…
 //   DATABASE_URL=postgres://… pnpm --filter @sepia/api local-stack --port 8797 --drop     remove its database and files
+//   --store   a stand-in for RevenueCat on port+2, to try purchases on a simulator (apps/app/storekit/README.md)
 //
 // The database is kept between runs, so the API can be restarted under an app that is signed in. With plans live
 // (the default, as on the hosted service) it prints an access code. Sign-in links are at http://localhost:8025.
@@ -21,9 +22,11 @@ import { dropDatabase, ensureDatabase } from '@sepia/db/testing'
 import { randomCode } from '../src/access-codes.ts'
 import { createApp } from '../src/app.ts'
 import { startRuntime } from '../src/runtime.ts'
+import { REVENUECAT_API } from '../src/billing.ts'
 import { createDeps } from '../src/wiring.ts'
+import { startRevenueCatStandIn } from './revenuecat-stand-in.ts'
 
-const { values } = parseArgs({ options: { port: { type: 'string', default: '8797' }, app: { type: 'string', default: 'http://localhost:8081' }, plans: { type: 'string', default: 'live' }, set: { type: 'string', multiple: true }, fresh: { type: 'boolean' }, drop: { type: 'boolean' } } })
+const { values } = parseArgs({ options: { port: { type: 'string', default: '8797' }, app: { type: 'string', default: 'http://localhost:8081' }, plans: { type: 'string', default: 'live' }, set: { type: 'string', multiple: true }, store: { type: 'boolean' }, fresh: { type: 'boolean' }, drop: { type: 'boolean' } } })
 const port = Number(values.port)
 const base = process.env.DATABASE_URL
 if (!base || !Number.isInteger(port)) {
@@ -97,6 +100,7 @@ const env: Record<string, string> = {
   PEOPLE_SEARCH_MODE: 'approve',
   BILLING_MODE: values.plans,
   MAIL_DOMAIN: `mail${port}.localhost`,
+  ...(values.store ? { REVENUECAT_SECRET_KEY: 'stand-in', REVENUECAT_WEBHOOK_AUTH: 'Bearer stand-in' } : {}),
   // One more setting to try, such as APP_MIN_VERSION_IOS=9.0.0. Last, so it wins.
   ...Object.fromEntries((values.set ?? []).map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)])),
 }
@@ -105,7 +109,11 @@ Object.assign(process.env, env)
 
 // The parts of src/main.ts, without its `.env`: this must not pick up the settings of a real install.
 await runMigrations(env.DATABASE_URL!)
-const deps = createDeps(process.env)
+const storePort = port + 2
+const store = values.store ? await startRevenueCatStandIn({ port: storePort, webhook: `http://127.0.0.1:${port}/api/billing/revenuecat`, auth: 'Bearer stand-in' }) : null
+/** What the API would ask RevenueCat goes to the stand-in. */
+const toStandIn: typeof fetch = (input, init) => fetch(typeof input === 'string' ? input.replace(new URL(REVENUECAT_API).origin, `http://127.0.0.1:${storePort}`) : input, init)
+const deps = createDeps(process.env, store ? { fetch: toStandIn } : {})
 await startRuntime(deps)
 const server = serve({ fetch: createApp(deps).fetch, port, hostname: '127.0.0.1' })
 let stopping = false
@@ -115,6 +123,7 @@ const stop = async () => {
   setTimeout(() => process.exit(1), 25_000).unref()
   server.close()
   browser.close()
+  store?.close()
   await deps.close()
   process.exit(0)
 }
@@ -127,3 +136,4 @@ if (values.plans === 'live') {
   console.log(`Access code (Family, 90 days): ${code}`)
 }
 console.log(`API http://localhost:${port}   email http://localhost:8025`)
+if (store) console.log(`Stand-in for RevenueCat http://localhost:${storePort}   what it was asked: /log`)

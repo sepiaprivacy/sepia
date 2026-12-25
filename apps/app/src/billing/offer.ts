@@ -85,13 +85,13 @@ export function stepLabel(step: PlanStep, id: PaidPlan): string {
  */
 export function changeNote(step: PlanStep, s: Pick<BillingStatus, 'plan' | 'expiresAt'>, os: string): string | null {
   if (step === 'upgrade') {
-    if (os === 'ios') return 'It starts at once, with a new year. Apple refunds the unused part of your current plan.'
+    if (os === 'ios') return 'It starts at once and lasts a year from then. Apple refunds the unused part of your current plan.'
     if (os === 'android') return 'It starts at once. Google Play charges the difference for the rest of your year, and your renewal date stays the same.'
     return 'It starts at once.'
   }
   if (step !== 'downgrade') return null
   const family = s.plan === 'family' ? ' The other people in your household are not covered after that.' : ''
-  return `It starts when your plan renews${s.expiresAt ? ` on ${longDate(s.expiresAt)}` : ''}. Until then ${PLAN_NAME[s.plan]} stays on.${family}`
+  return `It starts when your plan renews${s.expiresAt && s.expiresAt > Date.now() ? ` on ${longDate(s.expiresAt)}` : ''}. Until then ${PLAN_NAME[s.plan]} stays on.${family}`
 }
 
 /**

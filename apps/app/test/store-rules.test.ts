@@ -60,8 +60,10 @@ describe('what can be done about a plan', () => {
     const steps = ['mine', 'covered', 'pending', 'elsewhere', 'unavailable', 'buy', 'upgrade', 'downgrade', 'yearly'] as const
     expect(steps.filter(buys)).toEqual(['buy', 'upgrade', 'downgrade', 'yearly'])
     for (const step of steps) expect(stepLabel(step, 'sepia')).not.toMatch(/\bpay\b/i)
-    const family = { plan: 'family' as const, expiresAt: Date.UTC(2027, 5, 1, 12) }
-    expect(changeNote('downgrade', family, 'ios')).toBe('It starts when your plan renews on June 1, 2027. Until then Sepia Family stays on. The other people in your household are not covered after that.')
+    const family = { plan: 'family' as const, expiresAt: Date.UTC(2099, 5, 1, 12) }
+    expect(changeNote('downgrade', family, 'ios')).toBe('It starts when your plan renews on June 1, 2099. Until then Sepia Family stays on. The other people in your household are not covered after that.')
+    // While a payment is failing the date is past, and naming it would be wrong.
+    expect(changeNote('downgrade', { ...family, expiresAt: Date.now() - 1 }, 'ios')).toMatch(/^It starts when your plan renews\. Until then/)
     expect(changeNote('upgrade', { plan: 'sepia', expiresAt: null }, 'android')).toMatch(/difference/)
     expect(changeNote('buy', { plan: 'free', expiresAt: null }, 'ios')).toBeNull()
   })

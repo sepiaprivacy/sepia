@@ -11,6 +11,8 @@ export interface Outcome {
   text: string
   /** The plan is on: a screen can go on to the next step. */
   on: boolean
+  /** The plan the API had when this was said. Once it says another one, these words are old: do not show them. */
+  plan?: BillingStatus['plan']
 }
 
 export interface Shop {
@@ -39,6 +41,12 @@ const testOnly = (s: BillingStatus): boolean => s.sandbox && s.plan === 'free' &
 
 /** Null: the person closed the payment sheet. Nothing happened and nothing needs saying. */
 export async function buyPlan(shop: Shop, id: PaidPlan): Promise<Outcome | null> {
+  let last: BillingStatus | null = null
+  const out = await buySteps({ ...shop, sync: async () => (last = await shop.sync()) }, id)
+  return out && { ...out, plan: (last as BillingStatus | null)?.plan }
+}
+
+async function buySteps(shop: Shop, id: PaidPlan): Promise<Outcome | null> {
   // Asked again before any money moves: this screen may be hours old, and the plan bought on another device since.
   const before = await shop.sync()
   const step = planStep(id, before, { here: shop.here, sellable: true })
@@ -59,7 +67,12 @@ export async function buyPlan(shop: Shop, id: PaidPlan): Promise<Outcome | null>
     }
   }
   if (res.ok && step === 'downgrade') {
-    await shop.sync().catch(() => null)
+    // Only the webhook tells of a change that waits, so it is a moment behind: without it the page would go on offering
+    // what was just chosen.
+    for (const ms of TRIES_MS.slice(0, 3)) {
+      if (ms) await shop.wait(ms)
+      if ((await shop.sync().catch(() => null))?.pending?.plan === id) break
+    }
     await shop.open(false)
     return { tone: 'brand', text: `${PLAN_NAME[id]} starts when your plan renews${before.expiresAt ? ` on ${longDate(before.expiresAt)}` : ''}. Until then ${PLAN_NAME[before.plan]} stays on.`, on: true }
   }
@@ -70,6 +83,8 @@ export async function buyPlan(shop: Shop, id: PaidPlan): Promise<Outcome | null>
     if (!s) continue
     if (has(s, id)) {
       await shop.open(false)
+      // The Apple or Google account had a bigger plan already, bought in another Sepia account: that is what is on.
+      if (s.plan !== id && s.source !== 'code') return { tone: 'brand', text: `${PLAN_NAME[s.plan]} is on. The store says you had it already, from another Sepia account.`, on: true }
       return { tone: 'brand', text: `${PLAN_NAME[id]} is on.`, on: true }
     }
     if (testOnly(s)) {
@@ -86,8 +101,8 @@ export async function restorePlan(shop: Shop): Promise<Outcome> {
   const res = await shop.restore()
   if (!res.ok) return { tone: 'danger', text: res.message, on: false }
   const s = await shop.sync()
-  if (s.plan !== 'free' && s.source !== 'code') return { tone: 'brand', text: `Restored: ${PLAN_NAME[s.plan]}.`, on: true }
+  if (s.plan !== 'free' && s.source !== 'code') return { tone: 'brand', text: `Restored: ${PLAN_NAME[s.plan]}.`, on: true, plan: s.plan }
   if (testOnly(s)) return { tone: 'warn', text: TEST_ONLY, on: false }
-  if (res.active) return { tone: 'brand', text: CONFIRMING, on: false }
-  return { tone: 'brand', text: 'No purchase was found for this account.', on: false }
+  if (res.active) return { tone: 'brand', text: CONFIRMING, on: false, plan: s.plan }
+  return { tone: 'brand', text: 'No purchase was found for this account.', on: false, plan: s.plan }
 }
