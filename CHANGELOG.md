@@ -14,6 +14,10 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   have not been made yet. For a hosted service, new settings, all optional: `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256`,
   `APP_MIN_VERSION_IOS`, `APP_MIN_VERSION_ANDROID`, `APP_STORE_URL`, `PLAY_STORE_URL`. See
   [docs/deploy.md](docs/deploy.md#the-phone-apps).
+- **The Android app is built and tried out on every pull request that touches it** (`.github/workflows/mobile.yml`): on
+  GitHub's runners, with no account and no secret. It asks for seven permissions, each explained in
+  `apps/app/scripts/android-permissions.json`, and nothing of it goes into a phone's backup. Alerts on Android need Firebase's settings at
+  build time: new setting `GOOGLE_SERVICES_JSON`. Pushes now name the channel Android files them under.
 - **Access codes: a plan free for a set time, with no store.** `pnpm --filter @sepia/api codes create | list | disable |
   revoke`. A person enters the code at sign-up (or opens its link), in setup, on Pricing or on Your plan. Only for a
   service you host for others (`BILLING_MODE=live`); there are no plans when you run Sepia for yourself. New settings:
