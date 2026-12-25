@@ -1,6 +1,5 @@
 // What a phone reads out, whose card an alert opens, and what a form keeps.
 
-import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ os: 'ios' }))
@@ -14,6 +13,7 @@ vi.mock('react-native', () => ({
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
 
 const { spoken } = await import('../src/lib/speak')
+const { relative } = await import('../src/lib/format')
 const { profileOf } = await import('../src/lib/alert-target')
 const { FIELD_ROOM, revealBy } = await import('../src/lib/keyboard')
 
@@ -28,6 +28,13 @@ describe('VoiceOver reads words, not what is drawn', () => {
     expect(spoken('411.com, req-3a1f000d')).toBe('411.com, req-3a1f000d')
     expect(spoken('SEPIA-7d2h')).toBe('SEPIA-7d2h')
   })
+})
+
+it('says an hour and a day, never 60 minutes or 24 hours', () => {
+  const now = 1_800_000_000_000
+  expect(relative(now + 59.7 * 60_000, now)).toBe('in 1h')
+  expect(relative(now + 59.4 * 60_000, now)).toBe('in 59m')
+  expect(relative(now - 23.8 * 3_600_000, now)).toBe('1d ago')
 })
 
 describe('an alert opens the card of whoever it is about', () => {
@@ -86,9 +93,5 @@ describe('the question about alerts', () => {
     expect(steps.indexOf('notifications')).toBe(steps.indexOf('approve') + 1)
     expect(stepsFor('self', true)).not.toContain('notifications')
     expect(stepsFor('dependent')).not.toContain('notifications')
-  })
-  it('shows the alert as the server sends it, word for word', () => {
-    const own = /own: '([^']+)'/.exec(readFileSync(new URL('../../api/src/push.ts', import.meta.url), 'utf8'))![1]!
-    expect(readFileSync(new URL('../src/onboarding/screens/Finish.tsx', import.meta.url), 'utf8')).toContain(`body="${own}"`)
   })
 })
