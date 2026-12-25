@@ -182,12 +182,12 @@ export default function Home() {
                 </Text>
               </Text>
             ) : (
-            <Text variant="headline" style={{ maxWidth: 380 }}>
-              {t.confirmedDeleted === 1 ? 'company says it' : 'companies say they'} deleted {activeId ? `${name || 'their'}'s` : 'your'} data,{' '}
-              <Text variant="headline" role="none" tone="muted">
-                out of {nf(t.contacted)} written to so far.{t.contacted === 0 ? (paused || noPlan || held ? ' No letters have gone out.' : ' The first letters go out shortly.') : ''}
+              <Text variant="headline" style={{ maxWidth: 380 }}>
+                {t.confirmedDeleted === 1 ? 'company says it' : 'companies say they'} deleted {activeId ? `${name || 'their'}'s` : 'your'} data,{' '}
+                <Text variant="headline" role="none" tone="muted">
+                  out of {nf(t.contacted)} written to so far.{t.contacted === 0 ? (paused || noPlan || held ? ' No letters have gone out.' : ' The first letters go out shortly.') : ''}
+                </Text>
               </Text>
-            </Text>
             )}
             {phone ? null : details}
           </View>

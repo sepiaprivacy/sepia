@@ -130,7 +130,7 @@ export default function Requests() {
       ref={list}
       onScroll={NATIVE ? (e) => setPast(e.nativeEvent.contentOffset.y > PAST_TITLE) : undefined}
       scrollEventThrottle={16}
-      // A screen's worth of lines at first and a few screens around what is shown: 700 companies scroll without gaps.
+      // A screen's worth of lines at first and a few screens around what is shown: the whole registry scrolls without gaps.
       {...(NATIVE ? { initialNumToRender: 12, maxToRenderPerBatch: 16, windowSize: 11 } : null)}
       style={{ flex: 1, backgroundColor: c.bg, marginTop: NATIVE ? 0 : insets.top }}
       contentContainerStyle={{ paddingTop: wide ? space.xxxl : NATIVE ? space.lg : space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg, width: '100%', maxWidth: maxContentWidth + (wide ? space.xxxl : space.lg) * 2, ...edge }}

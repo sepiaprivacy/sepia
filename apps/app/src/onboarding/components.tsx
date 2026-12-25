@@ -153,12 +153,12 @@ export function Option({ label, detail, icon, selected, onPress, multi, last }: 
     >
       {icon ? <Ionicons name={icon} size={20} color={selected ? c.ink : c.muted} /> : null}
       <View style={large ? { flex: 1 } : { display: 'contents' }}>
-      <Text style={{ flex: large ? undefined : 1, fontWeight: '500' }}>{label}</Text>
-      {detail ? (
-        <Text variant="micro" tone="faint" style={{ flexShrink: 1, textAlign: large ? 'left' : 'right' }}>
-          {detail}
-        </Text>
-      ) : null}
+        <Text style={{ flex: large ? undefined : 1, fontWeight: '500' }}>{label}</Text>
+        {detail ? (
+          <Text variant="micro" tone="faint" style={{ flexShrink: 1, textAlign: large ? 'left' : 'right' }}>
+            {detail}
+          </Text>
+        ) : null}
       </View>
       {/* A long list of places reads better without sixty empty circles: a single choice is marked once it is made. */}
       {multi || selected ? <ChoiceMark on={selected} multi={multi} /> : null}

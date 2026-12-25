@@ -81,6 +81,9 @@ describe('an answer on a phone', () => {
 it('on the web an answer is sent at once, as before', async () => {
   const box = createOutbox(0)
   const send = vi.fn(async () => 'sent')
-  await expect(box.hold('t1', 'Yes', send)).resolves.toBe('sent')
+  const done = box.hold('t1', 'Yes', send)
+  // The card stays where it is while it is sent, with its own sign of progress and room for an error.
+  expect(box.state().answers.size).toBe(0)
+  await expect(done).resolves.toBe('sent')
   expect(send).toHaveBeenCalledTimes(1)
 })

@@ -64,8 +64,9 @@ export function createOutbox(holdMs: number) {
   return {
     /** Holds `answer` back, then sends it. Rejects with Undone when it was taken back, else as `send` does. */
     hold<T>(id: string, answer: string, send: () => Promise<T>): Promise<T> {
+      // The web: nothing waits and nothing is hidden. The card shows its own progress and its own error.
+      if (holdMs <= 0) return Promise.resolve().then(send)
       failed.delete(id)
-      if (holdMs <= 0) return run(id, answer, send)
       waiting.get(id)?.settle(false)
       return new Promise<T>((resolve, reject) => {
         const settle = (yes: boolean) => {
