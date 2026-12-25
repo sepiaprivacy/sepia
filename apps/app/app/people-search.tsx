@@ -117,7 +117,7 @@ export default function PeopleSearchScreen() {
           {d ? (
             <>
               {noPlan ? (
-                <Notice action={<Button label={billing.byCode ? 'Use a code' : 'See plans'} size="sm" variant="secondary" onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />}>
+                <Notice action={billing.shut ? undefined : <Button label={billing.byCode ? 'Use a code' : 'See plans'} size="sm" variant="secondary" onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />}>
                   This is the free audit: Sepia searches and shows what it finds. It does not ask a site to remove anything without a plan.
                 </Notice>
               ) : null}

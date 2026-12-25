@@ -91,8 +91,14 @@ export function tooManyMaybes(d: Pick<PeopleSearchReport, 'sites'>, hints: Searc
 /** Where a plan is offered while there is no store: the one line about it, everywhere the same (the site says it too). */
 export const NOT_FOR_SALE = 'Plans cannot be bought yet. A code unlocks removal, free, for a set time.'
 
-/** A plan from a code: that it is free, until when, and what happens then. */
-export const codePlanLine = (s: Pick<BillingStatus, 'expiresAt'>): string => `Free until ${longDate(s.expiresAt)}, from your code. It ends on that day. It does not renew, and nothing is charged.`
+/** The same line in an app that can neither sell a plan nor take a code (an iPhone before its store is set up). */
+export const NOT_IN_THIS_APP = 'Removal needs a plan, and plans are not in this app yet. The audit stays free.'
+
+/**
+ * A plan from a code: that it is free, until when, and what happens then. `named`: say that it came from a code, which
+ * the iPhone app does not (src/billing/rules.ts).
+ */
+export const codePlanLine = (s: Pick<BillingStatus, 'expiresAt'>, named = true): string => `Free until ${longDate(s.expiresAt)}${named ? ', from your code' : ''}. It ends on that day. It does not renew, and nothing is charged.`
 
 /**
  * On Home while the operator holds all letters. The one place that explains it; other screens only promise nothing.

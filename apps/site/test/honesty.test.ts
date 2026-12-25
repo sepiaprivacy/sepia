@@ -668,8 +668,12 @@ describe('an access code and held letters, in the app', () => {
 
   it('no plan is offered for sale when the API has none to sell: the store is not even contacted', () => {
     const b = read('apps/app/src/billing/useBilling.ts')
-    expect(b).toMatch(/bindBilling\(\{ mode: signedIn && status\.data\?\.forSale \? status\.data\.mode : 'beta'/)
-    expect(b).toMatch(/live: status\.data\?\.mode === 'live' && status\.data\.forSale && kind !== 'beta'/)
+    expect(b).toMatch(/const enforced = status\.data\?\.mode === 'live'\n/)
+    expect(b).toMatch(/const sellsHere = enforced && status\.data!\.forSale && storeAvailable\n/)
+    expect(b).toMatch(/bindBilling\(\{ mode: signedIn && sellsHere \? 'live' : 'beta'/)
+    expect(b).toMatch(/const live = sellsHere && kind !== 'beta'\n/)
+    // And only by a screen that shows plans: looking at the audit makes nobody known to a store.
+    expect(b).toMatch(/if \(store && status\.data\) bind\(\)/)
   })
 
   it('explains on Home, and nowhere else, that letters have not started', () => {

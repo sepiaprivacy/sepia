@@ -173,10 +173,50 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
   it('an expiration ends a plan; a new purchase on another platform brings it back', async () => {
     await send(event(carol.id, 'INITIAL_PURCHASE', { product_id: 'sepia_yearly', entitlement_ids: ['sepia'], store: 'RC_BILLING', environment: 'PRODUCTION' }))
     expect(await status(carol)).toMatchObject({ plan: 'sepia', source: 'web', sandbox: false, removal: true })
-    await send(event(carol.id, 'EXPIRATION', { product_id: 'sepia_yearly', entitlement_ids: ['sepia'], expiration_reason: 'UNSUBSCRIBE' }))
+    await send(event(carol.id, 'EXPIRATION', { product_id: 'sepia_yearly', entitlement_ids: ['sepia'], store: 'RC_BILLING', environment: 'PRODUCTION', expiration_reason: 'UNSUBSCRIBE' }))
     expect(await status(carol)).toMatchObject({ plan: 'free', status: 'expired', removal: false })
     await send(event(carol.id, 'INITIAL_PURCHASE', { product_id: 'sepia:monthly', entitlement_ids: ['sepia'], store: 'PLAY_STORE' }))
     expect(await status(carol)).toMatchObject({ plan: 'sepia', period: 'monthly', source: 'play_store', removal: true })
+  })
+
+  it('the notices of one failed payment, all at once: the plan stays, and the person is told once', async () => {
+    const eve = await signUp(h, 'eve@example.com')
+    await h.deps.store.updateCustomer(eve.id, { status: 'active', ...signed('Eve Lee') })
+    const now = Date.now()
+    const bill = { product_id: 'sepia_yearly', entitlement_ids: ['sepia'], expiration_at_ms: now - 1000 }
+    // It ran until a second ago.
+    await send(event(eve.id, 'INITIAL_PURCHASE', bill))
+    const kinds = async () => (await h.deps.store.listEvents(eve.id, {})).map((e) => e.kind).filter((k) => k.startsWith('plan_'))
+    // The cancellation first, then the notice with the grace period: RevenueCat does not promise an order.
+    await send(event(eve.id, 'CANCELLATION', { ...bill, cancel_reason: 'BILLING_ERROR' }))
+    expect(await kinds()).not.toContain('plan_ended')
+    const issue = event(eve.id, 'BILLING_ISSUE', { ...bill, grace_period_expiration_at_ms: now + 16 * DAY })
+    // The same delivery three times at the same moment.
+    expect((await Promise.all([send(issue), send(issue), send(issue)])).map((r) => r.outcome).sort()).toEqual(['applied', 'duplicate', 'duplicate'])
+    expect(await status(eve)).toMatchObject({ plan: 'sepia', status: 'billing_issue', removal: true })
+    // The grace period ran out: said once, whatever arrives together.
+    const over = { ...bill, expiration_reason: 'BILLING_ERROR' }
+    await Promise.all([send(event(eve.id, 'EXPIRATION', over)), send(event(eve.id, 'EXPIRATION', over))])
+    expect((await kinds()).filter((k) => k === 'plan_ended')).toHaveLength(1)
+    expect(h.mail.outbox.filter((m) => m.to === 'eve@example.com' && m.subject === 'Your plan with Sepia Privacy has ended')).toHaveLength(1)
+  })
+
+  it('a plan moved to another account by a restore: the one that lost it is told what happened', async () => {
+    const fay = await signUp(h, 'fay@example.com')
+    const gus = await signUp(h, 'gus@example.com')
+    const bought = event(fay.id, 'INITIAL_PURCHASE', { product_id: 'sepia_yearly', entitlement_ids: ['sepia'] })
+    await send(bought)
+    const transfer = (over: Partial<RevenueCatEvent>): RevenueCatEvent => ({ id: `evt_t${++seq}`, type: 'TRANSFER', event_timestamp_ms: Date.now() + ++seq, store: 'APP_STORE', environment: 'SANDBOX', transferred_from: [fay.id], transferred_to: [gus.id], ...over })
+    // About another store, about a test purchase that is not this one, or older than the plan: not this plan.
+    for (const over of [{ store: 'PLAY_STORE' }, { environment: 'PRODUCTION' }, { event_timestamp_ms: bought.event_timestamp_ms! - DAY }]) await send(transfer(over))
+    expect(await status(fay)).toMatchObject({ plan: 'sepia', removal: true })
+    expect(await send(transfer({}))).toMatchObject({ outcome: 'applied' })
+    expect(await status(fay)).toMatchObject({ plan: 'free', status: 'expired', removal: false })
+    expect((await h.deps.store.listEvents(fay.id, {})).some((e) => e.kind === 'plan_ended' && e.summary.startsWith('Your plan was moved to another Sepia account.'))).toBe(true)
+    const mail = h.mail.outbox.find((m) => m.to === 'fay@example.com' && m.subject === 'Your plan with Sepia Privacy was moved')!
+    expect(mail.text).toContain('Restore purchases')
+    // Who has it now is nobody else's business.
+    expect(mail.text).not.toContain('gus@')
   })
 
   it('account deletion removes the cached entitlement', async () => {
@@ -250,6 +290,26 @@ describe.skipIf(!DATABASE_URL)('billing reconcile from the RevenueCat REST API',
     const s = (await h.callAs<BillingStatus>(user.token, 'GET', '/api/billing/me')).json
     expect(s).toMatchObject({ plan: 'free', status: 'refunded', removal: false })
     expect((await h.deps.store.getEntitlement(user.id))?.refreshedAt).toEqual(expect.any(Number))
+  })
+
+  it('reads the account again after an event that names no product, and after a transfer on both sides', async () => {
+    const reads = async (body: unknown) => {
+      const n = calls.length
+      expect((await h.callAs(null, 'POST', '/api/billing/revenuecat', { event: body }, { authorization: AUTH })).status).toBe(200)
+      for (let i = 0; i < 50 && calls.length === n; i++) {
+        await h.deps.jobs.drain('billing-reconcile')
+        await new Promise((r) => setTimeout(r, 100))
+      }
+      await h.deps.jobs.drain('billing-reconcile')
+      return calls.slice(n).map((c) => decodeURIComponent(c.url.split('/').at(-1)!))
+    }
+    const exp = new Date(Date.now() + DAY).toISOString()
+    subscriber = { subscriber: { entitlements: { sepia: { expires_date: exp, product_identifier: 'sepia', product_plan_identifier: 'yearly' } }, subscriptions: { sepia: { expires_date: exp, store: 'play_store', is_sandbox: false, product_plan_identifier: 'yearly' } } } }
+    // A purchase the store could not confirm yet: this event has the account and nothing else.
+    expect(await reads({ id: 'evt_grant', type: 'TEMPORARY_ENTITLEMENT_GRANT', app_user_id: user.id, event_timestamp_ms: Date.now(), store: 'PLAY_STORE' })).toEqual([user.id])
+    expect((await h.callAs<BillingStatus>(user.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'sepia', period: 'yearly', source: 'play_store', removal: true })
+    const other = await signUp(h, 'hal@example.com')
+    expect((await reads({ id: 'evt_move', type: 'TRANSFER', event_timestamp_ms: Date.now(), transferred_from: [user.id], transferred_to: [other.id] })).sort()).toEqual([user.id, other.id].sort())
   })
 
   it('reports the billing service being down instead of guessing', async () => {

@@ -39,6 +39,11 @@ export const config = {
         : ('beta' as const),
   /** Mock only: letters are held for everyone, as when sign-ups open before letters start (`?held=1`). */
   mockHeld: process.env.EXPO_PUBLIC_MOCK_HELD === '1' || (typeof globalThis.location?.search === 'string' && globalThis.location.search.includes('held=1')),
+  /**
+   * Trying purchases on a simulator without a store account (apps/app/storekit/README.md): a stand-in for RevenueCat on
+   * this computer. Only an address on this computer is taken, and app.config.js refuses a build for people that has one.
+   */
+  storeProxy: /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(process.env.EXPO_PUBLIC_REVENUECAT_PROXY ?? '') ? process.env.EXPO_PUBLIC_REVENUECAT_PROXY! : null,
   scheme: 'sepiaprivacy',
   /** Refresh cadence for the dashboard while the app is in the foreground. */
   refreshMs: 30_000,

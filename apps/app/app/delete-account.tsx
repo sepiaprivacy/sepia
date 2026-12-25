@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { Platform } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { HouseholdMember } from '@sepia/contracts'
@@ -97,11 +98,11 @@ function DeleteOwnAccount() {
 
       {planBlocks ? (
         <Section title="Your subscription">
-          <Notice tone="warn" action={<Button label="Manage subscription" variant="secondary" size="sm" onPress={() => void b.manage()} style={{ alignSelf: 'flex-start' }} />}>
+          <Notice tone="warn" action={b.managing.button ? <Button label="Manage subscription" variant="secondary" size="sm" onPress={() => void b.manage()} style={{ alignSelf: 'flex-start' }} /> : undefined}>
             {plan && plan.plan !== 'free'
               ? `Your ${plan.plan === 'family' ? 'Sepia Family' : 'Sepia Privacy'} plan${plan.expiresAt ? ` renews on ${new Date(plan.expiresAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}` : ' is set to renew'}, billed through ${SOURCE_NAME[plan.source ?? 'other']}. `
               : 'Your plan is set to renew. '}
-            Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.
+            Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.{b.managing.text ? ` ${b.managing.text}` : ''}
           </Notice>
           <Checkbox checked={knowsPlanStays} onChange={setKnowsPlanStays} label="I understand my subscription is not canceled by deleting my account">
             <Text>I have canceled it, or I understand that it keeps renewing until I cancel it where I bought it.</Text>
@@ -236,7 +237,7 @@ function WhatStays() {
           "Requests already sent can't be unsent. Brokers keep their own record of the request, and data they already deleted stays deleted",
           'Encrypted database backups expire on their own within 30 days; until then they are never restored for one person',
           'An anonymous note that an account was deleted (when, and how many records), with nothing that identifies you',
-          ...(config.mode === 'self' ? [] : ['A subscription bought in the App Store, Google Play or on the web. Deleting your account does not cancel it: cancel it where you bought it']),
+          ...(config.mode === 'self' ? [] : [`${Platform.OS === 'web' ? 'A subscription bought in the App Store, Google Play or on the web' : 'A subscription'}. Deleting your account does not cancel it: cancel it where you bought it`]),
         ]}
       />
     </Section>

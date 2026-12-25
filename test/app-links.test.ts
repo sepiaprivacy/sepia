@@ -19,8 +19,8 @@ const served = (file: string, values: Record<string, string>) => {
 const matches = (component: string, path: string) => (component.endsWith('*') ? path.startsWith(component.slice(0, -1)) : path === component)
 
 describe('links that open the installed app', () => {
-  const apple = served('apple-app-site-association', { APPLE_TEAM_ID: 'ABCDE12345' }).applinks.details[0] as { appIDs: string[]; components: { '/': string }[] }
-  const listed = apple.components.map((c) => c['/'])
+  const apple = served('apple-app-site-association', { APPLE_TEAM_ID: 'ABCDE12345' }).applinks.details[0] as { appIDs: string[]; components: { '/': string; '?'?: Record<string, string>; exclude?: boolean }[] }
+  const listed = apple.components.filter((c) => !c.exclude).map((c) => c['/'])
 
   it('names our app on both platforms', () => {
     expect(apple.appIDs).toEqual([`ABCDE12345.${expo.ios.bundleIdentifier}`])
@@ -34,6 +34,13 @@ describe('links that open the installed app', () => {
     expect(filter.autoVerify).toBe(true)
     expect(filter.data.map((d) => d.pathPrefix)).toEqual([...APP_LINK_PATHS])
     expect(new Set(filter.data.map((d) => `applinks:${d.host}`))).toEqual(new Set(expo.ios.associatedDomains))
+  })
+
+  it('leaves a link with an access code in the browser on an iPhone, where the app may not take one', () => {
+    // The first component that matches decides, so this one has to be the first, and it has to match every page.
+    // https://developer.apple.com/documentation/bundleresources/applinks
+    expect(apple.components[0]).toEqual({ '/': '*', '?': { code: '*' }, exclude: true })
+    expect(apple.components.filter((c) => c.exclude)).toHaveLength(1)
   })
 
   it('leads to a page the app has', () => {

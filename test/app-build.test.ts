@@ -30,6 +30,12 @@ describe('app.config.js', () => {
       expect(() => build({ ...env, EXPO_PUBLIC_API_URL: 'http://localhost:8787' })).toThrow(/EXPO_PUBLIC_API_URL/)
       expect(() => build({ ...env, EXPO_PUBLIC_API_MOCK: '1' })).toThrow(/API_MOCK/)
       expect(() => build({ ...env, EXPO_PUBLIC_MODE: 'self' })).toThrow(/MODE/)
+      // Purchases: the store apps' own public keys, and never the stand-in used on a simulator.
+      const keys = { EXPO_PUBLIC_REVENUECAT_IOS_KEY: 'appl_x', EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: 'goog_x' }
+      expect(() => build({ ...env, ...keys, EXPO_PUBLIC_REVENUECAT_PROXY: '' })).not.toThrow()
+      expect(() => build({ ...env, EXPO_PUBLIC_REVENUECAT_PROXY: 'http://localhost:8799' })).toThrow(/PROXY/)
+      expect(() => build({ ...env, ...keys, EXPO_PUBLIC_REVENUECAT_PROXY: '', EXPO_PUBLIC_REVENUECAT_IOS_KEY: 'test_x' })).toThrow(/IOS_KEY must be/)
+      expect(() => build({ ...env, ...keys, EXPO_PUBLIC_REVENUECAT_PROXY: '', EXPO_PUBLIC_REVENUECAT_IOS_KEY: 'appl_x', EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: 'appl_x' })).toThrow(/ANDROID_KEY must be/)
       vi.unstubAllEnvs()
     }
   })

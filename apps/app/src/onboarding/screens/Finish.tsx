@@ -4,13 +4,17 @@ import { router } from 'expo-router'
 import { FEATURES } from '@sepia/brand'
 import { useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
-import { ArrowLink, Notice } from '../../components/ui'
-import { billablePlans, billing, shortPrice, type BillablePlanId } from '../../billing'
+import { ArrowLink, Button, Notice } from '../../components/ui'
+import { billablePlans, shortPrice, type BillablePlanId } from '../../billing'
 import { CodeField } from '../../billing/CodeField'
-import { useBilling } from '../../billing/useBilling'
+import { PLAN_NAME } from '../../billing/offer'
+import type { Outcome } from '../../billing/purchase'
+import { rules } from '../../billing/rules'
+import { SaleTerms } from '../../billing/SaleTerms'
+import { sourceHere, SOURCE_NAME, useBilling } from '../../billing/useBilling'
 import { config } from '../../lib/config'
 import { firstName } from '../../lib/format'
-import { codePlanLine, forWhom, NOT_FOR_SALE } from '../../lib/words'
+import { codePlanLine, forWhom, NOT_FOR_SALE, NOT_IN_THIS_APP } from '../../lib/words'
 import { haptics } from '../../lib/haptics'
 import { enablePush, pushAvailable } from '../../lib/push'
 import { useTheme } from '../../theme/ThemeProvider'
@@ -136,9 +140,10 @@ function highlights(id: BillablePlanId, beta: boolean): string[] {
  */
 export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; onAuditOnly: () => void }) {
   const { c } = useTheme()
-  const { plans, status, live, byCode, sync } = useBilling()
+  const { plans, status, live, byCode, shut, unreachable, loading, retry, buy, restore } = useBilling({ store: true })
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<Pick<Outcome, 'tone' | 'text'> | null>(null)
+  const [restoring, setRestoring] = useState(false)
   // A code in the field: using it is the main thing on the screen, and going on without it the other one.
   const [codeTyped, setCodeTyped] = useState(false)
   // What the server enforces decides the wording, not whether this build happens to have a store key.
@@ -147,10 +152,10 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   const cannotBuy = !beta && !live
   const chosen = cannotBuy ? 'free' : (ctl.data.plan ?? 'sepia')
   const plan = plans.find((p) => p.id === chosen)
-  const offered = plans.filter((p) => !cannotBuy || p.id === 'free')
+  const offered = plans.filter((p) => p.id === 'free' || beta || (live && (rules.publishedPrices || p.yearly)))
   // A plan is on already: a code used at sign-up or right here, or a plan bought before. Nothing is left to choose.
   if (status && !beta && status.plan !== 'free') {
-    const name = status.plan === 'family' ? 'Sepia Family' : 'Sepia Privacy'
+    const name = PLAN_NAME[status.plan]
     return (
       <Step
         footer={
@@ -166,7 +171,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
         <Guide pose="proud" />
         <View style={{ gap: space.md }}>
           <Headline text={`${name} is on.`} />
-          <Lead>{status.source === 'code' ? codePlanLine(status) : 'Removal is part of your plan.'}</Lead>
+          <Lead>{status.source === 'code' ? codePlanLine(status, rules.codes) : 'Removal is part of your plan.'}</Lead>
         </View>
         <Text variant="callout" tone="muted">
           Next you choose what the letters say and sign that Sepia may send them. Nothing goes out until you approve it.
@@ -174,14 +179,14 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
       </Step>
     )
   }
-  const note =
+  const about =
     chosen === 'family'
       ? "Next, you'll name your household and invite the people you live with."
       : chosen !== 'free'
         ? null
         : beta
           ? 'During the beta every plan includes removal, this one too. You can change plans in Settings.'
-          : byCode
+          : byCode || shut
             ? null
             : 'The free audit searches and reports. Nothing is sent to anyone. You can start removal later from Settings or your dashboard.'
   return (
@@ -195,21 +200,21 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           onPress={async () => {
             if (!plan) return
             setBusy(true)
-            setError(null)
+            setNote(null)
             try {
               // With plans enforced, the free audit sends nothing: there is nothing more to set up.
               if (plan.id === 'free' && !beta) {
                 ctl.update({ plan: 'free' })
                 return onAuditOnly()
               }
-              const res = await billing.purchase(plan.id)
-              if (res.ok && !beta && plan.id !== 'free') await sync().catch(() => null)
-              if (res.ok) {
+              // In the beta nothing is bought. A plan that is not on yet (waiting for an approval) stays on this page.
+              const out = beta || plan.id === 'free' ? { on: true as const } : await buy(plan.id)
+              if (out?.on) {
                 ctl.update({ plan: plan.id })
                 ctl.next()
-              } else if (!res.cancelled) setError(res.message ?? 'The purchase did not go through.')
+              } else setNote(out)
             } catch (e) {
-              setError(e instanceof Error ? e.message : 'The purchase did not go through.')
+              setNote({ tone: 'danger', text: e instanceof Error ? e.message : 'The purchase did not go through.' })
             } finally {
               setBusy(false)
             }
@@ -218,23 +223,27 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
       }
     >
       <View style={{ gap: space.md }}>
-        <Headline text={byCode ? 'Removal needs a plan.' : 'Choose your plan.'} />
-        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : byCode ? `${NOT_FOR_SALE} The audit stays free.` : 'Removal needs a plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
+        <Headline text={byCode || shut ? 'Removal needs a plan.' : 'Choose your plan.'} />
+        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : byCode ? `${NOT_FOR_SALE} The audit stays free.` : shut ? NOT_IN_THIS_APP : 'Removal needs a plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
       </View>
       {byCode ? (
         <CodeField onTyped={setCodeTyped} />
-      ) : cannotBuy ? (
+      ) : unreachable ? (
+        <Notice tone="warn" action={<Button label="Try again" size="sm" variant="secondary" onPress={retry} style={{ alignSelf: 'flex-start' }} />}>
+          The prices could not be read from {SOURCE_NAME[sourceHere()]}. You can keep the free audit, and choose a plan later from Settings.
+        </Notice>
+      ) : cannotBuy && !shut && !loading ? (
         <Notice tone="warn">
           Plans cannot be bought on this device yet. You can keep the free audit, and choose a plan later from Settings on a device that can.
         </Notice>
       ) : null}
       {byCode ? (
         <PlansAhead />
-      ) : (
+      ) : shut ? null : (
         <View role="radiogroup" accessibilityLabel="Plans" style={{ borderWidth: 1, borderColor: c.lineStrong, borderRadius: radius.lg, overflow: 'hidden' }}>
           {offered.map((p, i) => {
             const on = p.id === chosen
-            const price = !beta && p.yearly ? `${shortPrice(p.yearly.price)}/year` : p.price
+            const price = !beta && p.yearly ? `${shortPrice(p.yearly.price)}/year` : rules.publishedPrices || p.id === 'free' ? p.price : ''
             const was = beta && p.id !== 'free'
             return (
               <Pressable
@@ -242,7 +251,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                 role="radio"
                 aria-checked={on}
                 accessibilityState={{ selected: on }}
-                accessibilityLabel={`${p.name}, ${p.price}, ${p.priceNow ?? ''}. ${p.tagline}`}
+                accessibilityLabel={`${p.name}, ${price ? `${price}, ` : ''}${p.priceNow ?? ''}. ${p.tagline}`}
                 onPress={() => {
                   haptics.select()
                   ctl.update({ plan: p.id })
@@ -260,7 +269,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                   <Text variant="headline" role={undefined} style={{ flex: 1 }}>
                     {p.name}
                   </Text>
-                  <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was ? `Normally ${p.price}` : (p.priceNow ?? p.price)}>
+                  <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was && price ? `Normally ${price}` : (p.priceNow ?? price)}>
                     {price}
                   </Text>
                 </View>
@@ -290,13 +299,34 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           })}
         </View>
       )}
-      {note ? (
+      {about ? (
         <Text variant="callout" tone="muted">
-          {note}
+          {about}
         </Text>
       ) : null}
-      {error ? <Notice tone="danger">{error}</Notice> : null}
-      <ArrowLink label="Compare every feature" onPress={() => router.push('/pricing')} />
+      {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
+      {live && !cannotBuy ? (
+        <>
+          <SaleTerms />
+          <Button
+            label="Restore purchases"
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            loading={restoring}
+            onPress={() => {
+              setRestoring(true)
+              setNote(null)
+              restore()
+                .then(setNote)
+                .catch((e: unknown) => setNote({ tone: 'danger', text: e instanceof Error ? e.message : 'Nothing was restored.' }))
+                .finally(() => setRestoring(false))
+            }}
+            style={{ alignSelf: 'flex-start' }}
+          />
+        </>
+      ) : null}
+      {shut ? null : <ArrowLink label="Compare every feature" onPress={() => router.push('/pricing')} />}
     </Step>
   )
 }
@@ -311,7 +341,7 @@ function PlansAhead() {
           <Fact key={id} k={p.name}>
             <Text variant="callout">{p.tagline}</Text>
             <Text variant="callout" tone="muted">
-              {p.price.replace('/year', ' per year')}. {forWhom(p)}.
+              {rules.publishedPrices ? `${p.price.replace('/year', ' per year')}. ` : ''}{forWhom(p)}.
             </Text>
           </Fact>
         )

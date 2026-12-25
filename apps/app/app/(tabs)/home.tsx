@@ -17,7 +17,7 @@ import { FamilyCard } from '../../src/family/FamilyCard'
 import { useDependentName, useProfile } from '../../src/profile/ProfileProvider'
 import { ProfileSwitcher } from '../../src/profile/ProfileSwitcher'
 import { dayLabel, firstName, GROUPS, longDate, nf, shortDate, time } from '../../src/lib/format'
-import { AUDIT_ONLY_NOTE, codeFailed, lettersHeld, needsYouNote, NOT_FOR_SALE, peopleSearchLine } from '../../src/lib/words'
+import { AUDIT_ONLY_NOTE, codeFailed, lettersHeld, needsYouNote, NOT_FOR_SALE, NOT_IN_THIS_APP, peopleSearchLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
@@ -93,9 +93,10 @@ export default function Home() {
       {noPlan ? (
         <Section title="You are on the free audit">
           <Text tone="muted">
-            Sepia searches people-search sites and shows what it finds. With a plan it also asks the sites and the data brokers to delete {activeId ? 'their' : 'your'} data{t && t.queued ? `: ${nf(t.queued)} requests are queued for that` : ''}. {code?.error ? codeFailed(code.error) : billing.byCode ? NOT_FOR_SALE : ''}
+            Sepia searches people-search sites and shows what it finds. With a plan it also asks the sites and the data brokers to delete {activeId ? 'their' : 'your'} data{t && t.queued ? `: ${nf(t.queued)} requests are queued for that` : ''}. {code?.error ? codeFailed(code.error) : billing.byCode ? NOT_FOR_SALE : billing.shut ? NOT_IN_THIS_APP : ''}
           </Text>
-          <Button label={billing.byCode ? 'Use a code' : 'See plans'} variant={billing.byCode ? 'secondary' : 'primary'} onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />
+          {/* No button where there is nothing to do: plans cannot be had in this app yet. */}
+          {billing.shut ? null : <Button label={billing.byCode ? 'Use a code' : 'See plans'} variant={billing.byCode ? 'secondary' : 'primary'} onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />}
         </Section>
       ) : null}
 

@@ -10,6 +10,7 @@ import { QueryProvider } from '../src/api/QueryProvider'
 import { forgetEarlierInstall, SessionProvider, useSession } from '../src/auth/session'
 import { CodeSync } from '../src/auth/CodeSync'
 import { SignupConsentSync } from '../src/auth/SignupConsentSync'
+import { BillingSync } from '../src/billing/BillingSync'
 import { ConfirmProvider } from '../src/components/Confirm'
 import { UpdateGate } from '../src/components/UpdateApp'
 import { BackBar, Rail } from '../src/components/Nav'
@@ -125,6 +126,7 @@ function Root() {
             <SignupConsentSync />
             <CodeSync />
             {Platform.OS === 'web' ? null : <AlertTaps />}
+            {Platform.OS === 'web' ? null : <BillingSync />}
             <UpdateGate>
               <Navigator />
             </UpdateGate>

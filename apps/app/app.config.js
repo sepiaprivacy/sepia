@@ -9,6 +9,10 @@ module.exports = ({ config }) => {
     if (!env.EXPO_PUBLIC_API_URL?.startsWith('https://')) throw new Error(`EXPO_PUBLIC_API_URL must be an https address in a ${env.EAS_BUILD_PROFILE} build`)
     if (env.EXPO_PUBLIC_MODE !== 'cloud') throw new Error(`EXPO_PUBLIC_MODE must be cloud in a ${env.EAS_BUILD_PROFILE} build`)
     if (env.EXPO_PUBLIC_API_MOCK || env.EXPO_PUBLIC_SELF_TOKEN) throw new Error(`EXPO_PUBLIC_API_MOCK and EXPO_PUBLIC_SELF_TOKEN must not be set in a ${env.EAS_BUILD_PROFILE} build`)
+    if (env.EXPO_PUBLIC_REVENUECAT_PROXY) throw new Error(`EXPO_PUBLIC_REVENUECAT_PROXY must not be set in a ${env.EAS_BUILD_PROFILE} build`)
+    // RevenueCat's Test Store key (test_) sells nothing real, and the SDK stops a release build that has one.
+    // https://www.revenuecat.com/docs/test-and-launch/launch-checklist
+    for (const [name, prefix] of [['EXPO_PUBLIC_REVENUECAT_IOS_KEY', 'appl_'], ['EXPO_PUBLIC_REVENUECAT_ANDROID_KEY', 'goog_']]) if (env[name] && !env[name].startsWith(prefix)) throw new Error(`${name} must be the public key of the store app, which starts with ${prefix}`)
   }
   return env.EAS_PROJECT_ID ? { ...config, extra: { ...config.extra, eas: { projectId: env.EAS_PROJECT_ID } } } : config
 }

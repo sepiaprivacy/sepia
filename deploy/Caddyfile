@@ -40,7 +40,7 @@
 	}
 	handle @apple {
 		header Content-Type application/json
-		respond `{"applinks":{"details":[{"appIDs":["{$APPLE_TEAM_ID:}.com.sepiaprivacy.app"],"components":[{"/":"/auth/open"},{"/":"/register"},{"/":"/invite"},{"/":"/home"},{"/":"/request*"},{"/":"/activity"},{"/":"/settings"},{"/":"/task/*"},{"/":"/people-search"},{"/":"/mailbox"},{"/":"/message/*"},{"/":"/plan"},{"/":"/family"},{"/":"/authorization"}]}]}}` 200
+		respond `{"applinks":{"details":[{"appIDs":["{$APPLE_TEAM_ID:}.com.sepiaprivacy.app"],"components":[{"/":"*","?":{"code":"*"},"exclude":true},{"/":"/auth/open"},{"/":"/register"},{"/":"/invite"},{"/":"/home"},{"/":"/request*"},{"/":"/activity"},{"/":"/settings"},{"/":"/task/*"},{"/":"/people-search"},{"/":"/mailbox"},{"/":"/message/*"},{"/":"/plan"},{"/":"/family"},{"/":"/authorization"}]}]}}` 200
 	}
 	@google {
 		path /.well-known/assetlinks.json
