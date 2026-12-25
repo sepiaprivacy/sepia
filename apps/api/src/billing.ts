@@ -25,6 +25,7 @@ import { ENTITLEMENTS, productPlan, RevenueCatSubscriber, RevenueCatWebhook, typ
 import type { AccessGrantRecord, AppStore, EntitlementInput, EntitlementRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { listed, type Env } from './env.ts'
+import { isReviewLogin } from './review-ids.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
@@ -250,7 +251,8 @@ type BillingDeps = { env: Pick<Env, 'mode' | 'auditOnly' | 'billingMode' | 'bill
  * BILLING_SANDBOX is on (dev, staging) and for the accounts in BILLING_SANDBOX_ALLOW (App Review buys in the sandbox).
  */
 export async function counted<E extends Pick<EntitlementInput, 'sandbox'>>(deps: BillingDeps, userId: string, e: E | null): Promise<E | null> {
-  if (!e || !e.sandbox || deps.env.billingSandbox) return e
+  // The store reviewers' demo account buys in the sandbox like App Review does; it can do no real work, so that costs nothing.
+  if (!e || !e.sandbox || deps.env.billingSandbox || isReviewLogin(userId)) return e
   if (!deps.env.billingSandboxAllow.length) return null
   const email = (await deps.store.getUser(userId))?.email
   return email && listed(email, deps.env.billingSandboxAllow) ? e : null

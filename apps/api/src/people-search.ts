@@ -9,7 +9,7 @@
 // its link → a later scan reads the listing's own page; only when that page no longer shows the person is the listing
 // called removed, and a removed listing that returns is opened again.
 
-import { auditFacts, getSite, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
+import { auditFacts, optOutAutomatable, optOutTarget, peopleSearchSites, searchable, siteNeeds, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { AWAITING_MAIL, browserModelConfigured, checkScanBudget, handoffTask, NEEDS_LABEL, noteBudgetStop, noteScanShare, OPT_OUT_DUE, OPT_OUT_ROUNDS, PEOPLE_SEARCH_TURN_NOTE, PS_REF_PREFIX, readConfig, researchListings, searchVariants, splitName } from '@sepia/agent'
 import {
   ConfirmListingInput,
@@ -36,6 +36,8 @@ import { TURN_ON_REMOVAL } from './audit-only.ts'
 import { removalAccess } from './billing.ts'
 import { allowOtherNames, allowRemoval, allowSearch, type Refusal } from './identity.ts'
 import { listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
+import { isReviewProfile } from './review-ids.ts'
+import { getSite, sitesOf } from './sites.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
@@ -251,6 +253,8 @@ async function matchProfileFor(deps: Deps, userId: string, given?: SearchHintsIn
  * many names searched).
  */
 export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger, siteIds?: string[]): Promise<string | null> {
+  // The store reviewers' demo account is never searched for (review.ts).
+  if (isReviewProfile(userId)) return null
   if (!(await allowSearch(deps, userId)).ok) return null
   const mode = await deps.store.peopleSearchMode(userId)
   const audit = trigger === 'audit' || !(await scanMayUseAi(deps, userId))
@@ -1207,7 +1211,7 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
 
   // The last scan was the free audit, and a plan has started since: the full scan comes with the next daily run.
   const fullScanComes = scan?.trigger === 'audit' && (await removalAccess(deps, userId)).removal && (await scanMayUseAi(deps, userId, { quiet: true }))
-  const sites: PeopleSearchSiteRow[] = peopleSearchSites
+  const sites: PeopleSearchSiteRow[] = sitesOf(userId)
     .filter((s) => s.active)
     .map((site) => {
       const r = resultBySite.get(site.id)

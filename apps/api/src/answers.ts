@@ -30,6 +30,7 @@ import { mayAct } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { applyComplaintAnswer } from './complaints.ts'
 import { withApproved } from './inbound.ts'
+import { DEMO_REFUSAL, isReviewProfile } from './review-ids.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -90,7 +91,7 @@ export async function answerStartsWork(deps: Deps, userId: string, task: Pick<Ta
 }
 
 export interface WorkRefusal {
-  error: 'authorization_required' | 'paused' | 'no_plan' | 'audit_only' | 'letters_held'
+  error: 'authorization_required' | 'paused' | 'no_plan' | 'audit_only' | 'letters_held' | 'demo_account'
   message: string
 }
 
@@ -104,6 +105,7 @@ export const LETTERS_HELD: WorkRefusal = { error: 'letters_held', message: 'Lett
  */
 export async function workRefusal(deps: Deps, profileId: string): Promise<WorkRefusal | null> {
   if (deps.env.auditOnly) return AUDIT_ONLY_REFUSAL
+  if (isReviewProfile(profileId)) return DEMO_REFUSAL
   const customer = await deps.store.getCustomer(profileId)
   if (!customer || !mayAct(deps, customer)) {
     const message = customer?.authorizationRevokedAt != null ? 'The authorization was withdrawn, so nothing is sent in your name. Sign a new one in Settings, then answer again.' : 'Nothing is sent in your name before the authorization is signed. Sign it, then answer again.'

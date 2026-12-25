@@ -6,7 +6,6 @@
 // and one plain sentence per answer. Answers are applied by answers.ts (letters) and people-search.ts (listings).
 
 import { isPeopleSearchRef, linksIn, PS_REF_PREFIX } from '@sepia/agent'
-import { getSite } from '@sepia/broker-data/people-search'
 import { LISTING_ANSWERS, type MessageDetail, type MessageRow, type Task } from '@sepia/contracts'
 import { law, shortName, type JurisdictionId, type Request } from '@sepia/core'
 import type { StoredMessage } from '@sepia/db'
@@ -18,6 +17,7 @@ import { mayAct, withdrawn } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
 import { awaitsApproval, optOutsAwaitingApproval } from './people-search.ts'
+import { getSite } from './sites.ts'
 import type { Vars } from './tenancy.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
