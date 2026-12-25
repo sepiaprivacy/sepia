@@ -214,11 +214,27 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
   put it away. `Screen`, `AuthShell` and the setup steps have both. React Native's `KeyboardAvoidingView` measures from the
   parent and leaves the button covered under a header.
 - **Text fields:** use `Input` (or `Field`, `SignatureLine`), never `TextInput`. See the comment there.
-- **Dialogs:** use `useConfirm` or `Overlay`: a pressable around a dialog hides its buttons from VoiceOver.
+- **Scrolling pages:** `Screen` or `PageScroll` inside a `KeyboardSafe`. They give the field somebody types in room for its help
+  line, put the title into the bar once it has scrolled away, and go back to the top when the open tab is pressed again.
+- **Dialogs:** use `useConfirm`, `Overlay` or `BottomSheet`: a pressable around a dialog hides its buttons from VoiceOver.
 - **Links:** our own pages open over the app; anybody else's in the phone's browser, after saying where they lead.
 - **Without a connection** a page says so and offers to try again. It loads by itself when the connection or the app is back.
 - **An old version:** the app sends `x-sepia-app: ios/1.0.0+12` with every call. Below `APP_MIN_VERSION_IOS` or `_ANDROID` the
   API answers 426 and the app shows "Update the app to go on." (`apps/api/src/app-version.ts`, `src/lib/version.ts`).
+- **Home** answers two questions on the first screen: what was done, then what needs you, one line per question. Each opens its
+  own page, with every choice and what follows. The counts come after. The web keeps its own order (`phone` in `useLayout`).
+- **Answers wait five seconds** (`src/lib/undo.ts`), and "Undo" takes one back before anybody is told. Leaving the app, opening
+  another profile or signing out sends them at once. One that could not be sent opens the question again and says so.
+- **Text size:** text follows the system up to 2.2 times (titles 1.8). From 1.5 (`large` in `useLayout`) labels and values stand
+  one above the other. Look at new pages with
+  `xcrun simctl ui booted content_size accessibility-extra-extra-extra-large`, on the smallest phone too (`--device "iPhone SE (3rd generation)"`).
+- **VoiceOver** reads words, not what is drawn: `<Text variant="micro">` turns "DUE IN 7D →" into "due in 7 days"
+  (`src/lib/speak.ts`). Give a line that is pressed as a whole one label.
+- **Haptics** for a changed value and for something sent, never for a plain press (`src/lib/haptics.ts`).
+- **Reduce Motion:** pages fade instead of sliding.
+- **What was typed** and not saved stays while the app is open (`src/lib/drafts.ts`), in memory only.
+- **An alert about somebody you manage** opens their profile first (`src/lib/alert-target.ts`).
+- **Only for phones:** `NATIVE` (`src/lib/platform.ts`) keeps what a phone needs out of the web app, which must not change with it.
 - **Alerts** are asked for in two places only, the end of setup and Settings, each after saying what they are.
 - **Exports** are deleted from the phone when the share sheet closes.
 

@@ -14,6 +14,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   have not been made yet. For a hosted service, new settings, all optional: `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256`,
   `APP_MIN_VERSION_IOS`, `APP_MIN_VERSION_ANDROID`, `APP_STORE_URL`, `PLAY_STORE_URL`. See
   [docs/deploy.md](docs/deploy.md#the-phone-apps).
+- **The phone app is at home on a phone.** Home answers first what was done and what needs you. An answer can be taken back for
+  five seconds. Text at the largest accessibility sizes fits, VoiceOver reads words instead of capitals, and a tap on an alert
+  about a family member opens their profile. The web app is unchanged.
 - **Access codes: a plan free for a set time, with no store.** `pnpm --filter @sepia/api codes create | list | disable |
   revoke`. A person enters the code at sign-up (or opens its link), in setup, on Pricing or on Your plan. Only for a
   service you host for others (`BILLING_MODE=live`); there are no plans when you run Sepia for yourself. New settings:
