@@ -1,0 +1,59 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+		C0000000000000000000000A /* Capture.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = Capture.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0000000000000000000000B /* Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Tests; sourceTree = "<group>"; };
+		C00000000000000000000001 = {isa = PBXGroup; children = (C0000000000000000000000B, C0000000000000000000000C); sourceTree = "<group>"; };
+		C0000000000000000000000C /* Products */ = {isa = PBXGroup; children = (C0000000000000000000000A); name = Products; sourceTree = "<group>"; };
+		C00000000000000000000002 /* Capture */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C00000000000000000000004;
+			buildPhases = (C00000000000000000000006);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (C0000000000000000000000B);
+			name = Capture;
+			productName = Capture;
+			productReference = C0000000000000000000000A;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		C00000000000000000000003 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {LastUpgradeCheck = 2600; };
+			buildConfigurationList = C00000000000000000000005;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base);
+			mainGroup = C00000000000000000000001;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C0000000000000000000000C;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (C00000000000000000000002);
+		};
+		C00000000000000000000006 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000007 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.sepiaprivacy.capture;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		C00000000000000000000008 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 17.0; SDKROOT = iphoneos; ONLY_ACTIVE_ARCH = YES; ENABLE_TESTABILITY = YES; GCC_OPTIMIZATION_LEVEL = 0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+		C00000000000000000000004 = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000007); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		C00000000000000000000005 = {isa = XCConfigurationList; buildConfigurations = (C00000000000000000000008); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+	};
+	rootObject = C00000000000000000000003 /* Project object */;
+}

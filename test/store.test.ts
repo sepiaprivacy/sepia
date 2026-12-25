@@ -11,6 +11,7 @@ import { fieldSites } from '../packages/broker-data/src/people-search.ts'
 import { encrypted, notEncrypted, recipients } from '../apps/site/src/lib/security'
 import { AGREE_TO_SHARE, AI_SHARING } from '../apps/app/src/lib/sharing.ts'
 import { privacyAnswers, readPrivacy } from '../apps/app/scripts/store-privacy.mjs'
+import { LINES } from '../apps/app/store/screenshots/frame.mjs'
 
 const APP = join(import.meta.dirname, '../apps/app')
 const REPO = join(import.meta.dirname, '..')
@@ -216,5 +217,41 @@ describe('the listing', () => {
     expect(config().apple.copyright).toMatch(/^20\d\d value of PUBLIC_LEGAL_ENTITY$/)
     // And none of it is in the files.
     for (const text of everyWord) expect(text).not.toMatch(/[2-9A-Z]{5}-[2-9A-Z]{5}-|\+1\d{10}/)
+  })
+})
+
+describe('the pictures', () => {
+  /** Width, height and whether anything can be transparent, from the PNG's own header. */
+  const png = (path: string) => {
+    const b = readFileSync(join(STORE, 'screenshots', path))
+    const colour = b[25]!
+    return { width: b.readUInt32BE(16), height: b.readUInt32BE(20), bytes: b.length, alpha: colour === 4 || colour === 6 || b.includes('tRNS') }
+  }
+
+  it('are there at every size, one for each line, without transparency', () => {
+    for (const dir of ['ios/1320x2868', 'ios/1206x2622', 'android/1080x2340']) {
+      const files = readdirSync(join(STORE, 'screenshots', dir)).filter((f) => f.endsWith('.png'))
+      expect(files, dir).toEqual((LINES as [string, string][]).map(([name], i) => `0${i + 1}-${name}.png`))
+      for (const f of files) {
+        const p = png(`${dir}/${f}`)
+        expect(`${p.width}x${p.height}`, f).toBe(dir.split('/')[1])
+        expect(p.alpha, f).toBe(false)
+        // Play: at most 8 MB, and no side longer than 2.3 times the other.
+        expect(p.bytes).toBeLessThan(8 * 1024 * 1024)
+        if (dir.startsWith('android')) expect(p.height / p.width).toBeLessThanOrEqual(2.3)
+      }
+    }
+    expect(png('android/feature-graphic.png')).toMatchObject({ width: 1024, height: 500, alpha: false })
+    expect(png('android/icon-512.png')).toMatchObject({ width: 512, height: 512 })
+    // The App Store refuses an icon with an alpha channel.
+    expect(png('../../assets/icon.png')).toMatchObject({ width: 1024, height: 1024, alpha: false })
+  })
+
+  it('say one short line each, and nothing the stores or our rules forbid', () => {
+    for (const [, line] of LINES as [string, string][]) {
+      expect(line.length).toBeLessThanOrEqual(48)
+      expect(line).toMatch(/\.$/)
+      expect(line).not.toMatch(/\bfree\b|\bbest\b|\btop\b|\bnew\b|\$|\u2014|!|install|download|erase|guarantee/i)
+    }
   })
 })

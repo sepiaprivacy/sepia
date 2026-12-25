@@ -95,9 +95,11 @@ const framed = (scale) => `<g transform="translate(16 16) scale(${scale}) transl
 const png = (src, size) => sharp(Buffer.from(src), { density: 600 }).resize(size, size).png({ compressionLevel: 9 }).toBuffer()
 const out = {
   // iOS masks its own corners, so the store icon is a full-bleed ink square (as the site's apple-touch-icon).
-  'icon.png': await png(svg(markInner, INK), 1024),
-  // Android adaptive icon: the mark alone, inside the 66% safe zone; app.json sets the ink background.
-  'adaptive-icon.png': await png(svg(framed(0.8)), 1024),
+  // Without an alpha channel: the App Store refuses an icon that has one.
+  'icon.png': await sharp(await png(svg(markInner, INK), 1024)).removeAlpha().png({ compressionLevel: 9 }).toBuffer(),
+  // Android adaptive icon: the mark alone. A phone shows the middle two thirds (72 of 108 points), so at two thirds of its
+  // size the mark sits in a round or square mask exactly as it does in the tile. It is inside the 66 point safe zone; app.json sets the ink background.
+  'adaptive-icon.png': await png(svg(framed(2 / 3)), 1024),
   // Splash and favicon: the tile as drawn, rounded corners and all.
   'splash-icon.png': await png(tile, 512),
   'favicon.png': await png(tile, 64),

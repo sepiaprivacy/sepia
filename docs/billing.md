@@ -278,8 +278,8 @@ paid service for nothing.
 | `BILLING_SANDBOX` | `off` in cloud, `on` in dev and self | `on`: test purchases count. Set it on a staging API |
 | `BILLING_SANDBOX_ALLOW` | empty | Emails or domains whose test purchases count while it is off |
 
-App Review buys in the sandbox against the production API. Put the review demo account's email in
-`BILLING_SANDBOX_ALLOW` before submitting, or the reviewer's purchase will appear to do nothing.
+App Review buys in the sandbox against the production API. The stores' demo account needs no entry here: its test purchases always
+count, because that account can send and spend nothing ([mobile-release.md](mobile-release.md#reviewer-access)).
 
 ## Safety check at start-up
 
