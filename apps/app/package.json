@@ -7,8 +7,8 @@
   "scripts": {
     "start": "expo start",
     "web": "expo start --web",
-    "ios": "expo start --ios",
-    "android": "expo start --android",
+    "ios": "expo run:ios",
+    "android": "expo run:android",
     "export:web": "expo export -p web",
     "typecheck": "tsc --noEmit",
     "gen:brokers": "node scripts/gen-broker-facts.mjs"
@@ -46,7 +46,7 @@
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
     "react-native-gesture-handler": "3.3.0",
-    "react-native-purchases": "12.1.0",
+    "react-native-purchases": "11.1.1",
     "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "5.11.1",
     "react-native-screens": "4.31.0",
