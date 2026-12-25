@@ -118,7 +118,7 @@ function HostedPricing() {
   return (
     <>
       <Stack.Screen options={{ headerShown: b.signedIn, header: () => <BackBar /> }} />
-      <ScrollView ref={scroll} {...keyboardScroll} style={{ backgroundColor: c.bg }} contentContainerStyle={{ paddingTop: b.signedIn ? space.lg : insets.top + space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}>
+      <ScrollView ref={scroll} {...keyboardScroll} style={{ backgroundColor: c.bg, marginTop: b.signedIn ? 0 : insets.top }} contentContainerStyle={{ paddingTop: b.signedIn ? space.lg : space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}>
         <View style={{ width: '100%', maxWidth: maxContentWidth, gap: wide ? space.xxxl : space.xxl, ...edge }}>
           <View style={{ gap: space.lg }}>
             {b.signedIn ? null : <LogoLockup height={28} />}

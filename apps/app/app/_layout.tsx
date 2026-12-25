@@ -14,6 +14,7 @@ import { ConfirmProvider } from '../src/components/Confirm'
 import { UpdateGate } from '../src/components/UpdateApp'
 import { BackBar, Rail } from '../src/components/Nav'
 import { RailContext } from '../src/components/Screen'
+import { clearExports } from '../src/lib/files'
 import { alertPath, configureForegroundNotifications, refreshPush } from '../src/lib/push'
 import { isFreshInstall, markInstalled } from '../src/lib/secure'
 import { ProfileProvider } from '../src/profile/ProfileProvider'
@@ -22,6 +23,7 @@ import { ThemeProvider, useLayout, useTheme } from '../src/theme/ThemeProvider'
 
 configureForegroundNotifications()
 void SplashScreen.preventAutoHideAsync().catch(() => {})
+clearExports()
 
 /** Pages that belong to the signed-in app: on wide screens they share the navigation rail. */
 const IN_APP = new Set(['(tabs)', 'request', 'people-search', 'your-information', 'task', 'mailbox', 'message', 'authorization', 'edit-profile', 'plan', 'help', 'family', 'delete-account'])

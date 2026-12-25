@@ -1,6 +1,6 @@
 import { Platform, StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
 import { useTheme } from '../theme/ThemeProvider'
-import { familyFor, MONO_VARIANTS, type, type TypeVariant } from '../theme/tokens'
+import { familyFor, MONO_VARIANTS, type, uncutLine, type TypeVariant } from '../theme/tokens'
 
 export type Tone = 'ink' | 'muted' | 'faint' | 'accent' | 'brand' | 'danger' | 'warn' | 'inverse'
 
@@ -24,11 +24,12 @@ export function Text({ variant = 'body', tone = 'ink', color, center, mono, styl
   const flat = (StyleSheet.flatten(style) ?? {}) as TextStyle
   const weight = flat.fontWeight ?? type[variant].fontWeight
   const fontFamily = familyFor(weight, mono ?? MONO_VARIANTS.has(variant))
+  const uncut = Platform.OS === 'web' ? null : { lineHeight: uncutLine(flat.fontSize ?? type[variant].fontSize, flat.lineHeight ?? type[variant].lineHeight) }
   return (
     <RNText
       role={isHeading ? 'heading' : undefined}
       maxFontSizeMultiplier={maxFontSizeMultiplier ?? (variant === 'figure' ? 1.2 : variant === 'display' || variant === 'number' ? 1.6 : 2.2)}
-      style={[type[variant], { color: color ?? toneColor }, center && { textAlign: 'center' }, style, { fontFamily, fontWeight: 'normal' }]}
+      style={[type[variant], { color: color ?? toneColor }, center && { textAlign: 'center' }, style, { fontFamily, fontWeight: 'normal' }, uncut]}
       {...rest}
     />
   )

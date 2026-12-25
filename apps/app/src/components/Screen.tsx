@@ -50,11 +50,12 @@ export function Screen({
   const edge = usePageEdge()
   const [refreshing, setRefreshing] = useState(false)
   return (
-    <KeyboardSafe>
+    // The top inset is outside what scrolls, so nothing passes under the clock.
+    <KeyboardSafe style={{ backgroundColor: c.bg, paddingTop: topInset ? insets.top : 0 }}>
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1, backgroundColor: c.bg }}
-        contentContainerStyle={{ paddingTop: topInset ? insets.top + (wide ? space.xxxl : space.xl) : wide ? space.lg : space.sm, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}
+        contentContainerStyle={{ paddingTop: topInset ? (wide ? space.xxxl : space.xl) : wide ? space.lg : space.sm, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}
         {...keyboardScroll}
         refreshControl={
           onRefresh ? (

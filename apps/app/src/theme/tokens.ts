@@ -167,3 +167,10 @@ export const maxColumnWidth = 560
 export const maxSectionWidth = 920
 /** One column of text: a letter, a question. */
 export const maxReadingWidth = 680
+
+/**
+ * The line height a phone needs so that it cuts nothing off. iOS and Android draw only inside a line, and set Geist's
+ * baseline 0.295 of the type size above its foot: a line as high as the type is large takes the top off a capital or a
+ * figure (0.71 of the size, a little more when round). Browsers draw past the line, so the web keeps the tight one.
+ */
+export const uncutLine = (fontSize: number, lineHeight: number): number => Math.max(lineHeight, Math.ceil(fontSize * 1.06))

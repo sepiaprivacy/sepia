@@ -34,6 +34,7 @@ vi.mock('expo-file-system', () => ({
 const { covered } = await import('../src/lib/keyboard')
 const { createEchoes } = await import('../src/lib/typed')
 const { isFreshInstall, markInstalled, secureStore } = await import('../src/lib/secure')
+const { type, uncutLine } = await import('../src/theme/tokens')
 const { isOwnPage, TERMS_URL } = await import('../src/lib/links')
 
 beforeEach(() => Object.assign(state, { os: 'ios', files: new Set(), broken: false }))
@@ -99,5 +100,13 @@ describe('a text field that keeps its own text while somebody types', () => {
     expect(field.mustWrite('')).toBe(false)
     field.typed('sepia-a')
     expect(field.mustWrite('SEPIA-A')).toBe(true)
+  })
+})
+
+describe('type on a phone', () => {
+  it('keeps the top of the large figure, and leaves ordinary lines as they are', () => {
+    // From the foot of the line: 0.295 of the size to the baseline, then up to 0.73 for a round figure.
+    for (const [size, line] of [[104, 104], [184, 176]] as const) expect(uncutLine(size, line)).toBeGreaterThanOrEqual(size * (0.295 + 0.73))
+    for (const v of ['body', 'callout', 'title', 'display', 'number', 'mono'] as const) expect(uncutLine(type[v].fontSize, type[v].lineHeight)).toBe(type[v].lineHeight)
   })
 })

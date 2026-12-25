@@ -120,8 +120,8 @@ export default function Requests() {
 
   return (
     <FlatList
-      style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ paddingTop: insets.top + (wide ? space.xxxl : space.xl), paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg, width: '100%', maxWidth: maxContentWidth + (wide ? space.xxxl : space.lg) * 2, ...edge }}
+      style={{ flex: 1, backgroundColor: c.bg, marginTop: insets.top }}
+      contentContainerStyle={{ paddingTop: wide ? space.xxxl : space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg, width: '100%', maxWidth: maxContentWidth + (wide ? space.xxxl : space.lg) * 2, ...edge }}
       data={shown}
       keyExtractor={(r) => r.ref}
       ListHeaderComponent={header}

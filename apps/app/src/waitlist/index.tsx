@@ -111,9 +111,9 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
   }
 
   return (
-    <KeyboardSafe style={{ flex: 1, backgroundColor: c.bg }}>
+    <KeyboardSafe style={{ backgroundColor: c.bg, paddingTop: insets.top }}>
       <ScrollView
-        contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: space.xl, paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xl, paddingHorizontal: space.md }}
+        contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: space.xl, paddingTop: space.lg, paddingBottom: insets.bottom + space.xl, paddingHorizontal: space.md }}
         {...keyboardScroll}
       >
         <View style={{ width: '100%', maxWidth: 660, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }}>

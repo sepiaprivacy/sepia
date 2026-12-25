@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { mockAuth } from '../api/mock'
 import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
+import { clearExports } from '../lib/files'
 import { forgetPush, registerPushIfGranted } from '../lib/push'
 import { clearAllOnboarding } from '../onboarding/state'
 import { authCallbackURL, authClient, clearLocalAuth, dropStoredSession } from './client'
@@ -86,6 +87,7 @@ async function forgetUser() {
   await memory.setReturnTo(null)
   await memory.setCode(null)
   await clearAllOnboarding()
+  clearExports()
 }
 
 /** The account is gone: this device should greet the next person as new (/register, not /sign-in). */

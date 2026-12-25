@@ -61,8 +61,8 @@ export function AuthShell({ title, lead, children, aside, shape }: { title: stri
   }
 
   return (
-    <KeyboardSafe style={{ flex: 1, backgroundColor: c.bg }}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }} {...keyboardScroll}>
+    <KeyboardSafe style={{ backgroundColor: c.bg, paddingTop: insets.top }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }} {...keyboardScroll}>
         <View style={{ width: '100%', maxWidth: 480, alignSelf: 'center', gap: space.xxxl }}>
           <LogoLockup height={26} />
           {body}
