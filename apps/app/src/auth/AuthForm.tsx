@@ -1,14 +1,14 @@
 import { useState, type ReactNode } from 'react'
-import { ActivityIndicator, Linking, Pressable, View } from 'react-native'
+import { ActivityIndicator, Pressable, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { AddEmailInput, MARKETING_CONSENT_WORDING } from '@sepia/contracts'
-import { brand } from '@sepia/brand'
 import { CodeInput } from '../billing/CodeField'
 import { Disclosure } from '../components/Disclosure'
 import { ArrowLink, Button, Checkbox, Field } from '../components/ui'
 import { Text } from '../components/Text'
 import { config } from '../lib/config'
 import { haptics } from '../lib/haptics'
+import { openOwnPage, PRIVACY_URL, TERMS_URL } from '../lib/links'
 import { useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { AuthShell } from './AuthShell'
@@ -172,11 +172,11 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
       {mode === 'register' ? (
         <Text variant="caption" tone="muted">
           By continuing you agree to the{' '}
-          <Text variant="caption" tone="ink" role="link" onPress={() => void Linking.openURL(`https://${brand.domain}/terms`)} style={{ textDecorationLine: 'underline' }}>
+          <Text variant="caption" tone="ink" role="link" onPress={() => void openOwnPage(TERMS_URL)} style={{ textDecorationLine: 'underline' }}>
             Terms
           </Text>{' '}
           and{' '}
-          <Text variant="caption" tone="ink" role="link" onPress={() => void Linking.openURL(`https://${brand.domain}/privacy`)} style={{ textDecorationLine: 'underline' }}>
+          <Text variant="caption" tone="ink" role="link" onPress={() => void openOwnPage(PRIVACY_URL)} style={{ textDecorationLine: 'underline' }}>
             Privacy Policy
           </Text>
           .

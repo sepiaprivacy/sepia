@@ -6,7 +6,7 @@ import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
 import { forgetPush, registerPushIfGranted } from '../lib/push'
 import { clearAllOnboarding } from '../onboarding/state'
-import { authCallbackURL, authClient, clearLocalAuth } from './client'
+import { authCallbackURL, authClient, clearLocalAuth, dropStoredSession } from './client'
 import { memory } from './memory'
 
 export interface SendLinkOptions {
@@ -92,6 +92,12 @@ async function forgetUser() {
 async function forgetAccount() {
   await forgetUser()
   await memory.forgetAccount()
+}
+
+/** Before anything reads the keychain on a new install: what an earlier install left there goes (lib/secure.ts). */
+export async function forgetEarlierInstall() {
+  await dropStoredSession()
+  await forgetAccount()
 }
 
 function MockSession({ children }: { children: ReactNode }) {

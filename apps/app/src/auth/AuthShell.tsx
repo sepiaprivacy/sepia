@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
-import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
+import { ScrollView, View } from 'react-native'
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { KeyboardSafe, keyboardScroll } from '../components/KeyboardSafe'
 import { LogoLockup } from '../components/Logo'
 import { balanced, Text } from '../components/Text'
 import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
@@ -47,7 +48,7 @@ export function AuthShell({ title, lead, children, aside, shape }: { title: stri
   if (wide) {
     return (
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.bg }}>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, padding: space.xxxl, gap: space.xxl }} keyboardShouldPersistTaps="handled">
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, padding: space.xxxl, gap: space.xxl }} {...keyboardScroll}>
           <LogoLockup height={28} />
           {/* The bottom padding is the logo's height, so the words sit in the middle of the screen. */}
           <View style={{ flexGrow: 1, justifyContent: 'center', width: '100%', maxWidth: 420, alignSelf: 'center', paddingBottom: 28 + space.xxl }}>{body}</View>
@@ -60,14 +61,14 @@ export function AuthShell({ title, lead, children, aside, shape }: { title: stri
   }
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }} keyboardShouldPersistTaps="handled">
+    <KeyboardSafe style={{ flex: 1, backgroundColor: c.bg }}>
+      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }} {...keyboardScroll}>
         <View style={{ width: '100%', maxWidth: 480, alignSelf: 'center', gap: space.xxxl }}>
           <LogoLockup height={26} />
           {body}
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardSafe>
   )
 }
 

@@ -1,21 +1,21 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Platform, View } from 'react-native'
 import { Stack } from 'expo-router/stack'
 import { router, useSegments } from 'expo-router'
-import { StatusBar } from 'expo-status-bar'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import * as Notifications from 'expo-notifications'
 import * as SplashScreen from 'expo-splash-screen'
 import * as SystemUI from 'expo-system-ui'
 import { QueryProvider } from '../src/api/QueryProvider'
-import { SessionProvider, useSession } from '../src/auth/session'
+import { forgetEarlierInstall, SessionProvider, useSession } from '../src/auth/session'
 import { CodeSync } from '../src/auth/CodeSync'
 import { SignupConsentSync } from '../src/auth/SignupConsentSync'
 import { ConfirmProvider } from '../src/components/Confirm'
 import { UpdateGate } from '../src/components/UpdateApp'
 import { BackBar, Rail } from '../src/components/Nav'
 import { RailContext } from '../src/components/Screen'
-import { configureForegroundNotifications, refreshPush } from '../src/lib/push'
+import { alertPath, configureForegroundNotifications, refreshPush } from '../src/lib/push'
+import { isFreshInstall, markInstalled } from '../src/lib/secure'
 import { ProfileProvider } from '../src/profile/ProfileProvider'
 import { useAppFonts } from '../src/theme/fonts'
 import { ThemeProvider, useLayout, useTheme } from '../src/theme/ThemeProvider'
@@ -43,26 +43,13 @@ function Navigator() {
   useEffect(() => {
     void SystemUI.setBackgroundColorAsync(c.bg).catch(() => {})
   }, [c.bg])
-  useEffect(() => {
-    if (Platform.OS === 'web') return
-    // Tapping a push about a request opens it.
-    // Tapping an alert opens the card it is about. The alert itself carries ids only, never words about the person.
-    const sub = Notifications.addNotificationResponseReceivedListener((res) => {
-      const data = res.notification.request.content.data
-      if (typeof data?.taskId === 'string') router.push(`/task/${data.taskId}`)
-      else if (typeof data?.ref === 'string') router.push(`/request/${data.ref}`)
-      else router.push('/')
-    })
-    return () => sub.remove()
-  }, [])
   return (
     <>
-      <StatusBar style={c.scheme === 'dark' ? 'light' : 'dark'} />
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.bg }}>
         {rail ? <Rail /> : null}
         <RailContext.Provider value={rail}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: c.bg } }}>
+          <Stack screenOptions={{ headerShown: false, statusBarStyle: c.scheme === 'dark' ? 'light' : 'dark', contentStyle: { backgroundColor: c.bg } }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="register" options={{ animation: 'fade', title: 'Create your account' }} />
             <Stack.Screen name="sign-in" options={{ animation: 'fade', title: 'Sign in' }} />
@@ -95,13 +82,39 @@ function Navigator() {
   )
 }
 
+/**
+ * Tapping an alert opens the card it is about, also when the tap is what started the app. The alert itself carries ids
+ * only, never words about the person. Waits until it is known who is signed in: before that there is nothing to open.
+ */
+function AlertTaps() {
+  const { status } = useSession()
+  const last = Notifications.useLastNotificationResponse()
+  useEffect(() => {
+    if (!last || (status !== 'signedIn' && status !== 'none')) return
+    Notifications.clearLastNotificationResponse()
+    router.push(alertPath(last.notification.request.content.data) as never)
+  }, [last, status])
+  return null
+}
+
+/** Once, before anything reads what the phone keeps. True when the pages may be drawn. */
+function useCleanInstall(): boolean {
+  const [ready, setReady] = useState(() => !isFreshInstall())
+  useEffect(() => {
+    if (!ready) void forgetEarlierInstall().then(markInstalled).finally(() => setReady(true))
+  }, [ready])
+  return ready
+}
+
 function Root() {
   const { c } = useTheme()
   const fontsReady = useAppFonts()
+  const clean = useCleanInstall()
+  const ready = fontsReady && clean
   useEffect(() => {
-    if (fontsReady) void SplashScreen.hideAsync().catch(() => {})
-  }, [fontsReady])
-  if (!fontsReady) return <View style={{ flex: 1, backgroundColor: c.bg }} />
+    if (ready) void SplashScreen.hideAsync().catch(() => {})
+  }, [ready])
+  if (!ready) return <View style={{ flex: 1, backgroundColor: c.bg }} />
   return (
     <QueryProvider>
       <SessionProvider>
@@ -109,6 +122,7 @@ function Root() {
           <ConfirmProvider>
             <SignupConsentSync />
             <CodeSync />
+            {Platform.OS === 'web' ? null : <AlertTaps />}
             <UpdateGate>
               <Navigator />
             </UpdateGate>

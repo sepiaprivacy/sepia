@@ -1,7 +1,8 @@
-import { useCallback, useState } from 'react'
-import { Pressable, View } from 'react-native'
+import { useCallback, useEffect, useState } from 'react'
+import { BackHandler, Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { router } from 'expo-router'
+import { Stack } from 'expo-router/stack'
 import Animated, { FadeInLeft, FadeInRight, FadeOutLeft, FadeOutRight, useReducedMotion } from 'react-native-reanimated'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys } from '../api'
@@ -42,6 +43,14 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
   const progress = (index + 1) / ctl.steps.length
   const isNight = NIGHT.has(step)
   const dependent = subject.kind === 'dependent'
+
+  // Android's back button and gesture go one step back, like the arrow. Where there is no arrow they leave the app as usual.
+  const goBack = index > 0 && !NO_BACK.has(step) ? ctl.back : undefined
+  useEffect(() => {
+    if (!goBack) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => (goBack(), true))
+    return () => sub.remove()
+  }, [goBack])
 
   const [scanError, setScanError] = useState<string | null>(null)
 
@@ -136,6 +145,7 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
   return (
     <SubjectContext.Provider value={subject}>
       <PaletteOverride palette={palette}>
+        <Stack.Screen options={{ statusBarStyle: palette.scheme === 'dark' ? 'light' : 'dark' }} />
         <View style={{ flex: 1, backgroundColor: palette.bg, paddingTop: insets.top }}>
           {wide ? (
             // The same place as on the sign-in pages: beside the column where there is room, above it where there is not.
@@ -164,7 +174,7 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
                 </Pressable>
               </View>
             ) : null}
-            {step !== 'launch' ? <ProgressHeader progress={progress} phase={phaseOf(step)} onBack={index > 0 && !NO_BACK.has(step) ? ctl.back : undefined} /> : <View style={{ height: 50 }} />}
+            {step !== 'launch' ? <ProgressHeader progress={progress} phase={phaseOf(step)} onBack={goBack} /> : <View style={{ height: 50 }} />}
             {error ? (
               <Text variant="callout" color={palette.danger} role="alert" style={{ paddingTop: space.md }}>
                 {error}

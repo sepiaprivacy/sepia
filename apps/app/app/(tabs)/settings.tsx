@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Platform, View } from 'react-native'
+import { Linking, View } from 'react-native'
 import { router } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MARKETING_CONSENT_WORDING } from '@sepia/contracts'
@@ -18,7 +18,7 @@ import { Button, Loading, Notice, Row, Rows, Section, Segmented, Toggle } from '
 import { config, familiesEnabled } from '../../src/lib/config'
 import { longDate, noLettersEmailWarning } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
-import { enablePush } from '../../src/lib/push'
+import { disablePush, enablePush, pushAvailable, pushStatus } from '../../src/lib/push'
 import { kv } from '../../src/lib/storage'
 import { agentStanding, AUDIT_ONLY_NOTE, householdLine, progressEmails } from '../../src/lib/words'
 import { placeFor } from '../../src/onboarding/places'
@@ -40,7 +40,7 @@ export default function Settings() {
   const me = useMe()
   const dash = useDashboard()
   const billing = useBilling()
-  const [pushState, setPushState] = useState<string | null>(null)
+  const alerts = pushAvailable()
   const [editDetails, setEditDetails] = useState(false)
   const customer = me.data?.customer
   const noLettersEmail = noLettersEmailWarning(customer, viewingName ?? undefined)
@@ -207,22 +207,9 @@ export default function Settings() {
               <ProductUpdates />
             </>
           ) : null}
-          {hosted && viewingName ? <Row label="Email" detail={`What needs you for ${viewingName} is emailed to you, with your own. Change it on your own profile.`} last={Platform.OS === 'web'} /> : null}
-          {!hosted ? <Row label="No email from Sepia" detail="You run Sepia yourself, so it sends you nothing. What needs you appears on the dashboard." last={Platform.OS === 'web'} /> : null}
-          {Platform.OS !== 'web' ? (
-            <Row label="Alerts on this phone" detail={pushState ?? 'A short alert when something needs you. It never shows names, brokers or listings.'} last>
-              <Button
-                label="Turn on alerts"
-                size="sm"
-                variant="secondary"
-                onPress={async () => {
-                  const r = await enablePush()
-                  setPushState(r === 'granted' ? 'On for this phone.' : r === 'failed' ? 'Allowed, but this phone could not be registered. Try again later; email still reaches you.' : 'Blocked. Allow notifications for Sepia in your phone’s settings.')
-                }}
-                style={{ alignSelf: 'flex-start' }}
-              />
-            </Row>
-          ) : null}
+          {hosted && viewingName ? <Row label="Email" detail={`What needs you for ${viewingName} is emailed to you, with your own. Change it on your own profile.`} last={!alerts} /> : null}
+          {!hosted ? <Row label="No email from Sepia" detail="You run Sepia yourself, so it sends you nothing. What needs you appears on the dashboard." last={!alerts} /> : null}
+          {alerts ? <PhoneAlerts /> : null}
         </Rows>
       </Section>
 
@@ -316,6 +303,38 @@ function Failed({ error }: { error: unknown }) {
   )
 }
 
+/**
+ * Alerts on this phone. Asked for only here and at the end of setup, after saying what they are; never by the app
+ * itself. Once refused, a phone does not ask again, so the button leads to where it can be changed.
+ */
+function PhoneAlerts() {
+  const qc = useQueryClient()
+  const status = useQuery({ queryKey: ['push-status'], queryFn: pushStatus, staleTime: 0 })
+  const [failed, setFailed] = useState(false)
+  const change = useMutation({
+    mutationFn: async (on: boolean) => {
+      setFailed(false)
+      if (!on) return void (await disablePush())
+      if ((await enablePush()) === 'failed') setFailed(true)
+      else haptics.success()
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['push-status'] }),
+  })
+  const on = status.data === 'on'
+  const blocked = status.data === 'blocked'
+  return (
+    <Row
+      label="Alerts on this phone"
+      detail={blocked ? 'Blocked in your phone’s settings. Email still reaches you.' : 'A short alert when something needs you. It never shows names, brokers or listings.'}
+      trailing={blocked ? undefined : <Toggle value={on} disabled={status.isPending || change.isPending} onChange={(v) => change.mutate(v)} label={on ? 'Turn off alerts on this phone' : 'Turn on alerts on this phone'} />}
+      last
+    >
+      {blocked ? <Button label="Open phone settings" size="sm" variant="secondary" onPress={() => void Linking.openSettings()} style={{ alignSelf: 'flex-start' }} /> : null}
+      {failed ? <Notice tone="warn">Alerts are allowed, but this phone could not be registered. Try again later. Email still reaches you.</Notice> : null}
+    </Row>
+  )
+}
+
 /** Email about your own account: what needs you, the first deletion, a weekly summary. On unless turned off. */
 function EmailNotices() {
   const qc = useQueryClient()
@@ -387,7 +406,7 @@ function ProductUpdates() {
   if (consent.data && !consent.data.available) return null
   const on = set.isPending ? !!set.variables : !!consent.data?.optedIn
   return (
-    <Row label="Product updates" detail={MARKETING_CONSENT_WORDING.text} trailing={<Toggle value={on} disabled={consent.isPending || set.isPending} onChange={(v) => set.mutate(v)} label={on ? 'Turn off product updates' : 'Turn on product updates'} />} last={Platform.OS === 'web'}>
+    <Row label="Product updates" detail={MARKETING_CONSENT_WORDING.text} trailing={<Toggle value={on} disabled={consent.isPending || set.isPending} onChange={(v) => set.mutate(v)} label={on ? 'Turn off product updates' : 'Turn on product updates'} />} last={!pushAvailable()}>
       <Disclosure field="productUpdates" />
       {consent.data?.suppressed && on ? (
         <Notice tone="warn">Mail to your sign-in address bounced or was marked as spam, so product updates are paused. Email about your account still tries to reach you.</Notice>

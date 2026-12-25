@@ -1288,6 +1288,6 @@ export const APP_ROUTES = {
  * Pages a phone opens in the installed app when their web address is tapped (universal links, App Links). The rest stay
  * in the browser: `/auth/callback` finishes a sign-in that began there, and `/email-confirmed` and `/shared` are often
  * opened by somebody without the app. deploy/Caddyfile and apps/app/app.json repeat this list
- * (apps/app/test/app-links.test.ts).
+ * (test/app-links.test.ts).
  */
 export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/family', '/authorization'] as const

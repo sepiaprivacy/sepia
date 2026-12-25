@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Platform, useColorScheme, useWindowDimensions } from 'react-native'
+import { Appearance, Platform, useColorScheme, useWindowDimensions } from 'react-native'
 import { kv } from '../lib/storage'
 import { breakpoints, dark, light, type Palette } from './tokens'
 
@@ -31,6 +31,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       },
     }
   }, [pref, system])
+  useEffect(() => {
+    // On phones the keyboard, the share sheet and the in-app browser follow the choice made here, not only our pages.
+    if (Platform.OS !== 'web') Appearance.setColorScheme(pref === 'system' ? 'unspecified' : pref)
+  }, [pref])
   useEffect(() => {
     // The browser's own parts follow the app's scheme, not the system's: scrollbars, form controls, the focus ring and
     // selection (public/index.html).

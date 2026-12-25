@@ -1,5 +1,5 @@
 import { useRef, useState, type ComponentRef, type ReactNode } from 'react'
-import { View, type Pressable, type TextInput } from 'react-native'
+import { Keyboard, Platform, View, type Pressable, type TextInput } from 'react-native'
 import { useTheme } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 import { DocumentText, Sheet, SignatureLine } from './Sheet'
@@ -33,8 +33,10 @@ export function useSignature(signer: string) {
     attempt(sign: (signedName: string) => void) {
       if (matches && agree) return sign(typed.trim())
       setTried(true)
-      if (!matches) name.current?.focus()
-      else box.current?.focus?.()
+      if (!matches) return name.current?.focus()
+      // On a phone the box, and the words about it, are behind the keyboard.
+      if (Platform.OS !== 'web') Keyboard.dismiss()
+      box.current?.focus?.()
     },
     reset() {
       setTyped('')

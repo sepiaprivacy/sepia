@@ -8,6 +8,7 @@ import { GROUPS } from '../lib/format'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { fonts, radius, space, type } from '../theme/tokens'
 import { Text } from './Text'
+import { Input } from './Input'
 
 // The app's parts, after the site: type and hairlines do the work. A page is a run of <Section>s with <Row>s in them,
 // not a stack of cards. Icons are for controls that need one (a menu arrow, a tick), never decoration beside a line.
@@ -398,7 +399,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
       <Text variant="micro" tone="muted" nativeID={`${id}-label`}>
         {label}
       </Text>
-      <TextInput
+      <Input
         ref={ref}
         accessibilityLabel={label}
         aria-labelledby={`${id}-label`}

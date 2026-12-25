@@ -30,7 +30,7 @@
 
 # Which phone apps may open this host's links by themselves. Apple and Google read these two files; without a valid
 # APPLE_TEAM_ID or ANDROID_CERT_SHA256 they are 404, never the web app's page. The paths are APP_LINK_PATHS in
-# packages/contracts (apps/app/test/app-links.test.ts compares them).
+# packages/contracts (test/app-links.test.ts compares them).
 # https://developer.apple.com/documentation/xcode/supporting-associated-domains
 # https://developer.android.com/training/app-links/configure-assetlinks
 (app_links) {

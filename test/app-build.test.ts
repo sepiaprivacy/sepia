@@ -6,10 +6,10 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const APP = join(import.meta.dirname, '..')
+const APP = join(import.meta.dirname, '../apps/app')
 const { expo } = JSON.parse(readFileSync(join(APP, 'app.json'), 'utf8'))
 const eas = JSON.parse(readFileSync(join(APP, 'eas.json'), 'utf8'))
-const appConfig = createRequire(import.meta.url)('../app.config.js') as (o: { config: typeof expo }) => typeof expo
+const appConfig = createRequire(import.meta.url)('../apps/app/app.config.js') as (o: { config: typeof expo }) => typeof expo
 
 const build = (env: Record<string, string>) => {
   for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)

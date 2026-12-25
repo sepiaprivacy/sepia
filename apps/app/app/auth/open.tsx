@@ -52,8 +52,9 @@ function InApp({ token, next }: { token: string; next: string | null }) {
 
   if (state === 'ask') {
     return (
-      <AuthShell title="Sign in on this phone?" lead="This link signs you in to the account it was sent to. If you did not ask for it, close this.">
-        <Button label="Sign in" size="lg" onPress={() => void go()} style={{ alignSelf: 'flex-start' }} />
+      <AuthShell title="Sign in on this phone?" lead="This link signs you in to the account it was sent to. If you did not ask for it, cancel.">
+        <Button label="Sign in" size="lg" onPress={() => void go()} />
+        <Button label="Cancel" size="lg" variant="secondary" onPress={() => router.replace('/')} />
       </AuthShell>
     )
   }

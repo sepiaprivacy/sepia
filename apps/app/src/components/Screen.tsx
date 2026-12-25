@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { haptics } from '../lib/haptics'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { maxContentWidth, maxReadingWidth, maxSectionWidth, space } from '../theme/tokens'
+import { KeyboardSafe, keyboardScroll } from './KeyboardSafe'
 import { Text } from './Text'
 
 const WIDTH = { wide: maxContentWidth, column: maxSectionWidth, reading: maxReadingWidth } as const
@@ -49,47 +50,49 @@ export function Screen({
   const edge = usePageEdge()
   const [refreshing, setRefreshing] = useState(false)
   return (
-    <ScrollView
-      ref={scrollRef}
-      style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ paddingTop: topInset ? insets.top + (wide ? space.xxxl : space.xl) : wide ? space.lg : space.sm, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}
-      keyboardShouldPersistTaps="handled"
-      refreshControl={
-        onRefresh ? (
-          <RefreshControl
-            refreshing={refreshing}
-            tintColor={c.brand}
-            colors={[c.brand]}
-            onRefresh={async () => {
-              setRefreshing(true)
-              haptics.select()
-              try {
-                await onRefresh()
-              } finally {
-                setRefreshing(false)
-              }
-            }}
-          />
-        ) : undefined
-      }
-    >
-      <View style={[{ width: '100%', maxWidth: WIDTH[width], gap: space.xxl }, edge, contentStyle]}>
-        {top}
-        {title ? (
-          <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
-            <View style={{ flexShrink: 1 }}>
-              <Text variant={wide ? 'display' : 'title'}>{title}</Text>
-              {subtitle ? (
-                <Text tone="muted" style={{ marginTop: space.sm, maxWidth: 560 }}>
-                  {subtitle}
-                </Text>
-              ) : null}
+    <KeyboardSafe>
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1, backgroundColor: c.bg }}
+        contentContainerStyle={{ paddingTop: topInset ? insets.top + (wide ? space.xxxl : space.xl) : wide ? space.lg : space.sm, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}
+        {...keyboardScroll}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={refreshing}
+              tintColor={c.brand}
+              colors={[c.brand]}
+              onRefresh={async () => {
+                setRefreshing(true)
+                haptics.select()
+                try {
+                  await onRefresh()
+                } finally {
+                  setRefreshing(false)
+                }
+              }}
+            />
+          ) : undefined
+        }
+      >
+        <View style={[{ width: '100%', maxWidth: WIDTH[width], gap: space.xxl }, edge, contentStyle]}>
+          {top}
+          {title ? (
+            <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
+              <View style={{ flexShrink: 1 }}>
+                <Text variant={wide ? 'display' : 'title'}>{title}</Text>
+                {subtitle ? (
+                  <Text tone="muted" style={{ marginTop: space.sm, maxWidth: 560 }}>
+                    {subtitle}
+                  </Text>
+                ) : null}
+              </View>
+              {right}
             </View>
-            {right}
-          </View>
-        ) : null}
-        {children}
-      </View>
-    </ScrollView>
+          ) : null}
+          {children}
+        </View>
+      </ScrollView>
+    </KeyboardSafe>
   )
 }

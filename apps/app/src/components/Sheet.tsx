@@ -3,6 +3,7 @@ import { Platform, TextInput, View, type StyleProp, type TextInputProps, type Vi
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { familyFor, radius, space } from '../theme/tokens'
 import { fullLines, Text } from './Text'
+import { Input } from './Input'
 
 /**
  * One sheet of paper: a letter, a reply, an authorization. Brand paper with a hairline edge, as on the site
@@ -105,7 +106,7 @@ export const SignatureLine = forwardRef<ComponentRef<typeof TextInput>, TextInpu
       <Text style={{ fontSize: 20, lineHeight: 26, letterSpacing: -0.3 }} aria-hidden>
         Signed,
       </Text>
-      <TextInput
+      <Input
         ref={ref}
         accessibilityLabel={label}
         aria-invalid={!!invalid}

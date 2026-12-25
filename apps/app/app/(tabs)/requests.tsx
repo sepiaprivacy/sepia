@@ -1,5 +1,6 @@
+import { keyboardScroll } from '../../src/components/KeyboardSafe'
 import { useEffect, useMemo, useState } from 'react'
-import { FlatList, Pressable, RefreshControl, TextInput, View } from 'react-native'
+import { FlatList, Pressable, RefreshControl, View } from 'react-native'
 import { useLocalSearchParams } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { Group } from '@sepia/contracts'
@@ -14,6 +15,7 @@ import { byInterest, requestsLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { fonts, maxContentWidth, radius, space, type } from '../../src/theme/tokens'
+import { Input } from '../../src/components/Input'
 
 type Filter = Group | 'all' | 'overdue'
 
@@ -66,7 +68,7 @@ export default function Requests() {
       {rows.length ? (
         <View style={{ gap: space.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', borderWidth: focused ? 2 : 1, borderColor: focused ? c.brand : c.lineStrong, borderRadius: radius.md, paddingLeft: focused ? space.lg - 1 : space.lg, minHeight: 52 }}>
-            <TextInput
+            <Input
               value={query}
               onChangeText={setQuery}
               onFocus={() => setFocused(true)}
@@ -123,7 +125,7 @@ export default function Requests() {
       data={shown}
       keyExtractor={(r) => r.ref}
       ListHeaderComponent={header}
-      keyboardShouldPersistTaps="handled"
+      {...keyboardScroll}
       renderItem={({ item }) => <RequestRowItem row={item} />}
       ListEmptyComponent={
         rows.length ? (

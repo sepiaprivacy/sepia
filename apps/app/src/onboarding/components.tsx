@@ -1,8 +1,9 @@
 import { useEffect, type ReactNode } from 'react'
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native'
+import { Pressable, ScrollView, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
+import { KeyboardSafe, keyboardScroll, useKeyboardOpen } from '../components/KeyboardSafe'
 import { Button, type ButtonProps } from '../components/ui'
 import { balanced, fullLines, Text } from '../components/Text'
 import { Sepia, type SepiaPose } from '../guide/Sepia'
@@ -55,19 +56,24 @@ export function ProgressHeader({ progress, phase, onBack }: { progress: number; 
  * screens: the actions follow the content, side by side, as on the site.
  */
 export function Step({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
-  const insets = useSafeAreaInsets()
   const { wide } = useLayout()
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: wide ? space.xxxl : space.xxl, paddingBottom: wide ? space.xxxl * 2 : space.xl }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+    <KeyboardSafe style={{ flex: 1 }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: wide ? space.xxxl : space.xxl, paddingBottom: wide ? space.xxxl * 2 : space.xl }} {...keyboardScroll} showsVerticalScrollIndicator={false}>
         <View style={[stepColumn, { gap: space.xl }]}>
           {children}
           {wide && footer ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: space.sm }}>{footer}</View> : null}
         </View>
       </ScrollView>
-      {!wide && footer ? <View style={[stepColumn, { paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.lg) + space.sm, gap: space.sm }]}>{footer}</View> : null}
-    </KeyboardAvoidingView>
+      {!wide && footer ? <StepFoot>{footer}</StepFoot> : null}
+    </KeyboardSafe>
   )
+}
+
+function StepFoot({ children }: { children: ReactNode }) {
+  const insets = useSafeAreaInsets()
+  const typing = useKeyboardOpen()
+  return <View style={[stepColumn, { paddingTop: space.md, paddingBottom: typing ? space.md : Math.max(insets.bottom, space.lg) + space.sm, gap: space.sm }]}>{children}</View>
 }
 
 /** The question of the screen. `quiet` is a second line in faint ink, like the second line of the site's hero. */

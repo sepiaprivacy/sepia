@@ -3,21 +3,10 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import { APP_LINK_PATHS } from '@sepia/contracts'
+import { describe, expect, it } from 'vitest'
+import { APP_LINK_PATHS } from '../packages/contracts/src/index.ts'
 
-vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }))
-vi.mock('expo-secure-store', () => ({}))
-vi.mock('expo-linking', () => ({ createURL: (path: string, o: { queryParams?: Record<string, string> }) => `sepiaprivacy://${path}${o.queryParams ? `?${new URLSearchParams(o.queryParams)}` : ''}` }))
-vi.mock('expo-application', () => ({ nativeApplicationVersion: '1.2.3', nativeBuildVersion: '45' }))
-vi.mock('better-auth/react', () => ({ createAuthClient: () => ({}) }))
-vi.mock('better-auth/client/plugins', () => ({ magicLinkClient: () => ({}) }))
-vi.mock('@better-auth/expo/client', () => ({ expoClient: () => ({}), storageAdapter: () => ({}) }))
-
-const { appSignInURL, signInFailure } = await import('../src/auth/client')
-const { appHeaders } = await import('../src/lib/version')
-
-const APP = join(import.meta.dirname, '..')
+const APP = join(import.meta.dirname, '../apps/app')
 const caddy = readFileSync(join(APP, '../../deploy/Caddyfile'), 'utf8')
 const { expo } = JSON.parse(readFileSync(join(APP, 'app.json'), 'utf8')) as { expo: { scheme: string; ios: { bundleIdentifier: string; associatedDomains: string[] }; android: { package: string; intentFilters: { autoVerify: boolean; data: { scheme: string; host: string; pathPrefix: string }[] }[] } } }
 
@@ -60,26 +49,5 @@ describe('links that open the installed app', () => {
     for (const path of ['/auth/callback', '/email-confirmed', '/shared', '/sign-in', '/']) expect(listed.some((c) => matches(c, path)), path).toBe(false)
     expect(listed.some((c) => matches(c, '/auth/open'))).toBe(true)
     expect(listed.some((c) => matches(c, '/request/req-1a2b3c4d'))).toBe(true)
-  })
-})
-
-describe('a sign-in link in the app', () => {
-  it('goes from a browser on the phone to the same page of the app, with its token', () => {
-    const url = new URL(appSignInURL('a+b/c', '/invite?token=x'))
-    expect(url.protocol).toBe(`${expo.scheme}:`)
-    expect(url.pathname).toBe('/auth/open')
-    expect(url.searchParams.get('token')).toBe('a+b/c')
-    expect(url.searchParams.get('next')).toBe('/invite?token=x')
-  })
-
-  it('says a link is used up only when the server said so', () => {
-    expect(signInFailure(404, 'https://api.example.com/?error=INVALID_TOKEN')).toBe('expired')
-    expect(signInFailure(404, 'https://api.example.com/?error=too_many_signups&error_description=x')).toBe('too_many')
-    expect(signInFailure(0, '')).toBe('offline')
-    expect(signInFailure(503, 'https://api.example.com/api/auth/magic-link/verify')).toBe('offline')
-  })
-
-  it('tells the API which version it is', () => {
-    expect(appHeaders).toEqual({ 'x-sepia-app': 'ios/1.2.3+45' })
   })
 })

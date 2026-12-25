@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Image, Platform, Pressable, View } from 'react-native'
+import { Image, Pressable, View } from 'react-native'
 import { router } from 'expo-router'
 import { FEATURES } from '@sepia/brand'
 import { useFirstLetters } from '../../api'
@@ -12,7 +12,7 @@ import { config } from '../../lib/config'
 import { firstName } from '../../lib/format'
 import { codePlanLine, forWhom, NOT_FOR_SALE } from '../../lib/words'
 import { haptics } from '../../lib/haptics'
-import { enablePush } from '../../lib/push'
+import { enablePush, pushAvailable } from '../../lib/push'
 import { useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { ChoiceMark, Cta, Fact, Facts, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
@@ -55,7 +55,8 @@ function MockNotification({ title, body, delay }: { title: string; body: string;
 export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  const web = Platform.OS === 'web'
+  // On the web, and in an app that cannot get alerts, email is all there is.
+  const emailOnly = !pushAvailable()
   const done = ctl.data.notifications
   const enable = async () => {
     setBusy(true)
@@ -74,7 +75,7 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
   return (
     <Step
       footer={
-        web ? (
+        emailOnly ? (
           <Cta label="Continue" onPress={ctl.next} />
         ) : (
           <>
@@ -96,12 +97,12 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
         <Lead>
           {selfMode
             ? 'You run Sepia yourself, so it does not email you. Open the dashboard to see what needs you.'
-            : web
+            : emailOnly
               ? 'I email you when something needs you, when the first broker confirms a deletion, and once a week if anything changed. You can turn that off in Settings.'
               : 'I email you when something needs you and once a week if anything changed. This phone can also show a short alert. You can turn either off in Settings.'}
         </Lead>
       </View>
-      {web ? null : (
+      {emailOnly ? null : (
         <View style={{ gap: space.sm }}>
           <MockNotification delay={200} title="Sepia Privacy" body="Something in your account needs you." />
           <Text variant="callout" tone="muted">

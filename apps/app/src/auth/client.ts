@@ -1,10 +1,10 @@
 import { Platform } from 'react-native'
-import * as SecureStore from 'expo-secure-store'
 import * as Linking from 'expo-linking'
 import { createAuthClient } from 'better-auth/react'
 import { magicLinkClient } from 'better-auth/client/plugins'
 import { expoClient, storageAdapter } from '@better-auth/expo/client'
 import { config } from '../lib/config'
+import { secureStore } from '../lib/secure'
 import { appHeaders } from '../lib/version'
 import { isSafePath } from './memory'
 
@@ -19,7 +19,7 @@ export const authClient = createAuthClient({
   fetchOptions: { credentials: 'include', headers: appHeaders },
   plugins: [
     magicLinkClient(),
-    expoClient({ scheme: config.scheme, storagePrefix: STORAGE_PREFIX, storage: SecureStore }),
+    expoClient({ scheme: config.scheme, storagePrefix: STORAGE_PREFIX, storage: secureStore }),
   ],
 })
 
@@ -89,12 +89,16 @@ export async function clearLocalAuth(): Promise<void> {
   } catch {
     // expected: the session no longer exists
   }
-  if (Platform.OS !== 'web') {
-    const storage = storageAdapter(SecureStore)
-    await storage.setItemAsync(`${STORAGE_PREFIX}_cookie`, '{}').catch(() => {})
-    await storage.setItemAsync(`${STORAGE_PREFIX}_session_data`, 'null').catch(() => {})
-  }
+  await dropStoredSession()
   authClient.$store.notify('$sessionSignal')
+}
+
+/** Native: the session kept on this phone goes. On the web the browser keeps it, not us. */
+export async function dropStoredSession(): Promise<void> {
+  if (Platform.OS === 'web') return
+  const storage = storageAdapter(secureStore)
+  await storage.setItemAsync(`${STORAGE_PREFIX}_cookie`, '{}').catch(() => {})
+  await storage.setItemAsync(`${STORAGE_PREFIX}_session_data`, 'null').catch(() => {})
 }
 
 /** Cookie header for our own API calls on native (web relies on the browser's cookie jar). */
