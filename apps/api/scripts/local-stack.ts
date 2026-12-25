@@ -2,7 +2,7 @@
 // Postgres in DATABASE_URL, the running Mailpit for email, and a stand-in for the browser service that never opens a
 // page. Nothing here reaches a broker, a people-search site, a model or a store.
 //
-//   DATABASE_URL=postgres://… pnpm --filter @sepia/api local-stack [--port 8797] [--plans live|beta] [--fresh]
+//   DATABASE_URL=postgres://… pnpm --filter @sepia/api local-stack [--port 8797] [--plans live|beta] [--fresh] [--set KEY=VALUE]…
 //   DATABASE_URL=postgres://… pnpm --filter @sepia/api local-stack --port 8797 --drop     remove its database and files
 //
 // The database is kept between runs, so the API can be restarted under an app that is signed in. With plans live
@@ -23,7 +23,7 @@ import { createApp } from '../src/app.ts'
 import { startRuntime } from '../src/runtime.ts'
 import { createDeps } from '../src/wiring.ts'
 
-const { values } = parseArgs({ options: { port: { type: 'string', default: '8797' }, app: { type: 'string', default: 'http://localhost:8081' }, plans: { type: 'string', default: 'live' }, fresh: { type: 'boolean' }, drop: { type: 'boolean' } } })
+const { values } = parseArgs({ options: { port: { type: 'string', default: '8797' }, app: { type: 'string', default: 'http://localhost:8081' }, plans: { type: 'string', default: 'live' }, set: { type: 'string', multiple: true }, fresh: { type: 'boolean' }, drop: { type: 'boolean' } } })
 const port = Number(values.port)
 const base = process.env.DATABASE_URL
 if (!base || !Number.isInteger(port)) {
@@ -97,6 +97,8 @@ const env: Record<string, string> = {
   PEOPLE_SEARCH_MODE: 'approve',
   BILLING_MODE: values.plans,
   MAIL_DOMAIN: `mail${port}.localhost`,
+  // One more setting to try, such as APP_MIN_VERSION_IOS=9.0.0. Last, so it wins.
+  ...Object.fromEntries((values.set ?? []).map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)])),
 }
 for (const k of Object.keys(process.env)) delete process.env[k]
 Object.assign(process.env, env)
