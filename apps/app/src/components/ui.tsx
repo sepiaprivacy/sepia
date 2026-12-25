@@ -91,7 +91,7 @@ export function Button({ label, variant = 'primary', icon, loading, size = 'md',
     >
       {inPlace ? <ActivityIndicator size="small" color={fg} style={{ position: 'absolute' }} /> : null}
       {loading && !NATIVE ? <ActivityIndicator size="small" color={fg} /> : icon ? <Ionicons name={icon} size={size === 'sm' ? 15 : 17} color={fg} /> : null}
-      <Text variant="micro" color={fg} style={{ fontSize: size === 'sm' ? 12 : 13, lineHeight: 17, letterSpacing: 0.13, opacity: inPlace ? 0 : 1 }} numberOfLines={large ? undefined : 2}>
+      <Text variant="micro" color={fg} style={{ fontSize: size === 'sm' ? 12 : 13, lineHeight: 17, letterSpacing: 0.13, opacity: inPlace ? 0 : 1, ...(NATIVE ? { textAlign: 'center' as const, flexShrink: 1 } : null) }} numberOfLines={large ? undefined : 2}>
         {label}
       </Text>
     </Pressable>

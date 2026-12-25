@@ -57,18 +57,21 @@ export function ProgressHeader({ progress, phase, onBack }: { progress: number; 
  * screens: the actions follow the content, side by side, as on the site.
  */
 export function Step({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
-  const { wide } = useLayout()
+  const { wide, large, height } = useLayout()
+  // At the largest text sizes two buttons cover half of a small phone: there they stand at the end of the page.
+  const inPage = large && height < 800
   // Where the page goes on under the buttons, a hairline says so.
   const [seen, setSeen] = useState({ page: 0, content: 0 })
   return (
     <KeyboardSafe style={{ flex: 1 }}>
-      <PageScroll onLayout={NATIVE ? (e) => setSeen((s) => ({ ...s, page: Math.floor(e.nativeEvent.layout.height) })) : undefined} onContentSizeChange={NATIVE ? (_w, h) => setSeen((s) => ({ ...s, content: Math.floor(h) })) : undefined} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: wide ? space.xxxl : space.xxl, paddingBottom: wide ? space.xxxl * 2 : space.xl }} showsVerticalScrollIndicator={false}>
+      <PageScroll onLayout={NATIVE ? (e) => setSeen((s) => ({ ...s, page: Math.floor(e.nativeEvent.layout.height) })) : undefined} onContentSizeChange={NATIVE ? (_w, h) => setSeen((s) => ({ ...s, content: Math.floor(h) })) : undefined} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: wide ? space.xxxl : space.xxl, paddingBottom: wide ? space.xxxl * 2 : inPage ? space.xxxl : space.xl }} showsVerticalScrollIndicator={false}>
         <View style={[stepColumn, { gap: space.xl }]}>
           {children}
+          {inPage && footer ? <View style={{ gap: space.sm }}>{footer}</View> : null}
           {wide && footer ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: space.sm }}>{footer}</View> : null}
         </View>
       </PageScroll>
-      {!wide && footer ? <StepFoot ruled={NATIVE && seen.page > 0 && seen.content > seen.page}>{footer}</StepFoot> : null}
+      {!wide && !inPage && footer ? <StepFoot ruled={NATIVE && seen.page > 0 && seen.content > seen.page}>{footer}</StepFoot> : null}
     </KeyboardSafe>
   )
 }

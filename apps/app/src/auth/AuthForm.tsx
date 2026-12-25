@@ -9,6 +9,7 @@ import { Text } from '../components/Text'
 import { config } from '../lib/config'
 import { useDraft } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
+import { NATIVE } from '../lib/platform'
 import { openOwnPage, PRIVACY_URL, TERMS_URL } from '../lib/links'
 import { useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
@@ -115,6 +116,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
             onPress={() => void google()}
             style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => ({
               minHeight: 52,
+              ...(NATIVE ? { paddingHorizontal: 20, paddingVertical: space.sm } : null),
               borderRadius: radius.sm,
               backgroundColor: hovered || pressed ? c.sunken2 : c.sunken,
               flexDirection: 'row',
@@ -125,7 +127,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
             })}
           >
             {busy === 'google' ? <ActivityIndicator color={c.ink} /> : <Ionicons name="logo-google" size={16} color={c.ink} />}
-            <Text variant="micro" style={{ fontSize: 13, lineHeight: 17, letterSpacing: 0.13 }}>
+            <Text variant="micro" style={{ fontSize: 13, lineHeight: 17, letterSpacing: 0.13, ...(NATIVE ? { flexShrink: 1, textAlign: 'center' as const } : null) }}>
               Continue with Google
             </Text>
           </Pressable>
