@@ -14,6 +14,7 @@
     "waitlist": "tsx src/waitlist-cli.ts",
     "codes": "tsx src/access-codes-cli.ts",
     "ops": "tsx src/ops-cli.ts",
+    "local-stack": "tsx scripts/local-stack.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {
