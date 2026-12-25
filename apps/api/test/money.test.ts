@@ -153,6 +153,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     await send(event(gone.id, 'INITIAL_PURCHASE', { expiration_at_ms: ends }))
     await send(event(gone.id, 'CANCELLATION', { expiration_at_ms: ends, cancel_reason: 'UNSUBSCRIBE' }))
     expect((await h.callAs<BillingStatus>(gone.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'free', status: 'expired', removal: false })
+    await send(event(gone.id, 'EXPIRATION', { expiration_at_ms: ends }))
     expect(await ended()).toEqual([])
     // RevenueCat's EXPIRATION, as it really arrives: after the expiry.
     expect(await send(event(p.id, 'EXPIRATION', { expiration_at_ms: ends }))).toMatchObject({ outcome: 'applied' })
