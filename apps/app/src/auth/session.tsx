@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Platform } from 'react-native'
 import { useQueryClient } from '@tanstack/react-query'
 import { mockAuth } from '../api/mock'
 import { setActiveProfile } from '../api/profile'
@@ -162,6 +163,7 @@ function LiveSession({ children }: { children: ReactNode }) {
         const callbackURL = authCallbackURL(opts?.next)
         const res = await authClient.signIn.magicLink({ email: address.trim(), callbackURL, newUserCallbackURL: callbackURL })
         if (res.error) throw new Error(res.error.message || 'Could not send the link. Try again.')
+        if (Platform.OS !== 'web') await memory.setLinkAsked(true)
       },
       signInWithGoogle: config.google
         ? async (opts) => {

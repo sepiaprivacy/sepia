@@ -3,8 +3,9 @@ import * as SecureStore from 'expo-secure-store'
 import * as Linking from 'expo-linking'
 import { createAuthClient } from 'better-auth/react'
 import { magicLinkClient } from 'better-auth/client/plugins'
-import { expoClient, getSetCookie, storageAdapter } from '@better-auth/expo/client'
+import { expoClient, storageAdapter } from '@better-auth/expo/client'
 import { config } from '../lib/config'
+import { appHeaders } from '../lib/version'
 import { isSafePath } from './memory'
 
 const STORAGE_PREFIX = 'sepia'
@@ -15,7 +16,7 @@ const STORAGE_PREFIX = 'sepia'
  */
 export const authClient = createAuthClient({
   baseURL: `${config.apiUrl}/api/auth`,
-  fetchOptions: { credentials: 'include' },
+  fetchOptions: { credentials: 'include', headers: appHeaders },
   plugins: [
     magicLinkClient(),
     expoClient({ scheme: config.scheme, storagePrefix: STORAGE_PREFIX, storage: SecureStore }),
@@ -35,17 +36,44 @@ export function authCallbackURL(next?: string | null): string {
   return Linking.createURL('/auth/callback', { scheme: config.scheme, queryParams: safeNext ? { next: safeNext } : undefined })
 }
 
+/** Why a sign-in link did not sign anyone in. `offline`: it was never tried, so it still works. */
+export type SignInFailure = 'expired' | 'too_many' | 'offline'
+
 /**
- * Native magic-link return. The API's expo() server plugin appends the session's Set-Cookie to the deep link as
- * `?cookie=`; store it where the expo client plugin reads it, then tell Better Auth to reload the session.
+ * iOS/Android: exchange the one-time token of a sign-in link for a session. The answer's cookie goes straight into
+ * SecureStore (the expo plugin), so a session is never part of a link. Null when it worked.
  */
-export async function acceptCallbackCookie(setCookie: string): Promise<void> {
-  if (Platform.OS === 'web' || !setCookie) return
-  const storage = storageAdapter(SecureStore)
-  const key = `${STORAGE_PREFIX}_cookie`
-  const prev = (await storage.getItemAsync(key)) ?? undefined
-  await storage.setItemAsync(key, getSetCookie(setCookie, prev))
-  authClient.$store.notify('$sessionSignal')
+export async function exchangeSignInToken(token: string): Promise<SignInFailure | null> {
+  let landed = ''
+  const { data, error } = await authClient.magicLink.verify({
+    query: { token },
+    fetchOptions: {
+      onError: ({ response }) => {
+        landed = response?.url ?? ''
+      },
+    },
+  })
+  if (!error && data) return null
+  return signInFailure(error?.status ?? 0, landed)
+}
+
+/** Better Auth answers a bad token with a redirect that names the reason; `landed` is where it led. */
+export function signInFailure(status: number, landed: string): SignInFailure {
+  // too_many_signups: the API's limit on new accounts from one network in a day (apps/api/src/auth.ts).
+  if (/[?&]error=too_many_signups\b/.test(landed)) return 'too_many'
+  if (/[?&]error=/.test(landed)) return 'expired'
+  return status === 0 || status >= 500 ? 'offline' : 'expired'
+}
+
+/** The same link for the installed app, from a browser on the phone (its own web address would stay in the browser). */
+export function appSignInURL(token: string, next: string | null): string {
+  return `${config.scheme}:///auth/open?token=${encodeURIComponent(token)}${next ? `&next=${encodeURIComponent(next)}` : ''}`
+}
+
+/** Sign this browser in with it instead: what a link asked for on the web does. */
+export function webSignInURL(token: string, next: string | null): string {
+  const back = encodeURIComponent(authCallbackURL(next))
+  return `${config.apiUrl}/api/auth/magic-link/verify?token=${encodeURIComponent(token)}&callbackURL=${back}&newUserCallbackURL=${back}`
 }
 
 /**

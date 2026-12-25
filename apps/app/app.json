@@ -3,13 +3,16 @@
     "name": "Sepia",
     "slug": "sepia",
     "scheme": "sepiaprivacy",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "com.sepiaprivacy.app",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "associatedDomains": [
+        "applinks:app.sepiaprivacy.com"
+      ]
     },
     "android": {
       "package": "com.sepiaprivacy.app",
@@ -19,7 +22,89 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1F1B18"
-      }
+      },
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/auth/open"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/register"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/invite"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/home"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/request"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/activity"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/settings"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/task/"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/people-search"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/mailbox"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/message/"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/plan"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/family"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/authorization"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -36,7 +121,12 @@
           "sitemap": false
         }
       ],
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
       "expo-web-browser",
       [
         "expo-notifications",

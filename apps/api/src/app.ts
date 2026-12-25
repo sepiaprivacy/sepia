@@ -11,6 +11,7 @@ import { HTTPException } from 'hono/http-exception'
 import { accessCodeRoutes } from './access-codes.ts'
 import { accountRoutes } from './account.ts'
 import { billingRoutes, billingWebhookRoute } from './billing.ts'
+import { appVersionRoutes } from './app-version.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { bodyLimits, tooMany, whenAgain } from './limits.ts'
@@ -139,6 +140,8 @@ export function createApp(deps: Deps) {
     // self: also whether the person's own mailbox works, so the start script can say so. `ok` stays about the API.
     return c.json({ ok: db, mode: env.mode, db, time: Date.now(), ...email, ...(env.auditOnly ? { auditOnly: true } : env.mode === 'self' ? { mail: mailHealthView(deps.mailHealth) } : {}) }, db ? 200 : 503)
   })
+
+  appVersionRoutes(app, env)
 
   if (deps.auth) {
     const auth = deps.auth

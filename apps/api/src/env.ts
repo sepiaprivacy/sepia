@@ -82,6 +82,10 @@ export interface Env {
     /** RETENTION_RESULTS_SCREENSHOT_DAYS: screenshots of search results pages (they show other people too). */
     resultsScreenshotDays: number
   }
+  /** The oldest iPhone and Android app the API still answers (app-version.ts). Null: every version. */
+  appMinVersion: { ios: string | null; android: string | null }
+  /** The app's page in each store, for "update the app". APP_STORE_URL, PLAY_STORE_URL. */
+  appStoreUrl: { ios: string | null; android: string | null }
   /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
   raw: NodeJS.ProcessEnv
 }
@@ -175,6 +179,12 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     blocked.push('PEOPLE_SEARCH_AI=on lets free accounts spend model money. Set it to paid (the default) or off before opening sign-ups.')
   }
   if (blocked.length) throw new Error(blocked.join(' '))
+  // A typo would either lock out every phone or none, so it is refused.
+  const minVersion = (name: string, value: string | undefined) => {
+    const v = value?.trim()
+    if (v && !/^\d+\.\d+\.\d+$/.test(v)) throw new Error(`${name} must be a version like 1.2.0 (got ${v})`)
+    return v || null
+  }
   const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
   if (mode !== 'cloud') siteOrigins.push('http://localhost:4321', 'http://127.0.0.1:4321')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
@@ -219,6 +229,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     operatorEmail: raw.OPERATOR_EMAIL?.trim() || null,
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),
     retention: { rejectedListingDays: days(raw.RETENTION_REJECTED_LISTING_DAYS, 7), resultsScreenshotDays: days(raw.RETENTION_RESULTS_SCREENSHOT_DAYS, 30) },
+    appMinVersion: { ios: minVersion('APP_MIN_VERSION_IOS', raw.APP_MIN_VERSION_IOS), android: minVersion('APP_MIN_VERSION_ANDROID', raw.APP_MIN_VERSION_ANDROID) },
+    appStoreUrl: { ios: raw.APP_STORE_URL?.trim() || null, android: raw.PLAY_STORE_URL?.trim() || null },
     raw,
   }
 }

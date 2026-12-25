@@ -8,6 +8,9 @@ const RETURN_TO = 'sepia.returnTo'
 const INTENT = 'sepia.intent'
 const SIGNUP_CONSENT = 'sepia.signupProductUpdates'
 const CODE = 'sepia.accessCode'
+const LINK_ASKED = 'sepia.linkAsked'
+/** As long as a sign-in link works (apps/api/src/auth.ts). */
+const LINK_WORKS_MS = 15 * 60_000
 /** A code nobody came back to use is forgotten: it does not belong on a shared computer for ever. */
 const CODE_KEPT_MS = 7 * 86_400_000
 
@@ -68,6 +71,15 @@ export const memory = {
   async peekReturnTo(): Promise<string | null> {
     const path = await kv.get<string>(RETURN_TO)
     return path && isSafePath(path) ? path : null
+  },
+  /** This device asked for a sign-in link, so one that opens here now is expected (app/auth/open.tsx). */
+  async setLinkAsked(asked: boolean) {
+    if (asked) await kv.set(LINK_ASKED, Date.now())
+    else await kv.remove(LINK_ASKED)
+  },
+  async linkAsked(): Promise<boolean> {
+    const at = await kv.get<number>(LINK_ASKED)
+    return typeof at === 'number' && Date.now() - at < LINK_WORKS_MS
   },
   async setIntent(intent: Intent | null) {
     if (intent) await kv.set(INTENT, intent)

@@ -12,6 +12,7 @@ import { SessionProvider, useSession } from '../src/auth/session'
 import { CodeSync } from '../src/auth/CodeSync'
 import { SignupConsentSync } from '../src/auth/SignupConsentSync'
 import { ConfirmProvider } from '../src/components/Confirm'
+import { UpdateGate } from '../src/components/UpdateApp'
 import { BackBar, Rail } from '../src/components/Nav'
 import { RailContext } from '../src/components/Screen'
 import { configureForegroundNotifications, refreshPush } from '../src/lib/push'
@@ -72,6 +73,7 @@ function Navigator() {
             <Stack.Screen name="delete-account" options={{ ...back('Delete'), animation: 'slide_from_bottom' }} />
             <Stack.Screen name="goodbye" options={{ animation: 'fade', gestureEnabled: false }} />
             <Stack.Screen name="auth/callback" options={{ animation: 'fade' }} />
+            <Stack.Screen name="auth/open" options={{ animation: 'fade', title: 'Sign in' }} />
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
             <Stack.Screen name="request/[ref]" options={back('')} />
             <Stack.Screen name="people-search" options={back('People-search scan')} />
@@ -107,7 +109,9 @@ function Root() {
           <ConfirmProvider>
             <SignupConsentSync />
             <CodeSync />
-            <Navigator />
+            <UpdateGate>
+              <Navigator />
+            </UpdateGate>
           </ConfirmProvider>
         </ProfileProvider>
       </SessionProvider>

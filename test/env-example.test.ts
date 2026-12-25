@@ -8,6 +8,7 @@ const AMBIENT = new Set([
   'DEV', // Astro: true in `astro dev`
   'INIT_CWD', // pnpm: the folder a command was started from
   'NODE_ENV',
+  'EAS_BUILD_PROFILE', // the build service, on its own computers
   'CI',
   'DISPLAY', // Linux desktops: whether there is a screen to show a browser window on
   'WAYLAND_DISPLAY', // the same under Wayland
@@ -17,6 +18,8 @@ const AMBIENT = new Set([
 const READ_ELSEWHERE = new Set([
   'COMPOSE_PROFILES', // docker compose itself
   'AWS_SECRET_ACCESS_KEY', // the AWS SDK
+  'APPLE_TEAM_ID', // the web server (deploy/Caddyfile)
+  'ANDROID_CERT_SHA256', // the same
 ])
 
 describe('.env.example', () => {

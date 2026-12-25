@@ -34,6 +34,25 @@ export function trustedOrigins(env: Env): string[] {
   return [env.appUrl, APP_SCHEME, ...(env.mode === 'cloud' ? [] : EXPO_DEV_ORIGINS)]
 }
 
+/**
+ * The address a sign-in email carries. Asked for on the web: the API's own, which signs that browser in. Asked for in
+ * the phone app (its callback is the app's scheme): a page of the web app, `/auth/open`, with the same one-time token.
+ * - The installed app opens it by itself (universal links, App Links) and exchanges the token for its session. No
+ *   session ever travels in a link, where any app that claims the same scheme could read it.
+ * - Opened anywhere else, on a computer or in a browser, the page offers to sign in there.
+ * - Nothing happens until somebody acts, so a mail filter that follows links cannot use the token up.
+ */
+export function signInLink(url: string, appUrl: string): string {
+  const asked = new URL(url).searchParams
+  const callback = asked.get('callbackURL')
+  if (!callback?.startsWith(APP_SCHEME)) return url
+  const link = new URL(`${appUrl}/auth/open`)
+  link.searchParams.set('token', asked.get('token') ?? '')
+  const next = new URLSearchParams(callback.split('?')[1]).get('next')
+  if (next) link.searchParams.set('next', next)
+  return link.toString()
+}
+
 /** `onUserCreated` gives every new login its own profile (profile id = user id) the moment it signs up. */
 export function createAuth(deps: {
   db: Db
@@ -149,7 +168,7 @@ export function createAuth(deps: {
             from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
             to: email,
             subject: 'Your Sepia Privacy sign-in link',
-            text: `Sign in to Sepia Privacy:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
+            text: `Sign in to Sepia Privacy:\n\n${signInLink(url, env.appUrl)}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
           })
           if (sent) log.info('magic link sent')
         },

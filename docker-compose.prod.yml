@@ -31,6 +31,9 @@ services:
       API_HOST: ${API_HOST:?set API_HOST in .env, e.g. api.example.com}
       APP_HOST: ${APP_HOST:?set APP_HOST in .env, e.g. app.example.com}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      # Which apps may open this site's links (deploy/Caddyfile). Empty: those two files are 404.
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+      ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
     ports:
       - "80:80"
       - "443:443"

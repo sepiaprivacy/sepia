@@ -1264,3 +1264,30 @@ export const WAITLIST_ROUTES = {
   waitlistStatus: 'GET /api/waitlist/status', // -> WaitlistStatus (public)
   joinWaitlist: 'POST /api/waitlist', // WaitlistInput -> WaitlistJoined (public; CORS: SITE_ORIGIN and the app)
 } as const
+
+// ───────────────────────────── The phone apps ─────────────────────────────
+
+/**
+ * What the iPhone and Android apps send with every call: `ios/1.2.0+34` (platform, version, build). The web app never
+ * sends it: a browser always gets the current one.
+ */
+export const APP_HEADER = 'x-sepia-app'
+
+export interface AppStatus {
+  /** false: this version is older than the API still answers. The app asks the person to update it. */
+  supported: boolean
+  /** The app's page in its store, when there is one. */
+  storeUrl: string | null
+}
+
+export const APP_ROUTES = {
+  appStatus: 'GET /api/app/status', // APP_HEADER -> AppStatus (public)
+} as const
+
+/**
+ * Pages a phone opens in the installed app when their web address is tapped (universal links, App Links). The rest stay
+ * in the browser: `/auth/callback` finishes a sign-in that began there, and `/email-confirmed` and `/shared` are often
+ * opened by somebody without the app. deploy/Caddyfile and apps/app/app.json repeat this list
+ * (apps/app/test/app-links.test.ts).
+ */
+export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/family', '/authorization'] as const
