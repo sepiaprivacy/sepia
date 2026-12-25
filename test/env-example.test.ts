@@ -9,6 +9,7 @@ const AMBIENT = new Set([
   'INIT_CWD', // pnpm: the folder a command was started from
   'NODE_ENV',
   'EAS_BUILD_PROFILE', // the build service, on its own computers
+  'EAS_BUILD_PLATFORM', // the same
   'CI',
   'DISPLAY', // Linux desktops: whether there is a screen to show a browser window on
   'WAYLAND_DISPLAY', // the same under Wayland

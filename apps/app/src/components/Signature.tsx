@@ -1,6 +1,7 @@
 import { useRef, useState, type ComponentRef, type ReactNode } from 'react'
 import { Keyboard, Platform, View, type Pressable, type TextInput } from 'react-native'
 import { useTheme } from '../theme/ThemeProvider'
+import { AGREE_TO_SHARE, AI_SHARING } from '../lib/sharing'
 import { space } from '../theme/tokens'
 import { DocumentText, Sheet, SignatureLine } from './Sheet'
 import { Text } from './Text'
@@ -68,9 +69,14 @@ export function SignSheet({ text, signature: s, label, hint, error, children }: 
           ) : null}
         </View>
       </Sheet>
+      <Text variant="callout" tone="muted">
+        {AI_SHARING}
+      </Text>
       <View style={{ gap: space.xs }}>
         <Checkbox ref={s.box} checked={s.agree} onChange={s.setAgree}>
-          <Text variant="callout">{children}</Text>
+          <Text variant="callout">
+            {children} {AGREE_TO_SHARE}
+          </Text>
         </Checkbox>
         {s.boxProblem ? (
           <Text variant="caption" tone="danger" role="alert" style={{ paddingLeft: 22 + space.md }}>

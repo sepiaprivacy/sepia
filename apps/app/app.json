@@ -9,7 +9,10 @@
     "icon": "./assets/icon.png",
     "ios": {
       "bundleIdentifier": "com.sepiaprivacy.app",
-      "supportsTablet": true,
+      "supportsTablet": false,
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "associatedDomains": [
         "applinks:app.sepiaprivacy.com"
       ]

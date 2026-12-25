@@ -1,0 +1,46 @@
+---
+// The support page both app stores link to. App Review guideline 1.5: "Make sure your app and its Support URL include an
+// easy way to contact you" (https://developer.apple.com/app-store/review/guidelines/#developer-information).
+import Base from '../layouts/Base.astro'
+import PageHead from '../components/PageHead.astro'
+import { REPO_URL } from '../lib/site'
+import { legal } from '../lib/legal'
+
+const mail = `mailto:${legal.email}`
+---
+
+<Base title="Support" og="legal" description="How to reach a person at Sepia Privacy, and the answers to what people ask most: sign-in links, stopping your agent, canceling a plan and deleting your account.">
+  <PageHead shape="envelope" title="Write to us." lede="A person reads it. Write from the address you sign in with, and never send an ID or a password. We will not ask for one.">
+    <div class="acts">
+      <a class="btn btn--ink" href={mail}>{legal.email}</a>
+    </div>
+  </PageHead>
+
+  <div class="wrap page">
+    <div class="prose">
+      <h2>The sign-in link does not arrive</h2>
+      <p>Look in the spam folder, and check the address you typed. A link works once and for 15 minutes; ask for a new one when it has run out. Open it on the phone or computer where you want to sign in.</p>
+
+      <h2>Stop my agent</h2>
+      <p>Settings in the app has three steps: pause the agent, withdraw your authorization, or delete the account. Pausing stops everything that would be sent. Requests already with a broker cannot be recalled.</p>
+
+      <h2>Cancel a plan</h2>
+      <p>Cancel it where you bought it: in the App Store, in Google Play, or under Settings, Your plan, on the web. It stays on until the time you paid for ends. Deleting the app does not cancel a plan.</p>
+
+      <h2>Delete my account</h2>
+      <p>In the app, in a browser or by email: <a href="/delete-account">how to delete your account</a>, what goes with it, and what is kept.</p>
+
+      <h2>A broker wrote to me directly</h2>
+      <p>Do not send it an ID. You can leave the message unanswered: the request runs through your Sepia mailbox. If the broker says it deleted your data, open that request in the app and record the answer there.</p>
+
+      <h2>I found a security problem</h2>
+      <p>Thank you. <a href={`${REPO_URL}/blob/main/SECURITY.md`} target="_blank" rel="noopener noreferrer">How to report it</a>. Please do not open a public issue.</p>
+      {legal.complete && <p>By post: {legal.entity}, {legal.address}.</p>}
+    </div>
+  </div>
+</Base>
+
+<style>
+  .acts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+  .page { padding-block: 56px 112px; }
+</style>

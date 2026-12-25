@@ -1,0 +1,127 @@
+{
+  "about": "What the phone apps collect, once. app.config.js writes the iPhone app's privacy manifest from it, scripts/store-privacy.mjs writes privacy.md (the answers for both store forms), and test/store.test.ts holds it to packages/core/src/fields.ts, apps/site/src/lib/security.ts and the libraries' own manifests. Change this file, run the script, and change the answers in both stores in the same release.",
+  "tracking": false,
+  "types": [
+    {
+      "id": "name",
+      "what": "The legal name of the person, and other names they add. Letters, searches and opt-out forms use it.",
+      "fields": ["legalName", "otherNames"],
+      "apple": { "type": "Name", "label": "Contact Info: Name", "purposes": ["AppFunctionality"] },
+      "google": { "label": "Personal info: Name", "purposes": ["App functionality"], "shared": true, "optional": false }
+    },
+    {
+      "id": "email",
+      "what": "The sign-in address, addresses brokers may know the person by, and the address of someone they invite. Product news only if they tick the box.",
+      "fields": ["emails", "inviteEmail", "productUpdates", "waitlistEmail"],
+      "apple": { "type": "EmailAddress", "label": "Contact Info: Email Address", "purposes": ["AppFunctionality", "DeveloperAdvertising"] },
+      "google": { "label": "Personal info: Email address", "purposes": ["App functionality", "Account management", "Developer communications"], "shared": true, "optional": false }
+    },
+    {
+      "id": "phone",
+      "what": "Phone numbers the person adds, compared with listings on our side. No broker or site gets them.",
+      "fields": ["phones"],
+      "apple": { "type": "PhoneNumber", "label": "Contact Info: Phone Number", "purposes": ["AppFunctionality"] },
+      "google": { "label": "Personal info: Phone number", "purposes": ["App functionality"], "shared": false, "optional": true }
+    },
+    {
+      "id": "place",
+      "what": "Country, state and city, typed by the person, and cities they lived in. No street address is asked for, and the phone's location is never read.",
+      "fields": ["place", "jurisdiction", "pastCities"],
+      "apple": { "type": "CoarseLocation", "label": "Location: Coarse Location", "purposes": ["AppFunctionality"] },
+      "google": { "label": "Location: Approximate location", "purposes": ["App functionality"], "shared": true, "optional": false }
+    },
+    {
+      "id": "about",
+      "what": "Birth year or date and relatives' names, if the person adds them. A birth detail goes only to a site whose opt-out form requires it.",
+      "fields": ["birthYear", "birthDate", "relatives"],
+      "apple": { "type": "OtherDataTypes", "label": "Other Data: Other Data Types", "purposes": ["AppFunctionality"] },
+      "google": { "label": "Personal info: Other info", "purposes": ["App functionality"], "shared": true, "optional": true }
+    },
+    {
+      "id": "messages",
+      "what": "The letters Sepia sends in the person's name and the replies to their Sepia mailbox. Not the person's own email: the app has no access to it.",
+      "fields": [],
+      "apple": { "type": "EmailsOrTextMessages", "label": "User Content: Emails or Text Messages", "purposes": ["AppFunctionality"] },
+      "google": { "label": "Messages: Emails", "purposes": ["App functionality"], "shared": false, "optional": false }
+    },
+    {
+      "id": "content",
+      "what": "The signed authorization, answers to the agent's questions, the household's name, and the record of what was done.",
+      "fields": [],
+      "apple": { "type": "OtherUserContent", "label": "User Content: Other User Content", "purposes": ["AppFunctionality"] },
+      "google": { "label": "App activity: Other user-generated content", "purposes": ["App functionality"], "shared": false, "optional": false }
+    },
+    {
+      "id": "account",
+      "what": "A random account id. RevenueCat gets it to know which account a plan belongs to.",
+      "fields": [],
+      "apple": { "type": "UserID", "label": "Identifiers: User ID", "purposes": ["AppFunctionality"] },
+      "google": { "label": "Personal info: User IDs", "purposes": ["App functionality", "Account management"], "shared": false, "optional": false }
+    },
+    {
+      "id": "device",
+      "what": "A notification token if alerts are turned on; the network part of the IP address and a label such as \"Safari on iPhone\" for each sign-in; the IP address and browser recorded with a signature.",
+      "fields": [],
+      "apple": { "type": "DeviceID", "label": "Identifiers: Device ID", "purposes": ["AppFunctionality"] },
+      "google": { "label": "Device or other IDs: Device or other IDs", "purposes": ["App functionality", "Fraud prevention, security, and compliance"], "shared": false, "optional": false }
+    },
+    {
+      "id": "purchases",
+      "what": "Which plan was bought, where and until when. Never a card number. RevenueCat shows us totals of it, which both stores call analytics.",
+      "fields": [],
+      "apple": { "type": "PurchaseHistory", "label": "Purchases: Purchase History", "purposes": ["AppFunctionality", "Analytics"] },
+      "google": { "label": "Financial info: Purchase history", "purposes": ["App functionality", "Analytics"], "shared": false, "optional": false }
+    }
+  ],
+  "notDeclared": [
+    { "label": "Photos", "why": "Screenshots Sepia keeps are of people-search pages and forms, taken by our server. The app never opens the photo library or the camera." },
+    { "label": "Precise location", "why": "The app has no location permission." },
+    { "label": "Contacts", "why": "The app never opens the address book. An invited person's address is typed in, and is declared as an email address." },
+    { "label": "Payment info", "why": "Apple, Google or Stripe take the payment. We never see the card." },
+    { "label": "Product interaction, crash data, diagnostics", "why": "No analytics or crash-report library is in the app. Our server logs the address, the result and the time of each request, without what was in it." },
+    { "label": "Sensitive info, health", "why": "Never asked for. A reply or a listing can mention anything, and comes from the broker or the site, not from the app." }
+  ],
+  "stored": {
+    "Your legal name, city": ["name", "place"],
+    "The email addresses on your profile": ["email"],
+    "The name you signed": ["name", "content", "device"],
+    "If you act for someone else": ["content", "device"],
+    "Optional matching details": ["about", "name", "place", "phone"],
+    "The subject and text of every letter": ["messages"],
+    "Confirmation links a broker sent": ["messages"],
+    "“Needs you” cards": ["content"],
+    "The activity log": ["content"],
+    "Web-form attempts": ["content"],
+    "Complaint packets": ["content"],
+    "People-search listings": ["content"],
+    "Files: our copy": ["messages"],
+    "Your household’s name": ["content", "email"],
+    "Your waitlist email address": ["email"],
+    "The address you left to be told": ["email", "device"],
+    "If you sign in with Google": ["name", "email", "account"],
+    "Your sign-in email address": ["email"],
+    "For each sign-in session": ["device"],
+    "Your Sepia mailbox address": ["account"],
+    "Where you live as a country": ["place", "purchases", "device", "content"],
+    "For each web-form attempt": ["content"],
+    "Which people-search sites were searched": ["content"],
+    "What the AI work for your account cost": ["content"],
+    "When each address on your profile": ["email", "content"]
+  },
+  "recipients": {
+    "Data brokers, people-search sites": "shared",
+    "OpenRouter": "processor",
+    "Postmark": "processor",
+    "Amazon Web Services": "processor",
+    "RevenueCat": "processor",
+    "Expo": "processor",
+    "Google": "sign-in, not offered in the store apps",
+    "Our own email provider": "processor"
+  },
+  "requiredReasonApis": {
+    "FileTimestamp": ["C617.1", "0A2A.1", "3B52.1"],
+    "UserDefaults": ["CA92.1"],
+    "SystemBootTime": ["35F9.1"],
+    "DiskSpace": ["E174.1", "85F4.1"]
+  }
+}

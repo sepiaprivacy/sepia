@@ -209,6 +209,7 @@ export const CREDENTIALS: Record<string, string> = {
   BETTER_AUTH_SECRET: 'ours',
   ENCRYPTION_KEY: 'ours',
   BACKUP_PASSPHRASE: 'ours',
+  REVIEW_KEY: 'ours',
   DEV_SECRET: 'dev',
   // A model server of the operator's own choosing, for self-hosting (MODEL_BASE_URL). The page names none, so the
   // hosted service's example may not set one (tested).
