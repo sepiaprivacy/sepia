@@ -116,7 +116,7 @@ export default function PeopleSearchScreen() {
         <Loading label="Loading your scan" />
       ) : (
         <Screen onRefresh={() => q.refetch()} width="column" topInset={false} title="People-search scan" subtitle={`Sites that publish people’s names, addresses and relatives, searched for ${you}.`}>
-          {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
           {d ? (
             <>
               {noPlan ? (

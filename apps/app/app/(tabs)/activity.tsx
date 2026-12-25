@@ -25,7 +25,7 @@ export default function Activity() {
   if (q.isPending) return <Loading label="Loading activity" />
   return (
     <Screen title="Activity" subtitle="Everything your agent and the brokers did." onRefresh={() => q.refetch()} width="column" right={q.data && setUp ? <AgentStatus agent={q.data.agent} /> : undefined}>
-      {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+      {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
       {days.length === 0 && !q.error ? (
         <Empty pose="sleeping">Nothing yet. Your agent's first moves will show up here.</Empty>
       ) : null}

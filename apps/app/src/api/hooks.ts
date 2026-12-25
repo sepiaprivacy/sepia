@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import type { Dashboard } from '@sepia/contracts'
 import { config, familiesEnabled } from '../lib/config'
+import { NATIVE } from '../lib/platform'
 import { useOutbox } from '../lib/undo'
 import { api } from './client'
 
@@ -95,6 +96,8 @@ export function useMessage(id: string) {
   return useQuery({ queryKey: queryKeys.message(id), queryFn: () => api.message(id), enabled: !!id })
 }
 
+/** On a phone a card opens at once with what the dashboard already holds of it, which is all of it, and is then checked. */
 export function useTask(id: string) {
-  return useQuery({ queryKey: queryKeys.task(id), queryFn: () => api.task(id), enabled: !!id })
+  const qc = useQueryClient()
+  return useQuery({ queryKey: queryKeys.task(id), queryFn: () => api.task(id), enabled: !!id, placeholderData: NATIVE ? () => qc.getQueryData<Dashboard>(queryKeys.dashboard)?.tasks.find((t) => t.id === id) : undefined })
 }

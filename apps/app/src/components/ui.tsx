@@ -4,7 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons'
 import Animated, { FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
 import type { Group } from '@sepia/contracts'
 import { haptics } from '../lib/haptics'
-import { GROUPS } from '../lib/format'
+import { dayLabel, GROUPS, shortDate, time } from '../lib/format'
 import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
@@ -216,7 +216,7 @@ export function Row({
     <Pressable
       role={role}
       {...(role === 'radio' ? { 'aria-checked': !!checked, accessibilityState: { checked: !!checked } } : {})}
-      accessibilityLabel={accessibilityLabel ?? (NATIVE ? spoken([label, value, typeof detail === 'string' ? detail : null].filter(Boolean).join('. ')) : typeof detail === 'string' ? `${label}. ${detail}` : label)}
+      accessibilityLabel={accessibilityLabel ?? (NATIVE ? spoken([label, value, typeof detail === 'string' ? detail : null].filter(Boolean).join('. ').replace(/([.?!])\. /g, '$1 ')) : typeof detail === 'string' ? `${label}. ${detail}` : label)}
       onPress={onPress}
     >
       {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => body(pressed || !!hovered)}
@@ -563,11 +563,12 @@ export function Busy({ label }: { label: string }) {
   )
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+/** `since`: when what the page still shows was loaded. A phone then says that it is old, not that there is nothing. */
+export function ErrorState({ error, onRetry, since }: { error: unknown; onRetry?: () => void; since?: number }) {
   const message = error instanceof Error ? error.message : 'Something went wrong.'
   return (
     <Notice tone="danger" action={onRetry ? <Button label="Try again" variant="secondary" size="sm" onPress={onRetry} style={{ alignSelf: 'flex-start' }} /> : undefined}>
-      <Text variant="bodyStrong">Couldn't load this</Text>
+      <Text variant="bodyStrong">{NATIVE && since ? `This is from ${dayLabel(since) === 'Today' ? time(since) : `${shortDate(since)}, ${time(since)}`}` : "Couldn't load this"}</Text>
       <Text variant="callout" tone="muted">
         {message}
       </Text>

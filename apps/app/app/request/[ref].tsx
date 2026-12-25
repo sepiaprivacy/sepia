@@ -4,7 +4,7 @@ import { Stack, useLocalSearchParams } from 'expo-router'
 import { LAWS, REPLY_WORDS } from '@sepia/core'
 import type { FormOutcome } from '@sepia/contracts'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { api, queryKeys, useRequestDetail, type RequestDetail } from '../../src/api'
+import { api, queryKeys, useRequestDetail, type Dashboard, type RequestDetail } from '../../src/api'
 import { useStanding } from '../../src/billing/useStanding'
 import { MOCK_SCREENSHOT } from '../../src/api/mock'
 import { ApiImage } from '../../src/components/ApiImage'
@@ -14,7 +14,7 @@ import { Linked, LinkRow } from '../../src/components/Linked'
 import { Screen } from '../../src/components/Screen'
 import { Sheet } from '../../src/components/Sheet'
 import { Text } from '../../src/components/Text'
-import { Actions, Button, Chip, ErrorState, Facts, Loading, Meta, Pill, Row, Rows, Section } from '../../src/components/ui'
+import { Actions, Busy, Button, Chip, ErrorState, Facts, Loading, Meta, Pill, Row, Rows, Section } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
 import { brandName, dueDate, longDate, relative, shortDate, time } from '../../src/lib/format'
 import { NATIVE } from '../../src/lib/platform'
@@ -40,14 +40,25 @@ export default function RequestScreen() {
   const { ref } = useLocalSearchParams<{ ref: string }>()
   const q = useRequestDetail(ref ?? '')
   const d = q.data
+  // On a phone the page opens with what the list already said, so there is something to read while the letters load.
+  const qc = useQueryClient()
+  const listed = NATIVE && q.isPending ? qc.getQueryData<Dashboard>(queryKeys.dashboard)?.requests.find((r) => r.ref === ref) : undefined
   return (
     <>
-      <Stack.Screen options={{ title: d?.request.broker ?? '' }} />
-      {q.isPending ? (
+      <Stack.Screen options={{ title: d?.request.broker ?? listed?.broker ?? '' }} />
+      {listed ? (
+        <Screen width="column" topInset={false}>
+          <View style={{ gap: space.md }}>
+            <Text variant="title">{listed.broker}</Text>
+            <Pill group={listed.group} label={listed.label} />
+          </View>
+          <Busy label="Loading the letters and replies" />
+        </Screen>
+      ) : q.isPending ? (
         <Loading label="Loading request" />
       ) : (
         <Screen onRefresh={() => q.refetch()} width="column" topInset={false}>
-          {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
           {d ? (
             <>
               <Header d={d} />

@@ -35,7 +35,7 @@ export default function TaskScreen() {
         <Loading label="Loading" />
       ) : (
         <Screen width="reading" topInset={false} onRefresh={() => q.refetch()}>
-          {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
           {q.data ? <Detail task={q.data} /> : null}
         </Screen>
       )}

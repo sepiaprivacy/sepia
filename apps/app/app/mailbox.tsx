@@ -33,10 +33,10 @@ export default function Mailbox() {
       {q.isPending ? (
         <Loading label="Loading the mailbox" />
       ) : NATIVE && q.data?.length ? (
-        <Letters rows={q.data} subtitle={subtitle} error={q.error} refetch={q.refetch} />
+        <Letters rows={q.data} subtitle={subtitle} error={q.error} since={q.dataUpdatedAt} refetch={q.refetch} />
       ) : (
         <Screen width="column" topInset={false} onRefresh={() => q.refetch()} title="Mailbox" subtitle={subtitle}>
-          {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
           {q.data && q.data.length === 0 ? (
             <Empty pose="envelope">{address ? 'Nothing yet. Letters appear here as they go out, and replies as they arrive.' : 'There is no mailbox yet. It is created when you set up removal.'}</Empty>
           ) : null}
@@ -57,7 +57,7 @@ const rowKey = (m: MessageRow) => m.id
 const renderRow = ({ item }: { item: MessageRow }) => <Line m={item} />
 
 /** The same page on a phone, drawing only the lines near the screen: a mailbox holds hundreds after a few weeks. */
-function Letters({ rows, subtitle, error, refetch }: { rows: MessageRow[]; subtitle: string; error: unknown; refetch: () => Promise<unknown> }) {
+function Letters({ rows, subtitle, error, since, refetch }: { rows: MessageRow[]; subtitle: string; error: unknown; since: number; refetch: () => Promise<unknown> }) {
   const { c } = useTheme()
   const { wide } = useLayout()
   const insets = useSafeAreaInsets()
@@ -95,7 +95,7 @@ function Letters({ rows, subtitle, error, refetch }: { rows: MessageRow[]; subti
             <Text variant="title">Mailbox</Text>
             <Text tone="muted">{subtitle}</Text>
           </View>
-          {error ? <ErrorState error={error} onRetry={() => void refetch()} /> : null}
+          {error ? <ErrorState error={error} since={since} onRetry={() => void refetch()} /> : null}
         </View>
       }
     />

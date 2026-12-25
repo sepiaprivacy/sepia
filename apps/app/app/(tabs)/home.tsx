@@ -127,7 +127,7 @@ export default function Home() {
       subtitle={d && setupDone && !phone ? `${nf(d.requests.length)} companies on ${whose} list` : undefined}
       right={d && setupDone && !auditOnly ? <AgentStatus agent={d.agent} /> : undefined}
     >
-      {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+      {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
 
       {stoppedByThem ? (
         <Notice tone="warn">

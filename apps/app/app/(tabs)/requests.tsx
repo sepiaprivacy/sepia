@@ -71,7 +71,7 @@ export default function Requests() {
         <Text variant={wide ? 'display' : 'title'}>Requests</Text>
         {rows.length ? <Text tone="muted">{requestsLine(rows)}.</Text> : null}
       </View>
-      {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+      {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
       {rows.length ? (
         <View style={{ gap: space.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', borderWidth: focused ? 2 : 1, borderColor: focused ? c.brand : c.lineStrong, borderRadius: radius.md, paddingLeft: focused ? space.lg - 1 : space.lg, minHeight: 52 }}>
