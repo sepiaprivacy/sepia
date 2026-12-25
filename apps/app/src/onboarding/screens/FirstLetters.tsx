@@ -1,9 +1,9 @@
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, queryKeys, useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
 import { Sheet, SheetBody, SheetHead } from '../../components/Sheet'
-import { Button, Notice } from '../../components/ui'
+import { Busy, Button, Notice } from '../../components/ui'
 import { brandName, firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { approveTitle } from '../../lib/words'
@@ -140,7 +140,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
           The list could not be loaded. Check your connection and try again.
         </Notice>
       ) : (
-        <ActivityIndicator color={c.brand} style={{ alignSelf: 'flex-start' }} />
+        <Busy label="Loading the list" />
       )}
       <Text variant="callout" tone="muted">
         You can pause your agent at any time in Settings.

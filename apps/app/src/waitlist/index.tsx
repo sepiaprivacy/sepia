@@ -5,12 +5,12 @@
 // Mock mode keeps sign-ups open unless asked: EXPO_PUBLIC_WAITLIST=true, or `?waitlist=on` on web.
 
 import { useRef, useState, type ComponentRef } from 'react'
-import { AccessibilityInfo, ScrollView, View, type TextInput, type TextStyle } from 'react-native'
+import { AccessibilityInfo, View, type TextInput, type TextStyle } from 'react-native'
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useQuery } from '@tanstack/react-query'
 import { WAITLIST_ROUTES, WaitlistInput, type WaitlistPlan, type WaitlistStatus } from '@sepia/contracts'
-import { KeyboardSafe, keyboardScroll } from '../components/KeyboardSafe'
+import { KeyboardSafe, PageScroll } from '../components/KeyboardSafe'
 import { LogoMark } from '../components/Logo'
 import { SignatureLine } from '../components/Sheet'
 import { Button } from '../components/ui'
@@ -112,9 +112,8 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
 
   return (
     <KeyboardSafe style={{ backgroundColor: c.bg, paddingTop: insets.top }}>
-      <ScrollView
+      <PageScroll
         contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', alignItems: 'center', gap: space.xl, paddingTop: space.lg, paddingBottom: insets.bottom + space.xl, paddingHorizontal: space.md }}
-        {...keyboardScroll}
       >
         <View style={{ width: '100%', maxWidth: 660, borderRadius: 6, overflow: 'hidden', borderWidth: 1, borderColor: c.line, backgroundColor: c.surface }}>
           <View aria-hidden={done} importantForAccessibility={done ? 'no-hide-descendants' : 'auto'}>
@@ -174,7 +173,7 @@ export function WaitlistLetter({ plan, onSignIn }: { plan?: WaitlistPlan | null;
             <Button label="Sign in" variant="ghost" onPress={onSignIn} />
           </View>
         ) : null}
-      </ScrollView>
+      </PageScroll>
     </KeyboardSafe>
   )
 }

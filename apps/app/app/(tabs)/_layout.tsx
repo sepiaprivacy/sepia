@@ -10,7 +10,7 @@ export default function TabsLayout() {
   const { wide } = useLayout()
   if (gate) return gate
   return (
-    <Tabs tabBar={() => (wide ? null : <TabBar />)} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: c.bg } }}>
+    <Tabs tabBar={(p) => (wide ? null : <TabBar state={p.state} emitter={p.emitter} navigateToTab={p.navigateToTab} />)} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: c.bg } }}>
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
       <Tabs.Screen name="requests" options={{ title: 'Requests' }} />
       <Tabs.Screen name="activity" options={{ title: 'Activity' }} />

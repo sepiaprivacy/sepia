@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { ScrollView, View } from 'react-native'
 import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { KeyboardSafe, keyboardScroll } from '../components/KeyboardSafe'
+import { KeyboardSafe, keyboardScroll, PageScroll } from '../components/KeyboardSafe'
 import { LogoLockup } from '../components/Logo'
 import { balanced, Text } from '../components/Text'
 import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
@@ -62,12 +62,12 @@ export function AuthShell({ title, lead, children, aside, shape }: { title: stri
 
   return (
     <KeyboardSafe style={{ backgroundColor: c.bg, paddingTop: insets.top }}>
-      <ScrollView contentContainerStyle={{ flexGrow: 1, paddingTop: space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }} {...keyboardScroll}>
+      <PageScroll contentContainerStyle={{ flexGrow: 1, paddingTop: space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }}>
         <View style={{ width: '100%', maxWidth: 480, alignSelf: 'center', gap: space.xxxl }}>
           <LogoLockup height={26} />
           {body}
         </View>
-      </ScrollView>
+      </PageScroll>
     </KeyboardSafe>
   )
 }

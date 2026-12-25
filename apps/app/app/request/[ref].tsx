@@ -17,6 +17,7 @@ import { Text } from '../../src/components/Text'
 import { Actions, Button, Chip, ErrorState, Facts, Loading, Meta, Pill, Row, Rows, Section } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
 import { brandName, dueDate, longDate, relative, shortDate, time } from '../../src/lib/format'
+import { NATIVE } from '../../src/lib/platform'
 import { queuedLine, type Standing } from '../../src/lib/words'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { radius, space } from '../../src/theme/tokens'
@@ -260,7 +261,7 @@ function Message({ m, initiallyOpen, last }: { m: RequestDetail['messages'][numb
   const out = m.direction === 'out'
   return (
     <View style={{ borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line, paddingVertical: space.md, gap: space.md }}>
-      <Pressable role="button" aria-expanded={open} accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={{ gap: space.xs }}>
+      <Pressable role="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={NATIVE ? `${out ? 'Sent by your agent' : 'Received'}, ${shortDate(m.at)}. ${m.subject}${m.unverified ? '. Not verified' : ''}` : undefined} onPress={() => setOpen(!open)} style={{ gap: space.xs }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: space.lg }}>
           <Text variant="micro" tone="muted" style={{ flex: 1 }}>
             {out ? 'Sent by your agent' : 'Received'} · {shortDate(m.at)} {time(m.at)}
@@ -320,6 +321,7 @@ function FormRuns({ d }: { d: RequestDetail }) {
 
 function Timeline({ d }: { d: RequestDetail }) {
   const { c } = useTheme()
+  const { large } = useLayout()
   return (
     <Section title="Timeline">
       {d.timeline.length === 0 ? (
@@ -327,11 +329,11 @@ function Timeline({ d }: { d: RequestDetail }) {
       ) : (
         <Rows>
           {d.timeline.map((e, i) => (
-            <View key={e.id} style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md, borderBottomWidth: i === d.timeline.length - 1 ? 0 : 1, borderBottomColor: c.line }}>
-              <Text variant="micro" tone="muted" style={{ width: 128, lineHeight: 22 }}>
+            <View key={e.id} style={{ flexDirection: large ? 'column' : 'row', gap: large ? space.xs : space.md, paddingVertical: space.md, borderBottomWidth: i === d.timeline.length - 1 ? 0 : 1, borderBottomColor: c.line }}>
+              <Text variant="micro" tone="muted" style={large ? undefined : { width: 128, lineHeight: 22 }}>
                 {shortDate(e.at)} {time(e.at)}
               </Text>
-              <Text variant="callout" style={{ flex: 1 }}>
+              <Text variant="callout" style={large ? undefined : { flex: 1 }}>
                 {e.summary}
               </Text>
             </View>

@@ -6,6 +6,8 @@ import { getActiveProfile, loadActiveProfile, onActiveProfileChange, setActivePr
 import { mayKeepProfile } from './keep'
 import { useSession } from '../auth/session'
 import { familiesEnabled } from '../lib/config'
+import { drafts } from '../lib/drafts'
+import { outbox } from '../lib/undo'
 
 export interface ProfileContextValue {
   /** The profile being viewed (X-Sepia-Profile), or null for your own. */
@@ -61,6 +63,9 @@ export function ProfileProvider({ children }: { children: ReactNode }) {
       const own = household?.members.find((m) => m.isMe)?.profileId
       const next = profileId && profileId !== own ? profileId : null
       if (next === getActiveProfile()) return
+      // An answer still waiting on this phone belongs to the profile it was given for: it goes out first.
+      await outbox.flush()
+      drafts.clear()
       await qc.cancelQueries({ predicate: (q) => PROFILE_SCOPED.has(String(q.queryKey[0])) })
       await setActiveProfile(next)
       await qc.resetQueries({ predicate: (q) => PROFILE_SCOPED.has(String(q.queryKey[0])) })

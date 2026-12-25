@@ -1,13 +1,14 @@
-import { useEffect, type ReactNode } from 'react'
-import { Pressable, ScrollView, View } from 'react-native'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
-import { KeyboardSafe, keyboardScroll, useKeyboardOpen } from '../components/KeyboardSafe'
+import { KeyboardSafe, PageScroll, useKeyboardOpen } from '../components/KeyboardSafe'
 import { Button, type ButtonProps } from '../components/ui'
 import { balanced, fullLines, Text } from '../components/Text'
 import { Sepia, type SepiaPose } from '../guide/Sepia'
 import { haptics } from '../lib/haptics'
+import { NATIVE } from '../lib/platform'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { maxColumnWidth, space } from '../theme/tokens'
 
@@ -57,23 +58,26 @@ export function ProgressHeader({ progress, phase, onBack }: { progress: number; 
  */
 export function Step({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   const { wide } = useLayout()
+  // Where the page goes on under the buttons, a hairline says so.
+  const [seen, setSeen] = useState({ page: 0, content: 0 })
   return (
     <KeyboardSafe style={{ flex: 1 }}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: wide ? space.xxxl : space.xxl, paddingBottom: wide ? space.xxxl * 2 : space.xl }} {...keyboardScroll} showsVerticalScrollIndicator={false}>
+      <PageScroll onLayout={NATIVE ? (e) => setSeen((s) => ({ ...s, page: Math.floor(e.nativeEvent.layout.height) })) : undefined} onContentSizeChange={NATIVE ? (_w, h) => setSeen((s) => ({ ...s, content: Math.floor(h) })) : undefined} style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: wide ? space.xxxl : space.xxl, paddingBottom: wide ? space.xxxl * 2 : space.xl }} showsVerticalScrollIndicator={false}>
         <View style={[stepColumn, { gap: space.xl }]}>
           {children}
           {wide && footer ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: space.sm }}>{footer}</View> : null}
         </View>
-      </ScrollView>
-      {!wide && footer ? <StepFoot>{footer}</StepFoot> : null}
+      </PageScroll>
+      {!wide && footer ? <StepFoot ruled={NATIVE && seen.page > 0 && seen.content > seen.page}>{footer}</StepFoot> : null}
     </KeyboardSafe>
   )
 }
 
-function StepFoot({ children }: { children: ReactNode }) {
+function StepFoot({ children, ruled }: { children: ReactNode; ruled: boolean }) {
+  const { c } = useTheme()
   const insets = useSafeAreaInsets()
   const typing = useKeyboardOpen()
-  return <View style={[stepColumn, { paddingTop: space.md, paddingBottom: typing ? space.md : Math.max(insets.bottom, space.lg) + space.sm, gap: space.sm }]}>{children}</View>
+  return <View style={[stepColumn, NATIVE && { borderTopWidth: 1, borderTopColor: ruled ? c.line : 'transparent' }, { paddingTop: space.md, paddingBottom: typing ? space.md : Math.max(insets.bottom, space.lg) + space.sm, gap: space.sm }]}>{children}</View>
 }
 
 /** The question of the screen. `quiet` is a second line in faint ink, like the second line of the site's hero. */
@@ -121,6 +125,7 @@ export function ChoiceMark({ on, multi }: { on: boolean; multi?: boolean }) {
 /** A selectable answer (single or multi select): one row of a list ruled by hairlines, not a box of its own. */
 export function Option({ label, detail, icon, selected, onPress, multi, last }: { label: string; detail?: string; icon?: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void; multi?: boolean; last?: boolean }) {
   const { c } = useTheme()
+  const { large } = useLayout()
   return (
     <Pressable
       role={multi ? 'checkbox' : 'radio'}
@@ -144,12 +149,14 @@ export function Option({ label, detail, icon, selected, onPress, multi, last }: 
       })}
     >
       {icon ? <Ionicons name={icon} size={20} color={selected ? c.ink : c.muted} /> : null}
-      <Text style={{ flex: 1, fontWeight: '500' }}>{label}</Text>
+      <View style={large ? { flex: 1 } : { display: 'contents' }}>
+      <Text style={{ flex: large ? undefined : 1, fontWeight: '500' }}>{label}</Text>
       {detail ? (
-        <Text variant="micro" tone="faint" style={{ flexShrink: 1, textAlign: 'right' }}>
+        <Text variant="micro" tone="faint" style={{ flexShrink: 1, textAlign: large ? 'left' : 'right' }}>
           {detail}
         </Text>
       ) : null}
+      </View>
       {/* A long list of places reads better without sixty empty circles: a single choice is marked once it is made. */}
       {multi || selected ? <ChoiceMark on={selected} multi={multi} /> : null}
     </Pressable>
@@ -164,13 +171,13 @@ export function Facts({ children }: { children: ReactNode }) {
 
 export function Fact({ k, children }: { k: string; children: ReactNode }) {
   const { c } = useTheme()
-  const { width } = useLayout()
+  const { width, large } = useLayout()
   return (
-    <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md + 2, borderTopWidth: 1, borderTopColor: c.line }}>
-      <Text variant="micro" tone="faint" style={{ width: width < 480 ? 92 : 120, lineHeight: 22 }}>
+    <View style={{ flexDirection: large ? 'column' : 'row', gap: large ? space.xs : space.md, paddingVertical: space.md + 2, borderTopWidth: 1, borderTopColor: c.line }}>
+      <Text variant="micro" tone="faint" style={large ? undefined : { width: width < 480 ? 92 : 120, lineHeight: 22 }}>
         {k}
       </Text>
-      <View style={{ flex: 1, gap: space.xs }}>{typeof children === 'string' ? (
+      <View style={{ flex: large ? undefined : 1, gap: space.xs }}>{typeof children === 'string' ? (
           <Text variant="callout" style={fullLines}>
             {children}
           </Text>

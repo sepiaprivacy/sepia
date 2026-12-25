@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react'
-import { Modal, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
+import { useRef, type ReactNode } from 'react'
+import { Modal, PanResponder, Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
+import Animated, { SlideInDown, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
+import { NATIVE } from '../lib/platform'
 import { useTheme } from '../theme/ThemeProvider'
 
 /**
@@ -19,5 +21,52 @@ export function Overlay({ visible, onClose, label, role = 'dialog', style, boxSt
         <Pressable accessible={false} aria-hidden focusable={false} tabIndex={-1} importantForAccessibility="no" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: c.overlay }]} />
       </View>
     </Modal>
+  )
+}
+
+/** A pull this long, or a quick one, puts a sheet away. */
+const AWAY = 80
+
+/**
+ * A dialog that stands at the foot of a phone's screen: it comes up from there, and a pull down puts it away, as sheets
+ * do. With reduced motion it only appears. In a browser it is an Overlay like any other.
+ */
+export function BottomSheet({ visible, onClose, label, style, boxStyle, children }: { visible: boolean; onClose: () => void; label: string; style?: StyleProp<ViewStyle>; boxStyle?: StyleProp<ViewStyle>; children: ReactNode }) {
+  const reduced = useReducedMotion()
+  const y = useSharedValue(0)
+  const moved = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }))
+  const close = useRef(onClose)
+  close.current = onClose
+  const pull = useRef(
+    PanResponder.create({
+      // Only a clear pull down: a press on a line, or a small slip of the finger, still belongs to the line.
+      onMoveShouldSetPanResponder: (_e, g) => g.dy > 8 && g.dy > Math.abs(g.dx),
+      onPanResponderMove: (_e, g) => {
+        y.value = Math.max(0, g.dy)
+      },
+      onPanResponderRelease: (_e, g) => {
+        if (g.dy > AWAY || g.vy > 0.8) close.current()
+        y.value = withTiming(0, { duration: 180 })
+      },
+      onPanResponderTerminate: () => {
+        y.value = withTiming(0, { duration: 180 })
+      },
+    }),
+  ).current
+  if (!NATIVE) {
+    return (
+      <Overlay visible={visible} onClose={onClose} label={label} style={style} boxStyle={boxStyle}>
+        {children}
+      </Overlay>
+    )
+  }
+  return (
+    <Overlay visible={visible} onClose={onClose} label={label} style={style} boxStyle={{ maxWidth: 480, borderWidth: 0, backgroundColor: 'transparent' }}>
+      <Animated.View entering={reduced ? undefined : SlideInDown.duration(240)}>
+        <Animated.View {...pull.panHandlers} style={[boxStyle, moved]}>
+          {children}
+        </Animated.View>
+      </Animated.View>
+    </Overlay>
   )
 }

@@ -4,7 +4,7 @@ import { router } from 'expo-router'
 import { disclosureLine, type PersonalFieldId } from '@sepia/core'
 import { useAuditOnly } from '../api'
 import { disclosureFor } from '../privacy/fields'
-import { haptics } from '../lib/haptics'
+import { NATIVE } from '../lib/platform'
 import { space } from '../theme/tokens'
 import { Text } from './Text'
 import { Facts } from './ui'
@@ -20,9 +20,11 @@ export function Disclosure({ field, open: initiallyOpen = false, everything = fa
   const auditOnly = useAuditOnly(false)
   const d = disclosureFor(field, auditOnly && !everything)
   const line = disclosureLine(d)
+  const toggle = () => setOpen((o) => !o)
   return (
     <View style={{ gap: space.sm }}>
-      <Text variant="caption" tone="muted">
+      {/* On a phone the whole paragraph opens it: "Why?" alone is too small to hit. */}
+      <Text variant="caption" tone="muted" onPress={NATIVE ? toggle : undefined} suppressHighlighting>
         {line.usedFor}.{open ? '' : ` ${line.sentTo}.`}{' '}
         <Text
           variant="caption"
@@ -30,10 +32,7 @@ export function Disclosure({ field, open: initiallyOpen = false, everything = fa
           role="button"
           aria-expanded={open}
           accessibilityLabel={open ? `Hide why Sepia asks for ${d.label.toLowerCase()}` : `Why Sepia asks for ${d.label.toLowerCase()}`}
-          onPress={() => {
-            haptics.select()
-            setOpen((o) => !o)
-          }}
+          onPress={toggle}
           style={{ textDecorationLine: 'underline' }}
           suppressHighlighting
         >

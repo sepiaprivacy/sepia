@@ -1,6 +1,9 @@
-import { Platform, StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
+import type { ReactNode } from 'react'
+import { StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
+import { NATIVE } from '../lib/platform'
+import { spoken } from '../lib/speak'
 import { useTheme } from '../theme/ThemeProvider'
-import { familyFor, MONO_VARIANTS, type, uncutLine, type TypeVariant } from '../theme/tokens'
+import { familyFor, maxTextScale, MONO_VARIANTS, type, uncutLine, type TypeVariant } from '../theme/tokens'
 
 export type Tone = 'ink' | 'muted' | 'faint' | 'accent' | 'brand' | 'danger' | 'warn' | 'inverse'
 
@@ -24,19 +27,28 @@ export function Text({ variant = 'body', tone = 'ink', color, center, mono, styl
   const flat = (StyleSheet.flatten(style) ?? {}) as TextStyle
   const weight = flat.fontWeight ?? type[variant].fontWeight
   const fontFamily = familyFor(weight, mono ?? MONO_VARIANTS.has(variant))
-  const uncut = Platform.OS === 'web' ? null : { lineHeight: uncutLine(flat.fontSize ?? type[variant].fontSize, flat.lineHeight ?? type[variant].lineHeight) }
+  const uncut = !NATIVE ? null : { lineHeight: uncutLine(flat.fontSize ?? type[variant].fontSize, flat.lineHeight ?? type[variant].lineHeight) }
+  // Drawn in capitals, spoken as words (lib/speak.ts).
+  const label = NATIVE && variant === 'micro' && !rest.accessibilityLabel ? plain(rest.children) : null
   return (
     <RNText
+      accessibilityLabel={label ? spoken(label) : undefined}
       role={isHeading ? 'heading' : undefined}
-      maxFontSizeMultiplier={maxFontSizeMultiplier ?? (variant === 'figure' ? 1.2 : variant === 'display' || variant === 'number' ? 1.6 : 2.2)}
+      maxFontSizeMultiplier={maxFontSizeMultiplier ?? (variant === 'figure' ? 1.2 : variant === 'display' || variant === 'number' ? 1.6 : NATIVE && variant === 'title' ? 1.8 : maxTextScale)}
       style={[type[variant], { color: color ?? toneColor }, center && { textAlign: 'center' }, style, { fontFamily, fontWeight: 'normal' }, uncut]}
       {...rest}
     />
   )
 }
 
+/** The words of a text that is nothing but words. */
+function plain(children: ReactNode): string | null {
+  const parts = Array.isArray(children) ? (children as ReactNode[]).filter((x) => x != null && typeof x !== 'boolean') : [children]
+  return parts.every((x) => typeof x === 'string' || typeof x === 'number') ? parts.join('') : null
+}
+
 /** A letter is a plain email: its lines run full, as they would in a mail client, never evened out by the browser. */
-export const fullLines = (Platform.OS === 'web' ? { textWrap: 'wrap' } : {}) as TextStyle
+export const fullLines = (!NATIVE ? { textWrap: 'wrap' } : {}) as TextStyle
 
 /** Headings break into even lines on the web, as on the site. Phones have no equivalent and ignore it. */
-export const balanced = (Platform.OS === 'web' ? { textWrap: 'balance' } : {}) as TextStyle
+export const balanced = (!NATIVE ? { textWrap: 'balance' } : {}) as TextStyle

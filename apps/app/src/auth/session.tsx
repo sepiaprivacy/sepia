@@ -4,8 +4,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import { mockAuth } from '../api/mock'
 import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
+import { drafts } from '../lib/drafts'
 import { clearExports } from '../lib/files'
 import { forgetPush, registerPushIfGranted } from '../lib/push'
+import { outbox } from '../lib/undo'
 import { clearAllOnboarding } from '../onboarding/state'
 import { authCallbackURL, authClient, clearLocalAuth, dropStoredSession } from './client'
 import { memory } from './memory'
@@ -83,6 +85,7 @@ function NoSignIn({ children }: { children: ReactNode }) {
  * (a legal name and a city must not greet the next person who uses this browser).
  */
 async function forgetUser() {
+  drafts.clear()
   await setActiveProfile(null)
   await memory.setReturnTo(null)
   await memory.setCode(null)
@@ -132,6 +135,7 @@ function MockSession({ children }: { children: ReactNode }) {
       },
       completeMockSignIn,
       signOut: async () => {
+        await outbox.flush()
         await mockAuth.signOut()
         await forgetUser()
         setEmail(null)
@@ -181,6 +185,7 @@ function LiveSession({ children }: { children: ReactNode }) {
           }
         : undefined,
       signOut: async () => {
+        await outbox.flush()
         // While still signed in: this phone stops getting alerts for the account that is leaving it.
         await forgetPush()
         await authClient.signOut()

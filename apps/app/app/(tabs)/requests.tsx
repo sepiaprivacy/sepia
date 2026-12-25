@@ -1,27 +1,31 @@
-import { keyboardScroll } from '../../src/components/KeyboardSafe'
-import { useEffect, useMemo, useState } from 'react'
-import { FlatList, Pressable, RefreshControl, View } from 'react-native'
-import { useLocalSearchParams } from 'expo-router'
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react'
+import { FlatList, Pressable, RefreshControl, ScrollView, View } from 'react-native'
+import { useLocalSearchParams, useScrollToTop } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { Group } from '@sepia/contracts'
-import { useDashboard } from '../../src/api'
+import { useDashboard, type RequestRow } from '../../src/api'
 import { Empty } from '../../src/components/Empty'
 import { RequestRowItem } from '../../src/components/dashboard'
-import { usePageEdge } from '../../src/components/Screen'
+import { keyboardScroll, PAST_TITLE } from '../../src/components/KeyboardSafe'
+import { TopLine, usePageEdge } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { ErrorState, Loading, NO_OUTLINE } from '../../src/components/ui'
+import { ErrorState, inputType, Loading, NO_OUTLINE } from '../../src/components/ui'
 import { GROUPS } from '../../src/lib/format'
 import { byInterest, requestsLine } from '../../src/lib/words'
 import { haptics } from '../../src/lib/haptics'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
-import { fonts, maxContentWidth, radius, space, type } from '../../src/theme/tokens'
+import { NATIVE } from '../../src/lib/platform'
+import { fonts, maxContentWidth, radius, space } from '../../src/theme/tokens'
 import { Input } from '../../src/components/Input'
 
 type Filter = Group | 'all' | 'overdue'
 
+const rowKey = (r: RequestRow) => r.ref
+const renderRow = ({ item }: { item: RequestRow }) => <RequestRowItem row={item} />
+
 export default function Requests() {
   const { c } = useTheme()
-  const { wide } = useLayout()
+  const { wide, phone } = useLayout()
   const insets = useSafeAreaInsets()
   const edge = usePageEdge()
   const params = useLocalSearchParams<{ filter?: string }>()
@@ -30,6 +34,9 @@ export default function Requests() {
   const [query, setQuery] = useState('')
   const [focused, setFocused] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const list = useRef<FlatList<RequestRow>>(null)
+  useScrollToTop(list)
+  const [past, setPast] = useState(false)
   useEffect(() => {
     if (params.filter) setFilter(params.filter as Filter)
   }, [params.filter])
@@ -78,7 +85,7 @@ export default function Requests() {
               accessibilityLabel="Search requests"
               autoCapitalize="none"
               autoCorrect={false}
-              style={[type.body, { flex: 1, minWidth: 0, color: c.ink, fontFamily: fonts.regular, fontWeight: 'normal', minHeight: 48 }, NO_OUTLINE]}
+              style={[inputType, { flex: 1, minWidth: 0, color: c.ink, fontFamily: fonts.regular, fontWeight: 'normal', minHeight: 48 }, NO_OUTLINE]}
             />
             {query ? (
               <Pressable onPress={() => setQuery('')} accessibilityLabel="Clear search" role="button" style={{ minHeight: 48, paddingHorizontal: space.lg, justifyContent: 'center' }}>
@@ -86,7 +93,7 @@ export default function Requests() {
               </Pressable>
             ) : null}
           </View>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 2 }} role="tablist" accessibilityLabel="Filter by status">
+          <Filters strip={phone} at={chips.findIndex((x) => x.id === filter)}>
             {chips.map((chip) => {
               const on = filter === chip.id
               return (
@@ -111,22 +118,27 @@ export default function Requests() {
                 </Pressable>
               )
             })}
-          </View>
+          </Filters>
         </View>
       ) : null}
       {shown.length ? <View style={{ height: 1, marginBottom: -space.md, backgroundColor: c.line }} /> : null}
     </View>
   )
 
-  return (
+  const page = (
     <FlatList
-      style={{ flex: 1, backgroundColor: c.bg, marginTop: insets.top }}
-      contentContainerStyle={{ paddingTop: wide ? space.xxxl : space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg, width: '100%', maxWidth: maxContentWidth + (wide ? space.xxxl : space.lg) * 2, ...edge }}
+      ref={list}
+      onScroll={NATIVE ? (e) => setPast(e.nativeEvent.contentOffset.y > PAST_TITLE) : undefined}
+      scrollEventThrottle={16}
+      // A screen's worth of lines at first and a few screens around what is shown: 700 companies scroll without gaps.
+      {...(NATIVE ? { initialNumToRender: 12, maxToRenderPerBatch: 16, windowSize: 11 } : null)}
+      style={{ flex: 1, backgroundColor: c.bg, marginTop: NATIVE ? 0 : insets.top }}
+      contentContainerStyle={{ paddingTop: wide ? space.xxxl : NATIVE ? space.lg : space.xl, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg, width: '100%', maxWidth: maxContentWidth + (wide ? space.xxxl : space.lg) * 2, ...edge }}
       data={shown}
-      keyExtractor={(r) => r.ref}
+      keyExtractor={rowKey}
       ListHeaderComponent={header}
       {...keyboardScroll}
-      renderItem={({ item }) => <RequestRowItem row={item} />}
+      renderItem={renderRow}
       ListEmptyComponent={
         rows.length ? (
           <Text tone="muted">{query ? `Nothing on the list matches “${query.trim()}”.` : 'Nothing here right now.'}</Text>
@@ -146,5 +158,36 @@ export default function Requests() {
         />
       }
     />
+  )
+  if (!NATIVE) return page
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg, paddingTop: insets.top }}>
+      <TopLine show={past} />
+      {page}
+    </View>
+  )
+}
+
+/** The filters: in as many lines as they need, or on a phone in one that slides, so the list starts on the first screen. */
+function Filters({ strip, at, children }: { strip: boolean; /** The one that is on: slid into sight, also when Home chose it. */ at: number; children: ReactNode[] }) {
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null)
+  const starts = useRef<number[]>([])
+  const show = (animated: boolean) => scroll.current?.scrollTo({ x: Math.max(0, (starts.current[at] ?? 0) - 48), animated })
+  useEffect(() => show(true), [at])
+  if (!strip) {
+    return (
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 2 }} role="tablist" accessibilityLabel="Filter by status">
+        {children}
+      </View>
+    )
+  }
+  return (
+    <ScrollView ref={scroll} horizontal onContentSizeChange={() => show(false)} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -space.lg }} contentContainerStyle={{ paddingHorizontal: space.lg, columnGap: 2 }} role="tablist" accessibilityLabel="Filter by status">
+      {children.map((chip, i) => (
+        <View key={i} onLayout={(e) => (starts.current[i] = e.nativeEvent.layout.x)}>
+          {chip}
+        </View>
+      ))}
+    </ScrollView>
   )
 }

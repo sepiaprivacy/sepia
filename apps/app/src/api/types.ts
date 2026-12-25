@@ -54,7 +54,8 @@ export interface Api {
   messages(): Promise<MessageRow[]>
   message(id: string): Promise<MessageDetail>
   /** One card with the message it is about, a page to open and what each answer does. */
-  task(id: string): Promise<Task>
+  /** `profile`: look in this one (null: one's own) instead of the open one. */
+  task(id: string, profile?: string | null): Promise<Task>
   setNotifications(email: boolean): Promise<Me>
   sessions(): Promise<SessionRow[]>
   signOutEverywhere(): Promise<{ ok: true; ended: number }>

@@ -7,10 +7,14 @@ import { api, queryKeys, useAuditOnly } from '../api'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
 import { Actions, Button, Field } from '../components/ui'
+import { drafts } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
 import { hasDetails, shortPhones } from '../lib/words'
 import { useLayout } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
+
+/** Typed and not saved, kept while the app is open (lib/drafts.ts). */
+const DRAFT = 'details'
 
 const split = (s: string, sep: string) =>
   s
@@ -38,13 +42,19 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
   const { wide } = useLayout()
   const auditOnly = useAuditOnly()
   const saved = useQuery({ queryKey: queryKeys.hints, queryFn: () => api.searchHints() })
-  const [birthYear, setBirthYear] = useState('')
-  const [birthDate, setBirthDate] = useState('')
-  const [pastCities, setPastCities] = useState('')
-  const [relatives, setRelatives] = useState('')
-  const [otherNames, setOtherNames] = useState('')
-  const [phones, setPhones] = useState('')
-  const [loaded, setLoaded] = useState(false)
+  const [kept] = useState(() => drafts.get<Record<'birthYear' | 'birthDate' | 'pastCities' | 'relatives' | 'otherNames' | 'phones', string>>(DRAFT))
+  const [birthYear, setBirthYear] = useState(kept?.birthYear ?? '')
+  const [birthDate, setBirthDate] = useState(kept?.birthDate ?? '')
+  const [pastCities, setPastCities] = useState(kept?.pastCities ?? '')
+  const [relatives, setRelatives] = useState(kept?.relatives ?? '')
+  const [otherNames, setOtherNames] = useState(kept?.otherNames ?? '')
+  const [phones, setPhones] = useState(kept?.phones ?? '')
+  const [loaded, setLoaded] = useState(!!kept)
+  const [typed, setTyped] = useState(!!kept)
+  const typing = (set: (v: string) => void) => (v: string) => (setTyped(true), set(v))
+  useEffect(() => {
+    if (typed) drafts.set(DRAFT, { birthYear, birthDate, pastCities, relatives, otherNames, phones })
+  }, [typed, birthYear, birthDate, pastCities, relatives, otherNames, phones])
 
   useEffect(() => {
     if (!saved.data || loaded) return
@@ -79,6 +89,8 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
       return api.saveSearchHints(input)
     },
     onSuccess: () => {
+      drafts.drop(DRAFT)
+      setTyped(false)
       haptics.success()
       void qc.invalidateQueries({ queryKey: queryKeys.hints })
       void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
@@ -94,13 +106,13 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
 
   const birthYearField = (
     <View key="birthYear" style={{ gap: space.sm }}>
-      <Field label="Birth year" value={birthYear} onChangeText={setBirthYear} keyboardType="number-pad" placeholder="1988" maxLength={4} autoFocus={focus === 'birthYear'} error={!yearOk ? 'Four digits, like 1988.' : clash ? 'Does not match the year of your date of birth.' : null} />
+      <Field label="Birth year" value={birthYear} onChangeText={typing(setBirthYear)} keyboardType="number-pad" placeholder="1988" maxLength={4} autoFocus={focus === 'birthYear'} error={!yearOk ? 'Four digits, like 1988.' : clash ? 'Does not match the year of your date of birth.' : null} />
       <Disclosure field="birthYear" open={focus === 'birthYear'} />
     </View>
   )
   const birthDateField = (
     <View key="birthDate" style={{ gap: space.sm }}>
-      <Field label="Date of birth (optional)" value={birthDate} onChangeText={setBirthDate} keyboardType="numbers-and-punctuation" placeholder="MM/DD/YYYY" maxLength={10} autoFocus={focus === 'birthDate'} error={dateOk ? null : 'Use MM/DD/YYYY, like 03/14/1988.'} />
+      <Field label="Date of birth (optional)" value={birthDate} onChangeText={typing(setBirthDate)} keyboardType="numbers-and-punctuation" placeholder="MM/DD/YYYY" maxLength={10} autoFocus={focus === 'birthDate'} error={dateOk ? null : 'Use MM/DD/YYYY, like 03/14/1988.'} />
       <Disclosure field="birthDate" open={focus === 'birthDate'} />
     </View>
   )
@@ -110,19 +122,19 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
       {/* A full date of birth is only for a site's opt-out form, and an audit submits none. */}
       {setup || auditOnly ? birthYearField : focus === 'birthDate' ? [birthDateField, birthYearField] : [birthYearField, birthDateField]}
       <View style={{ gap: space.sm }}>
-        <Field label="Places you lived before" value={pastCities} onChangeText={setPastCities} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
+        <Field label="Places you lived before" value={pastCities} onChangeText={typing(setPastCities)} placeholder="Portland, OR; Fresno, CA" help="City and state, separated by semicolons." />
         <Disclosure field="pastCities" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Field label="Relatives’ names" value={relatives} onChangeText={setRelatives} placeholder="Riley Example, Sam Example" help="As a people-search site might list them, separated by commas." autoCapitalize="words" />
+        <Field label="Relatives’ names" value={relatives} onChangeText={typing(setRelatives)} placeholder="Riley Example, Sam Example" help="As a people-search site might list them, separated by commas." autoCapitalize="words" />
         <Disclosure field="relatives" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Field label="Other names" value={otherNames} onChangeText={setOtherNames} placeholder="Jordan Example-Smith" help="A maiden name, nickname or earlier name of the same person, separated by commas. Each must share the first name or the surname." autoCapitalize="words" />
+        <Field label="Other names" value={otherNames} onChangeText={typing(setOtherNames)} placeholder="Jordan Example-Smith" help="A maiden name, nickname or earlier name of the same person, separated by commas. Each must share the first name or the surname." autoCapitalize="words" />
         <Disclosure field="otherNames" />
       </View>
       <View style={{ gap: space.sm }}>
-        <Field label="Phone numbers" value={phones} onChangeText={setPhones} keyboardType="phone-pad" placeholder="(510) 555-0142" help="Separated by commas." error={short.length ? `${short.join(', ')} is too short for a phone number. Include the area code.` : null} />
+        <Field label="Phone numbers" value={phones} onChangeText={typing(setPhones)} keyboardType="phone-pad" placeholder="(510) 555-0142" help="Separated by commas." error={short.length ? `${short.join(', ')} is too short for a phone number. Include the area code.` : null} />
         <Disclosure field="phones" />
       </View>
       {setup ? (

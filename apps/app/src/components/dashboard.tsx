@@ -1,29 +1,35 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { router } from 'expo-router'
-import Animated, { FadeOut } from 'react-native-reanimated'
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useStanding } from '../billing/useStanding'
 import { api, queryKeys, type ActivityItem, type Dashboard, type RequestRow, type Task } from '../api'
 import { haptics } from '../lib/haptics'
 import { brandName, relative, shortDate, time } from '../lib/format'
+import { NATIVE } from '../lib/platform'
+import { spoken } from '../lib/speak'
+import { outbox, Undone, useOutbox } from '../lib/undo'
 import { agentLine, optionLabel } from '../lib/words'
 import { useDependentName } from '../profile/ProfileProvider'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 import { Text } from './Text'
 import { Linked } from './Linked'
-import { Actions, ArrowLink, Button, Pill, PulseDot, standing } from './ui'
+import { Actions, ArrowLink, Button, Pill, PulseDot, Row, standing } from './ui'
 
 /** "Agent working…" with a breathing dot, "Agent idle · next run in 3h", or "Agent paused". */
 export function AgentStatus({ agent }: { agent: Dashboard['agent'] }) {
   const { c } = useTheme()
   const working = agent.status === 'working'
   const label = agentLine(agent, useStanding())
+  const { scale } = useLayout()
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 24, alignSelf: 'flex-start' }} accessibilityLabel={label} accessibilityLiveRegion="polite" aria-live="polite">
-      <PulseDot on={working} color={agent.status === 'paused' || working ? c.brand : c.faint} />
-      <Text variant="micro" tone="muted">
+    <View style={{ flexDirection: 'row', alignItems: scale > 1.2 ? 'flex-start' : 'center', gap: 8, minHeight: 24, alignSelf: 'flex-start', maxWidth: '100%' }} accessible={NATIVE || undefined} accessibilityLabel={NATIVE ? spoken(label) : label} accessibilityLiveRegion="polite" aria-live="polite">
+      <View style={scale > 1.2 ? { height: 16 * scale, justifyContent: 'center' } : undefined}>
+        <PulseDot on={working} color={agent.status === 'paused' || working ? c.brand : c.faint} />
+      </View>
+      <Text variant="micro" tone="muted" style={{ flexShrink: 1 }}>
         {label}
       </Text>
     </View>
@@ -46,7 +52,7 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
   const long = task.body.length > LONG
   const [open, setOpen] = useState(!long)
   const resolve = useMutation({
-    mutationFn: (answer: string | undefined) => api.resolveTask(task.id, answer),
+    mutationFn: (answer: string | undefined) => outbox.hold(task.id, answer ?? '', () => api.resolveTask(task.id, answer)),
     onMutate: (answer) => setPicked(answer ?? 'ok'),
     onSuccess: () => {
       haptics.success()
@@ -65,7 +71,9 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
   const openPage = () => router.push(`/task/${task.id}`)
   const needsPage = !!task.messageId || task.options.length > 2
   const picks = task.options.length ? task.options : [undefined]
-  const error = resolve.error ?? packet.error
+  const error = (resolve.error instanceof Undone ? null : resolve.error) ?? packet.error
+  const held = useOutbox().answers.get(task.id)
+  if (NATIVE && held !== undefined) return <Answered id={task.id} answer={held} title={task.title} last={last} />
   return (
     <Animated.View exiting={FadeOut.duration(200)}>
       <View style={{ flexDirection: wide ? 'row' : 'column', columnGap: space.xxxl, rowGap: space.sm, paddingTop: space.lg, paddingBottom: last ? 0 : space.lg, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
@@ -87,7 +95,6 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
                 aria-expanded={open}
                 accessibilityLabel={open ? 'Show less' : `Read all of it: ${task.title}`}
                 onPress={() => {
-                  haptics.select()
                   setOpen(!open)
                 }}
                 style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', paddingVertical: 13, marginVertical: -space.sm }}
@@ -128,10 +135,41 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
   )
 }
 
-/** One line of the request list: the company, where it stands, and the date that matters. */
-export function RequestRowItem({ row }: { row: RequestRow }) {
+/** A question just answered on the phone, and for a few seconds the way to take it back (lib/undo.ts). */
+export function Answered({ id, answer, title, last = true }: { id: string; answer: string; /** What was asked, where that is no longer in sight. */ title?: string; last?: boolean }) {
   const { c } = useTheme()
-  const { wide } = useLayout()
+  const dependent = useDependentName()
+  const canUndo = useOutbox().undoable.has(id)
+  return (
+    <Animated.View entering={FadeIn.duration(150)} style={{ paddingVertical: space.lg, gap: space.xs, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+      {title ? (
+        <Text variant="caption" tone="muted">
+          {title}
+        </Text>
+      ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.lg, minHeight: 44 }}>
+        <Text variant="bodyStrong" style={{ flex: 1 }} accessibilityLiveRegion="polite">
+          {answer ? `You answered: ${optionLabel(answer, dependent)}.` : 'Done.'}
+        </Text>
+        {canUndo ? <Button label="Undo" size="sm" variant="secondary" hint="Your answer is sent in a few seconds" onPress={() => outbox.undo(id)} /> : null}
+      </View>
+    </Animated.View>
+  )
+}
+
+/**
+ * An open question as one line, on a phone's Home: what it is and since when. Its page has the message, every choice and
+ * what follows from it. Four questions then fit under the figure, where four cards were two screens down.
+ */
+export function TaskRow({ task, last }: { task: Task; last?: boolean }) {
+  const failed = useOutbox().failed.has(task.id)
+  return <Row label={task.title} detail={failed ? 'Your answer was not sent. Open it to try again.' : relative(task.createdAt)} onPress={() => router.push(`/task/${task.id}`)} last={last} />
+}
+
+/** One line of the request list: the company, where it stands, and the date that matters. */
+export const RequestRowItem = memo(function RequestRowItem({ row }: { row: RequestRow }) {
+  const { c } = useTheme()
+  const { wide, large } = useLayout()
   const deadline = row.group === 'waiting' && row.dueAt ? (row.overdue ? `${relative(row.dueAt).replace(' ago', '')} late` : `due ${relative(row.dueAt)}`) : row.sentAt ? `sent ${shortDate(row.sentAt)}` : 'not sent yet'
   const site = `${row.site || row.ref}${row.channel === 'form' ? ' · web form' : ''}`
   const date = (
@@ -140,7 +178,7 @@ export function RequestRowItem({ row }: { row: RequestRow }) {
     </Text>
   )
   return (
-    <Pressable role="link" accessibilityLabel={`${row.broker}, ${standing(row.group, row.label)}, ${deadline}`} onPress={() => router.push(`/request/${row.ref}`)}>
+    <Pressable role="link" accessibilityLabel={NATIVE ? spoken(`${row.broker}, ${standing(row.group, row.label)}, ${deadline}`) : `${row.broker}, ${standing(row.group, row.label)}, ${deadline}`} onPress={() => router.push(`/request/${row.ref}`)}>
       {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => {
         const name = (
           <Text variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 0, maxWidth: '100%', textDecorationLine: pressed || hovered ? 'underline' : 'none' }}>
@@ -163,6 +201,12 @@ export function RequestRowItem({ row }: { row: RequestRow }) {
             </View>
             <View style={{ width: 148, alignItems: 'flex-end' }}>{date}</View>
           </View>
+        ) : large ? (
+          <View style={{ paddingVertical: space.md, gap: space.xs, borderBottomWidth: 1, borderBottomColor: c.line }}>
+            <Text variant="bodyStrong">{brandName(row.broker)}</Text>
+            <Pill group={row.group} label={row.label} />
+            {date}
+          </View>
         ) : (
           <View style={{ paddingVertical: space.md, gap: space.xs, borderBottomWidth: 1, borderBottomColor: c.line }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space.md }}>
@@ -178,19 +222,20 @@ export function RequestRowItem({ row }: { row: RequestRow }) {
       }}
     </Pressable>
   )
-}
+})
 
 const ACTOR: Record<ActivityItem['actor'], string> = { agent: 'Your agent', broker: 'Broker', user: 'You', system: 'Sepia' }
 
 /** One line of the agent's feed, as the site draws it: the time, what happened, whose move it was. */
 export function ActivityRow({ item, last, when }: { item: ActivityItem; last?: boolean; /** In a feed that is not grouped by day, the day instead of the hour. */ when?: string }) {
   const { c } = useTheme()
+  const { large } = useLayout()
   const body = (hot: boolean) => (
-    <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
-      <Text variant="micro" tone="muted" style={{ width: 68, lineHeight: 22 }}>
+    <View style={{ flexDirection: large ? 'column' : 'row', gap: large ? space.xs : space.md, paddingVertical: space.md, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+      <Text variant="micro" tone="muted" style={large ? undefined : { width: 68, lineHeight: 22 }}>
         {when ?? time(item.at)}
       </Text>
-      <View style={{ flex: 1, gap: 2 }}>
+      <View style={{ flex: large ? undefined : 1, gap: 2 }}>
         <Text variant="callout" style={{ textDecorationLine: hot ? 'underline' : 'none' }}>
           {item.summary}
         </Text>
@@ -198,7 +243,7 @@ export function ActivityRow({ item, last, when }: { item: ActivityItem; last?: b
           {ACTOR[item.actor] ?? 'Sepia'}
         </Text>
       </View>
-      {item.ref ? (
+      {item.ref && !large ? (
         <Text variant="micro" tone="muted" style={{ lineHeight: 22 }} aria-hidden>
           →
         </Text>
@@ -207,7 +252,7 @@ export function ActivityRow({ item, last, when }: { item: ActivityItem; last?: b
   )
   if (!item.ref) return body(false)
   return (
-    <Pressable role="link" accessibilityLabel={item.summary} onPress={() => router.push(`/request/${item.ref}`)}>
+    <Pressable role="link" accessibilityLabel={NATIVE ? spoken(`${item.summary}. ${ACTOR[item.actor] ?? 'Sepia'}, ${when ?? time(item.at)}`) : item.summary} onPress={() => router.push(`/request/${item.ref}`)}>
       {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => body(pressed || !!hovered)}
     </Pressable>
   )

@@ -7,6 +7,7 @@ import { Disclosure } from '../components/Disclosure'
 import { ArrowLink, Button, Checkbox, Field } from '../components/ui'
 import { Text } from '../components/Text'
 import { config } from '../lib/config'
+import { useDraft } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
 import { openOwnPage, PRIVACY_URL, TERMS_URL } from '../lib/links'
 import { useTheme } from '../theme/ThemeProvider'
@@ -26,7 +27,7 @@ const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() })
 export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts', shape, code }: { mode: 'register' | 'signIn'; next?: string | null; onSwitchMode?: () => void; title: string; lead: string; aside?: ReactNode | 'facts'; shape?: InkShape; /** Sign-up only: offer to enter an access code. `open`: show the field at once. */ code?: { value: string; onChange: (v: string) => void; open: boolean } }) {
   const { c } = useTheme()
   const session = useSession()
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useDraft('sign-in-email')
   const [sent, setSent] = useState<string | null>(null)
   const [busy, setBusy] = useState<'email' | 'google' | null>(null)
   const [error, setError] = useState<string | null>(null)

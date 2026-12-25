@@ -1,5 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
+import { useCallback } from 'react'
+import type { Dashboard } from '@sepia/contracts'
 import { config, familiesEnabled } from '../lib/config'
+import { useOutbox } from '../lib/undo'
 import { api } from './client'
 
 export const queryKeys = {
@@ -44,7 +47,10 @@ export function useAuditOnly(fetch = true): boolean {
 
 /** The dashboard, refreshed every 30s while the app is in the foreground (focusManager pauses it otherwise). */
 export function useDashboard() {
-  return useQuery({ queryKey: queryKeys.dashboard, queryFn: () => api.dashboard(), refetchInterval: config.refreshMs, refetchIntervalInBackground: false })
+  // A card answered on this phone is gone at once, also while the answer can still be taken back (lib/undo.ts).
+  const { answers } = useOutbox()
+  const select = useCallback((d: Dashboard): Dashboard => (d.tasks.some((t) => answers.has(t.id)) ? { ...d, tasks: d.tasks.filter((t) => !answers.has(t.id)) } : d), [answers])
+  return useQuery({ select, queryKey: queryKeys.dashboard, queryFn: () => api.dashboard(), refetchInterval: config.refreshMs, refetchIntervalInBackground: false })
 }
 
 export function useRequestDetail(ref: string) {

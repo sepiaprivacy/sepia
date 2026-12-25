@@ -1,5 +1,6 @@
 import { forwardRef, useState, type ComponentRef, type ReactNode } from 'react'
 import { Platform, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native'
+import { NATIVE } from '../lib/platform'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { familyFor, radius, space } from '../theme/tokens'
 import { fullLines, Text } from './Text'
@@ -22,16 +23,17 @@ export function Sheet({ children, style, label, padded }: { children: ReactNode;
 /** The head of a letter: From, To, Subject, in Geist Mono like the email it is. A request reference is set in sepia. */
 export function SheetHead({ rows }: { rows: readonly (readonly [string, string])[] }) {
   const { c } = useTheme()
+  const { large } = useLayout()
   return (
-    <View style={{ paddingHorizontal: space.lg + space.xs, paddingVertical: space.lg, gap: space.xs, borderBottomWidth: 1, borderBottomColor: c.line, borderStyle: 'dashed' }}>
+    <View style={{ paddingHorizontal: space.lg + space.xs, paddingVertical: space.lg, gap: large ? space.md : space.xs, borderBottomWidth: 1, borderBottomColor: c.line, borderStyle: NATIVE ? 'solid' : 'dashed' }}>
       {rows.map(([k, v]) => {
         const ref = v.match(/^(.*)(\[req-[0-9a-f]+\])$/)
         return (
-          <View key={k} style={{ flexDirection: 'row', gap: space.sm }}>
-            <Text variant="micro" tone="faint" style={{ width: 64, lineHeight: 18 }}>
+          <View key={k} style={{ flexDirection: large ? 'column' : 'row', gap: large ? 0 : space.sm }}>
+            <Text variant="micro" tone="faint" style={large ? undefined : { width: 64, lineHeight: 18 }}>
               {k}
             </Text>
-            <Text variant="mono" style={[{ flex: 1, fontSize: 12, lineHeight: 18 }, fullLines]} selectable>
+            <Text variant="mono" style={[{ flex: large ? undefined : 1, fontSize: 12, lineHeight: 18 }, fullLines]} selectable>
               {ref ? ref[1] : v}
               {ref ? (
                 <Text variant="mono" tone="brand" style={[{ fontSize: 12, lineHeight: 18 }, Platform.OS === 'web' ? ({ whiteSpace: 'nowrap' } as object) : null]}>
@@ -62,6 +64,7 @@ export function SheetBody({ children }: { children: string }) {
  * lines hanging. Only the setting changes, never a character of the text.
  */
 export function DocumentText({ text }: { text: string }) {
+  const { scale } = useLayout()
   const [first = '', ...rest] = text.split('\n')
   const titled = first.length > 0 && first === first.toUpperCase()
   const blocks = (titled ? rest.join('\n') : text).split(/\n{2,}/).map((b) => b.replace(/^\n+/, '')).filter(Boolean)
@@ -78,7 +81,7 @@ export function DocumentText({ text }: { text: string }) {
             const item = line.match(/^(\d+\.|•)\s(.*)$/)
             return item ? (
               <View key={j} style={{ flexDirection: 'row' }}>
-                <Text variant="callout" tone="faint" style={{ width: 24, fontVariant: ['tabular-nums'] }}>
+                <Text variant="callout" tone="faint" style={{ width: 24 * scale, fontVariant: ['tabular-nums'] }}>
                   {item[1]}
                 </Text>
                 <Text variant="callout" selectable style={{ flex: 1 }}>
@@ -100,9 +103,10 @@ export function DocumentText({ text }: { text: string }) {
 /** The one blank in a letter: "Signed," and a ruled line to write on. */
 export const SignatureLine = forwardRef<ComponentRef<typeof TextInput>, TextInputProps & { label: string; invalid?: boolean }>(function SignatureLine({ label, invalid, style, onFocus, onBlur, ...rest }, ref) {
   const { c } = useTheme()
+  const { large } = useLayout()
   const [focused, setFocused] = useState(false)
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
+    <View style={{ flexDirection: large ? 'column' : 'row', alignItems: large ? 'stretch' : 'center', gap: large ? 0 : space.md }}>
       <Text style={{ fontSize: 20, lineHeight: 26, letterSpacing: -0.3 }} aria-hidden>
         Signed,
       </Text>
@@ -121,7 +125,7 @@ export const SignatureLine = forwardRef<ComponentRef<typeof TextInput>, TextInpu
           onBlur?.(e)
         }}
         style={[
-          { flex: 1, minWidth: 0, height: 48, padding: 0, fontFamily: familyFor(400), fontSize: 20, letterSpacing: -0.3, color: c.ink, borderBottomWidth: focused ? 2 : 1, borderBottomColor: invalid ? c.danger : focused ? c.brand : c.ink },
+          { flex: large ? undefined : 1, minWidth: 0, ...(large ? { minHeight: 48 } : { height: 48 }), padding: 0, fontFamily: familyFor(400), fontSize: 20, letterSpacing: -0.3, color: c.ink, borderBottomWidth: focused ? 2 : 1, borderBottomColor: invalid ? c.danger : focused ? c.brand : c.ink },
           Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null,
           style,
         ]}

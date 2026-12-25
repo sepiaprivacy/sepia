@@ -7,6 +7,7 @@ import { useSession } from '../auth/session'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
 import { Button, Chip, Field, Row, Rows } from '../components/ui'
+import { useDraft } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
 import { space } from '../theme/tokens'
 
@@ -25,7 +26,7 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
   const me = useMe()
   const emails = me.data?.customer?.knownEmails ?? []
   const signInEmail = (me.data?.user?.email ?? session.email ?? '').toLowerCase()
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useDraft('letters-email')
   const [busy, setBusy] = useState<string | null>(null)
   const [sent, setSent] = useState<string | null>(null)
   const done = (next: Me) => {
