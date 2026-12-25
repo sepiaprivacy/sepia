@@ -4,7 +4,7 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { appInFront, findView, keyboardTop, parseScreen, Phone, tokenFrom, typed } from '../apps/app/scripts/android-flow.mjs'
 import { loadAlignments, parseTree, PLAY, problems } from '../apps/app/scripts/check-apk.mjs'
 
@@ -71,6 +71,7 @@ esac
   const at = (top: number) => writeFileSync(join(dir, 'screen'), screen(node({ 'content-desc': 'Continue', clickable: 'true', bounds: `[40,${top}][1040,${top + 100}]` })))
   const said = () => readFileSync(log, 'utf8')
   afterEach(() => rmSync(log, { force: true }))
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
   vi.spyOn(console, 'log').mockImplementation(() => {})
 
   it('presses the middle of what is above the keyboard', async () => {
