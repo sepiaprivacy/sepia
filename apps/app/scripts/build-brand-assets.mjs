@@ -3,7 +3,7 @@
 //
 //   - assets/fonts/Geist-*.ttf and GeistMono-*.ttf, converted from the @fontsource WOFF files the marketing site
 //     already depends on (WOFF 1 is zlib-compressed TrueType, so node:zlib is the whole converter).
-//   - assets/icon.png, adaptive-icon.png, splash-icon.png and favicon.png, rendered from
+//   - assets/icon.png, adaptive-icon.png, notification-icon.png, splash-icon.png and favicon.png, rendered from
 //     packages/brand/assets/logo-tile.svg (and the mark) with the site's sharp.
 //   - packages/brand/src/logo.ts: the mark and lockup geometry, for drawing the logo with react-native-svg.
 //
@@ -92,12 +92,18 @@ const svg = (body, bg) =>
 // Centre of the mark's drawn box inside the tile's own transform is about (16, 16.3); scale around the centre.
 const framed = (scale) => `<g transform="translate(16 16) scale(${scale}) translate(-16 -16)">${markInner}</g>`
 
+// Android's status bar shows only the shape of this one, in white, about 24 points high: the mark's own drawing (without the
+// tile's margins) as large as Android's margin of one point allows.
+const statusBarMark = `<g transform="translate(16 16) scale(1.1) translate(-16 -15.8)">${markInner.replace(/^<g transform="[^"]+">/, '<g>').replaceAll(PAPER, '#FFFFFF')}</g>`
+
 const png = (src, size) => sharp(Buffer.from(src), { density: 600 }).resize(size, size).png({ compressionLevel: 9 }).toBuffer()
 const out = {
   // iOS masks its own corners, so the store icon is a full-bleed ink square (as the site's apple-touch-icon).
   'icon.png': await png(svg(markInner, INK), 1024),
-  // Android adaptive icon: the mark alone, inside the 66% safe zone; app.json sets the ink background.
+  // Android adaptive icon: the mark alone, inside the 66% safe zone; app.json sets the ink background. The themed icon
+  // (Android 13) is the same picture: Android keeps its shape and brings the colours.
   'adaptive-icon.png': await png(svg(framed(0.8)), 1024),
+  'notification-icon.png': await png(svg(statusBarMark), 96),
   // Splash and favicon: the tile as drawn, rounded corners and all.
   'splash-icon.png': await png(tile, 512),
   'favicon.png': await png(tile, 64),

@@ -420,7 +420,7 @@ describe.skipIf(!DATABASE_URL)('when email itself fails', () => {
     const now = Date.now()
     expect(await runOpsCheck(h.deps, now, healthy)).toMatchObject({ emailed: false })
     expect(await runOpsCheck(h.deps, now + 10 * 60_000, healthy)).toMatchObject({ emailed: false })
-    expect(pushes).toEqual([{ to: 'ExponentPushToken[ops-phone]', title: 'Sepia Privacy', body: 'Sepia cannot send email. Look at the server.', sound: 'default' }])
+    expect(pushes).toEqual([{ to: 'ExponentPushToken[ops-phone]', title: 'Sepia Privacy', body: 'Sepia cannot send email. Look at the server.', sound: 'default', channelId: 'default' }])
 
     // Email works again: the alert is emailed at the next check if it still stands, and clears with the first email.
     refuse = null

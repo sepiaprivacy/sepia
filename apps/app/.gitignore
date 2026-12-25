@@ -5,6 +5,7 @@ web-build/
 expo-env.d.ts
 /ios/
 /android/
+google-services.json
 *.tsbuildinfo
 .env
 .env*.local

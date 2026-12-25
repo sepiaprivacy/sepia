@@ -102,6 +102,7 @@ that need it.
 | `APP_STORE_URL`, `PLAY_STORE_URL` | api | The app's page in each store, behind its "update" button |
 | `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256` | caddy | Which apps may open the app host's links by themselves. Empty or malformed: those two files are 404. docs/deploy.md "The phone apps" |
 | `EAS_PROJECT_ID` | app (build) | The Expo project. Without it the app builds, and alerts are not offered. `apps/app/app.config.js` |
+| `GOOGLE_SERVICES_JSON` | app (Android build) | Path of Firebase's settings file, which alerts on Android need. Without it Android offers no alerts. `apps/app/app.config.js` |
 | `EXPO_PUBLIC_WAITLIST` | app | `true`: /register shows the waitlist without asking the API (otherwise `GET /api/waitlist/status` decides) |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
 | `REREQUEST_AFTER_DAYS` | agent | Ask a broker again this many days after it confirmed deletion or its request closed unanswered. `0` (default) is off; `365` is the yearly renewed request. By code, from the fixed `rerequest` letter, counted against `LETTERS_PER_DAY`: one renewed request per broker per period, and one left unanswered is chased like the first (a reminder, and a final notice where a law binds). docs/costs.md |

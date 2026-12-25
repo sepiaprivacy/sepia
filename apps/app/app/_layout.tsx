@@ -3,6 +3,7 @@ import { Platform, View } from 'react-native'
 import { Stack } from 'expo-router/stack'
 import { router, useSegments } from 'expo-router'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { NavigationBar } from 'expo-navigation-bar'
 import * as Notifications from 'expo-notifications'
 import * as SplashScreen from 'expo-splash-screen'
 import * as SystemUI from 'expo-system-ui'
@@ -15,6 +16,7 @@ import { UpdateGate } from '../src/components/UpdateApp'
 import { BackBar, Rail } from '../src/components/Nav'
 import { RailContext } from '../src/components/Screen'
 import { clearExports } from '../src/lib/files'
+import { barButtons } from '../src/lib/bars'
 import { alertPath, configureForegroundNotifications, refreshPush } from '../src/lib/push'
 import { isFreshInstall, markInstalled } from '../src/lib/secure'
 import { ProfileProvider } from '../src/profile/ProfileProvider'
@@ -47,6 +49,7 @@ function Navigator() {
   }, [c.bg])
   return (
     <>
+      <NavigationBar style={barButtons({ onTabs: segment === '(tabs)' && !wide, scheme: c.scheme })} />
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.bg }}>
         {rail ? <Rail /> : null}
         <RailContext.Provider value={rail}>

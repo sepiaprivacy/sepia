@@ -47,6 +47,9 @@ function InApp({ token, next }: { token: string; next: string | null }) {
   useEffect(() => {
     if (!signedIn) return
     if (next) void memory.setReturnTo(null)
+    // The page the link was asked for on is still under this one. Without it gone, Android's back button on Home led to
+    // it, and it led straight back to Home: nobody could leave the app that way.
+    if (router.canDismiss()) router.dismissAll()
     router.replace((next ?? '/') as never)
   }, [signedIn, next])
 

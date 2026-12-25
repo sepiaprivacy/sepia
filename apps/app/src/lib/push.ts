@@ -2,6 +2,7 @@ import { Platform } from 'react-native'
 import * as Device from 'expo-device'
 import * as Notifications from 'expo-notifications'
 import Constants from 'expo-constants'
+import { PUSH_CHANNEL } from '@sepia/contracts'
 import { api } from '../api/client'
 import { config } from './config'
 import { kv } from './storage'
@@ -12,14 +13,21 @@ export type PushResult = 'granted' | 'denied' | 'unsupported' | 'failed'
 const TOKEN_KEY = 'sepia.pushToken'
 /** Alerts turned off for this phone in Settings, while the system's permission is still there. */
 const TURNED_OFF = 'sepia.pushOff'
+/**
+ * Android: turned on here by the person. Before Android 13 every app may show alerts from the start, so the system's
+ * permission says nothing about what they chose. https://developer.android.com/develop/ui/views/notifications/notification-permission
+ */
+const TURNED_ON = 'sepia.pushOn'
 
-const projectId = (): string | undefined => (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId ?? Constants.easConfig?.projectId
+const extra = () => Constants.expoConfig?.extra as { eas?: { projectId?: string }; androidAlerts?: boolean } | undefined
+const projectId = (): string | undefined => extra()?.eas?.projectId ?? Constants.easConfig?.projectId
 
 /**
  * Can this app get alerts at all? Not on the web, and not in a build without an Expo project (app.config.js): Expo hands
- * out push tokens per project. Then no screen offers alerts, and nobody is asked for a permission that leads nowhere.
+ * out push tokens per project. An Android build also needs Firebase's settings, or the phone cannot be registered. Then no
+ * screen offers alerts, and nobody is asked for a permission that leads nowhere.
  */
-export const pushAvailable = (): boolean => Platform.OS !== 'web' && (config.mock || !!projectId())
+export const pushAvailable = (): boolean => Platform.OS !== 'web' && (config.mock || (!!projectId() && (Platform.OS !== 'android' || !!extra()?.androidAlerts)))
 
 /** on: allowed and not turned off here. blocked: refused, and only the phone's settings can change that. */
 export type PushStatus = 'unavailable' | 'on' | 'off' | 'blocked'
@@ -27,7 +35,7 @@ export type PushStatus = 'unavailable' | 'on' | 'off' | 'blocked'
 export async function pushStatus(): Promise<PushStatus> {
   if (!pushAvailable()) return 'unavailable'
   const p = await Notifications.getPermissionsAsync()
-  if (p.status === 'granted') return (await kv.get<boolean>(TURNED_OFF)) ? 'off' : 'on'
+  if (p.status === 'granted') return (await kv.get<boolean>(TURNED_OFF)) || (Platform.OS === 'android' && !(await kv.get<boolean>(TURNED_ON))) ? 'off' : 'on'
   return p.canAskAgain === false ? 'blocked' : 'off'
 }
 
@@ -44,20 +52,30 @@ export async function disablePush(): Promise<void> {
  */
 export async function enablePush(): Promise<PushResult> {
   if (!pushAvailable()) return 'unsupported'
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('default', { name: 'Sepia', importance: Notifications.AndroidImportance.DEFAULT })
-  }
+  // Android 13 asks nobody anything before the app has a channel, so it comes first.
+  await makeChannel()
   const current = await Notifications.getPermissionsAsync()
   const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status
   if (status !== 'granted') return 'denied'
   await kv.remove(TURNED_OFF)
+  if (Platform.OS === 'android') await kv.set(TURNED_ON, true)
   if (!Device.isDevice && !config.mock) return 'granted' // simulators have no push token; permission is still useful
   return (await registerPushToken()) ? 'granted' : 'failed'
+}
+
+/**
+ * Android files every alert under a channel, which people find by its name in the phone's settings. The API names this one
+ * (apps/api/src/push.ts); without it an alert lands under "Miscellaneous". Making it again changes nothing.
+ */
+async function makeChannel(): Promise<void> {
+  if (Platform.OS !== 'android') return
+  await Notifications.setNotificationChannelAsync(PUSH_CHANNEL, { name: 'Something needs you', importance: Notifications.AndroidImportance.DEFAULT })
 }
 
 /** Get this phone's token and hand it to the API, for whoever is signed in now. Returns false when either step fails. */
 async function registerPushToken(): Promise<boolean> {
   try {
+    await makeChannel()
     const token = config.mock ? 'ExponentPushToken[mock-device-token]' : (await Notifications.getExpoPushTokenAsync({ projectId: projectId()! })).data
     await api.pushToken({ token, platform: Platform.OS === 'ios' ? 'ios' : 'android' })
     await kv.set(TOKEN_KEY, token)

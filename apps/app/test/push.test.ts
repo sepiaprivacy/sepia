@@ -3,7 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const state = vi.hoisted(() => ({ os: 'ios', permission: 'granted', isDevice: true, registered: [] as unknown[], asked: 0, failApi: false, projectId: 'project-1' as string | undefined, canAskAgain: true, kept: new Map<string, unknown>(), removed: [] as string[] }))
+const state = vi.hoisted(() => ({ os: 'ios', permission: 'granted', isDevice: true, registered: [] as unknown[], asked: 0, failApi: false, projectId: 'project-1' as string | undefined, androidAlerts: true, canAskAgain: true, kept: new Map<string, unknown>(), removed: [] as string[], channels: [] as string[] }))
 
 vi.mock('react-native', () => ({
   Platform: {
@@ -20,13 +20,13 @@ vi.mock('expo-device', () => ({
 vi.mock('expo-constants', () => ({
   default: {
     get expoConfig() {
-      return state.projectId ? { extra: { eas: { projectId: state.projectId } } } : { extra: {} }
+      return { extra: { ...(state.projectId ? { eas: { projectId: state.projectId } } : {}), ...(state.androidAlerts ? { androidAlerts: true } : {}) } }
     },
   },
 }))
 vi.mock('expo-notifications', () => ({
   AndroidImportance: { DEFAULT: 3 },
-  setNotificationChannelAsync: async () => {},
+  setNotificationChannelAsync: async (id: string) => void state.channels.push(id),
   setNotificationHandler: () => {},
   getPermissionsAsync: async () => ({ status: state.permission, canAskAgain: state.canAskAgain }),
   requestPermissionsAsync: async () => {
@@ -48,10 +48,11 @@ vi.mock('../src/lib/config', () => ({ config: { mock: false } }))
 // The token is remembered on the device so sign-out can remove it; the device's storage is replaced too.
 vi.mock('../src/lib/storage', () => ({ kv: { get: async (k: string) => state.kept.get(k) ?? null, set: async (k: string, v: unknown) => void state.kept.set(k, v), remove: async (k: string) => void state.kept.delete(k) } }))
 
+import { PUSH_CHANNEL } from '@sepia/contracts'
 import { alertPath, disablePush, enablePush, pushAvailable, pushStatus, registerPushIfGranted } from '../src/lib/push'
 
 beforeEach(() => {
-  Object.assign(state, { os: 'ios', permission: 'granted', isDevice: true, registered: [], asked: 0, failApi: false, projectId: 'project-1', canAskAgain: true, kept: new Map(), removed: [] })
+  Object.assign(state, { os: 'ios', permission: 'granted', isDevice: true, registered: [], asked: 0, failApi: false, projectId: 'project-1', androidAlerts: true, canAskAgain: true, kept: new Map(), removed: [], channels: [] })
 })
 
 describe('registerPushIfGranted', () => {
@@ -79,6 +80,7 @@ describe('registerPushIfGranted', () => {
     await registerPushIfGranted()
     expect(state.registered).toEqual([])
     state.isDevice = true
+    state.kept.set('sepia.pushOn', true)
     state.failApi = true
     await expect(registerPushIfGranted()).resolves.toBeUndefined()
   })
@@ -93,6 +95,39 @@ describe('alerts in a build without an Expo project', () => {
     await registerPushIfGranted()
     expect(state.asked).toBe(0)
     expect(state.registered).toEqual([])
+  })
+})
+
+describe('alerts on Android', () => {
+  beforeEach(() => void (state.os = 'android'))
+
+  it('are not offered in a build without Firebase’s settings: the phone could not be registered', async () => {
+    state.androidAlerts = false
+    expect(pushAvailable()).toBe(false)
+    expect(await enablePush()).toBe('unsupported')
+    expect(state.asked).toBe(0)
+    state.os = 'ios'
+    expect(pushAvailable()).toBe(true)
+  })
+
+  it('wait for the person, also where the system allows them from the start (before Android 13)', async () => {
+    expect(await pushStatus()).toBe('off')
+    await registerPushIfGranted()
+    expect(state.registered).toEqual([])
+    expect(await enablePush()).toBe('granted')
+    expect(await pushStatus()).toBe('on')
+    expect(state.registered).toEqual([{ token: 'ExponentPushToken[this-phone]', platform: 'android' }])
+  })
+
+  it('have their channel before the question is asked, and again at every registration', async () => {
+    state.permission = 'denied'
+    await enablePush()
+    expect(state.channels).toEqual([PUSH_CHANNEL])
+    state.permission = 'granted'
+    await enablePush()
+    state.channels = []
+    await registerPushIfGranted()
+    expect(state.channels).toEqual([PUSH_CHANNEL])
   })
 })
 
