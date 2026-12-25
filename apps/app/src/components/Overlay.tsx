@@ -12,10 +12,11 @@ export function Overlay({ visible, onClose, label, role = 'dialog', style, boxSt
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <View style={[{ flex: 1, alignItems: 'center' }, style]}>
-        <Pressable accessible={false} aria-hidden focusable={false} tabIndex={-1} importantForAccessibility="no" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: c.overlay }]} />
-        <View role={role} aria-modal accessibilityViewIsModal aria-label={label} onAccessibilityEscape={onClose} style={[{ width: '100%', backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }, boxStyle]}>
+        <View role={role} aria-modal accessibilityViewIsModal aria-label={label} onAccessibilityEscape={onClose} style={[{ zIndex: 1, width: '100%', backgroundColor: c.surface, borderWidth: 1, borderColor: c.line }, boxStyle]}>
           {children}
         </View>
+        {/* After the dialog, and drawn under it: a browser puts the keyboard on the first thing in here. */}
+        <Pressable accessible={false} aria-hidden focusable={false} tabIndex={-1} importantForAccessibility="no" onPress={onClose} style={[StyleSheet.absoluteFill, { backgroundColor: c.overlay }]} />
       </View>
     </Modal>
   )
