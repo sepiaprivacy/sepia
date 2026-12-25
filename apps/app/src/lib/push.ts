@@ -11,7 +11,7 @@ export type PushResult = 'granted' | 'denied' | 'unsupported' | 'failed'
 
 const TOKEN_KEY = 'sepia.pushToken'
 /** Alerts turned off for this phone in Settings, while the system's permission is still there. */
-const OFF_KEY = 'sepia.pushOff'
+const TURNED_OFF = 'sepia.pushOff'
 
 const projectId = (): string | undefined => (Constants.expoConfig?.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId ?? Constants.easConfig?.projectId
 
@@ -27,13 +27,13 @@ export type PushStatus = 'unavailable' | 'on' | 'off' | 'blocked'
 export async function pushStatus(): Promise<PushStatus> {
   if (!pushAvailable()) return 'unavailable'
   const p = await Notifications.getPermissionsAsync()
-  if (p.status === 'granted') return (await kv.get<boolean>(OFF_KEY)) ? 'off' : 'on'
+  if (p.status === 'granted') return (await kv.get<boolean>(TURNED_OFF)) ? 'off' : 'on'
   return p.canAskAgain === false ? 'blocked' : 'off'
 }
 
 /** Turned off in Settings: the server forgets this phone, and starting the app does not register it again. */
 export async function disablePush(): Promise<void> {
-  await kv.set(OFF_KEY, true)
+  await kv.set(TURNED_OFF, true)
   await forgetPush()
 }
 
@@ -50,7 +50,7 @@ export async function enablePush(): Promise<PushResult> {
   const current = await Notifications.getPermissionsAsync()
   const status = current.status === 'granted' ? current.status : (await Notifications.requestPermissionsAsync()).status
   if (status !== 'granted') return 'denied'
-  await kv.remove(OFF_KEY)
+  await kv.remove(TURNED_OFF)
   if (!Device.isDevice && !config.mock) return 'granted' // simulators have no push token; permission is still useful
   return (await registerPushToken()) ? 'granted' : 'failed'
 }
