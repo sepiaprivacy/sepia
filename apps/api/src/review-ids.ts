@@ -19,4 +19,4 @@ export const isReviewProfile = (id: string): boolean => LOGIN.test(id) || DEPEND
 export const isReviewMailbox = (address: string): boolean => MAILBOX.test((address.match(/<([^<>]+)>\s*$/)?.[1] ?? address).trim())
 
 /** What every refused change answers. */
-export const DEMO_REFUSAL = { error: 'demo_account', message: 'This is the demo account. Its people and companies are made up, so nothing is sent for it and this cannot be changed.' } as const
+export const DEMO_REFUSAL = { error: 'demo_account', message: 'This is the demo account. Its people and companies are made up, so nothing is searched or sent for it, and its details stay as they are.' } as const

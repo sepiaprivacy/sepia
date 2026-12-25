@@ -16,6 +16,7 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 | Tracking is answered "no" | One sentence of Apple's definition can be read against us. See [the question about data brokers](#the-question-about-data-brokers) | owner, with App Review |
 | Age laws for app stores in some US states | Texas, Utah and Louisiana have laws that give duties to developers too, and their status changed several times in 2026 ([Apple's notice](https://developer.apple.com/news/?id=8jzbigf4)). The app is rated 18+ and for adults only, and it does not read Apple's or Google's age signal | owner, with counsel |
 | The signed text does not name AI companies | The app says it above the box and the box agrees to it. The stored authorization text itself (`apps/api/src/authorization.ts`) does not. Counsel should decide whether to put it there, with a new `AUTHORIZATION_VERSION` | counsel |
+| Very fast typing can still scramble a field | Seen once for certain, and probably once more, in about a dozen sign-ins typed by a test robot on a busy Mac (`store-review@…` came out as `sre-review@…to`), in the release build, with `components/Input.tsx`. A paste is not typing. Try it on a real phone before submitting: a reviewer types a 25-letter key | whoever works on the app |
 | Android was never run | No Android SDK on this Mac: no build, no screenshots of the Android app | whoever has one |
 
 ## App Store
@@ -33,6 +34,7 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 | 2.3.7 name, keywords | No price, no other product's name, no claim that cannot be checked. `test/store.test.ts` |
 | 2.3.8 "For Kids" | Not used. A child's data is managed by the parent; children have no login |
 | 2.3.10 other platforms | The iPhone listing names no other platform. Tested |
+| 2.4.1 iPhone apps on an iPad | iPhone only for now ([why](../apps/app/store/README.md#pictures)). App Review may still open it on an iPad: it runs there in its own frame, looked at on an iPad Air 13-inch simulator |
 | 2.5.1 public APIs, 2.5.4 background | Expo and React Native only. No background mode |
 | 2.5.14 recording | None: no camera, microphone or session recording |
 | 3.1.1 in-app purchase, codes | On the iPhone a plan is sold only through In-App Purchase. Access codes are "license keys" to Apple, so the iPhone app has no field for one and the API refuses one from it ([billing.md](billing.md#access-codes)) |
