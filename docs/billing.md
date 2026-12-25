@@ -371,7 +371,7 @@ products in each store: a monthly plan is not sold for now.
 
 ### 7. Builds
 
-- Native purchases need a **development build** or a store build (`eas build --profile development`), not Expo Go:
+- Native purchases need a build installed on a real phone (`eas build --profile preview`, or TestFlight and the internal track), not Expo Go:
   Expo Go has no StoreKit or Play Billing (the SDK falls back to a preview mode that cannot charge).
 - `app.json` declares the Play billing permission; `react-native-purchases` needs no config plugin.
 - Without a platform's key the app keeps the `beta` provider on that platform.
@@ -382,7 +382,7 @@ Keep `BILLING_MODE=beta` in production meanwhile; test against a staging API wit
 `BILLING_SANDBOX=on` (test purchases do not count otherwise).
 
 - **iOS**: a Sandbox Apple Account (App Store Connect → Users and Access → Sandbox). Sign into it on the device under
-  Settings → App Store → Sandbox Account, install the development build, buy. Sandbox renewals are accelerated
+  Settings → App Store → Sandbox Account, install the `preview` build, buy. Sandbox renewals are accelerated
   (a year renews every hour) and stop after a few renewals, which also exercises expiration.
   Test cancel and refund from the sandbox account settings; billing issues with the sandbox "fail renewals" toggle.
 - **Android**: add license testers (Play Console → Setup → License testing) and install from the internal testing

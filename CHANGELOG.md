@@ -9,6 +9,11 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **The iPhone app builds and runs.** `apps/app/scripts/ios-sim.sh` builds it and starts it on a simulator, with no Apple
+  account; `pnpm --filter @sepia/api local-stack` is a throwaway API for it. Store builds are set up in `apps/app/eas.json` and
+  have not been made yet. For a hosted service, new settings, all optional: `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256`,
+  `APP_MIN_VERSION_IOS`, `APP_MIN_VERSION_ANDROID`, `APP_STORE_URL`, `PLAY_STORE_URL`. See
+  [docs/deploy.md](docs/deploy.md#the-phone-apps).
 - **Access codes: a plan free for a set time, with no store.** `pnpm --filter @sepia/api codes create | list | disable |
   revoke`. A person enters the code at sign-up (or opens its link), in setup, on Pricing or on Your plan. Only for a
   service you host for others (`BILLING_MODE=live`); there are no plans when you run Sepia for yourself. New settings:

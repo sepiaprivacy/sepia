@@ -15,13 +15,13 @@ import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
 import { kv } from '../lib/storage'
 import { getActiveProfile } from './profile'
-import { mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
+import { MOCK_SCREENSHOT, mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
 import { ApiError, type Api, type Customer } from './types'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 const KEY = 'sepia.mock.v2'
-export const MOCK_SCREENSHOT = 'mock-asset://form-confirmation'
+export { MOCK_SCREENSHOT }
 /** The signed-in user's own profile id. */
 export const MOCK_ME = 'prf_5e1f0000000000000000000000000001'
 /** Open /invite?token=<this> to try accepting an invite in mock mode. */

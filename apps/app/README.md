@@ -25,13 +25,48 @@ EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MODE=self pnpm --filter @sepia/app web
 # Against the real API (apps/api on :8787)
 EXPO_PUBLIC_API_URL=http://localhost:8787 EXPO_PUBLIC_MODE=cloud pnpm --filter @sepia/app web
 
-# iOS simulator / Android emulator (Expo Go or a dev build; press i / a in the terminal)
-EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app ios
-EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app android
-
 # Static web build -> apps/app/dist
 pnpm --filter @sepia/app export:web
 pnpm --filter @sepia/app exec tsc --noEmit
+```
+
+### The iPhone app on a simulator
+
+The app has native modules (purchases, the keychain, alerts), so Expo Go cannot run it. One command builds the real app
+and starts it. It needs Xcode with a simulator runtime and CocoaPods, and no Apple account or signing identity:
+
+```sh
+apps/app/scripts/ios-sim.sh                                  # as shipped: Release, JS inside, no dev server
+apps/app/scripts/ios-sim.sh --debug --metro 8094             # development build, then Metro in this terminal
+apps/app/scripts/ios-sim.sh --mock                           # no API: the fixtures
+apps/app/scripts/ios-sim.sh --name sepia-me --api http://localhost:8797   # your own simulator, another API
+apps/app/scripts/ios-sim.sh --clean                          # after changing app.json or a native module
+apps/app/scripts/ios-sim.sh --name sepia-me --delete         # remove that simulator and the build output
+```
+
+The first build takes about three minutes and 5 GB, later ones half a minute. `ios/` and `android/` are generated from
+`app.json` (`expo prebuild`) and never committed: change `app.json`, `app.config.js` or a config plugin, never the
+generated project.
+
+Expo SDK 58 asks for [Xcode 26.4 or newer](https://docs.expo.dev/versions/v58.0.0/). With 26.2 or 26.3 the script rewrites
+one line of `expo-modules-jsi` in `node_modules`, says so, and the result is for this simulator only.
+
+A throwaway API for it, with its own database, email in Mailpit (`http://localhost:8025`) and a stand-in for the browser
+service, so that nothing reaches a broker, a people-search site or a model:
+
+```sh
+export DATABASE_URL=postgres://…@127.0.0.1:55432/postgres    # any Postgres on this computer
+pnpm --filter @sepia/api local-stack --port 8797             # prints an access code; keeps its data between runs
+pnpm --filter @sepia/api local-stack --port 8797 --set APP_MIN_VERSION_IOS=9.0.0    # try one more setting
+pnpm --filter @sepia/api local-stack --port 8797 --drop      # remove its database and files
+```
+
+Useful with a running simulator (`xcrun simctl list devices booted` names it):
+
+```sh
+xcrun simctl openurl booted "sepiaprivacy:///auth/open?token=…"   # the token of the emailed link: what "Open the app" does
+xcrun simctl ui booted appearance dark
+xcrun simctl push booted com.sepiaprivacy.app alert.json          # {"aps":{"alert":{…}},"body":{"ref":"req-…"}}
 ```
 
 Put the variables in `apps/app/.env` instead if you prefer (see `.env.example`). Expo inlines `EXPO_PUBLIC_*` at
@@ -62,9 +97,15 @@ Cloud mode only. `src/auth/client.ts` creates the Better Auth client at `${EXPO_
 - **Web:** `signIn.magicLink({ email, callbackURL: <origin>/auth/callback })`; the link verifies on the API, which
   sets its cookie and redirects back. The API must allow the app's origin (CORS with credentials, `trustedOrigins`)
   and use `SameSite=None; Secure` cookies if the app and API are on different sites.
-- **iOS/Android:** `callbackURL` is `sepiaprivacy://auth/callback`. The API needs Better Auth's `expo()` server plugin
-  and `sepiaprivacy://` in `trustedOrigins`; the plugin appends the session cookie to the deep link, and
-  `app/auth/callback.tsx` stores it.
+- **iOS/Android:** the app asks with its own scheme as `callbackURL`, so the API puts a page of the web app into the email:
+  `https://<app host>/auth/open?token=…` (`signInLink` in `apps/api/src/auth.ts`).
+  - The installed app opens that address by itself once the domain names it (docs/deploy.md "The phone apps"), exchanges
+    the one-time token for a session and keeps the cookie in the keychain. A session is never part of an address.
+  - In a browser on the phone the same page offers "Open the app" (`sepiaprivacy:///auth/open?token=…`) or to sign in
+    there. On a computer it offers to sign in there. Nothing is used up until somebody presses a button.
+  - A link this phone did not ask for in the last 15 minutes signs in only after a tap: it may be somebody else's.
+- **What stays on a phone:** the session and a few small settings in the keychain, for this device only. A new install
+  starts empty, also on iOS, which keeps an app's keychain when the app is deleted (`src/lib/secure.ts`).
 - **Google:** "Continue with Google" (`signIn.social`) shows when `EXPO_PUBLIC_AUTH_GOOGLE=1` (always in mock mode);
   the API has no route that lists configured providers.
 - **Self mode:** no sign-in at all; every request is the one local user. No families UI.
@@ -167,6 +208,45 @@ Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
 Mock mode implements the same rules against the fixtures, including the 3-per-hour limit and both 409s. The mock has
 no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.json`, not a fake `.zip`.
 
+## On a phone
+
+- **Keyboard:** `KeyboardSafe` keeps a page and the button at its foot above the keyboard, and `keyboardScroll` lets a drag
+  put it away. `Screen`, `AuthShell` and the setup steps have both. React Native's `KeyboardAvoidingView` measures from the
+  parent and leaves the button covered under a header.
+- **Text fields:** use `Input` (or `Field`, `SignatureLine`), never `TextInput`. See the comment there.
+- **Dialogs:** use `useConfirm` or `Overlay`: a pressable around a dialog hides its buttons from VoiceOver.
+- **Links:** our own pages open over the app; anybody else's in the phone's browser, after saying where they lead.
+- **Without a connection** a page says so and offers to try again. It loads by itself when the connection or the app is back.
+- **An old version:** the app sends `x-sepia-app: ios/1.0.0+12` with every call. Below `APP_MIN_VERSION_IOS` or `_ANDROID` the
+  API answers 426 and the app shows "Update the app to go on." (`apps/api/src/app-version.ts`, `src/lib/version.ts`).
+- **Alerts** are asked for in two places only, the end of setup and Settings, each after saying what they are.
+- **Exports** are deleted from the phone when the share sheet closes.
+
+## Store builds
+
+`eas.json` has three profiles. No account, team or project id is in the repo:
+
+| Profile | For | What it is |
+|---|---|---|
+| `development` | working on the app | Debug, simulator (iOS) or APK, loads its JS from Metro, calls `http://localhost:8787` |
+| `preview` | the team's phones | Release, installed from a link, calls the hosted API |
+| `production` | App Store, Google Play | Release, calls the hosted API; Google Play gets it as a draft on the internal track |
+
+- **Values from EAS** (expo.dev → project → Environment variables, or `eas env:create`), in the environment of the same name:
+
+  | Name | Needed for |
+  |---|---|
+  | `EAS_PROJECT_ID` | every EAS build, and alerts. `eas init` prints it. Also `export` it in the shell that runs `eas` |
+  | `EXPO_PUBLIC_REVENUECAT_IOS_KEY`, `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | buying a plan. Without a key nothing is for sale in that app |
+
+  Both are readable in the app, so "plain text" is right for them. Never put a secret here.
+- `app.config.js` stops a `preview` or `production` build that would call anything but an `https` API, or run on fixtures.
+- **Version:** `version` in `app.json` is what people see (`1.0.0`). Raise it by hand for each store release, and it is what
+  `APP_MIN_VERSION_*` compares. **Build numbers** are counted by EAS (`appVersionSource: remote`, `autoIncrement`): never put
+  `buildNumber` or `versionCode` in `app.json`. https://docs.expo.dev/build-reference/app-versions/
+- **First time:** `npx eas-cli@latest init`, then set the values above, then `eas build --profile preview --platform ios`. EAS
+  picks an image with an Xcode that fits SDK 58, creates the signing keys and keeps them.
+
 ## Design
 
 The app follows sepiaprivacy.com. Theme tokens (`src/theme/tokens.ts`) come from `@sepia/brand`, which mirrors the
@@ -189,9 +269,8 @@ icon, adaptive icon, splash and favicon PNGs (from `packages/brand/assets/logo-t
 
 - **Paywall:** free during beta (`src/billing/index.ts` documents where RevenueCat and Stripe plug in).
 - **Web push:** not implemented (needs a service worker and VAPID keys). Web users get email (apps/api notices.ts).
-- **iPhone and Android builds:** not shippable yet. There is no `eas.json`, no Expo project id and no build numbers,
-  so push tokens cannot be issued on a device and nothing has run on one. The app says nothing that needs them:
-  the feature table marks the store apps "coming soon".
+- **Store builds:** set up, never made: they need the Apple, Google and Expo accounts ("Store builds" above). Alerts need the
+  Expo project too. Until then no screen offers them.
 - **Mock export:** a JSON file, not the API's ZIP.
 
 ## What the app still needs from elsewhere

@@ -6,7 +6,8 @@ import type { ListingStatus, PeopleSearchListing, PeopleSearchReport, PeopleSear
 import { missingBirthDetail, type BirthDetail } from '@sepia/core'
 import { FIELDS } from '../privacy/fields'
 import { config } from '../lib/config'
-import { MOCK_SCREENSHOT } from './mock'
+
+export const MOCK_SCREENSHOT = 'mock-asset://form-confirmation'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR

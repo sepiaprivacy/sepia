@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentRef } from 'react'
+import { forwardRef, useLayoutEffect, useState, type ComponentRef } from 'react'
 import { Platform, TextInput, type TextInputProps } from 'react-native'
 import { createEchoes } from '../lib/typed'
 
@@ -15,20 +15,23 @@ export const Input = forwardRef<Handle, TextInputProps>(function Input(props, re
 })
 
 const OwnText = forwardRef<Handle, TextInputProps>(function OwnText({ value = '', onChangeText, ...rest }, ref) {
-  const field = useRef<Handle>(null)
-  useImperativeHandle(ref, () => field.current!, [])
-  const [first] = useState(value)
   const [echoes] = useState(() => createEchoes(value))
+  // The last text the app itself put in, and whether it is being put in now. Only then is the field a controlled one:
+  // React Native writes `value` when it differs from what the field shows. With the next key the field is its own again.
+  // `defaultValue` keeps the same text, or that change would write too.
+  const [own, setOwn] = useState({ text: value, writing: false })
   useLayoutEffect(() => {
-    if (echoes.mustWrite(value)) field.current?.setNativeProps({ text: value })
+    if (echoes.mustWrite(value)) setOwn({ text: value, writing: true })
   }, [value, echoes])
   return (
     <TextInput
-      ref={field}
+      ref={ref}
       {...rest}
-      defaultValue={first}
+      {...(own.writing ? { value: own.text } : null)}
+      defaultValue={own.text}
       onChangeText={(text) => {
         echoes.typed(text)
+        setOwn((o) => (o.writing ? { text: o.text, writing: false } : o))
         onChangeText?.(text)
       }}
     />

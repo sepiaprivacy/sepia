@@ -263,6 +263,35 @@ yet can write to your own domains and to nobody else, and that does not clear th
 `"email":"refused"`, so have your outside monitor alert when the answer does not contain `"email":"ok"`. A phone that is
 signed in to the app with `OPERATOR_EMAIL` is notified too (once there is a phone app).
 
+## The phone apps
+
+The iPhone and Android apps are built by EAS, not by this workflow (`apps/app/README.md` "Store builds"). They call the same API.
+Four things about them are set in `/opt/sepia/.env`. All may stay empty, and nothing breaks:
+
+| Setting | Read by | What it does |
+|---|---|---|
+| `APPLE_TEAM_ID` | caddy | The 10-character team id (developer.apple.com → Membership). Serves `/.well-known/apple-app-site-association` on the app host, so the installed iPhone app opens sign-in links and invites by itself |
+| `ANDROID_CERT_SHA256` | caddy | The SHA-256 fingerprint of the **app signing key** (Play Console → Test and release → App integrity → App signing), as `AA:BB:…`. Serves `/.well-known/assetlinks.json` |
+| `APP_MIN_VERSION_IOS`, `APP_MIN_VERSION_ANDROID` | api | The oldest version still answered, like `1.2.0`. An older app shows "Update the app to go on." |
+| `APP_STORE_URL`, `PLAY_STORE_URL` | api | Where its button leads |
+
+Then `docker compose --env-file .env --env-file release.env -f docker-compose.prod.yml up -d` (a changed value recreates the
+container). Check:
+
+```sh
+curl -i https://app.<domain>/.well-known/apple-app-site-association   # 200 and JSON with your team id; 404 while it is not set
+curl -i https://app.<domain>/.well-known/assetlinks.json
+```
+
+Do this **before** the first build people install: a phone reads the file when the app is installed and when it is updated,
+and [seldom in between](https://docs.expo.dev/linking/ios-universal-links/). Until it is set, links open in the browser, which offers the app.
+
+The app host in `apps/app/app.json` (`associatedDomains`, `intentFilters`) is `app.sepiaprivacy.com`. If you host this for other
+people, change it there, with the bundle id and package, and in `deploy/Caddyfile`.
+
+**Raising the minimum version** locks people out until they update. Do it only when an API change breaks an old app, after the
+new version has been in both stores for a while.
+
 ## Backups
 
 The `backup` container runs `pg_dump` every night at 03:17 UTC (`BACKUP_SCHEDULE`), encrypts the dump with

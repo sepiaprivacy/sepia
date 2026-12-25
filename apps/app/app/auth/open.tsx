@@ -80,7 +80,7 @@ function InBrowser({ token, next }: { token: string; next: string | null }) {
   return (
     <AuthShell title="Finish signing in." lead={phone ? 'You asked for this link in the Sepia app. It works once, there or here.' : 'You asked for this link in the Sepia app. To sign in there, open the email on your phone. The link works once, there or here.'}>
       {phone ? <Button label="Open the app" size="lg" onPress={() => void Linking.openURL(appSignInURL(token, next))} /> : null}
-      <Button label="Sign in in this browser" size="lg" variant={phone ? 'secondary' : 'primary'} onPress={here} />
+      <Button label="Continue in this browser" size="lg" variant={phone ? 'secondary' : 'primary'} onPress={here} />
     </AuthShell>
   )
 }
