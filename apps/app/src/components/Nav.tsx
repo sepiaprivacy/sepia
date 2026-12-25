@@ -1,7 +1,9 @@
+import { useCallback } from 'react'
 import { Pressable, View } from 'react-native'
 import { router, usePathname } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAuditOnly, useDashboard } from '../api'
+import { useBack } from '../lib/back'
 import { haptics } from '../lib/haptics'
 import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
 import { night, radius, space } from '../theme/tokens'
@@ -105,15 +107,18 @@ export function Rail() {
 /**
  * The bar over a page that was opened from another: the way back, and nothing else (the page carries its own title).
  * On the web a page can be opened directly, from an email, a bookmark or a reload. There is then nothing to go back to,
- * so the link leads to the dashboard.
+ * so the link leads to the dashboard. The same after setup, which ends on the family page, and after an alert.
  */
 export function BackBar({ fallback = '/home', label = 'Back' }: { fallback?: string; label?: string }) {
   const { c } = useTheme()
   const { wide } = useLayout()
   const insets = useSafeAreaInsets()
+  const go = useCallback(() => (router.canGoBack() ? router.back() : router.replace(fallback as never)), [fallback])
+  // Android's own back does the same. On a page with nothing before it, it would leave the app.
+  useBack(go)
   return (
     <View style={{ backgroundColor: c.bg, paddingTop: insets.top + (wide ? space.lg : space.xs), paddingHorizontal: wide ? space.xxxl : space.lg }}>
-      <Pressable role="link" accessibilityLabel={label} onPress={() => (router.canGoBack() ? router.back() : router.replace(fallback as never))} style={{ minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingRight: space.lg }}>
+      <Pressable role="link" accessibilityLabel={label} onPress={go} style={{ minHeight: 48, justifyContent: 'center', alignSelf: 'flex-start', paddingRight: space.lg }}>
         {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => (
           <Text variant="micro" style={{ textDecorationLine: pressed || hovered ? 'underline' : 'none' }}>
             ← {label}
