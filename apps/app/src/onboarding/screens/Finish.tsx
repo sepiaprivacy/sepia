@@ -7,14 +7,14 @@ import { Text } from '../../components/Text'
 import { ArrowLink, Button, Notice } from '../../components/ui'
 import { billablePlans, shortPrice, type BillablePlanId } from '../../billing'
 import { CodeField } from '../../billing/CodeField'
-import { PLAN_NAME } from '../../billing/offer'
+import { PLAN_NAME, renewsAt } from '../../billing/offer'
 import type { Outcome } from '../../billing/purchase'
 import { rules } from '../../billing/rules'
 import { SaleTerms } from '../../billing/SaleTerms'
 import { sourceHere, SOURCE_NAME, useBilling } from '../../billing/useBilling'
 import { config } from '../../lib/config'
 import { firstName } from '../../lib/format'
-import { codePlanLine, forWhom, NOT_FOR_SALE, NOT_IN_THIS_APP } from '../../lib/words'
+import { codePlanLine, forWhom, NOT_FOR_SALE } from '../../lib/words'
 import { haptics } from '../../lib/haptics'
 import { enablePush, pushAvailable } from '../../lib/push'
 import { useTheme } from '../../theme/ThemeProvider'
@@ -192,39 +192,47 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   return (
     <Step
       footer={
-        <Cta
-          label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : chosen === 'family' ? `Continue with ${plan.name}` : beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`}
-          variant={byCode && codeTyped ? 'ghost' : 'primary'}
-          loading={busy}
-          disabled={!plan}
-          onPress={async () => {
-            if (!plan) return
-            setBusy(true)
-            setNote(null)
-            try {
-              // With plans enforced, the free audit sends nothing: there is nothing more to set up.
-              if (plan.id === 'free' && !beta) {
-                ctl.update({ plan: 'free' })
-                return onAuditOnly()
+        <>
+          {/* Beside the button and never a scroll away: what is charged, and that it renews. */}
+          {!beta && live && plan?.yearly ? (
+            <Text variant="caption" tone="muted" center>
+              {renewsAt(plan.yearly.price)}
+            </Text>
+          ) : null}
+          <Cta
+            label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : chosen === 'family' ? `Continue with ${plan.name}` : beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`}
+            variant={byCode && codeTyped ? 'ghost' : 'primary'}
+            loading={busy}
+            disabled={!plan}
+            onPress={async () => {
+              if (!plan) return
+              setBusy(true)
+              setNote(null)
+              try {
+                // With plans enforced, the free audit sends nothing: there is nothing more to set up.
+                if (plan.id === 'free' && !beta) {
+                  ctl.update({ plan: 'free' })
+                  return onAuditOnly()
+                }
+                // In the beta nothing is bought. A plan that is not on yet (waiting for an approval) stays on this page.
+                const out = beta || plan.id === 'free' ? { on: true as const } : await buy(plan.id)
+                if (out?.on) {
+                  ctl.update({ plan: plan.id })
+                  ctl.next()
+                } else setNote(out)
+              } catch (e) {
+                setNote({ tone: 'danger', text: e instanceof Error ? e.message : 'The purchase did not go through.' })
+              } finally {
+                setBusy(false)
               }
-              // In the beta nothing is bought. A plan that is not on yet (waiting for an approval) stays on this page.
-              const out = beta || plan.id === 'free' ? { on: true as const } : await buy(plan.id)
-              if (out?.on) {
-                ctl.update({ plan: plan.id })
-                ctl.next()
-              } else setNote(out)
-            } catch (e) {
-              setNote({ tone: 'danger', text: e instanceof Error ? e.message : 'The purchase did not go through.' })
-            } finally {
-              setBusy(false)
-            }
-          }}
-        />
+            }}
+          />
+        </>
       }
     >
       <View style={{ gap: space.md }}>
         <Headline text={byCode || shut ? 'Removal needs a plan.' : 'Choose your plan.'} />
-        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : byCode ? `${NOT_FOR_SALE} The audit stays free.` : shut ? NOT_IN_THIS_APP : 'Removal needs a plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
+        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : byCode ? `${NOT_FOR_SALE} The audit stays free.` : shut ? 'Plans are not in this app yet. The audit stays free.' : 'Removal needs a plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
       </View>
       {byCode ? (
         <CodeField onTyped={setCodeTyped} />

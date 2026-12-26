@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }))
 const { rules, rulesFor } = await import('../src/billing/rules')
 const { codePlanLine, NOT_IN_THIS_APP } = await import('../src/lib/words')
-const { billedBy, buys, changeNote, manageAt, paymentFailed, planStep, saleTerms, stepLabel } = await import('../src/billing/offer')
+const { billedBy, buys, changeNote, manageAt, paymentFailed, planStep, renewsAt, saleTerms, stepLabel } = await import('../src/billing/offer')
 
 describe('the rules of each store', () => {
   it('iPhone: no codes, no price but the store’s, no web billing. Android: codes. Web: everything, as before', () => {
@@ -31,6 +31,7 @@ describe('what stands beside a button that sells', () => {
       expect(t, os).toMatch(/[Cc]ancel/)
       expect(t, os).toMatch(/free audit needs no plan/)
     }
+    expect(renewsAt('$69.00')).toBe('$69.00 a year. Renews every year until you cancel.')
     expect(saleTerms('ios')).toMatch(/Apple Account.*24 hours before each renewal.*Subscriptions/)
     expect(saleTerms('android')).toMatch(/Google Play charges.*Payments and subscriptions/)
   })

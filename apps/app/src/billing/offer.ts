@@ -106,6 +106,9 @@ export function saleTerms(os: string): string {
   return 'Each plan lasts one year and renews every year at the price shown until you cancel. You can cancel here at any time. The free audit needs no plan.'
 }
 
+/** The shortest true version, for the place right at the button. The whole of it (`saleTerms`) is on the same page. */
+export const renewsAt = (price: string): string => `${price} a year. Renews every year until you cancel.`
+
 /**
  * How a subscription is changed or canceled from this app. `button`: one tap leads to the store. Otherwise the words say
  * where: a phone app cannot open another store, and does not link to a page where a card can be charged (rules.ts).

@@ -1,12 +1,12 @@
-import { useState } from 'react'
-import { Platform, View } from 'react-native'
+import { useRef, useState, type ComponentRef } from 'react'
+import { Platform, View, type ScrollView } from 'react-native'
 import { router, Stack } from 'expo-router'
 import type { BillingStatus } from '@sepia/contracts'
 import { useAuditOnly, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { billablePlans, shortPrice, type PaidPlan } from '../src/billing'
 import { CodeField } from '../src/billing/CodeField'
-import { buys, changeNote, paymentFailed, PLAN_NAME as NAME, planStep, stepLabel } from '../src/billing/offer'
+import { buys, changeNote, paymentFailed, PLAN_NAME as NAME, planStep, renewsAt, stepLabel } from '../src/billing/offer'
 import type { Outcome } from '../src/billing/purchase'
 import { rules } from '../src/billing/rules'
 import { SaleTerms } from '../src/billing/SaleTerms'
@@ -49,7 +49,13 @@ export default function PlanScreen() {
   const auditOnly = useAuditOnly()
   const me = useMe()
   const [busy, setBusy] = useState<string | null>(null)
-  const [note, setNote] = useState<Pick<Outcome, 'tone' | 'text' | 'plan'> | null>(null)
+  const [note, show] = useState<Pick<Outcome, 'tone' | 'text' | 'plan'> | null>(null)
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null)
+  /** The answer stands at the top, and the button that asked can be at the foot of the page. */
+  const setNote = (next: typeof note) => {
+    show(next)
+    if (next) scroll.current?.scrollTo({ y: 0, animated: true })
+  }
   if (gate) return gate
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -89,7 +95,7 @@ export default function PlanScreen() {
   return (
     <>
       <Stack.Screen options={{ title: 'Plan' }} />
-      <Screen width="column" topInset={false} title="Your plan">
+      <Screen scrollRef={scroll} width="column" topInset={false} title="Your plan">
         {beta ? (
           <Section title="Free during the beta">
             <Text tone="muted">Removal is on for your account and nothing is charged. When paid plans start we ask first, and nothing already done is undone.</Text>
@@ -163,7 +169,14 @@ export default function PlanScreen() {
                           </Text>
                           {/* A button only where it does something. The rest is said in words. */}
                           {buys(step) ? (
-                            <Button label={stepLabel(step, id)} variant={paid || id === 'family' ? 'secondary' : 'primary'} disabled={!!busy && busy !== id} loading={busy === id} onPress={() => void buy(id)} style={{ alignSelf: 'flex-start' }} />
+                            <>
+                              <Button label={stepLabel(step, id)} variant={paid || id === 'family' ? 'secondary' : 'primary'} disabled={!!busy && busy !== id} loading={busy === id} onPress={() => void buy(id)} style={{ alignSelf: 'flex-start' }} />
+                              {price ? (
+                                <Text variant="caption" tone="muted">
+                                  {renewsAt(price.price)}
+                                </Text>
+                              ) : null}
+                            </>
                           ) : (
                             <Text variant="micro">{stepLabel(step, id)}</Text>
                           )}

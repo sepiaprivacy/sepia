@@ -508,9 +508,10 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
   const add = (summary: string, kind: string) => deps.store.addEvent(userId, { actor: 'system', kind, ref: null, summary, data: { plan: saved.plan, status: saved.status } })
   if (saved.status === 'billing_issue' && prev?.status !== 'billing_issue') {
     const until = Math.max(saved.expiresAt ?? 0, saved.graceExpiresAt ?? 0)
+    // The email carries the address, also for a plan bought on the web: the phone apps may not link there and point to it.
     const fix = `Update it in ${STORE_NAME[saved.source ?? 'other']}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
     await add(`A payment for your plan failed. ${fix}`, 'plan_billing_issue')
-    await billingEmail(deps, userId, 'A payment for your plan with Sepia Privacy failed', `We could not take the payment for your plan with Sepia Privacy. ${fix}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
+    await billingEmail(deps, userId, 'A payment for your plan with Sepia Privacy failed', `We could not take the payment for your plan with Sepia Privacy. ${fix}${saved.managementUrl ? ` Here: ${saved.managementUrl}` : ''}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
   } else if (saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
     await add(`Your plan will not renew. It stays on until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}.`, 'plan_cancelled')
   }

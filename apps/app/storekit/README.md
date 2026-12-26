@@ -30,6 +30,9 @@ Configuration → `storekit/Sepia.storekit`. Debug → StoreKit → Manage Trans
 
 ## What this proves, and what it cannot
 
+Everything above ran on an iPhone 17 simulator, iOS 26.3, on 2026-12-25. `--today CODE`, against a local-stack without
+`--store`, shows the state before there is a store.
+
 It proves our side: the products are found by their ids, the page shows the store's price, the payment sheet opens, the SDK
 posts the purchase for the right account, and the app says what the API decides, in every way a purchase can go.
 
@@ -40,6 +43,5 @@ Only real accounts can prove:
 - that RevenueCat behaves as its documentation says. The stand-in was written from that documentation and from what the SDK
   sends;
 - anything on Google Play. There is no local store for Android;
-- Apple's approval of an Ask to Buy, its subscriptions sheet with a real plan in it (here it opens empty), renewals and
-  refunds as Apple's server reports them;
+- that an Ask to Buy approved by a parent, a renewal and a refund arrive from Apple's server as here;
 - Apple's and Google's review.

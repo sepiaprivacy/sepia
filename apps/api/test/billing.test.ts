@@ -292,6 +292,20 @@ describe.skipIf(!DATABASE_URL)('billing reconcile from the RevenueCat REST API',
     expect((await h.deps.store.getEntitlement(user.id))?.refreshedAt).toEqual(expect.any(Number))
   })
 
+  it('the email about a failed payment says where to put it right', async () => {
+    const past = new Date(Date.now() - 1000).toISOString()
+    const later = new Date(Date.now() + 9 * DAY).toISOString()
+    const who = await signUp(h, 'ida@example.com')
+    const portal = 'https://billing.revenuecat.com/manage/ida'
+    const at = (billing: string | null, expires: string) => ({ subscriber: { management_url: portal, entitlements: { sepia: { expires_date: expires, grace_period_expires_date: billing ? later : null, product_identifier: 'sepia_yearly' } }, subscriptions: { sepia_yearly: { expires_date: expires, store: 'rc_billing', is_sandbox: false, billing_issues_detected_at: billing } } } })
+    subscriber = at(null, later)
+    await h.callAs(who.token, 'POST', '/api/billing/sync')
+    subscriber = at(past, past)
+    expect((await h.callAs<BillingStatus>(who.token, 'POST', '/api/billing/sync')).json).toMatchObject({ status: 'billing_issue', removal: true })
+    const mail = h.mail.outbox.find((m) => m.to === 'ida@example.com' && m.subject === 'A payment for your plan with Sepia Privacy failed')!
+    expect(mail.text).toContain(portal)
+  })
+
   it('reads the account again after an event that names no product, and after a transfer on both sides', async () => {
     const reads = async (body: unknown) => {
       const n = calls.length

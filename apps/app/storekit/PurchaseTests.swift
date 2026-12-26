@@ -16,16 +16,17 @@ private let shots = env["SHOTS"].flatMap { $0.isEmpty ? nil : $0 }
 
 final class PurchaseTests: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: bundle)
+  var signedUp = ""
 
   override func setUpWithError() throws {
     continueAfterFailure = false
     if let only = env["ONLY"], !only.isEmpty, !name.contains(only) { throw XCTSkip("another test was asked for") }
+    if name.contains("NothingForSale") { return }
     app.terminate()
     _ = get("\(store)/down", post: "off")
     // The simulator's store cleans up after a reinstalled app when somebody first talks to it. This does, and after that
     // the plans go where Xcode would have put them.
-    _ = SKPaymentQueue.canMakePayments()
-    SKPaymentQueue.default().restoreCompletedTransactions()
+    SKProductsRequest(productIdentifiers: ["none"]).start()
     Thread.sleep(forTimeInterval: 3)
     try plans()
   }
@@ -44,8 +45,9 @@ final class PurchaseTests: XCTestCase {
   // ── helpers ──
 
   @discardableResult
-  func get(_ url: String, post: String? = nil) -> String {
+  func get(_ url: String, post: String? = nil, headers: [String: String] = [:]) -> String {
     var r = URLRequest(url: URL(string: url)!)
+    for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
     if let post { r.httpMethod = "POST"; r.httpBody = post.data(using: .utf8) }
     let done = DispatchSemaphore(value: 0)
     var out = ""
@@ -59,10 +61,12 @@ final class PurchaseTests: XCTestCase {
     if let shots { try? png.write(to: URL(fileURLWithPath: "\(shots)/\(name).png")) }
   }
 
-  func text(_ part: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
+  func text(_ part: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", part)).firstMatch }
   func see(_ part: String, _ wait: TimeInterval = 60, file: StaticString = #filePath, line: UInt = #line) {
     if !text(part).waitForExistence(timeout: wait) { shot("missing-\(name.filter(\.isLetter))"); XCTFail("not on the screen: \(part)", file: file, line: line) }
   }
+  /// An access code, that is. "Plain code" is how the free audit reads a site.
+  var namesACode: Bool { ["access code", "a code", "your code", "another code"].contains { text($0).exists } }
   func press(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
     let b = app.buttons[label].firstMatch
     guard b.waitForExistence(timeout: 60) else { shot("missing-\(name.filter(\.isLetter))"); return XCTFail("no button: \(label)", file: file, line: line) }
@@ -83,6 +87,7 @@ final class PurchaseTests: XCTestCase {
       Thread.sleep(forTimeInterval: 0.5)
     }
     shot("no-sheet-\(name.filter(\.isLetter))")
+    for host in hosts { print("windows of", host, host.buttons.allElementsBoundByIndex.prefix(20).map(\.label)) }
     XCTFail("no store window with: \(label)")
   }
 
@@ -90,6 +95,19 @@ final class PurchaseTests: XCTestCase {
   func allSet() {
     let ok = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["OK"].firstMatch
     if ok.waitForExistence(timeout: 20) { ok.tap() }
+  }
+
+  /// The one-time token in the newest sign-in email to this address.
+  func link(to email: String) -> String? {
+    for _ in 0..<60 {
+      let list = get("\(mail)/api/v1/search?query=to:\(email)")
+      if let id = list.range(of: #""ID":"([^"]+)""#, options: .regularExpression).map({ String(list[$0].dropFirst(6).dropLast()) }) {
+        let body = get("\(mail)/api/v1/message/\(id)")
+        if let t = body.range(of: #"token=[A-Za-z0-9_\-%.]+"#, options: .regularExpression) { return String(body[t].dropFirst(6)) }
+      }
+      Thread.sleep(forTimeInterval: 0.5)
+    }
+    return nil
   }
 
   /// A new account through the app's own sign-up and the emailed link.
@@ -102,20 +120,20 @@ final class PurchaseTests: XCTestCase {
     let email = "\(who)-\(Int(Date().timeIntervalSince1970))@example.com"
     let field = app.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 90))
+    // React Native puts the caret back behind the first key when it draws again, and a machine types faster than that:
+    // the letters in between would land at the end of the field. A person's do not.
     field.tap()
-    field.typeText(email)
+    Thread.sleep(forTimeInterval: 2)
+    field.typeText(String(email.prefix(1)))
+    Thread.sleep(forTimeInterval: 1.5)
+    field.typeText(String(email.dropFirst()))
+    XCTAssertEqual(field.value as? String, email)
     press("Create my account")
     see("Check your inbox")
-    var token: String?
-    for _ in 0..<40 where token == nil {
-      let list = get("\(mail)/api/v1/search?query=to:\(email)")
-      if let id = list.range(of: #""ID":"([^"]+)""#, options: .regularExpression).map({ String(list[$0].dropFirst(6).dropLast()) }) {
-        let body = get("\(mail)/api/v1/message/\(id)")
-        if let t = body.range(of: #"token=[A-Za-z0-9_\-%.]+"#, options: .regularExpression) { token = String(body[t].dropFirst(6)) }
-      }
-      Thread.sleep(forTimeInterval: 0.5)
-    }
-    open("/auth/open?token=\(token ?? "none")")
+    signedUp = email
+    open("/auth/open?token=\(link(to: email) ?? "none")")
+    // Signed in when the app is somewhere else than sign-up.
+    for _ in 0..<60 where text("Check your inbox").exists || app.buttons["Create my account"].exists { Thread.sleep(forTimeInterval: 1) }
     Thread.sleep(forTimeInterval: 4)
   }
 
@@ -169,7 +187,7 @@ final class PurchaseTests: XCTestCase {
     see("renews every year at the price shown until you cancel")
     see("Terms")
     see("Privacy Policy")
-    XCTAssertFalse(text("code").exists, "the iPhone app names a code")
+    XCTAssertFalse(namesACode, "the iPhone app names a code")
     XCTAssertFalse(text("sepiaprivacy.com").exists, "the iPhone app names another place to buy")
     shot("1-free")
 
@@ -240,7 +258,7 @@ final class PurchaseTests: XCTestCase {
     signUp("closer")
     plan()
     press("Choose Sepia Privacy")
-    sheet("Cancel")
+    sheet("Close")
     Thread.sleep(forTimeInterval: 3)
     XCTAssertTrue(app.buttons["Choose Sepia Privacy"].firstMatch.exists)
     XCTAssertFalse(text("did not go through").exists || text("is on.").exists)
@@ -248,7 +266,7 @@ final class PurchaseTests: XCTestCase {
   }
 
   func testStoreRefuses() throws {
-    try plans(["_failTransactionsEnabled": true])
+    try plans(["_storeKitErrors": [["current": ["index": 0, "type": "generic"], "enabled": true, "name": "Purchase"]]])
     signUp("refused")
     plan()
     press("Choose Sepia Privacy")
@@ -294,5 +312,87 @@ final class PurchaseTests: XCTestCase {
     see("Restored: Sepia Privacy.", 60)
     shot("restored")
     XCTAssertGreaterThan(asked("webhook TRANSFER -> 200"), 0)
+  }
+
+  /// Name, place and the audit, up to the page with the plans.
+  func setUpToThePlans() {
+    press("Let's begin")
+    let field = app.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 60))
+    field.tap()
+    Thread.sleep(forTimeInterval: 2)
+    field.typeText("Jordan Example")
+    press("Continue")
+    see("Where do you live?")
+    let search = app.textFields.firstMatch
+    search.tap()
+    Thread.sleep(forTimeInterval: 2)
+    search.typeText("California")
+    app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "California")).firstMatch.tap()
+    press("Continue")
+    let on = app.buttons.matching(NSPredicate(format: "label IN %@", ["Have Sepia remove them", "Set up removal"])).firstMatch
+    XCTAssertTrue(on.waitForExistence(timeout: 180), "the audit did not finish")
+    on.tap()
+    press("Set it up")
+  }
+
+  /// The other page that sells: the plan step of setup, with the same terms beside the button.
+  func testBuyDuringSetup() throws {
+    signUp("starter")
+    setUpToThePlans()
+    see("Choose your plan.")
+    see("$69/year")
+    see("$69.00 a year. Renews every year until you cancel.")
+    see("renews every year at the price shown until you cancel")
+    see("Restore purchases")
+    XCTAssertFalse(namesACode, "the iPhone app names a code")
+    shot("setup-plans")
+    buy("Choose Sepia Privacy")
+    let next = app.buttons["Set up removal"].firstMatch
+    XCTAssertTrue(next.waitForExistence(timeout: 90) || text("letters").exists)
+    XCTAssertTrue(get("\(store)/log").contains("webhook INITIAL_PURCHASE"))
+    Thread.sleep(forTimeInterval: 3)
+    shot("setup-after")
+  }
+
+  /// Today's state, before there is a store: run with `--today` against a local-stack without `--store`. No price, no code,
+  /// no button that leads nowhere. Then a code is used on the web, and the plan works here.
+  func testNothingForSaleYet() throws {
+    guard let code = env["CODE"], !code.isEmpty else { throw XCTSkip("needs --today") }
+    signUp("today")
+    let email = signedUp
+    setUpToThePlans()
+    see("Removal needs a plan.")
+    see("Plans are not in this app yet")
+    shot("today-setup")
+    let nothing = { (page: String) in
+      XCTAssertFalse(self.namesACode, "\(page) names a code")
+      for word in ["$69", "$149", "website", "See plans", "Restore purchases", "Choose Sepia"] { XCTAssertFalse(self.text(word).exists, "\(page) says \(word)") }
+    }
+    nothing("setup")
+    press("Keep the free audit")
+    see("You are on the free audit")
+    shot("today-home")
+    nothing("Home")
+    plan()
+    see("Plans are not in this app yet")
+    shot("today-plan")
+    nothing("Your plan")
+    open("/pricing")
+    see("What each plan includes")
+    shot("today-pricing")
+    XCTAssertFalse(text("$69").exists || text("There are no iPhone or Android apps yet").exists)
+
+    // In a browser: a sign-in link of its own, then the code.
+    let web = ["origin": "http://localhost:8081", "content-type": "application/json"]
+    _ = get("\(api)/api/auth/sign-in/magic-link", post: "{\"email\":\"\(email)\",\"callbackURL\":\"http://localhost:8081/auth/callback\"}", headers: web)
+    Thread.sleep(forTimeInterval: 4)
+    _ = get("\(api)/api/auth/magic-link/verify?token=\(link(to: email) ?? "none")")
+    XCTAssertTrue(get("\(api)/api/billing/code", post: "{\"code\":\"\(code)\"}", headers: web).contains("\"plan\":\"family\""))
+    plan()
+    back(until: "Free until")
+    see("Sepia Family")
+    XCTAssertFalse(namesACode, "the iPhone app names a code")
+    shot("today-with-a-plan")
   }
 }

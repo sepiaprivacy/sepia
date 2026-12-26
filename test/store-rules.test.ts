@@ -37,6 +37,8 @@ describe('the screens and the stores’ rules', () => {
     // Both screens that sell on a phone have it, and a way to restore.
     for (const f of ['app/plan.tsx', 'src/onboarding/screens/Finish.tsx']) {
       expect(read(f), f).toContain('<SaleTerms />')
+      // The price and the renewal right at the button: in setup it stands at the foot, and the rest is a scroll away.
+      expect(read(f), f).toContain('renewsAt(')
       expect(read(f), f).toContain('Restore purchases')
     }
   })
