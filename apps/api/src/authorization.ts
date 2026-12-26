@@ -15,7 +15,7 @@ import type { Authorization, Customer } from '@sepia/db'
 import type { Deps } from './wiring.ts'
 
 /** Version of the authorization text; bump when the text changes. */
-export const AUTHORIZATION_VERSION = '2026-12-22'
+export const AUTHORIZATION_VERSION = '2026-12-25'
 
 export class AuthorizationError extends Error {
   constructor(
@@ -29,8 +29,11 @@ export class AuthorizationError extends Error {
 
 export const normName = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
 export const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
-/** The date as written in the text. UTC, so the server and every reader agree on the day. */
-const longDate = (ms: number) => new Date(ms).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+/**
+ * The date as written in the text. UTC, so the server and every reader agree on the day, and it says so: in the evening in
+ * the United States it is already tomorrow's date. Whether the signer's own day should stand here is a question for counsel.
+ */
+const longDate = (ms: number) => `${new Date(ms).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })} (UTC)`
 
 export interface AuthorizationSubject {
   legalName: string

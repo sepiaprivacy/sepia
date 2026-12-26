@@ -41,6 +41,9 @@ export function dueDate(at: number | null | undefined): string {
   return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
+/** The day a paper was signed, as the paper itself writes it: in UTC, and saying so (apps/api/src/authorization.ts). */
+export const signedDate = (at: number): string => `${new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })} (UTC)`
+
 export function longDate(at: number | null | undefined): string {
   if (!at) return '—'
   return new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })

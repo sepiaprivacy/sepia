@@ -10,7 +10,7 @@ import { Text } from '../src/components/Text'
 import { Button, ErrorState, Loading, Notice, Row, Rows, Section } from '../src/components/ui'
 import { config } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
-import { longDate, time } from '../src/lib/format'
+import { longDate, signedDate, time } from '../src/lib/format'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
 import { ViewingBanner } from '../src/profile/ProfileSwitcher'
 
@@ -86,8 +86,8 @@ export default function AuthorizationScreen() {
           {d?.current ? (
             <>
               <Section
-                title={`Signed ${longDate(d.current.signedAt)}`}
-                note={`By ${d.current.signedName}${d.current.onBehalfOf ? `, on behalf of ${d.current.onBehalfOf}` : ''}, at ${time(d.current.signedAt)}. Sepia keeps this exact text with the signature, and it is in your data export.`}
+                title={`Signed ${signedDate(d.current.signedAt)}`}
+                note={`By ${d.current.signedName}${d.current.onBehalfOf ? `, on behalf of ${d.current.onBehalfOf}` : ''}, on ${longDate(d.current.signedAt)} at ${time(d.current.signedAt)} your time. Sepia keeps this exact text with the signature, and it is in your data export.`}
               >
                 <Sheet padded>
                   <DocumentText text={d.current.text ?? 'This authorization was signed before Sepia stored the text with each signature. Withdraw it and sign again to have the exact text on record.'} />
@@ -128,7 +128,7 @@ export default function AuthorizationScreen() {
           ) : null}
 
           {d?.history.length ? (
-            <Section title="History" note="Every signature and withdrawal is kept.">
+            <Section title="History" note="Every signature and withdrawal is kept. The times are yours.">
               <Rows>
                 {[...d.history].reverse().map((h, i, all) => (
                   <Row key={`${h.at}-${i}`} label={WHAT[h.kind]} value={`${longDate(h.at)} · ${time(h.at)}`} last={i === all.length - 1} />

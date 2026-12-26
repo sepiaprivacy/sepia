@@ -13,6 +13,7 @@ import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, REMOVED
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
+import { signedDate } from '../lib/format'
 import { kv } from '../lib/storage'
 import { getActiveProfile } from './profile'
 import { MOCK_SCREENSHOT, mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
@@ -553,7 +554,7 @@ function mockAuthorizationText(legalName: string, jurisdiction: JurisdictionId |
     ? `I, ${g.name}, ${g.relationship === 'managed_adult' ? `am authorized by ${person} to act for them` : `am the parent or legal guardian of ${person}`}, and on ${person}'s behalf I authorize Sepia Privacy to act ${role}, ${purpose}.`
     : `I, ${person}, authorize Sepia Privacy to act ${role}, ${purpose}.`
   const whose = g ? `${person}'s` : 'my'
-  const date = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  const date = signedDate(Date.now())
   return [
     'AUTHORIZATION',
     '',

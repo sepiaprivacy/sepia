@@ -9,7 +9,7 @@ import { Screen } from '../src/components/Screen'
 import { DocumentText, Sheet } from '../src/components/Sheet'
 import { Text } from '../src/components/Text'
 import { Button, Loading, SectionTitle } from '../src/components/ui'
-import { longDate, shortDate } from '../src/lib/format'
+import { longDate, shortDate, signedDate } from '../src/lib/format'
 import { SUPPORT_EMAIL } from '../src/lib/links'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
@@ -109,7 +109,7 @@ export default function Shared() {
 
       {d.authorization ? (
         <View>
-          <SectionTitle title="The authorization signed for you" note={`Signed by ${d.authorization.signedBy} on ${longDate(d.authorization.signedAt)}.`} />
+          <SectionTitle title="The authorization signed for you" note={`Signed by ${d.authorization.signedBy} on ${signedDate(d.authorization.signedAt)}.`} />
           <Sheet style={{ padding: space.xl }}>
             <DocumentText text={d.authorization.text ?? 'The text of this authorization was not stored when it was signed.'} />
           </Sheet>
