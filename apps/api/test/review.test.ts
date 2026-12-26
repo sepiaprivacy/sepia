@@ -13,7 +13,7 @@ import { startScan } from '../src/people-search.ts'
 import { REVIEW_BROKERS, REVIEW_SITES } from '../src/review-fixtures.ts'
 import { isReviewLogin, isReviewMailbox, isReviewProfile, newReviewDependent, newReviewLogin } from '../src/review-ids.ts'
 import { newReviewKey, sameKey, weakKey } from '../src/review-key.ts'
-import { findReviewLogins, MAY_CHANGE, REVIEW_TRIES_PER_HOUR, reviewMayChange, tidyReview } from '../src/review.ts'
+import { createReviewSignIn, deleteReviewAccounts, findReviewLogins, MAY_CHANGE, REVIEW_BUILDS_PER_HOUR, REVIEW_TRIES_PER_HOUR, reviewMayChange, tidyReview } from '../src/review.ts'
 import { runAgentTurn, runScanOnce } from '../src/runtime.ts'
 import { mailboxHint } from '../src/onboarding.ts'
 import { newProfileId } from '@sepia/db'
@@ -123,14 +123,27 @@ describe.skipIf(!DATABASE_URL)('switched on', () => {
     expect(await findReviewLogins(h.deps.db)).toEqual([])
   })
 
-  it('tries are limited per network, the right key included', async () => {
+  it('wrong tries are limited per network. The right key is never counted and never refused', async () => {
     const ip = '203.0.113.9'
     for (let i = 0; i < REVIEW_TRIES_PER_HOUR; i++) expect((await enter(h, { email: EMAIL, key: 'no' }, ip)).status).toBe(401)
-    expect((await enter(h, { email: EMAIL, key: KEY }, ip)).status).toBe(429)
+    expect((await enter(h, { email: EMAIL, key: 'no' }, ip)).status).toBe(429)
+    // The stores' reviewers and test devices can share this address, and sign in again and again.
+    for (let i = 0; i < REVIEW_TRIES_PER_HOUR + 2; i++) expect((await enter(h, { email: EMAIL, key: KEY }, ip)).status).toBe(200)
     // Another network is not locked out by it.
-    expect((await enter(h, { email: EMAIL, key: KEY })).status).toBe(200)
+    expect((await enter(h, { email: EMAIL, key: 'no' })).status).toBe(401)
   })
 
+  it('the account is made new only so often in an hour, for everybody together', async () => {
+    await deleteReviewAccounts(h.deps)
+    let made = 0
+    // Makes no account that stays, so that each sign-in has to make one.
+    const door = createReviewSignIn(() => h.deps, async () => `review_${String(++made).padStart(32, '0')}`)
+    for (let i = 0; i < REVIEW_BUILDS_PER_HOUR; i++) await door.open(EMAIL, KEY, null, async (id) => id)
+    await expect(door.open(EMAIL, KEY, null, async (id) => id)).rejects.toMatchObject({ statusCode: 429 })
+    expect(made).toBe(REVIEW_BUILDS_PER_HOUR)
+  })
+
+  // After the test above there is none, so both of them come to an empty house.
   it('the key opens one account with finished work in it, and two reviewers share it', async () => {
     const [a, b] = await Promise.all([open(h), open(h)])
     expect(a.id).toBe(b.id)

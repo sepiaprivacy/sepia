@@ -38,53 +38,63 @@ export interface ReviewAccess {
   key: string
 }
 
-/** Tries from one network in an hour, right or wrong. The key cannot be guessed; this keeps the log and the database quiet. */
+/**
+ * Wrong tries from one network in an hour. The key cannot be guessed; this keeps the log quiet. The right key is never
+ * counted and never refused: a store's reviewers and test devices can share one address.
+ */
 export const REVIEW_TRIES_PER_HOUR = 10
+/** Demo accounts made new in an hour, for everybody together. Past it the one there is stays, whatever its age. */
+export const REVIEW_BUILDS_PER_HOUR = 30
 /** An older account is made again at the next sign-in: its dates would no longer read like a running service. */
 export const REVIEW_MAX_AGE_MS = 7 * 86_400_000
 
 /** What auth.ts asks: is this the demo address, and which user do this address and key open? */
 export interface ReviewSignIn {
   isDemo(email: string): boolean
-  /** The id of the demo account, made new when there is none. Throws an APIError for a wrong key or too many tries. */
-  open(email: string, key: string, ip: string | null): Promise<string>
+  /**
+   * Lets the caller in (`enter` makes the session) to the demo account, made new when there is none. Throws an APIError for
+   * a wrong key or too many tries.
+   */
+  open<T>(email: string, key: string, ip: string | null, enter: (userId: string) => Promise<T>): Promise<T>
 }
 
 export const REVIEW_PATH = '/sign-in/review'
 
 export function createReviewSignIn(deps: () => Deps, build: (deps: Deps, email: string) => Promise<string>): ReviewSignIn {
   const tries = createRateLimiter(REVIEW_TRIES_PER_HOUR, 3_600_000)
+  const builds = createRateLimiter(REVIEW_BUILDS_PER_HOUR, 3_600_000)
   const access = () => deps().env.review
-  let opening: Promise<string> | null = null
+  let opening: Promise<unknown> | null = null
   const isDemo = (email: string) => !!access() && email.trim().toLowerCase() === access()!.email
   return {
     isDemo,
-    async open(email, key, ip) {
+    async open(email, key, ip, enter) {
       const { log } = deps()
       const review = access()
       if (!review) throw new APIError('NOT_FOUND')
-      const rate = tries.take(networkOf(ip) ?? 'unknown')
-      if (!rate.ok) {
-        log.warn('review sign-in rate limited')
-        throw new APIError('TOO_MANY_REQUESTS', { code: 'rate_limited', message: 'Too many tries. Try again in an hour.' })
-      }
       // Both are looked at every time, so a wrong address and a wrong key take the same way to the same answer.
       const known = isDemo(email)
       const right = sameKey(key, review.key)
       if (!known || !right) {
+        if (!tries.take(networkOf(ip) ?? 'unknown').ok) {
+          log.warn('review sign-in rate limited')
+          throw new APIError('TOO_MANY_REQUESTS', { code: 'rate_limited', message: 'Too many tries with a wrong key. Try again in an hour.' })
+        }
         log.warn('review sign-in refused')
         throw new APIError('UNAUTHORIZED', { code: 'invalid_key', message: 'That key does not work. Check it and try again.' })
       }
-      // One at a time: two reviewers signing in together get the same account, not two halves of one.
+      // One at a time, session included: two reviewers signing in together get the same account. Were the next one let in
+      // before the first has a session, the account would look unused and be made anew under the first.
       const before = opening
       const mine = (async () => {
         await before?.catch(() => null)
-        return currentAccount(deps(), review, build)
+        const id = await currentAccount(deps(), review, build, () => builds.take('all').ok)
+        const inside = await enter(id)
+        log.info('review sign-in', { userId: id })
+        return inside
       })()
       opening = mine
-      const id = await mine
-      log.info('review sign-in', { userId: id })
-      return id
+      return mine
     },
   }
 }
@@ -99,9 +109,14 @@ export async function findReviewLogins(db: Db): Promise<{ id: string; createdAt:
 }
 
 /** The account to sign in to. Made new when there is none, when it is old, and when nobody is using the one there is. */
-async function currentAccount(deps: Deps, review: ReviewAccess, build: (deps: Deps, email: string) => Promise<string>): Promise<string> {
+async function currentAccount(deps: Deps, review: ReviewAccess, build: (deps: Deps, email: string) => Promise<string>, mayBuild: () => boolean): Promise<string> {
   const [now] = await findReviewLogins(deps.db)
   if (now && Date.now() - now.createdAt < REVIEW_MAX_AGE_MS && (await deps.store.listSessions(now.id)).length) return now.id
+  if (!mayBuild()) {
+    deps.log.warn('demo account not made new: too many in an hour')
+    if (now) return now.id
+    throw new APIError('TOO_MANY_REQUESTS', { code: 'rate_limited', message: 'The demo account was made new too often. Try again in an hour.' })
+  }
   await deleteReviewAccounts(deps)
   await deps.store.setOpsState(KEY_STATE, { mark: keyMark(review.key) })
   return build(deps, review.email)
@@ -144,9 +159,10 @@ export function reviewPlugin(review: ReviewSignIn) {
       signInReview: createAuthEndpoint(REVIEW_PATH, { method: 'POST', requireHeaders: true }, async (ctx) => {
         const body = (ctx.body ?? {}) as { email?: unknown; key?: unknown }
         if (typeof body.email !== 'string' || typeof body.key !== 'string' || body.key.length > 100) throw new APIError('BAD_REQUEST', { code: 'invalid_input', message: 'Enter the key.' })
-        const userId = await review.open(body.email, body.key, forwardedIp(ctx.headers))
-        const user = await ctx.context.internalAdapter.findUserById(userId)
-        const session = user && (await ctx.context.internalAdapter.createSession(userId))
+        const { user, session } = await review.open(body.email, body.key, forwardedIp(ctx.headers), async (userId) => {
+          const user = await ctx.context.internalAdapter.findUserById(userId)
+          return { user, session: user && (await ctx.context.internalAdapter.createSession(userId)) }
+        })
         if (!user || !session) throw new APIError('INTERNAL_SERVER_ERROR')
         await setSessionCookie(ctx, { session, user })
         return ctx.json({ token: session.token, user: { id: user.id, email: user.email } })
