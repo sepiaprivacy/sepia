@@ -62,7 +62,8 @@ export function AuthShell({ title, lead, children, aside, shape }: { title: stri
 
   return (
     <KeyboardSafe style={{ backgroundColor: c.bg, paddingTop: insets.top }}>
-      <PageScroll contentContainerStyle={{ flexGrow: 1, paddingTop: space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }}>
+      {/* Another heading is another page: it starts at its top, wherever the one before was scrolled to. */}
+      <PageScroll key={title} contentContainerStyle={{ flexGrow: 1, paddingTop: space.xl, paddingBottom: insets.bottom + space.xxl, paddingHorizontal: space.xl }}>
         <View style={{ width: '100%', maxWidth: 480, alignSelf: 'center', gap: space.xxxl }}>
           <LogoLockup height={26} />
           {body}

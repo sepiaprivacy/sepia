@@ -23,6 +23,15 @@ if (steps || letter || globe) {
   })
 }
 
+// Opened from the phone app (layouts/Base.astro): the next page of ours is shown the same way.
+if (document.documentElement.classList.contains('in-app')) {
+  for (const a of document.querySelectorAll<HTMLAnchorElement>('main a[href^="/"]')) {
+    const to = new URL(a.href)
+    to.searchParams.set('app', '1')
+    a.href = to.href
+  }
+}
+
 // The mobile menu is a <details>; close it after following a link or pressing Escape.
 const menu = document.querySelector<HTMLDetailsElement>('[data-menu]')
 menu?.addEventListener('click', (e) => { if ((e.target as Element).closest('a')) menu.open = false })

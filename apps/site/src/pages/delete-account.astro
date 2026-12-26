@@ -4,6 +4,7 @@
 // What is said here is what apps/api/src/account.ts does; the privacy policy (section 7) says the same.
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
+import { KEPT } from '@sepia/brand'
 import { APP_URL } from '../lib/site'
 import { legal } from '../lib/legal'
 
@@ -40,11 +41,7 @@ const web = `${APP_URL}/sign-in?next=${encodeURIComponent('/delete-account')}`
 
       <h2>What is kept, and for how long</h2>
       <ul>
-        <li><strong>Backups:</strong> the last copies expire within about 30 days.</li>
-        <li><strong>Your old Sepia mailbox address:</strong> a scrambled, one-way record of it for up to a year, so nobody else is ever given it.</li>
-        <li><strong>An access code you used:</strong> a scrambled record that it was used, for as long as the code works.</li>
-        <li><strong>A count</strong> of what was deleted, with nothing that points to you, and records the law makes us keep, such as those of a payment.</li>
-        <li><strong>What others hold:</strong> requests already sent to brokers cannot be recalled, and the companies that carried our email or your payment keep their own records. The <a href="/privacy#s7">privacy policy</a> lists them.</li>
+        {KEPT.map((k) => <li><strong>{k.what}:</strong> {k.text}{k.id === 'others' && <> The <a href="/privacy#s7">privacy policy</a> lists them.</>}</li>)}
       </ul>
 
       <h2>Delete some of it and keep the account</h2>

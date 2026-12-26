@@ -159,7 +159,8 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
 - **One check.** The plan is a row in `access_grants`, never in `entitlements`, which is a copy of what the stores say.
   `entitlementOf` (`apps/api/src/billing.ts`) puts the two together and `removalAccess` asks it. So no webhook and no
   reconcile can change or erase a plan from a code. A purchase of the same or a bigger plan takes over at once, and if
-  it is refunded the days left of the code still count.
+  it is refunded the days left of the code still count. A smaller plan bought meanwhile stands behind the code's until its day:
+  `GET /api/billing/me` has it in `bought`, and the app says both, does not offer it again and never says that nothing is charged.
 - **A family code** gives the household its 4 seats, by the ordinary [seat rules](#family-seats), and its end takes
   them back.
 - **The days run from the day it is used**, also while letters are held ([deploy.md](deploy.md#open-sign-ups)). Give enough

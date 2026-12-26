@@ -5,7 +5,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { brand, PLANS } from '../packages/brand/src/index.ts'
+import { providerPreferences } from '../packages/agent/src/harness.ts'
+import { brand, COUNSEL_REVIEWED, KEPT, MODEL_PROVIDERS, PHONE_APPS, PLANS, PROCESSORS_BOUND, SOME_SITES_NOTE } from '../packages/brand/src/index.ts'
 import { PERSONAL_FIELD_IDS, personalFields } from '../packages/core/src/index.ts'
 import { fieldSites } from '../packages/broker-data/src/people-search.ts'
 import { encrypted, notEncrypted, recipients } from '../apps/site/src/lib/security'
@@ -21,6 +22,8 @@ const require = createRequire(import.meta.url)
 const { expo } = JSON.parse(readFileSync(join(APP, 'app.json'), 'utf8'))
 const appConfig = require('../apps/app/app.config.js') as (o: { config: typeof expo }) => typeof expo
 const listing = JSON.parse(read('apple.json')).apple
+type Pushed = { apple: { review: Record<string, unknown> & { notes: string }; copyright: string } }
+const storeConfig = require('../apps/app/store/store.config.js') as (() => Pushed) & { withContact(env: Record<string, string>): Pushed; notReady(legal?: string, plans?: string): string[] }
 const en = listing.info['en-US'] as Record<string, string> & { keywords: string[] }
 const google = { title: read('google/en-US/title.txt').trim(), short: read('google/en-US/short_description.txt').trim(), full: read('google/en-US/full_description.txt').trim(), news: read('google/en-US/changelogs/default.txt').trim() }
 const notes = read('apple-review-notes.txt').trim()
@@ -95,6 +98,14 @@ describe('the privacy answers', () => {
         for (const [, reason] of reasons!.matchAll(/<string>([\w.]+)<\/string>/g)) expect(privacy.requiredReasonApis[api!], `${api} ${reason}`).toContain(reason)
   })
 
+  it('no picture of a listing is left in the system’s cache: none is asked for by its address with the session beside it', () => {
+    const src = join(APP, 'src')
+    const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => f.endsWith('.tsx'))
+    expect(files.length).toBeGreaterThan(20)
+    for (const f of files) expect(readFileSync(join(src, f), 'utf8'), f).not.toMatch(/setSource\(\{[^}]*headers|source=\{\{[^}]*headers/)
+    expect(readFileSync(join(src, 'components/ApiImage.tsx'), 'utf8')).toMatch(/setSource\(\{ uri: dataAddress|const uri = dataAddress\(/)
+  })
+
   it('no advertising, analytics or crash library is in the app', () => {
     const deps = Object.keys(JSON.parse(readFileSync(join(APP, 'package.json'), 'utf8')).dependencies)
     expect(deps.filter((d) => /analytics|sentry|bugsnag|firebase|segment|amplitude|mixpanel|posthog|appsflyer|adjust|branch|admob|facebook|fbsdk|tracking-transparency|datadog/i.test(d))).toEqual([])
@@ -110,13 +121,33 @@ describe('the build', () => {
     expect(expo.plugins.find((p: unknown[]) => p[0] === 'expo-secure-store')[1].faceIDPermission).toBe(false)
   })
 
-  it('never offers Google sign-in on the iPhone: guideline 4.8 would then ask for a login that hides the address', () => {
+  it('never offers Google sign-in: its way back is an address of our scheme with the session in it', () => {
     vi.stubEnv('EXPO_PUBLIC_AUTH_GOOGLE', '1')
+    vi.stubEnv('EXPO_PUBLIC_REVENUECAT_IOS_KEY', 'appl_x')
     for (const [k, v] of Object.entries({ EAS_BUILD_PROFILE: 'production', EXPO_PUBLIC_API_URL: 'https://api.example.com', EXPO_PUBLIC_MODE: 'cloud', EXPO_PUBLIC_API_MOCK: '', EXPO_PUBLIC_SELF_TOKEN: '' })) vi.stubEnv(k, v)
-    vi.stubEnv('EAS_BUILD_PLATFORM', 'ios')
-    expect(() => appConfig({ config: expo })).toThrow(/4\.8/)
-    vi.stubEnv('EAS_BUILD_PLATFORM', 'android')
-    expect(() => appConfig({ config: expo })).not.toThrow()
+    for (const profile of ['preview', 'production'])
+      for (const platform of ['ios', 'android']) {
+        vi.stubEnv('EAS_BUILD_PROFILE', profile)
+        vi.stubEnv('EAS_BUILD_PLATFORM', platform)
+        expect(() => appConfig({ config: expo }), `${profile} ${platform}`).toThrow(/EXPO_PUBLIC_AUTH_GOOGLE/)
+      }
+    // store/privacy.json says the same of the apps.
+    expect(Object.entries(privacy.recipients).find(([who]) => who.startsWith('Google'))![1]).toMatch(/not offered in the store apps/)
+  })
+
+  it('an iPhone build for the App Store that cannot sell the plans is not made', () => {
+    for (const [k, v] of Object.entries({ EXPO_PUBLIC_AUTH_GOOGLE: '', EXPO_PUBLIC_API_URL: 'https://api.example.com', EXPO_PUBLIC_MODE: 'cloud', EXPO_PUBLIC_API_MOCK: '', EXPO_PUBLIC_SELF_TOKEN: '', EXPO_PUBLIC_REVENUECAT_IOS_KEY: '' })) vi.stubEnv(k, v)
+    const build = (profile: string, platform: string) => () => {
+      vi.stubEnv('EAS_BUILD_PROFILE', profile)
+      vi.stubEnv('EAS_BUILD_PLATFORM', platform)
+      return appConfig({ config: expo })
+    }
+    expect(build('production', 'ios')).toThrow(/EXPO_PUBLIC_REVENUECAT_IOS_KEY is missing/)
+    // The team's own builds, and Android, where a code gives a plan, can be made before there is a store.
+    expect(build('preview', 'ios')).not.toThrow()
+    expect(build('production', 'android')).not.toThrow()
+    vi.stubEnv('EXPO_PUBLIC_REVENUECAT_IOS_KEY', 'appl_x')
+    expect(build('production', 'ios')).not.toThrow()
   })
 })
 
@@ -184,7 +215,27 @@ describe('the listing', () => {
       expect(text).toContain(`https://${brand.domain}/terms`)
       expect(text).toContain(`https://${brand.domain}/privacy`)
       expect(text).toMatch(/not a law firm/)
+      // The limit a buyer has to know, in the words of the plan table in the app.
+      expect(text).toContain(`Web forms and people-search opt-outs do not work on every site. ${SOME_SITES_NOTE.split('. ').at(-1)}`)
     }
+  })
+
+  it('says that the free audit sends a name and a place to the sites, and never that nothing is sent', () => {
+    for (const text of [en.description!, google.full, readFileSync(join(APP, 'src/onboarding/screens/Finish.tsx'), 'utf8')]) expect(text).toContain('The search types your name and place into those sites. No letter and no opt-out request is sent.')
+    for (const text of everyWord) expect(text).not.toMatch(/nothing is sent to anyone|nothing is collected from the phone|no third-party data/i)
+  })
+
+  it('the notes to the reviewer say what the privacy answers say', () => {
+    // RevenueCat's totals are declared as analytics, and the notification token as a device id.
+    expect(privacy.types.some((t) => t.apple.type === 'PurchaseHistory' && t.apple.purposes.includes('Analytics'))).toBe(true)
+    expect(notes).toContain('no analytics library and no advertising. RevenueCat shows us totals of purchases.')
+    expect(privacy.types.some((t) => t.apple.type === 'DeviceID')).toBe(true)
+    expect(notes).toContain('The app asks for no contacts, photos, location or advertising identifier. It sends a notification token only if alerts are turned on.')
+    // "Not me", in the app's own words.
+    expect(readFileSync(join(REPO, 'apps/api/src/cards.ts'), 'utf8')).toContain('Sepia deletes this listing and its screenshot, and does not ask about it again.')
+    // The row a reviewer is sent to has that name.
+    expect(notes).toContain('Home, People-search scan')
+    expect(readFileSync(join(APP, 'app/(tabs)/home.tsx'), 'utf8')).toContain('<Row label="People-search scan"')
   })
 
   it('points to pages the site has', () => {
@@ -197,8 +248,16 @@ describe('the listing', () => {
 
   it('the deletion page says what the app and the API really do', () => {
     const page = readFileSync(join(REPO, 'apps/site/src/pages/delete-account.astro'), 'utf8')
-    for (const word of ['Sepia Privacy', 'In a browser, without the app', 'By email', 'What is deleted', 'What is kept, and for how long', 'about 30 days', 'up to a year', 'not canceled']) expect(page).toContain(word)
-    expect(existsSync(join(APP, 'app/delete-account.tsx'))).toBe(true)
+    for (const word of ['Sepia Privacy', 'In a browser, without the app', 'By email', 'What is deleted', 'What is kept, and for how long', 'not canceled']) expect(page).toContain(word)
+    // What stays is one list, on the page and in the app (5.1.1(i), and Google's account deletion rule).
+    expect(KEPT.map((k) => k.id)).toEqual(['requests', 'backups', 'mailbox', 'code', 'count', 'others'])
+    const kept = KEPT.map((k) => k.text).join(' ')
+    for (const word of ['cannot be recalled', 'about 30 days', 'up to a year', 'the law makes us keep', 'carried our email or your payment']) expect(kept).toContain(word)
+    expect(page).toContain('{KEPT.map(')
+    const inApp = readFileSync(join(APP, 'app/delete-account.tsx'), 'utf8')
+    expect(inApp).toMatch(/const kept = KEPT\.filter/)
+    // The iPhone app names no code.
+    expect(inApp).toMatch(/k\.id === 'code' && !rules\.codes \? 'A free plan you used'/)
     expect(readFileSync(join(APP, 'app/(tabs)/settings.tsx'), 'utf8')).toContain('/delete-account')
   })
 
@@ -207,16 +266,47 @@ describe('the listing', () => {
     expect(listing.advisory.ageRatingOverrideV2).toBe('EIGHTEEN_PLUS')
   })
 
+  it('every address the stores open is checked before the listing is pushed', () => {
+    const steps = readFileSync(join(REPO, 'docs/mobile-release.md'), 'utf8')
+    const step6 = steps.slice(steps.indexOf('## 6. Listing and submission'), steps.indexOf('## 7.'))
+    for (const url of [en.marketingUrl!, en.supportUrl!, en.privacyPolicyUrl!, en.privacyChoicesUrl!, `https://${brand.domain}/terms`]) expect(step6).toMatch(new RegExp(`${url.replace(/[.]/g, '\\.').replace(`https://${brand.domain.replace('.', '\\.')}`, '')}[ ;]`))
+  })
+
   it('takes the contact, the company and the demo key from the environment, and stops without them', () => {
-    const NEEDED = ['PUBLIC_LEGAL_ENTITY', 'STORE_CONTACT_FIRST_NAME', 'STORE_CONTACT_LAST_NAME', 'STORE_CONTACT_PHONE', 'STORE_CONTACT_EMAIL', 'REVIEW_EMAIL', 'REVIEW_KEY']
-    const config = require('../apps/app/store/store.config.js') as () => { apple: { review: Record<string, unknown>; copyright: string } }
+    const NEEDED = ['PUBLIC_LEGAL_ENTITY', 'STORE_CONTACT_FIRST_NAME', 'STORE_CONTACT_LAST_NAME', 'STORE_CONTACT_PHONE', 'STORE_CONTACT_EMAIL', 'REVIEW_EMAIL', 'REVIEW_KEY', 'TRACKING_ANSWER_DATE']
     for (const n of NEEDED) vi.stubEnv(n, '')
-    expect(config).toThrow(/REVIEW_KEY/)
-    for (const n of NEEDED) vi.stubEnv(n, `value of ${n}`)
-    expect(config().apple.review).toMatchObject({ demoRequired: true, demoUsername: 'value of REVIEW_EMAIL', demoPassword: 'value of REVIEW_KEY', notes })
-    expect(config().apple.copyright).toMatch(/^20\d\d value of PUBLIC_LEGAL_ENTITY$/)
+    expect(storeConfig).toThrow(/REVIEW_KEY, TRACKING_ANSWER_DATE/)
+    const env = Object.fromEntries(NEEDED.map((n) => [n, `value of ${n}`]))
+    const { review, copyright } = storeConfig.withContact(env).apple
+    expect(review).toMatchObject({ demoRequired: true, demoUsername: 'value of REVIEW_EMAIL', demoPassword: 'value of REVIEW_KEY' })
+    expect(copyright).toMatch(/^20\d\d value of PUBLIC_LEGAL_ENTITY$/)
+    // The notes quote the day App Review answered the question about data brokers, and still fit.
+    expect(review.notes).toContain('We asked App Review about this on value of TRACKING_ANSWER_DATE.')
+    expect(review.notes.length).toBeLessThanOrEqual(4000)
     // And none of it is in the files.
     for (const text of everyWord) expect(text).not.toMatch(/[2-9A-Z]{5}-[2-9A-Z]{5}-|\+1\d{10}/)
+  })
+})
+
+describe('the listing is not pushed while a page of ours would fail the review', () => {
+  const legal = (counsel: boolean, bound: boolean) => `export const COUNSEL_REVIEWED = ${counsel}\nexport const PROCESSORS_BOUND = ${bound} as boolean\n`
+  const apps = (s: string) => `export const PHONE_APPS = '${s}' as PhoneApps\n`
+
+  it('names what is open, and lets it through once each line is true', () => {
+    expect(storeConfig.notReady(legal(false, false), apps('none')).map((x) => x.match(/\((\w+)\)$/)![1])).toEqual(['COUNSEL_REVIEWED', 'PROCESSORS_BOUND', 'PHONE_APPS'])
+    expect(storeConfig.notReady(legal(true, true), apps('review'))).toEqual([])
+    // It reads the real files: as many are open as the code says.
+    expect(storeConfig.notReady()).toHaveLength([COUNSEL_REVIEWED, PROCESSORS_BOUND, PHONE_APPS !== 'none'].filter((x) => !x).length)
+  })
+
+  it('the policy confirms equal protection only when that switch is on, and names the model providers with it (5.1.1(i))', () => {
+    const page = readFileSync(join(REPO, 'apps/site/src/pages/privacy.astro'), 'utf8')
+    expect(page).toMatch(/\{PROCESSORS_BOUND && <p>Each of these companies is bound by contract to give your information the same protection/)
+    expect(page).toMatch(/\{!PROCESSORS_BOUND && ' They handle it under their own terms/)
+    if (PROCESSORS_BOUND) expect(MODEL_PROVIDERS.length).toBeGreaterThan(0)
+    // What it says today of every request is what every request really says.
+    expect(page).toContain('Every request asks OpenRouter to use only providers that do not collect it for training and that keep no copy of it.')
+    expect(providerPreferences({})).toMatchObject({ data_collection: 'deny', zdr: true })
   })
 })
 
@@ -247,9 +337,16 @@ describe('the pictures', () => {
     expect(png('../../assets/icon.png')).toMatchObject({ width: 1024, height: 1024, alpha: false })
   })
 
+  it('the free audit comes first, and every other one says that it needs a plan (2.3.2)', () => {
+    const [first, ...rest] = LINES as [string, string][]
+    expect(first![0]).toBe('people-search')
+    expect(first![1]).not.toMatch(/plan/)
+    for (const [name, line] of rest) expect(line, name).toMatch(/^With a plan: /)
+  })
+
   it('say one short line each, and nothing the stores or our rules forbid', () => {
     for (const [, line] of LINES as [string, string][]) {
-      expect(line.length).toBeLessThanOrEqual(48)
+      expect(line.length).toBeLessThanOrEqual(56)
       expect(line).toMatch(/\.$/)
       expect(line).not.toMatch(/\bfree\b|\bbest\b|\btop\b|\bnew\b|\$|\u2014|!|install|download|erase|guarantee/i)
     }

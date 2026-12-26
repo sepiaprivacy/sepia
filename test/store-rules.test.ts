@@ -5,6 +5,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { FEATURES, SOME_SITES_NOTE } from '../packages/brand/src/index.ts'
 
 const root = join(import.meta.dirname, '../apps/app')
 const read = (p: string) => readFileSync(join(root, p), 'utf8')
@@ -22,6 +23,53 @@ describe('the screens and the stores’ rules', () => {
     expect(read('src/onboarding/screens/Finish.tsx')).toMatch(/\{byCode \? \(\s*<CodeField/)
     expect(read('src/billing/useBilling.ts')).toMatch(/const byCode = [^\n]*&& rules\.codes/)
     expect(read('app/register.tsx')).toContain('code={!rules.codes ||')
+  })
+
+  it('removal is not offered in an app where it cannot be had', () => {
+    const audit = read('src/onboarding/screens/Audit.tsx')
+    expect(audit).toContain('const noOffer = billing.shut && billing.status?.removal === false')
+    expect(audit).toMatch(/\) : noOffer \? \(\s*<Cta label="Open my dashboard" onPress=\{onAuditOnly\} \/>\s*\) : \(\s*<>\s*<Cta label=\{hits \? 'Have Sepia remove them'/)
+  })
+
+  it('a phone’s table of plans has nothing in it that a plan bought there does not give', () => {
+    const pricing = read('app/pricing.tsx')
+    expect(pricing).toContain("const COLUMNS = web ? PLANS : PLANS.filter((p) => p.id !== 'self')")
+    expect(pricing).toContain("web || !(f.soon || ABOUT_APPS.test(f.label) || f.label === 'Web app')")
+    expect(pricing).toContain('const features = FEATURES.filter(inThisApp)')
+    expect(pricing).toMatch(/\{web \? <Pressable\s+role="link"\s+accessibilityLabel=\{`\$\{self\.name\}/)
+    // The rows those filters look for are there.
+    for (const gone of [/iPhone (or|and) Android/, /^Web app$/]) expect(FEATURES.some((f) => gone.test(f.label)), String(gone)).toBe(true)
+    // A limit instead of a stage: stores take no test versions (2.2), and it promises no more than "in testing" does.
+    expect(pricing).toContain('v === TESTING && !web ? SOME_SITES')
+    expect(SOME_SITES_NOTE).toMatch(/^It does not work on every site\./)
+    for (const f of [...screens('app'), ...screens('src')]) for (const line of read(f).split('\n')) if (/\bin testing\b/i.test(line) && !/^\s*(\*|\/\/|\/\*)/.test(line)) expect(line, f).toMatch(/NATIVE \?|web \?/)
+  })
+
+  it('the button that starts the search says so, and who gets the name and place stands above it', () => {
+    const plan = read('src/onboarding/screens/Plan.tsx')
+    expect(plan).toMatch(/This types \{who\.your\} name and place into \{AUDIT_SITES\.length\} people-search sites\.\s*<\/Text>\s*<Cta label="Start the free audit"/)
+  })
+
+  it('a button that charges says "Choose", for both plans, and a page of ours opened in the app has no way to a checkout', () => {
+    expect(read('src/onboarding/screens/Finish.tsx')).toContain("beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`")
+    expect(read('src/lib/links.ts')).toMatch(/openBrowserAsync\(inApp\(url\)\)/)
+    const site = join(root, '../site/src')
+    expect(readFileSync(join(site, 'layouts/Base.astro'), 'utf8')).toMatch(/app=1[^\n]*classList\.add\('in-app'\)/)
+    expect(readFileSync(join(site, 'styles/global.css'), 'utf8')).toMatch(/html\.in-app :is\(\.nav, \.ftr, \.cta, \.edge, \.ph__panel\) \{ display: none; \}/)
+    for (const [file, name] of [['Nav', 'nav'], ['Footer', 'ftr'], ['Cta', 'cta']] as const) expect(readFileSync(join(site, `components/${file}.astro`), 'utf8'), file).toMatch(new RegExp(`<(header|footer|section) class="${name}[ "]`))
+  })
+
+  it('at the largest text sizes names and prices, sites and results stand one above the other', () => {
+    const finish = read('src/onboarding/screens/Finish.tsx')
+    expect(finish).toMatch(/style=\{large \? \{ flex: 1 \} : \{ display: 'contents' \}\}>\s*<Text variant="headline" role=\{undefined\} style=\{large \? undefined : \{ flex: 1 \}\}>\s*\{p\.name\}/)
+    expect(read('src/onboarding/screens/Audit.tsx')).toMatch(/large \? \{ gap: 2 \} : \{ flexDirection: 'row'[\s\S]{0,400}adjustsFontSizeToFit: true/)
+    // The page after "Create my account" starts at its heading, not where the form was scrolled to.
+    expect(read('src/auth/AuthShell.tsx')).toContain('<PageScroll key={title}')
+  })
+
+  it('no web page writes a sign-in token into an address of our scheme, which any app can claim', () => {
+    for (const f of [...screens('app'), ...screens('src')]) expect(read(f), f).not.toMatch(/(sepiaprivacy|\$\{config\.scheme\}):\/\/[^`'"\n]*token/)
+    expect(read('app/auth/open.tsx')).not.toMatch(/Linking/)
   })
 
   it('no screen types a price for a phone', () => {

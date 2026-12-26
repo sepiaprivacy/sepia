@@ -95,6 +95,7 @@ export const PageScroll = forwardRef<ComponentRef<typeof ScrollView>, ScrollView
   useEffect(() => {
     if (!page) return
     page.current.scroll = own.current
+    page.current.y = 0
     return () => {
       page.current.scroll = null
     }

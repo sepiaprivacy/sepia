@@ -102,6 +102,7 @@ that need it.
 | `APP_STORE_URL`, `PLAY_STORE_URL` | api | The app's page in each store, behind its "update" button |
 | `REVIEW_EMAIL`, `REVIEW_KEY` | api | Secret (the key). The store reviewers' demo account: this address signs in with this key instead of a link, into one account of made-up data that can send nothing and spend nothing (`apps/api/src/review.ts`). Both or neither; the key must come from `pnpm --filter @sepia/api review key`. Refused in self mode. Empty, the default: off, and the account is deleted at the next start. docs/mobile-release.md "Reviewer access" |
 | `STORE_CONTACT_FIRST_NAME`, `_LAST_NAME`, `_PHONE`, `_EMAIL` | app (`eas metadata:push`) | Who App Review may call. Read only on the computer that pushes the listing, never committed. `apps/app/store/store.config.js` |
+| `EXPO_PUBLIC_AUTH_GOOGLE` | app (web build) | `1`: "Continue with Google". Web only: `app.config.js` refuses it in a store build |
 | `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256` | caddy | Which apps may open the app host's links by themselves. Empty or malformed: those two files are 404. docs/deploy.md "The phone apps" |
 | `EAS_PROJECT_ID` | app (build) | The Expo project. Without it the app builds, and alerts are not offered. `apps/app/app.config.js` |
 | `GOOGLE_SERVICES_JSON` | app (Android build) | Path of Firebase's settings file, which alerts on Android need. Without it Android offers no alerts. `apps/app/app.config.js` |

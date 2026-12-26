@@ -131,8 +131,8 @@ export default function PeopleSearchScreen() {
                     <Count label="Found" value={d.totals.found} first />
                     <Count label={`Possibly ${you}`} value={d.totals.possible} />
                     <Count label="Not found" value={d.totals.notFound} />
-                    <Count label="Sent, checking" value={d.totals.checking ?? sent} />
-                    <Count label="Checked gone" value={d.totals.removed ?? gone} />
+                    <Count label="Listings sent, checking" value={d.totals.checking ?? sent} />
+                    <Count label="Listings checked gone" value={d.totals.removed ?? gone} />
                   </View>
                 ) : null}
                 {auditOnly || d.mode !== 'auto' ? (

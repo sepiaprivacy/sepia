@@ -33,6 +33,6 @@ when a screen in the listing changes, look at every picture, and commit them.
 - `android/feature-graphic.png` (1024 x 500) and `android/icon-512.png` are drawn from the logo by `node apps/app/store/screenshots/graphics.mjs`.
 - `capture.sh <simulator> <folder> testDeleteTheAccount` deletes the demo account from inside the app and signs in to the new one.
 
-**No iPad for now** (`supportsTablet: false`): nobody has looked at the app on one, and Apple does not let an app that was sold for the iPad stop
+**No iPad for now** (`supportsTablet: false`): the app was only looked at on an iPad in the iPhone's own frame (iPad Air simulators), and Apple does not let an app that was sold for the iPad stop
 supporting it. An iPhone app still runs on an iPad in its own frame, and App Review may use one. Turning it on needs a look at every
 screen, the wide layout in both directions, and pictures at 2064 x 2752.

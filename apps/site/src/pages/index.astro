@@ -1,5 +1,5 @@
 ---
-import { brand, comparison, packetSoon, phoneAppsSoon, PLANS } from '@sepia/brand'
+import { brand, comparison, packetSoon, phoneAppsLine, PLANS } from '@sepia/brand'
 import { LAWS } from '@sepia/core'
 import Base from '../layouts/Base.astro'
 import Edge from '../components/Edge.astro'
@@ -202,7 +202,7 @@ const subject = firstLetter.subject
         <p class="lede">Every broker’s status, every letter and reply, every form attempt with a screenshot, and a log of what your agent did today. If it needs a decision, it asks.</p>
       </div>
       <AppUi />
-      <p class="fine app__note">An example screen, not real results: the numbers and the broker names are made up. {phoneAppsSoon() ? 'Sepia is a web app today. Phone apps come later.' : 'Sepia runs on the web and in the phone apps.'}</p>
+      <p class="fine app__note">An example screen, not real results: the numbers and the broker names are made up. {phoneAppsLine()}</p>
     </div>
   </section>
 

@@ -35,7 +35,7 @@ const { covered } = await import('../src/lib/keyboard')
 const { createEchoes } = await import('../src/lib/typed')
 const { isFreshInstall, markInstalled, secureStore } = await import('../src/lib/secure')
 const { type, uncutLine } = await import('../src/theme/tokens')
-const { isOwnPage, TERMS_URL } = await import('../src/lib/links')
+const { inApp, isOwnPage, TERMS_URL } = await import('../src/lib/links')
 
 beforeEach(() => Object.assign(state, { os: 'ios', files: new Set(), broken: false }))
 
@@ -75,6 +75,11 @@ describe('our own pages', () => {
   it('are told by their host, not by how the address begins', () => {
     expect(isOwnPage(TERMS_URL)).toBe(true)
     for (const url of ['https://sepiaprivacy.com.example.net/terms', 'http://sepiaprivacy.com/terms', 'https://example.com/?u=https://sepiaprivacy.com/', 'https://sepiaprivacy.com@example.com/']) expect(isOwnPage(url), url).toBe(false)
+  })
+  it('open without the site’s menu and buttons, and nobody else’s address is touched', () => {
+    expect(inApp(TERMS_URL)).toBe('https://sepiaprivacy.com/terms?app=1')
+    expect(inApp('https://sepiaprivacy.com/privacy#s7')).toBe('https://sepiaprivacy.com/privacy?app=1#s7')
+    expect(inApp('https://example.com/x')).toBe('https://example.com/x')
   })
 })
 

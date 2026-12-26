@@ -5,6 +5,8 @@ import { LAWS } from '@sepia/core'
 import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
+import { AUDIT_SITES } from '../../data/fieldSites'
+import { NATIVE } from '../../lib/platform'
 import { useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 import { Cta, Fact, Facts, Guide, Headline, Lead, Option, Reveal, Step } from '../components'
@@ -15,7 +17,7 @@ import { useWho } from '../subject'
 const JOBS: { title: string; body: string }[] = [
   { title: 'Letters', body: `Sends a deletion letter to every broker on its list that takes email, up to ${PACE.lettersPerDay} a day, from a mailbox used only for this.` },
   { title: 'Replies', body: 'Reads each reply, answers ID demands and refusals with fixed letters, and never sends a broker your ID.' },
-  { title: 'Forms', body: "Tries brokers' web forms in its own browser and keeps a screenshot. This part is in testing, and some sites block it. A form it cannot complete is tracked and tried again." },
+  { title: 'Forms', body: `Tries brokers' web forms in its own browser and keeps a screenshot. ${NATIVE ? 'It does not work on every site: some block it.' : 'This part is in testing, and some sites block it.'} A form it cannot complete is tracked and tried again.` },
   { title: 'Follow-up', body: 'Keeps track of when each answer is due and sends a reminder and a final notice. If a broker bound by a law still refuses or stays silent, it prepares a complaint packet for you to file with the regulator yourself.' },
 ]
 
@@ -57,7 +59,21 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
   const law = selected ? LAWS[selected] : null
   const open = choosing || !law
   return (
-    <Step footer={open ? undefined : <Cta label="Continue" loading={saving} onPress={onContinue} />}>
+    <Step
+      footer={
+        open ? undefined : ctl.auditOnly ? (
+          <Cta label="Continue" loading={saving} onPress={onContinue} />
+        ) : (
+          <>
+            {/* The press sends their details to other companies, so the button and the line above it say so. */}
+            <Text variant="caption" tone="muted" center>
+              This types {who.your} name and place into {AUDIT_SITES.length} people-search sites.
+            </Text>
+            <Cta label="Start the free audit" loading={saving} onPress={onContinue} />
+          </>
+        )
+      }
+    >
       <View style={{ gap: space.md }}>
         <Headline text={who.dep ? `Where does ${who.first} live?` : 'Where do you live?'} />
         <Lead>{ctl.auditOnly ? 'The place helps find the right listings. Sites that search by place get your city and state.' : <>Where {who.dep ? `${who.first} lives` : 'you live'} decides which privacy law the letters name, if Sepia has one on file. The place also helps find the right listings.</>}</Lead>

@@ -3,7 +3,7 @@ import { useRef, useState, type ComponentRef } from 'react'
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, View, type TextInput } from 'react-native'
 import { Redirect, router, Stack } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { comparison, FEATURES, LIMITS, PLANS, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
+import { comparison, FEATURES, LIMITS, PLANS, SOME_SITES, SOME_SITES_NOTE, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
 import { shortPrice, type PaidPlan, type BillablePlanId } from '../src/billing'
 import { CodeField } from '../src/billing/CodeField'
@@ -26,6 +26,9 @@ import { usePlansStand, useWaitlistClosed } from '../src/waitlist'
 
 const web = Platform.OS === 'web'
 const ABOUT_APPS = /iPhone (or|and) Android/
+/** The phone apps show what they and a plan bought in them give: not running it yourself, not the web app, nothing not built yet. */
+const COLUMNS = web ? PLANS : PLANS.filter((p) => p.id !== 'self')
+const inThisApp = (f: Feature) => web || !(f.soon || ABOUT_APPS.test(f.label) || f.label === 'Web app')
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
 /**
@@ -50,7 +53,7 @@ function HostedPricing() {
   const insets = useSafeAreaInsets()
   const edge = usePageEdge()
   // What is said about the phone apps is for people who do not have one yet.
-  const features = web ? FEATURES : FEATURES.filter((f) => !ABOUT_APPS.test(f.label))
+  const features = FEATURES.filter(inThisApp)
   const groups = [...new Set(features.map((f) => f.group))]
   const b = useBilling({ store: true })
   const closed = useWaitlistClosed()
@@ -139,7 +142,7 @@ function HostedPricing() {
                     </PaletteOverride>
                   ))}
                 </View>
-                <Pressable
+                {web ? <Pressable
                   role="link"
                   accessibilityLabel={`${self.name}: ${self.price}, ${self.priceNote}. ${self.tagline} ${self.cta} on GitHub`}
                   onPress={() => choose(self)}
@@ -155,7 +158,7 @@ function HostedPricing() {
                     </Text>
                   </View>
                   <Text variant="micro">{self.cta} →</Text>
-                </Pressable>
+                </Pressable> : null}
               </View>
             </PaletteOverride>
             {byCode ? <Text style={{ maxWidth: 680 }}>{NOT_FOR_SALE}</Text> : null}
@@ -180,7 +183,7 @@ function HostedPricing() {
             <View style={{ gap: space.xs }}>
               <Text variant="title">What each plan includes</Text>
               <Text variant="caption" tone="muted">
-                “{TESTING.replace(/^./, (x) => x.toUpperCase())}” means built, but not yet proven on real sites. “Soon” means not built yet.
+                {web ? `“${TESTING.replace(/^./, (x) => x.toUpperCase())}” means built, but not yet proven on real sites. “Soon” means not built yet.` : `“${SOME_SITES.replace(/^./, (x) => x.toUpperCase())}”: ${SOME_SITES_NOTE.replace(/^./, (x) => x.toLowerCase())}`}
               </Text>
             </View>
             {/* On a phone the four plans sit under each feature, so all of them are on screen. A table that scrolls
@@ -335,7 +338,7 @@ function PlanNames() {
   return (
     <View style={[styles.row, { borderColor: c.line }, wide && { borderTopWidth: 0 }]}>
       <View style={{ flexDirection: 'row', width: wide ? '62.5%' : '100%', marginLeft: wide ? '37.5%' : 0 }}>
-      {PLANS.map((p) => (
+      {COLUMNS.map((p) => (
         <View key={p.id} style={[wide ? styles.quarter : styles.cell, !wide && styles.narrow]}>
           <Text variant="micro" tone="muted" style={wide ? undefined : { fontSize: 11, lineHeight: 14 }} maxFontSizeMultiplier={1.3}>
             {/* On a phone a two-word name always breaks in two, so neighbours never read as one phrase. */}
@@ -356,7 +359,7 @@ function FeatureRow({ f, wide }: { f: Feature; wide: boolean }) {
         <Text variant="callout">{f.label}</Text>
       </View>
       <View style={{ flexDirection: 'row', width: wide ? '62.5%' : undefined }}>
-        {PLANS.map((p) => {
+        {COLUMNS.map((p) => {
           const word = cellWord(f, f.plans[p.id])
           return (
             <View key={p.id} accessible accessibilityLabel={`${p.name}: ${word}`} style={[wide ? styles.quarter : styles.cell, !wide && styles.narrow]}>
@@ -372,12 +375,12 @@ function FeatureRow({ f, wide }: { f: Feature; wide: boolean }) {
 }
 
 /** A cell in words, as on the site. A row for something not built yet says so in its cells, never "yes". */
-const cellWord = (f: Feature, v: Cell) => (typeof v === 'string' ? v : !v ? 'No' : f.soon ? 'Soon' : 'Yes')
+const cellWord = (f: Feature, v: Cell) => (v === TESTING && !web ? SOME_SITES : typeof v === 'string' ? v : !v ? 'No' : f.soon ? 'Soon' : 'Yes')
 
 const styles = StyleSheet.create({
   row: { flexDirection: 'row', borderTopWidth: 1 },
   cell: { flex: 1, paddingVertical: space.md, paddingRight: space.md, justifyContent: 'center' },
   first: { flex: 2.4 },
-  quarter: { width: '25%', paddingVertical: space.md, paddingRight: space.md, justifyContent: 'center' },
+  quarter: { width: `${100 / COLUMNS.length}%`, paddingVertical: space.md, paddingRight: space.md, justifyContent: 'center' },
   narrow: { paddingRight: 6, paddingVertical: 10 },
 })

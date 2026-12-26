@@ -19,5 +19,13 @@ export const isOwnPage = (url: string): boolean => url === SITE || url.startsWit
  */
 export async function openOwnPage(url: string): Promise<void> {
   if (Platform.OS === 'web') return void (await Linking.openURL(url))
-  await WebBrowser.openBrowserAsync(url).catch(() => Linking.openURL(url))
+  await WebBrowser.openBrowserAsync(inApp(url)).catch(() => Linking.openURL(inApp(url)))
+}
+
+/** The same page without the site's menu, footer and calls to action (apps/site/src/layouts/Base.astro). */
+export function inApp(url: string): string {
+  if (!isOwnPage(url)) return url
+  const page = new URL(url)
+  page.searchParams.set('app', '1')
+  return page.href
 }

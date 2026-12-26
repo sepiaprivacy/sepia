@@ -17,7 +17,7 @@ import { firstName } from '../../lib/format'
 import { codePlanLine, forWhom, NOT_FOR_SALE } from '../../lib/words'
 import { haptics } from '../../lib/haptics'
 import { enablePush, pushAvailable } from '../../lib/push'
-import { useTheme } from '../../theme/ThemeProvider'
+import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { ChoiceMark, Cta, Fact, Facts, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
@@ -140,6 +140,7 @@ function highlights(id: BillablePlanId, beta: boolean): string[] {
  */
 export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; onAuditOnly: () => void }) {
   const { c } = useTheme()
+  const { large, scale } = useLayout()
   const { plans, status, live, byCode, shut, unreachable, loading, retry, buy, restore } = useBilling({ store: true })
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Pick<Outcome, 'tone' | 'text'> | null>(null)
@@ -188,7 +189,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           ? 'During the beta every plan includes removal, this one too. You can change plans in Settings.'
           : byCode || shut
             ? null
-            : 'The free audit searches and reports. Nothing is sent to anyone. You can start removal later from Settings or your dashboard.'
+            : 'The free audit searches and reports. The search types your name and place into those sites. No letter and no opt-out request is sent. You can start removal later from Settings or your dashboard.'
   return (
     <Step
       footer={
@@ -200,7 +201,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
             </Text>
           ) : null}
           <Cta
-            label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : chosen === 'family' ? `Continue with ${plan.name}` : beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`}
+            label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`}
             variant={byCode && codeTyped ? 'ghost' : 'primary'}
             loading={busy}
             disabled={!plan}
@@ -272,16 +273,21 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                   gap: space.sm,
                 }}
               >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md }}>
-                  <ChoiceMark on={on} />
-                  <Text variant="headline" role={undefined} style={{ flex: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: large ? 'flex-start' : 'center', gap: space.md }}>
+                  {/* Beside the first line of the name, however tall that line is. */}
+                  <View style={large ? { height: 24 * scale, justifyContent: 'center' } : undefined}>
+                    <ChoiceMark on={on} />
+                  </View>
+                  <View style={large ? { flex: 1 } : { display: 'contents' }}>
+                  <Text variant="headline" role={undefined} style={large ? undefined : { flex: 1 }}>
                     {p.name}
                   </Text>
                   <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was && price ? `Normally ${price}` : (p.priceNow ?? price)}>
                     {price}
                   </Text>
+                  </View>
                 </View>
-                <View style={{ paddingLeft: 20 + space.md, gap: space.sm }}>
+                <View style={{ paddingLeft: large ? 0 : 20 + space.md, gap: space.sm }}>
                   <Text variant="micro" tone="muted">
                     {beta && p.id !== 'free' ? 'Free in beta · ' : ''}
                     {forWhom(p)}

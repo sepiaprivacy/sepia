@@ -3,7 +3,7 @@
 // provider is added), change the line in the same commit. test/honesty.test.ts sorts every text and JSON column of the
 // schema under one of these lines (test/stored-columns.ts) and fails on a column or a credential nobody has placed.
 import { SIGN_IN_EMAIL_IN_LETTERS } from './audit'
-import { BY_CODE, WAITLIST } from './site'
+import { NO_SALES, WAITLIST } from './site'
 
 /** Encrypted by the application (AES-256-GCM, packages/db/src/crypto.ts) before it reaches the database or storage. */
 export const encrypted: { what: string; where: string }[] = [
@@ -63,7 +63,7 @@ export const recipients: { who: string; gets: string; why: string }[] = [
   },
   {
     who: 'RevenueCat, with Stripe, Apple or Google taking the payment',
-    gets: `${BY_CODE ? 'Nothing yet, because plans cannot be bought. Once they can: a' : 'A'} random account id and your plan. Not your name or email from us. The company you pay gets your payment details from you.`,
+    gets: `${NO_SALES ? 'Nothing yet, because plans cannot be bought. Once they can: a' : 'A'} random account id and your plan. Not your name or email from us. The company you pay gets your payment details from you.`,
     why: 'Subscriptions.',
   },
   {

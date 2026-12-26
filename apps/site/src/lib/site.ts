@@ -1,4 +1,4 @@
-import { brand, PLANS, type PlanInfo } from '@sepia/brand'
+import { brand, PHONE_APPS, PLANS, type PlanInfo } from '@sepia/brand'
 
 /** The app (sign in, register, dashboard). PUBLIC_APP_URL wins; otherwise the dev server or production. */
 export const APP_URL = (import.meta.env.PUBLIC_APP_URL || (import.meta.env.DEV ? 'http://localhost:8081' : brand.appUrl)).replace(/\/$/, '')
@@ -30,6 +30,8 @@ export const WAITLIST = import.meta.env.PUBLIC_WAITLIST !== 'false'
 export const FOR_SALE = !WAITLIST && import.meta.env.PUBLIC_PLANS_FOR_SALE === 'true'
 /** Sign-ups are open and a plan comes from a code only. */
 export const BY_CODE = !WAITLIST && !FOR_SALE
+/** Nobody can buy a plan anywhere: not here, and there are no phone apps that sell one. */
+export const NO_SALES = BY_CODE && PHONE_APPS === 'none'
 /**
  * The operator holds every letter (docs/deploy.md "Open sign-ups"). PUBLIC_LETTERS_HELD=true adds one sentence wherever
  * the site says how fast letters go out. The build cannot ask the server, so it is set and cleared with the hold.

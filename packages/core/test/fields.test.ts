@@ -96,6 +96,8 @@ describe('personal field registry', () => {
 
   it('groups fields under one line', () => {
     const f = personalFields(SITES)
+    // The state goes to the sites that search by place, and on that page the search is a press away (App Review 5.1.2(i)).
+    expect(disclosureLine(f.jurisdiction)).toEqual({ usedFor: 'Used for letters to data brokers, searching people-search sites, recognizing your listings and opt-out forms', sentTo: `Sent to every data broker we write to; people-search sites, to find your listing and remove it; ${AI_RECIPIENT}` })
     const g = groupDisclosure([f.place, f.jurisdiction])
     expect(g.label).toBe('City and state and where you live')
     expect(g.usedFor).toEqual(['letters', 'search', 'matching', 'opt_out_forms'])

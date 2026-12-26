@@ -13,12 +13,13 @@ import { parseArgs } from 'node:util'
 
 /** In the order of the listing. Each line is one the picture shows to be true; test/store.test.ts reads them. */
 export const LINES = [
-  ['home', 'See which companies\nsay they deleted you.'],
+  // The free audit first. App Review 2.3.2: a picture of something that has to be bought says so. Without a price (2.3.7).
   ['people-search', 'See where people-search\nsites list you.'],
-  ['question', 'Answer the questions only you can.'],
-  ['letter', 'Read every letter and every reply.'],
-  ['requests', 'Follow every company on one list.'],
-  ['family', 'Do it for the people you care for.'],
+  ['home', 'With a plan: see which companies\nsay they deleted you.'],
+  ['question', 'With a plan: answer the questions\nonly you can.'],
+  ['letter', 'With a plan: read every letter\nand every reply.'],
+  ['requests', 'With a plan: follow every company\non one list.'],
+  ['family', 'With a plan: do it for the people\nyou care for.'],
 ]
 
 const PAPER = '#F1EEE7'

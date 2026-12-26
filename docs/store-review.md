@@ -12,7 +12,11 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 
 | What | Why | Who |
 |---|---|---|
-| Plans can be bought in the app | An iPhone app may give access to a plan from the web or a code only if the same plan is for sale in the app (3.1.3(b)), and an app that says plans cannot be bought yet is not complete (2.1). So: products and RevenueCat first ([billing.md](billing.md)) | owner |
+| The privacy policy confirms equal protection | 5.1.1(i): the policy must "confirm that any third party with whom an app shares user data ... will provide the same or equal protection". Ours does not say it, because nobody has checked the contracts. It is one switch once it is true: `PROCESSORS_BOUND` ([mobile-release.md](mobile-release.md#6-listing-and-submission)) | owner, with counsel |
+| Counsel reads the terms and the policy | Both say "A lawyer has not reviewed this text yet", and our terms are to be the app's license agreement (`apps/app/store/answers.md`). `COUNSEL_REVIEWED` | counsel |
+| The pages are deployed | /support and /delete-account are 404 until the site is deployed from this branch | owner |
+| Whose day a signature carries | The signed text and the letters write the date in UTC and say so. In the evening in the United States that is tomorrow's date | counsel |
+| Plans can be bought in the app | An iPhone app may give access to a plan from the web or a code only if the same plan is for sale in the app (3.1.3(b)), and an app that says plans cannot be bought yet is not complete (2.1). So: products and RevenueCat first ([billing.md](billing.md)). `app.config.js` stops an App Store build that has no key to sell with | owner |
 | Tracking is answered "no" | One sentence of Apple's definition can be read against us. See [the question about data brokers](#the-question-about-data-brokers) | owner, with App Review |
 | Age laws for app stores in some US states | Texas, Utah and Louisiana have laws that give duties to developers too, and their status changed several times in 2026 ([Apple's notice](https://developer.apple.com/news/?id=8jzbigf4)). The app is rated 18+ and for adults only, and it does not read Apple's or Google's age signal | owner, with counsel |
 | The signed text does not name AI companies | The app says it above the box and the box agrees to it. The stored authorization text itself (`apps/api/src/authorization.ts`) does not. Counsel should decide whether to put it there, with a new `AUTHORIZATION_VERSION` | counsel |
@@ -25,9 +29,9 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 | 1.1.6 false information, 2.3.1 misleading | Every sentence is held to the code by `apps/site/test/honesty.test.ts` and `test/store.test.ts`. No promise that a company complies, "no record found" is never counted as a removal |
 | 1.2 user-generated content | None is published. A household sees totals of each other, never content (`apps/api/src/tenancy.ts` `visibility`) |
 | 1.5 contact | https://sepiaprivacy.com/support, and Help in the app (`apps/app/app/help.tsx`) |
-| 1.6 security | Session in the keychain, this device only (`apps/app/src/lib/secure.ts`); fields encrypted before they are stored (`apps/site/src/lib/security.ts` says which); https only (`app.config.js`) |
+| 1.6 security | Session in the keychain, this device only (`apps/app/src/lib/secure.ts`), and nothing of it in the system's cache: the API answers `no-store`; fields encrypted before they are stored (`apps/site/src/lib/security.ts` says which); https only (`app.config.js`) |
 | 2.1(a) complete, demo account | [Reviewer access](mobile-release.md#reviewer-access): one demo account with a key (`apps/api/src/review.ts`). Crashes: the app was run on a simulator only; TestFlight on real phones comes before a submission |
-| 2.1(b), 2.3.2 purchases | Both subscriptions must be attached to the version, with their review screenshot, and be buyable in the sandbox. The demo account's test purchases count by themselves (`apps/api/src/billing.ts` `counted`) |
+| 2.1(b), 2.3.2 purchases | Both subscriptions must be attached to the version, with their review screenshot, and be buyable in the sandbox. The demo account's test purchases count by themselves (`apps/api/src/billing.ts` `counted`), and a plan bought behind its free one is shown beside it (`bought`). The pictures of what a plan gives say "With a plan" |
 | 2.3.3, 2.3.9 screenshots | Taken of the running app, with a made-up person and made-up companies ([apps/app/store/screenshots](../apps/app/store/screenshots)) |
 | 2.3.6 age rating | 18+, by our own choice over the questionnaire's 4+: the terms are for adults (`apple.json` `ageRatingOverrideV2`). Every content question is "none". Links to other companies open in the phone's browser after saying where they lead, so there is no unrestricted web access |
 | 2.3.7 name, keywords | No price, no other product's name, no claim that cannot be checked. `test/store.test.ts` |
@@ -37,11 +41,12 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 | 2.5.1 public APIs, 2.5.4 background | Expo and React Native only. No background mode |
 | 2.5.14 recording | None: no camera, microphone or session recording |
 | 3.1.1 in-app purchase, codes | On the iPhone a plan is sold only through In-App Purchase. Access codes are "license keys" to Apple, so the iPhone app has no field for one and the API refuses one from it ([billing.md](billing.md#access-codes)) |
+| 3.1.1(a) other ways to buy | None in the app. Our own pages open in it with `?app=1`, without the site's menu, footer and buttons (`apps/site/src/layouts/Base.astro`). Start in the United States only, as `answers.md` says |
 | 3.1.2 subscriptions | Yearly, for continuing work. Price, period, what is included, how it renews and links to the terms and the privacy policy are on the buying screens and in the description |
 | 3.1.3(b) other platforms | A plan bought on the web works in the app, because the same plan is for sale in it |
 | 4.2 minimum functionality | Not a website in a frame: native screens, the share sheet, alerts, the keychain, links that open the app. 4.2.3: it needs no other app |
 | 4.5.4 notifications | Optional, asked for after saying what they are, switched off in Settings, never marketing, and one fixed text that names nothing (`apps/api/src/push.ts` `PUSH_TEXT`) |
-| 4.8 login services | Only our own emailed link. Google is not offered in the iPhone app: the build stops if it is switched on (`apps/app/app.config.js`) |
+| 4.8 login services | Only our own emailed link. Google is not offered in the phone apps: the build stops if it is switched on (`apps/app/app.config.js`). Its way back would also carry the session in an address |
 | 5.1.1(i) privacy policy | In the listing, on sign-up, and in Help. It names what is collected, who gets it, how long it is kept and how to withdraw consent |
 | 5.1.1(ii), (iv) consent | Every form says under the field what a detail is for and who gets it (`packages/core/src/fields.ts`). The authorization can be withdrawn in Settings. No permission of the phone is needed, and refusing alerts changes nothing |
 | 5.1.1(iii) minimum | Only a name and a place are required. The rest is optional and says what happens without it |
@@ -49,7 +54,7 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 | 5.1.1(v) use without a login | Everything the app does is about one person's own data, kept on their account. There is nothing to show without one |
 | 5.1.1(viii) data not from the user | The app looks up only the person themselves, or somebody they confirm they may act for, with their explicit consent, to have it deleted. See [other people](#content-about-other-people) |
 | 5.1.1(ix) by a legal entity | The developer account must be the company's, not a person's |
-| 5.1.2(i) sharing, "including with third-party AI" | Said and agreed to on every page that signs, above the signature's box (`apps/app/src/lib/sharing.ts`), before anything is sent. The free audit uses no AI, and its forms name the sites that are searched |
+| 5.1.2(i) sharing, "including with third-party AI" | Said and agreed to on every page that signs, above the signature's box (`apps/app/src/lib/sharing.ts`), before anything is sent. The free audit uses no AI. The button that starts it says "Start the free audit", with the number of sites that get the name and place above it |
 | 5.1.2(iii) profiles | None. Listings are compared with the person's own details, on our side, to ask "Is this you?" |
 | 5.2.2 other sites | Sepia reads public pages and uses the companies' own request forms. It does not get past a human check or a wall (`docs/CONVENTIONS.md`, Rules) |
 | 5.6 conduct, reviews | The app never asks for a rating |

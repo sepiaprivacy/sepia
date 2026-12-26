@@ -130,9 +130,9 @@ export function personalFields(sites: readonly FieldSite[] = []): Record<Persona
     jurisdiction: f({
       id: 'jurisdiction',
       label: 'Where you live',
-      why: 'Your state or country decides which privacy law your letters name, if Sepia has one on file for it, and which deadline they state.',
-      usedFor: ['letters'],
-      sentTo: ['Every data broker we write to', AI_RECIPIENT],
+      why: 'Your state or country decides which privacy law your letters name, if Sepia has one on file for it, and which deadline they state. People-search sites that search by place get your state too.',
+      usedFor: ['letters', 'search', 'matching', 'opt_out_forms'],
+      sentTo: ['Every data broker we write to', removal, AI_RECIPIENT],
       required: true,
       withoutIt: 'Sepia cannot tell which law, if any, to name in your letters.',
       storage: 'Stored as a country and a law, not encrypted. In your data export; deleted from Sepia with your account. Requests already sent cannot be recalled.',

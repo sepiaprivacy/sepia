@@ -89,7 +89,7 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
       out.link = !gone && httpsOnly(listing.listingUrl) ? { label: `Open the listing on ${name}`, url: listing.listingUrl } : null
       say({
         [LISTING_ANSWERS.yes]: ctx.mode === 'dry_run' ? `Sepia writes down what it would send to ${name}. In test mode nothing is submitted.` : ctx.missing === 'withdrawn' || ctx.missing === 'person' ? `This answer cannot be taken now. Sepia asks ${name} to remove a listing only ${WHEN[ctx.missing]}.` : ctx.missing ? `Sepia keeps your answer. It asks ${name} to remove this listing ${WHEN[ctx.missing]}.` : `Sepia asks ${name} to remove this listing and keeps proof.`,
-        [LISTING_ANSWERS.no]: 'Sepia leaves this listing alone and does not ask about it again.',
+        [LISTING_ANSWERS.no]: 'Sepia deletes this listing and its screenshot, and does not ask about it again.',
       })
       return out
     }

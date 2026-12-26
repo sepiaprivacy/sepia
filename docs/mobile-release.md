@@ -75,11 +75,13 @@ npx eas-cli@latest build --profile production --platform all
   from `ios-sim.sh` is never uploaded.
 - **Put these on the server before anybody installs a build.** `APPLE_TEAM_ID` (Membership details), and `ANDROID_CERT_SHA256`: the
   *app signing key* from Play Console → App integrity, not the upload key. Phones read them when the app is installed
-  ([deploy.md](deploy.md) "The phone apps"). Then check, from outside:
+  ([deploy.md](deploy.md) "The phone apps"). Without Apple's file nobody can sign in to the iPhone
+  app: the emailed link opens a browser, and that page cannot hand it over (apps/app/README.md "Auth"). Then check, from outside:
   `curl -s https://app.sepiaprivacy.com/.well-known/apple-app-site-association` and `…/assetlinks.json`.
 - Alerts: EAS makes Apple's push key. Android needs a Firebase project: its settings file in EAS as `GOOGLE_SERVICES_JSON` and its key uploaded with
   `eas credentials` ([apps/app/README.md](../apps/app/README.md) "Store builds"). Without them the Android app offers no alerts.
-- Purchases: the two public RevenueCat keys go into the same EAS environments ([billing.md](billing.md#the-way-to-live), step 6). A build without one sells nothing.
+- Purchases: the two public RevenueCat keys go into the same EAS environments ([billing.md](billing.md#the-way-to-live), step 6). A build without one sells nothing,
+  so an iPhone build for the App Store stops without its key.
 - Before any Android build for people: `.github/workflows/mobile.yml` is green. It builds the release app and walks through it on an emulator, with no account.
 
 ## 5. Test on real phones
@@ -125,7 +127,8 @@ pnpm --filter @sepia/api review key        # prints a new key. Put it in the ser
 pnpm --filter @sepia/api review status     # on or off, and how many are signed in
 ```
 
-- Each attempt is in the log (`review sign-in`, `review sign-in refused`), without the key. Ten tries an hour per network.
+- Each attempt is in the log (`review sign-in`, `review sign-in refused`), without the key. Ten wrong tries an hour per network; the right key is
+  never counted or refused, because a store's reviewers and test devices can share one address.
 - The account is made new when nobody is signed in to it, and at the latest after a week.
 - **Leave it on while a version is in review or on sale.** Google signs in again at later checks, and a login that stopped working is a reason to
   be removed. It is safe to leave on: it opens nothing but itself.
@@ -135,12 +138,23 @@ pnpm --filter @sepia/api review status     # on or off, and how many are signed 
 ## 6. Listing and submission
 
 ```sh
+for p in / /support /delete-account /privacy /terms ; do curl -so /dev/null -w "%{http_code} $p\n" "https://sepiaprivacy.com$p"; done    # 200 five times, or stop
 node apps/app/scripts/store-privacy.mjs                    # the privacy answers, if privacy.json changed
 apps/app/store/screenshots/shots.sh                        # the pictures, from the running app
 cd apps/app
-export PUBLIC_LEGAL_ENTITY=… STORE_CONTACT_FIRST_NAME=… STORE_CONTACT_LAST_NAME=… STORE_CONTACT_PHONE=+1… STORE_CONTACT_EMAIL=… REVIEW_EMAIL=… REVIEW_KEY=…
+export PUBLIC_LEGAL_ENTITY=… STORE_CONTACT_FIRST_NAME=… STORE_CONTACT_LAST_NAME=… STORE_CONTACT_PHONE=+1… STORE_CONTACT_EMAIL=… REVIEW_EMAIL=… REVIEW_KEY=… TRACKING_ANSWER_DATE=2027-…
 npx eas-cli@latest metadata:push --profile production      # texts, age rating, review notes, demo account. Not pictures, not privacy
 ```
+
+The stores open those five addresses: a page that is not there is a refusal (2.1(a)). They come from this repo, so **deploy the site and the API
+first**. `metadata:push` stops while one of these is open, and names it:
+
+| Set | Where | When it is true |
+|---|---|---|
+| `COUNSEL_REVIEWED` | `packages/brand/src/legal.ts` | A lawyer has read the terms, the privacy policy, the letters and the law table |
+| `PROCESSORS_BOUND`, `MODEL_PROVIDERS` | the same file | The contracts with OpenRouter, Postmark, Amazon, RevenueCat and Expo were read, each binds them to protect the data as our policy does, and `OPENROUTER_PROVIDERS` on the server names the model providers |
+| `PHONE_APPS = 'review'` | `packages/brand/src/plans.ts` | On the day of the first submission, then `'out'` once the apps are in the stores. Until then the site says that there are none |
+| `TRACKING_ANSWER_DATE` | the shell | App Review answered [the question about data brokers](store-review.md#the-question-about-data-brokers). Do not submit without it |
 
 1. App Store: pick the build, attach both subscriptions to the version, upload the pictures, answer App Privacy, **Submit for Review**
    (owner). Release is set to "manually", so approval alone puts nothing on sale.

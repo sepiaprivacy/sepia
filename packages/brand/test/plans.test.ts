@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { comparison, COMPETITORS, FEATURES, HIGHLIGHT_LABEL, isSoon, LIMITS, optOutsSoon, phoneAppsSoon, PLANS, TESTING, type Competitor } from '../src/index.ts'
+import { comparison, COMPETITORS, FEATURES, HIGHLIGHT_LABEL, isSoon, LIMITS, optOutsSoon, PHONE_APPS, phoneAppsLimit, phoneAppsLine, PLANS, TESTING, type Competitor } from '../src/index.ts'
 
 const copy = [...FEATURES.map((f) => f.label), ...PLANS.flatMap((p) => [p.tagline, p.cta]), ...LIMITS, HIGHLIGHT_LABEL]
 
@@ -42,9 +42,14 @@ describe('the plan table says only what the product does', () => {
     expect(LIMITS.join(' ')).toMatch(/phone call, a text message or an account/)
   })
 
-  it('says there are no phone apps for as long as that row is marked soon', () => {
+  it('says of the phone apps what is true, and not that there are none once the stores have them', () => {
     expect(isSoon(/no such row/)).toBe(false)
-    expect(LIMITS.some((l) => /no iPhone or Android apps yet/.test(l))).toBe(phoneAppsSoon())
+    expect(isSoon(/iPhone and Android/)).toBe(PHONE_APPS === 'none')
+    expect(LIMITS.some((l) => /no iPhone or Android apps yet/.test(l))).toBe(PHONE_APPS === 'none')
+    expect(phoneAppsLimit('review')).not.toMatch(/There are no/)
+    expect(phoneAppsLine('review')).toMatch(/in review/)
+    expect(phoneAppsLimit('out')).toBeNull()
+    for (const s of ['review', 'out'] as const) expect(`${phoneAppsLimit(s)} ${phoneAppsLine(s)}`).not.toMatch(/come later|\bsoon\b/)
   })
 
   it('lists the limits a buyer must know before paying', () => {

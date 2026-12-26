@@ -51,6 +51,24 @@ export interface Feature {
 
 /** Built and running, but not proven on enough real sites to promise a result. */
 export const TESTING = 'in testing'
+/**
+ * The same limit as the phone apps say it. A store takes finished apps only, and "testing" reads as an unfinished one, so
+ * there the limit itself stands in the cell. It claims no more than `TESTING` does.
+ */
+export const SOME_SITES = 'some sites'
+export const SOME_SITES_NOTE = 'It does not work on every site. A site can block it, and then it is tried again.'
+
+/**
+ * Where the iPhone and Android apps stand. `none`: there are none to have. `review`: sent to the stores, and their reviewers
+ * read our pages, so no page says that there are none. `out`: in the stores. Change it in one commit with the table in
+ * docs/PRICING.md (docs/mobile-release.md, step 6).
+ */
+export type PhoneApps = 'none' | 'review' | 'out'
+export const PHONE_APPS = 'none' as PhoneApps
+/** What the home page says beside the picture of the app. */
+export const phoneAppsLine = (s: PhoneApps = PHONE_APPS): string => ({ none: 'Sepia is a web app today. Phone apps come later.', review: 'Sepia is a web app today. The iPhone and Android apps are in review.', out: 'Sepia runs on the web and in the phone apps.' })[s]
+/** What the plans say under their limits. Null once there are apps. */
+export const phoneAppsLimit = (s: PhoneApps = PHONE_APPS): string | null => ({ none: 'There are no iPhone or Android apps yet. The web app works in a phone browser.', review: 'The iPhone and Android apps are in review and not in the stores yet. The web app works in a phone browser.', out: null })[s]
 
 const all = (v: Cell): Record<PlanId, Cell> => ({ free: v, sepia: v, family: v, self: v })
 const paid = (v: Cell = true): Record<PlanId, Cell> => ({ free: false, sepia: v, family: v, self: v })
@@ -84,7 +102,7 @@ export const FEATURES: Feature[] = [
   { group: 'Proof and control', label: 'A log of what your agent did', plans: paid() },
   { group: 'Proof and control', label: 'Pause, data export and account deletion', plans: all(true) },
   { group: 'Proof and control', label: 'Web app', plans: all(true) },
-  { group: 'Proof and control', label: 'iPhone and Android apps', plans: { free: true, sepia: true, family: true, self: false }, soon: true },
+  { group: 'Proof and control', label: 'iPhone and Android apps', plans: PHONE_APPS === 'review' ? { free: 'in review', sepia: 'in review', family: 'in review', self: false } : { free: true, sepia: true, family: true, self: false }, ...(PHONE_APPS === 'none' ? { soon: true } : {}) },
   { group: 'Proof and control', label: 'People covered', plans: { free: '1', sepia: '1', family: 'Up to 4', self: '1 per install' } },
 ]
 
@@ -94,8 +112,6 @@ export const isSoon = (label: RegExp): boolean => FEATURES.some((f) => f.soon ==
 export const packetSoon = (): boolean => isSoon(/complaint packet/i)
 /** Are people-search opt-outs still marked as not sent on the hosted service? (They are sent: see the row above.) */
 export const optOutsSoon = (): boolean => isSoon(/^People-search opt-outs/)
-/** The store apps are not out yet. */
-export const phoneAppsSoon = (): boolean => isSoon(/iPhone and Android/i)
 
 /** What Sepia cannot do yet, said plainly wherever the plans are sold. Each line is checked against the code. */
 export const LIMITS: string[] = [
@@ -108,8 +124,9 @@ export const LIMITS: string[] = [
     ? 'It does not send people-search opt-outs yet. It finds the listings and shows them to you. It will not be able to finish an opt-out that needs a phone call, a text message or an account on the site.'
     : 'It cannot finish an opt-out that needs a phone call, a text message or an account on the site.',
 ]
-// A limit that goes away with its row: listed only while the row is still `soon`.
-if (phoneAppsSoon()) LIMITS.push('There are no iPhone or Android apps yet. The web app works in a phone browser.')
+// A limit that goes away once the apps are out.
+const noApps = phoneAppsLimit()
+if (noApps) LIMITS.push(noApps)
 
 export interface Competitor {
   name: string

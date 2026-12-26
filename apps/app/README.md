@@ -89,7 +89,7 @@ Buying a plan on it, without any store account: [storekit/README.md](storekit/RE
 Useful with a running simulator (`xcrun simctl list devices booted` names it):
 
 ```sh
-xcrun simctl openurl booted "sepiaprivacy:///auth/open?token=…"   # the token of the emailed link: what "Open the app" does
+xcrun simctl openurl booted "sepiaprivacy:///auth/open?token=…&ask=…"   # everything after the ? of the emailed link: what tapping it does
 xcrun simctl ui booted appearance dark
 xcrun simctl push booted com.sepiaprivacy.app alert.json          # {"aps":{"alert":{…}},"body":{"ref":"req-…"}}
 ```
@@ -126,12 +126,18 @@ Cloud mode only. `src/auth/client.ts` creates the Better Auth client at `${EXPO_
   `https://<app host>/auth/open?token=…` (`signInLink` in `apps/api/src/auth.ts`).
   - The installed app opens that address by itself once the domain names it (docs/deploy.md "The phone apps"), exchanges
     the one-time token for a session and keeps the cookie in the keychain. A session is never part of an address.
-  - In a browser on the phone the same page offers "Open the app" (`sepiaprivacy:///auth/open?token=…`) or to sign in
-    there. On a computer it offers to sign in there. Nothing is used up until somebody presses a button.
-  - A link this phone did not ask for in the last 15 minutes signs in only after a tap: it may be somebody else's.
-- **What stays on a phone:** the session and a few small settings in the keychain, for this device only. A new install
+  - The token never goes into a `sepiaprivacy:` address on a web page: any app can claim that scheme, and the token is worth the
+    account. A browser on Android offers "Open the app" with an `intent:` address that names our package. A browser on an iPhone has no such way:
+    there the page says to tap the link in the email, and offers to sign in in the browser, as on a computer. So the iPhone app needs
+    `APPLE_TEAM_ID` on the server before anybody can sign in to it. Nothing is used up until somebody presses a button.
+  - The app puts a random value into its request (`ask`), keeps it in the keychain, and finds it in the link. Only that link signs in by
+    itself, for 15 minutes. Any other asks first, also right after a request: it may be somebody else's (`src/auth/memory.ts`).
+- **What stays on a phone:** the session and a few small settings in the keychain, for this device only. What the API answers is not
+  kept: iOS would write it to a plain file with the session cookie, so every answer says `no-store` (`apps/api/src/app.ts`), and screenshots are
+  shown from memory (`src/components/ApiImage.tsx`). A new install
   starts empty, also on iOS, which keeps an app's keychain when the app is deleted (`src/lib/secure.ts`).
-- **Google:** "Continue with Google" (`signIn.social`) shows when `EXPO_PUBLIC_AUTH_GOOGLE=1` (always in mock mode);
+- **Google:** on the web only. "Continue with Google" (`signIn.social`) shows when `EXPO_PUBLIC_AUTH_GOOGLE=1` (always in mock mode), and a store
+  build with it is refused: Better Auth's way back to an app has the session in the address;
   the API has no route that lists configured providers.
 - **Store reviewers:** the address in the API's `REVIEW_EMAIL` asks for a key instead of sending a link (`src/auth/ReviewKey.tsx`,
   `apps/api/src/review.ts`). Nobody else ever sees that page.
@@ -218,8 +224,8 @@ Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
   the `X-Sepia-Profile` header, then saved through an object-URL link with the name from `Content-Disposition`.
   iOS/Android: `expo-file-system` downloads it into the cache with the cookie and profile headers, then `expo-sharing`
   opens the share sheet (`src/lib/files.ts`). The server allows 3 exports per profile per hour (`export_rate_limited`).
-- **Delete my account** → `/delete-account`: what is deleted, what deletion can't reach (requests already sent,
-  brokers' own records, backups expiring within 30 days, an anonymous deletion count), the household consequences
+- **Delete my account** → `/delete-account`: what is deleted, what stays (one list with the public page: `KEPT` in
+  `packages/brand/src/deletion.ts`), the household consequences
   (an owner with other adults or invites must remove them first, `owner_must_transfer_or_remove`; an owner whose
   household holds only dependents ticks a box to delete their data too, `deleteDependents: true`; a member is just
   removed), "Download my data first", and DELETE typed before the button works. `DELETE /api/account` never carries
@@ -249,8 +255,9 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
 - **Scrolling pages:** `Screen` or `PageScroll` inside a `KeyboardSafe`. They give the field somebody types in room for its help
   line, put the title into the bar once it has scrolled away, and go back to the top when the open tab is pressed again.
 - **Dialogs:** use `useConfirm`, `Overlay` or `BottomSheet`: a pressable around a dialog hides its buttons from VoiceOver.
-- **Links:** our own pages open over the app; anybody else's in the phone's browser, after saying where they lead.
-- **Without a connection** a page says so and offers to try again. It loads by itself when the connection or the app is back.
+- **Links:** our own pages open over the app, with `?app=1` so that they come without the site's menu and buttons; anybody else's in the phone's browser, after saying where they lead.
+- **Without a connection** a page says so and offers to try again. A server that takes the connection and never answers is given up after
+  15 seconds and asked once more; what changes something gets a minute and is not repeated (`src/lib/timeout.ts`). It loads by itself when the connection or the app is back.
 - **An old version:** the app sends `x-sepia-app: ios/1.0.0+12` with every call. Below `APP_MIN_VERSION_IOS` or `_ANDROID` the
   API answers 426 and the app shows "Update the app to go on." (`apps/api/src/app-version.ts`, `src/lib/version.ts`).
 - **Home** answers two questions on the first screen: what was done, then what needs you, one line per question. Each opens its
@@ -258,7 +265,8 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
 - **Answers wait five seconds** (`src/lib/undo.ts`), and "Undo" takes one back before anybody is told. Leaving the app, opening
   another profile or signing out sends them at once. One that could not be sent opens the question again and says so.
 - **Text size:** text follows the system up to 2.2 times (titles 1.8). From 1.5 (`large` in `useLayout`) labels and values stand
-  one above the other. Look at new pages with
+  one above the other. The pages to look at first, because they
+  are where somebody starts or buys: "Check your inbox.", the audit's results, the plan step of setup, Your plan, Pricing. Look at new pages with
   `xcrun simctl ui booted content_size accessibility-extra-extra-extra-large`, on the smallest phone too (`--device "iPhone SE (3rd generation)"`).
 - **VoiceOver** reads words, not what is drawn: `<Text variant="micro">` turns "DUE IN 7D →" into "due in 7 days"
   (`src/lib/speak.ts`). Give a line that is pressed as a whole one label.
@@ -295,7 +303,8 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
   give its `google-services.json` to EAS as a **file** variable named `GOOGLE_SERVICES_JSON`, and its service account key to
   Expo with `eas credentials` ([how](https://docs.expo.dev/push-notifications/fcm-credentials/)). Never in the repo. Without
   them the Android app is complete and offers no alerts.
-- `app.config.js` stops a `preview` or `production` build that would call anything but an `https` API, or run on fixtures.
+- `app.config.js` stops a `preview` or `production` build that would call anything but an `https` API, run on fixtures or offer Google
+  sign-in, and a `production` build for the iPhone that has no store key.
 - **Version:** `version` in `app.json` is what people see (`1.0.0`). Raise it by hand for each store release, and it is what
   `APP_MIN_VERSION_*` compares. **Build numbers** are counted by EAS (`appVersionSource: remote`, `autoIncrement`): never put
   `buildNumber` or `versionCode` in `app.json`. https://docs.expo.dev/build-reference/app-versions/

@@ -18,7 +18,7 @@ sends. This page is for the forms that have no file.
 | Encryption | Answered in the build (`usesNonExemptEncryption: false`): only what the system and https provide |
 | Advertising identifier | Not used |
 | Regulated medical device | No |
-| License agreement | Apple's standard one. Our own terms are linked in the description |
+| License agreement | Our own, once counsel has reviewed it: [App Information, License Agreement, Edit](https://developer.apple.com/help/app-store-connect/manage-app-information/provide-a-custom-license-agreement), a custom one for every chosen country, with the text of https://sepiaprivacy.com/terms. Its section 14 has [what Apple asks of a custom one](https://www.apple.com/legal/internet-services/itunes/appstore/dev/minterms/). So one text counts, the one the app and the description link to. Until then no version is submitted |
 | Version release | By hand after approval; later versions in phases |
 
 ## Play Console, App content

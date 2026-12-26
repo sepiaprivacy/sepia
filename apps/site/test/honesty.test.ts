@@ -176,7 +176,7 @@ describe('claims the product cannot keep are not made anywhere', () => {
     [/\breads? (\$?\{[\w.]+\}|\d+) (people-search )?sites|sites (it|Sepia) can read\b|sites read, \d/i, 'no measured hosted read rate is on file: the audit searches a site, and the site may turn it away'],
     [/(read|searched) without an account/i, 'the free audit covers the sites marked for plain code, not every site with a no-account search'],
     [/every listing|each listing found|Each listing, with/i, 'a scan screenshots at most 3 listings per site'],
-    [/takes a minute|Nothing is sent to anyone until you approve/i, 'the audit sends the name and place to the sites before any approval, and its time is not measured'],
+    [/takes a minute|Nothing is sent to anyone/i, 'the audit sends the name and place to the sites before any approval, and its time is not measured'],
     [/Before the audit runs/i, 'the audit runs before the authorization is signed'],
     [/first part of the card|can see each other.s names|see each other.s totals|within about 90 days|we keep those too/i, 'the privacy policy says what the code does: fixed push text, names for owner and admins only, a "not me" listing emptied at once, inbound originals deleted on handling'],
     [/sessions with IP address and browser|its IP address and its browser|does not yet include people-search screenshots/i, 'sessions keep a device label and the network part of the address; the export holds screenshots, devices and the plan'],

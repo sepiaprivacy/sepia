@@ -10,19 +10,19 @@ The demo account is reached with this address and key only. Its people, companie
 WHAT TO TRY
 - Home: the totals, and two questions that need an answer. Open one to see the choices and what each does.
 - Requests: open a company to read the letter, the reply and the dates.
-- Home, People-search sites: listings found, with screenshots, and one that asks "Is this you?".
+- Home, People-search scan: listings found, with screenshots, and one that asks "Is this you?".
 - Settings: pause the agent, the signed authorization, Your data (export, delete the account), Family (a child managed by the account holder), alerts.
-- Your plan: the two yearly subscriptions, Restore and the link to manage them. The demo account has a free plan until a date, so everything is on. You can still buy in the sandbox.
+- Your plan: the two yearly subscriptions, Restore and the link to manage them. The demo account has Sepia Family free until a date, so everything is on. You can still buy either plan in the sandbox: Your plan then shows the free plan and, below its date, the one you bought.
 - Delete the account: Settings, Your data, Delete my account. It is really deleted. Signing in again makes a new demo account.
 
 CONSENT AND OTHER PEOPLE'S DATA (5.1.1, 5.1.2)
 - A person may search only for themselves and for people they are allowed to act for: their child, or an adult who asked them to. They confirm this in writing. The number of names per account is limited, and it is not a tool for looking people up.
-- A search can return namesakes. We show them only to ask "Is this you?". "Not me" deletes the listing and its screenshot at once.
+- A search can return namesakes. We show them only to ask "Is this you?". "Not me" deletes the listing and its screenshot at once, and it is not asked about again.
 - Each form says under the field what a detail is used for and who receives it. The authorization page says that brokers, people-search sites and AI model providers receive details, which ones, and asks for agreement before anything is sent.
-- Nothing is collected from the phone: no contacts, photos, location or advertising identifier.
+- The app asks for no contacts, photos, location or advertising identifier. It sends a notification token only if alerts are turned on.
 
 ABOUT "TRACKING"
-We answered No. The app has no advertising, no analytics and no third-party data. Sepia does write to data brokers, because the person asks us in writing to have the brokers delete them. The brokers get the details needed to find that person's record, as a legal request to delete it, and for nothing else.
+We answered No. The app has no analytics library and no advertising. RevenueCat shows us totals of purchases. Sepia does write to data brokers, because the person asks us in writing to have the brokers delete them. The brokers get the details needed to find that person's record, as a legal request to delete it, and for nothing else.
 
 SUBSCRIPTIONS (3.1)
 Removal needs one of two yearly auto-renewable subscriptions, sold only through In-App Purchase in this app. A plan bought on our website also works here (3.1.3(b)). The app has no link to buy elsewhere.

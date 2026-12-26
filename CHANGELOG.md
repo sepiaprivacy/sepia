@@ -29,6 +29,10 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   opens with a key instead of an emailed link, holds made-up data, and can send, spend and reach nothing
   ([docs/mobile-release.md](docs/mobile-release.md#reviewer-access)).
 - **Signing says who gets your details.** The authorization page now names the outside AI companies' part and asks for agreement to it.
+- **Answers of the API are not cached.** Every answer says `no-store` unless its route says otherwise, so no browser and no phone keeps one
+  with the session cookie beside it. Screenshots stay in a browser for an hour, as before.
+- **The signed authorization and the letters name the zone of their date** ("December 26, 2026 (UTC)"). The text has a new version; what was signed
+  before stays as it is.
 - **Letters stay in the order they were typed on an iPhone.** Typing fast could put the caret back behind the first letter, a fault
   in React Native. The app has a small native fix for it (`apps/app/modules/caret`).
 - **The phone app is at home on a phone.** Home answers first what was done and what needs you. An answer can be taken back for

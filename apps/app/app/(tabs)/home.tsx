@@ -218,7 +218,7 @@ export default function Home() {
       <Animated.View entering={FadeIn.delay(100).duration(300)}>
         <Section title="The record">
           <Rows>
-            {search ? <Row label="People-search sites" detail={peopleSearchLine(search, dependent)} accessibilityLabel={`People-search scan. ${peopleSearchLine(search, dependent)}`} onPress={() => router.push('/people-search')} last={!customer?.mailbox} /> : null}
+            {search ? <Row label="People-search scan" detail={peopleSearchLine(search, dependent)} accessibilityLabel={`People-search scan. ${peopleSearchLine(search, dependent)}`} onPress={() => router.push('/people-search')} last={!customer?.mailbox} /> : null}
             {customer?.mailbox ? <Row label="Mailbox" detail={`Every letter sent in ${whose} name and every reply, in full.`} accessibilityLabel="Open the mailbox: every letter and reply" onPress={() => router.push('/mailbox')} last /> : null}
           </Rows>
         </Section>
