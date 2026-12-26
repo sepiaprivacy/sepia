@@ -39,8 +39,11 @@ export function trustedOrigins(env: Env): string[] {
 /**
  * The address a sign-in email carries. Asked for on the web: the API's own, which signs that browser in. Asked for in
  * the phone app (its callback is the app's scheme): a page of the web app, `/auth/open`, with the same one-time token.
- * - The installed app opens it by itself (universal links, App Links) and exchanges the token for its session. No
- *   session ever travels in a link, where any app that claims the same scheme could read it.
+ * - The installed app opens it by itself (universal links, App Links) and exchanges the token for its session. Neither
+ *   the session nor this token is ever put into a `sepiaprivacy:` address: any app may claim that scheme, and the token is
+ *   worth the session (RFC 8252, 8.1: https://www.rfc-editor.org/rfc/rfc8252#section-8.1).
+ * - `ask` is a random value the app made when it asked. It comes back in the link, so the app knows its own request from a
+ *   link somebody else sent (apps/app/app/auth/open.tsx).
  * - Opened anywhere else, on a computer or in a browser, the page offers to sign in there.
  * - Nothing happens until somebody acts, so a mail filter that follows links cannot use the token up.
  */
@@ -50,8 +53,8 @@ export function signInLink(url: string, appUrl: string): string {
   if (!callback?.startsWith(APP_SCHEME)) return url
   const link = new URL(`${appUrl}/auth/open`)
   link.searchParams.set('token', asked.get('token') ?? '')
-  const next = new URLSearchParams(callback.split('?')[1]).get('next')
-  if (next) link.searchParams.set('next', next)
+  const own = new URLSearchParams(callback.split('?')[1])
+  for (const k of ['ask', 'next']) if (own.get(k)) link.searchParams.set(k, own.get(k)!)
   return link.toString()
 }
 

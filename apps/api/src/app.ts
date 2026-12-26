@@ -11,7 +11,7 @@ import { HTTPException } from 'hono/http-exception'
 import { accessCodeRoutes } from './access-codes.ts'
 import { accountRoutes } from './account.ts'
 import { billingRoutes, billingWebhookRoute } from './billing.ts'
-import { appVersionRoutes } from './app-version.ts'
+import { appVersionRoutes, pictureCache } from './app-version.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { bodyLimits, tooMany, whenAgain } from './limits.ts'
@@ -98,6 +98,13 @@ export function createApp(deps: Deps) {
     // Paths only, and no profile ids in them (a deleted dependent's id must not live on in logs).
     const path = c.req.path.startsWith('/api/emails/confirm') ? '/api/emails/confirm' : c.req.path.replace(/^(\/api\/household\/(?:members|invites)\/)(?!accept$)[^/]+/, '$1:profileId')
     log.info('http', { reqId, method: c.req.method, path, status: c.res.status, ms: Math.round(performance.now() - t0) })
+  })
+  // Nothing the API says is kept by a browser or a phone, unless the route says how long. Without this an iPhone writes
+  // each answer, with the request's session cookie, to a plain file (Library/Caches/…/Cache.db) that no sign-out clears.
+  // https://developer.apple.com/documentation/foundation/urlcache, https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5
+  app.use('/api/*', async (c, next) => {
+    await next()
+    if (!c.res.headers.has('cache-control')) c.header('cache-control', 'no-store')
   })
   app.use('*', bodyLimits)
   const appCors = cors({
@@ -368,7 +375,7 @@ export function createApp(deps: Deps) {
     if (!run || run.ref !== c.req.param('ref') || !run.screenshotKey) return c.json({ error: 'not_found' }, 404)
     const png = await store.readFile(run.screenshotKey)
     if (!png) return c.json({ error: 'not_found' }, 404)
-    return c.body(new Uint8Array(png), 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=3600' })
+    return c.body(new Uint8Array(png), 200, { 'content-type': 'image/png', 'cache-control': pictureCache(c) })
   })
 
   app.post('/api/tasks/:id/resolve', async (c) => {

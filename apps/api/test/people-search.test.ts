@@ -108,6 +108,9 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     const shot = await h.app.request(new URL(site.listings[0]!.screenshotUrl!).pathname, { headers: { authorization: `Bearer ${token}` } })
     expect(shot.status).toBe(200)
     expect(shot.headers.get('content-type')).toBe('image/png')
+    // A browser keeps it for an hour. A phone app keeps nothing: its cache outlives signing out.
+    expect(shot.headers.get('cache-control')).toBe('private, max-age=3600')
+    expect((await h.app.request(new URL(site.listings[0]!.screenshotUrl!).pathname, { headers: { authorization: `Bearer ${token}`, 'x-sepia-app': 'ios/1.0.0+1' } })).headers.get('cache-control')).toBe('private, no-store')
     // Someone else's listing is not theirs to see.
     expect((await h.app.request(new URL(site.listings[0]!.screenshotUrl!).pathname, { headers: { authorization: `Bearer ${otherToken}` } })).status).toBe(404)
     expect((await h.callAs(otherToken, 'POST', `/api/people-search/listings/${site.listings[0]!.id}/confirm`, { isMe: true })).status).toBe(404)

@@ -2,14 +2,17 @@ import { useEffect, useState } from 'react'
 import { Image, Platform, View, type ImageSourcePropType, type ImageStyle, type StyleProp } from 'react-native'
 import { resourceHeaders } from '../api/http'
 import { config } from '../lib/config'
+import { dataAddress } from '../lib/files'
+import { fetchWithin, WRITE_MS } from '../lib/timeout'
 import { useTheme } from '../theme/ThemeProvider'
 import { Text } from './Text'
 import { PulseDot } from './ui'
 
 /**
  * An image served by the API behind the session (and X-Sepia-Profile for a dependent), e.g. a form-run screenshot.
- * A plain <img src> can't send the profile header, so on web it is fetched and shown as an object URL; on iOS and
- * Android the headers go on the image request itself.
+ * A plain <img src> can't send the profile header, so it is fetched and shown as an object URL on the web. On iOS and
+ * Android it is fetched too, and shown from memory: given an address, the system would keep the picture in a file of its
+ * own, where signing out does not reach it.
  */
 export function ApiImage({ path, fallback, style, accessibilityLabel }: { path: string; fallback?: ImageSourcePropType; style?: StyleProp<ImageStyle>; accessibilityLabel: string }) {
   const { c } = useTheme()
@@ -23,7 +26,14 @@ export function ApiImage({ path, fallback, style, accessibilityLabel }: { path: 
     void (async () => {
       const headers = await resourceHeaders()
       if (Platform.OS !== 'web') {
-        if (alive) setSource({ uri: url, headers })
+        try {
+          const res = await fetchWithin(WRITE_MS, url, { headers, credentials: 'omit' })
+          if (!res.ok) throw new Error(String(res.status))
+          const uri = dataAddress(res.headers.get('content-type') ?? 'image/png', new Uint8Array(await res.arrayBuffer()))
+          if (alive) setSource({ uri })
+        } catch {
+          if (alive) setFailed(true)
+        }
         return
       }
       try {

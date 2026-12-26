@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Linking, Platform } from 'react-native'
+import { Platform } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { AuthShell } from '../../src/auth/AuthShell'
-import { appSignInURL, exchangeSignInToken, webSignInURL, type SignInFailure } from '../../src/auth/client'
+import { appSignInURL, exchangeSignInToken, webSignInURL, type OpenedLink, type SignInFailure } from '../../src/auth/client'
 import { isSafePath, memory } from '../../src/auth/memory'
 import { useSession } from '../../src/auth/session'
 import { Button, Loading } from '../../src/components/ui'
@@ -14,20 +14,20 @@ const FAILED: Record<SignInFailure, { title: string; lead: string; again: boolea
 }
 
 /**
- * Where a sign-in link asked for in the phone app leads (apps/api/src/auth.ts signInLink): `?token=…&next=…`.
+ * Where a sign-in link asked for in the phone app leads (apps/api/src/auth.ts signInLink): `?token=…&ask=…&next=…`.
  *
- * In the app the token is exchanged for a session here. At once when this phone asked for a link in the last quarter
- * of an hour. Otherwise after a tap: a link somebody else sent must not quietly put this phone into their account.
+ * In the app the token is exchanged for a session here. At once when `ask` is the value this phone made for its own
+ * request in the last quarter of an hour. Every other link asks first, also right after a request: a link somebody else
+ * sent must not quietly put this phone into their account.
  * In a browser the page says where the link belongs, and offers to sign in here instead.
  */
 export default function OpenSignIn() {
-  const params = useLocalSearchParams<{ token?: string; next?: string }>()
-  const token = params.token ?? ''
-  const next = params.next && isSafePath(params.next) ? params.next : null
-  return Platform.OS === 'web' ? <InBrowser token={token} next={next} /> : <InApp token={token} next={next} />
+  const params = useLocalSearchParams<{ token?: string; next?: string; ask?: string }>()
+  const link: OpenedLink = { token: params.token ?? '', next: params.next && isSafePath(params.next) ? params.next : null, ask: params.ask ?? null }
+  return Platform.OS === 'web' ? <InBrowser {...link} /> : <InApp {...link} />
 }
 
-function InApp({ token, next }: { token: string; next: string | null }) {
+function InApp({ token, next, ask }: OpenedLink) {
   const session = useSession()
   const [state, setState] = useState<'reading' | 'ask' | 'busy' | SignInFailure>('reading')
   const signedIn = session.status === 'signedIn' || session.status === 'none'
@@ -36,13 +36,13 @@ function InApp({ token, next }: { token: string; next: string | null }) {
     setState('busy')
     const failure = token ? await exchangeSignInToken(token) : 'expired'
     if (failure) setState(failure)
-    else await memory.setLinkAsked(false)
+    else await memory.forgetLink()
   }, [token])
 
   useEffect(() => {
     if (session.status !== 'signedOut' || state !== 'reading') return
-    void memory.linkAsked().then((asked) => (asked ? go() : setState('ask')))
-  }, [session.status, state, go])
+    void memory.isOwnLink(ask).then((own) => (own ? go() : setState('ask')))
+  }, [session.status, state, go, ask])
 
   useEffect(() => {
     if (!signedIn) return
@@ -70,8 +70,11 @@ function InApp({ token, next }: { token: string; next: string | null }) {
   )
 }
 
-function InBrowser({ token, next }: { token: string; next: string | null }) {
-  const phone = /iPhone|iPad|Android/.test(globalThis.navigator?.userAgent ?? '')
+function InBrowser(link: OpenedLink) {
+  const { token, next } = link
+  const agent = globalThis.navigator?.userAgent ?? ''
+  const app = appSignInURL(link, agent)
+  const iphone = /iPhone|iPad/.test(agent)
   const here = () => globalThis.location?.assign(webSignInURL(token, next))
   if (!token) {
     return (
@@ -81,9 +84,9 @@ function InBrowser({ token, next }: { token: string; next: string | null }) {
     )
   }
   return (
-    <AuthShell title="Finish signing in." lead={phone ? 'You asked for this link in the Sepia app. It works once, there or here.' : 'You asked for this link in the Sepia app. To sign in there, open the email on your phone. The link works once, there or here.'}>
-      {phone ? <Button label="Open the app" size="lg" onPress={() => void Linking.openURL(appSignInURL(token, next))} /> : null}
-      <Button label="Continue in this browser" size="lg" variant={phone ? 'secondary' : 'primary'} onPress={here} />
+    <AuthShell title="Finish signing in." lead={`You asked for this link in the Sepia app. ${app ? 'It' : iphone ? 'To sign in there, tap the link in the email on this phone: it opens the app. The link' : 'To sign in there, open the email on your phone. The link'} works once, there or here.`}>
+      {app ? <Button label="Open the app" size="lg" onPress={() => globalThis.location?.assign(app)} /> : null}
+      <Button label="Continue in this browser" size="lg" variant={app ? 'secondary' : 'primary'} onPress={here} />
     </AuthShell>
   )
 }

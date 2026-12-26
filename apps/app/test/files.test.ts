@@ -48,9 +48,20 @@ vi.mock('expo-sharing', () => ({
   },
 }))
 
-const { clearExports, deliverText } = await import('../src/lib/files')
+const { clearExports, dataAddress, deliverText } = await import('../src/lib/files')
 
 beforeEach(() => Object.assign(state, { os: 'ios', files: new Set(), shared: [], refuse: false }))
+
+describe('a screenshot shown from memory', () => {
+  it('holds every byte, whatever its length', () => {
+    for (const n of [0, 1, 2, 3, 12_287, 12_288, 12_289, 40_000]) {
+      const bytes = Uint8Array.from({ length: n }, (_, i) => (i * 31) % 256)
+      const [head, body] = dataAddress('image/png; charset=x', bytes).split(',')
+      expect(head).toBe('data:image/png;base64')
+      expect(Uint8Array.from(atob(body!), (c) => c.charCodeAt(0)), String(n)).toEqual(bytes)
+    }
+  })
+})
 
 describe('a file handed to the share sheet', () => {
   it('is there while it is shared and gone when the sheet closes', async () => {

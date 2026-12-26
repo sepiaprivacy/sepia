@@ -154,6 +154,8 @@ export type ApiErrorCode =
   | 'code_not_needed'
   | 'plan_already_on'
   | 'letters_held'
+  /** Ours, not the API's: no answer within the limit (lib/timeout.ts). */
+  | 'too_slow'
 
 /** What we tell people for each code; the server's own message is the fallback (and wins when the copy is empty). */
 const FRIENDLY: Record<ApiErrorCode, string> = {
@@ -198,6 +200,7 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   code_not_needed: '',
   plan_already_on: '',
   letters_held: '',
+  too_slow: '',
 }
 
 export class ApiError extends Error {

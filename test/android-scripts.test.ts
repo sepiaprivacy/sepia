@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { appInFront, findView, keyboardTop, parseScreen, Phone, tokenFrom, typed } from '../apps/app/scripts/android-flow.mjs'
+import { appInFront, findView, keyboardTop, parseScreen, Phone, linkFrom, typed } from '../apps/app/scripts/android-flow.mjs'
 import { loadAlignments, parseTree, PLAY, problems } from '../apps/app/scripts/check-apk.mjs'
 
 const permissions = JSON.parse(readFileSync(join(import.meta.dirname, '../apps/app/scripts/android-permissions.json'), 'utf8')) as Record<string, string>
@@ -39,8 +39,8 @@ describe('what is on the screen', () => {
   })
 
   it('knows the link, the app in front and where the keyboard starts', () => {
-    expect(tokenFrom('Open it:\nhttp://localhost:8081/auth/open?token=aB-1_2&next=%2Finvite\n')).toBe('aB-1_2')
-    expect(tokenFrom('https://example.com/?token=x')).toBeNull()
+    expect(linkFrom('Open it:\nhttp://localhost:8081/auth/open?token=aB-1_2&ask=f00d&next=%2Finvite\n')).toBe('token=aB-1_2&ask=f00d')
+    expect(linkFrom('https://example.com/?token=x')).toBeNull()
     expect(appInFront('  topResumedActivity=ActivityRecord{1f2e u0 com.sepiaprivacy.app/.MainActivity t12}')).toBe('com.sepiaprivacy.app')
     expect(appInFront('    mResumedActivity: ActivityRecord{1f2e u0 com.android.launcher3/.uioverrides.QuickstepLauncher t2}')).toBe('com.android.launcher3')
     expect(keyboardTop('    touchable region=SkRegion((0,1517,1080,2400))')).toBe(1517)

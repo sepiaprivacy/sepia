@@ -4,7 +4,7 @@
 // the person has done anything. The web app sends no header and is never asked.
 
 import { APP_HEADER, type AppStatus } from '@sepia/contracts'
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import type { Env } from './env.ts'
 import type { Vars } from './tenancy.ts'
 
@@ -23,6 +23,12 @@ export function appStatus(env: Pick<Env, 'appMinVersion' | 'appStoreUrl'>, heade
   const i = min ? min.findIndex((n, k) => n !== app.version[k]) : -1
   return { supported: i < 0 || app.version[i]! > min![i]!, storeUrl: env.appStoreUrl[app.platform] }
 }
+
+/**
+ * How long a screenshot may be kept where it is shown. A browser keeps it for an hour, as it always did. A phone app keeps
+ * nothing: what the system caches lies outside the keychain and stays after sign-out.
+ */
+export const pictureCache = (c: Context): string => (c.req.header(APP_HEADER) ? 'private, no-store' : 'private, max-age=3600')
 
 export function appVersionRoutes(app: Hono<Vars>, env: Env) {
   app.get('/api/app/status', (c) => c.json(appStatus(env, c.req.header(APP_HEADER))))

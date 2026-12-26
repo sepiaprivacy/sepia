@@ -72,6 +72,15 @@ export async function deliverText(text: string, filename: string, mimeType: stri
   return (await shareFile(file, mimeType, filename)) ? 'share' : 'saved'
 }
 
+/** Bytes as an address an <Image> can show without asking anybody for them. In parts: a call takes only so many arguments. */
+export function dataAddress(type: string, bytes: Uint8Array): string {
+  // A multiple of three, so that the parts can be put together without padding in between.
+  const part = 3 * 4096
+  let out = ''
+  for (let i = 0; i < bytes.length; i += part) out += btoa(String.fromCharCode(...bytes.subarray(i, i + part)))
+  return `data:${type.split(';')[0]};base64,${out}`
+}
+
 /** `attachment; filename="sepia-export-….zip"` (or RFC 5987 filename*) -> the name, safe for a file system. */
 export function filenameFromDisposition(header: string | null, fallback: string): string {
   if (!header) return fallback

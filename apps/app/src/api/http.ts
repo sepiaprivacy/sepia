@@ -4,6 +4,8 @@ import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEO
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { appHeaders, setOutdated } from '../lib/version'
+import { NATIVE } from '../lib/platform'
+import { fetchWithin, READ_MS, TooSlow, WRITE_MS } from '../lib/timeout'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
 import { getActiveProfile } from './profile'
 import { ApiError, type Api, type ExportResult } from './types'
@@ -38,18 +40,17 @@ async function call<T>(name: RouteName, opts: { params?: Record<string, string>;
   if (cookie) headers.cookie = cookie
   const profile = opts.profile === undefined ? getActiveProfile() : opts.profile
   if (profile && !HOUSEHOLD_ROUTE_NAMES.has(name)) headers[PROFILE_HEADER] = profile
+  const init: RequestInit = { method, headers, credentials: CREDENTIALS, body: opts.body === undefined ? (method === 'POST' ? '{}' : undefined) : JSON.stringify(opts.body) }
+  const started = Date.now()
+  const limit = method === 'GET' ? READ_MS : WRITE_MS
   let res: Response
+  let text: string
   try {
-    res = await fetch(config.apiUrl + path, {
-      method,
-      headers,
-      credentials: CREDENTIALS,
-      body: opts.body === undefined ? (method === 'POST' ? '{}' : undefined) : JSON.stringify(opts.body),
-    })
-  } catch {
-    throw new ApiError(0, OFFLINE)
+    res = await (NATIVE ? fetchWithin(limit, config.apiUrl + path, init) : fetch(config.apiUrl + path, init))
+    text = await res.text()
+  } catch (e) {
+    throw new ApiError(0, OFFLINE, e instanceof TooSlow || (NATIVE && Date.now() - started >= limit) ? 'too_slow' : null)
   }
-  const text = await res.text()
   const data = text ? safeJson(text) : null
   if (!res.ok) throw errorFrom(res, data)
   return data as T
@@ -130,7 +131,7 @@ async function download(path: string, mime: string, fallbackName: string): Promi
 
 /**
  * Headers for a non-JSON API resource (form-run screenshots), which also need the session and, for a dependent, the
- * profile header. Native: pass to <Image source={{ uri, headers }}>. Web: fetch with them (credentials: include).
+ * profile header. For `fetch` only: an <Image> that asks for the address itself leaves the picture in the system's cache.
  */
 export async function resourceHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { ...appHeaders, ...selfAuth() }

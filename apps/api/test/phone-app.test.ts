@@ -22,6 +22,8 @@ describe('the address in a sign-in email', () => {
     expect(signInLink(verify('sepiaprivacy:///auth/callback'), 'https://app.example.com')).toBe('https://app.example.com/auth/open?token=abc')
     const link = new URL(signInLink(verify('sepiaprivacy:///auth/callback?next=%2Finvite%3Ftoken%3Dx%26y'), 'https://app.example.com'))
     expect(link.searchParams.get('next')).toBe('/invite?token=x&y')
+    // The app's own value comes back, so that it knows its own request (apps/app/src/auth/memory.ts).
+    expect(new URL(signInLink(verify('sepiaprivacy:///auth/callback?ask=f00d&next=%2Ffamily'), 'https://app.example.com')).search).toBe('?token=abc&ask=f00d&next=%2Ffamily')
     // Never the app's scheme: a mail app shows such an address as dead text.
     expect(link.href).not.toContain('sepiaprivacy:')
   })
@@ -94,6 +96,17 @@ describe.skipIf(!DATABASE_URL)('the phone app against the API', () => {
     expect(res.status).toBe(302)
     expect(res.headers.get('location')).toBe(`${WEB}/auth/callback`)
     expect(res.headers.get('set-cookie')).toContain('session_token')
+  })
+
+  it('lets no phone or browser keep an answer: a cached one would hold the session cookie too', async () => {
+    const token = await h.signIn('kept@example.com')
+    h.setToken(null)
+    for (const path of ['/api/me', '/api/dashboard', '/api/billing/me', '/api/people-search', '/api/authorization', '/api/messages', '/api/account/sessions', '/api/auth/get-session', '/api/nothing-here']) {
+      expect((await h.callAs(token, 'GET', path)).res.headers.get('cache-control'), path).toMatch(/no-store/)
+    }
+    expect((await h.callAs(null, 'GET', '/api/me')).res.headers.get('cache-control')).toBe('no-store')
+    // A route that says how long keeps its word. Pictures: people-search.test.ts and dev.test.ts.
+    expect((await h.callAs(null, 'GET', '/api/waitlist/status')).res.headers.get('cache-control')).toBe('public, max-age=60')
   })
 
   it('tells an old app to update, on every route, and says so before anyone signs in', async () => {

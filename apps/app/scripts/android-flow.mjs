@@ -47,9 +47,9 @@ export function findView(views, words, { starts = false, field = false } = {}) {
 /** For `adb shell input text`: a space is %s, and the phone's shell must not read the rest. */
 export const typed = (text) => `'${text.replaceAll('%', '\\%').replaceAll(' ', '%s').replaceAll("'", `'\\''`)}'`
 
-/** The one-time token in the email the app asked for, and where it goes on to. */
-export function tokenFrom(mail) {
-  return mail.match(/\/auth\/open\?token=([\w%.~-]+)/)?.[1] ?? null
+/** What the link in the email the app asked for carries: its one-time token, and the app's own value (src/auth/memory.ts). */
+export function linkFrom(mail) {
+  return mail.match(/\/auth\/open\?(token=[\w%.~-]+(?:&ask=\w+)?)/)?.[1] ?? null
 }
 
 /** The top edge of the keyboard, from `dumpsys window InputMethod`: the part of its window that takes touches. */
@@ -223,11 +223,11 @@ export class Phone {
 // ── the walk ──
 
 /** Mailpit's newest email to this address. */
-async function emailedToken(mail, address) {
+async function emailedLink(mail, address) {
   for (let i = 0; i < 30; i++) {
     const { messages } = await (await fetch(`${mail}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`)).json()
     if (messages?.length) {
-      const token = tokenFrom((await (await fetch(`${mail}/api/v1/message/${messages[0].ID}`)).json()).Text)
+      const token = linkFrom((await (await fetch(`${mail}/api/v1/message/${messages[0].ID}`)).json()).Text)
       if (token) return token
     }
     await sleep(1000)
@@ -257,7 +257,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Check your inbox.')
 
   step('Sign in with the emailed link')
-  phone.open(`sepiaprivacy:///auth/open?token=${await emailedToken(mail, email)}`)
+  phone.open(`sepiaprivacy:///auth/open?${await emailedLink(mail, email)}`)
   await phone.see("Let's begin", { seconds: 60 })
   phone.shot('welcome')
 
@@ -274,7 +274,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.tap('California', { starts: true })
   await phone.see('Change the place, now California')
   phone.shot('place')
-  await phone.tap('Continue')
+  await phone.tap('Start the free audit')
 
   step('The free audit')
   await phone.see('Have Sepia remove them', { seconds: 90 })

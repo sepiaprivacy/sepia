@@ -4,6 +4,12 @@ import * as Network from 'expo-network'
 import { focusManager, onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ApiError } from './types'
 
+/** A page that waited a quarter of a minute for nothing waits once more, not twice. */
+export const tryAgain = (count: number, error: unknown): boolean => {
+  if (!(error instanceof ApiError)) return count < 2
+  return error.status !== 401 && error.status !== 404 && count < (error.code === 'too_slow' ? 1 : 2)
+}
+
 /**
  * React Query wired to the app lifecycle: refetch on foreground and when the connection is back, pause polling in the
  * background. `networkMode: 'always'`: without a connection a page says so and offers to try again. The default would
@@ -19,7 +25,7 @@ export function QueryProvider({ children }: { children: ReactNode }) {
             networkMode: 'always',
             refetchOnReconnect: true,
             staleTime: 10_000,
-            retry: (count, error) => !(error instanceof ApiError && (error.status === 401 || error.status === 404)) && count < 2,
+            retry: tryAgain,
           },
         },
       }),

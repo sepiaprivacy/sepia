@@ -6,6 +6,7 @@ import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
 import { drafts } from '../lib/drafts'
 import { clearExports } from '../lib/files'
+import { unguessable } from '../lib/random'
 import { forgetPush, registerPushIfGranted } from '../lib/push'
 import { outbox } from '../lib/undo'
 import { clearAllOnboarding } from '../onboarding/state'
@@ -178,11 +179,11 @@ function LiveSession({ children }: { children: ReactNode }) {
       hasAccount,
       sendMagicLink: async (address: string, opts) => {
         await memory.setReturnTo(opts?.next ?? null)
-        const callbackURL = authCallbackURL(opts?.next)
+        // Written down before it is asked for: the email can be there before the answer is.
+        const callbackURL = authCallbackURL(opts?.next, Platform.OS === 'web' ? undefined : await memory.askForLink(unguessable))
         const res = await authClient.signIn.magicLink({ email: address.trim(), callbackURL, newUserCallbackURL: callbackURL })
         if (res.error) throw new Error(res.error.message || 'Could not send the link. Try again.')
         if ((res.data as { key?: boolean } | null)?.key === true) return 'key'
-        if (Platform.OS !== 'web') await memory.setLinkAsked(true)
         return 'link'
       },
       signInWithKey,

@@ -34,6 +34,7 @@ import { mayAct, normName, startRefusal } from './authorization.ts'
 import { aboutThem, dependentName, withoutBirthYearAsk } from './about.ts'
 import { TURN_ON_REMOVAL } from './audit-only.ts'
 import { removalAccess } from './billing.ts'
+import { pictureCache } from './app-version.ts'
 import { allowOtherNames, allowRemoval, allowSearch, type Refusal } from './identity.ts'
 import { listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
 import { isReviewProfile } from './review-ids.ts'
@@ -1298,7 +1299,7 @@ export function peopleSearchRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
   const png = async (c: Context, key: string | null) => {
     const data = key ? await store.readFile(key) : null
     if (!data) return c.json({ error: 'not_found' }, 404)
-    return c.body(new Uint8Array(data), 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=3600' })
+    return c.body(new Uint8Array(data), 200, { 'content-type': 'image/png', 'cache-control': pictureCache(c) })
   }
 
   app.get('/api/people-search', async (c) => {

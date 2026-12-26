@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import { APP_HEADER, APP_ROUTES, type AppStatus } from '@sepia/contracts'
 import { config } from './config'
+import { fetchWithin, READ_MS } from './timeout'
 
 /**
  * Which app is calling, on phones only: `x-sepia-app: ios/1.0.0+12`. The API uses it to say that a version is too old
@@ -37,7 +38,7 @@ export function useOutdated(): { storeUrl: string | null } | null {
     staleTime: 60_000,
     retry: 1,
     queryFn: async () => {
-      const res = await fetch(config.apiUrl + APP_ROUTES.appStatus.split(' ')[1]!, { headers: { accept: 'application/json', ...appHeaders }, credentials: 'omit' })
+      const res = await fetchWithin(READ_MS, config.apiUrl + APP_ROUTES.appStatus.split(' ')[1]!, { headers: { accept: 'application/json', ...appHeaders }, credentials: 'omit' })
       if (!res.ok) throw new Error(`app status ${res.status}`)
       const status = (await res.json()) as AppStatus
       setOutdated(status.supported ? null : { storeUrl: status.storeUrl })

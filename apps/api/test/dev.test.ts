@@ -229,6 +229,8 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     const res = await h.app.request(url.pathname, { headers: { authorization: `Bearer ${await currentToken()}` } })
     expect(res.headers.get('content-type')).toBe('image/png')
     expect(Buffer.from(await res.arrayBuffer())).toEqual(png)
+    expect(res.headers.get('cache-control')).toBe('private, max-age=3600')
+    expect((await h.app.request(url.pathname, { headers: { authorization: `Bearer ${await currentToken()}`, 'x-sepia-app': 'android/1.0.0+1' } })).headers.get('cache-control')).toBe('private, no-store')
     h.setToken(null)
     expect((await h.call('GET', url.pathname)).status).toBe(401)
   })

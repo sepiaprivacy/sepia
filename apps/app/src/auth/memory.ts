@@ -72,14 +72,22 @@ export const memory = {
     const path = await kv.get<string>(RETURN_TO)
     return path && isSafePath(path) ? path : null
   },
-  /** This device asked for a sign-in link, so one that opens here now is expected (app/auth/open.tsx). */
-  async setLinkAsked(asked: boolean) {
-    if (asked) await kv.set(LINK_ASKED, Date.now())
-    else await kv.remove(LINK_ASKED)
+  /**
+   * A phone asks for a sign-in link: a random value that travels in the link and back, so that the link of this request is
+   * known when it opens (app/auth/open.tsx). Asked again while the first still works, it is the same value: either email
+   * will do. `make`: lib/random.ts.
+   */
+  async askForLink(make: () => string): Promise<string> {
+    const ask = (await freshAsk()) ?? make()
+    await kv.set(LINK_ASKED, { ask, at: Date.now() })
+    return ask
   },
-  async linkAsked(): Promise<boolean> {
-    const at = await kv.get<number>(LINK_ASKED)
-    return typeof at === 'number' && Date.now() - at < LINK_WORKS_MS
+  /** Is this the link that this phone asked for in the last quarter of an hour? */
+  async isOwnLink(ask: string | null | undefined): Promise<boolean> {
+    return !!ask && ask === (await freshAsk())
+  },
+  async forgetLink() {
+    await kv.remove(LINK_ASKED)
   },
   async setIntent(intent: Intent | null) {
     if (intent) await kv.set(INTENT, intent)
@@ -129,6 +137,11 @@ export const memory = {
     const v = await kv.get<string>(INTENT)
     return v === 'audit' || v === 'protect' || v === 'family' ? v : null
   },
+}
+
+async function freshAsk(): Promise<string | null> {
+  const v = await kv.get<{ ask?: unknown; at?: unknown }>(LINK_ASKED)
+  return typeof v?.ask === 'string' && typeof v.at === 'number' && Date.now() - v.at < LINK_WORKS_MS ? v.ask : null
 }
 
 /** A code as typed or from a link: one line, no longer than the API takes. */
