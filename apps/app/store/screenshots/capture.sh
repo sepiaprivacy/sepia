@@ -6,7 +6,7 @@ set -euo pipefail
 udid="$1" out="$2" test="${3:-testScreens}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="${CAPTURE_WORK:-$(mktemp -d)}"
-mkdir -p "$out"
+mkdir -p "$out" "$work"
 # The clock Apple uses, full signal and battery: nothing of this computer is in the pictures.
 xcrun simctl status_bar "$udid" override --time 9:41 --batteryState discharging --batteryLevel 100 --cellularMode active --cellularBars 4 --wifiBars 3 --operatorName ''
 xcodebuild build-for-testing -project "$here/capture/Capture.xcodeproj" -scheme Capture -destination "id=$udid" -derivedDataPath "$work" CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= > "$work/build.log" 2>&1 || { tail -n 30 "$work/build.log" >&2; exit 1; }
