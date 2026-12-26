@@ -6,7 +6,7 @@
 // --cut-bars takes the iPhone's clock and home bar off a capture, for the drafts of the Google Play pictures.
 // Uses the marketing site's satori, sharp and Geist, so nothing new is installed. shots.sh calls it.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -35,6 +35,8 @@ async function main() {
   const sharp = (await import(site.resolve('sharp'))).default
   const fonts = [{ name: 'Geist', data: readFileSync(site.resolve('@fontsource/geist/files/geist-latin-500-normal.woff')), weight: 500, style: 'normal' }]
   mkdirSync(out, { recursive: true })
+  // The old set goes: a picture that changed its place would stay beside the new one.
+  for (const old of readdirSync(out)) if (/^\d\d-[\w-]+\.png$/.test(old)) rmSync(join(out, old))
 
   // Everything is a share of the width, so all sizes look the same.
   const margin = Math.round(width * 0.068)

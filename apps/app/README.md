@@ -257,7 +257,7 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
 - **Dialogs:** use `useConfirm`, `Overlay` or `BottomSheet`: a pressable around a dialog hides its buttons from VoiceOver.
 - **Links:** our own pages open over the app, with `?app=1` so that they come without the site's menu and buttons; anybody else's in the phone's browser, after saying where they lead.
 - **Without a connection** a page says so and offers to try again. A server that takes the connection and never answers is given up after
-  15 seconds and asked once more; what changes something gets a minute and is not repeated (`src/lib/timeout.ts`). It loads by itself when the connection or the app is back.
+  15 seconds and asked once more (the session at the start after 8, and the one in the keychain takes over); what changes something gets a minute and is not repeated (`src/lib/timeout.ts`). It loads by itself when the connection or the app is back.
 - **An old version:** the app sends `x-sepia-app: ios/1.0.0+12` with every call. Below `APP_MIN_VERSION_IOS` or `_ANDROID` the
   API answers 426 and the app shows "Update the app to go on." (`apps/api/src/app-version.ts`, `src/lib/version.ts`).
 - **Home** answers two questions on the first screen: what was done, then what needs you, one line per question. Each opens its
