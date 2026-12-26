@@ -240,7 +240,7 @@ function Tier({ p, price, yearly, cta, mine, first, wide, busy, onPress }: { p: 
         {mine ? <Badge label="Your plan" /> : null}
       </View>
       <View style={{ gap: space.sm, paddingTop: space.md }}>
-        {price ? <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 10 }} accessible accessibilityLabel={yearly ? `${price} per year` : price}>
+        {price ? <View style={{ flexDirection: 'row', flexWrap: web ? undefined : 'wrap', alignItems: 'baseline', columnGap: 10 }} accessible accessibilityLabel={yearly ? `${price} per year` : price}>
           <Text variant="number" style={{ fontSize: 60, lineHeight: 62, letterSpacing: -2.6 }}>
             {price}
           </Text>

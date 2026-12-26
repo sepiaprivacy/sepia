@@ -193,7 +193,7 @@ function Count({ label, value, first }: { label: string; value: number; first?: 
   const { c } = useTheme()
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: space.lg, paddingVertical: 10, borderTopWidth: first ? 0 : 1, borderTopColor: c.line, marginTop: first ? -10 : 0 }}>
-      <Text variant="micro" tone={value ? 'ink' : 'muted'} style={{ lineHeight: 19 }}>
+      <Text variant="micro" tone={value ? 'ink' : 'muted'} style={{ flexShrink: 1, lineHeight: 19 }}>
         {label}
       </Text>
       <Text variant="mono" tone={value ? 'ink' : 'muted'}>

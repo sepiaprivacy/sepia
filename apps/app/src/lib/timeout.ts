@@ -6,6 +6,8 @@
  */
 export const READ_MS = 15_000
 export const WRITE_MS = 60_000
+/** Reading the session at the start. Short, because everything else waits for it, and the one kept in the keychain takes over. */
+export const SESSION_MS = 8_000
 
 export class TooSlow extends Error {
   constructor() {
@@ -31,5 +33,6 @@ export function fetchWithin(ms: number, input: string | URL | Request, init: Req
   return Promise.race([fetch(input, { ...init, signal: stop.signal }), late])
 }
 
-/** The same for Better Auth, which reads the session at the start. */
-export const authFetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> => fetchWithin(READ_MS, input, init)
+/** The same for Better Auth. Asking for a link sends an email, and opening one uses it up: those get the longer limit. */
+export const authFetch = (input: string | URL | Request, init?: RequestInit): Promise<Response> =>
+  fetchWithin(String(input instanceof Request ? input.url : input).includes('/get-session') ? SESSION_MS : WRITE_MS, input, init)

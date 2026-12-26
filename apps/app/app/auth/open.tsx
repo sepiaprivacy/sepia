@@ -24,7 +24,8 @@ const FAILED: Record<SignInFailure, { title: string; lead: string; again: boolea
 export default function OpenSignIn() {
   const params = useLocalSearchParams<{ token?: string; next?: string; ask?: string }>()
   const link: OpenedLink = { token: params.token ?? '', next: params.next && isSafePath(params.next) ? params.next : null, ask: params.ask ?? null }
-  return Platform.OS === 'web' ? <InBrowser {...link} /> : <InApp {...link} />
+  // The next link starts over: it must not be answered by what was decided about the one before it.
+  return Platform.OS === 'web' ? <InBrowser {...link} /> : <InApp key={`${link.token} ${link.ask}`} {...link} />
 }
 
 function InApp({ token, next, ask }: OpenedLink) {

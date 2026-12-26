@@ -14,7 +14,7 @@ vi.mock('../src/auth/client', () => ({ authCookieHeader: async () => 'session=1'
 import { httpApi } from '../src/api/http'
 import { tryAgain } from '../src/api/QueryProvider'
 import { ApiError } from '../src/api/types'
-import { authFetch, fetchWithin, READ_MS, TooSlow, WRITE_MS } from '../src/lib/timeout'
+import { authFetch, fetchWithin, READ_MS, SESSION_MS, TooSlow, WRITE_MS } from '../src/lib/timeout'
 
 /** Ends only when it is told to stop, as a real request does. */
 const never = <T,>(signal?: AbortSignal | null) => new Promise<T>((_, no) => signal?.addEventListener('abort', () => no(new DOMException('stopped', 'AbortError'))))
@@ -65,9 +65,11 @@ describe('a server that never answers', () => {
     for (const status of [401, 404]) expect(times(new ApiError(status, 'x'))).toBe(0)
   })
 
-  it('the session is read with the same limit, whatever signal Better Auth passes, and that signal still stops it', async () => {
+  it('the session is read with a limit of its own, whatever signal Better Auth passes, and that signal still stops it', async () => {
     const url = 'https://api.example.com/api/auth/get-session'
-    expect(await after(READ_MS + 1, authFetch(url, { signal: new AbortController().signal }))).toBeInstanceOf(TooSlow)
+    expect(await after(SESSION_MS + 1, authFetch(url, { signal: new AbortController().signal }))).toBeInstanceOf(TooSlow)
+    // Asking for a link is not given up while the email is on its way out.
+    expect(await after(WRITE_MS - 1, authFetch('https://api.example.com/api/auth/sign-in/magic-link', { method: 'POST' }))).toBe('waiting')
     const own = new AbortController()
     const waiting = fetchWithin(READ_MS, url, { signal: own.signal })
     own.abort()

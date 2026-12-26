@@ -34,7 +34,7 @@ vi.mock('expo-file-system', () => ({
 const { covered } = await import('../src/lib/keyboard')
 const { createEchoes } = await import('../src/lib/typed')
 const { isFreshInstall, markInstalled, secureStore } = await import('../src/lib/secure')
-const { type, uncutLine } = await import('../src/theme/tokens')
+const { type, uncutLine, wordScale } = await import('../src/theme/tokens')
 const { inApp, isOwnPage, TERMS_URL } = await import('../src/lib/links')
 
 beforeEach(() => Object.assign(state, { os: 'ios', files: new Set(), broken: false }))
@@ -68,6 +68,21 @@ describe('a new install', () => {
 
   it('keeps the session on this device only', async () => {
     expect(await secureStore.getItemAsync('x')).toContain('6')
+  })
+})
+
+describe('text at the largest sizes', () => {
+  it('a long word on a line of its own grows only as far as it fits, and ordinary words grow all the way', () => {
+    // An iPhone 17 is 402 points wide, an SE 375.
+    for (const width of [402, 375]) {
+      const scale = wordScale('Is this you on menstoppingviolence.org?', type.bodyStrong.fontSize, 2.2, width)
+      expect(scale).toBeLessThan(1.6)
+      expect('menstoppingviolence.org?'.length * type.bodyStrong.fontSize * 0.54 * scale).toBeLessThan(width - 60)
+      expect(wordScale('Waiting for your answer', type.bodyStrong.fontSize, 2.2, width)).toBe(2.2)
+      expect(wordScale('Your plan', type.title.fontSize, 1.8, width)).toBe(1.8)
+      // Never smaller than drawn.
+      expect(wordScale('x'.repeat(80), type.title.fontSize, 1.8, width)).toBe(1)
+    }
   })
 })
 

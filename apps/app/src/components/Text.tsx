@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
-import { StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
+import { Dimensions, StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native'
 import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
 import { useTheme } from '../theme/ThemeProvider'
-import { familyFor, maxTextScale, MONO_VARIANTS, type, uncutLine, type TypeVariant } from '../theme/tokens'
+import { familyFor, KEEPS_WORDS, maxTextScale, MONO_VARIANTS, type, uncutLine, wordScale, type TypeVariant } from '../theme/tokens'
 
 export type Tone = 'ink' | 'muted' | 'faint' | 'accent' | 'brand' | 'danger' | 'warn' | 'inverse'
 
@@ -30,11 +30,13 @@ export function Text({ variant = 'body', tone = 'ink', color, center, mono, styl
   const uncut = !NATIVE ? null : { lineHeight: uncutLine(flat.fontSize ?? type[variant].fontSize, flat.lineHeight ?? type[variant].lineHeight) }
   // Drawn in capitals, spoken as words (lib/speak.ts).
   const label = NATIVE && variant === 'micro' && !rest.accessibilityLabel ? plain(rest.children) : null
+  const cap = maxFontSizeMultiplier ?? (variant === 'figure' ? 1.2 : variant === 'display' || variant === 'number' ? 1.6 : NATIVE && variant === 'title' ? 1.8 : maxTextScale)
+  const words = NATIVE && KEEPS_WORDS.has(variant) ? plain(rest.children) : null
   return (
     <RNText
       accessibilityLabel={label ? spoken(label) : undefined}
       role={isHeading ? 'heading' : undefined}
-      maxFontSizeMultiplier={maxFontSizeMultiplier ?? (variant === 'figure' ? 1.2 : variant === 'display' || variant === 'number' ? 1.6 : NATIVE && variant === 'title' ? 1.8 : maxTextScale)}
+      maxFontSizeMultiplier={words && cap ? wordScale(words, flat.fontSize ?? type[variant].fontSize, cap, Dimensions.get('window').width, mono ?? MONO_VARIANTS.has(variant)) : cap}
       style={[type[variant], { color: color ?? toneColor }, center && { textAlign: 'center' }, style, { fontFamily, fontWeight: 'normal' }, uncut]}
       {...rest}
     />

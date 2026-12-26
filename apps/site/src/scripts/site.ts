@@ -27,6 +27,11 @@ if (steps || letter || globe) {
 if (document.documentElement.classList.contains('in-app')) {
   for (const a of document.querySelectorAll<HTMLAnchorElement>('main a[href^="/"]')) {
     const to = new URL(a.href)
+    // The terms name the pricing page. In the app it stays a word: its buttons lead to another checkout.
+    if (to.pathname === '/pricing') {
+      a.removeAttribute('href')
+      continue
+    }
     to.searchParams.set('app', '1')
     a.href = to.href
   }

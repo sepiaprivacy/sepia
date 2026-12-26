@@ -56,6 +56,7 @@ describe('the screens and the stores’ rules', () => {
     const site = join(root, '../site/src')
     expect(readFileSync(join(site, 'layouts/Base.astro'), 'utf8')).toMatch(/app=1[^\n]*classList\.add\('in-app'\)/)
     expect(readFileSync(join(site, 'styles/global.css'), 'utf8')).toMatch(/html\.in-app :is\(\.nav, \.ftr, \.cta, \.edge, \.ph__panel\) \{ display: none; \}/)
+    expect(readFileSync(join(site, 'scripts/site.ts'), 'utf8')).toMatch(/to\.pathname === '\/pricing'\) \{\s*a\.removeAttribute\('href'\)/)
     for (const [file, name] of [['Nav', 'nav'], ['Footer', 'ftr'], ['Cta', 'cta']] as const) expect(readFileSync(join(site, `components/${file}.astro`), 'utf8'), file).toMatch(new RegExp(`<(header|footer|section) class="${name}[ "]`))
   })
 
@@ -70,6 +71,8 @@ describe('the screens and the stores’ rules', () => {
   it('no web page writes a sign-in token into an address of our scheme, which any app can claim', () => {
     for (const f of [...screens('app'), ...screens('src')]) expect(read(f), f).not.toMatch(/(sepiaprivacy|\$\{config\.scheme\}):\/\/[^`'"\n]*token/)
     expect(read('app/auth/open.tsx')).not.toMatch(/Linking/)
+    // Two links after each other: each is judged by itself.
+    expect(read('app/auth/open.tsx')).toContain('<InApp key={`${link.token} ${link.ask}`}')
   })
 
   it('no screen types a price for a phone', () => {
