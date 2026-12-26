@@ -22,7 +22,7 @@ export function relative(at: number | null | undefined, now = Date.now()): strin
   if (!at) return '—'
   const diff = at - now
   const abs = Math.abs(diff)
-  const unit = abs < MIN ? null : abs < HOUR ? `${Math.round(abs / MIN)}m` : abs < DAY ? `${Math.round(abs / HOUR)}h` : `${Math.round(abs / DAY)}d`
+  const unit = abs < MIN ? null : abs < 59.5 * MIN ? `${Math.round(abs / MIN)}m` : abs < 23.5 * HOUR ? `${Math.round(abs / HOUR)}h` : `${Math.round(abs / DAY)}d`
   if (!unit) return 'just now'
   return diff > 0 ? `in ${unit}` : `${unit} ago`
 }

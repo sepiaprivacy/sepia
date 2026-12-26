@@ -29,6 +29,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   opens with a key instead of an emailed link, holds made-up data, and can send, spend and reach nothing
   ([docs/mobile-release.md](docs/mobile-release.md#reviewer-access)).
 - **Signing says who gets your details.** The authorization page now names the outside AI companies' part and asks for agreement to it.
+- **The phone app is at home on a phone.** Home answers first what was done and what needs you. An answer can be taken back for
+  five seconds. Text at the largest accessibility sizes fits, VoiceOver reads words instead of capitals, and a tap on an alert
+  about a family member opens their profile. The web app is unchanged.
 - **Access codes: a plan free for a set time, with no store.** `pnpm --filter @sepia/api codes create | list | disable |
   revoke`. A person enters the code at sign-up (or opens its link), in setup, on Pricing or on Your plan. Only for a
   service you host for others (`BILLING_MODE=live`); there are no plans when you run Sepia for yourself. New settings:

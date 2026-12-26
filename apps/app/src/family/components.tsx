@@ -2,7 +2,7 @@ import { View } from 'react-native'
 import type { HouseholdMember, HouseholdRole } from '@sepia/contracts'
 import { Text } from '../components/Text'
 import { nf } from '../lib/format'
-import { useTheme } from '../theme/ThemeProvider'
+import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 
 export const ROLE_LABEL: Record<HouseholdRole, string> = { owner: 'Owner', admin: 'Admin', member: 'Member' }
@@ -43,13 +43,14 @@ export function TotalsLine({ totals, who }: { totals: NonNullable<HouseholdMembe
 
 /** One member: the name, and what they are to the household in mono under it. */
 export function MemberIdentity({ m }: { m: HouseholdMember }) {
+  const { large } = useLayout()
   const invited = m.status === 'invited'
   // A plain member is not shown other people's legal names: they see who is in the household by role.
   const name = m.isMe ? `${m.name ?? 'You'} (you)` : invited ? (m.inviteEmail ?? 'Pending invite') : (m.name ?? (m.kind === 'dependent' ? 'A dependent' : m.role === 'owner' ? 'The household owner' : 'A household member'))
   const what = [m.kind === 'dependent' ? 'Dependent' : 'Adult', m.kind === 'adult' && ROLE_LABEL[m.role], invited ? 'Invited' : m.onboardingStep && m.onboardingStep !== 'done' ? 'Setting up' : null].filter(Boolean)
   return (
-    <View style={{ gap: 2, flexGrow: 1, flexShrink: 1, flexBasis: 180 }}>
-      <Text variant="bodyStrong" numberOfLines={1}>
+    <View style={{ gap: 2, flexGrow: 1, flexShrink: 1, flexBasis: large ? '100%' : 180 }}>
+      <Text variant="bodyStrong" numberOfLines={large ? undefined : 1}>
         {name}
       </Text>
       <Text variant="micro" tone="muted">

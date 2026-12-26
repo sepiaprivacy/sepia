@@ -7,6 +7,7 @@ import { COVERAGE_LABEL } from '../../data/brokerFacts'
 import { Cta, Guide, Headline, Lead, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
+import { useLayout } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 
 /** First screen after registration (or after adding a dependent). */
@@ -57,6 +58,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
 
 export function NameScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
+  const { phone, height } = useLayout()
   const [touched, setTouched] = useState(false)
   const name = ctl.data.legalName
   const words = name.trim().split(/\s+/).filter(Boolean)
@@ -83,7 +85,8 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
         autoCapitalize="words"
         autoCorrect={false}
         returnKeyType="next"
-        autoFocus={!name}
+        // On a small phone the keyboard would push the question itself off the screen.
+        autoFocus={!name && !(phone && height < 740)}
         error={error}
         help="Include any middle name used on official documents."
       />

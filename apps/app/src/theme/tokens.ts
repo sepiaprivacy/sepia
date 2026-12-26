@@ -159,6 +159,11 @@ export function familyFor(weight: string | number | undefined, mono = false): st
   return fonts.regular
 }
 
+/** How far text follows the system's text size: past this a word no longer fits on a small phone. */
+export const maxTextScale = 2.2
+/** From here on (iOS "AX1" is 1.6, Android's largest 2) labels and values no longer share a line. */
+export const LARGE_TEXT = 1.5
+
 /** Breakpoints for web and tablets. */
 export const breakpoints = { wide: 900, xwide: 1200 } as const
 export const maxContentWidth = 1120

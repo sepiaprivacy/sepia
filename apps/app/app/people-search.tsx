@@ -8,6 +8,7 @@ import { MOCK_SCREENSHOT } from '../src/api/mock'
 import { useBilling } from '../src/billing/useBilling'
 import { useStanding } from '../src/billing/useStanding'
 import { ApiImage } from '../src/components/ApiImage'
+import { Answered } from '../src/components/dashboard'
 import { LinkRow, useOpenLink } from '../src/components/Linked'
 import { config } from '../src/lib/config'
 import { Screen } from '../src/components/Screen'
@@ -16,6 +17,8 @@ import { InformationLink } from '../src/components/Disclosure'
 import { Actions, Button, Chip, ErrorState, Loading, Meta, Notice, Section, SectionTitle } from '../src/components/ui'
 import { DetailsForm } from '../src/profile/DetailsForm'
 import { haptics } from '../src/lib/haptics'
+import { NATIVE } from '../src/lib/platform'
+import { outbox, Undone, useOutbox } from '../src/lib/undo'
 import { relative, shortDate } from '../src/lib/format'
 import { AUDIT_ONLY_NOTE, auditConfirmedNote, foldListings, listingBadge, listingsNote, optionLabel, optOutNext, siteGone, tooManyMaybes } from '../src/lib/words'
 import { useDependentName } from '../src/profile/ProfileProvider'
@@ -113,7 +116,7 @@ export default function PeopleSearchScreen() {
         <Loading label="Loading your scan" />
       ) : (
         <Screen onRefresh={() => q.refetch()} width="column" topInset={false} title="People-search scan" subtitle={`Sites that publish people’s names, addresses and relatives, searched for ${you}.`}>
-          {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
           {d ? (
             <>
               {noPlan ? (
@@ -308,7 +311,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
   const badge = listingBadge(listing, name)
   const auditOnly = useAuditOnly()
   const answer = useMutation({
-    mutationFn: (isMe: boolean) => api.confirmListing(listing.id, isMe),
+    mutationFn: (isMe: boolean) => outbox.hold(`listing-${listing.id}`, isMe ? LISTING_ANSWERS.yes : LISTING_ANSWERS.no, () => api.confirmListing(listing.id, isMe)),
     onMutate: (isMe) => setPicked(isMe),
     onSuccess: (r) => {
       haptics.success()
@@ -318,6 +321,7 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
     onError: () => setPicked(null),
   })
   const shot = listing.screenshotUrl
+  const held = useOutbox().answers.get(`listing-${listing.id}`)
   return (
     <View style={{ flexDirection: wide ? 'row' : 'column', gap: space.xl }}>
       <View style={{ flex: wide ? 1 : undefined, gap: space.md }}>
@@ -344,9 +348,11 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
         <Text variant="caption" tone="brand" role="link" accessibilityLabel={`Open this listing on ${site.name}`} numberOfLines={1} onPress={() => void openLink(listing.listingUrl)} style={{ textDecorationLine: 'underline', alignSelf: 'flex-start', maxWidth: '100%', paddingVertical: 13, marginVertical: -space.sm }}>
           {listing.listingUrl.replace(/^https:\/\/(www\.)?/, '')}
         </Text>
+        {NATIVE && held !== undefined ? null : (
         <Text variant="callout">
           {auditOnly && listing.status === 'confirmed' ? auditConfirmedNote(site) : `${listing.status === 'confirmed' || listing.status === 'reappeared' ? optOutNext(listing.status, standing) : LISTING_STATUS[listing.status]}${listing.status === 'manual' && listing.needs ? `: ${NEEDS_NOTE[listing.needs]}` : ''}.`}
         </Text>
+        )}
         {listing.status === 'manual' && isAddDetail(listing.needs) ? (
           <Button label={listing.needs === 'birthYear' ? 'Add your birth year' : 'Add your date of birth'} size="sm" onPress={() => onAdd(listing.needs as AddDetail)} style={{ alignSelf: 'flex-start' }} />
         ) : null}
@@ -367,13 +373,14 @@ function Listing({ site, listing, onAdd }: { site: PeopleSearchSiteRow; listing:
             <LinkRow label={`Open ${site.name}'s opt-out page`} url={site.optOutUrl} />
           ) : null
         ) : null}
-        {listing.status === 'found' ? (
+        {NATIVE && held !== undefined ? <Answered id={`listing-${listing.id}`} answer={held} /> : null}
+        {listing.status === 'found' && !(NATIVE && held !== undefined) ? (
           <Actions>
             <Button label={optionLabel(LISTING_ANSWERS.yes, name)} size="sm" loading={answer.isPending && picked === true} disabled={answer.isPending} onPress={() => answer.mutate(true)} />
             <Button label={optionLabel(LISTING_ANSWERS.no, name)} size="sm" variant="secondary" loading={answer.isPending && picked === false} disabled={answer.isPending} onPress={() => answer.mutate(false)} />
           </Actions>
         ) : null}
-        {answer.error ? (
+        {answer.error && !(answer.error instanceof Undone) ? (
           <Text variant="caption" tone="danger" role="alert">
             {answer.error instanceof Error ? answer.error.message : 'Could not send your answer.'}
           </Text>

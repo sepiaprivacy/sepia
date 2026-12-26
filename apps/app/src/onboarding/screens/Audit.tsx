@@ -3,8 +3,9 @@ import { ActivityIndicator, View } from 'react-native'
 import type { Group } from '@sepia/contracts'
 import { usePeopleSearch, type PeopleSearchSiteRow } from '../../api'
 import { Text } from '../../components/Text'
-import { Dot, Notice } from '../../components/ui'
+import { Dot, Notice, PulseDot } from '../../components/ui'
 import { haptics } from '../../lib/haptics'
+import { NATIVE } from '../../lib/platform'
 import { useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 import { Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
@@ -73,7 +74,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
       <View accessibilityLiveRegion="polite" aria-live="polite" style={searched.length ? { borderBottomWidth: 1, borderBottomColor: c.line } : undefined}>
         {!d?.scan ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }} role="progressbar" accessibilityLabel="Starting the search">
-            <ActivityIndicator color={c.brand} />
+            {NATIVE ? <PulseDot /> : <ActivityIndicator color={c.brand} />}
             <Text tone="muted">Starting the search…</Text>
           </View>
         ) : null}

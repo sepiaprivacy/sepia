@@ -13,10 +13,8 @@ vi.mock('react-native', () => ({
 vi.mock('expo-haptics', () => {
   const say = (what: string) => async (kind?: string) => void played.list.push(`${what} ${kind ?? ''}`.trim())
   return {
-    ImpactFeedbackStyle: { Light: 'light', Heavy: 'heavy' },
     NotificationFeedbackType: { Success: 'success', Warning: 'warning' },
-    AndroidHaptics: { Virtual_Key: 'virtual-key', Segment_Tick: 'segment-tick', Confirm: 'confirm', Reject: 'reject', Long_Press: 'long-press' },
-    impactAsync: say('impact'),
+    AndroidHaptics: { Segment_Tick: 'segment-tick', Confirm: 'confirm', Reject: 'reject' },
     selectionAsync: say('selection'),
     notificationAsync: say('notification'),
     performAndroidHapticsAsync: say('android'),
@@ -30,9 +28,9 @@ it('uses what belongs to the phone, and nothing in a browser', () => {
     for (const play of Object.values(haptics)) play()
     return played.list
   }
-  expect(all()).toEqual(['impact light', 'selection', 'notification success', 'notification warning', 'impact heavy'])
+  expect(all()).toEqual(['selection', 'notification success', 'notification warning'])
   played.os = 'android'
-  expect(all()).toEqual(['android virtual-key', 'android segment-tick', 'android confirm', 'android reject', 'android long-press'])
+  expect(all()).toEqual(['android segment-tick', 'android confirm', 'android reject'])
   played.os = 'web'
   expect(all()).toEqual([])
 })

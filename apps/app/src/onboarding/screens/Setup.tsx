@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, View } from 'react-native'
+import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys, useAuthorization } from '../../api'
 import { Disclosure } from '../../components/Disclosure'
 import { SignSheet, useSignature } from '../../components/Signature'
-import { Button, Notice } from '../../components/ui'
+import { Busy, Button, Notice } from '../../components/ui'
 import { EmailList } from '../../profile/EmailList'
 import { Text } from '../../components/Text'
 import { config } from '../../lib/config'
@@ -73,7 +73,6 @@ export function DetailsScreen({ ctl, onDone }: { ctl: OnboardingController; onDo
  * own saved legal name (the API rejects anything else).
  */
 export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
-  const { c } = useTheme()
   const qc = useQueryClient()
   const who = useWho(ctl.data.legalName)
   const doc = useAuthorization()
@@ -126,8 +125,8 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
             : 'I have read this authorization and I sign it electronically.'}
         </SignSheet>
       ) : doc.error ? null : (
-        <View style={{ paddingVertical: space.xl }} role="progressbar" accessibilityLabel="Loading the authorization">
-          <ActivityIndicator color={c.brand} />
+        <View style={{ paddingVertical: space.xl }}>
+          <Busy label="Loading the authorization" />
         </View>
       )}
     </Step>
@@ -180,7 +179,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
                   : `${who.Your} mailbox is not ready yet. Nothing is lost. Try again, or go back a step.`}
             </Lead>
           ) : (
-            <ActivityIndicator color={c.brand} style={{ alignSelf: 'flex-start' }} />
+            <Busy label="This takes a few seconds" />
           )}
         </View>
       </Step>

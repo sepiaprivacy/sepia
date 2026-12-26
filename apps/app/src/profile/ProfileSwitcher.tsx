@@ -3,10 +3,11 @@ import { Pressable, View } from 'react-native'
 import { router } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { HouseholdMember } from '@sepia/contracts'
-import { Overlay } from '../components/Overlay'
+import { BottomSheet } from '../components/Overlay'
 import { Text } from '../components/Text'
 import { ArrowLink, Button, Row } from '../components/ui'
 import { haptics } from '../lib/haptics'
+import { NATIVE } from '../lib/platform'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { memberFirstName, useProfile } from './ProfileProvider'
@@ -40,10 +41,7 @@ export function ProfileSwitcher() {
         role="button"
         accessibilityLabel={`Viewing ${currentName === 'You' ? 'your profile' : `${currentName}'s profile`}. Switch profile`}
         aria-haspopup="dialog"
-        onPress={() => {
-          haptics.tap()
-          setOpen(true)
-        }}
+        onPress={() => setOpen(true)}
         style={({ hovered, pressed }: { pressed: boolean; hovered?: boolean }) => ({
           flexDirection: 'row',
           alignItems: 'center',
@@ -63,12 +61,12 @@ export function ProfileSwitcher() {
           ↓
         </Text>
       </Pressable>
-      <Overlay
+      <BottomSheet
         visible={open}
         onClose={() => setOpen(false)}
         label="Switch profile"
         style={{ justifyContent: wide ? 'center' : 'flex-end' }}
-        boxStyle={{ maxWidth: 480, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, borderBottomLeftRadius: wide ? radius.lg : 0, borderBottomRightRadius: wide ? radius.lg : 0, padding: space.xl, paddingBottom: insets.bottom + space.xl, gap: space.md }}
+        boxStyle={{ ...(NATIVE ? { backgroundColor: c.surface, borderWidth: 1, borderBottomWidth: 0, borderColor: c.line } : null), maxWidth: 480, borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg, borderBottomLeftRadius: wide ? radius.lg : 0, borderBottomRightRadius: wide ? radius.lg : 0, padding: space.xl, paddingBottom: insets.bottom + space.xl, gap: space.md }}
       >
         <Text variant="title" style={{ fontSize: 24, lineHeight: 30 }}>
           Whose profile?
@@ -105,7 +103,7 @@ export function ProfileSwitcher() {
             router.push('/family')
           }}
         />
-      </Overlay>
+      </BottomSheet>
     </>
   )
 }

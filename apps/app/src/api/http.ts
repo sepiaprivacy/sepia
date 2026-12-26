@@ -30,13 +30,13 @@ function route(name: RouteName, params: Record<string, string> = {}): { method: 
  * The one place requests are made. Customer routes carry `X-Sepia-Profile` when you are viewing someone else's
  * profile (a dependent you manage); household routes act on the user and never carry it.
  */
-async function call<T>(name: RouteName, opts: { params?: Record<string, string>; body?: unknown } = {}): Promise<T> {
+async function call<T>(name: RouteName, opts: { params?: Record<string, string>; body?: unknown; /** Ask for this profile (null: one's own) instead of the open one. */ profile?: string | null } = {}): Promise<T> {
   const { method, path } = route(name, opts.params)
   const headers: Record<string, string> = { accept: 'application/json', ...appHeaders, ...selfAuth() }
   if (opts.body !== undefined) headers['content-type'] = 'application/json'
   const cookie = await authCookieHeader()
   if (cookie) headers.cookie = cookie
-  const profile = getActiveProfile()
+  const profile = opts.profile === undefined ? getActiveProfile() : opts.profile
   if (profile && !HOUSEHOLD_ROUTE_NAMES.has(name)) headers[PROFILE_HEADER] = profile
   let res: Response
   try {
@@ -177,7 +177,7 @@ export const httpApi: Api = {
   firstLetters: () => call<FirstLetters>('firstLetters'),
   messages: () => call<MessageRow[]>('messages'),
   message: (id) => call<MessageDetail>('message', { params: { id } }),
-  task: (id) => call<Task>('task', { params: { id } }),
+  task: (id, profile) => call<Task>('task', { params: { id }, profile }),
   setNotifications: (email) => call<Me>('notifications', { body: { email } }),
   sessions: () => call<SessionRow[]>('sessions'),
   signOutEverywhere: () => call<{ ok: true; ended: number }>('signOutEverywhere'),

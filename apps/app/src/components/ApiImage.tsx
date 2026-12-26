@@ -57,5 +57,5 @@ export function ApiImage({ path, fallback, style, accessibilityLabel }: { path: 
     )
   }
   // Height comes from the caller's aspect ratio: on web a bundled image would bring its own.
-  return <Image source={source} style={[{ height: 'auto' }, style]} resizeMode="contain" accessibilityLabel={accessibilityLabel} />
+  return <Image source={source} style={[{ height: 'auto' }, style]} resizeMode="contain" accessibilityLabel={accessibilityLabel} {...(Platform.OS === 'web' ? null : { accessible: true, role: 'img' as const, onError: () => setFailed(true) })} />
 }

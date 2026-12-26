@@ -2,11 +2,13 @@ import { useEffect, useState } from 'react'
 import { Platform, View } from 'react-native'
 import { Stack } from 'expo-router/stack'
 import { router, useSegments } from 'expo-router'
+import { useReducedMotion } from 'react-native-reanimated'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { NavigationBar } from 'expo-navigation-bar'
 import * as Notifications from 'expo-notifications'
 import * as SplashScreen from 'expo-splash-screen'
 import * as SystemUI from 'expo-system-ui'
+import { api } from '../src/api'
 import { QueryProvider } from '../src/api/QueryProvider'
 import { forgetEarlierInstall, SessionProvider, useSession } from '../src/auth/session'
 import { CodeSync } from '../src/auth/CodeSync'
@@ -20,7 +22,8 @@ import { clearExports } from '../src/lib/files'
 import { barButtons } from '../src/lib/bars'
 import { alertPath, configureForegroundNotifications, refreshPush } from '../src/lib/push'
 import { isFreshInstall, markInstalled } from '../src/lib/secure'
-import { ProfileProvider } from '../src/profile/ProfileProvider'
+import { profileOf } from '../src/lib/alert-target'
+import { ProfileProvider, useProfile } from '../src/profile/ProfileProvider'
 import { useAppFonts } from '../src/theme/fonts'
 import { ThemeProvider, useLayout, useTheme } from '../src/theme/ThemeProvider'
 
@@ -31,12 +34,15 @@ clearExports()
 /** Pages that belong to the signed-in app: on wide screens they share the navigation rail. */
 const IN_APP = new Set(['(tabs)', 'request', 'people-search', 'your-information', 'task', 'mailbox', 'message', 'authorization', 'edit-profile', 'plan', 'help', 'family', 'delete-account'])
 /** Pages opened from another one: a way back over them. */
-const back = (title: string) => ({ headerShown: true, title, header: () => <BackBar /> })
+const backTo = (title: string) => ({ headerShown: true, title, header: (p: { options: { title?: string; headerShadowVisible?: boolean } }) => <BackBar title={p.options.title} past={p.options.headerShadowVisible === true} /> })
 
 function Navigator() {
   const { c } = useTheme()
   const session = useSession()
   const { wide } = useLayout()
+  // With "Reduce Motion" on, pages change by a short fade on a phone; a system slide is what that setting is about.
+  const still = useReducedMotion() && Platform.OS !== 'web'
+  const back = (title: string, animation?: 'slide_from_right' | 'slide_from_bottom') => ({ ...backTo(title), ...(still ? { animation: 'fade' as const } : animation ? { animation } : null) })
   const segment: string = useSegments()[0] ?? ''
   // `none` is self mode, which has no sign-in. Pricing is public, and part of the app once you are signed in.
   const inside = session.status === 'signedIn' || session.status === 'none'
@@ -62,8 +68,8 @@ function Navigator() {
             <Stack.Screen name="invite" options={{ animation: 'fade', title: 'Invite' }} />
             <Stack.Screen name="onboarding" options={{ animation: 'fade', gestureEnabled: false }} />
             <Stack.Screen name="pricing" options={{ animation: 'fade', title: 'Pricing' }} />
-            <Stack.Screen name="family" options={{ ...back('Family'), animation: 'slide_from_right' }} />
-            <Stack.Screen name="delete-account" options={{ ...back('Delete'), animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="family" options={back('Family', 'slide_from_right')} />
+            <Stack.Screen name="delete-account" options={back('Delete', 'slide_from_bottom')} />
             <Stack.Screen name="goodbye" options={{ animation: 'fade', gestureEnabled: false }} />
             <Stack.Screen name="auth/callback" options={{ animation: 'fade' }} />
             <Stack.Screen name="auth/open" options={{ animation: 'fade', title: 'Sign in' }} />
@@ -76,7 +82,7 @@ function Navigator() {
             <Stack.Screen name="message/[id]" options={back('Message')} />
             <Stack.Screen name="authorization" options={back('Authorization')} />
             <Stack.Screen name="edit-profile" options={back('Edit details')} />
-            <Stack.Screen name="plan" options={{ ...back('Plan'), animation: 'slide_from_right' }} />
+            <Stack.Screen name="plan" options={back('Plan', 'slide_from_right')} />
             <Stack.Screen name="help" options={back('Help')} />
             <Stack.Screen name="email-confirmed" options={{ animation: 'fade', title: 'Email confirmed' }} />
             <Stack.Screen name="shared" options={{ animation: 'fade', title: 'Sepia Privacy' }} />
@@ -89,17 +95,30 @@ function Navigator() {
 }
 
 /**
- * Tapping an alert opens the card it is about, also when the tap is what started the app. The alert itself carries ids
- * only, never words about the person. Waits until it is known who is signed in: before that there is nothing to open.
+ * Tapping an alert opens the card it is about, also when the tap is what started the app, and first the profile the card
+ * belongs to (lib/alert-target.ts). The alert itself carries ids only, never words about the person. Waits until it is
+ * known who is signed in and whom they manage: before that there is nothing to open.
  */
 function AlertTaps() {
   const { status } = useSession()
+  const { household, manageable, activeId, switchTo } = useProfile()
   const last = Notifications.useLastNotificationResponse()
+  const known = status === 'none' || (status === 'signedIn' && household !== undefined)
   useEffect(() => {
-    if (!last || (status !== 'signedIn' && status !== 'none')) return
+    if (!last || !known) return
     Notifications.clearLastNotificationResponse()
-    router.push(alertPath(last.notification.request.content.data) as never)
-  }, [last, status])
+    const data = last.notification.request.content.data
+    const path = alertPath(data)
+    void (async () => {
+      const mine = manageable.map((m) => (m.isMe ? null : m.profileId))
+      if (path.startsWith('/task/') && mine.some((id) => id !== activeId)) {
+        const whose = await profileOf(activeId, [null, ...mine], (id) => api.task(path.slice('/task/'.length), id).then(() => true))
+        if (whose !== undefined) await switchTo(whose)
+      }
+      router.push(path as never)
+    })()
+    // Once per tap: what changes while the card is looked for must not open it again.
+  }, [last, known])
   return null
 }
 

@@ -505,9 +505,9 @@ function myMember(): MockMember | null {
 const canAdmin = (m: MockMember | null) => !!m && (m.role === 'owner' || m.role === 'admin')
 
 /** The profile this request acts on: yours, or the X-Sepia-Profile one if you may act on it. */
-function current(): { id: string; p: ProfileState } {
+function current(asked?: string | null): { id: string; p: ProfileState } {
   requireUser()
-  const header = getActiveProfile()
+  const header = asked === undefined ? getActiveProfile() : asked
   if (!header || header === MOCK_ME) return { id: MOCK_ME, p: ensureOwnProfile(state.signedInEmail) }
   if (!needsSignIn) throw new ApiError(404, 'Not available in self mode', 'not_available_in_self_mode')
   const target = state.household?.members.find((m) => m.profileId === header)
@@ -1069,10 +1069,10 @@ export const mockApi: Api = {
     await save()
     return requestOf(ref)
   },
-  async task(id) {
+  async task(id, profile) {
     await load()
     await wait(150)
-    const { p } = current()
+    const { p } = current(profile)
     const c = p.customer
     const all = [...(c.firstLettersApprovedAt ? fixture(c).tasks : []), ...mockPeopleSearchTasks(c.firstLettersApprovedAt)]
     const t = all.find((x) => x.id === id)

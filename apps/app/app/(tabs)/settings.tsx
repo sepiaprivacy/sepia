@@ -20,6 +20,7 @@ import { Button, Loading, Notice, Row, Rows, Section, Segmented, Toggle } from '
 import { config, familiesEnabled } from '../../src/lib/config'
 import { longDate, noLettersEmailWarning } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
+import { NATIVE } from '../../src/lib/platform'
 import { disablePush, enablePush, pushAvailable, pushStatus } from '../../src/lib/push'
 import { kv } from '../../src/lib/storage'
 import { agentStanding, AUDIT_ONLY_NOTE, householdLine, progressEmails } from '../../src/lib/words'
@@ -73,7 +74,7 @@ export default function Settings() {
   const whose = viewingName ? `${viewingName}'s` : 'your'
   const place = [customer?.city, law ? `${placeFor(customer?.jurisdiction, customer?.region)?.label ?? law.place} · ${law.binding ? law.short : 'no privacy law on file'}` : null].filter(Boolean).join(' · ')
   return (
-    <Screen title="Settings" width="column" top={<ViewingBanner />}>
+    <Screen title="Settings" width="column" top={<ViewingBanner />} onRefresh={NATIVE ? () => Promise.all([me.refetch(), dash.refetch(), qc.invalidateQueries({ queryKey: queryKeys.sessions }), qc.invalidateQueries({ queryKey: ['push-status'] })]) : undefined}>
       <Section title={viewingName ? `${viewingName}'s profile` : 'You'}>
         <Rows>
           <Row label={customer?.legalName ?? 'No name yet'} detail={place || undefined} value={customer?.legalName ? 'Edit' : undefined} accessibilityLabel="Edit name or place" onPress={customer?.legalName ? () => router.push('/edit-profile') : undefined} />

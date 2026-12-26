@@ -17,6 +17,7 @@ import { rules } from '../src/billing/rules'
 import { useBilling } from '../src/billing/useBilling'
 import { longDate, shortDate } from '../src/lib/format'
 import { haptics } from '../src/lib/haptics'
+import { NATIVE } from '../src/lib/platform'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
@@ -43,7 +44,7 @@ export default function Family() {
       subtitle={h ? `Sepia Family. ${h.members.length} of ${h.seats} ${h.seats === 1 ? 'seat' : 'seats'} used.` : 'Protect up to 4 people under one plan.'}
       onRefresh={() => q.refetch()}
     >
-      {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+      {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
       {params.purged ? <Notice>{params.purged}'s data is permanently deleted from Sepia, and their mailbox is closed.</Notice> : null}
       {params.joined && h ? <Notice>You've joined {h.name}. Your own letters, replies and emails stay private to you.</Notice> : null}
       {h ? <HouseholdView h={h} /> : !q.error ? <CreateHousehold autoFocus={!!params.create} /> : null}
@@ -389,12 +390,14 @@ function AddDependent({ ownProfileReady, onDone }: { ownProfileReady: boolean; o
   const [legalName, setLegalName] = useState('')
   const [relationship, setRelationship] = useState<'child' | 'managed_adult'>('child')
   const [attest, setAttest] = useState(false)
+  const [added, setAdded] = useState<string | null>(null)
   const add = useMutation({
     // The words shown below are the same ones the API stores (one text, in @sepia/contracts). The version goes along,
     // so the API can refuse a page that showed older words.
     mutationFn: () => api.addDependent({ legalName: legalName.trim().replace(/\s+/g, ' '), relationship, attest: true, statementVersion: ATTESTATION_VERSION }),
     onSuccess: (h) => {
       haptics.success()
+      setAdded(legalName.trim().split(/\s+/)[0] ?? null)
       setLegalName('')
       setAttest(false)
       onDone(h)
@@ -426,6 +429,12 @@ function AddDependent({ ownProfileReady, onDone }: { ownProfileReady: boolean; o
         <Text variant="callout">{statement}</Text>
       </Checkbox>
       <Button label="Add dependent" disabled={!valid || !ownProfileReady} loading={add.isPending} onPress={() => add.mutate()} style={{ alignSelf: 'flex-start' }} />
+      {/* On a phone the list of people is far above this button. */}
+      {NATIVE && added && !legalName ? (
+        <Text variant="callout" accessibilityLiveRegion="polite">
+          {added} is added. Go to the top of this page and choose “Set up” beside the name.
+        </Text>
+      ) : null}
     </Section>
   )
 }
