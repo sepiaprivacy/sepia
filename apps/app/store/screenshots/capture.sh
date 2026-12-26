@@ -21,5 +21,4 @@ while kill -0 "$run" 2>/dev/null; do
   done
 done
 wait "$run" || { grep -E 'error:|never showed|nothing to tap|no field' "$work/test.log" | cut -c1-400 | head -n 10 >&2; echo "Everything it said: $work/test.log" >&2; exit 1; }
-grep SCRAMBLED "$work/test.log" || true
 echo "Captured into $out"

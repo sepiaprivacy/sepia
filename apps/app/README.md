@@ -244,7 +244,8 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
   (`src/lib/back.ts`), never `BackHandler`: a page under another one must not answer.
 - **Android's three buttons** lie over the app and have no colour of their own, so the app says how they are drawn
   (`src/lib/bars.ts`).
-- **Text fields:** use `Input` (or `Field`, `SignatureLine`), never `TextInput`. See the comment there.
+- **Text fields:** use `Input` (or `Field`, `SignatureLine`), never `TextInput`. See the comment there. On an iPhone the native half
+  of it is `modules/caret`, the app's only native code of its own. Read `Caret.m` when React Native changes.
 - **Scrolling pages:** `Screen` or `PageScroll` inside a `KeyboardSafe`. They give the field somebody types in room for its help
   line, put the title into the bar once it has scrolled away, and go back to the top when the open tab is pressed again.
 - **Dialogs:** use `useConfirm`, `Overlay` or `BottomSheet`: a pressable around a dialog hides its buttons from VoiceOver.

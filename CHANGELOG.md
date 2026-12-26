@@ -29,6 +29,8 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   opens with a key instead of an emailed link, holds made-up data, and can send, spend and reach nothing
   ([docs/mobile-release.md](docs/mobile-release.md#reviewer-access)).
 - **Signing says who gets your details.** The authorization page now names the outside AI companies' part and asks for agreement to it.
+- **Letters stay in the order they were typed on an iPhone.** Typing fast could put the caret back behind the first letter, a fault
+  in React Native. The app has a small native fix for it (`apps/app/modules/caret`).
 - **The phone app is at home on a phone.** Home answers first what was done and what needs you. An answer can be taken back for
   five seconds. Text at the largest accessibility sizes fits, VoiceOver reads words instead of capitals, and a tap on an alert
   about a family member opens their profile. The web app is unchanged.

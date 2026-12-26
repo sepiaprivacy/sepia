@@ -121,16 +121,10 @@ final class Capture: XCTestCase {
   private func type(_ value: String, into label: String) {
     let field = app.textFields[label]
     XCTAssertTrue(field.waitForExistence(timeout: 45), "no field called \(label)\n\(app.debugDescription)")
-    // A robot types faster than anybody, and on a busy computer the first letters have come out in the wrong order. That is
-    // said in the log, not hidden, and tried again at the speed of a person.
-    for pause in [0.0, 0.12, 0.25] {
-      field.tap()
-      if pause > 0, let shown = field.value as? String { field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: shown.count)) }
-      if pause == 0 { field.typeText(value) } else { for c in value { field.typeText(String(c)); Thread.sleep(forTimeInterval: pause) } }
-      if (field.value as? String) == value { return }
-      print("SCRAMBLED \(label): \(field.value ?? "")")
-    }
-    XCTFail("\(label) never held what was typed")
+    // All at once, faster than anybody types. A letter in the wrong place is a fault of the app (modules/caret), not of the test.
+    field.tap()
+    field.typeText(value)
+    XCTAssertEqual(field.value as? String, value, "\(label) does not hold what was typed")
   }
 
   private func shoot(_ name: String) {

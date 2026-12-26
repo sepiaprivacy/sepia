@@ -11,7 +11,7 @@ type Handle = ComponentRef<typeof TextInput>
  * Every text field of the app. Used like React Native's own, with `value` and `onChangeText`. The difference is on phones:
  * there the field keeps its own text while somebody types, and is written to only when the app changes the value.
  * Written back after every key, it put letters in the wrong place for a fast typist ("Robn Nativei", React Native 0.88
- * on iOS), and a legal name goes into letters as it stands here.
+ * on iOS), and a legal name goes into letters as it stands here. The other half of that fault is native: modules/caret.
  */
 export const Input = forwardRef<Handle, TextInputProps>(function Input(props, ref) {
   return Platform.OS === 'web' ? <TextInput ref={ref} {...props} /> : <OwnText ref={ref} {...props} />

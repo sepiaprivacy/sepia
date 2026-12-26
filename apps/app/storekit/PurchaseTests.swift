@@ -120,13 +120,8 @@ final class PurchaseTests: XCTestCase {
     let email = "\(who)-\(Int(Date().timeIntervalSince1970))@example.com"
     let field = app.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 90))
-    // React Native puts the caret back behind the first key when it draws again, and a machine types faster than that:
-    // the letters in between would land at the end of the field. A person's do not.
     field.tap()
-    Thread.sleep(forTimeInterval: 2)
-    field.typeText(String(email.prefix(1)))
-    Thread.sleep(forTimeInterval: 1.5)
-    field.typeText(String(email.dropFirst()))
+    field.typeText(email)
     XCTAssertEqual(field.value as? String, email)
     press("Create my account")
     see("Check your inbox")
