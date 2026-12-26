@@ -51,8 +51,31 @@ generated project.
 Expo SDK 58 asks for [Xcode 26.4 or newer](https://docs.expo.dev/versions/v58.0.0/). With 26.2 or 26.3 the script rewrites
 one line of `expo-modules-jsi` in `node_modules`, says so, and the result is for this simulator only.
 
-A throwaway API for it, with its own database, email in Mailpit (`http://localhost:8025`) and a stand-in for the browser
-service, so that nothing reaches a broker, a people-search site or a model:
+### The Android app on an emulator
+
+`.github/workflows/mobile.yml` does this on every pull request that touches the app, on GitHub's runners: it builds the
+release APK, looks into it, and lets a made-up person use it on an Android 16 emulator, against the API of the same
+checkout. Its artifact has a screenshot of every step. To do the same on a computer with Java 17 and an Android SDK:
+
+```sh
+apps/app/scripts/android-apk.sh --abi arm64-v8a --out /tmp/apk --check    # release build, signed with a throwaway key
+adb install /tmp/apk/sepia.apk && adb reverse tcp:8797 tcp:8797           # "localhost" on the phone is this computer
+node apps/app/scripts/android-flow.mjs --code SEPIA-… --shots /tmp/shots  # the code local-stack printed (below)
+```
+
+- **What the app may do** is in `scripts/android-permissions.json`, each permission with its reason. Everything else that
+  libraries ask for is blocked in `app.json` (`blockedPermissions`). `scripts/check-apk.mjs` compares the built app with the
+  list, so an update that adds one stops the pull request. It also stops at a target or billing version Google Play no
+  longer takes: look at its `PLAY` line each summer, when Google raises them.
+- **`plugins/android.js`** sets what `app.json` has no setting for: no copy of the app's data in a backup or on the next phone,
+  no unencrypted call (except to an API on this computer, which a store build refuses), no contact with Firebase before alerts
+  are turned on, and our accent for the text cursor.
+- **Versions:** Android 7 (API 24) and newer. Target API 36 and Play Billing 9 come with Expo SDK 58 and `react-native-purchases`.
+
+### A throwaway API
+
+For a simulator or an emulator: the real API with its own database, email in Mailpit (`http://localhost:8025`) and a stand-in
+for the browser service, so that nothing reaches a broker, a people-search site or a model:
 
 ```sh
 export DATABASE_URL=postgres://…@127.0.0.1:55432/postgres    # any Postgres on this computer
@@ -213,13 +236,19 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
 - **Keyboard:** `KeyboardSafe` keeps a page and the button at its foot above the keyboard, and `keyboardScroll` lets a drag
   put it away. `Screen`, `AuthShell` and the setup steps have both. React Native's `KeyboardAvoidingView` measures from the
   parent and leaves the button covered under a header.
+- **Android's back** button and gesture do what the page's own way back does. A page with something else to say uses `useBack`
+  (`src/lib/back.ts`), never `BackHandler`: a page under another one must not answer.
+- **Android's three buttons** lie over the app and have no colour of their own, so the app says how they are drawn
+  (`src/lib/bars.ts`).
 - **Text fields:** use `Input` (or `Field`, `SignatureLine`), never `TextInput`. See the comment there.
 - **Dialogs:** use `useConfirm` or `Overlay`: a pressable around a dialog hides its buttons from VoiceOver.
 - **Links:** our own pages open over the app; anybody else's in the phone's browser, after saying where they lead.
 - **Without a connection** a page says so and offers to try again. It loads by itself when the connection or the app is back.
 - **An old version:** the app sends `x-sepia-app: ios/1.0.0+12` with every call. Below `APP_MIN_VERSION_IOS` or `_ANDROID` the
   API answers 426 and the app shows "Update the app to go on." (`apps/api/src/app-version.ts`, `src/lib/version.ts`).
-- **Alerts** are asked for in two places only, the end of setup and Settings, each after saying what they are.
+- **Alerts** are asked for in two places only, the end of setup and Settings, each after saying what they are. On Android they
+  also need Firebase's settings in the build ("Store builds"), and stay off until the person turns them on, also before
+  Android 13, where the system allows them from the start.
 - **Exports** are deleted from the phone when the share sheet closes.
 
 ## Store builds
@@ -239,7 +268,11 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
   | `EAS_PROJECT_ID` | every EAS build, and alerts. `eas init` prints it. Also `export` it in the shell that runs `eas` |
   | `EXPO_PUBLIC_REVENUECAT_IOS_KEY`, `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | buying a plan. Without a key nothing is for sale in that app |
 
-  Both are readable in the app, so "plain text" is right for them. Never put a secret here.
+  These are readable in the app, so "plain text" is right for them. Never put a secret here.
+- **Alerts on Android** go through Firebase. Make a Firebase project with an Android app `com.sepiaprivacy.app` (no Analytics),
+  give its `google-services.json` to EAS as a **file** variable named `GOOGLE_SERVICES_JSON`, and its service account key to
+  Expo with `eas credentials` ([how](https://docs.expo.dev/push-notifications/fcm-credentials/)). Never in the repo. Without
+  them the Android app is complete and offers no alerts.
 - `app.config.js` stops a `preview` or `production` build that would call anything but an `https` API, or run on fixtures.
 - **Version:** `version` in `app.json` is what people see (`1.0.0`). Raise it by hand for each store release, and it is what
   `APP_MIN_VERSION_*` compares. **Build numbers** are counted by EAS (`appVersionSource: remote`, `autoIncrement`): never put

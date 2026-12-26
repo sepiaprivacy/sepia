@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Pressable, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
 import { AddEmailInput, MARKETING_CONSENT_WORDING } from '@sepia/contracts'
@@ -6,6 +6,7 @@ import { CodeInput } from '../billing/CodeField'
 import { Disclosure } from '../components/Disclosure'
 import { ArrowLink, Button, Checkbox, Field } from '../components/ui'
 import { Text } from '../components/Text'
+import { useBack } from '../lib/back'
 import { config } from '../lib/config'
 import { haptics } from '../lib/haptics'
 import { openOwnPage, PRIVACY_URL, TERMS_URL } from '../lib/links'
@@ -33,6 +34,9 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
   // Opt-in only: unticked until the person ticks it. Kept on the device until the account exists (SignupConsentSync).
   const [updates, setUpdates] = useState(false)
   const [codeOpen, setCodeOpen] = useState(!!code?.open || !!code?.value)
+  const again = useCallback(() => setSent(null), [])
+  // Android's back button on "Check your inbox" leads to the form, not out of the app.
+  useBack(sent ? again : undefined)
   const valid = validEmail(email)
   /** What was chosen on this form waits on the device until the account exists (SignupConsentSync, CodeSync). */
   const remember = async (owner: CodeOwner) => {
@@ -92,7 +96,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
         {config.mock && session.completeMockSignIn ? <Button label="Demo: open the link" size="lg" onPress={() => void session.completeMockSignIn?.(sent)} /> : null}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
           <Button label="Send it again" variant="secondary" loading={busy === 'email'} onPress={() => void send()} />
-          <Button label="Use a different email" variant="ghost" onPress={() => setSent(null)} />
+          <Button label="Use a different email" variant="ghost" onPress={again} />
         </View>
         {error ? (
           <Text variant="callout" tone="danger" role="alert">

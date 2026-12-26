@@ -3,7 +3,7 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ATTESTATION_VERSION } from '@sepia/contracts'
-import { PROFILE_HEADER, type Dashboard, type Household, type Me, type MessageDetail, type MessageRow, type RequestDetail, type SessionRow, type Task } from '@sepia/contracts'
+import { PROFILE_HEADER, PUSH_CHANNEL, type Dashboard, type Household, type Me, type MessageDetail, type MessageRow, type RequestDetail, type SessionRow, type Task } from '@sepia/contracts'
 import { newRequest, transition, type Request } from '@sepia/core'
 import { MAILBOX_PAGE } from '../src/cards.ts'
 import { refreshComplaints } from '../src/complaints.ts'
@@ -251,7 +251,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     pushes.length = 0
     await h.deps.store.addTask(jordan, { ref: null, kind: 'confirm_listing', title: 'Is this you on Spokeo?', body: 'Spokeo lists Jordan Lee, 38 (Oakland, CA). Lists a relative you named (Riley Lee).', options: ["Yes, that's me", 'Not me'] })
     await new Promise((r) => setTimeout(r, 80))
-    expect(pushes).toEqual([{ to: 'ExponentPushToken[jordan-phone]', title: PUSH_TEXT.title, body: PUSH_TEXT.own, sound: 'default', data: expect.objectContaining({ kind: 'confirm_listing' }) }])
+    expect(pushes).toEqual([{ to: 'ExponentPushToken[jordan-phone]', title: PUSH_TEXT.title, body: PUSH_TEXT.own, sound: 'default', channelId: PUSH_CHANNEL, data: expect.objectContaining({ kind: 'confirm_listing' }) }])
     expect(JSON.stringify(pushes)).not.toMatch(/Spokeo|Jordan|Oakland|Riley/)
 
     await h.call('POST', '/api/household', { name: 'Home' })

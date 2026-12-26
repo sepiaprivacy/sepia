@@ -1,0 +1,421 @@
+#!/usr/bin/env node
+// Walks the Android app on a running emulator the way a person would: signs up, reads the emailed link, sets removal up,
+// looks around, goes back with the button and the gesture, and signs out. Every step waits for what a person would see
+// and saves a screenshot. It ends with an error, a screenshot and what was on the screen when something is missing.
+//
+//   node apps/app/scripts/android-flow.mjs --code <access code> [--shots DIR] [--mail http://127.0.0.1:8025]
+//
+// Needs adb with one device, the app installed, and `pnpm --filter @sepia/api local-stack` (it prints the code), with
+// `adb reverse tcp:<port> tcp:<port>` so that "localhost" on the phone is this computer. No test framework: adb, and
+// Android's own uiautomator, which says what is on the screen. Everybody in here is made up.
+
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+
+const APP = 'com.sepiaprivacy.app'
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// ── what is on the screen ──
+
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+const unescapeXml = (s) => s.replace(/&(?:#(\d+)|#x([\da-f]+)|(amp|lt|gt|quot|apos));/gi, (_, dec, hex, name) => (name ? ENTITIES[name] : String.fromCodePoint(dec ? Number(dec) : parseInt(hex, 16))))
+
+/** uiautomator's XML as a list: the words and the label of each view, and where it is. */
+export function parseScreen(xml) {
+  return [...xml.matchAll(/<node\b([^>]*)>/g)].map(([, attrs]) => {
+    const a = Object.fromEntries([...attrs.matchAll(/([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, unescapeXml(v)]))
+    const [left = 0, top = 0, right = 0, bottom = 0] = (a.bounds?.match(/-?\d+/g) ?? []).map(Number)
+    return { text: a.text ?? '', label: a['content-desc'] ?? '', type: a.class ?? '', app: a.package ?? '', clickable: a.clickable === 'true', enabled: a.enabled !== 'false', left, top, right, bottom }
+  })
+}
+
+const norm = (s) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/\s+/g, ' ').trim()
+
+/**
+ * The view a person means by these words: its whole text or label, or with `starts` only how it begins. Buttons are
+ * drawn in capitals, so case does not count. What can be pressed goes before what only says the same.
+ */
+export function findView(views, words, { starts = false, field = false } = {}) {
+  const want = norm(words)
+  const says = (s) => (starts ? norm(s).startsWith(want) : norm(s) === want)
+  const hits = views.filter((v) => v.right > v.left && v.bottom > v.top && (says(v.text) || says(v.label)) && (!field || /EditText/.test(v.type)))
+  return hits.find((v) => v.clickable) ?? hits[0] ?? null
+}
+
+/** For `adb shell input text`: a space is %s, and the phone's shell must not read the rest. */
+export const typed = (text) => `'${text.replaceAll('%', '\\%').replaceAll(' ', '%s').replaceAll("'", `'\\''`)}'`
+
+/** The one-time token in the email the app asked for, and where it goes on to. */
+export function tokenFrom(mail) {
+  return mail.match(/\/auth\/open\?token=([\w%.~-]+)/)?.[1] ?? null
+}
+
+/** The top edge of the keyboard, from `dumpsys window InputMethod`: the part of its window that takes touches. */
+export const keyboardTop = (dump) => {
+  const tops = [...dump.matchAll(/touchable region=SkRegion\(\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)/g)].map((m) => Number(m[2])).filter((top) => top > 0)
+  return tops.length ? Math.min(...tops) : null
+}
+
+/** The app in front, from `dumpsys activity activities`. */
+export const appInFront = (dump) => dump.match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[=:]\s*ActivityRecord\{\S+ \S+ ([\w.]+)\//)?.[1] ?? null
+
+// ── the phone ──
+
+export class Phone {
+  constructor(shots) {
+    this.shots = shots
+    this.n = 0
+    mkdirSync(shots, { recursive: true })
+  }
+  adb(...args) {
+    return execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 64e6, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
+  }
+  sh(command) {
+    return this.adb('shell', command)
+  }
+  /** uiautomator gives up when the screen does not hold still for a moment, so it gets a few tries. */
+  async screen() {
+    for (let i = 0; ; i++) {
+      try {
+        this.sh('rm -f /sdcard/sepia-ui.xml; uiautomator dump /sdcard/sepia-ui.xml >/dev/null 2>&1; test -s /sdcard/sepia-ui.xml')
+        return parseScreen(this.sh('cat /sdcard/sepia-ui.xml'))
+      } catch (e) {
+        if (i >= 5) throw e
+        await sleep(1000)
+      }
+    }
+  }
+  async look(words, { seconds = 40, scroll = false, ...how } = {}) {
+    const until = Date.now() + seconds * 1000
+    let before = ''
+    let down = true
+    for (;;) {
+      const views = await this.screen()
+      const v = findView(views, words, how)
+      if (v) return v
+      if (Date.now() > until) throw new Error(`"${words}" is not on the screen after ${seconds} s`)
+      if (scroll) {
+        // Nothing moved since the last look: that was the end of the page, so look the other way.
+        const now = JSON.stringify(views)
+        if (now === before) down = !down
+        before = now
+        await this.scroll(down)
+      } else await sleep(500)
+    }
+  }
+  async see(words, how) {
+    await this.look(words, how)
+    console.log(`  sees "${words}"`)
+  }
+  async gone(words, seconds = 40) {
+    const until = Date.now() + seconds * 1000
+    while (findView(await this.screen(), words)) if (Date.now() > until) throw new Error(`"${words}" is still on the screen after ${seconds} s`)
+  }
+  size() {
+    const [w, h] = this.sh('wm size').match(/(\d+)x(\d+)/).slice(1).map(Number)
+    return { w, h }
+  }
+  async scroll(down = true) {
+    const { w, h } = this.size()
+    const [from, to] = down ? [0.62, 0.32] : [0.32, 0.62]
+    this.sh(`input swipe ${w >> 1} ${Math.round(h * from)} ${w >> 1} ${Math.round(h * to)} 400`)
+    await sleep(700)
+  }
+  /**
+   * Presses it once it stands still: a page that slides in moves under the finger. uiautomator also lists what is behind
+   * the keyboard, where a tap would type a letter. Then the keyboard is closed first, or with `aboveKeyboard`, for a
+   * button that must never be covered, it is an error.
+   */
+  async tap(words, { aboveKeyboard = false, ...how } = {}) {
+    let v = await this.look(words, how)
+    for (let i = 0; i < 8; i++) {
+      await sleep(250)
+      const again = findView(await this.screen(), words, how)
+      if (again && again.top === v.top && again.left === v.left && again.enabled) break
+      v = again ?? (await this.look(words, how))
+    }
+    const top = this.keyboardOpen() ? (keyboardTop(this.sh('dumpsys window InputMethod')) ?? this.size().h * 0.6) : Infinity
+    if (aboveKeyboard && top === Infinity) throw new Error(`The keyboard is closed, so "${words}" proves nothing`)
+    if ((v.top + v.bottom) / 2 > top) {
+      if (aboveKeyboard) throw new Error(`The keyboard covers "${words}" (the keyboard starts at ${top}, it is at ${v.top} to ${v.bottom})`)
+      await this.hideKeyboard()
+      return this.tap(words, how)
+    }
+    this.sh(`input tap ${(v.left + v.right) >> 1} ${(v.top + v.bottom) >> 1}`)
+    console.log(`  taps "${words}"`)
+  }
+  async type(label, text, how = {}) {
+    const read = async () => findView(await this.screen(), label, { field: true })?.text
+    await this.tap(label, { ...how, field: true })
+    await this.keyboard(true)
+    this.sh(`input text ${typed(text)}`)
+    let got
+    for (let i = 0; i < 10; i++) if ((got = await read()) === text) break
+    if (got !== text) throw new Error(`Typed "${text}" into "${label}" and it says "${got}"`)
+    console.log(`  types into "${label}"`)
+  }
+  keyboardOpen() {
+    return /mInputShown=true/.test(this.sh('dumpsys input_method'))
+  }
+  async keyboard(open) {
+    for (let i = 0; i < 20; i++) {
+      if (this.keyboardOpen() === open) return
+      await sleep(500)
+    }
+    throw new Error(open ? 'The keyboard did not open' : 'The keyboard did not close')
+  }
+  async hideKeyboard() {
+    if (!this.keyboardOpen()) return
+    this.sh('input keyevent KEYCODE_BACK')
+    await this.keyboard(false)
+  }
+  async back() {
+    this.sh('input keyevent KEYCODE_BACK')
+    console.log('  presses back')
+    await sleep(800)
+  }
+  /** From the left edge, held for a moment like a person who looks where it leads. */
+  async swipeBack() {
+    const { w, h } = this.size()
+    this.sh(`input swipe 1 ${h >> 1} ${Math.round(w * 0.6)} ${h >> 1} 500`)
+    console.log('  swipes back')
+    await sleep(800)
+  }
+  open(url) {
+    this.sh(`am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${url}' ${APP}`)
+    console.log(`  opens ${url.replace(/token=.*/, 'token=…')}`)
+  }
+  start() {
+    this.sh(`am start -W -n ${APP}/.MainActivity`)
+  }
+  stop() {
+    this.sh(`am force-stop ${APP}`)
+  }
+  async inFront(app, seconds = 30) {
+    const until = Date.now() + seconds * 1000
+    for (;;) {
+      const now = appInFront(this.sh('dumpsys activity activities'))
+      if (app === APP ? now === APP : now && now !== APP) return
+      if (Date.now() > until) throw new Error(`${now} is in front, not ${app}`)
+      await sleep(500)
+    }
+  }
+  /** How this phone is steered: `threebutton` or `gestural`. */
+  async navigation(kind) {
+    this.sh(`cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.${kind}`)
+    await sleep(3000)
+  }
+  /** "Font size" in the phone's settings. Android starts the page again for it, and the app opens on Home. */
+  async fontScale(scale) {
+    this.sh(`settings put system font_scale ${scale}`)
+    await sleep(3000)
+    this.start()
+  }
+  shot(name) {
+    const file = join(this.shots, `${String(++this.n).padStart(2, '0')}-${name}.png`)
+    writeFileSync(file, execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 64e6, timeout: 60_000 }))
+    console.log(`  [${file}]`)
+  }
+}
+
+// ── the walk ──
+
+/** Mailpit's newest email to this address. */
+async function emailedToken(mail, address) {
+  for (let i = 0; i < 30; i++) {
+    const { messages } = await (await fetch(`${mail}/api/v1/search?query=${encodeURIComponent(`to:"${address}"`)}`)).json()
+    if (messages?.length) {
+      const token = tokenFrom((await (await fetch(`${mail}/api/v1/message/${messages[0].ID}`)).json()).Text)
+      if (token) return token
+    }
+    await sleep(1000)
+  }
+  throw new Error('No sign-in email arrived')
+}
+
+const step = (name) => console.log(`\n${name}`)
+const NAME = 'Casey Example Rivera'
+
+/** @param phone anything with the methods of Phone. */
+export async function walk(phone, { code, mail, email = `casey-${Date.now()}@example.com` }) {
+  step('Create an account, with a code')
+  await phone.see('Create my account', { seconds: 120 })
+  phone.shot('register')
+  await phone.tap('I have a code', { scroll: true })
+  await phone.type('Access code', code)
+  await phone.type('Email', email, { scroll: true })
+  phone.shot('register-keyboard')
+  await phone.hideKeyboard()
+  await phone.tap('Create my account', { scroll: true })
+  await phone.see('Check your inbox.')
+  phone.shot('check-your-inbox')
+  await phone.back()
+  await phone.see('Email', { field: true })
+  await phone.tap('Create my account', { scroll: true })
+  await phone.see('Check your inbox.')
+
+  step('Sign in with the emailed link')
+  phone.open(`sepiaprivacy:///auth/open?token=${await emailedToken(mail, email)}`)
+  await phone.see("Let's begin", { seconds: 60 })
+  phone.shot('welcome')
+
+  step('Name and place')
+  await phone.tap("Let's begin")
+  await phone.type('Full legal name', NAME)
+  phone.shot('name-keyboard')
+  await phone.tap('Continue', { aboveKeyboard: true })
+  await phone.see('Where do you live?')
+  await phone.back()
+  await phone.see('Full legal name', { field: true })
+  await phone.tap('Continue')
+  await phone.type('Search', 'Calif', { scroll: true })
+  await phone.tap('California', { starts: true })
+  await phone.see('Change the place, now California')
+  phone.shot('place')
+  await phone.tap('Continue')
+
+  step('The free audit')
+  await phone.see('Have Sepia remove them', { seconds: 90 })
+  phone.shot('audit')
+  await phone.tap('Have Sepia remove them')
+  await phone.tap('Set it up')
+  await phone.see('Sepia Family is on.', { seconds: 60 })
+  phone.shot('plan')
+  await phone.tap('Set up removal')
+
+  step('Emails, details, signature')
+  await phone.tap(`List ${email}`)
+  await phone.see('Leave out of letters')
+  phone.shot('emails')
+  await phone.tap('Continue')
+  await phone.type('Birth year', '1985', { scroll: true })
+  await phone.hideKeyboard()
+  await phone.tap('Save and continue', { scroll: true })
+  await phone.see('Let your agent act for you.')
+  await phone.type('Type your full legal name to sign', NAME, { scroll: true })
+  phone.shot('sign-keyboard')
+  await phone.tap('I have read this authorization and I sign it electronically.', { scroll: true })
+  await phone.tap('Sign authorization')
+
+  step('First letters')
+  await phone.tap('Show me the first letter', { seconds: 90 })
+  await phone.tap('Looks good')
+  phone.shot('approve')
+  await phone.tap('Approve and send', { starts: true })
+  await phone.see('How you hear from me.')
+  phone.shot('how-you-hear')
+  await phone.tap('Continue')
+  await phone.tap('Set up my family') // what a Family code leads to
+  await phone.see('Household name', { field: true })
+  phone.shot('family')
+  await phone.hideKeyboard()
+  await phone.back() // nothing is before this page: Home, not out of the app
+  await phone.see('Hi, Casey', { seconds: 60 })
+  phone.shot('home')
+
+  step('The listings, with screenshots that need the session')
+  await phone.tap('People-search scan.', { starts: true, scroll: true })
+  await phone.see('Screenshot of the listing on', { starts: true, scroll: true, seconds: 90 })
+  await sleep(2000)
+  phone.shot('listings')
+  await phone.back()
+  await phone.see('Hi, Casey', { scroll: true })
+
+  step('Around the app, and back')
+  await phone.tap('Requests')
+  await phone.see('All, ', { starts: true })
+  phone.shot('requests')
+  await phone.back() // from another tab: Home first, then out of the app
+  await phone.see('Hi, Casey', { scroll: true })
+  await phone.inFront(APP)
+  await phone.back()
+  await phone.inFront('the home screen')
+  phone.start()
+  await phone.see('Settings')
+  await phone.tap('Settings')
+  await phone.tap('Help and contact', { starts: true, scroll: true, seconds: 90 })
+  await phone.see('Back')
+  phone.shot('help')
+
+  step('A dialog closes with back, and the page under it stays')
+  await phone.tap('The source code (MIT).', { starts: true, scroll: true })
+  await phone.see('Open this page?') // never answered: nothing outside is opened
+  phone.shot('dialog')
+  await phone.back()
+  await phone.gone('Open this page?')
+  await phone.see('Back')
+  await phone.back()
+  await phone.see('Settings')
+
+  step('The export goes to the share sheet')
+  await phone.tap('Download my data', { scroll: true, seconds: 90 })
+  await phone.inFront('the share sheet', 60)
+  phone.shot('share-sheet')
+  await phone.back()
+  await phone.inFront(APP)
+
+  step('Dark, large type, and the back gesture')
+  await phone.tap('Dark', { scroll: true, seconds: 90 })
+  phone.shot('settings-dark')
+  await phone.navigation('gestural')
+  await phone.fontScale(1.8)
+  await phone.tap('Home', { seconds: 60 })
+  phone.shot('home-dark-large')
+  await phone.tap('Requests')
+  phone.shot('requests-dark-large')
+  await phone.fontScale(1)
+  await phone.tap('Settings', { seconds: 60 })
+  await phone.tap('Help and contact', { starts: true, scroll: true, seconds: 90 })
+  await phone.see('Back')
+  await phone.swipeBack()
+  await phone.see('Settings')
+  await phone.navigation('threebutton')
+  await phone.see('Settings', { seconds: 60 })
+  phone.shot('three-buttons-dark')
+
+  step('A web address of ours opens the app')
+  phone.open('https://app.sepiaprivacy.com/mailbox')
+  await phone.see('Back')
+  phone.shot('mailbox')
+
+  step('Closed and opened again: still signed in. Then signed out')
+  phone.stop()
+  phone.start()
+  await phone.tap('Settings', { seconds: 90 })
+  await phone.tap('Sign out', { scroll: true, seconds: 90 })
+  await phone.see('Welcome back.', { seconds: 60 })
+  phone.shot('signed-out')
+}
+
+async function main() {
+  const { values } = parseArgs({ options: { code: { type: 'string' }, shots: { type: 'string', default: 'shots' }, mail: { type: 'string', default: 'http://127.0.0.1:8025' } } })
+  if (!values.code) throw new Error('--code is missing: local-stack prints one')
+  const phone = new Phone(values.shots)
+  // A slow emulator's own dialogs ("System UI isn't responding") would cover the app.
+  phone.sh('settings put global hide_error_dialogs 1')
+  // What Android does by itself once the domain names this app's key (docs/deploy.md); the key of a test build it never will.
+  phone.sh(`pm set-app-links-user-selection --user 0 --package ${APP} true app.sepiaprivacy.com`)
+  await phone.navigation('threebutton')
+  phone.adb('logcat', '-c')
+  phone.stop()
+  phone.start()
+  try {
+    await walk(phone, values)
+  } catch (e) {
+    phone.shot('FAILED')
+    const said = (await phone.screen().catch(() => [])).map((v) => v.label || v.text).filter(Boolean)
+    console.error(`\nFAILED: ${e.message}\nIn front: ${appInFront(phone.sh('dumpsys activity activities'))}\nOn the screen:\n  ${[...new Set(said)].join('\n  ')}`)
+    process.exitCode = 1
+  }
+  writeFileSync(join(values.shots, 'logcat.txt'), phone.adb('logcat', '-d'))
+  const crash = phone.adb('logcat', '-b', 'crash', '-d')
+  if (crash.includes(APP)) {
+    console.error(`\nThe app crashed on the way:\n${crash}`)
+    process.exitCode = 1
+  }
+  if (!process.exitCode) console.log('\nAll of it worked.')
+}
+
+if (process.argv[1] && import.meta.filename === process.argv[1]) await main()

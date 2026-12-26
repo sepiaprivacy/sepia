@@ -11,7 +11,7 @@
 // Not until the session runs out: a session lasts a week without use, and the card a customer must answer ("Is this
 // you?", a broker's reply) often comes weeks after they last opened the app. This is the only way they hear of it.
 
-import type { Task } from '@sepia/contracts'
+import { PUSH_CHANNEL, type Task } from '@sepia/contracts'
 import type { AppStore } from '@sepia/db'
 import type { Logger } from './log.ts'
 
@@ -38,7 +38,7 @@ export function createPush(deps: { store: () => AppStore; log: Logger; fetch?: t
         const res = await doFetch(EXPO_PUSH_URL, {
           method: 'POST',
           headers: { 'content-type': 'application/json', accept: 'application/json' },
-          body: JSON.stringify(tokens.map((to) => ({ to, title: PUSH_TEXT.title, body: PUSH_TEXT.operator, sound: 'default' }))),
+          body: JSON.stringify(tokens.map((to) => ({ to, title: PUSH_TEXT.title, body: PUSH_TEXT.operator, sound: 'default', channelId: PUSH_CHANNEL }))),
         })
         return { sent: res.ok ? tokens.length : 0 }
       } catch (err) {
@@ -61,7 +61,7 @@ export function createPush(deps: { store: () => AppStore; log: Logger; fetch?: t
       const tokens = [...found.keys()]
       if (!tokens.length) return { sent: 0 }
       // Ids only in `data`, so a tap can open the right card; the words come from the app after sign-in.
-      const messages = tokens.map((to) => ({ to, title: PUSH_TEXT.title, body: found.get(to) ? PUSH_TEXT.own : PUSH_TEXT.other, sound: 'default', data: { taskId: task.id, ref: task.ref, kind: task.kind } }))
+      const messages = tokens.map((to) => ({ to, title: PUSH_TEXT.title, body: found.get(to) ? PUSH_TEXT.own : PUSH_TEXT.other, sound: 'default', channelId: PUSH_CHANNEL, data: { taskId: task.id, ref: task.ref, kind: task.kind } }))
       try {
         const res = await doFetch(EXPO_PUSH_URL, {
           method: 'POST',

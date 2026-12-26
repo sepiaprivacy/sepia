@@ -1284,6 +1284,9 @@ export const APP_ROUTES = {
   appStatus: 'GET /api/app/status', // APP_HEADER -> AppStatus (public)
 } as const
 
+/** Android: the channel every alert is filed under. The API names it in a push, the app makes it on the phone. */
+export const PUSH_CHANNEL = 'default'
+
 /**
  * Pages a phone opens in the installed app when their web address is tapped (universal links, App Links). The rest stay
  * in the browser: `/auth/callback` finishes a sign-in that began there, and `/email-confirmed` and `/shared` are often
