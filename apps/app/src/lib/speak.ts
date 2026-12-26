@@ -8,5 +8,7 @@ export function spoken(text: string): string {
     .replace(/\b(\d+)([mhd])\b/g, (_, n: string, u: keyof typeof unit) => `${n} ${unit[u]}${n === '1' ? '' : 's'}`)
     .replace(/\s*[→←↓↑]\s*/g, ' ')
     .replace(/\s+·\s+/g, ', ')
+    // A sentence that ends in "LLC." or a question mark needs no second stop before the next one.
+    .replace(/([.?!])\.(?=\s|$)/g, '$1')
     .trim()
 }

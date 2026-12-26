@@ -27,8 +27,9 @@ final class Capture: XCTestCase {
 
     go("home")
     see("Hi, Jordan")
-    // As far as the second card's buttons, so that both cards are on the screen.
-    scroll(to: app.buttons["Not me"])
+    // Home names each question in one line; its page has the choices and what follows from them.
+    tapStarting("Is this you on")
+    see("Not me")
     shoot("question")
 
     go("requests")

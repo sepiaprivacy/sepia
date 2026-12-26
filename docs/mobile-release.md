@@ -77,7 +77,10 @@ npx eas-cli@latest build --profile production --platform all
   *app signing key* from Play Console → App integrity, not the upload key. Phones read them when the app is installed
   ([deploy.md](deploy.md) "The phone apps"). Then check, from outside:
   `curl -s https://app.sepiaprivacy.com/.well-known/apple-app-site-association` and `…/assetlinks.json`.
-- Alerts: EAS makes Apple's push key. Google needs the Firebase key uploaded with `eas credentials`.
+- Alerts: EAS makes Apple's push key. Android needs a Firebase project: its settings file in EAS as `GOOGLE_SERVICES_JSON` and its key uploaded with
+  `eas credentials` ([apps/app/README.md](../apps/app/README.md) "Store builds"). Without them the Android app offers no alerts.
+- Purchases: the two public RevenueCat keys go into the same EAS environments ([billing.md](billing.md#the-way-to-live), step 6). A build without one sells nothing.
+- Before any Android build for people: `.github/workflows/mobile.yml` is green. It builds the release app and walks through it on an emulator, with no account.
 
 ## 5. Test on real phones
 

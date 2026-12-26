@@ -76,13 +76,26 @@ data="$HOME/Library/Developer/CoreSimulator/Devices/$udid/data"
 sim="$(pgrep -f "launchd_sim .*$udid" | head -n1)"
 : > "$work/test.log"
 app="$APP/ios/build/sim/Build/Products/Release-iphonesimulator/Sepia.app"
+# Where the simulator's store reads test plans. A new simulator makes the folder's container a moment after its store first
+# starts, and has no Octane in it yet: the test makes that one.
+store_folder() {
+  local d
+  for _ in $(seq 1 30); do
+    for d in "$data"/Containers/Shared/AppGroup/*; do
+      [ "$(plutil -extract MCMMetadataIdentifier raw "$d/.com.apple.mobile_container_manager.metadata.plist" 2>/dev/null)" != group.com.apple.storekit ] || { echo "$d"; return; }
+    done
+    sleep 1
+  done
+  echo "This simulator's store has no folder: $data" >&2
+  return 1
+}
 for test in ${only:-$(sed -n 's/^  func \(test[A-Za-z]*\)().*/\1/p' "$APP/storekit/PurchaseTests.swift")}; do
   xcrun simctl uninstall "$udid" com.sepiaprivacy.app || true
   xcrun simctl spawn "$udid" launchctl kickstart -k user/foreground/com.apple.storekitd >/dev/null 2>&1 || true
   [ -z "$sim" ] || pkill -P "$sim" -f ASOctaneSupportXPCService || true
   rm -f "$data"/Containers/Data/System/*/Documents/Persistence/store.db*
   xcrun simctl install "$udid" "$app"
-  plans="$(ls -d "$data"/Containers/Shared/AppGroup/*/Documents/Persistence/Octane | head -n1)/com.sepiaprivacy.app"
+  plans="$(store_folder)/Documents/Persistence/Octane/com.sepiaprivacy.app"
   SIMCTL_CHILD_API="$api" SIMCTL_CHILD_STORE="$store" SIMCTL_CHILD_SHOTS="$shots" SIMCTL_CHILD_ONLY="$test" SIMCTL_CHILD_PLANS="$plans" SIMCTL_CHILD_CODE="$today" \
     xcrun simctl launch --console --terminate-running-process "$udid" com.sepiaprivacy.app.storetest.xctrunner > "$work/$test.log" 2>&1 || true
   cat "$work/$test.log" >> "$work/test.log"

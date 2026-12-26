@@ -10,7 +10,7 @@ on:
   pull_request:
     paths:
       - "apps/app/**"
-      - "apps/api/scripts/local-stack.ts"
+      - "apps/api/scripts/**"
       - "packages/brand/**"
       - "packages/contracts/**"
       - "packages/core/**"
@@ -59,7 +59,7 @@ jobs:
           node-version: 22.23.4
 
       - name: shellcheck
-        run: shellcheck apps/app/scripts/*.sh
+        run: shellcheck apps/app/scripts/*.sh apps/app/store/screenshots/*.sh
 
       - name: install
         run: |

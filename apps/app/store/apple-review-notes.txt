@@ -8,7 +8,7 @@ The app has no passwords: people get a link by email. You cannot open our email,
 The demo account is reached with this address and key only. Its people, companies, letters and replies are made up, and it can send nothing to anyone. Changes that would do that are refused with a message that says so. You can also create an ordinary account with any email address you can open: the audit is free.
 
 WHAT TO TRY
-- Home: the totals, and two cards that need an answer.
+- Home: the totals, and two questions that need an answer. Open one to see the choices and what each does.
 - Requests: open a company to read the letter, the reply and the dates.
 - Home, People-search sites: listings found, with screenshots, and one that asks "Is this you?".
 - Settings: pause the agent, the signed authorization, Your data (export, delete the account), Family (a child managed by the account holder), alerts.

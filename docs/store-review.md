@@ -17,7 +17,7 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 | Age laws for app stores in some US states | Texas, Utah and Louisiana have laws that give duties to developers too, and their status changed several times in 2026 ([Apple's notice](https://developer.apple.com/news/?id=8jzbigf4)). The app is rated 18+ and for adults only, and it does not read Apple's or Google's age signal | owner, with counsel |
 | The signed text does not name AI companies | The app says it above the box and the box agrees to it. The stored authorization text itself (`apps/api/src/authorization.ts`) does not. Counsel should decide whether to put it there, with a new `AUTHORIZATION_VERSION` | counsel |
 | Very fast typing can still scramble a field | Seen once for certain, and probably once more, in about a dozen sign-ins typed by a test robot on a busy Mac (`store-review@…` came out as `sre-review@…to`), in the release build, with `components/Input.tsx`. A paste is not typing. Try it on a real phone before submitting: a reviewer types a 25-letter key | whoever works on the app |
-| Android was never run | No Android SDK on this Mac: no build, no screenshots of the Android app | whoever has one |
+| Nobody has seen the Android app run | `.github/workflows/mobile.yml` builds it, looks into it and walks through it on an emulator, on every pull request that touches it. It has not had its first run yet, and no real phone has had the app. Pictures of the Android app come after that | first the pull request, then a real phone |
 
 ## App Store
 
@@ -68,9 +68,9 @@ before each submission. What to do in which order is in [mobile-release.md](mobi
 | [App access](https://support.google.com/googleplay/android-developer/answer/9859455) | [app-access.txt](../apps/app/store/google/app-access.txt), with the demo account |
 | Content rating (IARC), target audience | [answers.md](../apps/app/store/answers.md): nothing to rate, 18 and over, not for children |
 | Ads, advertising id, health, financial features, government, news | No to all: [answers.md](../apps/app/store/answers.md) |
-| Permissions | Only what the app uses. No permission needs a declaration form |
+| Permissions | Seven, each with its reason in `apps/app/scripts/android-permissions.json`. `check-apk.mjs` stops a build that asks for another. None needs a declaration form |
 | Deceptive behavior, legal claims | "Not a law firm" is in the listing. No claim to be from, or work for, a government body |
-| [Target API level](https://developer.android.com/google/play/requirements/target-sdk) | New apps must target Android 16 (API 36) since 2026-08-31. Check what the Expo SDK sets when the first build is made |
+| [Target API level](https://developer.android.com/google/play/requirements/target-sdk) | New apps must target Android 16 (API 36) since 2026-08-31. Expo SDK 58 sets it, and `apps/app/scripts/check-apk.mjs` stops a build below it |
 | Monitoring other people ("stalkerware") | A person can be added only by an adult who confirms the right to act for them; nothing is read from anybody's phone; a managed adult can be sent a link to see and stop it (`apps/api/src/shared-view.ts`) |
 
 ## Content about other people

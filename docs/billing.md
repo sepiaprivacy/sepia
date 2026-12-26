@@ -426,8 +426,9 @@ ids are the ones the code expects (`packages/contracts` `PRODUCTS`). Create only
 4. No introductory offer or free trial: the app says nothing about one, and Apple asks for it.
 5. **Billing Grace Period**: 16 days, all renewals.
 6. **In-App Purchase key** (Users and Access → Integrations → In-App Purchase): make it, for step 5.
-7. For review: a screenshot of the plan page for each subscription, and notes with the demo account. Put its email into
-   `BILLING_SANDBOX_ALLOW` first, because review buys in the sandbox against the live API.
+7. For review: a screenshot of the plan page for each subscription, and notes with the demo account
+   ([mobile-release.md](mobile-release.md#reviewer-access)). Review buys in the sandbox against the live API, and the demo
+   account's test purchases count there by themselves: it needs no place in `BILLING_SANDBOX_ALLOW`.
 
 ### 3. Google Play Console
 

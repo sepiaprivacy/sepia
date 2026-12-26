@@ -23,6 +23,8 @@ describe('VoiceOver reads words, not what is drawn', () => {
     expect(spoken('1d ago')).toBe('1 day ago')
     expect(spoken('Agent idle · next run in 2h')).toBe('Agent idle, next run in 2 hours')
     expect(spoken('← Back')).toBe('Back')
+    expect(spoken('Sent a deletion request to Truth Now LLC.. Your agent, 8:14 PM')).toBe('Sent a deletion request to Truth Now LLC. Your agent, 8:14 PM')
+    expect(spoken('Is this you on Spokeo?. 4m ago')).toBe('Is this you on Spokeo? 4 minutes ago')
   })
   it('leaves names, references and other numbers alone', () => {
     expect(spoken('411.com, req-3a1f000d')).toBe('411.com, req-3a1f000d')

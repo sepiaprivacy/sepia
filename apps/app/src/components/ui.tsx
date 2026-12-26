@@ -216,7 +216,7 @@ export function Row({
     <Pressable
       role={role}
       {...(role === 'radio' ? { 'aria-checked': !!checked, accessibilityState: { checked: !!checked } } : {})}
-      accessibilityLabel={accessibilityLabel ?? (NATIVE ? spoken([label, value, typeof detail === 'string' ? detail : null].filter(Boolean).join('. ').replace(/([.?!])\. /g, '$1 ')) : typeof detail === 'string' ? `${label}. ${detail}` : label)}
+      accessibilityLabel={accessibilityLabel ?? (NATIVE ? spoken([label, value, typeof detail === 'string' ? detail : null].filter(Boolean).join('. ')) : typeof detail === 'string' ? `${label}. ${detail}` : label)}
       onPress={onPress}
     >
       {({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => body(pressed || !!hovered)}
