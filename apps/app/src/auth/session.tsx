@@ -7,8 +7,8 @@ import { config, needsSignIn } from '../lib/config'
 import { clearExports } from '../lib/files'
 import { forgetPush, registerPushIfGranted } from '../lib/push'
 import { clearAllOnboarding } from '../onboarding/state'
-import { authCallbackURL, authClient, clearLocalAuth, dropStoredSession } from './client'
 import { openPurchase } from '../billing/openPurchase'
+import { authCallbackURL, authClient, clearLocalAuth, dropStoredSession, signInWithKey } from './client'
 import { memory } from './memory'
 
 export interface SendLinkOptions {
@@ -22,7 +22,10 @@ export interface Session {
   email: string | null
   /** Has this device ever been signed in? undefined while reading. */
   hasAccount: boolean | undefined
-  sendMagicLink(email: string, opts?: SendLinkOptions): Promise<void>
+  /** `key`: no link was sent, because this is the store reviewers' demo address, which signs in with a key. */
+  sendMagicLink(email: string, opts?: SendLinkOptions): Promise<'link' | 'key'>
+  /** The demo account of the store reviewers (apps/api/src/review.ts). */
+  signInWithKey?(email: string, key: string): Promise<void>
   /** Present when Google sign-in is configured. */
   signInWithGoogle?(opts?: SendLinkOptions): Promise<void>
   /** Mock mode only: stands in for clicking the link in the email. */
@@ -67,7 +70,7 @@ function NoSignIn({ children }: { children: ReactNode }) {
       status: 'none',
       email: null,
       hasAccount: true,
-      sendMagicLink: async () => {},
+      sendMagicLink: async () => 'link',
       signOut: async () => {},
       forgetLocally: async () => {
         await forgetUser()
@@ -127,6 +130,7 @@ function MockSession({ children }: { children: ReactNode }) {
       sendMagicLink: async (_address, opts) => {
         await memory.setReturnTo(opts?.next ?? null)
         await new Promise((r) => setTimeout(r, 600))
+        return 'link'
       },
       signInWithGoogle: async (opts) => {
         await memory.setReturnTo(opts?.next ?? null)
@@ -173,8 +177,11 @@ function LiveSession({ children }: { children: ReactNode }) {
         const callbackURL = authCallbackURL(opts?.next)
         const res = await authClient.signIn.magicLink({ email: address.trim(), callbackURL, newUserCallbackURL: callbackURL })
         if (res.error) throw new Error(res.error.message || 'Could not send the link. Try again.')
+        if ((res.data as { key?: boolean } | null)?.key === true) return 'key'
         if (Platform.OS !== 'web') await memory.setLinkAsked(true)
+        return 'link'
       },
+      signInWithKey,
       signInWithGoogle: config.google
         ? async (opts) => {
             await memory.setReturnTo(opts?.next ?? null)

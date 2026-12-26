@@ -1,0 +1,33 @@
+Data brokers sell your name, address, phone number and habits. Sepia Privacy shows you where you are listed and asks the companies to delete you.
+
+START WITH THE FREE AUDIT
+Give your name and where you live. Sepia searches people-search sites and shows you what it finds, with screenshots. A site that turns the search away is shown as could not be read. Nothing is sent to anyone.
+
+REMOVAL, WITH A PLAN
+You read and sign an authorization in the app. Then your agent writes to the data brokers on its list that take email, a batch each day, from a private mailbox made for you. It reads what they answer, refuses in writing when they ask for a copy of your ID, and follows up when a deadline passes. You approve the first letters before any goes out.
+
+EVERY STEP ON RECORD
+Every letter, every reply and every date is in the app. A company that says it deleted your data is counted apart from one that only says it found no record of you.
+
+THE QUESTIONS ONLY YOU CAN ANSWER
+Is this listing you? What does this odd reply mean? Your agent asks, you tap an answer, and it goes on.
+
+YOUR FAMILY
+With Sepia Family you add your children and adults you are allowed to act for, up to 4 people. Other adults keep their own account, and you see only their totals.
+
+BUILT TO KNOW LITTLE
+- No ads, no trackers and no analytics in the app
+- We never ask for an ID or a Social Security number
+- Your name, letters and replies are encrypted before they are stored
+- An alert never says what it is about
+- Download your data, or delete the account, in Settings
+- The code is open source
+
+WHAT IT CANNOT DO
+Sepia cannot promise that a company complies, and it cannot find every listing. A listing can come back, so with a plan Sepia searches again each month. It is not a law firm and gives no legal advice.
+
+PLANS
+The audit is free. Removal needs a yearly plan: Sepia Privacy for one person, or Sepia Family for up to 4. A plan is charged to your Google Play account when you confirm it and renews each year until you cancel. Manage or cancel it in Google Play, under Subscriptions.
+
+Terms: https://sepiaprivacy.com/terms
+Privacy policy: https://sepiaprivacy.com/privacy

@@ -57,6 +57,16 @@ export async function exchangeSignInToken(token: string): Promise<SignInFailure 
   return signInFailure(error?.status ?? 0, landed)
 }
 
+/**
+ * The store reviewers' demo account: its address and key for a session. The path is a sign-in like any other to the expo
+ * plugin (it keeps the cookie), and the sign-in listener is told by hand, because it only knows Better Auth's own paths.
+ */
+export async function signInWithKey(email: string, key: string): Promise<void> {
+  const { error } = await authClient.$fetch('/sign-in/review', { method: 'POST', body: { email: email.trim(), key: key.trim() } })
+  if (error) throw new Error((error as { message?: string }).message || 'That did not work. Check the connection and try again.')
+  authClient.$store.notify('$sessionSignal')
+}
+
 /** Better Auth answers a bad token with a redirect that names the reason; `landed` is where it led. */
 export function signInFailure(status: number, landed: string): SignInFailure {
   // too_many_signups: the API's limit on new accounts from one network in a day (apps/api/src/auth.ts).

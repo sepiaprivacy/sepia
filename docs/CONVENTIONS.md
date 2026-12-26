@@ -87,7 +87,7 @@ that need it.
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. In cloud with `BILLING_MODE=live`: set it together with the next one, or neither (no store yet) |
 | `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404 |
 | `BILLING_SANDBOX` | api | `on`: test purchases (a store's sandbox) count as a plan. Default `off` in cloud, `on` in dev and self. docs/billing.md "Test purchases" |
-| `BILLING_SANDBOX_ALLOW` | api | Emails or domains whose test purchases count while `BILLING_SANDBOX` is off: the App Review demo account, the team |
+| `BILLING_SANDBOX_ALLOW` | api | Emails or domains whose test purchases count while `BILLING_SANDBOX` is off: the team, testers. The store reviewers' demo account needs no entry |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider |
 | `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. In cloud, `off` is refused at startup until `COMPANY_POSTAL_ADDRESS` is set, and with `BILLING_MODE=beta`, `MAIL_REDIRECT_TO` or `PEOPLE_SEARCH_AI=on`. docs/deploy.md "Open sign-ups" |
 | `WAITLIST_ALLOW` | api | Emails or domains (comma-separated) that may still create an account while `WAITLIST_MODE=on`: the team and testers |
@@ -100,6 +100,8 @@ that need it.
 | `PUBLIC_LEGAL_ENTITY`, `PUBLIC_LEGAL_ADDRESS`, `PUBLIC_LEGAL_EFFECTIVE` | site (build) | The legal entity that runs the hosted service, its postal address (one line) and the day the terms and privacy policy take effect (`YYYY-MM-DD`). Never committed. Empty while `PUBLIC_WAITLIST=true`: the pages say they are not in force yet. With `PUBLIC_WAITLIST=false` the build fails unless all three are set |
 | `APP_MIN_VERSION_IOS`, `APP_MIN_VERSION_ANDROID` | api | The oldest app version the API answers, like `1.2.0` (empty: any). Compared with the `x-sepia-app` header the phone apps send; below it every route answers 426 `app_outdated`. Anything that is not a version is refused at startup. `apps/api/src/app-version.ts` |
 | `APP_STORE_URL`, `PLAY_STORE_URL` | api | The app's page in each store, behind its "update" button |
+| `REVIEW_EMAIL`, `REVIEW_KEY` | api | Secret (the key). The store reviewers' demo account: this address signs in with this key instead of a link, into one account of made-up data that can send nothing and spend nothing (`apps/api/src/review.ts`). Both or neither; the key must come from `pnpm --filter @sepia/api review key`. Refused in self mode. Empty, the default: off, and the account is deleted at the next start. docs/mobile-release.md "Reviewer access" |
+| `STORE_CONTACT_FIRST_NAME`, `_LAST_NAME`, `_PHONE`, `_EMAIL` | app (`eas metadata:push`) | Who App Review may call. Read only on the computer that pushes the listing, never committed. `apps/app/store/store.config.js` |
 | `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256` | caddy | Which apps may open the app host's links by themselves. Empty or malformed: those two files are 404. docs/deploy.md "The phone apps" |
 | `EAS_PROJECT_ID` | app (build) | The Expo project. Without it the app builds, and alerts are not offered. `apps/app/app.config.js` |
 | `GOOGLE_SERVICES_JSON` | app (Android build) | Path of Firebase's settings file, which alerts on Android need. Without it Android offers no alerts. `apps/app/app.config.js` |
@@ -151,6 +153,7 @@ that need it.
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
 - `apps/api`: `pnpm --filter @sepia/api store-check` (operator only: reads the RevenueCat project and asks our webhook, docs/billing.md
   "The way to live"); `pnpm --filter @sepia/api local-stack --store` (a stand-in for RevenueCat, apps/app/storekit/README.md)
+- `apps/api`: `pnpm --filter @sepia/api review key|status|reset` (operator only: the store reviewers' demo account)
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser
 - `apps/api`: customer email about their own account (`src/notices.ts`: needs-you, first deletion, weekly summary, new

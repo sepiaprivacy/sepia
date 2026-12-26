@@ -22,6 +22,13 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   exist. What each store lets its app show, and the exact steps to live: [docs/billing.md](docs/billing.md#the-way-to-live).
   `pnpm --filter @sepia/api store-check` reads a finished setup; `apps/app/scripts/ios-store-test.sh` tries purchases on a
   simulator with no account. The iPhone app takes no access code, and the API refuses one from it: Apple does not allow them.
+- **Ready for the stores, except for the accounts.** `apps/app/store` holds the listing, the privacy answers, the review notes and the
+  pictures, all made by scripts from the app and its data; [docs/store-review.md](docs/store-review.md) goes through the stores' rules and
+  [docs/mobile-release.md](docs/mobile-release.md) through the steps. The site has two new pages, `/delete-account` and `/support`.
+- **A demo account for store reviewers** on a service you host for others, off by default. New settings: `REVIEW_EMAIL`, `REVIEW_KEY`. It
+  opens with a key instead of an emailed link, holds made-up data, and can send, spend and reach nothing
+  ([docs/mobile-release.md](docs/mobile-release.md#reviewer-access)).
+- **Signing says who gets your details.** The authorization page now names the outside AI companies' part and asks for agreement to it.
 - **Access codes: a plan free for a set time, with no store.** `pnpm --filter @sepia/api codes create | list | disable |
   revoke`. A person enters the code at sign-up (or opens its link), in setup, on Pricing or on Your plan. Only for a
   service you host for others (`BILLING_MODE=live`); there are no plans when you run Sepia for yourself. New settings:

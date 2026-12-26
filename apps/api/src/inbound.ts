@@ -26,6 +26,7 @@ import { formRequestFor } from '@sepia/agent'
 import { parseBounce } from '@sepia/mail'
 import { handleMailEvent } from './mail-events.ts'
 import { peopleSearchRefFor } from './people-search.ts'
+import { isReviewMailbox } from './review-ids.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -66,6 +67,11 @@ export async function handleInbound(deps: Deps, mail: InboundMail): Promise<Inbo
   // A virus is never kept, whoever sent it.
   if (mail.virus) {
     deps.log.info('inbound mail with a virus dropped', { fromDomain: domainOf(mail.from) })
+    return { status: 'discarded' }
+  }
+  // The store reviewers' demo account holds made-up mail only: a stranger must not be able to put something in front of them.
+  if (isReviewMailbox(mail.to)) {
+    deps.log.info('inbound mail for the demo account dropped')
     return { status: 'discarded' }
   }
   const customer = await deps.store.findCustomerByMailbox(mail.to)

@@ -7,7 +7,7 @@ export const ROOT = join(import.meta.dirname, '..')
 
 /** Source folders that run in the product. Tests, fixtures and one-off tooling scripts are not scanned. */
 const CODE_DIRS = ['apps/api/src', 'apps/app/src', 'apps/app/app', 'apps/site/src', 'packages/agent/src', 'packages/core/src', 'packages/db/src', 'packages/mail/src', 'packages/broker-data/src', 'packages/contracts/src', 'services/browser/app']
-const CODE_FILES = ['docker-compose.yml', 'scripts/dev.sh', 'apps/app/app.config.js', 'apps/site/astro.config.mjs', 'packages/db/drizzle.config.ts']
+const CODE_FILES = ['docker-compose.yml', 'scripts/dev.sh', 'apps/app/app.config.js', 'apps/app/store/store.config.js', 'apps/site/astro.config.mjs', 'packages/db/drizzle.config.ts']
 const SKIP_DIR = /(^|\/)(node_modules|dist|testing|__pycache__|\.expo|\.astro)(\/|$)/
 
 const NAME = '[A-Z][A-Z0-9_]{2,}'

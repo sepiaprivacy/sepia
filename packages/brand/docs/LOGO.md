@@ -23,10 +23,11 @@ The site serves `logo-tile.svg` as `/favicon.svg`, with PNG fallbacks at `/favic
 `/apple-touch-icon.png` (180 px, square corners, since iOS applies its own mask). The OG cards use `logo-mark.svg`.
 
 The app (`apps/app`) uses the same files. `node apps/app/scripts/build-brand-assets.mjs` renders them into the app's
-`assets/`: `icon.png` (1024 px, the tile with square corners), `adaptive-icon.png` (the paper mark alone inside
-Android's safe zone, on an ink background set in `app.json`), `splash-icon.png` (the tile, on paper, or ink in dark
+`assets/`: `icon.png` (1024 px, the tile with square corners and no transparency), `adaptive-icon.png` (the paper mark alone inside
+Android's safe zone, as large in Android's mask as it is in the tile, on an ink background set in `app.json`), `splash-icon.png` (the tile, on paper, or ink in dark
 mode) and `favicon.png` (64 px). It also writes `src/logo.ts`, the mark and lockup geometry, which the app draws with
-react-native-svg (`LogoMark`, `LogoLockup` in `apps/app/src/components/Logo.tsx`). Re-run it after `build-logo.mjs`.
+react-native-svg (`LogoMark`, `LogoLockup` in `apps/app/src/components/Logo.tsx`). Re-run it after `build-logo.mjs`, and then
+`node apps/app/store/screenshots/graphics.mjs` for Google Play's icon and feature graphic (the lockup in ink on paper).
 
 In the app the lockup heads every screen outside the app itself (sign-in, register, invites, the sign-in callback, the
 pages a link from an email opens, goodbye), stands beside onboarding on wide screens, and tops the navigation rail. The

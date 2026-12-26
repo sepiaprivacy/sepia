@@ -16,6 +16,9 @@ import { watchMail } from './mail-watch.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
 import { loginsFor, noticeSignIn, noticeTaskCreated } from './notices.ts'
 import { createPush, type Push } from './push.ts'
+import { createReviewSignIn, noReviewForms, noReviewMail, noReviewTurns, type ReviewSignIn } from './review.ts'
+import { buildReviewAccount } from './review-data.ts'
+import { isReviewProfile } from './review-ids.ts'
 import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding } from '@sepia/agent'
 import { createMailCheck, createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MailProblem, type MarketingSender } from '@sepia/mail'
 import { newMailHealth, type MailHealth } from './mail-health.ts'
@@ -47,6 +50,8 @@ export interface Deps {
   outbound: OutboundHold
   /** null in self mode. */
   auth: Auth | null
+  /** Signing in to the store reviewers' demo account; refuses everything unless REVIEW_EMAIL and REVIEW_KEY are set. */
+  review: ReviewSignIn
   /** RevenueCat REST client; null without REVENUECAT_SECRET_KEY (then the webhook alone keeps entitlements). */
   revenuecat: RevenueCatClient | null
   close(): Promise<void>
@@ -88,15 +93,17 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const jobs = createJobs(env.databaseUrl, log.child({ component: 'jobs' }))
 
   let store: AppStore | undefined
+  let deps: Deps | undefined
+  const review = createReviewSignIn(() => deps!, buildReviewAccount)
   const limits = createLimits(env)
   const outbound = createOutboundHold({ env, store: () => store! })
   // Every letter passes the hold switch, whoever sends it (the agent, code effects, a turn already running).
   // Behind it every send is watched: counted against the email plan, and the operator told when the provider refuses.
   const watched = (driver: MailDriver) => watchMail(driver, { env, store: () => store!, log })
-  const mail: MailDriver = env.auditOnly ? noMail() : holdLetters(watched(overrides.mail ?? createMailDriver(env.raw)), outbound, env.notifyDomain)
+  const mail: MailDriver = env.auditOnly ? noMail() : noReviewMail(holdLetters(watched(overrides.mail ?? createMailDriver(env.raw)), outbound, env.notifyDomain), review.isDemo)
   // Sign-in links on the hosted service never follow the staging redirect (MAIL_REDIRECT_TO): a link opens an account,
   // so it goes to the address of that account or nowhere. (With sign-ups open the redirect is refused at startup.)
-  const signInMail: MailDriver = env.mode === 'cloud' && env.raw.MAIL_REDIRECT_TO?.trim() && !overrides.mail ? watched(createMailDriver({ ...env.raw, MAIL_REDIRECT_TO: '' })) : mail
+  const signInMail: MailDriver = env.mode === 'cloud' && env.raw.MAIL_REDIRECT_TO?.trim() && !overrides.mail ? noReviewMail(watched(createMailDriver({ ...env.raw, MAIL_REDIRECT_TO: '' })), review.isDemo) : mail
   const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), loginsFor: (profileId) => loginsFor({ store: store! }, profileId), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
   store = createStore(db, {
     cipher: createCipher(env.encryptionKey),
@@ -115,10 +122,11 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   // Every form too. A scan only searches, so it is not held.
   const service = overrides.browser ?? createBrowserClient(env.raw)
-  const browser: BrowserClient = env.auditOnly ? searchOnly(service) : holdForms(service, outbound)
+  const browser: BrowserClient = env.auditOnly ? searchOnly(service) : noReviewForms(holdForms(service, outbound))
   // Billing is enforced inside the agent too: without a plan its removal tools refuse, and a plan paid by the month
   // works at the monthly pace (apps/api/src/billing.ts).
   const plan = async (profileId: string): Promise<PlanStanding> => {
+    if (isReviewProfile(profileId)) return { removal: false, period: null }
     const { removal, period } = await removalAccess({ env, store: store! }, profileId)
     return { removal, period }
   }
@@ -127,9 +135,11 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const held = () => outbound.paused()
   // And asks `active` before each letter and form try: the person may pause, withdraw or delete meanwhile.
   const active = agentMayAct({ env, store })
-  const agent: AgentRunner = overrides.agent
-    ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, held, active })
-    : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, held, active, log: log.child({ component: 'agent' }) })
+  const agent: AgentRunner = noReviewTurns(
+    overrides.agent
+      ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, held, active })
+      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, held, active, log: log.child({ component: 'agent' }) }),
+  )
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
   const auth =
@@ -140,13 +150,14 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
           mail: signInMail,
           env,
           limits,
+          review,
           log: log.child({ component: 'auth' }),
           onUserCreated: (userId) => store!.ensureCustomer(userId),
           // A sign-in from a device not already signed in is mailed to the account (notices.ts).
           onSessionCreated: (s) => noticeSignIn({ env, store: store!, mail, log }, s),
         })
 
-  return {
+  deps = {
     env,
     log,
     db,
@@ -166,12 +177,14 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     limits,
     outbound,
     auth,
+    review,
     revenuecat,
     async close() {
       await jobs.stop().catch((err) => log.warn('jobs stop failed', { err }))
       await closeDb(db).catch((err) => log.warn('db close failed', { err }))
     },
   }
+  return deps
 }
 
 /**

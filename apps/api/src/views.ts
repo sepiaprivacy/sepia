@@ -6,9 +6,17 @@ import { law, type Request, type RequestState, type StuckReason } from '@sepia/c
 import type { Customer } from '@sepia/db'
 import { requestAnswers } from './answers.ts'
 import { cardContext, presentTask } from './cards.ts'
+import { REVIEW_BROKERS } from './review-fixtures.ts'
 import type { Deps } from './wiring.ts'
 
-export const BROKERS: ReadonlyMap<string, BrokerRecord> = new Map(brokers.map((b) => [b.id, b]))
+/** The registry by id. The made-up companies of the store reviewers' demo account are found by id too, and never listed or counted. */
+class Registry extends Map<string, BrokerRecord> {
+  private readonly made = new Map(REVIEW_BROKERS.map((b) => [b.id, b]))
+  override get(id: string) {
+    return super.get(id) ?? this.made?.get(id)
+  }
+}
+export const BROKERS: ReadonlyMap<string, BrokerRecord> = new Registry(brokers.map((b) => [b.id, b]))
 
 export const STATES: Record<RequestState, { group: Group; label: string; standing: RequestStanding }> = {
   draft: { group: 'queued', label: 'Queued', standing: 'queued' },

@@ -1,0 +1,13 @@
+Type these into Play Console, App content, App access, "All or some functionality is restricted", Add new instructions.
+
+Name
+Demo account
+
+Username
+(the value of REVIEW_EMAIL)
+
+Password
+(the value of REVIEW_KEY)
+
+Any other information required to access your app
+The app has no passwords: people get a sign-in link by email. For review, tap "Sign in", enter the username as the email and tap "Email me a sign-in link". The next page asks for a demo key: enter the password. It works any number of times, from any place, with no code to receive. The account holds made-up data and can send nothing to anyone. Deleting it in Settings, Your data, really deletes it; signing in again makes a new one.

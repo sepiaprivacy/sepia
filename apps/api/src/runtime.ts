@@ -13,6 +13,8 @@ import { mailPolled } from './mail-health.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
 import { releaseHeldTurns, runOpsCheck } from './ops.ts'
 import { runRetention } from './retention.ts'
+import { tidyReview } from './review.ts'
+import { isReviewProfile } from './review-ids.ts'
 import { awaitsApproval, runScan, scheduleScans } from './people-search.ts'
 import { QUEUES, type ScanJobData, type TurnJob } from './jobs.ts'
 import type { Deps } from './wiring.ts'
@@ -109,6 +111,8 @@ export async function noteGlobalStop(deps: Deps, now = Date.now()): Promise<void
 export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Promise<void> {
   const customer = await deps.store.getCustomer(userId)
   if (!customer) return deps.log.warn('turn for unknown customer', { userId })
+  // The store reviewers' demo account: nothing is ever done for it, and no model is paid (review.ts).
+  if (isReviewProfile(userId)) return deps.log.info('turn skipped: demo account', { trigger: trigger.type })
   // Being deleted: nothing runs for this profile any more.
   if (customer.status === 'deleting') return deps.log.info('turn skipped: deleting', { trigger: trigger.type })
   // Nothing to do in an audit-only install, and no model to do it with. What woke this turn is still in the database:
@@ -180,6 +184,7 @@ export async function runAgentTurn(deps: Deps, { userId, trigger }: TurnJob): Pr
  * that finds it failed (the first run threw) runs it again, as before.
  */
 export async function runScanOnce(deps: Deps, job: ScanJobData): Promise<void> {
+  if (isReviewProfile(job.userId)) return deps.log.info('scan skipped: demo account')
   const ran = await withLock(deps, `sepia-scan:${job.scanId}`, async () => {
     const status = await deps.store.scanStatus(job.userId, job.scanId)
     if (status === null || status === 'done') return deps.log.warn('scan not run again: it is finished or gone', { scanId: job.scanId, status })
@@ -209,6 +214,8 @@ export async function pollMail(deps: Deps): Promise<void> {
 
 export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {}): Promise<void> {
   await deps.jobs.start()
+  // Before anybody can be signed in to it: switched off, or a new key, and the reviewers' demo account goes.
+  await tidyReview(deps).catch((err) => deps.log.error('the demo account could not be tidied up', { err }))
   await deps.jobs.startWorkers(
     {
       runTurn: (job) => runAgentTurn(deps, job),

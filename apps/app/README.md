@@ -133,6 +133,8 @@ Cloud mode only. `src/auth/client.ts` creates the Better Auth client at `${EXPO_
   starts empty, also on iOS, which keeps an app's keychain when the app is deleted (`src/lib/secure.ts`).
 - **Google:** "Continue with Google" (`signIn.social`) shows when `EXPO_PUBLIC_AUTH_GOOGLE=1` (always in mock mode);
   the API has no route that lists configured providers.
+- **Store reviewers:** the address in the API's `REVIEW_EMAIL` asks for a key instead of sending a link (`src/auth/ReviewKey.tsx`,
+  `apps/api/src/review.ts`). Nobody else ever sees that page.
 - **Self mode:** no sign-in at all; every request is the one local user. No families UI.
 
 **Registration comes first.** In cloud/dev, every app route is behind `useAuthGate()` (`src/auth/guard.tsx`): signed-out
@@ -281,6 +283,10 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
   `buildNumber` or `versionCode` in `app.json`. https://docs.expo.dev/build-reference/app-versions/
 - **First time:** `npx eas-cli@latest init`, then set the values above, then `eas build --profile preview --platform ios`. EAS
   picks an image with an Xcode that fits SDK 58, creates the signing keys and keeps them.
+
+The listing, the privacy answers, the pictures and the reviewers' notes are in [store/](store/README.md). The way from here to both
+stores, step by step: [docs/mobile-release.md](../../docs/mobile-release.md). The stores' rules, one by one:
+[docs/store-review.md](../../docs/store-review.md).
 
 ## Design
 

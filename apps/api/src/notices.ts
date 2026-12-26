@@ -19,6 +19,7 @@
 import type { Task, Totals } from '@sepia/contracts'
 import { removalAccess } from './billing.ts'
 import { describeDevice } from './device.ts'
+import { isReviewProfile } from './review-ids.ts'
 import { toRow, totalsFor } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -48,7 +49,7 @@ export async function loginsFor(deps: Pick<Deps, 'store'>, profileId: string): P
 }
 
 async function send(deps: NoticeDeps, loginId: string, subject: string, lines: string[], kind: 'progress' | 'security', now: number): Promise<boolean> {
-  if (deps.env.mode === 'self') return false
+  if (deps.env.mode === 'self' || isReviewProfile(loginId)) return false
   const user = await deps.store.getUser(loginId)
   if (!user?.email) return false
   const state = await deps.store.getNoticeState(loginId)

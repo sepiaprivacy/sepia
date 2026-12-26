@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Mode, PORTS } from '@sepia/contracts'
+import { weakKey } from './review-key.ts'
 
 export interface Env {
   mode: Mode
@@ -49,7 +50,7 @@ export interface Env {
    * set (a test purchase never unlocks the production service), `on` elsewhere.
    */
   billingSandbox: boolean
-  /** BILLING_SANDBOX_ALLOW: emails or domains whose test purchases count even when it is off (the App Review account, the team). */
+  /** BILLING_SANDBOX_ALLOW: emails or domains whose test purchases count even when it is off (the team, testers). */
   billingSandboxAllow: string[]
   /** Opt-in product email (docs/marketing.md). */
   marketing: {
@@ -82,6 +83,11 @@ export interface Env {
     /** RETENTION_RESULTS_SCREENSHOT_DAYS: screenshots of search results pages (they show other people too). */
     resultsScreenshotDays: number
   }
+  /**
+   * REVIEW_EMAIL and REVIEW_KEY: the store reviewers' demo account can be signed in to with this address and key
+   * (review.ts). Null, the default: it cannot, and there is none.
+   */
+  review: { email: string; key: string } | null
   /** The oldest iPhone and Android app the API still answers (app-version.ts). Null: every version. */
   appMinVersion: { ios: string | null; android: string | null }
   /** The app's page in each store, for "update the app". APP_STORE_URL, PLAY_STORE_URL. */
@@ -185,6 +191,16 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     if (v && !/^\d+\.\d+\.\d+$/.test(v)) throw new Error(`${name} must be a version like 1.2.0 (got ${v})`)
     return v || null
   }
+  // One without the other, a key somebody made up, or an address that may be a person's own account is a mistake.
+  const reviewEmail = raw.REVIEW_EMAIL?.trim().toLowerCase() ?? ''
+  const reviewKey = raw.REVIEW_KEY?.trim() ?? ''
+  if (reviewEmail || reviewKey) {
+    if (mode === 'self') throw new Error('REVIEW_EMAIL and REVIEW_KEY are for the hosted service only')
+    if (!reviewEmail || !reviewKey) throw new Error('Set both REVIEW_EMAIL and REVIEW_KEY, or neither')
+    if (!/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(reviewEmail)) throw new Error('REVIEW_EMAIL must be one email address')
+    const weak = weakKey(reviewKey)
+    if (weak) throw new Error(weak)
+  }
   const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
   if (mode !== 'cloud') siteOrigins.push('http://localhost:4321', 'http://127.0.0.1:4321')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
@@ -229,6 +245,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     operatorEmail: raw.OPERATOR_EMAIL?.trim() || null,
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),
     retention: { rejectedListingDays: days(raw.RETENTION_REJECTED_LISTING_DAYS, 7), resultsScreenshotDays: days(raw.RETENTION_RESULTS_SCREENSHOT_DAYS, 30) },
+    review: reviewEmail ? { email: reviewEmail, key: reviewKey } : null,
     appMinVersion: { ios: minVersion('APP_MIN_VERSION_IOS', raw.APP_MIN_VERSION_IOS), android: minVersion('APP_MIN_VERSION_ANDROID', raw.APP_MIN_VERSION_ANDROID) },
     appStoreUrl: { ios: raw.APP_STORE_URL?.trim() || null, android: raw.PLAY_STORE_URL?.trim() || null },
     raw,

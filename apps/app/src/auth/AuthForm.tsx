@@ -15,6 +15,7 @@ import { radius, space } from '../theme/tokens'
 import { AuthShell } from './AuthShell'
 import type { InkShape } from './InkField'
 import { memory, type CodeOwner } from './memory'
+import { ReviewKey } from './ReviewKey'
 import { useSession } from './session'
 
 const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).success
@@ -29,6 +30,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
   const session = useSession()
   const [email, setEmail] = useState('')
   const [sent, setSent] = useState<string | null>(null)
+  const [keyFor, setKeyFor] = useState<string | null>(null)
   const [busy, setBusy] = useState<'email' | 'google' | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Opt-in only: unticked until the person ticks it. Kept on the device until the account exists (SignupConsentSync).
@@ -52,7 +54,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
     setError(null)
     try {
       await remember({ email })
-      await session.sendMagicLink(email, { next })
+      if ((await session.sendMagicLink(email, { next })) === 'key') return setKeyFor(email.trim())
       setSent(email.trim())
       haptics.success()
     } catch (e) {
@@ -74,6 +76,8 @@ export function AuthForm({ mode, next, onSwitchMode, title, lead, aside = 'facts
       setBusy(null)
     }
   }
+
+  if (keyFor) return <ReviewKey email={keyFor} aside={aside} shape={shape} onBack={() => setKeyFor(null)} />
 
   if (sent) {
     return (

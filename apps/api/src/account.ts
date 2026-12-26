@@ -28,11 +28,11 @@ import { isHidden, type DeletionCounts, type StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { subscriptionNotice } from './billing.ts'
 import type { Vars } from './tenancy.ts'
-import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { billingStatus } from './billing.ts'
 import { marketingExport } from './marketing.ts'
 import { noticeExport } from './notices.ts'
 import { describeDevice } from './device.ts'
+import { sitesOf } from './sites.ts'
 import { BROKERS, toRow } from './views.ts'
 import type { Deps } from './wiring.ts'
 import { zipStream, type ZipEntry } from './zip.ts'
@@ -391,7 +391,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   yield entry('tasks.json', json(tasks.map((t) => ({ ...t, createdAt: iso(t.createdAt) }))))
   for (const c of await store.listComplaints(profileId)) yield entry(`complaints/${new Date(c.createdAt).toISOString().slice(0, 10)}_${c.status}_${c.id.slice(4, 12)}.txt`, c.document, new Date(c.updatedAt))
   const [listings, optOuts, hints, scanHistory] = await Promise.all([store.listListings(profileId), store.listOptOutRuns(profileId), store.getSearchHints(profileId), store.listScanHistory(profileId)])
-  const siteName = new Map(peopleSearchSites.map((x) => [x.id, x.name]))
+  const siteName = new Map(sitesOf(profileId).map((x) => [x.id, x.name]))
   // The screenshots first, so the JSON can name the file that exists for each.
   const shot = async function* (key: string | null, name: string, when: number): AsyncGenerator<ZipEntry, string | null> {
     const png = key ? await store.readFile(key) : null

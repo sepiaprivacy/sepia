@@ -22,6 +22,8 @@ import { forwardedIp, type Limits } from './limits.ts'
 import { describeDevice, ipHint } from './device.ts'
 import type { Logger } from './log.ts'
 import { aboutOneAddress } from './mail-watch.ts'
+import { isReviewLogin } from './review-ids.ts'
+import { REVIEW_PATH, reviewPlugin, type ReviewSignIn } from './review.ts'
 
 /** Origins the Expo app uses in development (Metro web, Expo Go). Only trusted outside cloud. */
 export const EXPO_DEV_ORIGINS = ['http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:19006', 'http://localhost:19000', 'exp://']
@@ -61,6 +63,8 @@ export function createAuth(deps: {
   log: Logger
   limits?: Limits
   onUserCreated: (userId: string) => Promise<unknown>
+  /** The store reviewers' demo account (review.ts). */
+  review: ReviewSignIn
   /** Every new session (a sign-in on some device). Errors are logged, never thrown: they must not block signing in. */
   onSessionCreated?: (session: { id: string; userId: string; userAgent?: string | null | undefined; ipAddress?: string | null | undefined }) => Promise<unknown>
 }) {
@@ -132,7 +136,11 @@ export function createAuth(deps: {
           // Where and on what device someone signed in is kept only as far as the person needs it to recognise their
           // own devices (the list in Settings, the notice about a new sign-in): "Chrome on Mac" and the network part
           // of the address. Never the browser's full string, never the full address.
-          before: async (session) => ({ data: { ...session, ipAddress: ipHint(session.ipAddress ?? null), userAgent: session.userAgent ? describeDevice(session.userAgent) : null } }),
+          before: async (session, ctx) => {
+            // The demo account opens with its key and in no other way: no link, no Google.
+            if (isReviewLogin(session.userId) && ctx?.path !== REVIEW_PATH) return false
+            return { data: { ...session, ipAddress: ipHint(session.ipAddress ?? null), userAgent: session.userAgent ? describeDevice(session.userAgent) : null } }
+          },
           after: async (session) => {
             await deps.onSessionCreated?.({ id: session.id, userId: session.userId, userAgent: session.userAgent, ipAddress: session.ipAddress }).catch((err) => log.warn('sign-in notice failed', { err }))
           },
@@ -174,6 +182,7 @@ export function createAuth(deps: {
         },
       }),
       bearer({ requireSignature: true }),
+      reviewPlugin(deps.review),
       expo(),
     ],
   })

@@ -35,6 +35,7 @@ import { advance, approveFirstLetters, letterPreview, OnboardingError } from './
 import { AuthorizationError, signAuthorization, startRefusal, STOPPED_BY_PERSON } from './authorization.ts'
 import { acceptsAnswer, cardContext, cardRoutes, presentTask } from './cards.ts'
 import { addEmail, profileRoutes, requireAuthorization, saveProfile } from './profile.ts'
+import { reviewAuthGuard, reviewGuard } from './review.ts'
 import { sharedViewRoutes } from './shared-view.ts'
 import { buildDashboard, buildMe, buildRequestDetail } from './views.ts'
 import { ensureLocalUser, LOCAL_USER_ID, type Deps } from './wiring.ts'
@@ -149,6 +150,8 @@ export function createApp(deps: Deps) {
     app.post('/api/auth/sign-in/magic-link', async (c, next) => {
       const body = (await c.req.raw.clone().json().catch(() => null)) as { email?: unknown } | null
       if (typeof body?.email !== 'string') return next()
+      // The store reviewers' demo account has a key, not a link (review.ts). No email goes out; the app asks for the key.
+      if (deps.review.isDemo(body.email)) return c.json({ status: true, key: true })
       const rate = deps.limits.signIn(body.email, clientIp(c))
       if (rate.ok) return next()
       log.warn('sign-in link rate limited', { reqId: c.get('reqId') })
@@ -161,6 +164,7 @@ export function createApp(deps: Deps) {
       if (session) await store.removeSessionPushTokens(session.session.id)
       return next()
     })
+    app.use('/api/auth/*', reviewAuthGuard(deps))
     app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
   }
 
@@ -265,6 +269,7 @@ export function createApp(deps: Deps) {
     c.set('sessionId', session.session.id)
     return next()
   })
+  app.use('/api/*', reviewGuard(deps))
   app.use('/api/*', profileScope(store))
   // Scans per login per day, over every profile it manages (cloud only, like the per-profile limit in people-search.ts).
   app.post('/api/people-search/scan', async (c, next) => {
