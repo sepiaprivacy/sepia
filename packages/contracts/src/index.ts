@@ -1111,7 +1111,7 @@ export interface BillingStatus {
 /**
  * An access code, as typed or from a link. Case, spaces and dashes do not matter. Errors: `invalid_code` (400: wrong,
  * used up or expired, all with the same words), `code_already_used` (409: by this person), `plan_already_on` (409),
- * `rate_limited` (429).
+ * `rate_limited` (429), `code_not_in_app` (403: from the iPhone app, where Apple does not allow one).
  */
 export const RedeemCodeInput = z.object({ code: z.string().trim().min(1).max(80) })
 export type RedeemCodeInput = z.infer<typeof RedeemCodeInput>
@@ -1147,8 +1147,9 @@ export type RevenueCatEvent = z.infer<typeof RevenueCatEvent>
 /** The webhook body: `{ api_version, event }`. */
 export const RevenueCatWebhook = z.object({ api_version: z.string().optional(), event: RevenueCatEvent }).passthrough()
 
+/** `product_plan_identifier`: Google Play only, the base plan. There the product is `sepia` and the plan `yearly`. */
 export const RevenueCatEntitlementInfo = z
-  .object({ expires_date: z.string().nullish(), grace_period_expires_date: z.string().nullish(), product_identifier: z.string().nullish(), purchase_date: z.string().nullish() })
+  .object({ expires_date: z.string().nullish(), grace_period_expires_date: z.string().nullish(), product_identifier: z.string().nullish(), product_plan_identifier: z.string().nullish(), purchase_date: z.string().nullish() })
   .passthrough()
 export type RevenueCatEntitlementInfo = z.infer<typeof RevenueCatEntitlementInfo>
 
@@ -1162,8 +1163,11 @@ export const RevenueCatSubscription = z
     billing_issues_detected_at: z.string().nullish(),
     refunded_at: z.string().nullish(),
     period_type: z.string().nullish(),
+    product_plan_identifier: z.string().nullish(),
+    management_url: z.string().nullish(),
   })
   .passthrough()
+export type RevenueCatSubscription = z.infer<typeof RevenueCatSubscription>
 
 /** GET https://api.revenuecat.com/v1/subscribers/{app_user_id} */
 export const RevenueCatSubscriber = z

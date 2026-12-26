@@ -3,6 +3,7 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router'
 import { brand } from '@sepia/brand'
 import { AuthForm } from '../src/auth/AuthForm'
 import { useRedirectIfSignedIn } from '../src/auth/guard'
+import { rules } from '../src/billing/rules'
 import { cleanCode, memory, parseIntent, type Intent } from '../src/auth/memory'
 import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { AUDIT_SITES } from '../src/data/fieldSites'
@@ -32,6 +33,8 @@ const COPY: Record<Intent | 'default', { title: string; lead: string }> = {
  * /register?intent=audit|protect|family — the first thing a new visitor does.
  * /register?code=… brings an access code (`?code=` with nothing after it only opens the field). It is read once, kept
  * on this device through the sign-in link, and taken out of the address, so it is in no history, bookmark or referrer.
+ * The iPhone app takes no code (src/billing/rules.ts): such a link stays in the browser there (deploy/Caddyfile), and
+ * one that gets here anyway only signs up.
  */
 export default function Register() {
   const params = useLocalSearchParams<{ intent?: string; next?: string; plan?: string; code?: string }>()
@@ -39,8 +42,8 @@ export default function Register() {
   const redirect = useRedirectIfSignedIn()
   const waitlist = useWaitlistClosed()
   const plans = usePlansStand()
-  const [linked] = useState(() => params.code !== undefined)
-  const [code, setCode] = useState(() => cleanCode(params.code))
+  const [linked] = useState(() => rules.codes && params.code !== undefined)
+  const [code, setCode] = useState(() => (rules.codes ? cleanCode(params.code) : ''))
   const [read, setRead] = useState(!linked)
   useEffect(() => {
     void memory.setIntent(intent)
@@ -79,7 +82,7 @@ export default function Register() {
       next={params.next ?? null}
       onSwitchMode={toSignIn}
       // In the beta every plan is free, so there is no code to ask for.
-      code={plans === 'beta' && !code ? undefined : { value: code, onChange: setCode, open: linked }}
+      code={!rules.codes || (plans === 'beta' && !code) ? undefined : { value: code, onChange: setCode, open: linked }}
     />
   )
 }

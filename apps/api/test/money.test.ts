@@ -146,8 +146,14 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     const ended = async () => (await h.deps.store.listEvents(p.id, {})).filter((e) => e.kind === 'plan_ended')
     const mails = () => h.mail.outbox.filter((m) => m.to === 'ran-out@example.com' && m.subject === 'Your plan with Sepia Privacy has ended')
     await new Promise((r) => setTimeout(r, 500))
-    // The time is past and nothing has told Sepia yet: the plan reads as ended, and nothing was said.
-    expect((await h.callAs<BillingStatus>(p.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'free', status: 'expired', removal: false })
+    // The time is past and nothing has told Sepia yet. It is set to renew, and a renewal can be hours late: still on.
+    expect((await h.callAs<BillingStatus>(p.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'sepia', removal: true })
+    // One that was canceled ends at its last moment, by itself, and nothing was said.
+    const gone = await signUp(h, 'canceled@example.com')
+    await send(event(gone.id, 'INITIAL_PURCHASE', { expiration_at_ms: ends }))
+    await send(event(gone.id, 'CANCELLATION', { expiration_at_ms: ends, cancel_reason: 'UNSUBSCRIBE' }))
+    expect((await h.callAs<BillingStatus>(gone.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'free', status: 'expired', removal: false })
+    await send(event(gone.id, 'EXPIRATION', { expiration_at_ms: ends }))
     expect(await ended()).toEqual([])
     // RevenueCat's EXPIRATION, as it really arrives: after the expiry.
     expect(await send(event(p.id, 'EXPIRATION', { expiration_at_ms: ends }))).toMatchObject({ outcome: 'applied' })

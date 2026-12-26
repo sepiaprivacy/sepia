@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Linking, View } from 'react-native'
+import { Linking, Platform, View } from 'react-native'
 import { router } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MARKETING_CONSENT_WORDING } from '@sepia/contracts'
@@ -9,7 +9,9 @@ import { api, queryKeys, useDashboard, useMarketingConsent, useMe } from '../../
 import { mockAuth } from '../../src/api/mock'
 import { setActiveProfile } from '../../src/api/profile'
 import { useSession } from '../../src/auth/session'
-import { useBilling } from '../../src/billing/useBilling'
+import { paymentFailed } from '../../src/billing/offer'
+import { rules } from '../../src/billing/rules'
+import { sourceAt, useBilling } from '../../src/billing/useBilling'
 import { useStanding } from '../../src/billing/useStanding'
 import { Disclosure } from '../../src/components/Disclosure'
 import { Screen } from '../../src/components/Screen'
@@ -177,13 +179,13 @@ export default function Settings() {
                     : plan.plan === 'free'
                       ? plan.removal
                         ? 'Removal is on for you.'
-                        : plan.forSale
+                        : plan.forSale || !rules.codes
                           ? 'Sepia searches and reports. Letters and opt-outs need a plan.'
                           : 'Sepia searches and reports. Letters and opt-outs need a plan, and a code gives one.'
                       : plan.source === 'code'
-                        ? `Free until ${longDate(plan.expiresAt)}, from your code.`
+                        ? `Free until ${longDate(plan.expiresAt)}${rules.codes ? ', from your code' : ''}.`
                       : plan.status === 'billing_issue'
-                        ? 'A payment failed. Open Manage to fix it.'
+                        ? paymentFailed(plan, Platform.OS, sourceAt(plan.source ?? 'other'))
                         : plan.willRenew
                           ? `Renews ${plan.expiresAt ? longDate(plan.expiresAt) : 'automatically'}.`
                           : plan.expiresAt

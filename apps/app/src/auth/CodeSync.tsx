@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { router } from 'expo-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys } from '../api'
+import { rules } from '../billing/rules'
 import { pendingCodeKey, useRedeemCode } from '../billing/useRedeemCode'
 import { memory } from './memory'
 import { useSession } from './session'
@@ -17,7 +18,7 @@ export function CodeSync() {
   const redeem = useRedeemCode()
   useEffect(() => {
     const email = session.email
-    if (session.status !== 'signedIn' || !email) return
+    if (!rules.codes || session.status !== 'signedIn' || !email) return
     let cancelled = false
     void (async () => {
       const code = await memory.codeFor(email)

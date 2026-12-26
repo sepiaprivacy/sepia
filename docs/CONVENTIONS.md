@@ -149,6 +149,8 @@ that need it.
   (operator only: access codes, docs/billing.md "Access codes")
 - `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing|clear-stop <profile id>`
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
+- `apps/api`: `pnpm --filter @sepia/api store-check` (operator only: reads the RevenueCat project and asks our webhook, docs/billing.md
+  "The way to live"); `pnpm --filter @sepia/api local-stack --store` (a stand-in for RevenueCat, apps/app/storekit/README.md)
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser
 - `apps/api`: customer email about their own account (`src/notices.ts`: needs-you, first deletion, weekly summary, new

@@ -84,6 +84,8 @@ pnpm --filter @sepia/api local-stack --port 8797 --set APP_MIN_VERSION_IOS=9.0.0
 pnpm --filter @sepia/api local-stack --port 8797 --drop      # remove its database and files
 ```
 
+Buying a plan on it, without any store account: [storekit/README.md](storekit/README.md).
+
 Useful with a running simulator (`xcrun simctl list devices booted` names it):
 
 ```sh
@@ -199,8 +201,8 @@ your data, help, sign out).
 
 Other screens: `/task/[id]` (one card: the message it is about, each choice and what follows), `/mailbox` and
 `/message/[id]` (everything sent and received, in full), `/authorization` (the text as signed, withdraw, sign again),
-`/edit-profile` (place; a name change with a new signature), `/plan` (buy, change, restore, cancel; self-hosted: no
-plans), `/people-search` (the audit with listing, results-page and opt-out screenshots), `/help`,
+`/edit-profile` (place; a name change with a new signature), `/plan` (buy, change, restore, cancel, on the web and Android
+an access code; self-hosted: no plans), `/people-search` (the audit with listing, results-page and opt-out screenshots), `/help`,
 `/email-confirmed` (where a confirmation link lands), `/shared?token=` (no sign-in: what an adult who is managed sees,
 with a stop button), `/your-information`.
 
@@ -300,7 +302,8 @@ icon, adaptive icon, splash and favicon PNGs (from `packages/brand/assets/logo-t
 
 ## What is stubbed
 
-- **Paywall:** free during beta (`src/billing/index.ts` documents where RevenueCat and Stripe plug in).
+- **Purchases:** built, and tried only against Apple's local StoreKit environment ([storekit/README.md](storekit/README.md)). Without a
+  store key an app sells nothing. What each platform may show: docs/billing.md "What each app may show".
 - **Web push:** not implemented (needs a service worker and VAPID keys). Web users get email (apps/api notices.ts).
 - **Store builds:** set up, never made: they need the Apple, Google and Expo accounts ("Store builds" above). Alerts need the
   Expo project too. Until then no screen offers them.

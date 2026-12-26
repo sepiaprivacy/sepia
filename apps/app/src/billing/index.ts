@@ -18,7 +18,7 @@ import type { BillingMode } from '@sepia/contracts'
 import { config } from '../lib/config'
 import { mockStoreBilling } from './mock'
 import { createStoreProvider } from './provider'
-import { billablePlans, type BillingProvider } from './types'
+import { billablePlans, type BillingProvider, type PaidPlan } from './types'
 
 export * from './types'
 
@@ -45,32 +45,49 @@ const store: BillingProvider | null = config.mock ? (config.mockBilling === 'liv
 let mode: BillingMode = 'beta'
 let userId: string | null = null
 let pending: Promise<void> = Promise.resolve()
+/** What was asked for last, so that a second caller waits for the same answer. */
+let wanted = ''
+let state: StoreState = 'off'
 const listeners = new Set<() => void>()
 
+/** off: not asked to sell. connecting, then ready. failed: the store could not be reached; ask again. */
+export type StoreState = 'off' | 'connecting' | 'ready' | 'failed'
+
 const active = (): BillingProvider => (store && mode === 'live' && userId ? store : betaBilling)
+const tell = (next: StoreState) => {
+  state = next
+  listeners.forEach((l) => l())
+}
 
 /**
  * Point billing at the API's mode and the signed-in user (null when signed out). Live mode with a store key
  * configures the store for that user; anything else falls back to beta. Safe to call on every render.
  */
 export function bindBilling(next: { mode: BillingMode; userId: string | null }): Promise<void> {
-  if (next.mode === mode && next.userId === userId) return pending
-  pending = (async () => {
-    if (store && next.mode === 'live' && next.userId) {
+  const key = `${next.mode}:${next.userId ?? ''}`
+  if (key === wanted && state !== 'failed') return pending
+  wanted = key
+  const sells = !!store && next.mode === 'live' && !!next.userId
+  if (sells) tell('connecting')
+  // One after the other: two people signing in quickly on one phone must not leave the store on the first.
+  pending = pending.then(async () => {
+    if (key !== wanted) return
+    if (sells) {
       try {
-        await store.configure(next.userId)
+        await store!.configure(next.userId!)
       } catch {
         // The store is unreachable (offline, Expo Go): stay on beta rather than sell what we cannot.
         mode = 'beta'
         userId = null
-        listeners.forEach((l) => l())
+        if (key === wanted) tell('failed')
         return
       }
+      if (key !== wanted) return
     }
     mode = next.mode
     userId = next.userId
-    listeners.forEach((l) => l())
-  })()
+    tell(sells ? 'ready' : 'off')
+  })
   return pending
 }
 
@@ -86,7 +103,11 @@ export const billing: BillingProvider = {
   purchase: (plan) => active().purchase(plan),
   restore: () => active().restore(),
   manageUrl: () => active().manageUrl(),
+  manageSheet: async () => (await active().manageSheet?.()) ?? false,
 }
+
+/** Phones: hear of every change the store reports, also of a purchase that ended while the app was closed. */
+export const watchStore = (listener: (plan: 'free' | PaidPlan) => void) => store?.watch?.(listener)
 
 const subscribe = (l: () => void) => {
   listeners.add(l)
@@ -96,4 +117,8 @@ const subscribe = (l: () => void) => {
 /** The provider in use right now, re-rendering when it changes (bindBilling). */
 export function useBillingKind(): BillingProvider['kind'] {
   return useSyncExternalStore(subscribe, () => billing.kind, () => billing.kind)
+}
+
+export function useStoreState(): StoreState {
+  return useSyncExternalStore(subscribe, () => state, () => state)
 }

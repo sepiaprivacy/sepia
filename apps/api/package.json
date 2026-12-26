@@ -15,6 +15,7 @@
     "codes": "tsx src/access-codes-cli.ts",
     "ops": "tsx src/ops-cli.ts",
     "local-stack": "tsx scripts/local-stack.ts",
+    "store-check": "tsx scripts/store-check.ts",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

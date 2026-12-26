@@ -24,7 +24,17 @@ export interface Plan extends PlanInfo {
   yearly: StorePrice | null
 }
 
-export type PurchaseResult = { ok: true } | { ok: false; cancelled: boolean; message?: string }
+export type PurchaseResult =
+  | { ok: true }
+  | {
+      ok: false
+      cancelled: boolean
+      message?: string
+      /** Waiting for somebody else: a parent's approval, a slow card. The store finishes it later, by itself. */
+      pending?: boolean
+      /** It broke on the way, and the money may have been taken. */
+      unsure?: boolean
+    }
 export type RestoreResult = { ok: true; active: boolean } | { ok: false; message: string }
 
 export interface BillingProvider {
@@ -39,6 +49,13 @@ export interface BillingProvider {
   restore(): Promise<RestoreResult>
   /** Where to manage or cancel: App Store or Google Play subscriptions, or the web customer portal. */
   manageUrl(): Promise<string | null>
+  /** iPhone: Apple's own subscriptions sheet over the app. Resolves when it is closed; false when it cannot be shown. */
+  manageSheet?(): Promise<boolean>
+  /**
+   * Phones: called with the plan the store knows, whenever that changes. This is how a purchase arrives that ended
+   * while the app was closed: approved by a parent, or cut off by a lost connection.
+   */
+  watch?(listener: (plan: 'free' | PaidPlan) => void): void
 }
 
 /** "$69.00" is shown as "$69", as on the site. A price with real cents stays as the store wrote it. */

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RevenueCatEvent, RevenueCatSubscriber } from '@sepia/contracts'
 import type { EntitlementInput, EntitlementRecord } from '@sepia/db'
-import { EMPTY_ENTITLEMENT, householdPlanFor, isEntitled, productPlan, sourceOf, stateFromEvent, stateFromSubscriber, webhookAuthorized } from '../src/billing.ts'
+import { EMPTY_ENTITLEMENT, householdPlanFor, isEntitled, productPlan, RENEWAL_LEEWAY_MS, sourceOf, stateFromEvent, stateFromSubscriber, webhookAuthorized } from '../src/billing.ts'
 
 const DAY = 86_400_000
 const T = Date.UTC(2027, 0, 10, 12)
@@ -130,6 +130,86 @@ describe('webhook events', () => {
   })
 })
 
+describe('each store, as RevenueCat documents its events', () => {
+  // https://www.revenuecat.com/docs/integrations/webhooks/event-flows and /event-types-and-fields
+  const play = { store: 'PLAY_STORE', product_id: 'sepia:yearly' }
+  const playFamily = { store: 'PLAY_STORE', product_id: 'family:yearly', entitlement_ids: ['sepia', 'family'] }
+
+  it('App Store upgrade: PRODUCT_CHANGE and RENEWAL come together, in either order', () => {
+    const change = (at: number) => ev('PRODUCT_CHANGE', { new_product_id: 'family_yearly', event_timestamp_ms: at })
+    const renewal = (at: number) => ev('RENEWAL', { product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'], event_timestamp_ms: at, expiration_at_ms: T + 366 * DAY })
+    for (const events of [[change(T + DAY), renewal(T + DAY + 1)], [renewal(T + DAY), change(T + DAY + 1)]]) {
+      expect(run(ev('INITIAL_PURCHASE'), ...events)).toMatchObject({ plan: 'family', productId: 'family_yearly', pendingProductId: null, status: 'active', expiresAt: T + 366 * DAY })
+    }
+  })
+
+  it('Google Play upgrade: PRODUCT_CHANGE names no new product, INITIAL_PURCHASE brings the plan', () => {
+    const before = run(ev('INITIAL_PURCHASE', play))!
+    expect(before).toMatchObject({ plan: 'sepia', period: 'yearly', source: 'play_store' })
+    expect(stateFromEvent(before, ev('PRODUCT_CHANGE', { ...play, event_timestamp_ms: T + DAY }), T)).toBeNull()
+    const after = rec(stateFromEvent(before, ev('INITIAL_PURCHASE', { ...playFamily, event_timestamp_ms: T + DAY }), T))!
+    expect(after).toMatchObject({ plan: 'family', period: 'yearly', productId: 'family:yearly' })
+    // The old subscription ends beside it. That is not the end of the plan.
+    expect(rec(stateFromEvent(after, ev('EXPIRATION', { ...play, event_timestamp_ms: T + DAY + 1 }), T))).toMatchObject({ plan: 'family', status: 'active' })
+  })
+
+  it('Google Play: a change that names its new product waits for the renewal, whichever way it goes', () => {
+    const down = run(ev('INITIAL_PURCHASE', playFamily), ev('PRODUCT_CHANGE', { ...playFamily, new_product_id: 'sepia:yearly', event_timestamp_ms: T + DAY }))!
+    expect(down).toMatchObject({ plan: 'family', pendingProductId: 'sepia:yearly' })
+    expect(rec(stateFromEvent(down, ev('RENEWAL', { ...play, event_timestamp_ms: T + 365 * DAY, expiration_at_ms: T + 730 * DAY }), T))).toMatchObject({ plan: 'sepia', pendingProductId: null })
+    expect(run(ev('INITIAL_PURCHASE', play), ev('PRODUCT_CHANGE', { ...play, new_product_id: 'family:yearly', event_timestamp_ms: T + DAY }))).toMatchObject({ plan: 'sepia', pendingProductId: 'family:yearly' })
+  })
+
+  it('Google Play pause: on until the period ends, off with the EXPIRATION', () => {
+    const paused = run(ev('INITIAL_PURCHASE', play), ev('SUBSCRIPTION_PAUSED', { ...play, event_timestamp_ms: T + DAY }))!
+    expect(paused).toMatchObject({ status: 'paused', willRenew: false })
+    expect(isEntitled(paused, T + 300 * DAY)).toBe(true)
+    const ended = rec(stateFromEvent(paused, ev('EXPIRATION', { ...play, expiration_reason: 'SUBSCRIPTION_PAUSED', event_timestamp_ms: T + 365 * DAY }), T))
+    expect(isEntitled(ended, T + 365 * DAY)).toBe(false)
+  })
+
+  it('web: purchase, refund', () => {
+    const web = run(ev('INITIAL_PURCHASE', { store: 'RC_BILLING' }))!
+    expect(web).toMatchObject({ source: 'web', status: 'active' })
+    expect(rec(stateFromEvent(web, ev('CANCELLATION', { store: 'RC_BILLING', cancel_reason: 'CUSTOMER_SUPPORT', event_timestamp_ms: T + DAY }), T + DAY))!.status).toBe('refunded')
+  })
+
+  it('a renewal that is a little late does not switch a plan off; one that will not come does', () => {
+    const end = T + 365 * DAY
+    const renewing = run(ev('INITIAL_PURCHASE'))!
+    expect(isEntitled(renewing, end + RENEWAL_LEEWAY_MS - 1)).toBe(true)
+    expect(isEntitled(renewing, end + RENEWAL_LEEWAY_MS)).toBe(false)
+    const cancelled = run(ev('INITIAL_PURCHASE'), ev('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE', event_timestamp_ms: T + DAY }))!
+    expect(isEntitled(cancelled, end)).toBe(false)
+    const failed = run(ev('INITIAL_PURCHASE'), ev('BILLING_ISSUE', { event_timestamp_ms: end }))!
+    expect(isEntitled(failed, end)).toBe(false)
+  })
+})
+
+describe('a test purchase beside a real plan', () => {
+  const test = { environment: 'SANDBOX' }
+
+  it('never replaces or ends a plan that was bought', () => {
+    const real = run(ev('INITIAL_PURCHASE'))!
+    for (const e of [
+      ev('INITIAL_PURCHASE', { ...test, product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'], event_timestamp_ms: T + DAY }),
+      ev('RENEWAL', { ...test, event_timestamp_ms: T + DAY }),
+      ev('EXPIRATION', { ...test, event_timestamp_ms: T + DAY }),
+      ev('CANCELLATION', { ...test, cancel_reason: 'CUSTOMER_SUPPORT', event_timestamp_ms: T + DAY }),
+    ]) expect(stateFromEvent(real, e, T + DAY), e.type).toBeNull()
+  })
+
+  it('makes way for a real purchase, also of a smaller plan', () => {
+    const tested = run(ev('INITIAL_PURCHASE', { ...test, product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'] }))!
+    expect(tested).toMatchObject({ plan: 'family', sandbox: true })
+    expect(rec(stateFromEvent(tested, ev('INITIAL_PURCHASE', { event_timestamp_ms: T + DAY }), T))).toMatchObject({ plan: 'sepia', productId: 'sepia_yearly', sandbox: false, status: 'active' })
+  })
+
+  it('RevenueCat’s Test Store charges nobody, whatever its environment says', () => {
+    expect(run(ev('INITIAL_PURCHASE', { store: 'TEST_STORE' }))!.sandbox).toBe(true)
+  })
+})
+
 describe('REST subscriber', () => {
   const iso = (t: number) => new Date(t).toISOString()
   const sub = (over: Partial<RevenueCatSubscriber['subscriber']> = {}): RevenueCatSubscriber => ({
@@ -157,6 +237,45 @@ describe('REST subscriber', () => {
     expect(isEntitled(issue, T)).toBe(true)
     expect(one({ refunded_at: iso(T - DAY) }, T - DAY).status).toBe('refunded')
     expect(one({}, T - DAY)).toMatchObject({ status: 'expired', plan: 'sepia' })
+  })
+
+  it('reads Google Play’s base plan from its own field, so the plan is a yearly one and the events that follow match it', () => {
+    // As RevenueCat answers for Google Play: https://github.com/RevenueCat/purchases-android, test Responses.kt
+    const body = sub({
+      entitlements: { sepia: { expires_date: iso(T + 300 * DAY), product_identifier: 'sepia', product_plan_identifier: 'yearly' } },
+      subscriptions: { sepia: { expires_date: iso(T + 300 * DAY), store: 'play_store', is_sandbox: false, product_plan_identifier: 'yearly', management_url: 'https://play.google.com/store/account/subscriptions' } },
+    })
+    const e = stateFromSubscriber(body, null, T)
+    expect(e).toMatchObject({ plan: 'sepia', period: 'yearly', productId: 'sepia:yearly', source: 'play_store', willRenew: true, sandbox: false, managementUrl: 'https://play.google.com/store/account/subscriptions' })
+    // The webhook writes the same id: a pending change survives the read, and a cancellation is about this plan.
+    const pending = rec({ ...e, pendingProductId: 'family:yearly' })
+    expect(stateFromSubscriber(body, pending, T).pendingProductId).toBe('family:yearly')
+    expect(stateFromEvent(rec(e), ev('CANCELLATION', { store: 'PLAY_STORE', product_id: 'sepia:yearly', cancel_reason: 'UNSUBSCRIBE', event_timestamp_ms: T + DAY }), T)!.status).toBe('cancelled')
+  })
+
+  it('a real plan goes before a test purchase of a bigger one', () => {
+    const both = sub({
+      entitlements: { family: { expires_date: iso(T + 9 * DAY), product_identifier: 'family_yearly' }, sepia: { expires_date: iso(T + 9 * DAY), product_identifier: 'family_yearly' } },
+      subscriptions: { family_yearly: { expires_date: iso(T + 9 * DAY), store: 'app_store', is_sandbox: true }, sepia_yearly: { expires_date: iso(T + 5 * DAY), store: 'app_store', is_sandbox: false } },
+    })
+    expect(stateFromSubscriber(both, null, T)).toMatchObject({ plan: 'sepia', productId: 'sepia_yearly', sandbox: false, status: 'active', expiresAt: T + 5 * DAY })
+    // A real one that was refunded, or is over, is no plan: the test purchase is what there is.
+    both.subscriber.subscriptions.sepia_yearly!.refunded_at = iso(T - DAY)
+    expect(stateFromSubscriber(both, null, T)).toMatchObject({ plan: 'family', sandbox: true })
+  })
+
+  it('a renewal on its way is not an end, unless something says that it is', () => {
+    const end = T - 3_600_000
+    const body = (s: Record<string, unknown> = {}) => sub({ entitlements: { sepia: { expires_date: iso(end), product_identifier: 'sepia_yearly' } }, subscriptions: { sepia_yearly: { expires_date: iso(end), store: 'app_store', is_sandbox: false, ...s } } })
+    const was = run(ev('INITIAL_PURCHASE', { expiration_at_ms: end }))
+    const now = stateFromSubscriber(body(), was, T)
+    expect(now).toMatchObject({ status: 'active', willRenew: true })
+    expect(isEntitled(now, T)).toBe(true)
+    expect(stateFromSubscriber(body(), was, end + RENEWAL_LEEWAY_MS).status).toBe('expired')
+    for (const s of [{ unsubscribe_detected_at: iso(T - DAY) }, { billing_issues_detected_at: iso(end) }]) expect(stateFromSubscriber(body(s), was, T).status).toBe('expired')
+    expect(stateFromSubscriber(body({ refunded_at: iso(end) }), was, T).status).toBe('refunded')
+    // The EXPIRATION came: it is over.
+    expect(stateFromSubscriber(body(), rec({ ...was!, status: 'expired', willRenew: false }), T).status).toBe('expired')
   })
 
   it('no entitlements: free; a lifetime grant (no expiry) is in effect', () => {

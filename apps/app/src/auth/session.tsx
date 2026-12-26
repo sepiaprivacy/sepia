@@ -8,6 +8,7 @@ import { clearExports } from '../lib/files'
 import { forgetPush, registerPushIfGranted } from '../lib/push'
 import { clearAllOnboarding } from '../onboarding/state'
 import { authCallbackURL, authClient, clearLocalAuth, dropStoredSession } from './client'
+import { openPurchase } from '../billing/openPurchase'
 import { memory } from './memory'
 
 export interface SendLinkOptions {
@@ -94,6 +95,7 @@ async function forgetUser() {
 async function forgetAccount() {
   await forgetUser()
   await memory.forgetAccount()
+  await openPurchase.set(null)
 }
 
 /** Before anything reads the keychain on a new install: what an earlier install left there goes (lib/secure.ts). */

@@ -21,7 +21,7 @@
 //   (`counted`): BILLING_SANDBOX, BILLING_SANDBOX_ALLOW.
 
 import { timingSafeEqual } from 'node:crypto'
-import { ENTITLEMENTS, productPlan, RevenueCatSubscriber, RevenueCatWebhook, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEntitlementInfo, type RevenueCatEvent } from '@sepia/contracts'
+import { ENTITLEMENTS, productPlan, RevenueCatSubscriber, RevenueCatWebhook, type RevenueCatSubscription, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEntitlementInfo, type RevenueCatEvent } from '@sepia/contracts'
 import type { AccessGrantRecord, AppStore, EntitlementInput, EntitlementRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { listed, type Env } from './env.ts'
@@ -32,6 +32,12 @@ export { productPlan }
 
 export const FAMILY_SEATS = 4
 const DAY = 86_400_000
+/**
+ * A plan that is set to renew stays on this long past its end while the renewal is on its way. Google Play can report
+ * one hours late, and until then RevenueCat says "nothing active" without having sent an EXPIRATION. Six hours is the
+ * window RevenueCat names: https://www.revenuecat.com/docs/customers/google-play-renewal-extensions
+ */
+export const RENEWAL_LEEWAY_MS = 6 * 3_600_000
 
 // ───────────── products and plans ─────────────
 
@@ -67,6 +73,9 @@ export function sourceOf(store: string | null | undefined): BillingSource | null
   }
 }
 
+/** A purchase nobody was charged for: a store's sandbox, or RevenueCat's own Test Store. */
+const isTest = (environment: string | null | undefined, store: string | null | undefined): boolean => environment?.toUpperCase() === 'SANDBOX' || store?.toUpperCase() === 'TEST_STORE'
+
 export const EMPTY_ENTITLEMENT: EntitlementInput = {
   plan: 'free',
   period: null,
@@ -84,10 +93,10 @@ export const EMPTY_ENTITLEMENT: EntitlementInput = {
 }
 
 /** Is this paid plan in effect at `now`? Expiry and the store's grace period are checked here, at read time. */
-export function isEntitled(e: Pick<EntitlementInput, 'plan' | 'status' | 'expiresAt' | 'graceExpiresAt'> | null | undefined, now: number): boolean {
+export function isEntitled(e: (Pick<EntitlementInput, 'plan' | 'status' | 'expiresAt' | 'graceExpiresAt'> & { willRenew?: boolean }) | null | undefined, now: number): boolean {
   if (!e || e.plan === 'free' || e.status === 'none' || e.status === 'expired' || e.status === 'refunded') return false
   if (e.expiresAt === null) return true
-  return now < Math.max(e.expiresAt, e.graceExpiresAt ?? 0)
+  return now < Math.max(e.expiresAt + (e.status === 'active' && e.willRenew ? RENEWAL_LEEWAY_MS : 0), e.graceExpiresAt ?? 0)
 }
 
 const strip = (e: EntitlementRecord | null): EntitlementInput => {
@@ -108,13 +117,18 @@ const OFF = new Set(['CANCELLATION', 'BILLING_ISSUE', 'SUBSCRIPTION_PAUSED', 'EX
  * fallback reading; when the secret key is set, the REST reconcile that follows overwrites it.
  */
 export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEvent, now: number): EntitlementInput | null {
-  const base = strip(prev)
+  const stored = strip(prev)
   const at = ev.event_timestamp_ms ?? now
+  const test = ev.environment || ev.store ? isTest(ev.environment, ev.store) : stored.sandbox
+  // One account can have both, and there is one record: somebody who bought a plan and also tries a test build. A test
+  // purchase never replaces or ends a plan that was really bought, and a real one never waits behind a test.
+  if (test && !stored.sandbox && isEntitled(stored, at)) return null
+  const base = !test && stored.sandbox ? { ...EMPTY_ENTITLEMENT, lastEventAt: stored.lastEventAt } : stored
   const product = ev.product_id ?? null
   const fromEvent = planOf(ev.entitlement_ids, product)
   const common = {
     lastEventAt: at,
-    sandbox: ev.environment ? ev.environment.toUpperCase() === 'SANDBOX' : base.sandbox,
+    sandbox: test,
     source: sourceOf(ev.store) ?? base.source,
   }
   const inEffect = isEntitled(base, at)
@@ -144,8 +158,10 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
     const next = productPlan(ev.new_product_id)
     if (!next || !ev.new_product_id) return null
     const current = base.plan !== 'free' ? base.plan : (fromEvent?.plan ?? 'free')
-    if (RANK[next.plan] > RANK[current]) {
-      // An upgrade (Sepia → Family) takes effect now on both stores and on the web: the person paid the difference.
+    // Google Play names the new product only when the change waits for the renewal. An immediate one comes without it
+    // and with an INITIAL_PURCHASE: https://www.revenuecat.com/docs/integrations/webhooks/event-types-and-fields
+    if (RANK[next.plan] > RANK[current] && common.source !== 'play_store') {
+      // An upgrade (Sepia → Family) takes effect now in the App Store and on the web: the person paid the difference.
       return { ...base, ...common, plan: next.plan, period: next.period, productId: ev.new_product_id, pendingProductId: null, status: 'active', willRenew: true, expiresAt: ev.expiration_at_ms ?? base.expiresAt }
     }
     // A downgrade or a period change starts at the next renewal; the RENEWAL for the new product applies it.
@@ -178,42 +194,64 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
 
 const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null)
 
+/** What a subscriber has for one plan: from an entitlement, or straight from a subscription. */
+interface Owned {
+  plan: PaidPlan
+  productId: string | null
+  sub: RevenueCatSubscription | undefined
+  expiresAt: number | null
+  graceExpiresAt: number | null
+}
+
+/**
+ * The product id as the webhook and the app write it. Google Play's base plan comes in a field of its own here
+ * (`sepia` and `yearly`), and as one id everywhere else (`sepia:yearly`). Without it the period would be unknown.
+ */
+const productIdOf = (id: string | null | undefined, basePlan: string | null | undefined): string | null => (!id ? null : basePlan && !id.includes(':') ? `${id}:${basePlan}` : id)
+
 /** The cached state from a REST subscriber object. Pure. */
 export function stateFromSubscriber(body: RevenueCatSubscriber, prev: EntitlementRecord | null, now: number): EntitlementInput {
   const { entitlements, subscriptions, management_url } = body.subscriber
-  const live = (e: RevenueCatEntitlementInfo | undefined) => {
-    if (!e) return false
-    const exp = ms(e.expires_date)
-    return exp === null || exp > now || (ms(e.grace_period_expires_date) ?? 0) > now
+  const live = (o: Owned | null) => !!o && (o.expiresAt === null || o.expiresAt > now || (o.graceExpiresAt ?? 0) > now)
+  const fromEntitlement = (plan: PaidPlan): Owned | null => {
+    const e: RevenueCatEntitlementInfo | undefined = entitlements[ENTITLEMENTS[plan]]
+    if (!e) return null
+    const id = e.product_identifier
+    const sub = id ? (subscriptions[id] ?? subscriptions[productIdOf(id, e.product_plan_identifier)!]) : undefined
+    return { plan, sub, productId: productIdOf(id, e.product_plan_identifier ?? sub?.product_plan_identifier), expiresAt: ms(e.expires_date), graceExpiresAt: ms(e.grace_period_expires_date ?? sub?.grace_period_expires_date) }
   }
-  const fam = entitlements[ENTITLEMENTS.family]
-  const sep = entitlements[ENTITLEMENTS.sepia]
-  let key: PaidPlan | null = live(fam) ? 'family' : live(sep) ? 'sepia' : null
-  if (!key) {
-    // Nothing in effect: keep the most recent one, to show what ended and when.
-    const ended = (['family', 'sepia'] as const).filter((k) => entitlements[k]).sort((a, b) => (ms(entitlements[b]!.expires_date) ?? 0) - (ms(entitlements[a]!.expires_date) ?? 0))
-    key = ended[0] ?? null
+  const all = [fromEntitlement('family'), fromEntitlement('sepia')].filter((o) => o !== null)
+  // With nothing in effect: the most recent one, to show what ended and when.
+  let own: Owned | null = all.find(live) ?? [...all].sort((a, b) => (b.expiresAt ?? 0) - (a.expiresAt ?? 0))[0] ?? null
+  if (own?.sub && isTest(own.sub.is_sandbox ? 'SANDBOX' : null, own.sub.store)) {
+    // An entitlement names one product, and here it is a test purchase. A plan really bought beside it goes first.
+    const real = Object.entries(subscriptions).flatMap(([id, sub]): Owned[] => {
+      const productId = productIdOf(id, sub.product_plan_identifier)
+      const plan = productPlan(productId)?.plan
+      return plan && !sub.refunded_at && !isTest(sub.is_sandbox ? 'SANDBOX' : null, sub.store) ? [{ plan, productId, sub, expiresAt: ms(sub.expires_date), graceExpiresAt: ms(sub.grace_period_expires_date) }] : []
+    })
+    own = real.filter(live).sort((a, b) => RANK[b.plan] - RANK[a.plan])[0] ?? own
   }
-  const refreshed = { refreshedAt: now, managementUrl: management_url ?? null, lastEventAt: prev?.lastEventAt ?? null }
-  if (!key) return { ...EMPTY_ENTITLEMENT, ...refreshed }
-  const ent = entitlements[key]!
-  const product = ent.product_identifier ?? null
-  const sub = product ? subscriptions[product] : undefined
-  const on = live(ent)
-  const expiresAt = ms(ent.expires_date)
+  const refreshed = { refreshedAt: now, managementUrl: own?.sub?.management_url ?? management_url ?? null, lastEventAt: prev?.lastEventAt ?? null }
+  if (!own) return { ...EMPTY_ENTITLEMENT, ...refreshed }
+  const { sub, productId, expiresAt } = own
+  const stopped = !!sub?.unsubscribe_detected_at || !!sub?.refunded_at
+  // Its time is just up, it is set to renew, and nobody said it ended: the renewal is on its way (RENEWAL_LEEWAY_MS).
+  const renewing = !live(own) && !!sub && !stopped && !sub.billing_issues_detected_at && prev?.status === 'active' && prev.productId === productId && expiresAt !== null && now < expiresAt + RENEWAL_LEEWAY_MS
+  const on = live(own) || renewing
   const status: EntitlementInput['status'] = !on ? (sub?.refunded_at ? 'refunded' : 'expired') : sub?.billing_issues_detected_at ? 'billing_issue' : sub?.unsubscribe_detected_at ? 'cancelled' : 'active'
   return {
     ...refreshed,
-    plan: key,
-    period: productPlan(product)?.period ?? null,
+    plan: own.plan,
+    period: productPlan(productId)?.period ?? null,
     status,
-    source: sourceOf(sub?.store) ?? (product ? 'promotional' : null),
-    productId: product,
-    pendingProductId: prev?.productId === product ? (prev?.pendingProductId ?? null) : null,
+    source: sourceOf(sub?.store) ?? (productId ? 'promotional' : null),
+    productId,
+    pendingProductId: prev?.productId === productId ? (prev?.pendingProductId ?? null) : null,
     expiresAt,
-    graceExpiresAt: ms(ent.grace_period_expires_date ?? sub?.grace_period_expires_date),
-    willRenew: on && expiresAt !== null && !!sub && !sub.unsubscribe_detected_at && !sub.refunded_at,
-    sandbox: sub?.is_sandbox ?? false,
+    graceExpiresAt: own.graceExpiresAt,
+    willRenew: on && expiresAt !== null && !!sub && !stopped,
+    sandbox: isTest(sub?.is_sandbox ? 'SANDBOX' : null, sub?.store),
   }
 }
 
@@ -392,7 +430,7 @@ interface Before {
  * seats follow it; when a plan comes into effect every covered agent is woken (letters and opt-outs waiting since the
  * audit start now); the activity feed says what happened, and an end is also emailed. Returns whether it said so.
  */
-async function planChanged(deps: Deps, userId: string, before: Before, live: EntitlementInput | null, now: number): Promise<boolean> {
+async function planChanged(deps: Deps, userId: string, before: Before, live: EntitlementInput | null, now: number, moved = false): Promise<boolean> {
   const is = isEntitled(live, now)
   const m = await deps.store.membershipOf(userId)
   if (m?.role === 'owner' && m.status === 'active') {
@@ -409,7 +447,7 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
     const c = await deps.store.getCustomer(userId)
     // Only what is true now: before the first letters are approved, or while letters are held, the agent sends nothing.
     const working = billed && c?.firstLettersApprovedAt != null && c.status === 'active' && !(await deps.outbound.paused())
-    const free = live.source === 'code' && live.expiresAt ? ` It is free until ${dayOf(live.expiresAt)}, from your code. It does not renew and nothing is charged.` : ''
+    const free = live.source === 'code' && live.expiresAt ? ` It is free until ${dayOf(live.expiresAt)}. It does not renew and nothing is charged.` : ''
     await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_started', ref: null, summary: `${PLAN_NAME[live.plan as PaidPlan]} is on.${free}${working ? ' Your agent is removing your data.' : ''}`, data })
     if (billed) {
       for (const id of await coveredProfiles(deps, userId, live.plan)) {
@@ -419,14 +457,21 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
     }
     return true
   }
-  if (before.ran && !is && !(await endAnnounced(deps, userId))) {
-    const what = live?.status === 'refunded' ? 'Your plan was refunded and has ended.' : live?.source === 'code' ? 'The free plan from your code has ended.' : 'Your plan has ended.'
+  // A failed payment is not an end yet: the store says so with an EXPIRATION. RevenueCat sends the two notices of a
+  // failed payment at the same moment, and the one that brings the grace period can be the second.
+  if (before.ran && !is && live?.status !== 'billing_issue' && !(await endAnnounced(deps, userId))) {
+    const what = moved ? 'Your plan was moved to another Sepia account.' : live?.status === 'refunded' ? 'Your plan was refunded and has ended.' : live?.source === 'code' ? 'Your free plan has ended.' : 'Your plan has ended.'
     await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_ended', ref: null, summary: billed ? `${what} Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.` : what, data })
-    const next = plansForSale(deps.env) ? `To carry on with removal, choose a plan in the app: ${deps.env.appUrl}` : `Plans cannot be bought yet. If you have another code, enter it in the app to carry on with removal: ${deps.env.appUrl}/plan`
+    // `?code`: an address with it stays in the browser on an iPhone, where the app has no field for one (deploy/Caddyfile).
+    const next = moved
+      ? 'A plan covers one Sepia account at a time. It moves when somebody chooses Restore purchases, or buys a plan, in another Sepia account on a phone with the same Apple or Google account. To bring it back, sign in to this account on that phone and choose Restore purchases under Your plan.'
+      : plansForSale(deps.env)
+        ? `To carry on with removal, choose a plan in the app: ${deps.env.appUrl}`
+        : `Plans cannot be bought yet. If you have another code, enter it here to carry on with removal: ${deps.env.appUrl}/plan?code=`
     await billingEmail(
       deps,
       userId,
-      'Your plan with Sepia Privacy has ended',
+      moved ? 'Your plan with Sepia Privacy was moved' : 'Your plan with Sepia Privacy has ended',
       `${what}\n\nWhat happens now: your agent sends nothing new. No new letters, web forms or opt-outs, and no reminders. Requests that were already sent keep their place, and what brokers answer is still filed, so you can see how each one ended. You can still run the free audit, and export or delete your data at any time.\n\n${next}`,
     )
     return true
@@ -446,7 +491,7 @@ async function billingEmail(deps: Deps, userId: string, subject: string, text: s
 }
 
 /** Save a new state of what the account bought, and act on what changed (`planChanged`). */
-export async function applyEntitlement(deps: Deps, userId: string, prev: EntitlementRecord | null, next: EntitlementInput, now = Date.now()): Promise<EntitlementRecord> {
+export async function applyEntitlement(deps: Deps, userId: string, prev: EntitlementRecord | null, next: EntitlementInput, now = Date.now(), moved = false): Promise<EntitlementRecord> {
   const saved = await deps.store.saveEntitlement(userId, next)
   const grants = await deps.store.listAccessGrants(userId)
   const had = await counted(deps, userId, prev)
@@ -457,15 +502,16 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
   const last = Math.min(now, had?.expiresAt != null ? Math.max(had.expiresAt, had.graceExpiresAt ?? 0) - 1 : now)
   const bought = await counted(deps, userId, saved)
   const live = pickEntitlement(bought, grants, now)
-  const said = await planChanged(deps, userId, { plan: isEntitled(was, now) ? was : null, ran: isEntitled(had, last) }, isEntitled(live, now) ? live : bought, now)
+  const said = await planChanged(deps, userId, { plan: isEntitled(was, now) ? was : null, ran: isEntitled(had, last) }, isEntitled(live, now) ? live : bought, now, moved)
   if (said || !isEntitled(bought, now)) return saved
 
   const add = (summary: string, kind: string) => deps.store.addEvent(userId, { actor: 'system', kind, ref: null, summary, data: { plan: saved.plan, status: saved.status } })
   if (saved.status === 'billing_issue' && prev?.status !== 'billing_issue') {
     const until = Math.max(saved.expiresAt ?? 0, saved.graceExpiresAt ?? 0)
+    // The email carries the address, also for a plan bought on the web: the phone apps may not link there and point to it.
     const fix = `Update it in ${STORE_NAME[saved.source ?? 'other']}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
     await add(`A payment for your plan failed. ${fix}`, 'plan_billing_issue')
-    await billingEmail(deps, userId, 'A payment for your plan with Sepia Privacy failed', `We could not take the payment for your plan with Sepia Privacy. ${fix}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
+    await billingEmail(deps, userId, 'A payment for your plan with Sepia Privacy failed', `We could not take the payment for your plan with Sepia Privacy. ${fix}${saved.managementUrl ? ` Here: ${saved.managementUrl}` : ''}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
   } else if (saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
     await add(`Your plan will not renew. It stays on until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}.`, 'plan_cancelled')
   }
@@ -480,7 +526,7 @@ export async function grantStarted(deps: Deps, userId: string, grant: AccessGran
   const live = pickEntitlement(bought, grants, now)
   const on = isEntitled(was, now) ? was : null
   if (!(await planChanged(deps, userId, { plan: on, ran: false }, live, now)))
-    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_extended', ref: null, summary: `Your code keeps ${PLAN_NAME[grant.plan]} on until ${dayOf(grant.expiresAt)}. It does not renew and nothing is charged.`, data: { plan: grant.plan } })
+    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_extended', ref: null, summary: `${PLAN_NAME[grant.plan]} now stays on until ${dayOf(grant.expiresAt)}. It does not renew and nothing is charged.`, data: { plan: grant.plan } })
 }
 
 /** A plan from a code came to its day, or was taken back: tell the person and give the household its plan back. Once. */
@@ -514,22 +560,43 @@ async function endAnnounced(deps: Deps, userId: string): Promise<boolean> {
 export async function expireLapsed(deps: Deps, now = Date.now()): Promise<number> {
   let n = 0
   for (const userId of await deps.store.listLapsedEntitlements(now - DAY)) {
-    const prev = await deps.store.getEntitlement(userId)
-    if (!prev || isEntitled(prev, now - DAY)) continue
-    await applyEntitlement(deps, userId, prev, { ...strip(prev), status: 'expired', willRenew: false }, now)
-    n++
+    await inTurn(userId, async () => {
+      const prev = await deps.store.getEntitlement(userId)
+      // The day is the slack here, so the hours a renewal may be late are not added to it (RENEWAL_LEEWAY_MS).
+      if (!prev || isEntitled({ ...prev, willRenew: false }, now - DAY)) return
+      await applyEntitlement(deps, userId, prev, { ...strip(prev), status: 'expired', willRenew: false }, now)
+      n++
+    })
   }
   return n
 }
 
+const lanes = new Map<string, Promise<unknown>>()
+
+/**
+ * One change at a time per account. RevenueCat sends BILLING_ISSUE, CANCELLATION and EXPIRATION at the same moment, and
+ * each is read, worked out and saved: side by side, the older one could be saved last and a person told twice. The API
+ * is one process, so a queue in memory is enough. https://www.revenuecat.com/docs/integrations/webhooks/event-flows
+ */
+function inTurn<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const run = (lanes.get(userId) ?? Promise.resolve()).then(fn, fn)
+  const settled = run.catch(() => {}).then(() => {
+    if (lanes.get(userId) === settled) lanes.delete(userId)
+  })
+  lanes.set(userId, settled)
+  return run
+}
+
 /** Re-read one account from RevenueCat and apply it. No-op (returns the cache) without REVENUECAT_SECRET_KEY. */
 export async function reconcileBilling(deps: Deps, userId: string, now = Date.now()): Promise<EntitlementRecord | null> {
-  const prev = await deps.store.getEntitlement(userId)
-  if (!deps.revenuecat) return prev
-  const sub = await deps.revenuecat.getSubscriber(userId)
-  const next = stateFromSubscriber(sub, prev, now)
-  if (!prev && next.status === 'none') return null
-  return applyEntitlement(deps, userId, prev, next, now)
+  const { revenuecat, store } = deps
+  if (!revenuecat) return store.getEntitlement(userId)
+  return inTurn(userId, async () => {
+    const prev = await store.getEntitlement(userId)
+    const next = stateFromSubscriber(await revenuecat.getSubscriber(userId), prev, now)
+    if (!prev && next.status === 'none') return null
+    return applyEntitlement(deps, userId, prev, next, now)
+  })
 }
 
 /** The daily tick: queue a reconcile for paid accounts expiring within two days or not read for a week. */
@@ -558,16 +625,13 @@ export async function handleRevenueCatEvent(deps: Deps, ev: RevenueCatEvent, now
 
   if (ev.type === 'TRANSFER') {
     // A restore moved the purchase to another App User ID (the same Apple or Google account signed into two Sepia
-    // accounts). The REST state of both sides is the truth; without the key, the losing side is marked expired.
+    // accounts). The losing side ends here, so its owner is told why. The REST state of both sides is the truth.
     const from = await Promise.all((ev.transferred_from ?? []).map((id) => userFor(deps, [id])))
     const to = await Promise.all((ev.transferred_to ?? []).map((id) => userFor(deps, [id])))
     for (const id of [...from, ...to]) {
       if (!id) continue
+      if (from.includes(id) && !to.includes(id)) await inTurn(id, () => movedAway(deps, id, ev, at, now))
       if (deps.revenuecat) await deps.jobs.enqueueReconcile(id)
-      else if (from.includes(id)) {
-        const prev = await deps.store.getEntitlement(id)
-        if (prev && prev.plan !== 'free') await applyEntitlement(deps, id, prev, { ...strip(prev), status: 'expired', willRenew: false, expiresAt: at, graceExpiresAt: null, lastEventAt: at }, now)
-      }
     }
     const first = [...to, ...from].find((x) => !!x) ?? null
     await deps.store.recordBillingEvent({ id: ev.id, userId: first, type: ev.type, at })
@@ -579,19 +643,35 @@ export async function handleRevenueCatEvent(deps: Deps, ev: RevenueCatEvent, now
     await deps.store.recordBillingEvent({ id: ev.id, userId: null, type: ev.type, at })
     return { status: 'unknown_user', userId: null }
   }
-  const prev = await deps.store.getEntitlement(userId)
-  let status: WebhookOutcome['status'] = 'ignored'
-  if (prev?.lastEventAt != null && at < prev.lastEventAt) status = 'stale'
-  else {
-    const next = stateFromEvent(prev, ev, now)
-    if (next) {
-      await applyEntitlement(deps, userId, prev, next, now)
-      status = 'applied'
+  return inTurn(userId, async (): Promise<WebhookOutcome> => {
+    // Again, now that it is this event's turn: the same delivery may have been waiting twice.
+    if (await deps.store.billingEventSeen(ev.id)) return { status: 'duplicate', userId: null }
+    const prev = await deps.store.getEntitlement(userId)
+    let status: WebhookOutcome['status'] = 'ignored'
+    if (prev?.lastEventAt != null && at < prev.lastEventAt) status = 'stale'
+    else {
+      const next = stateFromEvent(prev, ev, now)
+      if (next) {
+        await applyEntitlement(deps, userId, prev, next, now)
+        status = 'applied'
+      }
     }
-  }
-  await deps.store.recordBillingEvent({ id: ev.id, userId, type: ev.type, at })
-  if (deps.revenuecat && status !== 'ignored') await deps.jobs.enqueueReconcile(userId)
-  return { status, userId }
+    await deps.store.recordBillingEvent({ id: ev.id, userId, type: ev.type, at })
+    // After any event, also one that says nothing by itself: a TEMPORARY_ENTITLEMENT_GRANT names no product, an
+    // immediate change on Google Play names no new one, and types can be added at any time.
+    // https://www.revenuecat.com/docs/integrations/webhooks "Syncing Subscription Status"
+    if (deps.revenuecat) await deps.jobs.enqueueReconcile(userId)
+    return { status, userId }
+  })
+}
+
+/** The store moved this account's plan to another one. Only the plan the event is about, and not one bought since. */
+async function movedAway(deps: Deps, userId: string, ev: RevenueCatEvent, at: number, now: number): Promise<void> {
+  const prev = await deps.store.getEntitlement(userId)
+  if (!prev || !isEntitled(prev, now) || (prev.lastEventAt !== null && at < prev.lastEventAt)) return
+  if (ev.store && sourceOf(ev.store) !== prev.source) return
+  if (ev.environment && isTest(ev.environment, ev.store) !== prev.sandbox) return
+  await applyEntitlement(deps, userId, prev, { ...strip(prev), status: 'expired', willRenew: false, pendingProductId: null, expiresAt: Math.min(at, now), graceExpiresAt: null, lastEventAt: at }, now, true)
 }
 
 /** Constant-time comparison of the Authorization header with REVENUECAT_WEBHOOK_AUTH. */

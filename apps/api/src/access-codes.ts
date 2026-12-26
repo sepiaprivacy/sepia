@@ -11,9 +11,10 @@
 // code itself is never logged and never stored, only a keyed hash of it (packages/db/src/access-codes.ts).
 
 import { randomInt } from 'node:crypto'
-import { RedeemCodeInput, type PaidPlan } from '@sepia/contracts'
+import { APP_HEADER, RedeemCodeInput, type PaidPlan } from '@sepia/contracts'
 import { SEAT_REPLACEMENTS, type AccessCodeRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
+import { readAppVersion } from './app-version.ts'
 import { billingStatus, entitlementOf, FAMILY_SEATS, grantEnded, grantStarted, isEntitled, removalAccess } from './billing.ts'
 import { tooMany } from './limits.ts'
 import type { Vars } from './tenancy.ts'
@@ -77,6 +78,10 @@ export function accessCodeRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts
   const { store, env } = deps
   app.post('/api/billing/code', async (c) => {
     if (env.mode === 'self') return c.json({ error: 'not_available_in_self_mode', message: 'You run Sepia yourself: there are no plans, so there is no code to use.' }, 404)
+    // Apple: "Apps may not use their own mechanisms to unlock content or functionality, such as license keys"
+    // (https://developer.apple.com/app-store/review/guidelines/#in-app-purchase, 3.1.1). The iPhone app has no field for
+    // a code, and this holds it to that. A code used on the web works in the app like any plan. docs/billing.md
+    if (readAppVersion(c.req.header(APP_HEADER))?.platform === 'ios') return c.json({ error: 'code_not_in_app', message: 'A code cannot be used in the iPhone app.' }, 403)
     const { code } = await input(c, RedeemCodeInput)
     // The code belongs to the login, whichever profile is open: a dependent is covered by the household's plan.
     const userId = c.get('userId')

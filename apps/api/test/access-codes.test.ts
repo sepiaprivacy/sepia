@@ -115,7 +115,20 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     // The one check everything else asks.
     expect(await removalAccess(h.deps, ann.id)).toEqual({ removal: true, coveredBy: 'own', period: null })
     const [line] = await eventsOf(h, ann.id, 'plan_started')
-    expect(line!.summary).toMatch(/^Sepia Privacy is on\. It is free until \w+ \d+, \d{4}, from your code\. It does not renew and nothing is charged\.$/)
+    expect(line!.summary).toMatch(/^Sepia Privacy is on\. It is free until \w+ \d+, \d{4}\. It does not renew and nothing is charged\.$/)
+  })
+
+  it('is refused from the iPhone app and not used up; the web and Android take it, and the plan then shows in every app', async () => {
+    const ivy = await person('ivy')
+    const { code } = await make({ days: 90, maxUses: 1 })
+    const from = (app: string) => h.callAs(ivy.token, 'POST', '/api/billing/code', { code }, { 'x-sepia-app': app, 'x-forwarded-for': '198.51.100.251' })
+    expect(await from('ios/1.0.0+12')).toMatchObject({ status: 403, json: { error: 'code_not_in_app' } })
+    expect(await status(ivy)).toMatchObject({ plan: 'free' })
+    expect(await from('android/1.0.0+12')).toMatchObject({ status: 200, json: { plan: 'sepia', source: 'code' } })
+    const inApp = await h.callAs<BillingStatus>(ivy.token, 'GET', '/api/billing/me', undefined, { 'x-sepia-app': 'ios/1.0.0+12' })
+    expect(inApp.json).toMatchObject({ plan: 'sepia', removal: true })
+    // The activity line is read in the iPhone app too: it says what is on, not how it was unlocked.
+    expect((await eventsOf(h, ivy.id, 'plan_started'))[0]!.summary).not.toMatch(/code/i)
   })
 
   it('is stored only as a keyed hash, and no log line or activity line holds it', async () => {
@@ -254,11 +267,11 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     expect(await endGrants(h.deps)).toBe(0)
     const ended = await eventsOf(h, ida.id, 'plan_ended')
     expect(ended).toHaveLength(1)
-    expect(ended[0]!.summary).toBe('The free plan from your code has ended. Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.')
+    expect(ended[0]!.summary).toBe('Your free plan has ended. Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.')
     const mails = emailsTo('ida@example.com', /has ended/)
     expect(mails).toHaveLength(1)
     // Plans are not for sale, so the email does not send anybody to buy one.
-    expect(mails[0]!.text).toContain('Plans cannot be bought yet. If you have another code, enter it in the app')
+    expect(mails[0]!.text).toContain('Plans cannot be bought yet. If you have another code, enter it here to carry on with removal: http://localhost:8081/plan?code=')
     expect(mails[0]!.text).not.toMatch(/choose a plan/)
   })
 
@@ -268,7 +281,7 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     const first = (await status(jo)).expiresAt!
     await use(jo, (await make({ days: 200 })).code)
     expect((await status(jo)).expiresAt!).toBeGreaterThan(first + 160 * DAY)
-    expect((await eventsOf(h, jo.id, 'plan_extended'))[0]!.summary).toMatch(/^Your code keeps Sepia Privacy on until /)
+    expect((await eventsOf(h, jo.id, 'plan_extended'))[0]!.summary).toMatch(/^Sepia Privacy now stays on until /)
     await h.deps.db.$client`update access_grants set expires_at = ${Date.now() - 1000} where user_id = ${jo.id} and expires_at = ${first}`
     await endGrants(h.deps)
     expect(await status(jo)).toMatchObject({ plan: 'sepia', removal: true })

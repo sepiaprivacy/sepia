@@ -18,6 +18,10 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   GitHub's runners, with no account and no secret. It asks for seven permissions, each explained in
   `apps/app/scripts/android-permissions.json`, and nothing of it goes into a phone's backup. Alerts on Android need Firebase's settings at
   build time: new setting `GOOGLE_SERVICES_JSON`. Pushes now name the channel Android files them under.
+- **Purchases on iPhone and Android are ready to be switched on**, and nothing is for sale until the store accounts and keys
+  exist. What each store lets its app show, and the exact steps to live: [docs/billing.md](docs/billing.md#the-way-to-live).
+  `pnpm --filter @sepia/api store-check` reads a finished setup; `apps/app/scripts/ios-store-test.sh` tries purchases on a
+  simulator with no account. The iPhone app takes no access code, and the API refuses one from it: Apple does not allow them.
 - **Access codes: a plan free for a set time, with no store.** `pnpm --filter @sepia/api codes create | list | disable |
   revoke`. A person enters the code at sign-up (or opens its link), in setup, on Pricing or on Your plan. Only for a
   service you host for others (`BILLING_MODE=live`); there are no plans when you run Sepia for yourself. New settings:
@@ -40,6 +44,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **Billing reads RevenueCat better** (only for a service with plans): a Google Play plan is known to be yearly; a test
+  purchase never replaces a real plan; events that arrive together are handled in order; a renewal that is a few hours late
+  does not switch a plan off; a plan moved to another account by a restore says so to the one that lost it. No new setting.
 - **Security: `MAIL_REDIRECT_TO` no longer catches sign-in links on the hosted service**, and the API refuses to start with
   it while sign-ups are open. If you host Sepia for others with this setting on, sign-in links now go to the person who
   asked.
