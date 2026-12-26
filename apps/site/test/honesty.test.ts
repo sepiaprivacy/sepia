@@ -625,6 +625,12 @@ describe('the security and privacy pages list the facts', () => {
   })
 })
 
+it('the terms state the refund rule: 14 days, full price, for plans bought on the website', () => {
+  const terms = read('apps/site/src/pages/terms.astro')
+  expect(terms).toMatch(/within 14 days of buying it and we refund the full price, for any reason/)
+  expect(terms).toContain('Apple and Google decide refunds for purchases made in their stores')
+})
+
 describe('terms and privacy policy name a real company before anyone can sign up', () => {
   const full = { PUBLIC_LEGAL_ENTITY: 'Example Labs LLC', PUBLIC_LEGAL_ADDRESS: '1 Example Street, Springfield, OH 45501', PUBLIC_LEGAL_EFFECTIVE: '2027-01-15' }
 
