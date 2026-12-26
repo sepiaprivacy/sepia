@@ -2,6 +2,7 @@
 // numbers go together, and what is still true about a listing.
 
 import { LISTING_ANSWERS, type BillingStatus, type Dashboard, type HouseholdMember, type ListingStatus, type PeopleSearchListing, type PeopleSearchReport, type PeopleSearchSiteRow, type RequestRow, type SearchHintsInput, type Task } from '@sepia/contracts'
+import { boughtLine } from '../billing/offer'
 import { longDate, relative } from './format'
 
 /** The label on a card's button. A dependent's card is read by the adult who manages them, and must not say "me". */
@@ -96,9 +97,10 @@ export const NOT_IN_THIS_APP = 'Removal needs a plan, and plans are not in this 
 
 /**
  * A plan from a code: that it is free, until when, and what happens then. `named`: say that it came from a code, which
- * the iPhone app does not (src/billing/rules.ts).
+ * the iPhone app does not (src/billing/rules.ts). With a subscription behind it something is charged, and that is said.
  */
-export const codePlanLine = (s: Pick<BillingStatus, 'expiresAt'>, named = true): string => `Free until ${longDate(s.expiresAt)}${named ? ', from your code' : ''}. It ends on that day. It does not renew, and nothing is charged.`
+export const codePlanLine = (s: Pick<BillingStatus, 'expiresAt' | 'bought'>, named = true): string =>
+  `Free until ${longDate(s.expiresAt)}${named ? ', from your code' : ''}. ${s.bought ? boughtLine(s.bought) : 'It ends on that day. It does not renew, and nothing is charged.'}`
 
 /**
  * On Home while the operator holds all letters. The one place that explains it; other screens only promise nothing.

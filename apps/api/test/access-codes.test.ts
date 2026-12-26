@@ -115,7 +115,7 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     // The one check everything else asks.
     expect(await removalAccess(h.deps, ann.id)).toEqual({ removal: true, coveredBy: 'own', period: null })
     const [line] = await eventsOf(h, ann.id, 'plan_started')
-    expect(line!.summary).toMatch(/^Sepia Privacy is on\. It is free until \w+ \d+, \d{4}\. It does not renew and nothing is charged\.$/)
+    expect(line!.summary).toMatch(/^Sepia Privacy is on\. It is free until \w+ \d+, \d{4}\. It does not renew, and nothing is charged for it\.$/)
   })
 
   it('is refused from the iPhone app and not used up; the web and Android take it, and the plan then shows in every app', async () => {
@@ -430,6 +430,8 @@ describe.skipIf(!DATABASE_URL)('a code beside a store', () => {
     // The code's day passes while the bought plan runs: nobody is told that anything ended.
     await send(event(bob.id, 'CANCELLATION', { cancel_reason: 'CUSTOMER_SUPPORT' }))
     expect(await status(bob)).toMatchObject({ plan: 'sepia', source: 'code', willRenew: false, removal: true })
+    // What was refunded is not a subscription any more.
+    expect(await status(bob)).not.toHaveProperty('bought')
     await send(event(bob.id, 'REFUND_REVERSED'))
     await h.deps.db.$client`update access_grants set expires_at = ${Date.now() - 1000} where user_id = ${bob.id}`
     await endGrants(h.deps)
@@ -441,7 +443,8 @@ describe.skipIf(!DATABASE_URL)('a code beside a store', () => {
   it('a bigger plan wins, whichever side it is on', async () => {
     const cy = await withCode('cy@example.com', 'family')
     await send(event(cy.id, 'INITIAL_PURCHASE'))
-    expect(await status(cy)).toMatchObject({ plan: 'family', source: 'code' })
+    // Both are said: what the code gives, and the subscription that is billed behind it.
+    expect(await status(cy)).toMatchObject({ plan: 'family', source: 'code', willRenew: false, bought: { plan: 'sepia', period: 'yearly', status: 'active', source: 'app_store', willRenew: true, expiresAt: expect.any(Number) } })
     // The bought plan still renews, so deleting the account still warns about it.
     expect((await h.callAs(cy.token, 'DELETE', '/api/account', { confirm: 'DELETE' })).json).toMatchObject({ error: 'subscription_active' })
     // Somebody who bought the plan already keeps the code for later.

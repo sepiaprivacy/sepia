@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }))
 const { rules, rulesFor } = await import('../src/billing/rules')
 const { codePlanLine, NOT_IN_THIS_APP } = await import('../src/lib/words')
-const { billedBy, buys, changeNote, manageAt, paymentFailed, planStep, renewsAt, saleTerms, stepLabel } = await import('../src/billing/offer')
+const { billedBy, boughtLine, buys, changeNote, manageAt, paymentFailed, planStep, renewsAt, saleTerms, stepLabel } = await import('../src/billing/offer')
 
 describe('the rules of each store', () => {
   it('iPhone: no codes, no price but the store’s, no web billing. Android: codes. Web: everything, as before', () => {
@@ -61,12 +61,31 @@ describe('what can be done about a plan', () => {
     const steps = ['mine', 'covered', 'pending', 'elsewhere', 'unavailable', 'buy', 'upgrade', 'downgrade', 'yearly'] as const
     expect(steps.filter(buys)).toEqual(['buy', 'upgrade', 'downgrade', 'yearly'])
     for (const step of steps) expect(stepLabel(step, 'sepia')).not.toMatch(/\bpay\b/i)
-    const family = { plan: 'family' as const, expiresAt: Date.UTC(2099, 5, 1, 12) }
+    const family = { plan: 'family' as const, source: 'app_store' as const, expiresAt: Date.UTC(2099, 5, 1, 12) }
     expect(changeNote('downgrade', family, 'ios')).toBe('It starts when your plan renews on June 1, 2099. Until then Sepia Family stays on. The other people in your household are not covered after that.')
     // While a payment is failing the date is past, and naming it would be wrong.
     expect(changeNote('downgrade', { ...family, expiresAt: Date.now() - 1 }, 'ios')).toMatch(/^It starts when your plan renews\. Until then/)
-    expect(changeNote('upgrade', { plan: 'sepia', expiresAt: null }, 'android')).toMatch(/difference/)
-    expect(changeNote('buy', { plan: 'free', expiresAt: null }, 'ios')).toBeNull()
+    expect(changeNote('upgrade', { plan: 'sepia', source: 'play_store', expiresAt: null }, 'android')).toMatch(/difference/)
+    expect(changeNote('buy', { plan: 'free', source: null, expiresAt: null }, 'ios')).toBeNull()
+  })
+
+  it('a plan bought behind a bigger one from a code is theirs, is said, and is not sold again', () => {
+    const march = Date.UTC(2099, 2, 25, 12)
+    const code = { ...own('family', 'code', null), expiresAt: march }
+    // Before: it is free already, and buying does not wait for its end.
+    expect(planStep('sepia', code, ios)).toBe('buy')
+    expect(changeNote('buy', code, 'ios')).toBe('You have Sepia Family free until March 25, 2099. If you buy a plan now, you are charged today.')
+    const bought = { plan: 'sepia' as const, period: 'yearly' as const, status: 'active' as const, source: 'app_store' as const, expiresAt: Date.UTC(2099, 11, 25, 12), willRenew: true }
+    const both = { ...code, bought }
+    expect([planStep('sepia', both, ios), planStep('family', both, ios)]).toEqual(['mine', 'upgrade'])
+    // Bought in another store: changed there.
+    expect(planStep('family', { ...both, bought: { ...bought, source: 'web' } }, ios)).toBe('elsewhere')
+    expect(billedBy({ ...both, managementUrl: null })).toBe('app_store')
+    const line = codePlanLine(both, false)
+    expect(line).toBe('Free until March 25, 2099. You also bought Sepia Privacy in the App Store. It renews on December 25, 2099.')
+    expect(line).not.toMatch(/nothing is charged/)
+    expect(boughtLine({ ...bought, willRenew: false, status: 'cancelled' })).toBe('You also bought Sepia Privacy in the App Store. It ends on December 25, 2099 and does not renew.')
+    expect(boughtLine({ ...bought, status: 'billing_issue' })).toMatch(/A payment for it failed\.$/)
   })
 
   it('cancels with one tap in the store that sold it, and with words when that is another one', () => {

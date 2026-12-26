@@ -3,7 +3,7 @@
 
 import type { BillingSource, BillingStatus, PaidPlan } from '@sepia/contracts'
 import { longDate } from '../lib/format'
-import { buys, PLAN_NAME, planStep } from './offer'
+import { buys, paidPlan, PLAN_NAME, planStep } from './offer'
 import { PLAN_RANK, type PurchaseResult, type RestoreResult } from './types'
 
 export interface Outcome {
@@ -33,8 +33,8 @@ export const PENDING = 'Your purchase is waiting for approval. The plan starts b
 export const CONFIRMING = 'Your purchase is being confirmed. The plan starts by itself in a few minutes, and you can close the app.'
 export const TEST_ONLY = 'This was a test purchase. Nobody was charged, and it does not turn on a plan here.'
 
-/** The plan that was bought is what the API says is on. One from a code is not it, unless it is bigger and wins. */
-const has = (s: BillingStatus, id: PaidPlan): boolean => (s.source === 'code' ? PLAN_RANK[s.plan] > PLAN_RANK[id] : PLAN_RANK[s.plan] >= PLAN_RANK[id])
+/** The plan that was bought is what the API says this account pays for. One from a code is not it, however big. */
+const has = (s: BillingStatus, id: PaidPlan): boolean => PLAN_RANK[paidPlan(s)] >= PLAN_RANK[id]
 
 /** Bought with a tester's account and still running, on a service where that is no plan (docs/billing.md "Test purchases"). */
 const testOnly = (s: BillingStatus): boolean => s.sandbox && s.plan === 'free' && (s.expiresAt ?? 0) > Date.now()
@@ -84,7 +84,8 @@ async function buySteps(shop: Shop, id: PaidPlan): Promise<Outcome | null> {
     if (has(s, id)) {
       await shop.open(false)
       // The Apple or Google account had a bigger plan already, bought in another Sepia account: that is what is on.
-      if (s.plan !== id && s.source !== 'code') return { tone: 'brand', text: `${PLAN_NAME[s.plan]} is on. The store says you had it already, from another Sepia account.`, on: true }
+      if (paidPlan(s) !== id) return { tone: 'brand', text: `${PLAN_NAME[paidPlan(s)]} is on. The store says you had it already, from another Sepia account.`, on: true }
+      if (s.source === 'code') return { tone: 'brand', text: `You bought ${PLAN_NAME[id]}. ${PLAN_NAME[s.plan]} stays on, free, until ${longDate(s.expiresAt)}.`, on: true }
       return { tone: 'brand', text: `${PLAN_NAME[id]} is on.`, on: true }
     }
     if (testOnly(s)) {
@@ -101,7 +102,7 @@ export async function restorePlan(shop: Shop): Promise<Outcome> {
   const res = await shop.restore()
   if (!res.ok) return { tone: 'danger', text: res.message, on: false }
   const s = await shop.sync()
-  if (s.plan !== 'free' && s.source !== 'code') return { tone: 'brand', text: `Restored: ${PLAN_NAME[s.plan]}.`, on: true, plan: s.plan }
+  if (paidPlan(s) !== 'free') return { tone: 'brand', text: `Restored: ${PLAN_NAME[paidPlan(s)]}.`, on: true, plan: s.plan }
   if (testOnly(s)) return { tone: 'warn', text: TEST_ONLY, on: false }
   if (res.active) return { tone: 'brand', text: CONFIRMING, on: false, plan: s.plan }
   return { tone: 'brand', text: 'No purchase was found for this account.', on: false, plan: s.plan }

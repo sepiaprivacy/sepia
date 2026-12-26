@@ -97,13 +97,13 @@ final class PurchaseTests: XCTestCase {
     if ok.waitForExistence(timeout: 20) { ok.tap() }
   }
 
-  /// The one-time token in the newest sign-in email to this address.
+  /// What the link in the newest sign-in email to this address carries: `token=…`, and for the app `&ask=…`.
   func link(to email: String) -> String? {
     for _ in 0..<60 {
       let list = get("\(mail)/api/v1/search?query=to:\(email)")
       if let id = list.range(of: #""ID":"([^"]+)""#, options: .regularExpression).map({ String(list[$0].dropFirst(6).dropLast()) }) {
         let body = get("\(mail)/api/v1/message/\(id)")
-        if let t = body.range(of: #"token=[A-Za-z0-9_\-%.]+"#, options: .regularExpression) { return String(body[t].dropFirst(6)) }
+        if let t = body.range(of: #"token=[A-Za-z0-9_\-%.]+(\\u0026ask=\w+|&ask=\w+)?"#, options: .regularExpression) { return String(body[t]).replacingOccurrences(of: "\\u0026", with: "&") }
       }
       Thread.sleep(forTimeInterval: 0.5)
     }
@@ -126,7 +126,7 @@ final class PurchaseTests: XCTestCase {
     press("Create my account")
     see("Check your inbox")
     signedUp = email
-    open("/auth/open?token=\(link(to: email) ?? "none")")
+    open("/auth/open?\(link(to: email) ?? "none")")
     // Signed in when the app is somewhere else than sign-up.
     for _ in 0..<60 where text("Check your inbox").exists || app.buttons["Create my account"].exists { Thread.sleep(forTimeInterval: 1) }
     Thread.sleep(forTimeInterval: 4)
@@ -309,8 +309,8 @@ final class PurchaseTests: XCTestCase {
     XCTAssertGreaterThan(asked("webhook TRANSFER -> 200"), 0)
   }
 
-  /// Name, place and the audit, up to the page with the plans.
-  func setUpToThePlans() {
+  /// Name and place, up to the audit's results.
+  func setUpToTheAudit() {
     press("Let's begin")
     let field = app.textFields.firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 60))
@@ -324,11 +324,51 @@ final class PurchaseTests: XCTestCase {
     Thread.sleep(forTimeInterval: 2)
     search.typeText("California")
     app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "California")).firstMatch.tap()
-    press("Continue")
+    // What the press does is said beside it, before it is done.
+    see("types your name and place into")
+    press("Start the free audit")
+  }
+
+  /// On to the page with the plans.
+  func setUpToThePlans() {
+    setUpToTheAudit()
     let on = app.buttons.matching(NSPredicate(format: "label IN %@", ["Have Sepia remove them", "Set up removal"])).firstMatch
     XCTAssertTrue(on.waitForExistence(timeout: 180), "the audit did not finish")
     on.tap()
     press("Set it up")
+  }
+
+  /// A code used on the web, for the account that is signed in here: a sign-in link of the browser's own, then the code.
+  func useCodeOnTheWeb(_ code: String) {
+    let web = ["origin": "http://localhost:8081", "content-type": "application/json"]
+    _ = get("\(api)/api/auth/sign-in/magic-link", post: "{\"email\":\"\(signedUp)\",\"callbackURL\":\"http://localhost:8081/auth/callback\"}", headers: web)
+    Thread.sleep(forTimeInterval: 4)
+    _ = get("\(api)/api/auth/magic-link/verify?\(link(to: signedUp) ?? "none")")
+    XCTAssertTrue(get("\(api)/api/billing/code", post: "{\"code\":\"\(code)\"}", headers: web).contains("\"plan\":\"family\""))
+  }
+
+  /// What the reviewers' demo account and everybody with a Family code can do: buy the smaller plan while Family is free. The
+  /// purchase must be seen, must not be offered again, and nothing may say that nothing is charged.
+  func testBuyBehindAFreeFamilyPlan() throws {
+    let code = try XCTUnwrap(env["FAMILY_CODE"].flatMap { $0.isEmpty ? nil : $0 }, "ios-store-test.sh passes a Family code: --family CODE")
+    signUp("coded")
+    useCodeOnTheWeb(code)
+    plan()
+    back(until: "Free until")
+    see("Sepia Family")
+    see("If you buy a plan now, you are charged today")
+    shot("code-before")
+    buy("Choose Sepia Privacy")
+    see("You bought Sepia Privacy. Sepia Family stays on, free, until", 120)
+    see("You also bought Sepia Privacy in the App Store. It renews on")
+    shot("code-bought")
+    for again in [false, true] {
+      if again { app.terminate(); app.launch(); plan(); see("You also bought Sepia Privacy in the App Store") }
+      XCTAssertFalse(app.buttons["Choose Sepia Privacy"].exists, "it is offered again")
+      XCTAssertFalse(text("nothing is charged").exists, "it says that nothing is charged")
+    }
+    shot("code-after-restart")
+    XCTAssertFalse(namesACode, "the iPhone app names a code")
   }
 
   /// The other page that sells: the plan step of setup, with the same terms beside the button.
@@ -355,17 +395,17 @@ final class PurchaseTests: XCTestCase {
   func testNothingForSaleYet() throws {
     guard let code = env["CODE"], !code.isEmpty else { throw XCTSkip("needs --today") }
     signUp("today")
-    let email = signedUp
-    setUpToThePlans()
-    see("Removal needs a plan.")
-    see("Plans are not in this app yet")
+    setUpToTheAudit()
+    let done = app.buttons["Open my dashboard"].firstMatch
+    XCTAssertTrue(done.waitForExistence(timeout: 180), "the audit did not finish")
+    XCTAssertFalse(app.buttons["Have Sepia remove them"].exists || app.buttons["Set up removal"].exists, "removal is offered, and cannot be had here")
     shot("today-setup")
     let nothing = { (page: String) in
       XCTAssertFalse(self.namesACode, "\(page) names a code")
       for word in ["$69", "$149", "website", "See plans", "Restore purchases", "Choose Sepia"] { XCTAssertFalse(self.text(word).exists, "\(page) says \(word)") }
     }
     nothing("setup")
-    press("Keep the free audit")
+    press("Open my dashboard")
     see("You are on the free audit")
     shot("today-home")
     nothing("Home")
@@ -378,12 +418,7 @@ final class PurchaseTests: XCTestCase {
     shot("today-pricing")
     XCTAssertFalse(text("$69").exists || text("There are no iPhone or Android apps yet").exists)
 
-    // In a browser: a sign-in link of its own, then the code.
-    let web = ["origin": "http://localhost:8081", "content-type": "application/json"]
-    _ = get("\(api)/api/auth/sign-in/magic-link", post: "{\"email\":\"\(email)\",\"callbackURL\":\"http://localhost:8081/auth/callback\"}", headers: web)
-    Thread.sleep(forTimeInterval: 4)
-    _ = get("\(api)/api/auth/magic-link/verify?token=\(link(to: email) ?? "none")")
-    XCTAssertTrue(get("\(api)/api/billing/code", post: "{\"code\":\"\(code)\"}", headers: web).contains("\"plan\":\"family\""))
+    useCodeOnTheWeb(code)
     plan()
     back(until: "Free until")
     see("Sepia Family")

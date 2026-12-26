@@ -1104,6 +1104,11 @@ export interface BillingStatus {
   removal: boolean
   /** Why removal is on: beta, self-hosted, the account's own plan, or the household owner's Family plan. */
   coveredBy: 'beta' | 'self' | 'own' | 'household' | null
+  /**
+   * Set only while a bigger plan from a code is on: the subscription behind it. It is billed whatever the code gives, so an
+   * app must show it and must not say that nothing is charged. Absent from an older API.
+   */
+  bought?: { plan: PaidPlan; period: BillingPeriod | null; status: EntitlementStatus; source: BillingSource | null; expiresAt: number | null; willRenew: boolean }
   /** Plans can be bought at all. false: there is no store behind this service yet, and only a code gives a plan. */
   forSale: boolean
 }

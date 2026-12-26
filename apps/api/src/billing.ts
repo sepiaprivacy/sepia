@@ -359,7 +359,8 @@ export const plansForSale = (env: Pick<Env, 'mode' | 'revenuecatSecretKey' | 're
 export async function billingStatus(deps: Deps, userId: string, profileId: string, now = Date.now()): Promise<BillingStatus> {
   const [bought, grants] = await Promise.all([deps.store.getEntitlement(userId), deps.store.listAccessGrants(userId)])
   const access = await removalAccess(deps, profileId, now)
-  const live = pickEntitlement(await counted(deps, userId, bought), grants, now)
+  const real = await counted(deps, userId, bought)
+  const live = pickEntitlement(real, grants, now)
   const on = isEntitled(live, now)
   // With nothing on, what is shown is what ended. A test purchase that does not count here is still shown as one.
   const e = on ? live : pickEntitlement(bought, grants, now)
@@ -381,6 +382,7 @@ export async function billingStatus(deps: Deps, userId: string, profileId: strin
     sandbox: e?.sandbox ?? false,
     removal: access.removal,
     coveredBy: access.coveredBy,
+    ...(on && live?.source === 'code' && real && isEntitled(real, now) ? { bought: { plan: real.plan as PaidPlan, period: real.period, status: real.status, source: real.source, expiresAt: real.expiresAt, willRenew: real.willRenew } } : {}),
     forSale: plansForSale(deps.env),
   }
 }
@@ -449,7 +451,7 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
     const c = await deps.store.getCustomer(userId)
     // Only what is true now: before the first letters are approved, or while letters are held, the agent sends nothing.
     const working = billed && c?.firstLettersApprovedAt != null && c.status === 'active' && !(await deps.outbound.paused())
-    const free = live.source === 'code' && live.expiresAt ? ` It is free until ${dayOf(live.expiresAt)}. It does not renew and nothing is charged.` : ''
+    const free = live.source === 'code' && live.expiresAt ? ` It is free until ${dayOf(live.expiresAt)}. It does not renew, and nothing is charged for it.` : ''
     await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_started', ref: null, summary: `${PLAN_NAME[live.plan as PaidPlan]} is on.${free}${working ? ' Your agent is removing your data.' : ''}`, data })
     if (billed) {
       for (const id of await coveredProfiles(deps, userId, live.plan)) {
@@ -528,7 +530,7 @@ export async function grantStarted(deps: Deps, userId: string, grant: AccessGran
   const live = pickEntitlement(bought, grants, now)
   const on = isEntitled(was, now) ? was : null
   if (!(await planChanged(deps, userId, { plan: on, ran: false }, live, now)))
-    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_extended', ref: null, summary: `${PLAN_NAME[grant.plan]} now stays on until ${dayOf(grant.expiresAt)}. It does not renew and nothing is charged.`, data: { plan: grant.plan } })
+    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_extended', ref: null, summary: `${PLAN_NAME[grant.plan]} now stays on until ${dayOf(grant.expiresAt)}. It does not renew, and nothing is charged for it.`, data: { plan: grant.plan } })
 }
 
 /** A plan from a code came to its day, or was taken back: tell the person and give the household its plan back. Once. */

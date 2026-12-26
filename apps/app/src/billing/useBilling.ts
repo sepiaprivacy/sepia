@@ -22,9 +22,7 @@ const STORE_URL: Partial<Record<BillingSource, string>> = {
 /** Where a plan bought here can be changed: the store it was bought in. */
 export const sourceHere = (): BillingSource => sourceOn(Platform.OS)
 
-export const SOURCE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'the Sepia Privacy website', promotional: 'Sepia', code: 'Sepia', other: 'the store you bought it in' }
-/** "in the App Store", "on the Sepia Privacy website": where a plan is changed or canceled. */
-export const sourceAt = (s: BillingSource): string => `${s === 'web' ? 'on' : 'in'} ${SOURCE_NAME[s]}`
+export { SOURCE_NAME, sourceAt } from './offer'
 
 /**
  * The signed-in account's plan (from the API, which enforces it) and what can be done about it in this app. With

@@ -94,6 +94,19 @@ describe('buying a plan', () => {
     expect(log.syncs).toBe(3)
   })
 
+  it('bought behind a bigger plan from a code: it waits for the purchase itself, then says both', async () => {
+    const code = status({ plan: 'family', status: 'active', source: 'code', expiresAt: Date.UTC(2099, 2, 25, 12), coveredBy: 'own' })
+    const both = { ...code, bought: { plan: 'sepia' as const, period: 'yearly' as const, status: 'active' as const, source: 'app_store' as const, expiresAt: Date.now() + 365 * DAY, willRenew: true } }
+    const { s, log } = shop([code, code, both])
+    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: 'You bought Sepia Privacy. Sepia Family stays on, free, until March 25, 2099.', on: true, plan: 'family' })
+    expect(log.syncs).toBe(3)
+    // Pressed once more, on a page that is hours old: nothing is bought twice.
+    const again = shop([both])
+    expect(await buyPlan(again.s, 'sepia')).toMatchObject({ on: true })
+    expect(again.log.bought).toEqual([])
+    expect((await restorePlan(shop([both], { ok: true }, { ok: true, active: true }).s)).text).toBe('Restored: Sepia Privacy.')
+  })
+
   it('closed sheet: nothing happened, nothing is said, nothing is remembered', async () => {
     const { s, log } = shop([status()], { ok: false, cancelled: true })
     expect(await buyPlan(s, 'sepia')).toBeNull()

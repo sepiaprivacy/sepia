@@ -6,13 +6,13 @@ account, no signing identity, no money.
 ```sh
 export DATABASE_URL=postgres://…@127.0.0.1:55432/postgres        # any Postgres on this computer
 pnpm --filter @sepia/api local-stack --port 8797 --store          # the API, and a stand-in for RevenueCat on 8799
-apps/app/scripts/ios-store-test.sh --shots /tmp/store-shots       # build the app for it, run every purchase test
+apps/app/scripts/ios-store-test.sh --family SEPIA-… --shots /tmp/store-shots    # build the app for it, run every purchase test. The code: local-stack prints it
 apps/app/scripts/ios-store-test.sh --skip-build --only testAskToBuyWaits
 apps/app/scripts/ios-store-test.sh --delete                       # remove the simulator and the build output
 ```
 
 It needs what `ios-sim.sh` needs, Mailpit, and the Ruby gem `xcodeproj`. After a run the app stays on the simulator, and
-the plans stay for sale in it: open Your plan and press the buttons yourself.
+the plans stay for sale in it: open Your plan and press the buttons yourself. (A run with `--today` leaves none for sale.)
 
 | File | What it is |
 |---|---|

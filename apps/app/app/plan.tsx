@@ -6,7 +6,7 @@ import { useAuditOnly, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { billablePlans, shortPrice, type PaidPlan } from '../src/billing'
 import { CodeField } from '../src/billing/CodeField'
-import { buys, changeNote, paymentFailed, PLAN_NAME as NAME, planStep, renewsAt, stepLabel } from '../src/billing/offer'
+import { billedBy, buys, changeNote, paidPlan, paymentFailed, PLAN_NAME as NAME, planStep, renewsAt, stepLabel } from '../src/billing/offer'
 import type { Outcome } from '../src/billing/purchase'
 import { rules } from '../src/billing/rules'
 import { SaleTerms } from '../src/billing/SaleTerms'
@@ -30,7 +30,7 @@ function describe(s: BillingStatus): { headline: string; detail: string; warn?: 
     if (s.status === 'refunded') return { headline: 'No plan', detail: 'Your plan was refunded. The free audit continues.' }
     return { headline: 'Free audit', detail: 'Sepia searches people-search sites and shows what it finds. It sends no letters and no opt-outs. Removal needs a plan.' }
   }
-  if (s.source === 'code') return { headline: NAME[s.plan], detail: codePlanLine(s, rules.codes) }
+  if (s.source === 'code') return { headline: NAME[s.plan], detail: codePlanLine(s, rules.codes), warn: s.bought?.status === 'billing_issue' }
   if (s.status === 'billing_issue') return { headline: NAME[s.plan], detail: paymentFailed(s, Platform.OS, sourceAt(s.source ?? 'other')), warn: true }
   if (s.status === 'cancelled' || s.status === 'paused' || !s.willRenew) return { headline: NAME[s.plan], detail: until ? `Canceled. It stays on until ${until} and does not renew.` : 'Canceled. It does not renew.' }
   return { headline: NAME[s.plan], detail: `${s.period === 'monthly' ? 'Monthly' : 'Yearly'}${until ? `, renews ${until}` : ''}. Billed through ${where}.` }
@@ -90,7 +90,7 @@ export default function PlanScreen() {
   // A plan is changed where it was bought: buying it again in another store would charge twice.
   const elsewhere = steps.some((x) => x.step === 'elsewhere')
   /** Something renews somewhere, also behind a plan from a code. */
-  const subscribed = (paid && s.source !== 'code' && s.source !== 'promotional') || !!s.managementUrl
+  const subscribed = (paid && s.source !== 'code' && s.source !== 'promotional') || !!s.bought || !!s.managementUrl
 
   return (
     <>
@@ -130,7 +130,7 @@ export default function PlanScreen() {
             )}
             {/* On a plan from a code, with nothing for sale, there is no plan to change to. */}
             {s.coveredBy === 'household' || ((b.byCode || b.shut) && paid) ? null : (
-              <Section title={b.byCode || b.shut ? 'Plans' : paid ? 'Change plan' : 'Choose a plan'}>
+              <Section title={b.byCode || b.shut ? 'Plans' : paidPlan(s) !== 'free' ? 'Change plan' : 'Choose a plan'}>
                 {b.byCode ? (
                   <>
                     <Text>{NOT_FOR_SALE}</Text>
@@ -139,7 +139,7 @@ export default function PlanScreen() {
                 ) : b.shut ? (
                   <Text>{NOT_IN_THIS_APP}</Text>
                 ) : elsewhere ? (
-                  <Notice>{b.managing.text || `This plan was bought ${sourceAt(s.source!)}. Change it there, so you are not charged twice.`}</Notice>
+                  <Notice>{b.managing.text || `This plan was bought ${sourceAt(billedBy(s) ?? 'other')}. Change it there, so you are not charged twice.`}</Notice>
                 ) : b.unreachable ? (
                   <Notice tone="warn" action={<Button label="Try again" size="sm" variant="secondary" onPress={b.retry} style={{ alignSelf: 'flex-start' }} />}>
                     The prices could not be read from {SOURCE_NAME[sourceHere()]}. Your audit and everything already done stay as they are.
@@ -201,7 +201,7 @@ export default function PlanScreen() {
                   ) : subscribed ? (
                     <>
                       <Text variant="callout" tone="muted">
-                        Canceling takes one step, {sourceAt(s.source && s.source !== 'code' ? s.source : sourceHere())}, where the plan was bought. It stays on until the period you paid for ends. What Sepia already did stays done, and your letters and proof stay yours to export.
+                        Canceling takes one step, {sourceAt(billedBy(s) && billedBy(s) !== 'code' ? billedBy(s)! : sourceHere())}, where the plan was bought. It stays on until the period you paid for ends. What Sepia already did stays done, and your letters and proof stay yours to export.
                       </Text>
                       <Button label="Manage or cancel subscription" size="sm" variant="secondary" loading={busy === 'manage'} onPress={() => void run('manage', b.manage)} style={{ alignSelf: 'flex-start' }} />
                     </>

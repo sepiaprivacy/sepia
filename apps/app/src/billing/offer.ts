@@ -7,6 +7,10 @@ import { PLAN_RANK } from './types'
 
 export const PLAN_NAME: Record<'free' | PaidPlan, string> = { free: 'Free audit', sepia: 'Sepia Privacy', family: 'Sepia Family' }
 
+export const SOURCE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'the Sepia Privacy website', promotional: 'Sepia', code: 'Sepia', other: 'the store you bought it in' }
+/** "in the App Store", "on the Sepia Privacy website": where a plan is changed or canceled. */
+export const sourceAt = (s: BillingSource): string => `${s === 'web' ? 'on' : 'in'} ${SOURCE_NAME[s]}`
+
 /** Where a plan bought in this app is changed: the store it was bought in. */
 export const sourceOn = (os: string): BillingSource => (os === 'ios' ? 'app_store' : os === 'android' ? 'play_store' : 'web')
 
@@ -14,9 +18,22 @@ export const sourceOn = (os: string): BillingSource => (os === 'ios' ? 'app_stor
  * The store a subscription is billed by. While a bigger plan from a code is on, `source` names the code, and the
  * subscription behind it is known by the address where it is managed.
  */
-export function billedBy(s: Pick<BillingStatus, 'source' | 'managementUrl'>): BillingSource | null {
+export function billedBy(s: Pick<BillingStatus, 'source' | 'managementUrl' | 'bought'>): BillingSource | null {
+  if (s.bought) return s.bought.source
   if (s.source !== 'code' || !s.managementUrl) return s.source
   return s.managementUrl.startsWith('https://apps.apple.com/') ? 'app_store' : s.managementUrl.startsWith('https://play.google.com/') ? 'play_store' : 'web'
+}
+
+/** The plan this account pays for: not one a code gives, and also when it stands behind a bigger one from a code. */
+export const paidPlan = (s: Pick<BillingStatus, 'plan' | 'source' | 'bought'>): BillingStatus['plan'] => s.bought?.plan ?? (s.source === 'code' ? 'free' : s.plan)
+
+/** The subscription behind a bigger plan from a code, in words: it is billed all the same. */
+export function boughtLine(b: NonNullable<BillingStatus['bought']>): string {
+  const name = PLAN_NAME[b.plan]
+  const start = b.source === 'app_store' || b.source === 'play_store' || b.source === 'web' ? `You also bought ${name} ${sourceAt(b.source)}.` : `You also have ${name}.`
+  if (b.status === 'billing_issue') return `${start} A payment for it failed.`
+  if (!b.expiresAt) return start
+  return b.willRenew ? `${start} It renews on ${longDate(b.expiresAt)}.` : `${start} It ends on ${longDate(b.expiresAt)} and does not renew.`
 }
 
 export type PlanStep =
@@ -36,10 +53,12 @@ export type PlanStep =
   /** The same plan by the month (an old purchase): the yearly one replaces it. */
   | 'yearly'
 
-export type Standing = Pick<BillingStatus, 'plan' | 'period' | 'source' | 'pending' | 'coveredBy'>
+export type Standing = Pick<BillingStatus, 'plan' | 'period' | 'source' | 'pending' | 'coveredBy' | 'bought'>
 
-export function planStep(id: PaidPlan, s: Standing, at: { here: BillingSource; sellable: boolean }): PlanStep {
-  if (s.coveredBy === 'household') return 'covered'
+export function planStep(id: PaidPlan, status: Standing, at: { here: BillingSource; sellable: boolean }): PlanStep {
+  if (status.coveredBy === 'household') return 'covered'
+  // What can be bought depends on the subscription, also while a bigger plan from a code stands in front of it.
+  const s = { ...status, ...status.bought }
   // Given and not bought: nothing is replaced in a store, and buying takes over at once.
   const given = s.source === 'code' || s.source === 'promotional'
   if (s.plan === id && s.period === 'yearly') return 'mine'
@@ -83,7 +102,14 @@ export function stepLabel(step: PlanStep, id: PaidPlan): string {
  * refunds the unused part, a downgrade waits (https://developer.apple.com/app-store/subscriptions/#ranking). Google Play:
  * the same by the replacement modes in provider.native.ts.
  */
-export function changeNote(step: PlanStep, s: Pick<BillingStatus, 'plan' | 'expiresAt'>, os: string): string | null {
+export function changeNote(step: PlanStep, s: Pick<BillingStatus, 'plan' | 'expiresAt' | 'source'>, os: string): string | null {
+  // A plan from a code is on, and buying one does not wait for its end.
+  const free = buys(step) && s.source === 'code' && s.plan !== 'free' && s.expiresAt ? `You have ${PLAN_NAME[s.plan]} free until ${longDate(s.expiresAt)}. If you buy a plan now, you are charged today.` : null
+  const change = changeWords(step, s, os)
+  return free && change ? `${free} ${change}` : (free ?? change)
+}
+
+function changeWords(step: PlanStep, s: Pick<BillingStatus, 'plan' | 'expiresAt'>, os: string): string | null {
   if (step === 'upgrade') {
     if (os === 'ios') return 'It starts at once and lasts a year from then. Apple refunds the unused part of your current plan.'
     if (os === 'android') return 'It starts at once. Google Play charges the difference for the rest of your year, and your renewal date stays the same.'

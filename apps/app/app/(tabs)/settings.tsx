@@ -9,7 +9,7 @@ import { api, queryKeys, useDashboard, useMarketingConsent, useMe } from '../../
 import { mockAuth } from '../../src/api/mock'
 import { setActiveProfile } from '../../src/api/profile'
 import { useSession } from '../../src/auth/session'
-import { paymentFailed } from '../../src/billing/offer'
+import { boughtLine, paymentFailed } from '../../src/billing/offer'
 import { rules } from '../../src/billing/rules'
 import { sourceAt, useBilling } from '../../src/billing/useBilling'
 import { useStanding } from '../../src/billing/useStanding'
@@ -18,7 +18,7 @@ import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
 import { Button, Loading, Notice, Row, Rows, Section, Segmented, Toggle } from '../../src/components/ui'
 import { config, familiesEnabled } from '../../src/lib/config'
-import { longDate, noLettersEmailWarning } from '../../src/lib/format'
+import { longDate, noLettersEmailWarning, signedDate } from '../../src/lib/format'
 import { haptics } from '../../src/lib/haptics'
 import { NATIVE } from '../../src/lib/platform'
 import { disablePush, enablePush, pushAvailable, pushStatus } from '../../src/lib/push'
@@ -109,7 +109,7 @@ export default function Settings() {
           </Row>
           {hosted ? (
             <Row
-              label={customer?.authorizedAt ? `Authorization signed ${longDate(customer.authorizedAt)}` : revoked ? `Authorization withdrawn ${longDate(customer!.authorizationRevokedAt!)}` : 'Authorization not signed yet'}
+              label={customer?.authorizedAt ? `Authorization signed ${signedDate(customer.authorizedAt)}` : revoked ? `Authorization withdrawn ${longDate(customer!.authorizationRevokedAt!)}` : 'Authorization not signed yet'}
               detail={
                 customer?.authorizedAt
                   ? `What lets Sepia act in ${whose} name. Read the exact text you signed, or withdraw it: that stops all new work.`
@@ -184,7 +184,7 @@ export default function Settings() {
                           ? 'Sepia searches and reports. Letters and opt-outs need a plan.'
                           : 'Sepia searches and reports. Letters and opt-outs need a plan, and a code gives one.'
                       : plan.source === 'code'
-                        ? `Free until ${longDate(plan.expiresAt)}${rules.codes ? ', from your code' : ''}.`
+                        ? `Free until ${longDate(plan.expiresAt)}${rules.codes ? ', from your code' : ''}.${plan.bought ? ` ${boughtLine(plan.bought)}` : ''}`
                       : plan.status === 'billing_issue'
                         ? paymentFailed(plan, Platform.OS, sourceAt(plan.source ?? 'other'))
                         : plan.willRenew
