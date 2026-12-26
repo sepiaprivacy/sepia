@@ -165,12 +165,14 @@ export const maxTextScale = 2.2
 export const KEEPS_WORDS: ReadonlySet<TypeVariant> = new Set(['title', 'headline', 'bodyStrong', 'micro'])
 /**
  * How far such a text may follow the system's size, so that its longest word still fits on a line of a phone this wide: a
- * site called "menstoppingviolence.org" does not at twice the size. Never below the size it is drawn at.
+ * site called "menstoppingviolence.org" does not at twice the size. Never below 22 points: somebody who needs large text can
+ * read a broken word, and not a small one.
  */
 export function wordScale(text: string, fontSize: number, cap: number, width: number, mono = false): number {
   const longest = Math.max(1, ...text.split(/\s+/).map((w) => w.length))
   // The page's margins and an arrow beside it; and the width of a letter, as a share of its size, in the two typefaces.
-  return Math.max(1, Math.min(cap, (width - 80) / (longest * fontSize * (mono ? 0.62 : 0.56))))
+  const least = Math.min(cap, Math.max(1, 22 / fontSize))
+  return Math.max(least, Math.min(cap, (width - 80) / (longest * fontSize * (mono ? 0.62 : 0.56))))
 }
 /** From here on (iOS "AX1" is 1.6, Android's largest 2) labels and values no longer share a line. */
 export const LARGE_TEXT = 1.5

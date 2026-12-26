@@ -80,8 +80,9 @@ describe('text at the largest sizes', () => {
       expect('menstoppingviolence.org?'.length * type.bodyStrong.fontSize * 0.54 * scale).toBeLessThan(width - 60)
       expect(wordScale('Waiting for your answer', type.bodyStrong.fontSize, 2.2, width)).toBe(2.2)
       expect(wordScale('Your plan', type.title.fontSize, 1.8, width)).toBe(1.8)
-      // Never smaller than drawn.
+      // Never smaller than drawn, and never too small for somebody who asked for the largest: 22 points.
       expect(wordScale('x'.repeat(80), type.title.fontSize, 1.8, width)).toBe(1)
+      expect(wordScale('x'.repeat(80), type.bodyStrong.fontSize, 2.2, width) * type.bodyStrong.fontSize).toBe(22)
     }
   })
 })
