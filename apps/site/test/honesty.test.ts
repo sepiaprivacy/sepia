@@ -469,10 +469,24 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     const line = LIMITS.find((l) => /limit on AI use per person/.test(l))
     expect(!!line).toBe(capped)
     if (!capped) return
-    expect(line).toBe('It works within a limit on AI use per person. If your account reaches it, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.')
+    expect(line).toBe('It works within a limit on AI use per person. On Sepia Family the household also shares one limit, so with three or four people there can be less AI work for each than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.')
     // What the line promises is what the code does: the activity line exists, and letters still go out over the cap.
     expect(read('packages/agent/src/budget.ts')).toMatch(/Your agent paused the work that uses AI: reading replies, web forms and scans\./)
     expect(read('apps/site/src/pages/terms.astro')).toMatch(/AI work has a limit per person/)
+    // The household's limit, for as long as there is one: said before anybody buys Family, on the plans and in the terms.
+    // "With three or four people there can be less for each" is arithmetic: two never reach it, three do.
+    expect(caps.householdMonthUsd > 0 && caps.householdYearUsd > 0).toBe(true)
+    for (const [each, together] of [[caps.monthUsd, caps.householdMonthUsd], [caps.yearUsd, caps.householdYearUsd]] as const) {
+      expect(2 * each).toBeLessThanOrEqual(together)
+      expect(3 * each).toBeGreaterThan(together)
+    }
+    expect(read('apps/site/src/pages/terms.astro')).toContain('On Sepia Family the people in the household also share one limit, so with three or four people there can be less AI work for each than on a plan for one.')
+    expect(read('packages/agent/src/budget.ts')).toMatch(/Your household shares one limit on AI work/)
+    for (const path of ['docs/PRICING.md', 'docs/costs.md', 'docs/ROADMAP.md']) {
+      const doc = read(path).replace(/\s+/g, ' ')
+      expect(doc, path).toContain(`$${caps.householdYearUsd}`)
+      expect(doc, path).toContain(`$${caps.householdMonthUsd.toFixed(2)}`)
+    }
     // The self-host page names both caps, with the defaults the code uses.
     expect(read('apps/site/src/pages/self-host.astro')).toContain(`$${caps.monthUsd} of model calls in any 30 days and $${caps.yearUsd} in any 365 days`)
   })

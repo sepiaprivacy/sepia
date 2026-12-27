@@ -54,14 +54,16 @@ describe('a code', () => {
   })
 
   it('states the worst case from the spend caps', () => {
-    const caps = { monthUsd: 3, yearUsd: 25, globalDayUsd: 0 }
+    const caps = { monthUsd: 3, yearUsd: 25, householdMonthUsd: 7.2, householdYearUsd: 60, globalDayUsd: 0 }
     const now = Date.UTC(2027, 0, 1)
     const code = (plan: 'sepia' | 'family', days: number, openDays = 90) => ({ plan, days, redeemUntil: now + openDays * DAY })
     expect(worstCaseUsd(code('sepia', 30), 10, caps, now)).toBe(30)
     expect(worstCaseUsd(code('sepia', 365), 10, caps, now)).toBe(250) // the yearly cap is the lower one
-    expect(worstCaseUsd(code('family', 365), 2, caps, now)).toBe(250) // four seats and one replacement each
+    expect(worstCaseUsd(code('family', 365), 2, caps, now)).toBe(120) // everyone in a household shares its $60
+    expect(worstCaseUsd(code('family', 30), 1, caps, now)).toBeCloseTo(7.2, 6)
+    expect(worstCaseUsd(code('family', 365), 2, { ...caps, householdMonthUsd: 0, householdYearUsd: 0 }, now)).toBe(250) // that limit off: four seats and one replacement each
     expect(worstCaseUsd(code('sepia', 365), 0, caps, now)).toBe(0)
-    expect(worstCaseUsd(code('sepia', 365), 1, { monthUsd: 0, yearUsd: 0, globalDayUsd: 0 }, now)).toBeNull()
+    expect(worstCaseUsd(code('sepia', 365), 1, { monthUsd: 0, yearUsd: 0, householdMonthUsd: 0, householdYearUsd: 0, globalDayUsd: 0 }, now)).toBeNull()
     // The daily stop for everybody, over the whole time plans from the code can run: the last use may be taken on the
     // code's last day. 120 days at $20, not 30.
     const stop = { ...caps, globalDayUsd: 20 }
@@ -366,8 +368,8 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     const nia = await person('nia')
     expect((await use(nia, code)).json).toMatchObject({ plan: 'family' })
     const listed = (await codes('list')).out
-    // 2 uses, five people each, the lower of six months at $3 and one year at $25: $18 a person.
-    expect(listed).toMatch(new RegExp(`${id}  family for 180 days  "press"\\n    2 of 3 uses left, 1 with a plan from it now, last day \\d{4}-\\d\\d-\\d\\d, worst-case AI cost of the uses left \\$180\\.00`))
+    // 2 uses, each a household: the lower of six months at $7.20 and one year at $60, for everyone in it together.
+    expect(listed).toMatch(new RegExp(`${id}  family for 180 days  "press"\\n    2 of 3 uses left, 1 with a plan from it now, last day \\d{4}-\\d\\d-\\d\\d, worst-case AI cost of the uses left \\$86\\.40`))
     expect(listed).not.toContain(code)
     expect(listed).not.toContain('nia@example.com')
     expect((await codes('disable', id)).ok).toBe(true)

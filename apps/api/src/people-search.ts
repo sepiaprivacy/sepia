@@ -33,7 +33,7 @@ import type { Context, Hono } from 'hono'
 import { mayAct, normName, startRefusal } from './authorization.ts'
 import { aboutThem, dependentName, withoutBirthYearAsk } from './about.ts'
 import { TURN_ON_REMOVAL } from './audit-only.ts'
-import { removalAccess } from './billing.ts'
+import { removalAccess, sharedLimitOf } from './billing.ts'
 import { pictureCache } from './app-version.ts'
 import { allowOtherNames, allowRemoval, allowSearch, type Refusal } from './identity.ts'
 import { listingPageState, pagesShowManyNamesakes, samePage } from './people-search-proof.ts'
@@ -125,13 +125,13 @@ export const scanSites = (): PeopleSearchSite[] => peopleSearchSites.filter(sear
 export const auditSites = (): PeopleSearchSite[] => scanSites().filter((s) => s.plainSearch)
 
 /**
- * May a scan spend no more for this profile? True when the profile or the whole service today is over a spend cap, or
- * when scanning has used its share of one (SPEND_CAP_SCAN_SHARE): then no search that calls a model is started.
- * Removal keeps the rest. `quiet`: only asking, so the person is not told (the daily tick asks every day).
+ * May a scan spend no more for this profile? True when the profile, the household whose plan pays for it, or the whole
+ * service today is over a spend cap, or when scanning has used its share of one (SPEND_CAP_SCAN_SHARE): then no
+ * search that calls a model is started. Removal keeps the rest. `quiet`: only asking, so the person is not told (the daily tick asks every day).
  */
 async function overSpendCap(deps: Deps, userId: string, opts: { quiet?: boolean } = {}): Promise<boolean> {
   const now = Date.now()
-  const budget = await checkScanBudget(deps.store, readConfig(deps.env.raw).caps, userId, now)
+  const budget = await checkScanBudget(deps.store, readConfig(deps.env.raw).caps, userId, now, await sharedLimitOf(deps, userId, now))
   if (!opts.quiet) {
     if (budget.stop) await noteBudgetStop(deps.store, userId, budget, now, { sending: (await removalAccess(deps, userId)).removal })
     else await noteScanShare(deps.store, userId, budget, now)

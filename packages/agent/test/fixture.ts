@@ -1,6 +1,6 @@
 import type { BrokerRecord } from '@sepia/broker-data'
 import { newRef, newRequest, transition, type Request } from '@sepia/core'
-import { createAgentRunner } from '../src/index.ts'
+import { createAgentRunner, type SharedLimit } from '../src/index.ts'
 import { createBrokerDirectory, letterQueue } from '../src/brokers.ts'
 import { createFakeBrowser, createFakeMail, createMemoryStore, inbound, scriptedModel, type FillScript } from '../src/testing/index.ts'
 
@@ -33,7 +33,7 @@ export const BROKERS: BrokerRecord[] = [
 
 export const USER = 'u1'
 
-export function setup(opts: { env?: Record<string, string>; approved?: boolean; fill?: FillScript; removal?: () => boolean; held?: () => boolean; active?: () => boolean } = {}) {
+export function setup(opts: { env?: Record<string, string>; approved?: boolean; fill?: FillScript; removal?: () => boolean; held?: () => boolean; active?: () => boolean; shared?: () => SharedLimit | null } = {}) {
   let now = T0
   const clock = () => now
   const brokers = createBrokerDirectory(BROKERS)
@@ -57,7 +57,7 @@ export function setup(opts: { env?: Record<string, string>; approved?: boolean; 
   /** Errors the runner reported without stopping (a ledger write that failed). */
   const logged: { msg: string; fields?: Record<string, unknown> }[] = []
   const log = { error: (msg: string, fields?: Record<string, unknown>) => void logged.push({ msg, ...(fields ? { fields } : {}) }) }
-  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock, log, ...(opts.removal ? { removal: async () => opts.removal!() } : {}), ...(opts.held ? { held: async () => opts.held!() } : {}), ...(opts.active ? { active: async () => opts.active!() } : {}) })
+  const runner = createAgentRunner({ store, mail, browser, env, harness: model.harness, brokers, now: clock, log, ...(opts.removal ? { removal: async () => opts.removal!() } : {}), ...(opts.held ? { held: async () => opts.held!() } : {}), ...(opts.active ? { active: async () => opts.active!() } : {}), ...(opts.shared ? { shared: async () => opts.shared!() } : {}) })
 
   const requestFor = async (brokerId: string): Promise<Request> => {
     const r = (await store.listRequests(USER)).find((x) => x.brokerId === brokerId)

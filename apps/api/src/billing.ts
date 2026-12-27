@@ -22,7 +22,8 @@
 
 import { timingSafeEqual } from 'node:crypto'
 import { ENTITLEMENTS, productPlan, RevenueCatSubscriber, RevenueCatWebhook, type RevenueCatSubscription, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEntitlementInfo, type RevenueCatEvent } from '@sepia/contracts'
-import type { AccessGrantRecord, AppStore, EntitlementInput, EntitlementRecord } from '@sepia/db'
+import type { SharedLimit } from '@sepia/agent'
+import type { AccessGrantRecord, AppStore, EntitlementInput, EntitlementRecord, MemberRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { listed, type Env } from './env.ts'
 import { isReviewLogin } from './review-ids.ts'
@@ -351,6 +352,25 @@ export function householdPlanFor(env: Pick<Env, 'familyBeta' | 'billingMode'>, o
   if (owner?.plan === 'family' && isEntitled(owner, now)) return { plan: 'family', seats: FAMILY_SEATS }
   if (env.billingMode === 'beta') return env.familyBeta ? { plan: 'family', seats: FAMILY_SEATS } : { plan: 'sepia', seats: 1 }
   return { plan: isEntitled(owner, now) ? 'sepia' : 'free', seats: 1 }
+}
+
+/**
+ * The household whose Family plan pays for this profile's AI work, with everyone it covers: they share one limit
+ * (packages/agent/src/budget.ts). Null for everybody else: a single plan, the free audit, a self-hosted install, and a
+ * member who has a plan of their own, whose work that plan pays for. A plan from an access code counts like a bought
+ * one, and so does a beta household with Family seats.
+ */
+export async function sharedLimitOf(deps: Omit<BillingDeps, 'env'> & { env: BillingDeps['env'] & Pick<Env, 'familyBeta'> }, profileId: string, now = Date.now()): Promise<SharedLimit | null> {
+  if (deps.env.mode === 'self' || deps.env.auditOnly) return null
+  const m = await deps.store.membershipOf(profileId)
+  if (m?.status !== 'active') return null
+  const people = (await deps.store.listMembers(m.householdId)).filter((x) => x.status === 'active')
+  const payer = people.find((x) => x.role === 'owner')
+  if (!payer || householdPlanFor(deps.env, await entitlementOf(deps, payer.profileId, now), now).plan !== 'family') return null
+  // Dependents have no login, so they never have a plan of their own.
+  const ownPlan = async (x: MemberRecord) => x !== payer && x.kind === 'adult' && isEntitled(await entitlementOf(deps, x.profileId, now), now)
+  const covered = (await Promise.all(people.map(async (x) => ((await ownPlan(x)) ? null : x.profileId)))).filter((id) => id !== null)
+  return covered.includes(profileId) ? { payerId: payer.profileId, memberIds: covered } : null
 }
 
 /** Can a plan be bought? Only with a store behind the API: RevenueCat, which is told nothing without its key. */

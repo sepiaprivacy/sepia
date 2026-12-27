@@ -119,7 +119,7 @@ export const LIMITS: string[] = [
   'It cannot promise to get through a site’s human check (CAPTCHA). When a check stops a form, the attempt is recorded and tried again later.',
   'It does not file regulator complaints. You file them yourself.',
   'It does not ask a broker again once that broker has answered. Only people-search sites are re-checked each month.',
-  'It works within a limit on AI use per person. If your account reaches it, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.',
+  'It works within a limit on AI use per person. On Sepia Family the household also shares one limit, so with three or four people there can be less AI work for each than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.',
   optOutsSoon()
     ? 'It does not send people-search opt-outs yet. It finds the listings and shows them to you. It will not be able to finish an opt-out that needs a phone call, a text message or an account on the site.'
     : 'It cannot finish an opt-out that needs a phone call, a text message or an account on the site.',

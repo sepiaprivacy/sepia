@@ -100,7 +100,8 @@ that cannot be delivered, the request goes back to waiting with its deadline int
 the broker), so it still ends at the complaint. An outage on our side (`unavailable`) is never counted against the
 broker. It is tried again after 15 minutes, an hour, four hours and then once a day, no other browser job starts
 for that customer meanwhile, and after eight in a row the operator's report says so. A profile over its spend cap
-(`SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD`) gets no browser jobs until it is back under it. A form speaks in the
+(`SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD`), or whose household is at the limit a Family plan shares
+(`SPEND_CAP_HOUSEHOLD_…`), gets no browser jobs until there is room again. A form speaks in the
 same voice as the letters for that reference (`core.formVoice`). A form has no
 letter to thread a reply on, so mail that answers one is matched by the reference typed into the form, or by the
 sender's own domain plus a form this customer sent that broker (`packages/agent/src/form-mail.ts`). The model that

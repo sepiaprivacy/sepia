@@ -32,6 +32,8 @@ export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
   addBrowserSpend?(userId: string, kind: SpendEntry['kind'], run: { outcome: string; model: string; steps: number; costUsd?: number | null | undefined }, extra?: { ref?: string | null; target?: string | null }): Promise<number>
   spentSince?(userId: string, since: number, kinds?: readonly string[]): Promise<number>
   spentByAllSince?(since: number): Promise<number>
+  /** What one payer's Family plan spent for everyone it covered, by profile (budget.ts `SpendReader`). */
+  sharedSpend?(payerId: string, since: number, kinds?: readonly string[]): Promise<{ userId: string; usd: number }[]>
   /** Events of one kind for a profile since a time (how often a turn was cut short today). */
   countEvents?(userId: string, kind: string, since: number): Promise<number>
   /** Save what an inbound message was classified as (and the quote that justifies it). */

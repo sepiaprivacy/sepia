@@ -32,6 +32,7 @@ export function removalReport(h: RemovalHealth, names: ReadonlyMap<string, strin
   const ours = [
     h.outageAlerts ? `OUR SIDE: ${h.outageAlerts} time${h.outageAlerts === 1 ? '' : 's'} in the last 14 days a customer's browser work failed 8 tries in a row because our own browser or model was not available. Check the browser service, BROWSER_MODEL and the provider rules (OPENROUTER_ZDR, OPENROUTER_PROVIDERS). Each is retried once a day until it works.` : '',
     h.overCap && caps ? `SPEND: ${h.overCap} profile${h.overCap === 1 ? ' is' : 's are'} over the spend cap (${usd(caps.monthUsd)} in 30 days, ${usd(caps.yearUsd)} in a year). Their AI work (replies, forms, scans) waits until their spend is back under it; letters and deadlines go on.` : '',
+    h.householdsOverCap && caps ? `SPEND: ${h.householdsOverCap} Family household${h.householdsOverCap === 1 ? ' is' : 's are'} at the limit ${h.householdsOverCap === 1 ? 'its' : 'their'} members share (${usd(caps.householdMonthUsd)} in 30 days, ${usd(caps.householdYearUsd)} in a year). The AI work of everyone in ${h.householdsOverCap === 1 ? 'it' : 'them'} waits; letters and deadlines go on.` : '',
   ].filter(Boolean)
   return [
     ...ours,
@@ -90,12 +91,14 @@ export async function requeueStuck(store: Pick<AppStore, 'stuckRequests' | 'getR
 export interface WeeklyInput {
   now: number
   days: number
-  caps: { monthUsd: number; yearUsd: number; globalDayUsd: number }
+  caps: SpendCaps & { globalDayUsd: number }
   /** The ledger over the window. */
   spend: SpendReport
   /** Dollars per profile over the last 30 and 365 days: what the caps are counted over. */
   month: { userId: string; usd: number }[]
   year: { userId: string; usd: number }[]
+  /** Family households by payer: what each plan paid for everyone it covers, over the same two windows. */
+  households: { payerId: string; month: number; year: number }[]
   /** Every profile together, since the start of the UTC day. */
   todayUsd: number
   health: WeeklyHealth
@@ -197,6 +200,11 @@ export function weeklyReport(i: WeeklyInput): string {
 
   lines.push(`  Stopped by a spend cap now: ${stopped.length} profile${stopped.length === 1 ? '' : 's'}. Their letters and deadlines continue; replies, forms and scans wait.`)
   for (const p of stopped.slice(0, 50)) lines.push(`    ${p.id.padEnd(36)} 30 days ${usd(p.month)}   365 days ${usd(p.year)}`)
+
+  const full = i.households.filter((h) => (i.caps.householdMonthUsd > 0 && h.month >= i.caps.householdMonthUsd) || (i.caps.householdYearUsd > 0 && h.year >= i.caps.householdYearUsd)).sort((a, b) => b.year - a.year)
+  lines.push(`  Family households at the limit they share now: ${full.length} of ${i.households.length}${i.caps.householdYearUsd > 0 ? ` (${usd(i.caps.householdMonthUsd)} in 30 days, ${usd(i.caps.householdYearUsd)} in a year)` : ''}, by payer:`)
+  for (const h of full.slice(0, 50)) lines.push(`    ${h.payerId.padEnd(36)} 30 days ${usd(h.month)}   365 days ${usd(h.year)}`)
+  if (!full.length) lines.push('    none')
 
   lines.push('  Most expensive brokers and sites in the window:')
   for (const t of i.spend.targets.slice(0, 10)) lines.push(`    ${name(t.target).slice(0, 34).padEnd(35)} ${String(t.runs).padStart(5)} runs   ${usd(t.usd).padStart(8)}`)

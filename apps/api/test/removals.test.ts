@@ -22,19 +22,20 @@ it('lists what is stuck, worst first, and leaves out what works', () => {
 })
 
 it('puts what is wrong on our own side first: a long outage, and profiles over their spend cap', () => {
-  const caps = { monthUsd: 3, yearUsd: 25 }
-  const text = removalReport({ brokers: [], sites: [], unverifiedMail: [], outageAlerts: 2, overCap: 1 }, new Map(), false, caps)
+  const caps = { monthUsd: 3, yearUsd: 25, householdMonthUsd: 7.2, householdYearUsd: 60 }
+  const text = removalReport({ brokers: [], sites: [], unverifiedMail: [], outageAlerts: 2, overCap: 1, householdsOverCap: 2 }, new Map(), false, caps)
   const lines = text.split('\n')
   expect(lines[0]).toBe("OUR SIDE: 2 times in the last 14 days a customer's browser work failed 8 tries in a row because our own browser or model was not available. Check the browser service, BROWSER_MODEL and the provider rules (OPENROUTER_ZDR, OPENROUTER_PROVIDERS). Each is retried once a day until it works.")
   expect(lines[1]).toBe('SPEND: 1 profile is over the spend cap ($3.00 in 30 days, $25.00 in a year). Their AI work (replies, forms, scans) waits until their spend is back under it; letters and deadlines go on.')
-  expect(lines[2]).toMatch(/^0 of 0 requests finished/)
+  expect(lines[2]).toBe('SPEND: 2 Family households are at the limit their members share ($7.20 in 30 days, $60.00 in a year). The AI work of everyone in them waits; letters and deadlines go on.')
+  expect(lines[3]).toMatch(/^0 of 0 requests finished/)
 })
 
 describe('the weekly report', () => {
   const NOW = Date.UTC(2027, 0, 11, 12)
   const emptyHealth: WeeklyHealth = { since: NOW - 7 * DAY, forms: [], mail: [], searches: [], optOuts: [], stuckRequests: [], stuckListings: [], events: [], openTasks: [], repliesWaiting: { unread: 0, filed: 0 } }
   const emptySpend: SpendReport = { since: NOW - 7 * DAY, profiles: [], outcomes: [], targets: [] }
-  const base = { now: NOW, days: 7, caps: { monthUsd: 3, yearUsd: 25, globalDayUsd: 20 }, spend: emptySpend, month: [], year: [], todayUsd: 0, health: emptyHealth, names: new Map<string, string>() }
+  const base = { now: NOW, days: 7, caps: { monthUsd: 3, yearUsd: 25, householdMonthUsd: 7.2, householdYearUsd: 60, globalDayUsd: 20 }, spend: emptySpend, month: [], year: [], households: [], todayUsd: 0, health: emptyHealth, names: new Map<string, string>() }
 
   it('percentiles are nearest-rank', () => {
     const xs = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
@@ -88,6 +89,16 @@ describe('the weekly report', () => {
     expect(stopped).not.toMatch(/u_mid|u_small|deleted/)
     expect(text).toMatch(/Acme Data\s+12 runs\s+\$2\.60/)
     expect(text).toMatch(/Spokeo\s+30 runs/)
+  })
+
+  it('names the Family households at the limit they share, by payer, and says when there are none', () => {
+    expect(weeklyReport(base)).toMatch(/Family households at the limit they share now: 0 of 0 .*\n {4}none/)
+    const text = weeklyReport({ ...base, households: [{ payerId: 'u_low', month: 7, year: 20 }, { payerId: 'u_month', month: 7.2, year: 20 }, { payerId: 'u_year', month: 0, year: 61 }] })
+    const at = text.slice(text.indexOf('Family households'), text.indexOf('Most expensive brokers'))
+    expect(at).toContain('2 of 3 ($7.20 in 30 days, $60.00 in a year)')
+    expect(at).toMatch(/u_year\s+30 days \$0\.00\s+365 days \$61\.00/)
+    expect(at).toContain('u_month')
+    expect(at).not.toContain('u_low')
   })
 
   it('lists failures by reason, worst first, and what is stuck by state and age', () => {
@@ -173,7 +184,8 @@ describe.skipIf(!DATABASE_URL)('the weekly report from the database', () => {
     const text = weeklyReport({
       now,
       days: 7,
-      caps: { monthUsd: 0.5, yearUsd: 25, globalDayUsd: 20 },
+      caps: { monthUsd: 0.5, yearUsd: 25, householdMonthUsd: 7.2, householdYearUsd: 60, globalDayUsd: 20 },
+      households: [],
       spend,
       month: await store.spendByProfile(now - CAP_MONTH_MS),
       year: await store.spendByProfile(now - CAP_YEAR_MS),

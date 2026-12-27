@@ -1,7 +1,10 @@
 // .env.example is the one place a person looks up a setting. This compares it with what the code actually reads.
 
 import { describe, expect, it } from 'vitest'
-import { envExample, envReads } from './env-scan.ts'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { readConfig } from '../packages/agent/src/config.ts'
+import { envExample, envReads, ROOT } from './env-scan.ts'
 
 /** Read by the code, but set by the tools that run it, not by a person. */
 const AMBIENT = new Set([
@@ -42,6 +45,20 @@ describe('.env.example', () => {
   it('explains every variable in a comment right above it', () => {
     const bare = [...example].filter(([, explained]) => !explained).map(([name]) => name)
     expect(bare, 'these have no comment above them in .env.example').toEqual([])
+  })
+
+  it('gives the spend caps the values the code uses without them, in every file that names one', () => {
+    const caps = readConfig({}).caps
+    const defaults: Record<string, number> = { MONTH_USD: caps.monthUsd, YEAR_USD: caps.yearUsd, HOUSEHOLD_MONTH_USD: caps.householdMonthUsd, HOUSEHOLD_YEAR_USD: caps.householdYearUsd, GLOBAL_DAY_USD: caps.globalDayUsd, SCAN_SHARE: caps.scanShare }
+    for (const [name, value] of Object.entries(defaults)) {
+      for (const file of ['.env.example', 'deploy/production.env.example', 'docker-compose.prod.yml']) {
+        const text = readFileSync(join(ROOT, file), 'utf8')
+        const given = [...text.matchAll(new RegExp(`^\\s*SPEND_CAP_${name}(?:=|: \\$\\{SPEND_CAP_${name}:-)([\\d.]+)`, 'gm'))].map((m) => Number(m[1]))
+        // Compose hands the whole .env to the API; it spells out the household's two, with their defaults.
+        if (file.endsWith('.example') || name.startsWith('HOUSEHOLD')) expect(given.length, `${file}: SPEND_CAP_${name}`).toBeGreaterThan(0)
+        for (const n of given) expect(n, `${file}: SPEND_CAP_${name}`).toBe(value)
+      }
+    }
   })
 
   it('lists nothing the code no longer reads', () => {

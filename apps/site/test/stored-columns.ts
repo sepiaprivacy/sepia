@@ -150,7 +150,7 @@ export const OTHER: Record<string, string> = {
   complaints: 'id userId taskId',
   people_search_names: 'accountId nameKey',
   dependent_attestations: 'profileId byUserId version',
-  spend: 'id userId',
+  spend: 'id userId payerKey',
   seat_log: 'ownerKey personKey',
   authorization_records: 'id userId textHash signedByUserId',
   profile_view_links: 'tokenHash userId createdBy',

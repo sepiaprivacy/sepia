@@ -80,7 +80,10 @@ try {
     const siteNames = new Map(peopleSearchSites.map((s) => [s.id, s.name]))
     const everyName = new Map([...names, ...peopleSearchSites.map((s) => [`ps:${s.id}`, s.name] as const)])
     const [spend, month, year, todayUsd, health] = await Promise.all([store.spendReport(since), store.spendByProfile(now - CAP_MONTH_MS), store.spendByProfile(now - CAP_YEAR_MS), store.spentByAllSince(now - (now % DAY)), store.weeklyHealth(since)])
-    console.log(weeklyReport({ now, days, caps, spend, month, year, todayUsd, health, names: everyName }))
+    const payers = await store.familyPayers()
+    const [byMonth, byYear] = await Promise.all([store.sharedTotals(payers, now - CAP_MONTH_MS), store.sharedTotals(payers, now - CAP_YEAR_MS)])
+    const households = payers.map((payerId, i) => ({ payerId, month: byMonth[i]!.usd, year: byYear[i]!.usd }))
+    console.log(weeklyReport({ now, days, caps, households, spend, month, year, todayUsd, health, names: everyName }))
     console.log('\nALL TIME')
     // What is wrong on our own side is its first lines: a long outage, profiles over the spend cap.
     console.log(removalReport(await store.removalHealth(caps), everyName, all, caps))

@@ -491,7 +491,13 @@ export const spend = pgTable('spend', {
   outcome: text('outcome'),
   steps: integer('steps').notNull().default(0),
   at: ms('at').notNull(),
-}, (t) => [index('spend_user_at').on(t.userId, t.at), index('spend_at').on(t.at)])
+  /**
+   * Set when a Family plan paid for this run: an HMAC of the payer's profile id (the key `seat_log` uses). It is how
+   * the household's shared limit is added up, and it stays when the person leaves or their rows go to no one's id, so
+   * neither gives the household its money back. Emptied when the payer's own profile is deleted.
+   */
+  payerKey: text('payer_key'),
+}, (t) => [index('spend_user_at').on(t.userId, t.at), index('spend_at').on(t.at), index('spend_payer_at').on(t.payerKey, t.at)])
 
 /**
  * The permanent record of who a household plan has covered, so seats cannot be rotated to serve more people than the

@@ -5,7 +5,7 @@ import { closeDb, createCipher, createDb, createStore, type AppStore, type Db, t
 import { createAuth, type Auth } from './auth.ts'
 import { noMail, searchOnly } from './audit-only.ts'
 import { mayAct } from './authorization.ts'
-import { createRevenueCatClient, removalAccess, type RevenueCatClient } from './billing.ts'
+import { createRevenueCatClient, removalAccess, sharedLimitOf, type RevenueCatClient } from './billing.ts'
 import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
@@ -19,7 +19,7 @@ import { createPush, type Push } from './push.ts'
 import { createReviewSignIn, noReviewForms, noReviewMail, noReviewTurns, type ReviewSignIn } from './review.ts'
 import { buildReviewAccount } from './review-data.ts'
 import { isReviewProfile } from './review-ids.ts'
-import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding } from '@sepia/agent'
+import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding, type SharedLimit } from '@sepia/agent'
 import { createMailCheck, createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MailProblem, type MarketingSender } from '@sepia/mail'
 import { newMailHealth, type MailHealth } from './mail-health.ts'
 
@@ -65,7 +65,7 @@ export interface DepsOverrides {
   mailCheck?: (() => Promise<MailProblem[]>) | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
-  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; held: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
+  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; shared: (profileId: string) => Promise<SharedLimit | null>; held: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
   /** null: no model loop, whatever the settings say (tests, which must never reach a model provider). */
   harness?: AgentHarness | null
   log?: Logger
@@ -93,6 +93,8 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const jobs = createJobs(env.databaseUrl, log.child({ component: 'jobs' }))
 
   let store: AppStore | undefined
+  // Who shares a limit on AI work, asked fresh each time: when a run's cost is written down and before each next one.
+  const shared = (profileId: string) => sharedLimitOf({ env, store: store! }, profileId)
   let deps: Deps | undefined
   const review = createReviewSignIn(() => deps!, buildReviewAccount)
   const limits = createLimits(env)
@@ -116,6 +118,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     },
     peopleSearchMode: envPeopleSearchMode(env.raw),
     browserStepUsd: readConfig(env.raw).browserStepUsd,
+    payerOf: async (profileId) => (await shared(profileId))?.payerId ?? null,
   })
 
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
@@ -137,8 +140,8 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const active = agentMayAct({ env, store })
   const agent: AgentRunner = noReviewTurns(
     overrides.agent
-      ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, held, active })
-      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, held, active, log: log.child({ component: 'agent' }) }),
+      ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, shared, held, active })
+      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, shared, held, active, log: log.child({ component: 'agent' }) }),
   )
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 

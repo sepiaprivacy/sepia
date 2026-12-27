@@ -9,6 +9,12 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **One limit on AI work per Family household**, for a service you host for others. The people one Family plan covers share $60 in
+  12 months and $7.20 in 30 days, on top of each person's own caps, and a part is kept for each of them. New settings:
+  `SPEND_CAP_HOUSEHOLD_YEAR_USD`, `SPEND_CAP_HOUSEHOLD_MONTH_USD`. New column `spend.payer_key` (added by itself at the next start; no
+  data is changed). Spending from before this release counts for the person, and for the household only where it was the
+  payer's. Nothing changes for a plan for one person or when you run Sepia for yourself. See
+  [docs/costs.md](docs/costs.md#a-household-shares-one-limit).
 - **The iPhone app builds and runs.** `apps/app/scripts/ios-sim.sh` builds it and starts it on a simulator, with no Apple
   account; `pnpm --filter @sepia/api local-stack` is a throwaway API for it. Store builds are set up in `apps/app/eas.json` and
   have not been made yet. For a hosted service, new settings, all optional: `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256`,

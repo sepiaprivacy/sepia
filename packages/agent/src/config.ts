@@ -63,10 +63,17 @@ export interface SpendCaps {
   monthUsd: number
   /** SPEND_CAP_YEAR_USD: model dollars per profile in any 365 days. */
   yearUsd: number
+  /**
+   * SPEND_CAP_HOUSEHOLD_MONTH_USD: model dollars in any 30 days for everyone one Family plan covers, together. The
+   * default is the same part of the household's year as the single plan's month is of its own: $3 of $25, so $7.20 of $60.
+   */
+  householdMonthUsd: number
+  /** SPEND_CAP_HOUSEHOLD_YEAR_USD: the same in any 365 days. Each person's own caps hold inside it too. */
+  householdYearUsd: number
   /** SPEND_CAP_GLOBAL_DAY_USD: model dollars for every profile together in a UTC day. Over it, all AI work waits for tomorrow. */
   globalDayUsd: number
   /**
-   * SPEND_CAP_SCAN_SHARE: the part of the month's and the year's cap that people-search scans may use (0 to 1). The
+   * SPEND_CAP_SCAN_SHARE: the part of the month's and the year's cap, a person's and a household's, that people-search scans may use (0 to 1). The
    * rest is only for removal: reading replies, web forms, opt-outs. Without it one scan could use the whole month.
    */
   scanShare: number
@@ -105,6 +112,8 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
     caps: {
       monthUsd: num(env.SPEND_CAP_MONTH_USD, 3, 0, 10_000),
       yearUsd: num(env.SPEND_CAP_YEAR_USD, 25, 0, 100_000),
+      householdMonthUsd: num(env.SPEND_CAP_HOUSEHOLD_MONTH_USD, 7.2, 0, 10_000),
+      householdYearUsd: num(env.SPEND_CAP_HOUSEHOLD_YEAR_USD, 60, 0, 100_000),
       globalDayUsd: num(env.SPEND_CAP_GLOBAL_DAY_USD, 20, 0, 1_000_000),
       scanShare: num(env.SPEND_CAP_SCAN_SHARE, 0.5, 0, 1),
     },

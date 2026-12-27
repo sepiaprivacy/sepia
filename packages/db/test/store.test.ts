@@ -251,11 +251,12 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(await store.spentSince(who, 0)).toBeCloseTo(3.5, 6)
     expect(await store.spentSince(who, Date.now() + 1000)).toBe(0)
     expect(await store.spentSince('user_spend_nobody', 0)).toBe(0)
-    const before = (await store.removalHealth({ monthUsd: 1000, yearUsd: 1000 })).overCap
-    expect((await store.removalHealth({ monthUsd: 3, yearUsd: 1000 })).overCap).toBe((before ?? 0) + 1)
+    const noShared = { householdMonthUsd: 0, householdYearUsd: 0 }
+    const before = (await store.removalHealth({ ...noShared, monthUsd: 1000, yearUsd: 1000 })).overCap
+    expect((await store.removalHealth({ ...noShared, monthUsd: 3, yearUsd: 1000 })).overCap).toBe((before ?? 0) + 1)
     // Asked for without caps, nobody is counted; a cap of 0 is switched off.
     expect((await store.removalHealth()).overCap).toBeUndefined()
-    expect((await store.removalHealth({ monthUsd: 0, yearUsd: 0 })).overCap).toBe(0)
+    expect((await store.removalHealth({ ...noShared, monthUsd: 0, yearUsd: 0 })).overCap).toBe(0)
     // A long outage is on the report too.
     await store.addEvent(who, { actor: 'system', kind: 'browser_outage', ref: null, summary: 'x' })
     expect((await store.removalHealth()).outageAlerts).toBeGreaterThanOrEqual(1)

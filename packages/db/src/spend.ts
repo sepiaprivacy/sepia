@@ -2,7 +2,7 @@
 // writes what was spent and adds it up. Dollars go in and come out as numbers; they are stored as millionths.
 
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { Db } from './client.ts'
 import { spend } from './schema.ts'
 
@@ -61,6 +61,13 @@ export interface SpendStore {
   addBrowserSpend(userId: string, kind: SpendKind, run: BrowserRun, extra?: { ref?: string | null; target?: string | null }): Promise<number>
   /** Dollars spent for one profile since a time; only rows of `kinds` when given. */
   spentSince(userId: string, since: number, kinds?: readonly string[]): Promise<number>
+  /**
+   * What one payer's Family plan spent since a time, by profile: every run it paid for, also for people who have left
+   * or were deleted since (`DELETED_PROFILE`), and what the payer spent with no Family plan paying (before they had it).
+   */
+  sharedSpend(payerId: string, since: number, kinds?: readonly string[]): Promise<{ userId: string; usd: number }[]>
+  /** The total of `sharedSpend` for each of these payers (operator reports). */
+  sharedTotals(payerIds: readonly string[], since: number): Promise<{ payerId: string; usd: number }[]>
   /** Dollars spent for every profile together since a time. */
   spentByAllSince(since: number): Promise<number>
   /** Dollars per profile since a time, most expensive first. */
@@ -74,16 +81,24 @@ export const DELETED_PROFILE = 'deleted'
 const toMicro = (usd: number) => Math.max(0, Math.round(usd * 1_000_000))
 const toUsd = (micro: number | string | null | undefined) => Number(micro ?? 0) / 1_000_000
 
-export function createSpendStore(db: Db, now: () => number, opts: { stepUsd: number; owner(userId: string): Promise<string> }): SpendStore {
+export function createSpendStore(db: Db, now: () => number, opts: {
+  stepUsd: number
+  owner(userId: string): Promise<string>
+  /** The profile whose Family plan pays for this one's work now, or null. Decided in the API (billing.ts `sharedLimitOf`). */
+  payerOf(userId: string): Promise<string | null>
+  digest(value: string): string
+}): SpendStore {
   const total = sql<string>`coalesce(sum(${spend.microUsd}), 0)`
 
   const store: SpendStore = {
     async addSpend(userId, e) {
       if (!Number.isFinite(e.usd) || e.usd < 0) return
+      const payer = await opts.payerOf(userId)
       await db.insert(spend).values({
         id: `spd_${randomUUID().replace(/-/g, '')}`,
         // A run that ends after its profile was deleted still cost money: counted, under no one's id.
         userId: await opts.owner(userId),
+        payerKey: payer === null ? null : opts.digest(payer),
         kind: e.kind,
         model: e.model,
         microUsd: toMicro(e.usd),
@@ -106,6 +121,25 @@ export function createSpendStore(db: Db, now: () => number, opts: { stepUsd: num
     async spentSince(userId, since, kinds) {
       const [row] = await db.select({ n: total }).from(spend).where(and(eq(spend.userId, userId), gte(spend.at, since), kinds ? inArray(spend.kind, kinds as SpendKind[]) : undefined))
       return toUsd(row?.n)
+    },
+
+    async sharedSpend(payerId, since, kinds) {
+      const rows = await db
+        .select({ userId: spend.userId, n: total })
+        .from(spend)
+        .where(and(gte(spend.at, since), or(eq(spend.payerKey, opts.digest(payerId)), and(eq(spend.userId, payerId), isNull(spend.payerKey))), kinds ? inArray(spend.kind, kinds as SpendKind[]) : undefined))
+        .groupBy(spend.userId)
+      return rows.map((r) => ({ userId: r.userId, usd: toUsd(r.n) }))
+    },
+
+    async sharedTotals(payerIds, since) {
+      if (!payerIds.length) return []
+      const [paid, own] = await Promise.all([
+        db.select({ key: spend.payerKey, n: total }).from(spend).where(and(gte(spend.at, since), isNotNull(spend.payerKey))).groupBy(spend.payerKey),
+        db.select({ key: spend.userId, n: total }).from(spend).where(and(gte(spend.at, since), isNull(spend.payerKey))).groupBy(spend.userId),
+      ])
+      const [byKey, byId] = [new Map(paid.map((r) => [r.key, toUsd(r.n)])), new Map(own.map((r) => [r.key, toUsd(r.n)]))]
+      return payerIds.map((payerId) => ({ payerId, usd: (byKey.get(opts.digest(payerId)) ?? 0) + (byId.get(payerId) ?? 0) }))
     },
 
     async spentByAllSince(since) {

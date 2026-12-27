@@ -95,6 +95,8 @@ export interface HouseholdStore {
   /** Detaches a dependent but keeps its row (and all its data) with removed_at set. */
   markDependentRemoved(householdId: string, profileId: string): Promise<boolean>
   deleteHousehold(id: string): Promise<void>
+  /** The owners of households on Family, oldest first (operator reports). */
+  familyPayers(): Promise<string[]>
   /** Events of one kind on one profile since a time (rate limits). */
   countEvents(profileId: string, kind: string, since: number): Promise<number>
 }
@@ -360,6 +362,16 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
       const ownerKey = await payerKey(db, hid)
       if (ownerKey) for (const m of await db.select({ id: householdMembers.profileId }).from(householdMembers).where(and(eq(householdMembers.householdId, hid), eq(householdMembers.status, 'active')))) await endSeat(db, hid, m.id)
       await db.delete(households).where(eq(households.id, hid))
+    },
+
+    async familyPayers() {
+      const rows = await db
+        .select({ id: householdMembers.profileId })
+        .from(householdMembers)
+        .innerJoin(households, eq(households.id, householdMembers.householdId))
+        .where(and(eq(households.plan, 'family'), eq(householdMembers.role, 'owner'), eq(householdMembers.status, 'active')))
+        .orderBy(households.createdAt)
+      return rows.map((r) => r.id)
     },
 
     async countEvents(profileId, kind, since) {

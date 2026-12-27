@@ -3,6 +3,10 @@
 // a scan, listing research, an opt-out. Over a cap, AI work stops for that profile only. Work that needs no model
 // (letters from templates, deadlines) goes on, and the operator's report lists the profile.
 //
+// People covered by one Family plan also share one limit (`SharedLimit`): what the plan paid for all of them is added up.
+// Each person keeps the caps of a single plan inside it, and a part of the shared limit is kept for each of them, so
+// one busy member cannot leave the others with nothing. A single plan and a self-hosted install have no shared limit.
+//
 // Scans have a share of each cap and no more (`checkScanBudget`). Removal comes first: a scan is forty searches in
 // one hour, and without its own limit one scan could use the month and leave no room to read what brokers answer.
 
@@ -18,13 +22,32 @@ export interface SpendReader {
   /** Dollars for one profile since a time; only rows of `kinds` when given. */
   spentSince(userId: string, since: number, kinds?: readonly string[]): Promise<number>
   spentByAllSince(since: number): Promise<number>
+  /**
+   * What one payer's Family plan has spent since a time, by profile. It includes people who have left or were deleted
+   * (their work was paid from the same limit) and what the payer spent before the household existed.
+   */
+  sharedSpend(payerId: string, since: number, kinds?: readonly string[]): Promise<{ userId: string; usd: number }[]>
 }
+
+/** The household whose Family plan pays for a profile's work. Who that is, the API's billing check says. */
+export interface SharedLimit {
+  /** The profile the plan belongs to. */
+  payerId: string
+  /** Everyone the plan covers now, the payer too. A member with a plan of their own is not one of them. */
+  memberIds: readonly string[]
+}
+
+/** The part of an equal share of the household's limit that is kept for each member, whatever the others spend. */
+export const HOUSEHOLD_KEPT = 0.5
 
 /** What counts as scanning: each people-search search, and the research that tells namesakes apart. */
 export const SCAN_KINDS = ['scan', 'research'] as const
 
-/** `global_day` is not about the profile: every profile's AI work waits for the next UTC day. */
-export type BudgetStop = 'month' | 'year' | 'global_day'
+/**
+ * `household_…`: the limit a Family plan shares has no room left for this person. `global_day` is not about the
+ * profile: every profile's AI work waits for the next UTC day.
+ */
+export type BudgetStop = 'month' | 'year' | 'household_month' | 'household_year' | 'global_day'
 
 export interface Budget {
   stop: BudgetStop | null
@@ -34,46 +57,79 @@ export interface Budget {
   dayUsd: number
 }
 
-/** A store without a ledger (tests, older stubs) has no caps to hold anyone to. */
-export async function checkBudget(store: Partial<SpendReader>, caps: SpendCaps, userId: string, now: number): Promise<Budget> {
+/**
+ * Is there room for this member in a limit the household shares? Never once the household as a whole has reached it.
+ * Before that, a member who has not used the part kept for them always has room; one who has may go on only with what
+ * is not kept for the others. Everything is read from the ledger each time, so it does not matter who spent first.
+ */
+export function roomInShared(limitUsd: number, spent: readonly { userId: string; usd: number }[], shared: SharedLimit, userId: string): boolean {
+  // In whole millionths, as the ledger keeps them: adding up decimals can land a hair under the limit.
+  const total = Math.round(spent.reduce((n, r) => n + r.usd, 0) * 1e6) / 1e6
+  if (total >= limitUsd) return false
+  const kept = (limitUsd / Math.max(1, shared.memberIds.length)) * HOUSEHOLD_KEPT
+  const by = new Map(spent.map((r) => [r.userId, r.usd]))
+  if ((by.get(userId) ?? 0) < kept) return true
+  const forOthers = shared.memberIds.filter((id) => id !== userId).reduce((n, id) => n + Math.max(0, kept - (by.get(id) ?? 0)), 0)
+  return total + forOthers < limitUsd
+}
+
+/** The household window that has no room left for this member, if any. `part`: the share of each limit that counts (scans). */
+async function sharedStop(store: Partial<SpendReader>, caps: SpendCaps, shared: SharedLimit | null, userId: string, now: number, part = 1, kinds?: readonly string[]): Promise<'household_year' | 'household_month' | null> {
+  if (!shared || !store.sharedSpend) return null
+  const full = async (limitUsd: number, since: number) => limitUsd > 0 && !roomInShared(limitUsd * part, await store.sharedSpend!(shared.payerId, since, kinds), shared, userId)
+  const [year, month] = await Promise.all([full(caps.householdYearUsd, now - CAP_YEAR_MS), full(caps.householdMonthUsd, now - CAP_MONTH_MS)])
+  return year ? 'household_year' : month ? 'household_month' : null
+}
+
+/**
+ * A store without a ledger (tests, older stubs) has no caps to hold anyone to. `shared`: the household whose Family
+ * plan covers the profile; null for everybody else. The figures returned are the person's own, never the household's:
+ * what the others cost is not theirs to see.
+ */
+export async function checkBudget(store: Partial<SpendReader>, caps: SpendCaps, userId: string, now: number, shared: SharedLimit | null = null): Promise<Budget> {
   if (!store.spentSince || !store.spentByAllSince) return { stop: null, monthUsd: 0, yearUsd: 0, dayUsd: 0 }
   const [monthUsd, yearUsd, dayUsd] = await Promise.all([
     caps.monthUsd > 0 ? store.spentSince(userId, now - CAP_MONTH_MS) : 0,
     caps.yearUsd > 0 ? store.spentSince(userId, now - CAP_YEAR_MS) : 0,
     caps.globalDayUsd > 0 ? store.spentByAllSince(now - (now % DAY)) : 0,
   ])
-  // The profile's own caps are named first: that is what the person is told and what the operator's list shows.
-  const stop: BudgetStop | null =
-    caps.yearUsd > 0 && yearUsd >= caps.yearUsd ? 'year' : caps.monthUsd > 0 && monthUsd >= caps.monthUsd ? 'month' : caps.globalDayUsd > 0 && dayUsd >= caps.globalDayUsd ? 'global_day' : null
+  // The profile's own caps are named first, then the household's: that is what the person is told and what the
+  // operator's list shows.
+  const own = caps.yearUsd > 0 && yearUsd >= caps.yearUsd ? 'year' : caps.monthUsd > 0 && monthUsd >= caps.monthUsd ? 'month' : null
+  const stop: BudgetStop | null = own ?? (await sharedStop(store, caps, shared, userId, now)) ?? (caps.globalDayUsd > 0 && dayUsd >= caps.globalDayUsd ? 'global_day' : null)
   return { stop, monthUsd, yearUsd, dayUsd }
 }
 
 export interface ScanBudget extends Budget {
   /**
    * Set when scans alone have used their share of the month's or year's cap (SPEND_CAP_SCAN_SHARE) while the profile
-   * as a whole still has room: no more model searches for now, and everything else goes on.
+   * as a whole still has room: no more model searches for now, and everything else goes on. The same for the
+   * household's limit, of which its scans together may use the same share.
    */
-  share: 'month' | 'year' | null
+  share: 'month' | 'year' | 'household_month' | 'household_year' | null
 }
 
 /**
  * May a scan spend more for this profile? Not when the profile is over a cap (as for all AI work), and not when
  * scanning has used its share of one. A share of 1 gives scans the whole cap; 0 gives them none.
  */
-export async function checkScanBudget(store: Partial<SpendReader>, caps: SpendCaps, userId: string, now: number): Promise<ScanBudget> {
-  const budget = await checkBudget(store, caps, userId, now)
+export async function checkScanBudget(store: Partial<SpendReader>, caps: SpendCaps, userId: string, now: number, shared: SharedLimit | null = null): Promise<ScanBudget> {
+  const budget = await checkBudget(store, caps, userId, now, shared)
   if (budget.stop || !store.spentSince || caps.scanShare >= 1) return { ...budget, share: null }
   const [month, year] = await Promise.all([
     caps.monthUsd > 0 ? store.spentSince(userId, now - CAP_MONTH_MS, SCAN_KINDS) : 0,
     caps.yearUsd > 0 ? store.spentSince(userId, now - CAP_YEAR_MS, SCAN_KINDS) : 0,
   ])
-  const share = caps.yearUsd > 0 && year >= caps.yearUsd * caps.scanShare ? 'year' : caps.monthUsd > 0 && month >= caps.monthUsd * caps.scanShare ? 'month' : null
-  return { ...budget, share }
+  const own = caps.yearUsd > 0 && year >= caps.yearUsd * caps.scanShare ? 'year' : caps.monthUsd > 0 && month >= caps.monthUsd * caps.scanShare ? 'month' : null
+  return { ...budget, share: own ?? (await sharedStop(store, caps, shared, userId, now, caps.scanShare, SCAN_KINDS)) }
 }
 
 const WHY: Record<BudgetStop, string> = {
   month: 'It reached its limit for the last 30 days.',
   year: 'It reached its limit for the last 12 months.',
+  // True both when the household used all of it and when what is left is kept for the others.
+  household_month: 'Your household shares one limit on AI work, and the part open to you for the last 30 days is used up.',
+  household_year: 'Your household shares one limit on AI work, and the part open to you for the last 12 months is used up.',
   global_day: 'The whole service reached its limit for today.',
 }
 
@@ -104,12 +160,13 @@ export async function noteBudgetStop(store: Feed, userId: string, budget: Budget
 export async function noteScanShare(store: Feed, userId: string, budget: ScanBudget, now: number): Promise<void> {
   if (!budget.share) return
   if (store.countEvents && (await store.countEvents(userId, SCAN_CAP_EVENT, now - DAY)) > 0) return
-  const window = budget.share === 'year' ? 'the last 12 months' : 'the last 30 days'
+  const window = budget.share.endsWith('year') ? 'the last 12 months' : 'the last 30 days'
+  const limit = budget.share.startsWith('household') ? 'the AI limit your household shares' : 'the AI limit'
   await store.addEvent(userId, {
     actor: 'system',
     kind: SCAN_CAP_EVENT,
     ref: null,
-    summary: `People-search scans reached their share of the AI limit for ${window}, so some sites were not searched this time. They go first when there is room again. Reading replies, web forms and opt-outs are not affected.`,
+    summary: `People-search scans reached their share of ${limit} for ${window}, so some sites were not searched this time. They go first when there is room again. Reading replies, web forms and opt-outs are not affected.`,
     data: { share: budget.share },
   })
 }

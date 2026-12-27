@@ -168,8 +168,8 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
 - **The end.** Off at its last moment, at read time. The daily tick then writes it in the feed and emails the person
   once ("Your plan with Sepia Privacy has ended"). Requests already sent keep their place.
 - **Cost.** `codes list` names the most the AI work of the uses left can cost, from the [spend caps](costs.md#caps): at the
-  default caps at most $9 for a person with 90 days and $25 with a year; a household counts as its seats plus a
-  replacement a year, and all of it stays under the daily stop for everybody over the time plans from the code can run
+  default caps at most $9 for a person with 90 days and $25 with a year; a Family code counts as
+  one household, whose members share one limit (at most $60 with a year), and all of it stays under the daily stop for everybody over the time plans from the code can run
   (until its last day, plus its days). People who have a plan from the code already come on top.
 - **In the beta** (`BILLING_MODE=beta`) codes are refused and not used up: every plan is on anyway.
 

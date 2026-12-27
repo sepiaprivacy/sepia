@@ -12,6 +12,7 @@
 
 import { randomInt } from 'node:crypto'
 import { APP_HEADER, RedeemCodeInput, type PaidPlan } from '@sepia/contracts'
+import type { SpendCaps } from '@sepia/agent'
 import { SEAT_REPLACEMENTS, type AccessCodeRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { readAppVersion } from './app-version.ts'
@@ -42,14 +43,16 @@ const peopleOf = (c: Pick<AccessCodeRecord, 'plan' | 'days'>) => (c.plan === 'fa
 
 /**
  * The most the AI work of `uses` uses of a code can cost, in dollars, from the spend caps (docs/costs.md "Caps"): per
- * person the smaller of the monthly cap for every 30 days begun and the yearly cap for every year begun, and never more
- * than the daily stop for everybody allows over the whole time these plans can run: the uses are taken on different days,
- * the last on the code's last day. null: no cap is set, so there is no limit to name.
+ * person the smaller of the monthly cap for every 30 days begun and the yearly cap for every year begun; for a Family
+ * code never more than the same sum of the caps its household shares; and never more than the daily stop for everybody
+ * allows over the whole time these plans can run: the uses are taken on different days, the last on the code's last
+ * day. null: no cap is set, so there is no limit to name.
  */
-export function worstCaseUsd(c: Pick<AccessCodeRecord, 'plan' | 'days' | 'redeemUntil'>, uses: number, caps: { monthUsd: number; yearUsd: number; globalDayUsd: number }, now = Date.now()): number | null {
+export function worstCaseUsd(c: Pick<AccessCodeRecord, 'plan' | 'days' | 'redeemUntil'>, uses: number, caps: Pick<SpendCaps, 'monthUsd' | 'yearUsd' | 'householdMonthUsd' | 'householdYearUsd' | 'globalDayUsd'>, now = Date.now()): number | null {
   const period = c.days + Math.max(0, Math.ceil((c.redeemUntil - now) / DAY))
-  const each = Math.min(caps.monthUsd > 0 ? caps.monthUsd * Math.ceil(c.days / 30) : Infinity, caps.yearUsd > 0 ? caps.yearUsd * Math.ceil(c.days / 365) : Infinity)
-  const all = Math.min(uses > 0 ? each * peopleOf(c) * uses : 0, caps.globalDayUsd > 0 ? caps.globalDayUsd * period : Infinity)
+  const over = (month: number, year: number) => Math.min(month > 0 ? month * Math.ceil(c.days / 30) : Infinity, year > 0 ? year * Math.ceil(c.days / 365) : Infinity)
+  const each = Math.min(over(caps.monthUsd, caps.yearUsd) * peopleOf(c), c.plan === 'family' ? over(caps.householdMonthUsd, caps.householdYearUsd) : Infinity)
+  const all = Math.min(uses > 0 ? each * uses : 0, caps.globalDayUsd > 0 ? caps.globalDayUsd * period : Infinity)
   return Number.isFinite(all) ? all : null
 }
 
