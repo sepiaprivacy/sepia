@@ -14,7 +14,8 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   renewal, and then the owner stays covered first and the others in the order they were added. Nobody is removed and nothing is
   deleted. `codes create` takes `--people N`; **codes and plans made for `family` go on working and cover four people**, and
   `--plan sepia|family` still works. The database gets a few empty columns by itself at the next start (`people`, `seats_before`,
-  `seats_before_at`); no data is changed. The prices are proposed and in one file, `packages/core/src/plan.ts`. Store products
+  `seats_before_at`); no data is changed. The prices are proposed and in one file, `packages/core/src/plan.ts`. The plans
+  are in [docs/PRICING.md](docs/PRICING.md). Store products
   and entitlements have new names: [docs/billing.md](docs/billing.md#sizes-products-and-entitlements). `FAMILY_BETA` now gives 5 seats,
   and `PEOPLE_SEARCH_NAMES_PER_YEAR` is 7 unless you set it.
 - **Plans can be sold on the web through Stripe Billing**, for a service you host for others, so that Stripe can be the seller and file

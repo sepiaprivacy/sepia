@@ -42,7 +42,8 @@ connection puts the web in the same customer, with the same entitlement ids and 
 Payments* be the seller and file the US sales tax. Stripe has to confirm in
 writing that this product is eligible: **open**. How it works, and what our code does about it: [Stripe](#stripe).
 
-The prices and what the plan includes: [PRICING.md](PRICING.md).
+The prices and what the plan includes:
+[PRICING.md](PRICING.md).
 
 ## Sizes, products and entitlements
 
