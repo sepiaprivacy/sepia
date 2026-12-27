@@ -226,6 +226,18 @@ export class Phone {
   start() {
     this.sh(`am start -W -n ${APP}/.MainActivity`)
   }
+  /** Right after it is installed a slow emulator may not know the app yet. An app that never starts is still an error. */
+  async firstStart(tries = 15) {
+    for (;;) {
+      try {
+        return this.start()
+      } catch (e) {
+        if (--tries <= 0) throw e
+        console.log('  Android does not start the app yet')
+        await sleep(2000)
+      }
+    }
+  }
   stop() {
     this.sh(`am force-stop ${APP}`)
   }
@@ -396,6 +408,8 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Settings')
 
   step('The export goes to the share sheet')
+  // The one app of a bare emulator that takes a file. Android opens a single one at once and shows no share sheet.
+  phone.sh('pm disable-user --user 0 com.android.bluetooth')
   await phone.tap('Download my data', { scroll: true, seconds: 90 })
   await phone.inFront('the share sheet', 60)
   await phone.see('sepia-export-', { starts: true }) // it names the file
@@ -449,13 +463,11 @@ async function main() {
   phone.sh('settings put secure show_ime_with_hard_keyboard 1')
   // What Android does by itself once the domain names this app's key (docs/deploy.md); the key of a test build it never will.
   phone.sh(`pm set-app-links-user-selection --user 0 --package ${APP} true app.sepiaprivacy.com`)
-  // The one app of a bare emulator that takes a file. Android opens a single one at once and shows no share sheet.
-  phone.sh('pm disable-user --user 0 com.android.bluetooth')
   await phone.navigation('threebutton')
   phone.adb('logcat', '-c')
-  phone.stop()
-  phone.start()
   try {
+    phone.stop()
+    await phone.firstStart()
     await walk(phone, values)
   } catch (e) {
     phone.shot('FAILED')
