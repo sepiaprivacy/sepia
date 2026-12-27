@@ -14,6 +14,8 @@ const ENV = {
   EXPO_PUBLIC_REVENUECAT_IOS_KEY: 'appl_KEY4',
   EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: 'goog_KEY5',
   EXPO_PUBLIC_REVENUECAT_WEB_KEY: 'strp_KEY6',
+  STRIPE_PRODUCTS: PLAN_SIZES.map((n) => `prod_Qx7${n}Lm=${n}`).join(','),
+  STRIPE_CHECK_KEY: 'rk_live_SECRET7',
 }
 
 const product = (id: string, app: string, store: string, dollars: number, over: object = {}) => ({ object: 'product', state: 'active', id, app_id: app, store_identifier: store, type: 'subscription', subscription: { duration: 'P1Y', grace_period_duration: null, trial_duration: null }, indicative_price: { object: 'indicative_price', currency: 'USD', country: 'US', amount_micros: dollars * 1_000_000 }, ...over })
@@ -38,6 +40,8 @@ const finished = () => {
     hooks: [{ url: 'https://api.example.com/api/billing/revenuecat', environment: null as string | null, event_types: null as string[] | null, app_id: null, status: 'active' }],
     keys: { ios: 'appl_KEY4', play: 'goog_KEY5', web: 'strp_KEY6' } as Record<string, string>,
     ourSecret: 'Bearer SECRET3' as string | null,
+    /** What Stripe has: a subscription each, and whether Stripe sold it. */
+    sales: [true] as boolean[],
   }
 }
 type Project = ReturnType<typeof finished>
@@ -56,6 +60,7 @@ const run = async (change: (p: Project) => void = () => {}, env: Record<string, 
       if (!p.ourSecret) return Response.json({ error: 'not_found' }, { status: 404 })
       return auth === p.ourSecret ? Response.json({ ok: true, outcome: JSON.parse(String(init!.body)).event.type === 'TEST' ? 'test' : 'applied' }) : Response.json({ error: 'unauthorized' }, { status: 401 })
     }
+    if (url.host === 'api.stripe.com') return /^Bearer rk_(live|test)_SECRET7$/.test(auth!) ? Response.json({ data: p.sales.map((enabled, i) => ({ id: `sub_${i}`, created: i, managed_payments: enabled ? { enabled } : null })), has_more: false }) : Response.json({ error: { message: `Invalid key ${auth}` } }, { status: 401 })
     if (url.pathname.startsWith('/v1/')) return auth === 'Bearer sk_v1_SECRET2' ? Response.json({ subscriber: {} }) : new Response('no', { status: 401 })
     if (auth !== 'Bearer sk_check_SECRET1') return Response.json({ message: `bad key ${auth}` }, { status: 401 })
     const path = url.pathname.replace('/v2/projects', '').replace(/^\/proj1/, '')
@@ -75,7 +80,7 @@ const run = async (change: (p: Project) => void = () => {}, env: Record<string, 
     const m = path.match(/^\/(entitlements|packages|apps)\/(\w+)\/(products|public_api_keys)$/)
     if (m?.[1] === 'entitlements') return page(byId(p.attached[m[2]!]!))
     if (m?.[1] === 'packages') return page(byId(p.inside[m[2]!]!).map((product) => ({ product, eligibility_criteria: 'all' })))
-    if (m?.[1] === 'apps') return page([{ key: p.keys[m[2]!], environment: 'production' }])
+    if (m?.[1] === 'apps') return page([{ key: p.keys[m[2]!], environment: p.keys[m[2]!]!.startsWith('strp_sb_') ? 'sandbox' : 'production' }])
     return new Response('?', { status: 404 })
   }
   const findings = await checkStores(env, fake)
@@ -122,11 +127,43 @@ describe('store-check', () => {
     expect(wrong.join('\n')).toMatch(says)
   })
 
+  it('Stripe’s ids: the server has to know each one and its size, and the line to set is given', async () => {
+    const all = PLAN_SIZES.map((n) => `prod_Qx7${n}Lm=${n}`).join(',')
+    expect((await run(() => {}, { ...ENV, STRIPE_PRODUCTS: 'prod_Qx71Lm=1,prod_Qx72Lm=3' })).wrong).toEqual([expect.stringContaining(`set STRIPE_PRODUCTS=${all} on the server`)])
+    expect((await run(() => {}, { ...ENV, STRIPE_PRODUCTS: undefined })).skipped).toEqual([expect.stringContaining(`The server needs STRIPE_PRODUCTS=${all}`)])
+    // Products made in Stripe with ids of ours need no list.
+    const named = await run((p) => p.products.forEach((x) => void (x.app_id === 'web' && (x.store_identifier = productId(Number(x.id.at(-1)))))), { ...ENV, STRIPE_PRODUCTS: '' })
+    expect(named.wrong).toEqual([])
+  })
+
+  it('says who sold what was bought on the web so far', async () => {
+    expect((await run((p) => void (p.sales = [true, false, true]))).wrong).toEqual([expect.stringMatching(/all 3 web sales so far were sold by Stripe .*: 1 were ordinary sales/)])
+    expect((await run((p) => void (p.sales = []))).skipped).toEqual([expect.stringMatching(/there is none yet/)])
+    expect((await run(() => {}, { ...ENV, STRIPE_CHECK_KEY: 'rk_live_SECRET8' })).wrong).toEqual([expect.stringMatching(/STRIPE_CHECK_KEY reads subscriptions: Stripe GET subscriptions: 401\./)])
+    expect((await run(() => {}, { ...ENV, STRIPE_CHECK_KEY: '' })).wrong).toEqual([expect.stringMatching(/without it on the server the web sells nothing/)])
+  })
+
+  it('a sandbox beside the live Stripe app: the keys say which one is looked at, and a sandbox key never passes for a live one', async () => {
+    const two = (p: Project) => {
+      p.apps.push({ id: 'trial', type: 'stripe', stripe: { stripe_account_id: 'acct_y' } })
+      p.keys.trial = 'strp_sb_KEY8'
+      p.products.push(...PLAN_SIZES.map((n) => product(`trial${n}`, 'trial', `prod_Sb${n}`, planPriceUsd(n))))
+      for (const n of PLAN_SIZES) p.inside[`k${n}`]!.push(`trial${n}`)
+      for (const [e, ids] of Object.entries(p.attached)) ids.push(...PLAN_SIZES.filter((n) => entitlementsFor(n).includes(e.slice(2))).map((n) => `trial${n}`))
+    }
+    expect((await run(two)).wrong).toEqual([])
+    const sandbox = { ...ENV, EXPO_PUBLIC_REVENUECAT_WEB_KEY: 'strp_sb_KEY8', STRIPE_PRODUCTS: PLAN_SIZES.map((n) => `prod_Sb${n}=${n}`).join(',') }
+    expect((await run(two, { ...sandbox, STRIPE_CHECK_KEY: 'rk_test_SECRET7' })).wrong).toEqual([])
+    expect((await run(two, sandbox)).wrong).toEqual([expect.stringMatching(/it is the sandbox key: nobody would be charged/)])
+    expect((await run(two, { ...ENV, STRIPE_CHECK_KEY: 'rk_test_SECRET7' })).wrong).toEqual([expect.stringMatching(/it is the live key, and STRIPE_CHECK_KEY is the sandbox/)])
+    expect((await run(two, { ...ENV, EXPO_PUBLIC_REVENUECAT_WEB_KEY: '', STRIPE_CHECK_KEY: '' })).skipped.join('\n')).toMatch(/Stripe: 2 apps in the project/)
+  })
+
   it('a wrong or missing key is said without repeating it, and what was not given is not called right', async () => {
     await expect(run(() => {}, { ...ENV, REVENUECAT_CHECK_KEY: 'sk_wrong_SECRET9' })).rejects.toThrow(/^RevenueCat answered 401 to \/v2\/projects$/)
     expect((await run(() => {}, { ...ENV, REVENUECAT_CHECK_KEY: '' })).wrong[0]).toMatch(/^REVENUECAT_CHECK_KEY is not set/)
     const bare = await run(() => {}, { REVENUECAT_CHECK_KEY: ENV.REVENUECAT_CHECK_KEY, PUBLIC_URL: ENV.PUBLIC_URL })
     expect(bare.wrong).toEqual([])
-    expect(bare.skipped).toHaveLength(5)
+    expect(bare.skipped).toHaveLength(7)
   })
 })

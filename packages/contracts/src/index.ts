@@ -1095,7 +1095,7 @@ function sizeIn(id: string): number {
  * The size and period of a store product (or RevenueCat package) id. Accepts the ids in docs/billing.md on every
  * store: `sepia_2_yearly` (App Store, web), `sepia_2:yearly` (Google Play subscription + base plan), and close variants
  * (`sepia_annual`). A `family` id is four people. A monthly id (`sepia-monthly`) is read too, though no such product is
- * sold. null: the id says nothing about our plan (Stripe's `prod_…`).
+ * sold. null: the id says nothing about our plan (Stripe's `prod_…`; the API knows those from STRIPE_PRODUCTS).
  */
 export function productPlan(productId: string | null | undefined): ProductPlan | null {
   if (!productId) return null
@@ -1150,6 +1150,8 @@ export interface BillingStatus {
   bought?: { plan: PaidPlan; people: number; period: BillingPeriod | null; status: EntitlementStatus; source: BillingSource | null; expiresAt: number | null; willRenew: boolean }
   /** Plans can be bought at all. false: there is no store behind this service yet, and only a code gives a plan. */
   forSale: boolean
+  /** Set while the web may not start a purchase (docs/billing.md "Who sold it"). The phones' own stores are not concerned. */
+  webClosed?: true
 }
 
 /**
@@ -1172,6 +1174,9 @@ export const RevenueCatEvent = z
     aliases: z.array(z.string()).nullish(),
     product_id: z.string().nullish(),
     new_product_id: z.string().nullish(),
+    // Stripe, when RevenueCat goes by price: the price bought, and on a PRODUCT_CHANGE the one changed to.
+    price_id: z.string().nullish(),
+    new_price_id: z.string().nullish(),
     entitlement_ids: z.array(z.string()).nullish(),
     period_type: z.string().nullish(),
     purchased_at_ms: z.number().nullish(),

@@ -3,6 +3,7 @@
 import { PEOPLE_SEARCH_TURN_NOTE, readConfig, TurnHalted } from '@sepia/agent'
 import { createPinnedConnection, ProfileGoneError } from '@sepia/db'
 import { mayAct } from './authorization.ts'
+import { checkWebSales } from './stripe.ts'
 import { endGrants, expireLapsed, reconcileBilling, removalAccess, scheduleReconciles } from './billing.ts'
 import { refreshComplaints } from './complaints.ts'
 import { sweepOrphans } from './account.ts'
@@ -237,6 +238,7 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
         deps.log.info('people-search tick', { scans: n })
       },
       opsCheck: async () => {
+        await checkWebSales(deps).catch((err) => deps.log.error('checking web sales failed', { err }))
         // A scan whose job is gone would show as "running" for ever. Mark it failed so the report tells the truth.
         const dead = await deps.store.failStaleScans(Date.now() - DEAD_SCAN_MS, QUEUES.scan)
         if (dead) deps.log.error('people-search scans lost their job and were marked failed', { scans: dead })

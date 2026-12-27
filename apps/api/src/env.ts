@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Mode, PORTS } from '@sepia/contracts'
 import { weakKey } from './review-key.ts'
+import { parseStripeProducts, type StripeProducts } from './stripe.ts'
 
 export interface Env {
   mode: Mode
@@ -45,6 +46,10 @@ export interface Env {
   billingMode: 'beta' | 'live'
   revenuecatSecretKey: string | null
   revenuecatWebhookAuth: string | null
+  /** STRIPE_PRODUCTS: Stripe's own product or price ids, and for how many people each is (stripe.ts). */
+  stripeProducts: StripeProducts
+  /** STRIPE_CHECK_KEY: a restricted Stripe key that can read subscriptions, to see who sold each of them (stripe.ts). */
+  stripeCheckKey: string | null
   /**
    * BILLING_SANDBOX: do test purchases (a store's sandbox, Stripe test mode) count as a plan? `off` in cloud unless
    * set (a test purchase never unlocks the production service), `on` elsewhere.
@@ -169,6 +174,13 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   }
   const billingSandbox = raw.BILLING_SANDBOX?.trim().toLowerCase() || (mode === 'cloud' ? 'off' : 'on')
   if (billingSandbox !== 'on' && billingSandbox !== 'off') throw new Error(`BILLING_SANDBOX must be on or off (got ${raw.BILLING_SANDBOX})`)
+  const stripeProducts = parseStripeProducts(raw.STRIPE_PRODUCTS)
+  const stripeCheckKey = raw.STRIPE_CHECK_KEY?.trim() || null
+  // A full key could refund, charge and read every customer, and this one lies on a server for one question. The error
+  // never repeats the key. https://docs.stripe.com/keys/restricted-api-keys
+  if (stripeCheckKey && !/^rk_(live|test)_/.test(stripeCheckKey)) throw new Error('STRIPE_CHECK_KEY must be a restricted Stripe key (rk_...) with only "Subscriptions: Read"')
+  // A sandbox's key sees no real sale, so the check would always say that all is well.
+  if (stripeCheckKey?.startsWith('rk_test_') && mode === 'cloud' && billingSandbox === 'off') throw new Error('STRIPE_CHECK_KEY is the key of a Stripe sandbox, and test purchases do not count here (BILLING_SANDBOX=off). Use the live key')
   // This switch, not the site's PUBLIC_WAITLIST, is what really lets people create accounts. The site build refuses to
   // open without a named company (apps/site/src/lib/legal.ts); the API holds the same line, so nobody can sign up
   // under terms that name no company because only one of the two switches was flipped.
@@ -231,6 +243,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     billingMode: billingMode as Env['billingMode'],
     revenuecatSecretKey: raw.REVENUECAT_SECRET_KEY?.trim() || null,
     revenuecatWebhookAuth: raw.REVENUECAT_WEBHOOK_AUTH?.trim() || null,
+    stripeProducts,
+    stripeCheckKey,
     billingSandbox: billingSandbox === 'on',
     billingSandboxAllow: list(raw.BILLING_SANDBOX_ALLOW),
     marketing: {

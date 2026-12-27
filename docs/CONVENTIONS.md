@@ -86,9 +86,12 @@ that need it.
 | `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). Live without the RevenueCat keys: nobody can buy a plan, and an access code gives one. docs/billing.md |
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. In cloud with `BILLING_MODE=live`: set it together with the next one, or neither (no store yet) |
 | `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404 |
+| `STRIPE_PRODUCTS` | api | Stripe's product or price ids of the yearly plans and their number of people: `prod_abc=1,prod_def=2`. Refused at startup when malformed. docs/billing.md "Stripe" |
+| `STRIPE_CHECK_KEY` | api | Secret. Restricted Stripe key (`rk_live_…`) with only "Subscriptions: Read". The health check sees with it whether each web sale was a Managed Payments sale; one that was not closes the web's checkout. In cloud without it the web sells nothing. A full key is refused, and a sandbox key while `BILLING_SANDBOX` is off. docs/billing.md "Who sold it" |
 | `BILLING_SANDBOX` | api | `on`: test purchases (a store's sandbox) count as a plan. Default `off` in cloud, `on` in dev and self. docs/billing.md "Test purchases" |
 | `BILLING_SANDBOX_ALLOW` | api | Emails or domains whose test purchases count while `BILLING_SANDBOX` is off: the team, testers. The store reviewers' demo account needs no entry |
-| `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider |
+| `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider. The web key is the Stripe app's (`strp_…`); a build with a sandbox key (`strp_sb_…`) stops |
+| `EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX` | app (web build) | `1`, for a staging build only: a Stripe sandbox key is allowed |
 | `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. In cloud, `off` is refused at startup until `COMPANY_POSTAL_ADDRESS` is set, and with `BILLING_MODE=beta`, `MAIL_REDIRECT_TO` or `PEOPLE_SEARCH_AI=on`. docs/deploy.md "Open sign-ups" |
 | `WAITLIST_ALLOW` | api | Emails or domains (comma-separated) that may still create an account while `WAITLIST_MODE=on`: the team and testers |
 | `ALLOW_OPEN_BETA` | api | `1`: let the hosted API start with `WAITLIST_MODE=off` and `BILLING_MODE=beta`. Without it that pair is refused: every new account would get the paid service free |
@@ -152,7 +155,7 @@ that need it.
 - `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
 - `apps/api`: `pnpm --filter @sepia/api codes create --people N --uses N --days D [--label TEXT] [--code WORD] [--until DAY] | list | disable <code id> | revoke <code id>`
   (operator only: access codes, docs/billing.md "Access codes")
-- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing|clear-stop <profile id>`
+- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing|web-sales [open]|clear-stop <profile id>`
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
 - `apps/api`: `pnpm --filter @sepia/api store-check` (operator only: reads the RevenueCat project and asks our webhook, docs/billing.md
   "The way to live"); `pnpm --filter @sepia/api local-stack --store` (a stand-in for RevenueCat, apps/app/storekit/README.md)

@@ -9,6 +9,10 @@
 //   REVENUECAT_WEBHOOK_AUTH   the webhook's Authorization header: does our API take it, and refuse anything else?
 //   PUBLIC_URL                our API (default https://api.sepiaprivacy.com)
 //   EXPO_PUBLIC_REVENUECAT_IOS_KEY, _ANDROID_KEY, _WEB_KEY   the public keys: does each belong to its app?
+//   STRIPE_PRODUCTS           Stripe's product ids as the server has them: does it know every one, and its size?
+//   STRIPE_CHECK_KEY          the restricted key the server has: does it read subscriptions, and was each sold by Stripe?
+//
+// For the Stripe sandbox give the sandbox's values: a strp_sb_ web key and a rk_test_ check key.
 //
 // The API: https://www.revenuecat.com/docs/api-v2 (projects, apps, products, entitlements, offerings, webhook integrations)
 
@@ -16,12 +20,13 @@ import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { entitlementsFor, playProductId, productId, productPlan } from '@sepia/contracts'
 import { PLAN_SIZES, planPriceUsd } from '@sepia/core'
+import { createStripeClient, parseStripeProducts } from '../src/stripe.ts'
 
 const BUNDLE = 'com.sepiaprivacy.app'
 type AppType = 'app_store' | 'play_store' | 'stripe'
 /**
- * The three apps in the project. `product`: the id each size has in that store. Stripe makes its own ids (`prod_…`), which
- * say nothing, so there the package a product is in says which size it is.
+ * The three apps in the project. `product`: the id each size has in that store. In Stripe the id can be one of its own
+ * (`prod_…`, `price_…`), so there the package a product is in says which size it is, and STRIPE_PRODUCTS has to agree.
  */
 const STORES: Record<AppType, { name: string; product: ((people: number) => string) | null; keyName: string }> = {
   app_store: { name: 'App Store', product: productId, keyName: 'EXPO_PUBLIC_REVENUECAT_IOS_KEY' },
@@ -107,7 +112,18 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
     if (apps.some((a) => a.type === 'rc_billing')) say('wrong', 'Web: there is a RevenueCat Web Billing app. It cannot hand sales tax to Stripe, and the web sells through Stripe Billing. Remove it')
     for (const type of Object.keys(STORES) as AppType[]) {
       const store = STORES[type]
-      const mine = apps.filter((a) => a.type === type)
+      const given = env[store.keyName]?.trim()
+      const keysOf = (app: App) => list<{ key: string; environment?: string }>(`${base}/apps/${app.id}/public_api_keys?limit=100`, key)
+      let mine = apps.filter((a) => a.type === type)
+      // A Stripe sandbox is an account of its own, with an app of its own here. The web key says which of the two is meant.
+      if (type === 'stripe' && mine.length > 1) {
+        if (!given) {
+          say('skipped', `Stripe: ${mine.length} apps in the project (a sandbox and the live one?). Give ${store.keyName} to say which to look at`)
+          continue
+        }
+        const withKey = await Promise.all(mine.map(async (a) => ((await keysOf(a)).some((k) => k.key === given) ? a : null)))
+        mine = withKey.filter((a) => a !== null)
+      }
       if (mine.length !== 1) {
         say('wrong', `${store.name}: ${mine.length} apps in the project, one expected`)
         continue
@@ -144,12 +160,24 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
       }
       for (const p of own) if (!found.some((x) => x.product.id === p.id)) say('wrong', `${store.name}: product ${p.store_identifier} is not one we sell. Archive it (${store.product === null ? 'it is in none of our packages' : productPlan(p.store_identifier)?.period === 'monthly' ? 'no monthly plan is sold' : 'unknown id'})`)
 
-      const given = env[store.keyName]?.trim()
+      if (type === 'stripe') {
+        const sold = found.filter((x) => x.type === 'stripe')
+        const unnamed = sold.filter((x) => productPlan(x.product.store_identifier)?.people !== x.people)
+        const line = unnamed.map((x) => `${x.product.store_identifier}=${x.people}`).join(',')
+        if (env.STRIPE_PRODUCTS === undefined && unnamed.length) say('skipped', `Stripe: STRIPE_PRODUCTS is not in this environment. The server needs STRIPE_PRODUCTS=${line}`)
+        else {
+          const known = parseStripeProducts(env.STRIPE_PRODUCTS)
+          check(unnamed.every((x) => known.get(x.product.store_identifier) === x.people), 'Stripe: STRIPE_PRODUCTS names every product with its number of people', `set STRIPE_PRODUCTS=${line} on the server, or a yearly plan can be taken for a monthly one`)
+        }
+      }
+
       if (!given) say('skipped', `${store.name}: ${store.keyName} is not in this environment`)
       else {
-        const keys = await list<{ key: string; environment?: string }>(`${base}/apps/${app.id}/public_api_keys?limit=100`, key)
-        const match = keys.find((k) => k.key === given)
-        check(!!match && match.environment !== 'sandbox', `${store.name}: ${store.keyName} is this app's public key`, match ? 'it is the sandbox key: nobody would be charged' : 'it belongs to another app or project')
+        const match = (await keysOf(app)).find((k) => k.key === given)
+        const sandbox = match?.environment === 'sandbox' || given.startsWith('strp_sb_')
+        // Trying the Stripe sandbox, with both of its keys: then the sandbox key is the right one.
+        const trying = type === 'stripe' && !!env.STRIPE_CHECK_KEY?.trim().startsWith('rk_test_')
+        check(!!match && sandbox === trying, `${store.name}: ${store.keyName} is this app's public key`, match ? (sandbox ? 'it is the sandbox key: nobody would be charged' : 'it is the live key, and STRIPE_CHECK_KEY is the sandbox’s') : 'it belongs to another app or project')
       }
     }
 
@@ -190,6 +218,19 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
     check(res.ok, 'REVENUECAT_SECRET_KEY reads accounts', `RevenueCat answered ${res.status}. It has to be a secret key for the REST API v1`)
   }
 
+  // ── who sold what was bought on the web so far ──
+  const stripe = env.STRIPE_CHECK_KEY?.trim()
+  if (!stripe) say(env.EXPO_PUBLIC_REVENUECAT_WEB_KEY?.trim() ? 'wrong' : 'skipped', `STRIPE_CHECK_KEY is not in this environment${env.EXPO_PUBLIC_REVENUECAT_WEB_KEY?.trim() ? ': without it on the server the web sells nothing' : ''}`)
+  else {
+    const sales = await createStripeClient(stripe, fetchImpl).salesSince(null).catch((err: Error) => err)
+    if (sales instanceof Error) say('wrong', `STRIPE_CHECK_KEY reads subscriptions: ${sales.message}. It has to be a restricted key with "Subscriptions: Read"`)
+    else if (!sales.length) say('skipped', 'STRIPE_CHECK_KEY reads subscriptions, and there is none yet. Buy one in the sandbox to see who sells it')
+    else {
+      const ordinary = sales.filter((s) => !s.managed).length
+      check(!ordinary, `Stripe: all ${sales.length} web sales so far were sold by Stripe (Managed Payments)`, `${ordinary} were ordinary sales, and the sales tax on them is ours`)
+    }
+  }
+
   // ── our own answer ──
   const auth = env.REVENUECAT_WEBHOOK_AUTH?.trim()
   const ring = (authorization: string | null) =>
@@ -209,7 +250,8 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
 export const BY_HAND = [
   'App Store Connect: the Paid Apps agreement is active; the plan for 5 people is level 1 of the one group and the plan for 1 person level 5, in order; Family Sharing is off for all; Billing Grace Period is 16 days; the notification URLs are RevenueCat’s.',
   'Google Play Console: the yearly base plan of every size is active, with a grace period; real-time notifications go to RevenueCat’s topic; no other base plan or offer is active.',
-  'Stripe: Managed Payments is on and every product has a tax code it takes. RevenueCat sells a product that is not eligible as an ordinary sale without a word, and the sales tax is then ours. The customer portal lets people switch between our five prices.',
+  'Stripe: Managed Payments is on and every product has a tax code it takes. The statement descriptor is SEPIAPRIVACY. The customer portal lets people switch between our five prices (more people now and charged at once, fewer at the end of the period) and cancel at the end of the period.',
+  'RevenueCat, the Stripe app: "Use Managed Payments when available" is ticked, and the customer portal’s login link is set. Without the link nobody can change or cancel a web plan from the app.',
   'RevenueCat, Project settings, General: "Transfer to new App User ID".',
 ]
 

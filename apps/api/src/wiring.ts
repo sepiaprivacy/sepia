@@ -6,6 +6,7 @@ import { createAuth, type Auth } from './auth.ts'
 import { noMail, searchOnly } from './audit-only.ts'
 import { mayAct } from './authorization.ts'
 import { createRevenueCatClient, removalAccess, sharedLimitOf, type RevenueCatClient } from './billing.ts'
+import { createStripeClient, type StripeClient } from './stripe.ts'
 import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
@@ -54,6 +55,8 @@ export interface Deps {
   review: ReviewSignIn
   /** RevenueCat REST client; null without REVENUECAT_SECRET_KEY (then the webhook alone keeps entitlements). */
   revenuecat: RevenueCatClient | null
+  /** Reads who sold each web subscription; null without STRIPE_CHECK_KEY. */
+  stripe: StripeClient | null
   close(): Promise<void>
 }
 
@@ -145,6 +148,8 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   )
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
 
+  const stripe = env.stripeCheckKey && env.mode !== 'self' ? createStripeClient(env.stripeCheckKey, overrides.fetch) : null
+
   const auth =
     env.mode === 'self'
       ? null
@@ -182,6 +187,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     auth,
     review,
     revenuecat,
+    stripe,
     async close() {
       await jobs.stop().catch((err) => log.warn('jobs stop failed', { err }))
       await closeDb(db).catch((err) => log.warn('db close failed', { err }))

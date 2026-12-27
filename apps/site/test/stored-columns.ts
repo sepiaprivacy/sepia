@@ -199,6 +199,7 @@ export const CREDENTIALS: Record<string, string> = {
   EXPO_PUBLIC_REVENUECAT_IOS_KEY: 'RevenueCat',
   EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: 'RevenueCat',
   EXPO_PUBLIC_REVENUECAT_WEB_KEY: 'RevenueCat',
+  STRIPE_CHECK_KEY: 'Stripe',
   GOOGLE_CLIENT_ID: 'Google',
   GOOGLE_CLIENT_SECRET: 'Google',
   // A hosted browser from any company. The page names none, so the hosted service may not turn this on (tested).
@@ -224,6 +225,7 @@ export const CREDENTIALS: Record<string, string> = {
   MAIL_REFUSED_KEY: 'ours',
   MAIL_SENT_KEY: 'ours',
   OPERATOR_PUSH_KEY: 'ours',
+  WEB_SALES_KEY: 'ours',
   NO_TOKEN: 'ours',
   NO_KEY: 'ours',
   TOKEN_KEY: 'ours',

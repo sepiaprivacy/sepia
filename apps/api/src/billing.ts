@@ -29,6 +29,7 @@ import type { AccessGrantRecord, AppStore, EntitlementInput, EntitlementRecord, 
 import type { Context, Hono } from 'hono'
 import { listed, type Env } from './env.ts'
 import { isReviewLogin } from './review-ids.ts'
+import { ourEvent, ourSubscriber, webClosed } from './stripe.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
 
@@ -41,12 +42,20 @@ const DAY = 86_400_000
  * window RevenueCat names: https://www.revenuecat.com/docs/customers/google-play-renewal-extensions
  */
 export const RENEWAL_LEEWAY_MS = 6 * 3_600_000
+/**
+ * On the web the news of a renewal waits until the invoice is paid, which can take longer. RevenueCat says not to end a plan
+ * for that and to read the account first. The daily run reads every account that is due, so a day covers it.
+ * https://www.revenuecat.com/docs/web/integrations/stripe "Renewal webhooks and access on your backend"
+ */
+export const WEB_RENEWAL_LEEWAY_MS = DAY
 
 // ───────────── products and plans ─────────────
 
 /**
- * The size and period of what was bought. A product id we know says both. Stripe's (`prod_…`) say nothing: there the size
- * comes from the entitlements the product grants (contracts `ENTITLEMENTS`), and the period from how long was paid for.
+ * The size and period of what was bought. A product id we know says both, and Stripe's own are known from STRIPE_PRODUCTS
+ * (stripe.ts). For one nobody named the size comes from the entitlements it grants (contracts `ENTITLEMENTS`), and the
+ * period from how long was paid for. That is only a fallback: after people are added in the middle of a year, what was
+ * paid for last is the rest of the year, and a month of it would read as a monthly plan.
  * If the two disagree about the size the bigger one counts: nobody gets fewer places than they paid for.
  */
 function planOf(entitlementIds: readonly string[] | null | undefined, productId: string | null | undefined, from: number | null | undefined, to: number | null | undefined): { plan: PaidPlan; people: number; period: BillingPeriod | null } | null {
@@ -104,10 +113,10 @@ export const EMPTY_ENTITLEMENT: EntitlementInput = {
 }
 
 /** Is this paid plan in effect at `now`? Expiry and the store's grace period are checked here, at read time. */
-export function isEntitled(e: (Pick<EntitlementInput, 'plan' | 'status' | 'expiresAt' | 'graceExpiresAt'> & { willRenew?: boolean }) | null | undefined, now: number): boolean {
+export function isEntitled(e: (Pick<EntitlementInput, 'plan' | 'status' | 'expiresAt' | 'graceExpiresAt'> & { willRenew?: boolean; source?: EntitlementInput['source'] }) | null | undefined, now: number): boolean {
   if (!e || e.plan === 'free' || e.status === 'none' || e.status === 'expired' || e.status === 'refunded') return false
   if (e.expiresAt === null) return true
-  return now < Math.max(e.expiresAt + (e.status === 'active' && e.willRenew ? RENEWAL_LEEWAY_MS : 0), e.graceExpiresAt ?? 0)
+  return now < Math.max(e.expiresAt + (e.status === 'active' && e.willRenew ? (e.source === 'web' ? WEB_RENEWAL_LEEWAY_MS : RENEWAL_LEEWAY_MS) : 0), e.graceExpiresAt ?? 0)
 }
 
 const strip = (e: EntitlementRecord | null): EntitlementInput => {
@@ -172,8 +181,9 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
     const current = base.plan !== 'free' ? base.people : (fromEvent?.people ?? 0)
     // Google Play names the new product only when the change waits for the renewal. An immediate one comes without it
     // and with an INITIAL_PURCHASE: https://www.revenuecat.com/docs/integrations/webhooks/event-types-and-fields
-    if (next.people > current && common.source !== 'play_store') {
-      // People were added: that takes effect now in the App Store and on the web: the person paid the difference.
+    // Stripe's comes when the change takes effect, whichever way it goes: https://www.revenuecat.com/docs/web/product-changes
+    if (ev.store?.toUpperCase() === 'STRIPE' || (next.people > current && common.source !== 'play_store')) {
+      // People were added: that takes effect now in the App Store: the person paid the difference.
       return { ...base, ...common, plan: next.plan, people: next.people, period: next.period, productId: ev.new_product_id, pendingProductId: null, status: 'active', willRenew: true, expiresAt: ev.expiration_at_ms ?? base.expiresAt }
     }
     // Fewer people, or another period, starts at the next renewal; the RENEWAL for the new product applies it.
@@ -184,11 +194,14 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
     if (base.productId && product && product !== base.productId && inEffect) return { ...base, lastEventAt: at }
     const plan = fromEvent ?? (base.plan !== 'free' ? { plan: base.plan, people: base.people, period: base.period } : null)
     if (!plan) return null
+    // Refunded already. What follows (the operator cancels it in Stripe too) is about its renewal and brings nothing back.
+    if (base.status === 'refunded' && ev.cancel_reason !== 'CUSTOMER_SUPPORT') return { ...base, lastEventAt: at, willRenew: base.willRenew && ev.type !== 'EXPIRATION' && ev.cancel_reason !== 'UNSUBSCRIBE' }
     const own = { ...base, ...common, plan: plan.plan, people: plan.people, period: plan.period ?? base.period, productId: product ?? base.productId }
     switch (ev.type) {
       case 'CANCELLATION':
-        // A refund (cancel_reason CUSTOMER_SUPPORT): RevenueCat revokes access at once.
-        if (ev.cancel_reason === 'CUSTOMER_SUPPORT') return { ...own, status: 'refunded', willRenew: false, pendingProductId: null, graceExpiresAt: null, expiresAt: Math.min(ev.expiration_at_ms ?? at, at) }
+        // A refund (cancel_reason CUSTOMER_SUPPORT): RevenueCat revokes access at once. On the web it does not stop the
+        // renewal: "refunds can be given without canceling a subscription". Remembered, so that the operator is told (ops.ts).
+        if (ev.cancel_reason === 'CUSTOMER_SUPPORT') return { ...own, status: 'refunded', willRenew: own.source === 'web' && base.willRenew, pendingProductId: null, graceExpiresAt: null, expiresAt: Math.min(ev.expiration_at_ms ?? at, at) }
         return { ...own, status: ev.cancel_reason === 'BILLING_ERROR' ? 'billing_issue' : 'cancelled', willRenew: false, expiresAt: ev.expiration_at_ms ?? base.expiresAt }
       case 'BILLING_ISSUE':
         // The store keeps retrying; with a grace period the plan stays on until it ends.
@@ -216,6 +229,9 @@ interface Owned {
   graceExpiresAt: number | null
 }
 
+/** Bought on the web and refunded since: over, whatever its last day says. A period paid for later is a new one. */
+const refundedOnWeb = (s: RevenueCatSubscription | undefined): boolean => !!s?.refunded_at && sourceOf(s.store) === 'web' && ms(s.refunded_at)! >= (ms(s.purchase_date) ?? 0)
+
 /**
  * The product id as the webhook and the app write it. Google Play's base plan comes in a field of its own here
  * (`sepia` and `yearly`), and as one id everywhere else (`sepia:yearly`). Without it the period would be unknown.
@@ -225,7 +241,7 @@ const productIdOf = (id: string | null | undefined, basePlan: string | null | un
 /** The cached state from a REST subscriber object. Pure. */
 export function stateFromSubscriber(body: RevenueCatSubscriber, prev: EntitlementRecord | null, now: number): EntitlementInput {
   const { entitlements, subscriptions, management_url } = body.subscriber
-  const live = (o: Owned | null) => !!o && (o.expiresAt === null || o.expiresAt > now || (o.graceExpiresAt ?? 0) > now)
+  const live = (o: Owned | null) => !!o && !refundedOnWeb(o.sub) && (o.expiresAt === null || o.expiresAt > now || (o.graceExpiresAt ?? 0) > now)
   // Every product grants `sepia`, and one for several people `sepia_<people>` too: the biggest one in effect is the plan.
   const all = Object.entries(entitlements)
     .flatMap(([name, e]): Owned[] => {
@@ -266,7 +282,8 @@ export function stateFromSubscriber(body: RevenueCatSubscriber, prev: Entitlemen
     pendingProductId: prev?.productId === productId ? (prev?.pendingProductId ?? null) : null,
     expiresAt,
     graceExpiresAt: own.graceExpiresAt,
-    willRenew: on && expiresAt !== null && !!sub && !stopped,
+    // A web plan that was refunded and not canceled still charges the card in a year (see `stateFromEvent`).
+    willRenew: (on && expiresAt !== null && !!sub && !stopped) || (!on && refundedOnWeb(sub) && !sub!.unsubscribe_detected_at),
     sandbox: isTest(sub?.is_sandbox ? 'SANDBOX' : null, sub?.store),
   }
 }
@@ -453,6 +470,7 @@ export async function billingStatus(deps: Deps, userId: string, profileId: strin
     coveredBy: access.coveredBy,
     ...(on && live?.source === 'code' && real && isEntitled(real, now) ? { bought: { plan: real.plan as PaidPlan, people: real.people, period: real.period, status: real.status, source: real.source, expiresAt: real.expiresAt, willRenew: real.willRenew } } : {}),
     forSale: plansForSale(deps.env),
+    ...(plansForSale(deps.env) && (await webClosed(deps)) ? { webClosed: true as const } : {}),
   }
 }
 
@@ -463,7 +481,7 @@ const STORE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', 
 const CANCEL_WHERE: Record<BillingSource, string> = {
   app_store: 'It was bought in the App Store and renews there until you cancel it. On your iPhone: Settings, your name, Subscriptions.',
   play_store: 'It was bought on Google Play and renews there until you cancel it. In the Play Store app: your profile picture, Payments and subscriptions, Subscriptions.',
-  web: 'It was bought on the web and renews until you cancel it. Use the Manage subscription link in the receipt email you got when you bought it.',
+  web: 'It was bought on the web and renews until you cancel it. Link, a Stripe company, took the payment: sign in at link.com with the email address you used at checkout, or use the billing page.',
   promotional: 'It renews until it is canceled where it was set up.',
   code: 'It came from a code. It does not renew and nothing is charged.',
   other: 'It renews in the store you bought it in until you cancel it there.',
@@ -475,7 +493,8 @@ const CANCEL_WHERE: Record<BillingSource, string> = {
  * this is what to tell them. Null when nothing will be charged again.
  */
 export function subscriptionNotice(e: EntitlementInput | null, now: number): { store: BillingSource; managementUrl: string | null; message: string } | null {
-  if (!e || !isEntitled(e, now) || !e.willRenew || e.source === 'promotional') return null
+  // One that was refunded and still renews counts too: it is charged again all the same.
+  if (!e || (!isEntitled(e, now) && e.status !== 'refunded') || !e.willRenew || e.source === 'promotional') return null
   const store = e.source ?? 'other'
   return { store, managementUrl: e.managementUrl, message: `Deleting your Sepia account does not cancel your subscription. ${CANCEL_WHERE[store]}${e.managementUrl ? ` You can also manage it here: ${e.managementUrl}` : ''}` }
 }
@@ -686,7 +705,8 @@ export async function reconcileBilling(deps: Deps, userId: string, now = Date.no
   if (!revenuecat) return store.getEntitlement(userId)
   return inTurn(userId, async () => {
     const prev = await store.getEntitlement(userId)
-    const next = stateFromSubscriber(await revenuecat.getSubscriber(userId), prev, now)
+    const next = stateFromSubscriber(ourSubscriber(deps.env.stripeProducts, await revenuecat.getSubscriber(userId)), prev, now)
+    if (next.source === 'web' && next.productId && !productPlan(next.productId)) deps.log.warn('a web plan has a product id that STRIPE_PRODUCTS does not name', { productId: next.productId })
     if (!prev && next.status === 'none') return null
     return applyEntitlement(deps, userId, prev, next, now)
   })
@@ -711,7 +731,8 @@ async function userFor(deps: Deps, ids: (string | null | undefined)[]): Promise<
 export type WebhookOutcome = { status: 'applied' | 'duplicate' | 'stale' | 'ignored' | 'unknown_user' | 'test'; userId: string | null }
 
 /** One webhook delivery. Idempotent: the event id is recorded after it is applied, and a seen id is skipped. */
-export async function handleRevenueCatEvent(deps: Deps, ev: RevenueCatEvent, now = Date.now()): Promise<WebhookOutcome> {
+export async function handleRevenueCatEvent(deps: Deps, sent: RevenueCatEvent, now = Date.now()): Promise<WebhookOutcome> {
+  const ev = ourEvent(deps.env.stripeProducts, sent)
   if (ev.type === 'TEST') return { status: 'test', userId: null }
   if (await deps.store.billingEventSeen(ev.id)) return { status: 'duplicate', userId: null }
   const at = ev.event_timestamp_ms ?? now

@@ -46,9 +46,11 @@ export interface BillingStore {
   recordBillingEvent(e: { id: string; userId: string | null; type: string; at: number }): Promise<boolean>
   /**
    * Paid accounts (not already expired or refunded) whose state should be re-read: expiring before `expiringBefore`,
-   * or not refreshed since `staleBefore`.
+   * or not refreshed since `staleBefore`. Also every refunded one that is still set to renew, until it is not.
    */
   listEntitlementsToRefresh(expiringBefore: number, staleBefore: number, limit?: number): Promise<string[]>
+  /** Plans that were refunded and still renew where they were bought: how many, and since when the oldest. `tests`: test purchases too. */
+  refundedStillRenewing(tests: boolean): Promise<{ n: number; oldestAt: number | null }>
   /** Paid accounts still marked as on (not expired, refunded or none) whose expiry and grace both passed before `before`. */
   listLapsedEntitlements(before: number, limit?: number): Promise<string[]>
   /** Set a household's plan and seats (the owner's entitlement changed). Members already in keep their rows. */
@@ -92,12 +94,25 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
         .where(
           and(
             ne(entitlements.plan, 'free'),
-            notInArray(entitlements.status, ['expired', 'refunded', 'none']),
-            or(and(isNotNull(entitlements.expiresAt), lt(entitlements.expiresAt, expiringBefore)), isNull(entitlements.refreshedAt), lt(entitlements.refreshedAt, staleBefore)),
+            or(
+              and(eq(entitlements.status, 'refunded'), eq(entitlements.willRenew, true)),
+              and(
+                notInArray(entitlements.status, ['expired', 'refunded', 'none']),
+                or(and(isNotNull(entitlements.expiresAt), lt(entitlements.expiresAt, expiringBefore)), isNull(entitlements.refreshedAt), lt(entitlements.refreshedAt, staleBefore)),
+              ),
+            ),
           ),
         )
         .limit(limit)
       return rows.map((r) => r.userId)
+    },
+
+    async refundedStillRenewing(tests) {
+      const [row] = await db
+        .select({ n: sql<number>`count(*)::int`, oldestAt: sql<string | null>`min(coalesce(${entitlements.lastEventAt}, ${entitlements.refreshedAt}, ${entitlements.updatedAt}))` })
+        .from(entitlements)
+        .where(and(eq(entitlements.status, 'refunded'), eq(entitlements.willRenew, true), ...(tests ? [] : [eq(entitlements.sandbox, false)])))
+      return { n: row?.n ?? 0, oldestAt: row?.oldestAt == null ? null : Number(row.oldestAt) }
     },
 
     async listLapsedEntitlements(before, limit = 500) {

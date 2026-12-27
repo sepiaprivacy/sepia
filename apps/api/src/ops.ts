@@ -27,6 +27,7 @@ import { heartbeatKey } from '@sepia/db'
 import { QUEUES } from './jobs.ts'
 import { errorsSince } from './log.ts'
 import { mailRefused } from './mail-watch.ts'
+import { webSales } from './stripe.ts'
 import type { Deps } from './wiring.ts'
 
 const MINUTE = 60_000
@@ -35,6 +36,8 @@ export const WAITING_ALERT_AFTER_MS = 3 * 24 * 60 * MINUTE
 /** An opt-out that was sent and is still not proven gone after this long is worth a look. */
 export const OPT_OUT_UNPROVEN_ALERT_MS = 30 * 24 * 60 * MINUTE
 const HOUR = 60 * MINUTE
+/** RevenueCat can take two hours to see that a web subscription was canceled in Stripe. */
+export const REFUND_RENEWS_ALERT_MS = 3 * HOUR
 
 export const OUTBOUND_PAUSED_KEY = 'outbound_paused'
 const ALERTS_KEY = 'alerts'
@@ -290,6 +293,14 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
     ]
     add('listings_failed', 'People-search opt-outs need a look', `${parts.join('; ').replace(/^./, (c) => c.toUpperCase())}. Customers were told it is on our list. See which sites with: pnpm --filter @sepia/api removals. After a fix: pnpm --filter @sepia/api people-search retry <site id>`)
   }
+
+  // ── web sales: who sold them, and refunds that left the subscription running ──
+  const web = await webSales(deps)
+  if (web.closedAt !== null)
+    add('web_sale_not_managed', 'A web sale was not sold by Stripe, and the web sells nothing now', `${some(web.ordinary.length, 'subscription was', 'subscriptions were')} sold as an ordinary Stripe sale and not through Managed Payments, the newest ${since(web.ordinary.at(-1)?.at ?? null)}. The sales tax on ${web.ordinary.length === 1 ? 'it' : 'them'} is ours. Nobody can start a purchase on the web until this is put right; the phone stores are not concerned. See which with: pnpm --filter @sepia/api ops web-sales. Then docs/billing.md "Who sold it".`)
+  if (web.failingSince !== null && now - web.failingSince > HOUR) add('web_sales_unchecked', 'Web sales cannot be checked', `Stripe has not answered since ${ago(web.failingSince, now)}, so nobody sees whether a web sale was sold by Stripe or by us. Check STRIPE_CHECK_KEY: a restricted key with "Subscriptions: Read".`)
+  const refunds = await store.refundedStillRenewing(env.billingSandbox)
+  if (old(refunds, REFUND_RENEWS_ALERT_MS)) add('refund_still_renews', 'A refunded web plan still renews', `${some(refunds.n, 'plan was', 'plans were')} refunded in Stripe, and the subscription was not canceled: the card is charged again at the renewal. In Stripe, cancel the subscription of every refunded payment. This clears within a day.`)
 
   // ── the switch itself: easy to forget once the incident is over ──
   if (await deps.outbound.paused()) {
