@@ -15,7 +15,7 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   deleted. `codes create` takes `--people N`; **codes and plans made for `family` go on working and cover four people**, and
   `--plan sepia|family` still works. The database gets a few empty columns by itself at the next start (`people`, `seats_before`,
   `seats_before_at`, `seats_smaller_at`, `placed_at`); no data is changed. A plan covers its people and one replacement in 12 months, and
-  somebody who moves up into a free place on a smaller plan is that replacement. The prices are proposed and in one file, `packages/core/src/plan.ts`. The plans
+  somebody who moves up into a free place on a smaller plan is that replacement. The prices are a start and in one file, `packages/core/src/plan.ts`. The plans
   are in [docs/PRICING.md](docs/PRICING.md). Store products
   and entitlements have new names: [docs/billing.md](docs/billing.md#sizes-products-and-entitlements). `FAMILY_BETA` now gives 5 seats,
   and `PEOPLE_SEARCH_NAMES_PER_YEAR` is 7 unless you set it.
@@ -27,8 +27,8 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   a web plan is changed on Stripe's page and never by a second purchase. A subscription that gives no plan and can still
   be charged (a refund without a cancellation, a renewal the store is still trying) is kept on record beside the plan (new column
   `entitlements.still_billed`): the app sells nothing next to it, and the refund is reported to you. A web build refuses a Stripe sandbox key unless `EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX=1`.
-- **One limit on AI work for everybody on a plan**, for a service you host for others. It is a person's own caps ($25 in 12 months, $3
-  in 30 days) and $15 and $1.80 more for each person added, shared, and a part is kept for each of them. New settings:
+- **One limit on AI work for everybody on a plan**, for a service you host for others. It is a person's own caps ($40 in 12 months, $11
+  in 30 days) and $35 and $11 more for each person added, shared, and a part is kept for each of them. New settings:
   `SPEND_CAP_ADDED_YEAR_USD`, `SPEND_CAP_ADDED_MONTH_USD`. New column `spend.payer_key` (added by itself at the next start; no
   data is changed). Spending from before this release counts for the person, and for the household only where it was the
   payer's. Nothing changes for a plan for one person or when you run Sepia for yourself. See
@@ -84,11 +84,15 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
-- **The re-check of people-search sites is described as it is.** The site, the app, the store texts and the docs said the sites are
-  re-checked monthly. A scan starts every 30 days, but the limit on AI work lets it search only some of the sites, so a full
-  round takes about two months or longer, and some sites turn the search away. The scans themselves did not change. To search
-  more in each scan when you run Sepia yourself, raise `SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD` or `SPEND_CAP_SCAN_SHARE`. See
-  [docs/costs.md](docs/costs.md#how-often-a-site-is-searched-again).
+- **The spend caps are higher: $11 in 30 days and $40 in 12 months** (before: $3 and $25).
+  **Your `.env` wins:** one that names `SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD` or `SPEND_CAP_SCAN_SHARE` keeps the old
+  numbers until you change them there. A limit you set at OpenRouter still holds.
+- **Removal goes before searching.** Scans may use at most 30 percent of each cap (before: half), also of the daily stop. A people-search
+  site that was searched before is searched again about every three months (before: a scan every 30 days), and after 30 days where
+  an opt-out was sent, a listing was just removed or one came back within a year. It waits while replies, web forms, opt-outs and confirmation
+  links need the money. When you run Sepia yourself, a scan you start still searches every site. New column
+  `people_search_listings.returned_at` (added by itself at the next start; no data is changed). See
+  [docs/costs.md](docs/costs.md#removal-goes-before-searching).
 - **Billing reads RevenueCat better** (only for a service with plans): a Google Play plan is known to be yearly; a test
   purchase never replaces a real plan; events that arrive together are handled in order; a renewal that is a few hours late
   does not switch a plan off; a plan moved to another account by a restore says so to the one that lost it. No new setting.

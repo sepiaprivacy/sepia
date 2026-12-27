@@ -3,8 +3,8 @@
 One plan on iOS, Android and the web, with **one entitlement per account** that the API enforces. What it costs and
 includes: [PRICING.md](PRICING.md). The numbers in code: `packages/core/src/plan.ts`.
 
-**One plan, for 1 to 5 people, by the year only.** Proposed, not approved: $69 a year for one person and $40 for each person
-added ($109, $149, $189, $229). The product that was bought says how many people it covers, and the API decides from that who
+**One plan, for 1 to 5 people, by the year only.** A starting price, not on sale yet: $69 a year for one person and $49 for each
+person added ($118, $167, $216, $265). The product that was bought says how many people it covers, and the API decides from that who
 is covered. A plan called Family, for four people, was planned once and never sold: its codes, product ids and entitlement are
 still read as "4 people" ([below](#names-from-before)). No monthly plan is sold for now
 ([what the code still does about one, and how to add it back](#monthly-plans-are-not-sold)).
@@ -355,8 +355,8 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
 - **The end.** Off at its last moment, at read time. The daily tick then writes it in the feed and emails the person
   once ("Your plan with Sepia Privacy has ended"). Requests already sent keep their place.
 - **Cost.** `codes list` names the most the AI work of the uses left can cost, from the [spend caps](costs.md#caps): at the
-  default caps at most $9 for a person with 90 days and $25 with a year; a code for several
-  people counts as one plan, whose people share one limit (at most $70 with a year for four), and all of it stays under the daily stop for everybody over the time plans from the code can run
+  default caps at most $33 for a person with 90 days and $40 with a year; a code for several
+  people counts as one plan, whose people share one limit (at most $145 with a year for four), and all of it stays under the daily stop for everybody over the time plans from the code can run
   (until its last day, plus its days). People who have a plan from the code already come on top.
 - **In the beta** (`BILLING_MODE=beta`) codes are refused and not used up: every plan is on anyway.
 
@@ -413,7 +413,7 @@ About 680 brokers take a first letter by email. At 20 a day a customer is throug
 the most-requested brokers first.
 
 What is not paced: reading replies, answering them, reminders and final notices at their deadlines, and the
-people-search scan and opt-outs. Those follow what was already sent. The spend cap ($3 in any 30 days by default,
+people-search scan and opt-outs. Those follow what was already sent. The spend cap ($11 in any 30 days by default,
 [costs.md](costs.md#caps)) bounds them for every plan.
 
 Not solved: someone who is refunded by the store after two weeks has had two weeks of work at the full pace.
@@ -592,8 +592,8 @@ starts an agent turn, not even for mail to its Sepia address, until a request of
 ## The way to live
 
 In this order: each step needs the one before it. You do the steps with accounts, contracts, passwords and money. Product
-ids are the ones the code expects (`packages/contracts` `productId`, `playProductId`). Create only the five yearly products in each store. **Not before the
-owner has approved the prices**: a product's price can be changed later, but people who bought keep the old one or have to agree.
+ids are the ones the code expects (`packages/contracts` `productId`, `playProductId`). Create only the five yearly products in each store. **Use the
+prices as they are on that day** ([PRICING.md](PRICING.md)): a product's price can be changed later, but people who bought keep the old one or have to agree.
 
 ### 1. Accounts and contracts
 
@@ -610,12 +610,12 @@ owner has approved the prices**: a product's price can be changed later, but peo
 1. The app with bundle id `com.sepiaprivacy.app`. App → Subscriptions → one **subscription group**, "Sepia".
 2. Five auto-renewable subscriptions, and no others:
 
-   | Product id | Level | Duration | Price (US, proposed) | Display name |
+   | Product id | Level | Duration | Price (US) | Display name |
    |---|---|---|---|---|
-   | `sepia_5_yearly` | **1** | 1 year | $229.00 | Sepia Privacy for 5 people |
-   | `sepia_4_yearly` | **2** | 1 year | $189.00 | Sepia Privacy for 4 people |
-   | `sepia_3_yearly` | **3** | 1 year | $149.00 | Sepia Privacy for 3 people |
-   | `sepia_2_yearly` | **4** | 1 year | $109.00 | Sepia Privacy for 2 people |
+   | `sepia_5_yearly` | **1** | 1 year | $265.00 | Sepia Privacy for 5 people |
+   | `sepia_4_yearly` | **2** | 1 year | $216.00 | Sepia Privacy for 4 people |
+   | `sepia_3_yearly` | **3** | 1 year | $167.00 | Sepia Privacy for 3 people |
+   | `sepia_2_yearly` | **4** | 1 year | $118.00 | Sepia Privacy for 2 people |
    | `sepia_yearly` | **5** | 1 year | $69.00 | Sepia Privacy |
 
    More people have to be **above** fewer: that makes adding a person an upgrade (now) and the other way a downgrade (at renewal).
@@ -655,8 +655,8 @@ the same list again in the **live** account. Nothing is copied from one to the o
 
    ```sh
    # STRIPE_KEY: a restricted key with "Products: Write" and "Prices: Write". Type it in, and delete it in Stripe afterwards.
-   for p in 'sepia_yearly_web|Sepia Privacy|6900' 'sepia_2_yearly_web|Sepia Privacy for 2 people|10900' 'sepia_3_yearly_web|Sepia Privacy for 3 people|14900' \
-            'sepia_4_yearly_web|Sepia Privacy for 4 people|18900' 'sepia_5_yearly_web|Sepia Privacy for 5 people|22900'; do
+   for p in 'sepia_yearly_web|Sepia Privacy|6900' 'sepia_2_yearly_web|Sepia Privacy for 2 people|11800' 'sepia_3_yearly_web|Sepia Privacy for 3 people|16700' \
+            'sepia_4_yearly_web|Sepia Privacy for 4 people|21600' 'sepia_5_yearly_web|Sepia Privacy for 5 people|26500'; do
      IFS='|' read -r id name cents <<< "$p"
      curl -fsS https://api.stripe.com/v1/products -u "$STRIPE_KEY:" -d id="$id" --data-urlencode name="$name" -d tax_code=txcd_10103000
      curl -fsS https://api.stripe.com/v1/prices -u "$STRIPE_KEY:" -d product="$id" -d currency=usd -d unit_amount="$cents" \

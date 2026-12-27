@@ -1,7 +1,7 @@
 # Sepia
 
 Sepia asks data brokers and people-search sites to delete a person's data, follows up when they do not answer, and
-searches people-search sites again in turns (a full round takes about two months or longer, and some sites turn the
+searches people-search sites again about every three months, sooner after a removal or a return (some sites turn the
 search away). An agent writes the requests, reads the replies, fills in the web forms and tracks every deadline. It
 only ever acts for the person who asked, and it never sends an identity document.
 
