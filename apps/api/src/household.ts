@@ -99,7 +99,7 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
         onboardingStep: v.progress && customer ? onboardingStep(customer, deps.env.mode) : null,
         totals,
         ...(v.canManage && m.kind === 'dependent' ? { relationship: m.relationship } : {}),
-        ...(v.progress && noPlace.has(m.profileId) ? { covered: false as const } : {}),
+        ...(v.progress && noPlace.ids.has(m.profileId) ? { covered: false as const } : {}),
       }
     }),
   )
@@ -111,7 +111,7 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
           .map(async (d) => ({ profileId: d.profileId, name: (await deps.store.getCustomer(d.profileId))?.legalName ?? null, removedAt: d.removedAt!, deleteAt: d.removedAt! + REMOVED_DEPENDENT_DAYS * 86_400_000 })),
       )
     : []
-  return { id: household.id, name: household.name, plan: household.plan, seats: household.seats, members: out, ...(admin ? { removed } : {}) }
+  return { id: household.id, name: household.name, plan: household.plan, seats: household.seats, members: out, ...(noPlace.held ? { placeHeld: true as const } : {}), ...(admin ? { removed } : {}) }
 }
 
 export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {

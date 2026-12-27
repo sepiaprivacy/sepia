@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { ATTESTATION_VERSION, entitlementsFor, playProductId, productId, type BillingStatus, type Household, type Me, type RevenueCatEvent } from '@sepia/contracts'
 import { randomCode } from '../src/access-codes.ts'
-import { endGrants, removalAccess, sharedLimitOf, stateFromEvent, stateFromSubscriber } from '../src/billing.ts'
+import { endGrants, expireLapsed, removalAccess, sharedLimitOf, stateFromEvent, stateFromSubscriber } from '../src/billing.ts'
 import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.ts'
 
 const AUTH = 'Bearer whsec_test_only'
@@ -195,6 +195,142 @@ describe.skipIf(!DATABASE_URL)('the people on a plan', { timeout: 60_000 }, () =
     expect(await status(adult)).toMatchObject({ plan: 'sepia', people: 1, coveredBy: 'own' })
     expect(ended(adult)).toHaveLength(0)
     expect((await home(owner)).members.some((m) => m.covered === false)).toBe(false)
+  })
+
+  it('on a smaller plan the waiting people do not take turns: its people and one more in a year, then a free place stays free', async () => {
+    const owner = await person('turns')
+    await send(event(owner.id, 5))
+    await h.callAs(owner.token, 'POST', '/api/household', { name: 'Home' })
+    const kids: string[] = []
+    for (const name of ['Ann', 'Ben', 'Cat', 'Dan']) kids.push((await child(owner, `${name} Child`)).id)
+    for (const [i, id] of kids.entries()) {
+      await h.deps.db.$client`update household_members set created_at = created_at + ${1000 * i} where profile_id = ${id}`
+      await h.deps.store.addSpend(id, { kind: 'form', model: 'vision', usd: 0.01 })
+    }
+    const [ann, ben, cat, dan] = kids as [string, string, string, string]
+    const remove = (id: string) => h.callAs(owner.token, 'DELETE', `/api/household/members/${id}`)
+    await renewSmaller(owner, 5, 2)
+    expect(await covered(owner.id, ann, ben, cat, dan)).toEqual([true, true, false, false, false])
+    expect(await home(owner)).not.toHaveProperty('placeHeld')
+    // Ann leaves: Ben has her place. That is the one replacement.
+    await remove(ann)
+    expect(await covered(owner.id, ben, cat, dan)).toEqual([true, true, false, false])
+    // Ben leaves too: Cat does not follow, nor Dan, also when there are no more people than places.
+    await remove(ben)
+    expect(await covered(owner.id, cat, dan)).toEqual([true, false, false])
+    expect(await home(owner)).toMatchObject({ seats: 2, placeHeld: true })
+    expect((await child(owner, 'Eve Child')).error).toBe('seats_full')
+    await remove(cat)
+    expect(await covered(owner.id, dan)).toEqual([true, false])
+    expect((await home(owner)).members.filter((m) => m.covered === false).map((m) => m.profileId)).toEqual([dan])
+    expect(await sharedLimitOf(h.deps, dan)).toBeNull()
+    // Somebody new is refused as well, and more places on the plan let people in again.
+    expect((await child(owner, 'Eve Child')).error).toBe('seats_full')
+    await send(event(owner.id, 2, 'PRODUCT_CHANGE', { new_product_id: productId(3) }))
+    expect(await covered(owner.id, dan)).toEqual([true, true])
+    expect(await home(owner)).not.toHaveProperty('placeHeld')
+    // A year after they left, the ones before no longer count.
+    await renewSmaller(owner, 3, 2)
+    await h.deps.db.$client`update seat_log set ended_at = ended_at - ${366 * DAY} where ended_at is not null`
+    expect(await covered(owner.id, dan)).toEqual([true, true])
+  })
+
+  it('a plan that stops for a day and comes back has a place for everybody it had', async () => {
+    const owner = await person('gap')
+    await send(event(owner.id, 3))
+    await h.callAs(owner.token, 'POST', '/api/household', { name: 'Home' })
+    const kids = [(await child(owner)).id, (await child(owner, 'Second Child')).id]
+    await send(event(owner.id, 3, 'EXPIRATION', { expiration_at_ms: Date.now() - 1000 }))
+    expect(await covered(owner.id, ...kids)).toEqual([false, false, false])
+    await send(event(owner.id, 3, 'RENEWAL'))
+    expect(await covered(owner.id, ...kids)).toEqual([true, true, true])
+    // The end did not give the plan a bigger limit for a year either: three people before, three now.
+    expect(await h.deps.store.getHousehold((await h.deps.store.membershipOf(owner.id))!.householdId)).toMatchObject({ seats: 3, seatsBefore: 3 })
+  })
+
+  it('the bigger size on record is carried over with its own moment: an end does not start its year again', async () => {
+    const owner = await person('carry')
+    await send(event(owner.id, 5))
+    await h.callAs(owner.token, 'POST', '/api/household', { name: 'Home' })
+    const id = (await h.deps.store.membershipOf(owner.id))!.householdId
+    await renewSmaller(owner, 5, 3)
+    const at = Date.now() - 100 * DAY
+    await h.deps.db.$client`update households set seats_before_at = ${at} where id = ${id}`
+    await send(event(owner.id, 3, 'EXPIRATION', { expiration_at_ms: Date.now() - 1000 }))
+    expect(await h.deps.store.getHousehold(id)).toMatchObject({ seats: 1, seatsBefore: 5, seatsBeforeAt: at })
+  })
+
+  it('whose profile is open changes what is on for it, and not whose plan it is', async () => {
+    const owner = await person('views')
+    await send(event(owner.id, 2))
+    await h.callAs(owner.token, 'POST', '/api/household', { name: 'Home' })
+    const kid = (await child(owner)).id
+    const seen = async (who: Who, profile: string) => (await h.callAs<BillingStatus>(who.token, 'GET', '/api/billing/me', undefined, { 'x-sepia-profile': profile })).json
+    // The owner of the plan is not "covered by the household" with the child's profile open: they can add people then too.
+    expect(await seen(owner, kid)).toMatchObject({ plan: 'sepia', people: 2, coveredBy: 'own', removal: true })
+    // The plan ends: nobody is covered, whichever profile is open.
+    await send(event(owner.id, 2, 'EXPIRATION', { expiration_at_ms: Date.now() - 1000 }))
+    expect(await seen(owner, kid)).toMatchObject({ plan: 'free', coveredBy: null, removal: false })
+  })
+
+  it('somebody on another person’s plan can use a code for more people, and not one that gives nothing more', async () => {
+    const owner = await person('host')
+    await send(event(owner.id, 2))
+    await h.callAs(owner.token, 'POST', '/api/household', { name: 'Home' })
+    const adult = await person('guest')
+    expect((await (await invite(owner, adult))()).status).toBe(200)
+    const use = async (people: number) => {
+      const code = randomCode()
+      await h.deps.store.createAccessCode({ code, plan: 'sepia', people, days: 60, maxUses: 1, redeemUntil: Date.now() + DAY, label: null })
+      return h.callAs<BillingStatus & { error?: string }>(adult.token, 'POST', '/api/billing/code', { code })
+    }
+    expect(await status(adult)).toMatchObject({ coveredBy: 'household' })
+    expect(await use(2)).toMatchObject({ status: 409, json: { error: 'plan_already_on' } })
+    expect(await use(5)).toMatchObject({ status: 200, json: { people: 5, source: 'code', coveredBy: 'own' } })
+  })
+
+  it('taking one added person off with their money back: refund and cancel, then a code for the days left', async () => {
+    // docs/billing.md "Money back for one added person". A refund of one payment ends the whole plan here.
+    const web = { store: 'STRIPE' }
+    const owner = await person('partly')
+    await send(event(owner.id, 1, 'INITIAL_PURCHASE', web))
+    await send(event(owner.id, 1, 'PRODUCT_CHANGE', { ...web, new_product_id: productId(2) }))
+    await h.callAs(owner.token, 'POST', '/api/household', { name: 'Home' })
+    const kid = (await child(owner)).id
+    await send(event(owner.id, 2, 'CANCELLATION', { ...web, cancel_reason: 'UNSUBSCRIBE' }))
+    await send(event(owner.id, 2, 'CANCELLATION', { ...web, cancel_reason: 'CUSTOMER_SUPPORT' }))
+    expect(await covered(owner.id, kid)).toEqual([false, false])
+    const code = randomCode()
+    await h.deps.store.createAccessCode({ code, plan: 'sepia', people: 1, days: 300, maxUses: 1, redeemUntil: Date.now() + DAY, label: null })
+    expect((await h.callAs<BillingStatus>(owner.token, 'POST', '/api/billing/code', { code })).json).toMatchObject({ people: 1, source: 'code', willRenew: false })
+    expect(await status(owner)).not.toHaveProperty('stillBilled')
+    expect(await covered(owner.id, kid)).toEqual([true, false])
+  })
+
+  it('a renewal that is not paid: the plan stops, and the email says to update the card and not to buy again', async () => {
+    const owner = await person('late')
+    await send(event(owner.id, 1, 'INITIAL_PURCHASE', { store: 'STRIPE' }))
+    const past = Date.now() - 1000
+    await send(event(owner.id, 1, 'EXPIRATION', { store: 'STRIPE', expiration_reason: 'BILLING_ERROR', expiration_at_ms: past }))
+    expect(await status(owner)).toMatchObject({ plan: 'free', status: 'expired', removal: false, stillBilled: [{ why: 'unpaid', source: 'web' }] })
+    expect(ended(owner)).toHaveLength(1)
+    expect(ended(owner)[0]!.text).toMatch(/Your plan has stopped, because its renewal has not been paid\.[\s\S]*Update your card on your Sepia billing page, and the plan goes on by itself\. Do not buy another one: both would be charged\./)
+    expect(ended(owner)[0]!.text).not.toMatch(/choose a plan/)
+    // Lost events: the record alone says it too, until the store has given up.
+    const lost = await person('silent')
+    await send(event(lost.id, 1, 'INITIAL_PURCHASE', { store: 'STRIPE' }))
+    const runOut = (days: number) => h.deps.db.$client`update entitlements set expires_at = ${Date.now() - days * DAY} where user_id = ${lost.id}`
+    await runOut(3)
+    expect(await status(lost)).toMatchObject({ plan: 'free', stillBilled: [{ why: 'unpaid', source: 'web' }] })
+    expect(await expireLapsed(h.deps)).toBeGreaterThan(0)
+    expect(await status(lost)).toMatchObject({ status: 'expired', stillBilled: [{ why: 'unpaid', source: 'web' }] })
+    // Paid after all.
+    await send(event(lost.id, 1, 'RENEWAL', { store: 'STRIPE' }))
+    expect(await status(lost)).toMatchObject({ plan: 'sepia', removal: true })
+    expect(await status(lost)).not.toHaveProperty('stillBilled')
+    await send(event(lost.id, 1, 'CANCELLATION', { store: 'STRIPE', cancel_reason: 'UNSUBSCRIBE' }))
+    await runOut(3)
+    expect(await status(lost)).not.toHaveProperty('stillBilled')
   })
 
   it('an end and a refund stop everybody at once and tell each adult once', async () => {

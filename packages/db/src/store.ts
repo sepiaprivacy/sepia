@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
 import { createPeopleSearchStore, type PeopleSearchStore } from './people-search.ts'
-import { oneFullStop, sharedLimitUsd, sizeInWindow, type JurisdictionId, type Profile, type ReplyKind, type Request, type StuckReason } from '@sepia/core'
+import { limitAfterChange, oneFullStop, sharedLimitUsd, type JurisdictionId, type Profile, type ReplyKind, type Request, type StuckReason } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
@@ -1035,8 +1035,8 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
       const payers = caps && (caps.monthUsd > 0 || caps.yearUsd > 0) ? await householdStore.sharedPayers() : []
       const atLimit = async (firstUsd: number, addedUsd: number, days: number) => {
         if (firstUsd <= 0) return []
-        const spent = await spendStore.sharedTotals(payers.map((p) => p.payerId), now() - days * day)
-        return payers.filter((p, i) => spent[i]!.usd >= sharedLimitUsd(firstUsd, addedUsd, sizeInWindow(p, days * day, now()))).map((p) => p.payerId)
+        const [spent, before] = await Promise.all([spendStore.sharedTotals(payers.map((p) => p.payerId), now() - days * day), spendStore.sharedBeforeChange(payers, days * day)])
+        return payers.filter((p, i) => spent[i]!.usd >= limitAfterChange((people) => sharedLimitUsd(firstUsd, addedUsd, people), p, days * day, now(), before[i]!)).map((p) => p.payerId)
       }
       const householdsOver = caps && payers.length ? new Set([...(await atLimit(caps.monthUsd, caps.addedMonthUsd, 30)), ...(await atLimit(caps.yearUsd, caps.addedYearUsd, 365))]).size : 0
       const [states, forms, mail, sites, unverified, stuck] = await Promise.all([

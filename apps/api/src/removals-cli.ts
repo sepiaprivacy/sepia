@@ -82,8 +82,8 @@ try {
     const [spend, month, year, todayUsd, health] = await Promise.all([store.spendReport(since), store.spendByProfile(now - CAP_MONTH_MS), store.spendByProfile(now - CAP_YEAR_MS), store.spentByAllSince(now - (now % DAY)), store.weeklyHealth(since)])
     const payers = await store.sharedPayers()
     const ids = payers.map((p) => p.payerId)
-    const [byMonth, byYear] = await Promise.all([store.sharedTotals(ids, now - CAP_MONTH_MS), store.sharedTotals(ids, now - CAP_YEAR_MS)])
-    const households = payers.map((p, i) => ({ ...p, month: byMonth[i]!.usd, year: byYear[i]!.usd }))
+    const [byMonth, byYear, monthBefore, yearBefore] = await Promise.all([store.sharedTotals(ids, now - CAP_MONTH_MS), store.sharedTotals(ids, now - CAP_YEAR_MS), store.sharedBeforeChange(payers, CAP_MONTH_MS), store.sharedBeforeChange(payers, CAP_YEAR_MS)])
+    const households = payers.map((p, i) => ({ ...p, month: byMonth[i]!.usd, year: byYear[i]!.usd, monthBefore: monthBefore[i]!, yearBefore: yearBefore[i]! }))
     console.log(weeklyReport({ now, days, caps, households, spend, month, year, todayUsd, health, names: everyName }))
     console.log('\nALL TIME')
     // What is wrong on our own side is its first lines: a long outage, profiles over the spend cap.

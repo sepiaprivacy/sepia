@@ -12,7 +12,7 @@
 // one hour, and without its own limit one scan could use the month and leave no room to read what brokers answer.
 
 import type { Store } from '@sepia/contracts'
-import { sharedLimitUsd, sizeInWindow, type PlanSize } from '@sepia/core'
+import { biggerInWindow, limitAfterChange, sharedLimitUsd, type PlanSize } from '@sepia/core'
 import type { SpendCaps } from './config.ts'
 
 const DAY = 86_400_000
@@ -59,14 +59,16 @@ export interface Budget {
   dayUsd: number
 }
 
+/** In whole millionths, as the ledger keeps them: adding up decimals can land a hair under the limit. */
+const sum = (spent: readonly { usd: number }[]): number => Math.round(spent.reduce((n, r) => n + r.usd, 0) * 1e6) / 1e6
+
 /**
  * Is there room for this member in a limit the household shares? Never once the household as a whole has reached it.
  * Before that, a member who has not used the part kept for them always has room; one who has may go on only with what
  * is not kept for the others. Everything is read from the ledger each time, so it does not matter who spent first.
  */
 export function roomInShared(limitUsd: number, spent: readonly { userId: string; usd: number }[], shared: SharedLimit, userId: string): boolean {
-  // In whole millionths, as the ledger keeps them: adding up decimals can land a hair under the limit.
-  const total = Math.round(spent.reduce((n, r) => n + r.usd, 0) * 1e6) / 1e6
+  const total = sum(spent)
   if (total >= limitUsd) return false
   const kept = (limitUsd / Math.max(1, shared.memberIds.length)) * HOUSEHOLD_KEPT
   const by = new Map(spent.map((r) => [r.userId, r.usd]))
@@ -79,8 +81,12 @@ export function roomInShared(limitUsd: number, spent: readonly { userId: string;
 async function sharedStop(store: Partial<SpendReader>, caps: SpendCaps, shared: SharedLimit | null, userId: string, now: number, part = 1, kinds?: readonly string[]): Promise<'household_year' | 'household_month' | null> {
   if (!shared || !store.sharedSpend) return null
   const full = async (firstUsd: number, addedUsd: number, windowMs: number) => {
-    const limitUsd = sharedLimitUsd(firstUsd, addedUsd, sizeInWindow(shared, windowMs, now))
-    return limitUsd > 0 && !roomInShared(limitUsd * part, await store.sharedSpend!(shared.payerId, now - windowMs, kinds), shared, userId)
+    if (sharedLimitUsd(firstUsd, addedUsd, shared.people) <= 0) return false
+    const spent = await store.sharedSpend!(shared.payerId, now - windowMs, kinds)
+    // Made smaller a while ago: what the bigger plan paid for does not use up this one's limit.
+    const since = biggerInWindow(shared, windowMs, now) === null ? spent : await store.sharedSpend!(shared.payerId, shared.beforeAt!, kinds)
+    const limitUsd = limitAfterChange((people) => sharedLimitUsd(firstUsd, addedUsd, people) * part, shared, windowMs, now, sum(spent) - sum(since))
+    return !roomInShared(limitUsd, spent, shared, userId)
   }
   const [year, month] = await Promise.all([full(caps.yearUsd, caps.addedYearUsd, CAP_YEAR_MS), full(caps.monthUsd, caps.addedMonthUsd, CAP_MONTH_MS)])
   return year ? 'household_year' : month ? 'household_month' : null

@@ -17,7 +17,7 @@ import type { SpendCaps } from '@sepia/agent'
 import { SEAT_REPLACEMENTS, type AccessCodeRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { readAppVersion } from './app-version.ts'
-import { billingStatus, entitlementOf, grantEnded, grantStarted, isEntitled, removalAccess } from './billing.ts'
+import { billingStatus, entitlementOf, grantEnded, grantStarted, householdPeople, isEntitled, removalAccess } from './billing.ts'
 import { tooMany } from './limits.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
@@ -101,7 +101,9 @@ export function accessCodeRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts
       const now = Date.now()
       const [mine, access] = await Promise.all([entitlementOf(deps, userId, now), removalAccess(deps, userId, now)])
       const bought = isEntitled(mine, now) && mine!.source !== 'code' ? mine!.people : 0
-      if (access.coveredBy === 'household' || bought >= offer.people) return c.json({ error: 'plan_already_on', message: 'You already have this plan, so the code was not used. Keep it for later.' }, 409)
+      // Somebody on another person's plan has what that plan gives. A code for more people gives them a plan of their own.
+      const theirs = access.coveredBy === 'household' ? await householdPeople(deps, userId, now) : 0
+      if (Math.max(theirs, bought) >= offer.people) return c.json({ error: 'plan_already_on', message: 'You already have this plan, so the code was not used. Keep it for later.' }, 409)
       const until = now + offer.days * DAY
       if ((await store.listAccessGrants(userId)).some((g) => g.revokedAt === null && g.people >= offer.people && g.expiresAt >= until)) return c.json({ error: 'plan_already_on', message: 'Your plan already runs longer than this code gives, so the code was not used. Keep it for later.' }, 409)
     }

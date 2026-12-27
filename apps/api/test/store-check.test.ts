@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest'
 import { checkStores } from '../scripts/store-check.ts'
 import { PLAN_SIZES, planPriceUsd } from '@sepia/core'
-import { entitlementsFor, playProductId, productId } from '@sepia/contracts'
+import { entitlementsFor, playProductId, productId, webProductId } from '@sepia/contracts'
 
 const ENV = {
   REVENUECAT_CHECK_KEY: 'sk_check_SECRET1',
@@ -132,8 +132,11 @@ describe('store-check', () => {
     expect((await run(() => {}, { ...ENV, STRIPE_PRODUCTS: 'prod_Qx71Lm=1,prod_Qx72Lm=3' })).wrong).toEqual([expect.stringContaining(`set STRIPE_PRODUCTS=${all} on the server`)])
     expect((await run(() => {}, { ...ENV, STRIPE_PRODUCTS: undefined })).skipped).toEqual([expect.stringContaining(`The server needs STRIPE_PRODUCTS=${all}`)])
     // Products made in Stripe with ids of ours need no list.
-    const named = await run((p) => p.products.forEach((x) => void (x.app_id === 'web' && (x.store_identifier = productId(Number(x.id.at(-1)))))), { ...ENV, STRIPE_PRODUCTS: '' })
+    const named = await run((p) => p.products.forEach((x) => void (x.app_id === 'web' && (x.store_identifier = webProductId(Number(x.id.at(-1)))))), { ...ENV, STRIPE_PRODUCTS: '' })
     expect(named.wrong).toEqual([])
+    // Not the App Store's: RevenueCat would show somebody with both as having one.
+    const same = await run((p) => void (its(p, 'web2').store_identifier = 'sepia_2_yearly'), { ...ENV, STRIPE_PRODUCTS: 'prod_Qx71Lm=1,prod_Qx73Lm=3,prod_Qx74Lm=4,prod_Qx75Lm=5' })
+    expect(same.wrong).toEqual([expect.stringMatching(/^Stripe: product sepia_2_yearly has the id of a product in a phone store\. Give it another, such as sepia_2_yearly_web/)])
   })
 
   it('says who sold what was bought on the web so far', async () => {

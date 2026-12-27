@@ -22,6 +22,8 @@ export interface HouseholdRecord {
   /** The bigger number it covered until `seatsBeforeAt`, if the plan was made smaller. */
   seatsBefore: number | null
   seatsBeforeAt: number | null
+  /** When the plan was last made smaller, an end included. null: never. */
+  seatsSmallerAt: number | null
   createdBy: string
   createdAt: number
 }
@@ -53,7 +55,8 @@ export type HouseholdErrorCode = 'already_in_household' | 'seats_full' | 'seat_y
 /**
  * A household covers its seats plus this many replacements in any 12 months, counted from `seat_log`, not from who is
  * in it today. Without it one plan could serve an unlimited number of people in turn: add someone, let their letters
- * go out or their scan run, remove them, add the next.
+ * go out or their scan run, remove them, add the next. The same holds for people who wait for a place after the plan was
+ * made smaller: somebody who moves up into one is a replacement too (`placesGiven`, apps/api/src/billing.ts `coveredOf`).
  */
 export const SEAT_REPLACEMENTS = 1
 const SEAT_YEAR_MS = 365 * 86_400_000
@@ -108,6 +111,13 @@ export interface HouseholdStore {
   /** Detaches a dependent but keeps its row (and all its data) with removed_at set. */
   markDependentRemoved(householdId: string, profileId: string): Promise<boolean>
   deleteHousehold(id: string): Promise<void>
+  /**
+   * Who was given a place since the household's plan was last made smaller: which of these profiles, and how many people who
+   * left within a year (with work done for them). null: it never was, so everybody in it has a place.
+   */
+  placesGiven(householdId: string, profileIds: readonly string[]): Promise<{ given: string[]; gone: number } | null>
+  /** Record that these members have a place now. */
+  givePlaces(householdId: string, members: readonly { profileId: string; createdAt: number }[]): Promise<void>
   /** The owners whose plan covers more than one person, oldest household first (operator reports). */
   sharedPayers(): Promise<SharedPayer[]>
   /** Events of one kind on one profile since a time (rate limits). */
@@ -272,7 +282,7 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
     },
 
     async createHousehold(h) {
-      const record = { id: newHouseholdId(), name: cipher.encrypt(h.name), plan: h.plan, seats: h.seats, seatsBefore: null, seatsBeforeAt: null, createdBy: h.ownerProfileId, createdAt: now() }
+      const record = { id: newHouseholdId(), name: cipher.encrypt(h.name), plan: h.plan, seats: h.seats, seatsBefore: null, seatsBeforeAt: null, seatsSmallerAt: null, createdBy: h.ownerProfileId, createdAt: now() }
       try {
         await db.transaction(async (tx) => {
           await tx.insert(households).values(record)
@@ -381,6 +391,30 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
       const ownerKey = await payerKey(db, hid)
       if (ownerKey) for (const m of await db.select({ id: householdMembers.profileId }).from(householdMembers).where(and(eq(householdMembers.householdId, hid), eq(householdMembers.status, 'active')))) await endSeat(db, hid, m.id)
       await db.delete(households).where(eq(households.id, hid))
+    },
+
+    async placesGiven(householdId, profileIds) {
+      const [h] = await db.select({ at: households.seatsSmallerAt }).from(households).where(eq(households.id, householdId))
+      const ownerKey = h?.at == null ? null : await payerKey(db, householdId)
+      if (h?.at == null || !ownerKey) return null
+      const rows = await db
+        .select({ key: seatLog.personKey, endedAt: seatLog.endedAt, worked: seatLog.worked })
+        .from(seatLog)
+        .where(and(eq(seatLog.ownerKey, ownerKey), gte(seatLog.placedAt, h.at)))
+      const here = new Map(profileIds.map((id) => [cipher.digest(id), id]))
+      return {
+        given: rows.flatMap((r) => here.get(r.key) ?? []),
+        gone: rows.filter((r) => !here.has(r.key) && r.worked && r.endedAt !== null && r.endedAt > now() - SEAT_YEAR_MS).length,
+      }
+    },
+
+    async givePlaces(householdId, members) {
+      const ownerKey = await payerKey(db, householdId)
+      if (!ownerKey || !members.length) return
+      await db
+        .insert(seatLog)
+        .values(members.map((m) => ({ ownerKey, personKey: cipher.digest(m.profileId), startedAt: m.createdAt, endedAt: null, placedAt: now() })))
+        .onConflictDoUpdate({ target: [seatLog.ownerKey, seatLog.personKey], set: { placedAt: now() } })
     },
 
     async sharedPayers() {

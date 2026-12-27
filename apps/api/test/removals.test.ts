@@ -101,14 +101,16 @@ describe('the weekly report', () => {
         { payerId: 'u_two_month', ...size(2), month: 4.8, year: 20 },
         { payerId: 'u_five_low', ...size(5), month: 9, year: 61 },
         { payerId: 'u_three_year', ...size(3), month: 0, year: 55 },
-        // Made smaller a week ago: what five people used until then does not count against the plan for two.
-        { payerId: 'u_smaller', ...size(2, 5, NOW - 7 * DAY), month: 9, year: 61 },
+        // Made smaller a week ago: what five people used until then does not count against the plan for two. What two used since does.
+        { payerId: 'u_smaller', ...size(2, 5, NOW - 7 * DAY), month: 9, year: 61, monthBefore: 5, yearBefore: 57 },
+        { payerId: 'u_both_month', ...size(2, 5, NOW - 7 * DAY), month: 9, year: 61, monthBefore: 4, yearBefore: 57 },
       ],
     })
     const at = text.slice(text.indexOf('Plans for several people'), text.indexOf('Most expensive brokers'))
-    expect(at).toContain('2 of 5 ($4.80 in 30 days and $40.00 in a year for two people, $1.80 and $15.00 more for each one after that)')
+    expect(at).toContain('3 of 6 ($4.80 in 30 days and $40.00 in a year for two people, $1.80 and $15.00 more for each one after that)')
     expect(at).toMatch(/u_three_year\s+3 people\s+30 days \$0\.00\s+365 days \$55\.00/)
     expect(at).toContain('u_two_month')
+    expect(at).toContain('u_both_month')
     expect(at).not.toMatch(/low|smaller/)
   })
 

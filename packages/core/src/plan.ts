@@ -1,8 +1,9 @@
 // The one plan's numbers: what it costs, how many people it can cover, and how much AI work it carries. Every price,
 // size and limit in the code comes from here.
 //
-// PROPOSED, NOT APPROVED: the owner has not signed off on these numbers. Nothing is on sale yet, so changing one here
-// (and the tables in docs/PRICING.md and docs/costs.md, which tests hold to this file) is all it takes.
+// PROPOSED, NOT APPROVED: the owner has not signed off on these numbers. The site and the app print them, so nothing built
+// from them is deployed before that. Nothing is on sale yet, so changing one here (and the tables in docs/PRICING.md and
+// docs/costs.md, which apps/site/test/plan-numbers.test.ts holds to this file) is all it takes.
 //
 // One plan, sold by the year. It covers one person, and people are added to it. No charge per removal, and the same
 // price at each renewal.
@@ -49,8 +50,16 @@ export interface PlanSize {
   beforeAt?: number | null
 }
 
+/** The bigger size a plan had at some time in the last `windowMs`, or null. */
+export const biggerInWindow = (s: PlanSize, windowMs: number, now: number): number | null => (s.peopleBefore && s.beforeAt && s.peopleBefore > s.people && now - s.beforeAt < windowMs ? s.peopleBefore : null)
+
 /**
- * The size the shared limit is worked out from. The limit looks back over a window, and so does this: work done while
- * the plan was bigger was paid for, so it must not use up the smaller plan's limit for months after the change.
+ * The shared limit of a plan that was made smaller. The limit looks back over a window, and what was spent in it before the
+ * change was paid for by the bigger plan, so it does not use up the smaller one's limit. It adds only itself: new work has the
+ * smaller plan's limit, the extra shrinks as the old work leaves the window, and the bigger plan's limit is never passed.
+ * `spentBeforeUsd`: what was spent in the window before `beforeAt`.
  */
-export const sizeInWindow = (s: PlanSize, windowMs: number, now: number): number => (s.peopleBefore && s.beforeAt && now - s.beforeAt < windowMs ? Math.max(s.people, s.peopleBefore) : s.people)
+export function limitAfterChange(limitFor: (people: number) => number, s: PlanSize, windowMs: number, now: number, spentBeforeUsd: number): number {
+  const [limit, bigger] = [limitFor(s.people), biggerInWindow(s, windowMs, now)]
+  return bigger === null ? limit : Math.round(Math.min(limitFor(bigger), limit + spentBeforeUsd) * 1e6) / 1e6
+}

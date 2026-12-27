@@ -3,7 +3,7 @@
 // Stripe's answers are made up, in the shapes it documents (https://docs.stripe.com/api/subscriptions/list). No network.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { entitlementsFor, type BillingStatus, type Me, type RevenueCatEvent, type RevenueCatSubscriber } from '@sepia/contracts'
+import { entitlementsFor, productId, type BillingStatus, type Me, type RevenueCatEvent, type RevenueCatSubscriber } from '@sepia/contracts'
 import type { EntitlementRecord } from '@sepia/db'
 import { isEntitled, stateFromEvent, stateFromSubscriber, subscriptionNotice, WEB_RENEWAL_LEEWAY_MS } from '../src/billing.ts'
 import { loadEnv } from '../src/env.ts'
@@ -32,11 +32,11 @@ describe('STRIPE_PRODUCTS', () => {
   })
 
   it('an event and a read get our own ids, so size and period are known', () => {
-    expect(run(ev('INITIAL_PURCHASE'))).toMatchObject({ people: 1, period: 'yearly', productId: 'sepia_yearly', source: 'web' })
+    expect(run(ev('INITIAL_PURCHASE'))).toMatchObject({ people: 1, period: 'yearly', productId: 'sepia_yearly_web', source: 'web' })
     // The size without any entitlement that says it: it was set up wrong, and the person still gets what they bought.
-    expect(run(ev('INITIAL_PURCHASE', { product_id: 'prod_Two' }))).toMatchObject({ people: 2, productId: 'sepia_2_yearly' })
+    expect(run(ev('INITIAL_PURCHASE', { product_id: 'prod_Two' }))).toMatchObject({ people: 2, productId: 'sepia_2_yearly_web' })
     // A setup that goes by price: the price says more than the product, which can be the same for all.
-    expect(run(ev('INITIAL_PURCHASE', { product_id: 'prod_One', price_id: 'price_three' }))).toMatchObject({ people: 3, productId: 'sepia_3_yearly' })
+    expect(run(ev('INITIAL_PURCHASE', { product_id: 'prod_One', price_id: 'price_three' }))).toMatchObject({ people: 3, productId: 'sepia_3_yearly_web' })
     // Not ours to rename.
     expect(ourEvent(IDS, ev('RENEWAL', { product_id: 'sepia_5:yearly' })).product_id).toBe('sepia_5:yearly')
   })
@@ -45,7 +45,7 @@ describe('STRIPE_PRODUCTS', () => {
     const left = { purchase_date: iso(T), expires_date: iso(T + 30 * DAY), store: 'stripe', is_sandbox: false }
     const about = { product_identifier: 'prod_Two', purchase_date: iso(T), expires_date: iso(T + 30 * DAY) }
     const body: RevenueCatSubscriber = { subscriber: { entitlements: { sepia: about, sepia_2: about }, subscriptions: { prod_One: { ...left, expires_date: iso(T) }, prod_Two: left } } }
-    expect(stateFromSubscriber(ourSubscriber(IDS, body), null, T + DAY)).toMatchObject({ people: 2, period: 'yearly', productId: 'sepia_2_yearly', status: 'active', willRenew: true })
+    expect(stateFromSubscriber(ourSubscriber(IDS, body), null, T + DAY)).toMatchObject({ people: 2, period: 'yearly', productId: 'sepia_2_yearly_web', status: 'active', willRenew: true })
     // This is what goes wrong without the list.
     expect(stateFromSubscriber(body, null, T + DAY).period).toBe('monthly')
   })
@@ -61,37 +61,42 @@ describe('STRIPE_PRODUCTS', () => {
 describe('what Stripe’s events mean', () => {
   it('a change of plan comes when it takes effect, whichever way it goes', () => {
     const three = run(ev('INITIAL_PURCHASE', { price_id: 'price_three' }), ev('PRODUCT_CHANGE', { price_id: 'price_three', new_price_id: 'prod_One', event_timestamp_ms: T + DAY }))
-    expect(three).toMatchObject({ people: 1, productId: 'sepia_yearly', pendingProductId: null })
+    expect(three).toMatchObject({ people: 1, productId: 'sepia_yearly_web', pendingProductId: null })
     // Without the new one's name it changes nothing: the read that follows every event brings it.
-    expect(run(ev('INITIAL_PURCHASE'), ev('PRODUCT_CHANGE', { event_timestamp_ms: T + DAY }))).toMatchObject({ people: 1, productId: 'sepia_yearly' })
+    expect(run(ev('INITIAL_PURCHASE'), ev('PRODUCT_CHANGE', { event_timestamp_ms: T + DAY }))).toMatchObject({ people: 1, productId: 'sepia_yearly_web' })
   })
 
   it('a refund ends the plan, and does not stop the renewal: that is remembered until it is canceled', () => {
     const refund = ev('CANCELLATION', { cancel_reason: 'CUSTOMER_SUPPORT', event_timestamp_ms: T + DAY })
     const refunded = run(ev('INITIAL_PURCHASE'), refund)
-    expect(refunded).toMatchObject({ status: 'refunded', willRenew: true })
+    expect(refunded).toMatchObject({ status: 'refunded', willRenew: false, stillBilled: [{ why: 'refunded', source: 'web', since: T + DAY, sandbox: false }] })
     expect(isEntitled(refunded, T + DAY)).toBe(false)
     // Canceled in Stripe afterwards: the plan does not come back for the days that were paid back.
     for (const end of [ev('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE', event_timestamp_ms: T + 2 * DAY }), ev('EXPIRATION', { event_timestamp_ms: T + 2 * DAY })]) {
       const over = run(ev('INITIAL_PURCHASE'), refund, end)
-      expect(over, end.type).toMatchObject({ status: 'refunded', willRenew: false })
+      expect(over, end.type).toMatchObject({ status: 'refunded', stillBilled: [] })
       expect(isEntitled(over, T + 2 * DAY)).toBe(false)
     }
     // Canceled first and refunded then: nothing is left to do.
-    expect(run(ev('INITIAL_PURCHASE'), ev('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE' }), refund).willRenew).toBe(false)
+    expect(run(ev('INITIAL_PURCHASE'), ev('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE' }), refund).stillBilled).toEqual([])
     // The phones' stores end what they refund.
-    expect(run(ev('INITIAL_PURCHASE', { store: 'APP_STORE', product_id: 'sepia_yearly' }), { ...refund, store: 'APP_STORE', product_id: 'sepia_yearly' }).willRenew).toBe(false)
-    // Bought again: a plan like any other.
-    expect(run(ev('INITIAL_PURCHASE'), refund, ev('INITIAL_PURCHASE', { event_timestamp_ms: T + 3 * DAY }))).toMatchObject({ status: 'active', willRenew: true })
+    expect(run(ev('INITIAL_PURCHASE', { store: 'APP_STORE', product_id: 'sepia_yearly' }), { ...refund, store: 'APP_STORE', product_id: 'sepia_yearly' }).stillBilled).toEqual([])
+    // Bought again: a plan like any other. The refunded one is still not canceled, and stays on record beside it.
+    for (const store of ['STRIPE', 'APP_STORE']) expect(run(ev('INITIAL_PURCHASE'), refund, ev('INITIAL_PURCHASE', { store, event_timestamp_ms: T + 3 * DAY })), store).toMatchObject({ status: 'active', willRenew: true, stillBilled: [{ why: 'refunded', source: 'web' }] })
+    // And goes when it is canceled, also while the plan that is on is another store's.
+    const phone = run(ev('INITIAL_PURCHASE'), refund, ev('INITIAL_PURCHASE', { store: 'APP_STORE', product_id: 'sepia_yearly', event_timestamp_ms: T + 3 * DAY }), ev('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE', event_timestamp_ms: T + 4 * DAY }))
+    expect(phone).toMatchObject({ status: 'active', source: 'app_store', willRenew: true, stillBilled: [] })
+    // Paid back by mistake and taken again.
+    expect(run(ev('INITIAL_PURCHASE'), refund, ev('REFUND_REVERSED', { event_timestamp_ms: T + 3 * DAY }))).toMatchObject({ status: 'active', stillBilled: [] })
   })
 
   it('the same from a read, also when RevenueCat still gives the old last day', () => {
     const body = (over: object) => ({ subscriber: { entitlements: { sepia: { product_identifier: 'prod_One', expires_date: iso(T + 300 * DAY) } }, subscriptions: { prod_One: { expires_date: iso(T + 300 * DAY), purchase_date: iso(T - 65 * DAY), store: 'stripe', is_sandbox: false, ...over } } } })
     const read = (over: object) => stateFromSubscriber(ourSubscriber(IDS, body(over)), null, T)
-    expect(read({ refunded_at: iso(T - DAY) })).toMatchObject({ status: 'refunded', willRenew: true })
-    expect(read({ refunded_at: iso(T - DAY), unsubscribe_detected_at: iso(T) })).toMatchObject({ status: 'refunded', willRenew: false })
+    expect(read({ refunded_at: iso(T - DAY) })).toMatchObject({ status: 'refunded', willRenew: false, stillBilled: [{ why: 'refunded', source: 'web', since: T - DAY }] })
+    expect(read({ refunded_at: iso(T - DAY), unsubscribe_detected_at: iso(T) })).toMatchObject({ status: 'refunded', stillBilled: [] })
     // Refunded in an earlier year, and paid for since.
-    expect(read({ refunded_at: iso(T - 100 * DAY) }).status).toBe('active')
+    expect(read({ refunded_at: iso(T - 100 * DAY) })).toMatchObject({ status: 'active', willRenew: true, stillBilled: [] })
   })
 
   it('a renewal whose invoice is not paid yet does not switch the plan off for a day', () => {
@@ -101,11 +106,88 @@ describe('what Stripe’s events mean', () => {
     expect(isEntitled(run(ev('INITIAL_PURCHASE'), ev('CANCELLATION', { cancel_reason: 'UNSUBSCRIBE' })), T + 365 * DAY)).toBe(false)
   })
 
+  describe('a renewal that is not paid', () => {
+    const end = T + 365 * DAY
+    const body = (over: object = {}, more: object = {}): RevenueCatSubscriber => ({ subscriber: { management_url: 'https://billing.stripe.com/p/login/x', entitlements: { sepia: { product_identifier: 'prod_One', expires_date: iso(end) } }, subscriptions: { prod_One: { expires_date: iso(end), purchase_date: iso(T), store: 'stripe', is_sandbox: false, ...over }, ...more } } })
+    const read = (at: number, over: object = {}, more: object = {}, prev = run(ev('INITIAL_PURCHASE'))) => stateFromSubscriber(ourSubscriber(IDS, body(over, more)), prev, at)
+    const unpaid = { why: 'unpaid', source: 'web', since: end, sandbox: false, managementUrl: 'https://billing.stripe.com/p/login/x' }
+
+    it('a read waits a day for it, like the stored state, and one read after another too', () => {
+      let prev = run(ev('INITIAL_PURCHASE'))
+      for (const hours of [1, 7, 12, 23]) {
+        const at = end + hours * HOUR
+        const e = read(at, {}, {}, prev)
+        expect(e, `${hours} h`).toMatchObject({ status: 'active', willRenew: true, stillBilled: [] })
+        expect(isEntitled(e, at), `${hours} h`).toBe(true)
+        prev = { ...e, userId: 'u1', updatedAt: 0 }
+      }
+      const late = read(end + 25 * HOUR, {}, {}, prev)
+      expect(late).toMatchObject({ status: 'expired', willRenew: false, stillBilled: [unpaid] })
+      expect(isEntitled(late, end + 25 * HOUR)).toBe(false)
+      // A phone's store has six hours.
+      const phone = (at: number) => stateFromSubscriber({ subscriber: { entitlements: { sepia: { product_identifier: 'sepia_yearly', expires_date: iso(end) } }, subscriptions: { sepia_yearly: { expires_date: iso(end), purchase_date: iso(T), store: 'play_store', is_sandbox: false } } } }, run(ev('INITIAL_PURCHASE', { store: 'PLAY_STORE', product_id: 'sepia_yearly' })), at)
+      expect([phone(end + 5 * HOUR).status, phone(end + 7 * HOUR).status]).toEqual(['active', 'expired'])
+    })
+
+    it('after that it gives no plan and is remembered as still being tried, until it is paid, canceled or given up', () => {
+      const failed = { billing_issues_detected_at: iso(end) }
+      for (const over of [{}, failed]) expect(read(end + 2 * DAY, over)).toMatchObject({ status: 'expired', people: 1, stillBilled: [unpaid] })
+      expect(read(end + 2 * DAY, { ...failed, unsubscribe_detected_at: iso(end + DAY) }).stillBilled).toEqual([])
+      expect(read(end + 61 * DAY, failed).stillBilled).toHaveLength(1)
+      expect(read(end + 63 * DAY, failed).stillBilled).toEqual([])
+      // Within the store's grace period it is a plan, not a leftover.
+      expect(read(end + 2 * DAY, { ...failed, grace_period_expires_date: iso(end + 5 * DAY) }).stillBilled).toEqual([])
+      // Another one bought in the same place since: people were added, or it was bought again. The old one is over.
+      const next = { prod_Two: { expires_date: iso(end + 200 * DAY), purchase_date: iso(end - DAY), store: 'stripe', is_sandbox: false } }
+      expect(read(end + 2 * DAY, {}, next).stillBilled).toEqual([])
+    })
+
+    it('the same from the events alone', () => {
+      const over = run(ev('INITIAL_PURCHASE'), ev('EXPIRATION', { expiration_reason: 'BILLING_ERROR', event_timestamp_ms: end, expiration_at_ms: end }))
+      expect(over).toMatchObject({ status: 'expired', stillBilled: [{ why: 'unpaid', since: end }] })
+      expect(run(ev('INITIAL_PURCHASE'), ev('EXPIRATION', { expiration_reason: 'UNSUBSCRIBE', event_timestamp_ms: end })).stillBilled).toEqual([])
+      const paid = stateFromEvent(over, ourEvent(IDS, ev('RENEWAL', { event_timestamp_ms: end + 3 * DAY, expiration_at_ms: end + 365 * DAY })), end + 3 * DAY)
+      expect(paid).toMatchObject({ status: 'active', willRenew: true, stillBilled: [] })
+    })
+  })
+
+  describe('a refund on the web beside a plan from a phone’s store', () => {
+    const web = (id: string, over: object = {}) => ({ [id]: { expires_date: iso(T + 300 * DAY), purchase_date: iso(T - DAY), store: 'stripe', is_sandbox: false, refunded_at: iso(T), ...over } })
+    const phone = (people: number, id = productId(people)) => ({ [id]: { expires_date: iso(T + 200 * DAY), purchase_date: iso(T - 165 * DAY), store: 'app_store', is_sandbox: false } })
+    const named = (people: number, id: string, end: number) => Object.fromEntries(entitlementsFor(people).map((e) => [e, { product_identifier: id, expires_date: iso(end) }]))
+
+    it('leaves the phone’s plan on, for the same size and another, whichever product the entitlement names', () => {
+      for (const [mine, refunded, stripeId] of [[1, 1, 'prod_One'], [1, 2, 'prod_Two'], [3, 1, 'prod_One'], [1, 1, 'sepia_yearly_web']] as const) {
+        for (const entitlements of [named(refunded, stripeId, T + 300 * DAY), named(mine, productId(mine), T + 200 * DAY), {}]) {
+          const body = { subscriber: { entitlements: { ...named(refunded, stripeId, T + 300 * DAY), ...entitlements }, subscriptions: { ...phone(mine), ...web(stripeId) } } }
+          const e = stateFromSubscriber(ourSubscriber(IDS, body), null, T)
+          expect(e, `${mine} on the phone, ${refunded} refunded as ${stripeId}`).toMatchObject({ status: 'active', people: mine, source: 'app_store', willRenew: true, expiresAt: T + 200 * DAY, stillBilled: [{ why: 'refunded', source: 'web' }] })
+        }
+      }
+    })
+
+    it('says both when the account is deleted: neither is canceled by it', () => {
+      const e = stateFromSubscriber(ourSubscriber(IDS, { subscriber: { entitlements: named(1, 'prod_One', T + 300 * DAY), subscriptions: { ...phone(1), ...web('prod_One') } } }), null, T)
+      const said = subscriptionNotice(e, T)!
+      expect(said).toMatchObject({ store: 'app_store', renews: true })
+      expect(said.message).toMatch(/^Deleting your Sepia account does not cancel your subscriptions\. It was bought in the App Store .* A plan of yours was refunded, and its subscription is not canceled, so your card would be charged for it again\. It was bought on the web/)
+    })
+
+    it('people added in the middle of a year: the product they came from ended by that, and is no leftover', () => {
+      const changed = { prod_One: { expires_date: iso(T - 100 * DAY), purchase_date: iso(T - 200 * DAY), store: 'stripe', is_sandbox: false, refunded_at: iso(T - DAY) }, prod_Two: { expires_date: iso(T + 100 * DAY), purchase_date: iso(T - 100 * DAY), store: 'stripe', is_sandbox: false, refunded_at: iso(T - DAY), unsubscribe_detected_at: iso(T - DAY) } }
+      expect(stateFromSubscriber(ourSubscriber(IDS, { subscriber: { entitlements: named(2, 'prod_Two', T - DAY), subscriptions: changed } }), null, T)).toMatchObject({ status: 'refunded', people: 2, stillBilled: [] })
+    })
+  })
+
   it('deleting the account says where a web plan is canceled, also one that was refunded and still renews', () => {
     const e = run(ev('INITIAL_PURCHASE'))
     expect(subscriptionNotice(e, T)!.message).toMatch(/does not cancel your subscription\..*link\.com with the email address you used at checkout/)
-    expect(subscriptionNotice({ ...e, status: 'refunded' }, T)).not.toBeNull()
-    expect(subscriptionNotice({ ...e, status: 'refunded', willRenew: false }, T)).toBeNull()
+    const refunded = run(ev('INITIAL_PURCHASE'), ev('CANCELLATION', { cancel_reason: 'CUSTOMER_SUPPORT', event_timestamp_ms: T + DAY }))
+    expect(subscriptionNotice(refunded, T + DAY)).toMatchObject({ store: 'web', renews: false, message: expect.stringMatching(/refunded, and its subscription is not canceled/) })
+    expect(subscriptionNotice({ ...refunded, stillBilled: [] }, T + DAY)).toBeNull()
+    // Its renewal is still being tried. The record has not been read since, and says so by itself.
+    expect(subscriptionNotice(e, T + 368 * DAY)).toMatchObject({ store: 'web', renews: false, message: expect.stringMatching(/did not go through, and it is still being tried/) })
+    expect(subscriptionNotice(e, T + 430 * DAY)).toBeNull()
   })
 })
 
@@ -216,17 +298,25 @@ describe.skipIf(!DATABASE_URL)('a web sale that Stripe did not sell', { timeout:
     const now = Date.now()
     const e = (type: string, at: number, over: Partial<RevenueCatEvent> = {}) => ev(type, { app_user_id: who.id, original_app_user_id: who.id, product_id: 'prod_Two', entitlement_ids: entitlementsFor(2), purchased_at_ms: now, event_timestamp_ms: now + at, expiration_at_ms: now + 365 * DAY, ...over })
     await send(e('INITIAL_PURCHASE', 0))
-    expect(await me()).toMatchObject({ plan: 'sepia', people: 2, period: 'yearly', source: 'web', productId: 'sepia_2_yearly' })
+    expect(await me()).toMatchObject({ plan: 'sepia', people: 2, period: 'yearly', source: 'web', productId: 'sepia_2_yearly_web' })
     await send(e('CANCELLATION', 1, { cancel_reason: 'CUSTOMER_SUPPORT' }))
-    expect(await me()).toMatchObject({ plan: 'free', status: 'refunded', removal: false, willRenew: false })
+    expect(await me()).toMatchObject({ plan: 'free', status: 'refunded', removal: false, willRenew: false, stillBilled: [{ why: 'refunded', source: 'web' }] })
     // RevenueCat can take two hours to see a cancellation.
     expect(await alerts(now + 2 * HOUR)).toEqual([])
     expect((await alerts(now + REFUND_RENEWS_ALERT_MS + HOUR)).map((a) => a.id)).toEqual(['refund_still_renews'])
     // It is read again every day, so that the alert ends by itself.
     expect(await h.deps.store.listEntitlementsToRefresh(now - DAY, now - DAY)).toContain(who.id)
-    await send(e('EXPIRATION', 2))
+    // The person buys on a phone meanwhile, and that plan needs no reading. The web's subscription is no less alive for it.
+    await send(e('INITIAL_PURCHASE', 2, { store: 'APP_STORE', product_id: 'sepia_yearly', entitlement_ids: ['sepia'] }))
+    expect(await me()).toMatchObject({ plan: 'sepia', people: 1, source: 'app_store', stillBilled: [{ why: 'refunded', source: 'web' }] })
+    expect((await alerts(now + REFUND_RENEWS_ALERT_MS + HOUR)).map((a) => a.id)).toEqual(['refund_still_renews'])
+    expect(await h.deps.store.listEntitlementsToRefresh(now - DAY, now - DAY)).toContain(who.id)
+    await h.deps.db.$client`update entitlements set refreshed_at = ${now}`
+    expect(await h.deps.store.listEntitlementsToRefresh(now - DAY, now - DAY)).toContain(who.id)
+    await send(e('CANCELLATION', 3, { cancel_reason: 'UNSUBSCRIBE' }))
     expect(await alerts(now + REFUND_RENEWS_ALERT_MS + HOUR)).toEqual([])
     expect(await h.deps.store.listEntitlementsToRefresh(now - DAY, now - DAY)).not.toContain(who.id)
-    expect(await me()).toMatchObject({ plan: 'free', status: 'refunded' })
+    expect(await me()).toMatchObject({ plan: 'sepia', source: 'app_store', willRenew: true })
+    expect(await me()).not.toHaveProperty('stillBilled')
   })
 })

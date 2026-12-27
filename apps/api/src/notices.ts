@@ -97,8 +97,8 @@ export async function noticeTaskCreated(deps: TickDeps, profileId: string, task:
       if (await send(deps, loginId, 'Your Sepia Privacy audit has a question for you', ['Your free audit has a question only you can answer.', '', `Open Sepia: ${deps.env.appUrl}/home`, '', 'You get this email at most once in 30 days.'], 'progress', now)) sent++
       continue
     }
-    const whose = loginId === profileId ? 'your' : 'a family member’s'
-    if (await send(deps, loginId, 'Sepia Privacy needs you for a moment', [`Something in ${whose} Sepia Privacy account needs a decision only you can make.`, '', `Open Sepia: ${deps.env.appUrl}/home`, ...(running ? ['', 'Everything else keeps running while you decide.'] : [])], 'progress', now)) sent++
+    const whose = loginId === profileId ? 'your Sepia Privacy account' : 'the Sepia Privacy profile of someone you manage'
+    if (await send(deps, loginId, 'Sepia Privacy needs you for a moment', [`Something in ${whose} needs a decision only you can make.`, '', `Open Sepia: ${deps.env.appUrl}/home`, ...(running ? ['', 'Everything else keeps running while you decide.'] : [])], 'progress', now)) sent++
   }
   return sent
 }
@@ -126,7 +126,7 @@ async function progressOf(deps: NoticeDeps, profileId: string, own: boolean, now
   return {
     profileId,
     // Nobody else's name goes into an email. Several dependents are numbered in the summary below.
-    who: own ? 'you' : 'a family member',
+    who: own ? 'you' : 'someone you manage',
     totals: totalsFor(requests.map((r) => toRow(r, now))),
     needsYou: tasks.length,
     listings: { found: mine.length, sent: mine.filter((l) => ['submitted', 'awaiting_email', 'opted_out'].includes(l.status)).length, gone: mine.filter((l) => l.status === 'removed').length },
@@ -186,7 +186,7 @@ export async function sendProgressNotices(deps: TickDeps, now = Date.now()): Pro
       }
       if (!progress.length) continue
       const others = progress.filter((p) => p.who !== 'you')
-      if (others.length > 1) others.forEach((p, i) => (p.who = `family member ${i + 1}`))
+      if (others.length > 1) others.forEach((p, i) => (p.who = `person ${i + 1} you manage`))
       const deleted = progress.reduce((n, p) => n + p.totals.confirmedDeleted, 0)
       if (deleted > 0 && !state.firstDeletionAt) {
         await deps.store.setNoticeState(loginId, { firstDeletionAt: now })

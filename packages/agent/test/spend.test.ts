@@ -2,7 +2,7 @@
 // for one profile without stopping its letters, a turn that keeps failing backs off, and a monthly plan works at the
 // monthly pace.
 
-import { newRequest, sharedLimitUsd, sizeInWindow } from '@sepia/core'
+import { newRequest, sharedLimitUsd } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
 import { FillResult, SearchResult } from '@sepia/contracts'
 import { checkBudget, checkScanBudget, HOUSEHOLD_KEPT, noteScanShare, roomInShared, SCAN_CAP_EVENT, SPEND_CAP_EVENT, type SharedLimit } from '../src/budget.ts'
@@ -362,7 +362,7 @@ describe('the limit a household shares', () => {
     for (const n of [2, 3, 4, 5]) expect(n * caps.yearUsd).toBeGreaterThan(sharedLimitUsd(caps.yearUsd, caps.addedYearUsd, n))
   })
 
-  it('a plan made smaller keeps its bigger limit for the work done before the change, window by window', async () => {
+  it('a plan made smaller: what the bigger one paid for does not count against it, and new work has the smaller limit', async () => {
     const s = setup()
     const five = ['u1', 'u2', 'u3', 'u4', 'u5']
     five.forEach((id) => s.store.payers.set(id, USER))
@@ -374,15 +374,21 @@ describe('the limit a household shares', () => {
     expect(await stopOf(s, USER, two)).toBe('household_year')
     const changed = { ...two, peopleBefore: 5, beforeAt: s.now() }
     expect(await stopOf(s, USER, changed)).toBeNull()
-    // The 30-day window forgets the bigger size after 30 days, the year's after a year.
-    await spend(s, USER, 2.5)
-    await spend(s, 'u2', 2.5)
+    // New work has the limit of a plan for two, $4.80 in 30 days, and not the $10.20 of one for five.
+    s.advance(DAY)
+    await spend(s, USER, 2.4)
+    await spend(s, 'u2', 2.3)
     expect(await stopOf(s, USER, changed)).toBeNull()
-    expect(await stopOf(s, USER, { ...changed, beforeAt: s.now() - 31 * DAY })).toBe('household_month')
-    expect(sizeInWindow({ people: 2, peopleBefore: 5, beforeAt: 0 }, 365 * DAY, 364 * DAY)).toBe(2) // no moment on record
-    expect(sizeInWindow({ people: 2, peopleBefore: 5, beforeAt: 1 }, 365 * DAY, 364 * DAY)).toBe(5)
-    expect(sizeInWindow({ people: 2, peopleBefore: 5, beforeAt: 1 }, 365 * DAY, 366 * DAY)).toBe(2)
-    expect(sizeInWindow({ people: 4, peopleBefore: 3, beforeAt: 1 }, 365 * DAY, 2 * DAY)).toBe(4) // grew again
+    await spend(s, 'u2', 0.1)
+    expect(await stopOf(s, USER, changed)).toBe('household_month')
+    // The same for scans, with their half.
+    expect((await checkScanBudget(s.store, caps, USER, s.now(), changed)).stop).toBe('household_month')
+    // The year: $60 from before does not count, and never makes more room than the plan for five had.
+    s.advance(31 * DAY)
+    expect(await stopOf(s, USER, changed)).toBeNull()
+    for (const id of [USER, 'u2']) await spend(s, id, 10.1) // $25 on the plan for two, and $85 in the window
+    s.advance(31 * DAY)
+    expect(await stopOf(s, USER, changed)).toBe('household_year')
   })
 
   it('adds up what the plan paid for everyone, and stops everyone at the limit', async () => {

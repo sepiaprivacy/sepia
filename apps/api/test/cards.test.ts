@@ -306,7 +306,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect(milestone()).toHaveLength(1)
     const text = digest().at(-1)!.text
     expect(text).toContain('For you:')
-    expect(text).toContain('For a family member:')
+    expect(text).toContain('For someone you manage:')
     expect(text).not.toMatch(/Maya/)
     expect(text).toMatch(/Say they deleted your data: 1/)
     expect(text).toMatch(/Said they found no record \(not counted as a removal\): 2/)
@@ -403,7 +403,7 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect(await noticeTaskCreated(h.deps, maya, { kind: 'question' })).toBe(1)
     const mail = mailTo('jordan@example.com', /needs you/)
     expect(mail.length).toBe(before + 1)
-    expect(mail.at(-1)!.text).toContain('a family member')
+    expect(mail.at(-1)!.text).toContain('Something in the Sepia Privacy profile of someone you manage needs a decision')
     expect(mail.at(-1)!.text).not.toMatch(/Maya/)
     expect((await h.call<Dashboard>('GET', '/api/dashboard', undefined, { [PROFILE_HEADER]: maya })).status).toBe(200)
   })

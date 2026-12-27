@@ -32,7 +32,19 @@ export interface EntitlementRecord {
   sandbox: boolean
   lastEventAt: number | null
   refreshedAt: number | null
+  /** Subscriptions beside this plan that can still charge the card. */
+  stillBilled?: readonly OpenSubscription[] | null
   updatedAt: number
+}
+
+/** A subscription that gives no plan now and can still charge the card (contracts `StillBilled`). */
+export interface OpenSubscription {
+  why: 'unpaid' | 'refunded'
+  source: Exclude<EntitlementSource, 'code'>
+  /** Since when: the end of the period that was paid for, or the refund. */
+  since: number
+  sandbox: boolean
+  managementUrl: string | null
 }
 
 export type EntitlementInput = Omit<EntitlementRecord, 'userId' | 'updatedAt'>
@@ -46,10 +58,10 @@ export interface BillingStore {
   recordBillingEvent(e: { id: string; userId: string | null; type: string; at: number }): Promise<boolean>
   /**
    * Paid accounts (not already expired or refunded) whose state should be re-read: expiring before `expiringBefore`,
-   * or not refreshed since `staleBefore`. Also every refunded one that is still set to renew, until it is not.
+   * or not refreshed since `staleBefore`. Also every one with a subscription that can still charge (`stillBilled`), until it cannot.
    */
   listEntitlementsToRefresh(expiringBefore: number, staleBefore: number, limit?: number): Promise<string[]>
-  /** Plans that were refunded and still renew where they were bought: how many, and since when the oldest. `tests`: test purchases too. */
+  /** Subscriptions that were refunded and still renew, whatever plan the person has now: how many, and since when the oldest. `tests`: test purchases too. */
   refundedStillRenewing(tests: boolean): Promise<{ n: number; oldestAt: number | null }>
   /** Paid accounts still marked as on (not expired, refunded or none) whose expiry and grace both passed before `before`. */
   listLapsedEntitlements(before: number, limit?: number): Promise<string[]>
@@ -67,7 +79,7 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
     async saveEntitlement(userId, { source, ...rest }) {
       // This table is a copy of what the stores say. A plan from a code stored here would be erased by the next read.
       if (source === 'code') throw new Error('a plan from an access code belongs in access_grants')
-      const e = { ...rest, source }
+      const e = { ...rest, source, stillBilled: rest.stillBilled?.length ? [...rest.stillBilled] : null }
       const values = { ...e, userId, updatedAt: now() }
       const [row] = await db.insert(entitlements).values(values).onConflictDoUpdate({ target: entitlements.userId, set: { ...e, updatedAt: values.updatedAt } }).returning()
       return { ...row!, ...planFrom(row!), period: row!.period ?? null, source: row!.source ?? null }
@@ -92,14 +104,12 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
         .select({ userId: entitlements.userId })
         .from(entitlements)
         .where(
-          and(
-            ne(entitlements.plan, 'free'),
-            or(
-              and(eq(entitlements.status, 'refunded'), eq(entitlements.willRenew, true)),
-              and(
-                notInArray(entitlements.status, ['expired', 'refunded', 'none']),
-                or(and(isNotNull(entitlements.expiresAt), lt(entitlements.expiresAt, expiringBefore)), isNull(entitlements.refreshedAt), lt(entitlements.refreshedAt, staleBefore)),
-              ),
+          or(
+            isNotNull(entitlements.stillBilled),
+            and(
+              ne(entitlements.plan, 'free'),
+              notInArray(entitlements.status, ['expired', 'refunded', 'none']),
+              or(and(isNotNull(entitlements.expiresAt), lt(entitlements.expiresAt, expiringBefore)), isNull(entitlements.refreshedAt), lt(entitlements.refreshedAt, staleBefore)),
             ),
           ),
         )
@@ -108,11 +118,9 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
     },
 
     async refundedStillRenewing(tests) {
-      const [row] = await db
-        .select({ n: sql<number>`count(*)::int`, oldestAt: sql<string | null>`min(coalesce(${entitlements.lastEventAt}, ${entitlements.refreshedAt}, ${entitlements.updatedAt}))` })
-        .from(entitlements)
-        .where(and(eq(entitlements.status, 'refunded'), eq(entitlements.willRenew, true), ...(tests ? [] : [eq(entitlements.sandbox, false)])))
-      return { n: row?.n ?? 0, oldestAt: row?.oldestAt == null ? null : Number(row.oldestAt) }
+      const rows = await db.select({ open: entitlements.stillBilled }).from(entitlements).where(sql`${entitlements.stillBilled} @> '[{"why":"refunded"}]'`)
+      const since = rows.flatMap((r) => (r.open ?? []).filter((o) => o.why === 'refunded' && (tests || !o.sandbox)).map((o) => o.since))
+      return { n: since.length, oldestAt: since.length ? Math.min(...since) : null }
     },
 
     async listLapsedEntitlements(before, limit = 500) {
@@ -125,15 +133,18 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
     },
 
     async setHouseholdPlan(householdId, plan, seats) {
-      // Made smaller: the bigger size and the moment it ended stay on record, for the shared limit (core `sizeInWindow`).
+      // Made smaller: the bigger size and the moment it ended stay on record, for the shared limit (core `limitAfterChange`).
       const smaller = sql`${households.seats} > ${seats}`
+      // A still bigger size from the last year is carried over with the moment that one ended: a second change does not renew it.
+      const carried = sql`(${households.seatsBeforeAt} > ${now() - 365 * 86_400_000} and ${households.seatsBefore} > ${households.seats})`
       await db
         .update(households)
         .set({
           plan,
           seats,
-          seatsBefore: sql`case when ${smaller} then greatest(${households.seats}, case when ${households.seatsBeforeAt} > ${now() - 365 * 86_400_000} then ${households.seatsBefore} end) else ${households.seatsBefore} end`,
-          seatsBeforeAt: sql`case when ${smaller} then ${now()} else ${households.seatsBeforeAt} end`,
+          seatsBefore: sql`case when ${smaller} and ${carried} is not true then ${households.seats} else ${households.seatsBefore} end`,
+          seatsBeforeAt: sql`case when ${smaller} and ${carried} is not true then ${now()} else ${households.seatsBeforeAt} end`,
+          seatsSmallerAt: sql`case when ${smaller} then ${now()} else ${households.seatsSmallerAt} end`,
         })
         .where(eq(households.id, householdId))
     },

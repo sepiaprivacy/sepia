@@ -2,7 +2,7 @@
 // Brokers and sites are named; customers never are: a profile appears as its id, and only in the money section.
 
 import { CAP_MONTH_MS, CAP_YEAR_MS } from '@sepia/agent'
-import { sharedLimitUsd, sizeInWindow, transition } from '@sepia/core'
+import { limitAfterChange, sharedLimitUsd, transition } from '@sepia/core'
 import { AGE_BUCKETS, DELETED_PROFILE, type AppStore, type RemovalHealth, type SharedPayer, type SpendCaps, type SpendKind, type SpendReport, type StuckRequest, type WeeklyHealth } from '@sepia/db'
 
 // Finished with a removal. "No record found" is the broker's word, not a removal: it is listed apart.
@@ -101,7 +101,8 @@ export interface WeeklyInput {
   month: { userId: string; usd: number }[]
   year: { userId: string; usd: number }[]
   /** Plans for several people by payer: the size, and what each paid for everyone it covers, over the same two windows. */
-  households: (SharedPayer & { month: number; year: number })[]
+  /** `…Before`: the part spent before the plan was made smaller, if it was. */
+  households: (SharedPayer & { month: number; year: number; monthBefore?: number; yearBefore?: number })[]
   /** Every profile together, since the start of the UTC day. */
   todayUsd: number
   health: WeeklyHealth
@@ -204,8 +205,9 @@ export function weeklyReport(i: WeeklyInput): string {
   lines.push(`  Stopped by a spend cap now: ${stopped.length} profile${stopped.length === 1 ? '' : 's'}. Their letters and deadlines continue; replies, forms and scans wait.`)
   for (const p of stopped.slice(0, 50)) lines.push(`    ${p.id.padEnd(36)} 30 days ${usd(p.month)}   365 days ${usd(p.year)}`)
 
-  const monthLimit = (h: SharedPayer) => sharedLimitUsd(i.caps.monthUsd, i.caps.addedMonthUsd, sizeInWindow(h, CAP_MONTH_MS, i.now))
-  const yearLimit = (h: SharedPayer) => sharedLimitUsd(i.caps.yearUsd, i.caps.addedYearUsd, sizeInWindow(h, CAP_YEAR_MS, i.now))
+  type Payer = (typeof i.households)[number]
+  const monthLimit = (h: Payer) => limitAfterChange((n) => sharedLimitUsd(i.caps.monthUsd, i.caps.addedMonthUsd, n), h, CAP_MONTH_MS, i.now, h.monthBefore ?? 0)
+  const yearLimit = (h: Payer) => limitAfterChange((n) => sharedLimitUsd(i.caps.yearUsd, i.caps.addedYearUsd, n), h, CAP_YEAR_MS, i.now, h.yearBefore ?? 0)
   const full = i.households.filter((h) => (monthLimit(h) > 0 && h.month >= monthLimit(h)) || (yearLimit(h) > 0 && h.year >= yearLimit(h))).sort((a, b) => b.year - a.year)
   lines.push(`  Plans for several people at the limit those people share now: ${full.length} of ${i.households.length} (${sharedCaps(i.caps)}), by payer:`)
   for (const h of full.slice(0, 50)) lines.push(`    ${h.payerId.padEnd(36)} ${h.people} people   30 days ${usd(h.month)}   365 days ${usd(h.year)}`)

@@ -538,7 +538,9 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
       return c.json(
         {
           error: 'subscription_active',
-          message: 'Your plan is set to renew. Deleting your account does not cancel it: cancel it where you bought it first, or confirm you want to delete anyway.',
+          message: subscription.renews
+            ? 'Your plan is set to renew. Deleting your account does not cancel it: cancel it where you bought it first, or confirm you want to delete anyway.'
+            : 'A plan you bought is not canceled, and your card can still be charged for it. Deleting your account does not cancel it: cancel it where you bought it first, or confirm you want to delete anyway.',
           managementUrl: subscription.managementUrl,
           source: subscription.store,
           expiresAt: entitlement?.expiresAt ?? null,
@@ -566,7 +568,7 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
         .catch((err) => deps.log.warn('subscription notice not sent', { err }))
     }
 
-    const out: AccountDeleted = { deleted: true, profiles: 1 + dependents.length, at: Date.now(), backupRetentionDays: backupRetentionDays(deps), ...(subscription ? { subscription } : {}) }
+    const out: AccountDeleted = { deleted: true, profiles: 1 + dependents.length, at: Date.now(), backupRetentionDays: backupRetentionDays(deps), ...(subscription ? { subscription: { store: subscription.store, managementUrl: subscription.managementUrl, message: subscription.message } } : {}) }
     return c.json(out)
   })
 }

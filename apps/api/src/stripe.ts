@@ -2,7 +2,8 @@
 // (billing.ts). Two things it leaves to us (docs/billing.md "Stripe"):
 //
 // 1. Names. Stripe makes its own product and price ids, and they say nothing about a plan. STRIPE_PRODUCTS says which is
-//    which. They are turned into our own ids (`sepia_2_yearly`) at the door, so nothing behind it knows Stripe's.
+//    which. They are turned into our own ids for the web (`sepia_2_yearly_web`) at the door, so nothing behind it knows
+//    Stripe's. Never into the App Store's ids: somebody can have a plan in both, and one would hide the other.
 //
 // 2. Who sold it. With Managed Payments Stripe is the seller and files the sales tax. If a product or the account does not
 //    qualify, RevenueCat sells it as an ordinary sale "in non-managed payments mode" and says nothing, and the tax is ours:
@@ -14,7 +15,7 @@
 //
 // Kept: ids and dates of the wrong sales, for the operator (they have a tax to file for them). Never who bought.
 
-import { productId, type RevenueCatEvent, type RevenueCatSubscriber } from '@sepia/contracts'
+import { webProductId, type RevenueCatEvent, type RevenueCatSubscriber } from '@sepia/contracts'
 import { MAX_PEOPLE } from '@sepia/core'
 import type { AppStore } from '@sepia/db'
 import type { Env } from './env.ts'
@@ -38,7 +39,7 @@ export function parseStripeProducts(raw: string | undefined): StripeProducts {
 }
 
 /** Our own id for a Stripe one we know; any other id as it is. */
-const ours = (ids: StripeProducts, id: string): string => (ids.has(id) ? productId(ids.get(id)!) : id)
+const ours = (ids: StripeProducts, id: string): string => (ids.has(id) ? webProductId(ids.get(id)!) : id)
 
 /**
  * A webhook event with our own product ids. A Stripe setup that goes by price has the price in fields of its own, and the

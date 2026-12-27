@@ -643,6 +643,11 @@ export interface Household {
   seats: number
   members: HouseholdMember[]
   /**
+   * A place is free and somebody waits for one, but the plan has had its people and one replacement in the last 12 months
+   * already (`seat_year_limit`). The place opens to them a year after somebody left.
+   */
+  placeHeld?: true
+  /**
    * Dependents removed from the household whose data is still held (owner and admins only). Each can be restored or
    * deleted for good; one left alone is deleted automatically at `deleteAt`.
    */
@@ -1071,6 +1076,11 @@ export const entitlementsFor = (people: number): string[] => (people === 1 ? [EN
 export const productId = (people: number): string => `${size(people)}_yearly`
 /** The same on Google Play: a subscription for each size, each with the base plan `yearly`. */
 export const playProductId = (people: number): string => `${size(people)}:yearly`
+/**
+ * The same in Stripe, for the web. Never the App Store's id: RevenueCat keys a customer's subscriptions by product id, so
+ * somebody with both would have one hide the other. Stripe's own ids (`prod_…`) are turned into these (apps/api/src/stripe.ts).
+ */
+export const webProductId = (people: number): string => `${productId(people)}_web`
 
 export type BillingMode = 'beta' | 'live'
 /**
@@ -1119,6 +1129,22 @@ export type EntitlementStatus = 'none' | 'active' | 'cancelled' | 'billing_issue
 /** `code`: given free by an access code, for a set time. It never renews and never charges (docs/billing.md). */
 export type BillingSource = 'app_store' | 'play_store' | 'web' | 'promotional' | 'other' | 'code'
 
+/**
+ * A subscription that gives no plan now and can still charge the card. `unpaid`: its renewal was not paid, and the store
+ * goes on trying. `refunded`: the money went back and the subscription was never canceled, so it renews (Stripe only).
+ */
+export interface StillBilled {
+  why: 'unpaid' | 'refunded'
+  source: BillingSource
+}
+
+/**
+ * The longest a store goes on trying to charge for a renewal: two months at Stripe, 60 days at Apple and Google. After
+ * that a subscription nobody canceled is over.
+ * https://docs.stripe.com/billing/revenue-recovery/smart-retries, https://developer.apple.com/documentation/storekit/reducing-involuntary-subscriber-churn
+ */
+export const STORE_RETRY_MS = 62 * 86_400_000
+
 export interface BillingStatus {
   mode: BillingMode
   /** The account's own plan in effect now ('free' when none, or when it ended). */
@@ -1141,7 +1167,7 @@ export interface BillingStatus {
   sandbox: boolean
   /** Removal (letters, forms, opt-outs) is on for the profile this request acts on. */
   removal: boolean
-  /** Why removal is on: beta, self-hosted, the account's own plan, or the household owner's. */
+  /** What covers the signed-in person themselves, whichever profile is open: beta, self-hosted, their own plan, or the household owner's. */
   coveredBy: 'beta' | 'self' | 'own' | 'household' | null
   /**
    * Set only while a bigger plan from a code is on: the subscription behind it. It is billed whatever the code gives, so an
@@ -1152,6 +1178,8 @@ export interface BillingStatus {
   forSale: boolean
   /** Set while the web may not start a purchase (docs/billing.md "Who sold it"). The phones' own stores are not concerned. */
   webClosed?: true
+  /** Subscriptions beside the plan above that can still charge the card. A second purchase next to one would be charged too. Absent: none. */
+  stillBilled?: StillBilled[]
 }
 
 /**

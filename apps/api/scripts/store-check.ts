@@ -18,7 +18,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { entitlementsFor, playProductId, productId, productPlan } from '@sepia/contracts'
+import { entitlementsFor, playProductId, productId, productPlan, webProductId } from '@sepia/contracts'
 import { PLAN_SIZES, planPriceUsd } from '@sepia/core'
 import { createStripeClient, parseStripeProducts } from '../src/stripe.ts'
 
@@ -161,6 +161,9 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
       for (const p of own) if (!found.some((x) => x.product.id === p.id)) say('wrong', `${store.name}: product ${p.store_identifier} is not one we sell. Archive it (${store.product === null ? 'it is in none of our packages' : productPlan(p.store_identifier)?.period === 'monthly' ? 'no monthly plan is sold' : 'unknown id'})`)
 
       if (type === 'stripe') {
+        // RevenueCat keys what a customer has by product id: with one id in two stores, one subscription hides the other.
+        const shared = own.filter((p) => live.some((x) => x.app_id !== app.id && x.store_identifier === p.store_identifier && apps.some((a) => a.id === x.app_id && a.type !== 'stripe')))
+        for (const p of shared) say('wrong', `Stripe: product ${p.store_identifier} has the id of a product in a phone store. Give it another, such as ${webProductId(productPlan(p.store_identifier)?.people ?? 1)}: somebody who has both would look as if they had one`)
         const sold = found.filter((x) => x.type === 'stripe')
         const unnamed = sold.filter((x) => productPlan(x.product.store_identifier)?.people !== x.people)
         const line = unnamed.map((x) => `${x.product.store_identifier}=${x.people}`).join(',')

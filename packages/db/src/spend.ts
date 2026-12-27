@@ -3,6 +3,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { and, desc, eq, gte, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
+import { biggerInWindow, type PlanSize } from '@sepia/core'
 import type { Db } from './client.ts'
 import { spend } from './schema.ts'
 
@@ -68,6 +69,8 @@ export interface SpendStore {
   sharedSpend(payerId: string, since: number, kinds?: readonly string[]): Promise<{ userId: string; usd: number }[]>
   /** The total of `sharedSpend` for each of these payers (operator reports). */
   sharedTotals(payerIds: readonly string[], since: number): Promise<{ payerId: string; usd: number }[]>
+  /** For each of these plans, what it spent in the window before it was made smaller (core `limitAfterChange`). 0 when it was not. */
+  sharedBeforeChange(payers: readonly (PlanSize & { payerId: string })[], windowMs: number): Promise<number[]>
   /** Dollars spent for every profile together since a time. */
   spentByAllSince(since: number): Promise<number>
   /** Dollars per profile since a time, most expensive first. */
@@ -140,6 +143,16 @@ export function createSpendStore(db: Db, now: () => number, opts: {
       ])
       const [byKey, byId] = [new Map(paid.map((r) => [r.key, toUsd(r.n)])), new Map(own.map((r) => [r.key, toUsd(r.n)]))]
       return payerIds.map((payerId) => ({ payerId, usd: (byKey.get(opts.digest(payerId)) ?? 0) + (byId.get(payerId) ?? 0) }))
+    },
+
+    async sharedBeforeChange(payers, windowMs) {
+      return Promise.all(
+        payers.map(async (p) => {
+          if (biggerInWindow(p, windowMs, now()) === null) return 0
+          const [all, after] = await Promise.all([store.sharedTotals([p.payerId], now() - windowMs), store.sharedTotals([p.payerId], p.beforeAt!)])
+          return all[0]!.usd - after[0]!.usd
+        }),
+      )
     },
 
     async spentByAllSince(since) {

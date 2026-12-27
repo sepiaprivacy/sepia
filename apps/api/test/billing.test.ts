@@ -129,7 +129,8 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     await h.callAs(bob.token, 'POST', '/api/household/invites/accept', { token: decodeURIComponent(new URL(link).searchParams.get('token')!) })
 
     expect(await status(bob)).toMatchObject({ plan: 'free', removal: true, coveredBy: 'household' })
-    expect(await status(alice, as(sam))).toMatchObject({ plan: 'sepia', people: 4, removal: true, coveredBy: 'household' })
+    expect(await status(alice, as(sam))).toMatchObject({ plan: 'sepia', people: 4, removal: true, coveredBy: 'own' })
+    // Bob is covered by the household whichever profile is asked about, and Carol by nobody.
     expect(await status(carol)).toMatchObject({ removal: false })
   })
 

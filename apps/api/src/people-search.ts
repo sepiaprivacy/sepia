@@ -149,7 +149,7 @@ async function overSpendCap(deps: Deps, userId: string, opts: { quiet?: boolean 
  * browser service, never in an audit-only install, and never over the spend cap: the scan then reads what plain code
  * can, like the free audit, and the full scan follows when there is room.
  *
- * Asked when a scan starts and again before every search in it: a plan that ended, or a family member who was
+ * Asked when a scan starts and again before every search in it: a plan that ended, or somebody on it who was
  * removed, while the scan ran pays for no further search.
  */
 export async function scanMayUseAi(deps: Deps, userId: string, opts: { quiet?: boolean } = {}): Promise<boolean> {

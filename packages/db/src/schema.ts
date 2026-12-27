@@ -274,9 +274,11 @@ export const households = pgTable('households', {
   name: text('name').notNull(), // PII
   plan: text('plan').$type<'free' | 'sepia' | 'family'>().notNull(),
   seats: integer('seats').notNull(),
-  /** The bigger number of seats the plan had until `seats_before_at`: the shared limit still counts it for work done then (core `sizeInWindow`). */
+  /** The bigger number of seats the plan had until `seats_before_at`: the shared limit still counts it for work done then (core `limitAfterChange`). */
   seatsBefore: integer('seats_before'),
   seatsBeforeAt: ms('seats_before_at'),
+  /** When the plan was last made smaller (an end counts too). From then on places are given one by one (`seat_log.placed_at`). null: never. */
+  seatsSmallerAt: ms('seats_smaller_at'),
   createdBy: text('created_by').notNull(),
   createdAt: ms('created_at').notNull(),
 })
@@ -519,6 +521,8 @@ export const seatLog = pgTable('seat_log', {
   startedAt: ms('started_at').notNull(),
   endedAt: ms('ended_at'),
   worked: boolean('worked').notNull().default(true),
+  /** When this person last got a place on a plan that had been made smaller. It counts while it is newer than `households.seats_smaller_at`. */
+  placedAt: ms('placed_at'),
 }, (t) => [primaryKey({ columns: [t.ownerKey, t.personKey] })])
 
 // ───────────── Billing: one entitlement per account (docs/billing.md) ─────────────
@@ -551,6 +555,11 @@ export const entitlements = pgTable('entitlements', {
   lastEventAt: ms('last_event_at'),
   /** When the state was last read from the RevenueCat REST API. */
   refreshedAt: ms('refreshed_at'),
+  /**
+   * Subscriptions that give no plan and can still charge the card: a renewal the store is still trying, a web plan that was
+   * refunded and never canceled. Apart from the plan above, so a new purchase does not hide them. null: none.
+   */
+  stillBilled: jsonb('still_billed').$type<{ why: 'unpaid' | 'refunded'; source: 'app_store' | 'play_store' | 'web' | 'promotional' | 'other'; since: number; sandbox: boolean; managementUrl: string | null }[]>(),
   updatedAt: ms('updated_at').notNull(),
 }, (t) => [index('entitlements_expires').on(t.expiresAt)])
 

@@ -12,7 +12,7 @@
 //   expiry takes effect without any job running.
 // - Who gets removal (`removalAccess`): everyone while BILLING_MODE=beta and in self mode (nobody with AUDIT_ONLY); otherwise an account with
 //   its own paid plan, or an active member (adult or dependent) of a household whose owner's plan has a place for them
-//   (`coveredBy`). There is one plan, for 1 to 5 people, and the product that was bought says how many. Free accounts
+//   (`coveredBy`, `placesOf`). There is one plan, for 1 to 5 people, and the product that was bought says how many. Free accounts
 //   keep the audit: the people-search scan and the report. The answer carries how the plan is paid, which sets the
 //   pace of the work (docs/billing.md, "Pacing").
 // - A plan can also come from an access code (access-codes.ts): free, for a set time, with no store behind it. It is
@@ -22,10 +22,10 @@
 //   (`counted`): BILLING_SANDBOX, BILLING_SANDBOX_ALLOW.
 
 import { timingSafeEqual } from 'node:crypto'
-import { entitledPeople, planName, productPlan, RevenueCatSubscriber, RevenueCatWebhook, type RevenueCatSubscription, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEvent } from '@sepia/contracts'
+import { entitledPeople, planName, productPlan, RevenueCatSubscriber, RevenueCatWebhook, STORE_RETRY_MS, type RevenueCatSubscription, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEvent } from '@sepia/contracts'
 import { MAX_PEOPLE } from '@sepia/core'
 import type { SharedLimit } from '@sepia/agent'
-import type { AccessGrantRecord, AppStore, EntitlementInput, EntitlementRecord, MemberRecord } from '@sepia/db'
+import { SEAT_REPLACEMENTS, type AccessGrantRecord, type AppStore, type EntitlementInput, type EntitlementRecord, type MemberRecord, type OpenSubscription } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { listed, type Env } from './env.ts'
 import { isReviewLogin } from './review-ids.ts'
@@ -48,6 +48,8 @@ export const RENEWAL_LEEWAY_MS = 6 * 3_600_000
  * https://www.revenuecat.com/docs/web/integrations/stripe "Renewal webhooks and access on your backend"
  */
 export const WEB_RENEWAL_LEEWAY_MS = DAY
+/** Asked wherever a late renewal is waited for, in the stored state and in a read of RevenueCat alike. */
+const leewayOf = (source: BillingSource | null | undefined): number => (source === 'web' ? WEB_RENEWAL_LEEWAY_MS : RENEWAL_LEEWAY_MS)
 
 // ───────────── products and plans ─────────────
 
@@ -116,7 +118,7 @@ export const EMPTY_ENTITLEMENT: EntitlementInput = {
 export function isEntitled(e: (Pick<EntitlementInput, 'plan' | 'status' | 'expiresAt' | 'graceExpiresAt'> & { willRenew?: boolean; source?: EntitlementInput['source'] }) | null | undefined, now: number): boolean {
   if (!e || e.plan === 'free' || e.status === 'none' || e.status === 'expired' || e.status === 'refunded') return false
   if (e.expiresAt === null) return true
-  return now < Math.max(e.expiresAt + (e.status === 'active' && e.willRenew ? (e.source === 'web' ? WEB_RENEWAL_LEEWAY_MS : RENEWAL_LEEWAY_MS) : 0), e.graceExpiresAt ?? 0)
+  return now < Math.max(e.expiresAt + (e.status === 'active' && e.willRenew ? leewayOf(e.source) : 0), e.graceExpiresAt ?? 0)
 }
 
 const strip = (e: EntitlementRecord | null): EntitlementInput => {
@@ -137,6 +139,50 @@ const OFF = new Set(['CANCELLATION', 'BILLING_ISSUE', 'SUBSCRIPTION_PAUSED', 'EX
  * fallback reading; when the secret key is set, the REST reconcile that follows overwrites it.
  */
 export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEvent, now: number): EntitlementInput | null {
+  const next = planFromEvent(prev, ev, now)
+  const was = prev?.stillBilled ?? []
+  const stillBilled = openAfterEvent(prev, ev, now)
+  if (!next && JSON.stringify(stillBilled) === JSON.stringify(was)) return null
+  return { ...(next ?? { ...strip(prev), lastEventAt: ev.event_timestamp_ms ?? now }), stillBilled }
+}
+
+/** The subscriptions that can still charge after one event, whatever plan is on beside them. */
+function openAfterEvent(prev: EntitlementRecord | null, ev: RevenueCatEvent, now: number): readonly OpenSubscription[] {
+  const open = prev?.stillBilled ?? []
+  const source = sourceOf(ev.store) ?? prev?.source ?? null
+  if (!source || source === 'code') return open
+  const at = ev.event_timestamp_ms ?? now
+  const sandbox = ev.environment || ev.store ? isTest(ev.environment, ev.store) : (prev?.sandbox ?? false)
+  /** Without those of this store, all of them or those of one kind. */
+  const without = (why?: OpenSubscription['why']) => open.filter((o) => o.source !== source || o.sandbox !== sandbox || (why && o.why !== why))
+  const add = (why: OpenSubscription['why'], since: number): OpenSubscription[] => [...without(why), { why, source, since, sandbox, managementUrl: prev?.source === source ? (prev.managementUrl ?? null) : null }]
+  switch (ev.type) {
+    case 'INITIAL_PURCHASE':
+    case 'RENEWAL':
+    case 'UNCANCELLATION':
+    case 'SUBSCRIPTION_EXTENDED':
+      return without('unpaid')
+    case 'REFUND_REVERSED':
+      return without('refunded')
+    case 'CANCELLATION': {
+      if (ev.cancel_reason === 'BILLING_ERROR') return open
+      if (ev.cancel_reason !== 'CUSTOMER_SUPPORT') return without()
+      // A refund. The phones' stores end what they refund. Stripe does not: "refunds can be given without canceling a
+      // subscription". Unless it was canceled before, it still renews.
+      const canceled = prev?.source === source && prev.productId === (ev.product_id ?? null) && !prev.willRenew && prev.status !== 'billing_issue'
+      if (source !== 'web' || (canceled && !open.some((o) => o.source === source && o.why === 'refunded'))) return without()
+      return open.some((o) => o.source === source && o.why === 'refunded') ? open : add('refunded', at)
+    }
+    case 'EXPIRATION':
+      if (ev.expiration_reason === 'CUSTOMER_SUPPORT') return open
+      return ev.expiration_reason === 'BILLING_ERROR' ? add('unpaid', ev.expiration_at_ms ?? at) : without()
+    default:
+      return open
+  }
+}
+
+/** The plan after one event: `stateFromEvent` without the subscriptions beside it. */
+function planFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEvent, now: number): EntitlementInput | null {
   const stored = strip(prev)
   const at = ev.event_timestamp_ms ?? now
   const test = ev.environment || ev.store ? isTest(ev.environment, ev.store) : stored.sandbox
@@ -195,13 +241,13 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
     const plan = fromEvent ?? (base.plan !== 'free' ? { plan: base.plan, people: base.people, period: base.period } : null)
     if (!plan) return null
     // Refunded already. What follows (the operator cancels it in Stripe too) is about its renewal and brings nothing back.
-    if (base.status === 'refunded' && ev.cancel_reason !== 'CUSTOMER_SUPPORT') return { ...base, lastEventAt: at, willRenew: base.willRenew && ev.type !== 'EXPIRATION' && ev.cancel_reason !== 'UNSUBSCRIBE' }
+    if (base.status === 'refunded' && ev.cancel_reason !== 'CUSTOMER_SUPPORT') return { ...base, lastEventAt: at }
     const own = { ...base, ...common, plan: plan.plan, people: plan.people, period: plan.period ?? base.period, productId: product ?? base.productId }
     switch (ev.type) {
       case 'CANCELLATION':
-        // A refund (cancel_reason CUSTOMER_SUPPORT): RevenueCat revokes access at once. On the web it does not stop the
-        // renewal: "refunds can be given without canceling a subscription". Remembered, so that the operator is told (ops.ts).
-        if (ev.cancel_reason === 'CUSTOMER_SUPPORT') return { ...own, status: 'refunded', willRenew: own.source === 'web' && base.willRenew, pendingProductId: null, graceExpiresAt: null, expiresAt: Math.min(ev.expiration_at_ms ?? at, at) }
+        // A refund (cancel_reason CUSTOMER_SUPPORT): RevenueCat revokes access at once. That a web plan can still renew
+        // after it is kept apart (`openAfterEvent`).
+        if (ev.cancel_reason === 'CUSTOMER_SUPPORT') return { ...own, status: 'refunded', willRenew: false, pendingProductId: null, graceExpiresAt: null, expiresAt: Math.min(ev.expiration_at_ms ?? at, at) }
         return { ...own, status: ev.cancel_reason === 'BILLING_ERROR' ? 'billing_issue' : 'cancelled', willRenew: false, expiresAt: ev.expiration_at_ms ?? base.expiresAt }
       case 'BILLING_ISSUE':
         // The store keeps retrying; with a grace period the plan stays on until it ends.
@@ -229,8 +275,34 @@ interface Owned {
   graceExpiresAt: number | null
 }
 
-/** Bought on the web and refunded since: over, whatever its last day says. A period paid for later is a new one. */
-const refundedOnWeb = (s: RevenueCatSubscription | undefined): boolean => !!s?.refunded_at && sourceOf(s.store) === 'web' && ms(s.refunded_at)! >= (ms(s.purchase_date) ?? 0)
+/** Refunded since it was last paid for. A period paid for after a refund is a new one. */
+const refunded = (s: RevenueCatSubscription | undefined): boolean => !!s?.refunded_at && ms(s.refunded_at)! >= (ms(s.purchase_date) ?? 0)
+/** On the web a refund is the end, whatever the last day says. The phones' stores move that day themselves. */
+const refundedOnWeb = (s: RevenueCatSubscription | undefined): boolean => refunded(s) && sourceOf(s!.store) === 'web'
+const testSub = (s: RevenueCatSubscription | undefined): boolean => isTest(s?.is_sandbox ? 'SANDBOX' : null, s?.store)
+
+/**
+ * The subscriptions that give no plan and can still charge the card, from everything RevenueCat has about a person. One that
+ * was changed into another (people added in the middle of a year) ended by that, and is none.
+ */
+function openOf(subscriptions: RevenueCatSubscriber['subscriber']['subscriptions'], managementUrl: string | null | undefined, on: RevenueCatSubscription | undefined, now: number): OpenSubscription[] {
+  const subs = Object.values(subscriptions)
+  const bought = (s: RevenueCatSubscription) => ms(s.purchase_date) ?? 0
+  return subs.flatMap((s): OpenSubscription[] => {
+    const source = sourceOf(s.store)
+    const end = ms(s.expires_date)
+    if (s === on || !source || source === 'code' || source === 'promotional' || s.unsubscribe_detected_at) return []
+    const others = subs.filter((o) => o !== s && sourceOf(o.store) === source)
+    const about = { source, sandbox: testSub(s), managementUrl: s.management_url ?? managementUrl ?? null }
+    if (refunded(s)) {
+      const changed = end !== null && others.some((o) => Math.abs(bought(o) - end) < 10 * 60_000)
+      // It charges at the renewal, a year after it was last paid for. Long after that nothing is open any more.
+      return source !== 'web' || changed || now > bought(s) + 366 * DAY + STORE_RETRY_MS ? [] : [{ why: 'refunded', since: ms(s.refunded_at)!, ...about }]
+    }
+    if (end === null || end > now || (ms(s.grace_period_expires_date) ?? 0) > now || now >= end + STORE_RETRY_MS) return []
+    return others.some((o) => bought(o) > bought(s)) ? [] : [{ why: 'unpaid', since: end, ...about }]
+  })
+}
 
 /**
  * The product id as the webhook and the app write it. Google Play's base plan comes in a field of its own here
@@ -242,6 +314,10 @@ const productIdOf = (id: string | null | undefined, basePlan: string | null | un
 export function stateFromSubscriber(body: RevenueCatSubscriber, prev: EntitlementRecord | null, now: number): EntitlementInput {
   const { entitlements, subscriptions, management_url } = body.subscriber
   const live = (o: Owned | null) => !!o && !refundedOnWeb(o.sub) && (o.expiresAt === null || o.expiresAt > now || (o.graceExpiresAt ?? 0) > now)
+  /** Its time is just up, it is set to renew, and nobody said it ended: the renewal is on its way (`leewayOf`). */
+  const renewing = (o: Owned | null) =>
+    !!o?.sub && !live(o) && !o.sub.unsubscribe_detected_at && !refunded(o.sub) && !o.sub.billing_issues_detected_at && prev?.status === 'active' && prev.productId === o.productId && o.expiresAt !== null && now < o.expiresAt + leewayOf(sourceOf(o.sub.store))
+  const inEffect = (o: Owned | null) => live(o) || renewing(o)
   // Every product grants `sepia`, and one for several people `sepia_<people>` too: the biggest one in effect is the plan.
   const all = Object.entries(entitlements)
     .flatMap(([name, e]): Owned[] => {
@@ -253,24 +329,25 @@ export function stateFromSubscriber(body: RevenueCatSubscriber, prev: Entitlemen
     })
     .sort((a, b) => b.people - a.people)
   // With nothing in effect: the most recent one, to show what ended and when.
-  let own: Owned | null = all.find(live) ?? [...all].sort((a, b) => (b.expiresAt ?? 0) - (a.expiresAt ?? 0))[0] ?? null
-  if (own?.sub && isTest(own.sub.is_sandbox ? 'SANDBOX' : null, own.sub.store)) {
-    // An entitlement names one product, and here it is a test purchase. A plan really bought beside it goes first.
-    const real = Object.entries(subscriptions).flatMap(([id, sub]): Owned[] => {
+  let own: Owned | null = all.find(inEffect) ?? [...all].sort((a, b) => (b.expiresAt ?? 0) - (a.expiresAt ?? 0))[0] ?? null
+  if (own && (!inEffect(own) || testSub(own.sub))) {
+    // An entitlement names one product, and here that one is over, refunded or a test purchase. A plan that runs beside it,
+    // in another store, goes first; a real one before a test.
+    const beside = Object.entries(subscriptions).flatMap(([id, sub]): Owned[] => {
       const productId = productIdOf(id, sub.product_plan_identifier)
       const plan = productPlan(productId)
-      return plan && !sub.refunded_at && !isTest(sub.is_sandbox ? 'SANDBOX' : null, sub.store) ? [{ ...plan, productId, sub, expiresAt: ms(sub.expires_date), graceExpiresAt: ms(sub.grace_period_expires_date) }] : []
+      return plan && sub !== own!.sub && sub.expires_date && !refunded(sub) ? [{ ...plan, productId, sub, expiresAt: ms(sub.expires_date), graceExpiresAt: ms(sub.grace_period_expires_date) }] : []
     })
-    own = real.filter(live).sort((a, b) => b.people - a.people)[0] ?? own
+    const best = beside.filter(inEffect).sort((a, b) => Number(testSub(a.sub)) - Number(testSub(b.sub)) || b.people - a.people)[0]
+    if (best && (!inEffect(own) || !testSub(best.sub))) own = best
   }
   const refreshed = { refreshedAt: now, managementUrl: own?.sub?.management_url ?? management_url ?? null, lastEventAt: prev?.lastEventAt ?? null }
-  if (!own) return { ...EMPTY_ENTITLEMENT, ...refreshed }
+  const stillBilled = openOf(subscriptions, management_url, inEffect(own) ? own!.sub : undefined, now)
+  if (!own) return { ...EMPTY_ENTITLEMENT, ...refreshed, stillBilled }
   const { sub, productId, expiresAt } = own
-  const stopped = !!sub?.unsubscribe_detected_at || !!sub?.refunded_at
-  // Its time is just up, it is set to renew, and nobody said it ended: the renewal is on its way (RENEWAL_LEEWAY_MS).
-  const renewing = !live(own) && !!sub && !stopped && !sub.billing_issues_detected_at && prev?.status === 'active' && prev.productId === productId && expiresAt !== null && now < expiresAt + RENEWAL_LEEWAY_MS
-  const on = live(own) || renewing
-  const status: EntitlementInput['status'] = !on ? (sub?.refunded_at ? 'refunded' : 'expired') : sub?.billing_issues_detected_at ? 'billing_issue' : sub?.unsubscribe_detected_at ? 'cancelled' : 'active'
+  const stopped = !!sub?.unsubscribe_detected_at || refunded(sub)
+  const on = inEffect(own)
+  const status: EntitlementInput['status'] = !on ? (refunded(sub) ? 'refunded' : 'expired') : sub?.billing_issues_detected_at ? 'billing_issue' : sub?.unsubscribe_detected_at ? 'cancelled' : 'active'
   return {
     ...refreshed,
     plan: 'sepia',
@@ -282,9 +359,9 @@ export function stateFromSubscriber(body: RevenueCatSubscriber, prev: Entitlemen
     pendingProductId: prev?.productId === productId ? (prev?.pendingProductId ?? null) : null,
     expiresAt,
     graceExpiresAt: own.graceExpiresAt,
-    // A web plan that was refunded and not canceled still charges the card in a year (see `stateFromEvent`).
-    willRenew: (on && expiresAt !== null && !!sub && !stopped) || (!on && refundedOnWeb(sub) && !sub!.unsubscribe_detected_at),
-    sandbox: isTest(sub?.is_sandbox ? 'SANDBOX' : null, sub?.store),
+    willRenew: on && expiresAt !== null && !!sub && !stopped,
+    sandbox: testSub(sub),
+    stillBilled,
   }
 }
 
@@ -370,40 +447,76 @@ export async function removalAccess(deps: BillingDeps, profileId: string, now = 
     const owner = people.find((x) => x.role === 'owner')
     if (owner && owner.profileId !== profileId) {
       const e = await entitlementOf(deps, owner.profileId, now)
-      // With a place for everybody there is no need to work out who has one.
-      if (isEntitled(e, now) && (people.length <= e!.people || (await coveredOf(deps, people, e!.people, now)).includes(profileId))) return { removal: true, coveredBy: 'household', period: e!.period }
+      if (isEntitled(e, now) && ((await everybodyFits(deps, people, e!.people)) || (await placesOf(deps, people, e!.people, now)).covered.includes(profileId))) return { removal: true, coveredBy: 'household', period: e!.period }
     }
   }
   return { removal: false, coveredBy: null, period: null }
 }
 
+/** How many people the plan covers that belongs to the owner of this person's household. 0: none is on. */
+export async function householdPeople(deps: BillingDeps, profileId: string, now = Date.now()): Promise<number> {
+  const m = await deps.store.membershipOf(profileId)
+  const owner = m?.status === 'active' ? (await deps.store.listMembers(m.householdId)).find((x) => x.role === 'owner') : undefined
+  const e = owner ? await entitlementOf(deps, owner.profileId, now) : null
+  return isEntitled(e, now) ? e!.people : 0
+}
+
+/** A place for everybody, and no count of who had one: then there is no need to work out who has one. */
+const everybodyFits = async (deps: BillingDeps, people: readonly MemberRecord[], places: number): Promise<boolean> => people.length <= places && (await deps.store.getHousehold(people[0]!.householdId))?.seatsSmallerAt == null
+
+const coveredOf = async (deps: BillingDeps, people: readonly MemberRecord[], places: number, now: number): Promise<string[]> => (await placesOf(deps, people, places, now)).covered
+
 /**
  * Whom a household's plan covers, by profile id: the owner first, then the others in the order they were added, until the
  * places are taken. There can be more people than places after the plan was made smaller. Nobody is removed then: whoever
- * has no place is on hold, and gets one as soon as somebody ahead of them leaves or the plan grows. An adult with a plan of
+ * has no place is on hold, and gets one when somebody ahead of them leaves or the plan grows. An adult with a plan of
  * their own needs no place. `people`: the active members.
+ *
+ * Moving up counts like adding somebody: a plan covers its people and `SEAT_REPLACEMENTS` more in 12 months, counted from the
+ * change of size. Without that, a plan for two could serve five people in turn, by removing them one after the other.
+ * `held`: a place is free and nobody may have it yet for that reason.
  */
-async function coveredOf(deps: BillingDeps, people: readonly MemberRecord[], places: number, now: number): Promise<string[]> {
+async function placesOf(deps: BillingDeps, people: readonly MemberRecord[], places: number, now: number): Promise<{ covered: string[]; held: boolean }> {
   // Dependents have no login, so they never have a plan of their own.
   const ownPlan = async (x: MemberRecord) => x.role !== 'owner' && x.kind === 'adult' && isEntitled(await entitlementOf(deps, x.profileId, now), now)
   const need = (await Promise.all(people.map(async (x) => ((await ownPlan(x)) ? null : x)))).filter((x) => x !== null)
   const first = (x: MemberRecord) => (x.role === 'owner' ? 0 : 1)
-  return need
-    .sort((a, b) => first(a) - first(b) || a.createdAt - b.createdAt || (a.profileId < b.profileId ? -1 : 1))
-    .slice(0, places)
-    .map((x) => x.profileId)
+  const line = need.sort((a, b) => first(a) - first(b) || a.createdAt - b.createdAt || (a.profileId < b.profileId ? -1 : 1))
+  const log = people.length ? await deps.store.placesGiven(people[0]!.householdId, people.map((x) => x.profileId)) : null
+  if (!log) return { covered: line.slice(0, places).map((x) => x.profileId), held: false }
+  const had = new Set(log.given)
+  let left = places + SEAT_REPLACEMENTS - log.gone - had.size
+  const covered: string[] = []
+  const fresh: MemberRecord[] = []
+  let passed = false
+  for (const x of line) {
+    if (covered.length === places) break
+    if (!had.has(x.profileId)) {
+      // The owner always has a place: it is their plan.
+      if (left <= 0 && x.role !== 'owner') {
+        passed = true
+        continue
+      }
+      left--
+      fresh.push(x)
+    }
+    covered.push(x.profileId)
+  }
+  if (fresh.length) await deps.store.givePlaces(people[0]!.householdId, fresh)
+  return { covered, held: passed && covered.length < places }
 }
 
-/** The active members of a household who have no place on the owner's plan. Empty while no plan is on: then nobody has one. */
-export async function withoutPlace(deps: BillingDeps, members: readonly MemberRecord[], now = Date.now()): Promise<Set<string>> {
+/** The active members of a household who have no place on the owner's plan. Nobody while no plan is on: then there are no places. `held`: see `placesOf`. */
+export async function withoutPlace(deps: BillingDeps, members: readonly MemberRecord[], now = Date.now()): Promise<{ ids: Set<string>; held: boolean }> {
+  const none = { ids: new Set<string>(), held: false }
   const people = members.filter((x) => x.status === 'active')
   const owner = people.find((x) => x.role === 'owner')
-  if (!owner || deps.env.mode === 'self' || deps.env.billingMode === 'beta') return new Set()
+  if (!owner || deps.env.mode === 'self' || deps.env.billingMode === 'beta') return none
   const e = await entitlementOf(deps, owner.profileId, now)
-  if (!isEntitled(e, now) || people.length <= e!.people) return new Set()
-  const covered = new Set(await coveredOf(deps, people, e!.people, now))
-  const out = await Promise.all(people.map(async (x) => (covered.has(x.profileId) || (await removalAccess(deps, x.profileId, now)).removal ? null : x.profileId)))
-  return new Set(out.filter((id) => id !== null))
+  if (!isEntitled(e, now) || (await everybodyFits(deps, people, e!.people))) return none
+  const { covered, held } = await placesOf(deps, people, e!.people, now)
+  const out = await Promise.all(people.map(async (x) => (covered.includes(x.profileId) || (await removalAccess(deps, x.profileId, now)).removal ? null : x.profileId)))
+  return { ids: new Set(out.filter((id) => id !== null)), held }
 }
 
 /**
@@ -443,8 +556,12 @@ export const plansForSale = (env: Pick<Env, 'mode' | 'revenuecatSecretKey' | 're
 
 export async function billingStatus(deps: Deps, userId: string, profileId: string, now = Date.now()): Promise<BillingStatus> {
   const [bought, grants] = await Promise.all([deps.store.getEntitlement(userId), deps.store.listAccessGrants(userId)])
+  // Removal is about the open profile. What covers somebody is about themselves: the owner of a plan is not "covered by the
+  // household" because a child's profile is open, and has to be able to add people then too.
   const access = await removalAccess(deps, profileId, now)
+  const mine = profileId === userId ? access : await removalAccess(deps, userId, now)
   const real = await counted(deps, userId, bought)
+  const open = (await Promise.all(openNow(bought, now).map((o) => counted(deps, userId, o)))).filter((o) => o !== null)
   const live = pickEntitlement(real, grants, now)
   const on = isEntitled(live, now)
   // With nothing on, what is shown is what ended. A test purchase that does not count here is still shown as one.
@@ -467,16 +584,33 @@ export async function billingStatus(deps: Deps, userId: string, profileId: strin
     managementUrl: bought?.managementUrl ?? null,
     sandbox: e?.sandbox ?? false,
     removal: access.removal,
-    coveredBy: access.coveredBy,
+    coveredBy: mine.coveredBy,
     ...(on && live?.source === 'code' && real && isEntitled(real, now) ? { bought: { plan: real.plan as PaidPlan, people: real.people, period: real.period, status: real.status, source: real.source, expiresAt: real.expiresAt, willRenew: real.willRenew } } : {}),
     forSale: plansForSale(deps.env),
     ...(plansForSale(deps.env) && (await webClosed(deps)) ? { webClosed: true as const } : {}),
+    ...(open.length ? { stillBilled: open.map(({ why, source }) => ({ why, source })) } : {}),
   }
+}
+
+/**
+ * The subscriptions of an account that can still charge and give no plan at `now`: what the last read or event left on
+ * record, and the plan in the record itself when its time ran out since and nobody said that it was canceled.
+ */
+function openNow(e: EntitlementInput | null, now: number): readonly OpenSubscription[] {
+  const known = (e?.stillBilled ?? []).filter((o) => o.why === 'refunded' || now < o.since + STORE_RETRY_MS)
+  if (!e || !e.source || e.source === 'code' || e.source === 'promotional' || e.expiresAt === null || isEntitled(e, now)) return known
+  const { source, expiresAt, sandbox, managementUrl } = e
+  const tried = (e.status === 'active' && e.willRenew) || e.status === 'billing_issue'
+  if (!tried || now >= expiresAt + STORE_RETRY_MS || known.some((o) => o.source === source && o.why === 'unpaid')) return known
+  return [...known, { why: 'unpaid', source, since: expiresAt, sandbox, managementUrl }]
 }
 
 // ───────────── applying a new state ─────────────
 
 const STORE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'your Sepia billing page', promotional: 'Sepia', code: 'Sepia', other: 'the store you bought it in' }
+
+/** "in the App Store", "on your Sepia billing page". */
+const storeAt = (s: BillingSource): string => `${s === 'web' ? 'on' : 'in'} ${STORE_NAME[s]}`
 
 const CANCEL_WHERE: Record<BillingSource, string> = {
   app_store: 'It was bought in the App Store and renews there until you cancel it. On your iPhone: Settings, your name, Subscriptions.',
@@ -490,13 +624,21 @@ const CANCEL_WHERE: Record<BillingSource, string> = {
 /**
  * Deleting an account deletes our record of the plan, not the subscription: Apple, Google and Stripe keep charging
  * until it is cancelled with them, and Sepia cannot do that for the person. When a subscription is still renewing,
- * this is what to tell them. Null when nothing will be charged again.
+ * this is what to tell them. Null when nothing will be charged again. It names every one there is: the plan that is on, one
+ * whose renewal is still being tried, and one that was refunded and never canceled.
  */
-export function subscriptionNotice(e: EntitlementInput | null, now: number): { store: BillingSource; managementUrl: string | null; message: string } | null {
-  // One that was refunded and still renews counts too: it is charged again all the same.
-  if (!e || (!isEntitled(e, now) && e.status !== 'refunded') || !e.willRenew || e.source === 'promotional') return null
-  const store = e.source ?? 'other'
-  return { store, managementUrl: e.managementUrl, message: `Deleting your Sepia account does not cancel your subscription. ${CANCEL_WHERE[store]}${e.managementUrl ? ` You can also manage it here: ${e.managementUrl}` : ''}` }
+export function subscriptionNotice(e: EntitlementInput | null, now: number): { store: BillingSource; managementUrl: string | null; message: string; /** The plan that is on renews. false: only one that gives nothing now can be charged. */ renews: boolean } | null {
+  if (!e) return null
+  const at = (store: BillingSource, url: string | null) => `${CANCEL_WHERE[store]}${url ? ` You can also manage it here: ${url}` : ''}`
+  const all: { store: BillingSource; url: string | null; text: string }[] = openNow(e, now).map((o) => ({
+    store: o.source,
+    url: o.managementUrl,
+    text: `${o.why === 'refunded' ? 'A plan of yours was refunded, and its subscription is not canceled, so your card would be charged for it again.' : 'A payment for a plan of yours did not go through, and it is still being tried.'} ${at(o.source, o.managementUrl)}`,
+  }))
+  const renews = isEntitled(e, now) && e.willRenew && e.source !== 'promotional'
+  if (renews) all.unshift({ store: e.source ?? 'other', url: e.managementUrl, text: at(e.source ?? 'other', e.managementUrl) })
+  if (!all.length) return null
+  return { store: all[0]!.store, managementUrl: all.find((x) => x.url)?.url ?? null, renews, message: `Deleting your Sepia account does not cancel ${all.length > 1 ? 'your subscriptions' : 'your subscription'}. ${all.map((x) => x.text).join(' ')}` }
 }
 
 /** Profiles a plan covers: the account itself, and in a household it owns as many others as the plan has places for. */
@@ -555,7 +697,7 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
     // Only what is true now: before the first letters are approved, or while letters are held, the agent sends nothing.
     const working = billed && c?.firstLettersApprovedAt != null && c.status === 'active' && !(await deps.outbound.paused())
     // The plan was made smaller than the household. Nobody is removed, so the owner has to hear who is left out.
-    const left = m?.role === 'owner' ? (await withoutPlace(deps, await deps.store.listMembers(m.householdId), now)).size : 0
+    const left = m?.role === 'owner' ? (await withoutPlace(deps, await deps.store.listMembers(m.householdId), now)).ids.size : 0
     const out = billed && left ? ` ${left === 1 ? 'One person' : `${left} people`} in your household ${left === 1 ? 'has' : 'have'} no place on it, and nothing new is sent for them. The People page shows who. There you can remove somebody, or add people to your plan.` : ''
     const free = live.source === 'code' && live.expiresAt ? ` It is free until ${dayOf(live.expiresAt)}. It does not renew, and nothing is charged for it.` : ''
     await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_started', ref: null, summary: `${planName(live.people)} is on.${out}${free}${working ? ' Your agent is removing your data.' : ''}`, data })
@@ -571,14 +713,18 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
   // A failed payment is not an end yet: the store says so with an EXPIRATION. RevenueCat sends the two notices of a
   // failed payment at the same moment, and the one that brings the grace period can be the second.
   if (before.ran && !is && live?.status !== 'billing_issue' && !(await endAnnounced(deps, userId))) {
-    const what = moved ? 'Your plan was moved to another Sepia account.' : live?.status === 'refunded' ? 'Your plan was refunded and has ended.' : live?.source === 'code' ? 'Your free plan has ended.' : 'Your plan has ended.'
+    // Its renewal was not paid, and the store goes on trying: another purchase would be charged beside it.
+    const tried = !moved && live ? openNow(live, now).find((o) => o.why === 'unpaid' && o.source === live.source) : undefined
+    const what = moved ? 'Your plan was moved to another Sepia account.' : tried ? 'Your plan has stopped, because its renewal has not been paid.' : live?.status === 'refunded' ? 'Your plan was refunded and has ended.' : live?.source === 'code' ? 'Your free plan has ended.' : 'Your plan has ended.'
     await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_ended', ref: null, summary: billed ? `${what} Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.` : what, data })
     // `?code`: an address with it stays in the browser on an iPhone, where the app has no field for one (deploy/Caddyfile).
     const next = moved
       ? 'A plan covers one Sepia account at a time. It moves when somebody chooses Restore purchases, or buys a plan, in another Sepia account on a phone with the same Apple or Google account. To bring it back, sign in to this account on that phone and choose Restore purchases under Your plan.'
-      : plansForSale(deps.env)
-        ? `To carry on with removal, choose a plan in the app: ${deps.env.appUrl}`
-        : `Plans cannot be bought yet. If you have another code, enter it here to carry on with removal: ${deps.env.appUrl}/plan?code=`
+      : tried
+        ? `The payment is still being tried. Update your card ${storeAt(tried.source)}${tried.managementUrl ? ` (${tried.managementUrl})` : ''}, and the plan goes on by itself. Do not buy another one: both would be charged. If you do not want the plan any more, cancel it there.`
+        : plansForSale(deps.env)
+          ? `To carry on with removal, choose a plan in the app: ${deps.env.appUrl}`
+          : `Plans cannot be bought yet. If you have another code, enter it here to carry on with removal: ${deps.env.appUrl}/plan?code=`
     await billingEmail(
       deps,
       userId,
@@ -621,7 +767,7 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
   if (saved.status === 'billing_issue' && prev?.status !== 'billing_issue') {
     const until = Math.max(saved.expiresAt ?? 0, saved.graceExpiresAt ?? 0)
     // The email carries the address, also for a plan bought on the web: the phone apps may not link there and point to it.
-    const fix = `Update it in ${STORE_NAME[saved.source ?? 'other']}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
+    const fix = `Update it ${storeAt(saved.source ?? 'other')}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
     await add(`A payment for your plan failed. ${fix}`, 'plan_billing_issue')
     await billingEmail(deps, userId, 'A payment for your plan with Sepia Privacy failed', `We could not take the payment for your plan with Sepia Privacy. ${fix}${saved.managementUrl ? ` Here: ${saved.managementUrl}` : ''}\n\nIf the payment does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.`)
   } else if (saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
@@ -676,7 +822,7 @@ export async function expireLapsed(deps: Deps, now = Date.now()): Promise<number
       const prev = await deps.store.getEntitlement(userId)
       // The day is the slack here, so the hours a renewal may be late are not added to it (RENEWAL_LEEWAY_MS).
       if (!prev || isEntitled({ ...prev, willRenew: false }, now - DAY)) return
-      await applyEntitlement(deps, userId, prev, { ...strip(prev), status: 'expired', willRenew: false }, now)
+      await applyEntitlement(deps, userId, prev, { ...strip(prev), status: 'expired', willRenew: false, stillBilled: openNow(prev, now) }, now)
       n++
     })
   }
@@ -785,7 +931,7 @@ async function movedAway(deps: Deps, userId: string, ev: RevenueCatEvent, at: nu
   if (!prev || !isEntitled(prev, now) || (prev.lastEventAt !== null && at < prev.lastEventAt)) return
   if (ev.store && sourceOf(ev.store) !== prev.source) return
   if (ev.environment && isTest(ev.environment, ev.store) !== prev.sandbox) return
-  await applyEntitlement(deps, userId, prev, { ...strip(prev), status: 'expired', willRenew: false, pendingProductId: null, expiresAt: Math.min(at, now), graceExpiresAt: null, lastEventAt: at }, now, true)
+  await applyEntitlement(deps, userId, prev, { ...strip(prev), status: 'expired', willRenew: false, pendingProductId: null, expiresAt: Math.min(at, now), graceExpiresAt: null, lastEventAt: at, stillBilled: (prev.stillBilled ?? []).filter((o) => o.source !== prev.source) }, now, true)
 }
 
 /** Constant-time comparison of the Authorization header with REVENUECAT_WEBHOOK_AUTH. */

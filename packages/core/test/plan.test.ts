@@ -2,7 +2,7 @@
 // enforced in apps/api; here only that the pieces fit together.
 
 import { describe, expect, it } from 'vitest'
-import { FAMILY_PEOPLE, MAX_PEOPLE, peopleOf, PLAN_NUMBERS, PLAN_SIZES, planPriceUsd, sharedLimitUsd, sizeInWindow } from '../src/index.ts'
+import { FAMILY_PEOPLE, MAX_PEOPLE, peopleOf, PLAN_NUMBERS, PLAN_SIZES, planPriceUsd, sharedLimitUsd, biggerInWindow, limitAfterChange } from '../src/index.ts'
 
 describe('the plan', () => {
   it('is sold for one to five people, each added person at the same price', () => {
@@ -22,10 +22,16 @@ describe('the plan', () => {
     expect(FAMILY_PEOPLE).toBeLessThanOrEqual(MAX_PEOPLE)
   })
 
-  it('looks at the bigger size for as long as work from then is in the window', () => {
+  it('a smaller plan has its own limit, and only what the bigger one paid for comes on top', () => {
     const smaller = { people: 2, peopleBefore: 5, beforeAt: 1000 }
-    expect(sizeInWindow(smaller, 100, 1050)).toBe(5)
-    expect(sizeInWindow(smaller, 100, 1100)).toBe(2)
-    expect(sizeInWindow({ people: 3 }, 100, 1050)).toBe(3)
+    expect(biggerInWindow(smaller, 100, 1050)).toBe(5)
+    expect(biggerInWindow(smaller, 100, 1100)).toBeNull()
+    expect(biggerInWindow({ people: 3 }, 100, 1050)).toBeNull()
+    expect(biggerInWindow({ people: 4, peopleBefore: 3, beforeAt: 1000 }, 100, 1050)).toBeNull() // grew again
+    const year = (people: number) => sharedLimitUsd(25, 15, people)
+    const at = (spentBefore: number, now = 1050) => limitAfterChange(year, smaller, 100, now, spentBefore)
+    expect([at(0), at(10), at(45), at(80)]).toEqual([40, 50, 85, 85]) // never more than the plan for five had
+    expect(at(80, 1100)).toBe(40)
+    expect(limitAfterChange(year, { people: 3 }, 100, 1050, 80)).toBe(55)
   })
 })
