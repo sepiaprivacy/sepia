@@ -14,6 +14,8 @@ const ms = (name: string) => bigint(name, { mode: 'number' })
 
 export const customers = pgTable('customers', {
   userId: text('user_id').primaryKey(),
+  /** A short number the admin panel shows in place of anything personal. Counted up by the database, never used again. */
+  number: integer('number').generatedByDefaultAsIdentity(),
   legalName: text('legal_name'), // PII
   jurisdiction: text('jurisdiction'),
   city: text('city'), // PII
@@ -58,7 +60,7 @@ export const customers = pgTable('customers', {
   lastAgentRunAt: ms('last_agent_run_at'),
   nextAgentRunAt: ms('next_agent_run_at'),
   createdAt: ms('created_at').notNull(),
-}, (t) => [uniqueIndex('customers_mailbox').on(t.mailbox)])
+}, (t) => [uniqueIndex('customers_mailbox').on(t.mailbox), uniqueIndex('customers_number').on(t.number)])
 
 export const requests = pgTable('requests', {
   ref: text('ref').primaryKey(),
@@ -796,3 +798,45 @@ export const profileViewLinks = pgTable('profile_view_links', {
   /** The person asked, through the link, for everything to stop. */
   stoppedAt: ms('stopped_at'),
 }, (t) => [index('profile_view_links_user').on(t.userId)])
+
+// ───────────── The admin panel (docs/admin.md) ─────────────
+
+/**
+ * Who of the people who run the service opened which customer, saw which address and did what in the admin panel. Permanent: a
+ * trigger refuses every change and every deletion. A customer is only a number here, which leads nowhere once the account is
+ * deleted.
+ */
+export const adminLog = pgTable('admin_log', {
+  id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+  at: ms('at').notNull(),
+  /** The employee's address. */
+  who: text('who').notNull(), // encrypted
+  action: text('action').notNull(),
+  customerNumber: integer('customer_number'),
+  site: text('site'),
+  reason: text('reason'), // encrypted: typed by hand
+  outcome: text('outcome').notNull(),
+}, (t) => [index('admin_log_at').on(t.at)])
+
+/** The latest look at each people-search site's own public page (docs/admin.md "Site checks"). About sites only: no customer. */
+export const siteChecks = pgTable('site_checks', {
+  siteId: text('site_id').primaryKey(),
+  at: ms('at').notNull(),
+  result: text('result').notNull(),
+  reason: text('reason'),
+  /** The newest result that says something about the site: any but `our_error`. */
+  siteResult: text('site_result'),
+  siteReason: text('site_reason'),
+  /** When that was. The picture is of this look. */
+  siteAt: ms('site_at'),
+  lastGoodAt: ms('last_good_at'),
+  lastChangeAt: ms('last_change_at'),
+  failedInARow: integer('failed_in_a_row').notNull().default(0),
+  /** The first of those. */
+  failingSince: ms('failing_since'),
+  /** When a site that worked had failed twice in a row, until it works again. */
+  stoppedAt: ms('stopped_at'),
+  /** When it last worked again after that. */
+  backAt: ms('back_at'),
+  screenshotKey: text('screenshot_key'),
+})

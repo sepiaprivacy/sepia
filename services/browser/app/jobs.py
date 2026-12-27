@@ -17,7 +17,7 @@ from typing import Literal, TypeVar
 from urllib.parse import urlparse
 
 from .config import DEFAULT_PERSON_WAIT_SECONDS
-from .models import FillRequest, FillResult, SearchRequest, SearchResult
+from .models import CheckRequest, CheckResult, FillRequest, FillResult, SearchRequest, SearchResult
 from .waits import start_person_wait
 
 log = logging.getLogger('sepia.browser.jobs')
@@ -129,6 +129,17 @@ class JobQueue:
 			return SearchResult(outcome='failed', candidates=[], finalUrl=None, screenshot=None, notes=f'Job abandoned after {req.timeoutSeconds + HARD_CAP_GRACE}s.', steps=0, model=req.model or '', seconds=seconds)
 
 		# Search URLs carry the person's name: log the host only.
+		return await self._run(lambda: runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
+
+	async def submit_check(self, req: CheckRequest, runner: Callable[[CheckRequest], Awaitable[CheckResult]]) -> CheckResult:
+		"""Our own look at a site gives way to every job done for a customer: it never waits in the queue, where it would take the
+		next free browser ahead of them. Turned away, it stays due and is asked for again later."""
+		if self.running or self.waiting:
+			raise QueueFull()
+
+		def abandoned(seconds: float, _pressed: bool) -> CheckResult:
+			return CheckResult(result='our_error', reason='abandoned', seconds=seconds)
+
 		return await self._run(lambda: runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
 
 	async def _run(self, job: Callable[[], Awaitable[T]], timeout: int, label: str, abandoned: Callable[[float, bool], T]) -> T:

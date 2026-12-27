@@ -219,6 +219,14 @@ an access code; self-hosted: no plans), `/people-search` (the audit with listing
 `/email-confirmed` (where a confirmation link lands), `/shared?token=` (no sign-in: what an adult who is managed sees,
 with a stop button), `/your-information`.
 
+**The admin panel** (`/admin`, web only, [docs/admin.md](../../docs/admin.md)) is in `src/admin`. `Entry.web.tsx` is its door: it asks the server and
+shows the "not here" page to everybody else. The rest (`Panel.tsx` and what it imports) is a file of its own that only staff
+download, so nothing outside `src/admin` may import from it (`test/admin-app.test.ts` in the root). It runs in browsers only and uses real tables and
+links, with the app's colours, type and buttons (`style.ts`, `parts.tsx`). Its fixtures are in `mock.ts`: open
+`http://localhost:8081/admin` in mock mode, with `?admin=no` or `?admin=again` for somebody who may not come in. Opening a customer
+is a line in the permanent log, so that page is asked for once and never by itself again. What a try left behind (proof) goes into
+`SiteProof.tsx`.
+
 Also `/register`, `/sign-in`, `/invite`, `/people`, `/pricing`, `/delete-account`, `/goodbye` and `/auth/callback`.
 
 ## Your data (export and deletion)

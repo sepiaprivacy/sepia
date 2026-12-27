@@ -196,3 +196,45 @@ class SearchResult(BaseModel):
 	costUsd: float | None = None
 	promptTokens: int = 0
 	completionTokens: int = 0
+
+
+# ───────────── POST /check ─────────────
+
+CheckVerdict = Literal['works', 'unreadable', 'human_check', 'turned_away', 'our_error']
+# Why, as a fixed word. our_error: bad_address, browser_error, network, abandoned. turned_away: refused. human_check:
+# check_page. The rest are unreadable.
+CheckReason = Literal['no_form', 'page_gone', 'server_error', 'not_reached', 'moved', 'timeout', 'check_page', 'refused', 'bad_address', 'browser_error', 'network', 'abandoned']
+
+
+class CheckRequest(BaseModel):
+	"""One look at a site's own public search page. Nothing else is accepted, and the address may not carry a query, so
+	there is no place for anybody's details. Mirrors SiteVisitRequest in packages/contracts/src/site-check.ts."""
+
+	model_config = ConfigDict(extra='forbid')
+
+	url: str = Field(max_length=300)
+	domains: list[str] = Field(min_length=1, max_length=10)
+	timeoutSeconds: int = Field(default=120, ge=30, le=300)
+	cloudCredentials: CloudCredentials | None = None
+
+	@field_validator('url')
+	@classmethod
+	def _page_address(cls, v: str) -> str:
+		if any(c in v for c in '?#{}@') or '%7b' in v.lower():
+			raise ValueError('url must be the plain address of a public page')
+		return _http_url(v)
+
+	@field_validator('domains')
+	@classmethod
+	def _domains(cls, v: list[str]) -> list[str]:
+		return [d.strip().lower() for d in v]
+
+
+class CheckResult(BaseModel):
+	result: CheckVerdict
+	reason: CheckReason | None = None
+	status: int | None = None
+	"""The HTTP status of the page, when the browser says."""
+	screenshot: str | None = None
+	"""PNG, base64."""
+	seconds: float

@@ -19,6 +19,7 @@
 //   billing-tick        daily cron: reconcile paid accounts about to expire or not read for a week
 //   marketing-tick      hourly cron, only with MARKETING_AUTOMATIONS=on: the lifecycle email (marketing-campaigns.ts)
 //   ops-check           every 10 minutes: the operator's health check and alert email (ops.ts)
+//   site-check          every 10 minutes, only with SITE_CHECKS: one look at one site's own search page, if one is due (site-checks.ts)
 //   retention           daily cron: delete what is no longer needed (retention.ts, docs/retention.md)
 //   updates-tick        every 10 minutes: progress email and alerts, each person's in their own waking hours (notices.ts)
 //   account-tick        daily cron: removed dependents past their 30 days, orphan sweep (account-tick.ts)
@@ -28,13 +29,14 @@ import { PgBoss } from 'pg-boss'
 import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
-export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', retention: 'retention', accountTick: 'account-tick', updates: 'updates-tick', sweep: 'orphan-sweep' } as const
+export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', siteCheck: 'site-check', retention: 'retention', accountTick: 'account-tick', updates: 'updates-tick', sweep: 'orphan-sweep' } as const
 export const TICK_CRON = '0 15 * * *' // daily, 15:00 UTC (morning in the US)
 export const PS_TICK_CRON = '0 9 * * *' // daily, 09:00 UTC (night in the US: quiet hours for the sites)
 export const POLL_CRON = '* * * * *'
 export const BILLING_TICK_CRON = '30 8 * * *' // daily, 08:30 UTC
 export const MARKETING_TICK_CRON = '40 * * * *' // hourly: the lifecycle email (MARKETING_AUTOMATIONS=on only)
 export const OPS_CHECK_CRON = '*/10 * * * *'
+export const SITE_CHECK_CRON = '3-59/10 * * * *' // one site each time, so about 50 sites are spread over the first third of a day
 export const UPDATES_CRON = '5-59/10 * * * *'
 export const RETENTION_CRON = '20 7 * * *' // daily, 07:20 UTC
 
@@ -70,6 +72,8 @@ export interface JobHandlers {
   marketingTick?(): Promise<void>
   /** The operator's health check (ops.ts). */
   opsCheck?(): Promise<void>
+  /** Look at the next people-search site that is due (site-checks.ts). Given only with SITE_CHECKS. */
+  siteCheck?(): Promise<void>
   /** The daily retention run (retention.ts). */
   retention?(): Promise<void>
   /** Progress email and alerts that are due now (notices.ts). */
@@ -140,6 +144,8 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       await boss.createQueue(QUEUES.marketing, { policy: 'singleton', retryLimit: 0, expireInSeconds: 30 * 60 })
       // Not retried: the next run is minutes (ops) or a day (retention) away and does the same work.
       await boss.createQueue(QUEUES.ops, { policy: 'singleton', retryLimit: 0, expireInSeconds: 5 * 60 })
+      // The time limit covers the visit and everything around it.
+      await boss.createQueue(QUEUES.siteCheck, { policy: 'singleton', retryLimit: 0, expireInSeconds: 15 * 60 })
       await boss.createQueue(QUEUES.retention, { policy: 'singleton', retryLimit: 0, expireInSeconds: 60 * 60 })
       await boss.createQueue(QUEUES.accountTick, { policy: 'singleton', retryLimit: 1, expireInSeconds: 30 * 60 })
       // Not retried: the next run is ten minutes away, and the messages that went out are on record.
@@ -188,6 +194,10 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         const check = handlers.opsCheck
         await boss.work(QUEUES.ops, async () => check())
       }
+      if (handlers.siteCheck) {
+        const check = handlers.siteCheck
+        await boss.work(QUEUES.siteCheck, async () => check())
+      }
       if (handlers.retention) {
         const retain = handlers.retention
         await boss.work(QUEUES.retention, async () => retain())
@@ -218,6 +228,9 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         if (handlers.marketingTick) await boss.schedule(QUEUES.marketing, MARKETING_TICK_CRON, null, { tz: 'UTC' })
         else await boss.unschedule(QUEUES.marketing).catch(() => {})
         if (handlers.opsCheck) await boss.schedule(QUEUES.ops, OPS_CHECK_CRON, null, { tz: 'UTC' })
+        // Switching SITE_CHECKS off removes the schedule on the next start.
+        if (handlers.siteCheck) await boss.schedule(QUEUES.siteCheck, SITE_CHECK_CRON, null, { tz: 'UTC' })
+        else await boss.unschedule(QUEUES.siteCheck).catch(() => {})
         if (handlers.retention) await boss.schedule(QUEUES.retention, RETENTION_CRON, null, { tz: 'UTC' })
         if (opts.pollMail) await boss.schedule(QUEUES.poll, POLL_CRON)
         else await boss.unschedule(QUEUES.poll).catch(() => {})

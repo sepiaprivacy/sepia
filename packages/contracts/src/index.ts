@@ -5,6 +5,9 @@
 import { z } from 'zod'
 import { FAMILY_PEOPLE, MAX_PEOPLE, validBirthDate, type Channel, type JurisdictionId, type Profile, type ReplyKind, type Request, type RequestState } from '@sepia/core'
 
+export * from './admin.ts'
+export * from './site-check.ts'
+
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
 /** dev: Mailpit and test data. self: one person on their own machine, their own mailbox and keys. cloud: hosted, many customers. */

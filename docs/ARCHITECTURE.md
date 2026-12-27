@@ -402,6 +402,11 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
 - **Alerts.** Every 10 minutes the API checks the job queue, the model, spend, its own error log, the mail webhooks,
   the nightly backup, the browser service and the disk, and emails `OPERATOR_EMAIL` when something is wrong.
   `apps/api/src/ops.ts`. It cannot report that the server itself is down: that needs a monitor outside it.
+- **The admin panel** (`/admin` in the web app, `/api/admin`, hosted only, off without `ADMIN_EMAILS`) shows the people who run the service which sites work,
+  customers by number, money and trouble. Every look at one customer is written to a log that cannot be changed.
+  [admin.md](admin.md).
+- **Site checks** (`SITE_CHECKS`, off by default) open each people-search site's own search page about once a day, with no name typed, and
+  tell the operator when a site that worked stops working or comes back. `apps/api/src/site-checks.ts`.
 - **The hold switch.** `pnpm --filter @sepia/api ops hold-letters on` (or `OUTBOUND_PAUSED=1`) stops every outgoing
   letter, every new web form and every new agent turn at once, and a running turn before its next step, while
   inbound mail is still received and stored. A refused letter is not recorded as failed: the request goes back, and

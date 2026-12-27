@@ -10,6 +10,7 @@ import { cors } from 'hono/cors'
 import { HTTPException } from 'hono/http-exception'
 import { accessCodeRoutes } from './access-codes.ts'
 import { accountRoutes } from './account.ts'
+import { adminRoutes } from './admin.ts'
 import { billingRoutes, billingWebhookRoute } from './billing.ts'
 import { appVersionRoutes, pictureCache } from './app-version.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
@@ -99,7 +100,7 @@ export function createApp(deps: Deps) {
     await next()
     c.header('x-request-id', reqId)
     // Paths only, and no profile ids in them (a deleted dependent's id must not live on in logs).
-    const path = c.req.path.startsWith('/api/emails/confirm') ? '/api/emails/confirm' : c.req.path.replace(/^(\/api\/household\/(?:members|invites)\/)(?!accept$)[^/]+/, '$1:profileId')
+    const path = c.req.path.startsWith('/api/emails/confirm') ? '/api/emails/confirm' : c.req.path.replace(/^(\/api\/household\/(?:members|invites)\/)(?!accept$)[^/]+/, '$1:profileId').replace(/^(\/api\/admin\/customers\/)[^/]+/, '$1:number')
     log.info('http', { reqId, method: c.req.method, path, status: c.res.status, ms: Math.round(performance.now() - t0) })
   })
   // Nothing the API says is kept by a browser or a phone, unless the route says how long. Without this an iPhone writes
@@ -262,6 +263,9 @@ export function createApp(deps: Deps) {
   updatesPublicRoutes(app, deps)
   waitlistRoutes(app, deps, { originAllowed: waitlistOrigin, clientIp })
   sharedViewRoutes(app, deps)
+
+  // The admin panel has its own check of who asks, and answers everybody else like a path that does not exist.
+  adminRoutes(app, deps, { originAllowed: (origin) => allowedOrigin(deps, origin) })
 
   // ── signed in (self: the implicit local user), then scoped to exactly one profile (tenancy.ts) ──
   app.use('/api/*', async (c, next) => {

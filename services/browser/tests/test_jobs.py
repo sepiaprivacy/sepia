@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from app import jobs
-from app.models import FillRequest, FillResult
+from app.models import CheckRequest, CheckResult, FillRequest, FillResult
 from app.waits import PersonWait, current_person_wait
 
 REQ = {
@@ -96,3 +98,26 @@ async def test_old_results_are_forgotten(monkeypatch):
 	assert queue.lookup('req-aaaaaaaa:form:0').outcome == 'submitted'
 	monkeypatch.setattr(jobs, 'RESULT_TTL_SECONDS', -1)
 	assert queue.lookup('req-aaaaaaaa:form:0') is None
+
+
+async def test_a_site_check_gives_way_to_customers():
+	free = asyncio.Event()
+
+	async def runner(req: FillRequest) -> FillResult:
+		await free.wait()
+		return done(req)
+
+	async def look(_: CheckRequest) -> CheckResult:
+		return CheckResult(result='works', seconds=0.1)
+
+	check = CheckRequest(url='https://people.example/', domains=['people.example'])
+	queue = jobs.JobQueue(runner, 2, 2)
+	customer = asyncio.ensure_future(queue.submit(FillRequest(**REQ)))
+	await asyncio.sleep(0)
+	# One browser is free, and it is kept for the next customer. Turned away at once, never queued.
+	with pytest.raises(jobs.QueueFull):
+		await asyncio.wait_for(queue.submit_check(check, look), timeout=1)
+	assert queue.waiting == 0
+	free.set()
+	assert (await customer).outcome == 'submitted'
+	assert (await queue.submit_check(check, look)).result == 'works'

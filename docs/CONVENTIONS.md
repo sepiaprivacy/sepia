@@ -49,6 +49,9 @@ that need it.
 | `OPENROUTER_ZDR` | agent, browser | `off` drops the "zero data retention endpoints only" rule (for a model with no such endpoint). Default on |
 | `INBOUND_TRUST_STORED_VERDICTS` | api (cloud) | `1`: mail collected from the inbound bucket after an outage is checked against the `Authentication-Results: amazonses.com` header SES stores with it, so the agent can act on it. Default off: such mail is kept and shown to the customer as unverified. Turn on only after checking a real stored message (`apps/api/src/inbound-copy.ts`) |
 | `OPERATOR_EMAIL` | api | Where the health check emails alerts. Empty: alerts only reach the log (an error is logged at every start in cloud) |
+| `ADMIN_EMAILS` | api (hosted) | Who may use the admin panel: whole addresses, comma-separated. Empty (default): there is no panel and every admin route is 404. Refused at startup in self mode, with a domain in it, or with `REVIEW_EMAIL` in it. [admin.md](admin.md) |
+| `ADMIN_COST_FIXED_MONTH_USD`, `ADMIN_COST_PER_SALE_USD`, `ADMIN_COST_PER_SALE_PERCENT` | api (hosted) | What the service costs whoever runs it, for the panel's estimate: a month, and the fixed part and the percent of each yearly sale. No defaults: empty is shown as "not set" |
+| `SITE_CHECKS` | api (hosted) | `on`: each people-search site's own search page is opened about once a day, one at a time, with no name typed and no customer's data, and the panel shows whether it works. Default `off`. Refused at startup in self mode. [admin.md](admin.md) "Site checks" |
 | `OUTBOUND_PAUSED` | api | `1`: hold every outgoing letter, web form, opt-out and confirmation link and stop agent turns. What was due is queued and goes out when the hold ends. Sign-in, account email, audits and inbound mail go on, and the app says that letters have not started. Without a restart: `pnpm --filter @sepia/api ops hold-letters on` |
 | `OPS_ALERT_REPEAT_HOURS`, `OPS_INBOUND_SILENT_HOURS`, `OPS_BACKUP_MAX_AGE_HOURS`, `OPS_DISK_MAX_PERCENT`, `OPS_ERRORS_PER_HOUR`, `OPS_EXPECT_BACKUP` | api | Health check thresholds (defaults 12, 72, 26, 85, 3; the backup check is on in cloud) |
 | `RATE_LIMIT_SIGN_IN_PER_EMAIL`, `_SIGN_IN_PER_EMAIL_DAY`, `_SIGN_IN_PER_EMAIL_ALL`, `_SIGN_IN_PER_IP`, `_SIGN_IN_PER_IP_DAY`, `_SIGN_UPS_PER_IP` | api | Rate limits on sign-in links and new accounts: one address from one network (5 per 15 min, 10 per day), that address from all networks (50 per day), one network (60 per hour, 200 per day), new accounts per network (50 per day). An IPv6 network is its first 64 bits. Kept in memory: a restart resets them. `apps/api/src/limits.ts` |
@@ -145,7 +148,7 @@ that need it.
   and `export function applyEffects(...)` (deterministic executor of `core` transition effects)
 - `@sepia/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
 - `apps/api`: `pnpm --filter @sepia/api start` runs `tsx src/main.ts` on port 8787; `pnpm --filter @sepia/api migrate` applies migrations
-- `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `GET /fill/{jobKey}`, `POST /search`, `GET /health`
+- `services/browser`: `uv run uvicorn app.main:app --port 8790`; `POST /fill`, `GET /fill/{jobKey}`, `POST /search`, `POST /check`, `GET /health`
 - `apps/api`: `pnpm --filter @sepia/api removals [all] [--days N] | stuck | screenshot <ref> <file> | retry <broker id | ref> | senders | approve <broker id> <domain> | reject <broker id> <domain>`
   (operator only: the weekly report of cost per customer and per kind, who a spend cap stopped, failures by reason
   and what is stuck by state and age; then all time, what is failing per broker and people-search per site (searches

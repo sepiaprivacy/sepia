@@ -23,6 +23,8 @@ export type Vars = {
     profileId: string
     /** The sign-in session of this request (absent in self mode). Push registrations are tied to it. */
     sessionId?: string
+    /** Set on the admin panel's routes only (admin.ts): the employee's address, and until when this sign-in is good there. */
+    admin?: { email: string; signInAgainAt: number }
   }
 }
 

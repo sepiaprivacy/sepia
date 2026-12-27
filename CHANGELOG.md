@@ -9,6 +9,15 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **An admin panel** at `/admin` in the web app, for a service you host for others: which people-search sites and broker web forms work, customers by number with
+  their progress and AI cost, an estimate of the money, what went wrong, and the hold on letters. It is off until you name who may use it in
+  `ADMIN_EMAILS`, and it does not exist when you run Sepia for yourself. An address is shown only after a typed reason, and every
+  look at a customer is kept in a log that cannot be changed. New optional settings: `ADMIN_COST_FIXED_MONTH_USD`,
+  `ADMIN_COST_PER_SALE_USD`, `ADMIN_COST_PER_SALE_PERCENT`. The database gets one table and a number for each customer by itself.
+  [docs/admin.md](docs/admin.md).
+- **Site checks**, for the same panel: `SITE_CHECKS=on` opens each people-search site's own search page about once a day, with no name typed,
+  and records whether it works, asks for a human check or turns us away. The health check's email says when a site stops working or comes back.
+  Off by default. The browser service gets a new route, `POST /check`: update it together with the API. The database gets one table by itself.
 - **Email that shows the work**, for a service you host for others: the first letters, the first answer, the first deletion, a page
   that is gone, then a note, a week or a month at a time, each written from the database, in the person's own morning and never twice.
   They choose how often, or discreet emails that say only that there is something to read. Every message is kept in the app and in

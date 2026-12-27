@@ -221,6 +221,14 @@ Browser Use telemetry and cloud sync are forced off, and its runtime-downloaded 
    a reference or it is all that was quoted.
 9. Logs carry the host of a form address only. Confirmation links hold one-time tokens.
 
+## Is a site open? `POST /check`
+
+`POST /check` (`packages/contracts/src/site-check.ts`) opens a people-search site's own public page once and says what it is: `works`
+(the search form can be read), `unreadable`, `human_check`, `turned_away` or `our_error`, with a fixed word for why and a picture. Plain code, no
+model. It types, presses and submits nothing, does not try a human check, and does not try a second browser. The request takes `url`,
+`domains` and `timeoutSeconds` (and the key for a cloud browser); any other field, and an address with a query, is refused, so nobody's details can be in it. It shares
+the browsers with the other jobs and gives way to them: while any job runs or waits, the answer is 503 at once (`app/check.py`).
+
 ## People-search: `POST /search`
 
 `POST /search` (`SearchRequest` / `SearchResult` in the contracts) looks a person up on one people-search site and
