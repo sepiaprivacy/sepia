@@ -2,24 +2,23 @@
 // service only. Customers appear by their number: no name, address or text of theirs is in anything here, except the one
 // address `CustomerEmail` carries after a typed reason.
 //
-// Times are milliseconds. "Today" and days are UTC. Money is US dollars.
+// Times are milliseconds. Money is US dollars.
 
 import { z } from 'zod'
 import type { SiteCheckReason, SiteCheckResult } from './site-check.ts'
 
 export const ADMIN_ROUTES = {
   access: 'GET /api/admin/access', // -> AdminAccess: may this session use the panel?
-  overview: 'GET /api/admin/overview', // -> AdminOverview
+  overview: 'GET /api/admin/overview?since=', // -> AdminOverview
   sites: 'GET /api/admin/sites?state=&kind=&q=', // -> AdminSites
   site: 'GET /api/admin/sites/:key', // -> AdminSiteDetail. Encode the key: it has a colon in it.
   siteScreenshot: 'GET /api/admin/sites/:key/check.png', // -> the latest check's picture of the site's own public page
   siteCheck: 'POST /api/admin/sites/:key/check', // -> 202 AdminSiteCheckStarted; 404 for a broker (only people-search sites are checked); 409 `site_checks_off`, `site_check_busy` (another check runs) or `browsers_busy` (the site was not visited)
-  customers: 'GET /api/admin/customers?plan=&work=&sort=&number=&page=', // -> AdminCustomers
+  customers: 'GET /api/admin/customers?plan=&work=&show=&sort=&number=&page=', // -> AdminCustomers
   customer: 'GET /api/admin/customers/:number', // -> AdminCustomerDetail. Written to the admin log.
   customerEmail: 'POST /api/admin/customers/:number/email', // AdminReasonInput -> AdminCustomerEmail. Written to the admin log.
   money: 'GET /api/admin/money', // -> AdminMoney
-  logs: 'GET /api/admin/logs?kind=&site=&customer=&day=&cursor=', // -> AdminLogs
-  adminLog: 'GET /api/admin/admin-log?cursor=', // -> AdminActions
+  activity: 'GET /api/admin/activity?kind=&site=&customer=&from=&until=&cursor=', // -> AdminActivity: the logs and the admin log as one list
   letters: 'POST /api/admin/letters', // AdminLettersInput -> AdminLetters. Written to the admin log.
 } as const
 
@@ -62,14 +61,21 @@ export interface AdminAlert {
 
 export interface AdminOverview {
   now: number
-  letters: AdminLetters & { today: number; lastSentAt: number | null; failedToday: number }
+  letters: AdminLetters & { /** From the same moment as `today`. */ today: number; lastSentAt: number | null; failedToday: number }
   /** Every email that went out this calendar month. `plan`: null when MAIL_PLAN_PER_MONTH is not set. */
   email: { month: number; plan: number | null }
   /** The health check, run when the page was asked for (at most once a minute). `list` null: it could not be run. */
   alerts: { checkedAt: number; list: AdminAlert[] | null }
   /** `lastGoodAt` null: none is on record. `failed`: the newest one did not finish. */
   backup: { lastGoodAt: number | null; failed: boolean }
+  /** What Sepia gave up on and nothing moves but the operator: stuck requests, and listings whose removal failed. */
+  waits: { stuck: { n: number; oldestAt: number | null }; gaveUp: { n: number; oldestAt: number | null } }
+  /** Since `since`, the start of the reader's own day. Without it, since the UTC day began. */
   today: {
+    /** People-search sites searched for somebody, that answered. */
+    searches: number
+    /** Web forms and opt-outs that were sent. */
+    forms: number
     signUps: number
     /** Free audits started. */
     audits: number
@@ -78,7 +84,7 @@ export interface AdminOverview {
     /** People-search listings seen to be gone. */
     listingsGone: number
   }
-  /** `stopUsd`: the daily stop for everybody together (SPEND_CAP_GLOBAL_DAY_USD). null: none is set. */
+  /** In the UTC day, which is what the stop goes by. `stopUsd`: the daily stop for everybody together (SPEND_CAP_GLOBAL_DAY_USD). null: none is set. */
   ai: { todayUsd: number; stopUsd: number | null }
 }
 
@@ -90,11 +96,10 @@ export type AdminSiteState = (typeof ADMIN_SITE_STATES)[number]
 export const ADMIN_SITE_KINDS = ['people_search', 'broker_form'] as const
 export type AdminSiteKind = (typeof ADMIN_SITE_KINDS)[number]
 
-/** Tries in a window, without those our own side stopped. `rate`: 0 to 1, null without a try. */
+/** Tries in a window, without those our own side stopped. */
 export interface AdminTries {
   tries: number
   worked: number
-  rate: number | null
 }
 
 /** How one page of a site does, from the real work done on it. */
@@ -102,13 +107,12 @@ export interface AdminPageHealth {
   state: AdminSiteState
   /** Since when it does not work: the first failure after the last time it did. null: it works, nobody knows, or it goes on and off. */
   since: number | null
+  /** Since when it works without a failure in between. null: it does not work, it goes on and off, or nobody knows since when. */
+  workingSince: number | null
   /** The last time it worked and failed. For a people-search site's search, checks count here too. */
   lastSuccessAt: number | null
   lastFailureAt: number | null
-  days7: AdminTries
   days30: AdminTries
-  /** The last 7 days against the 23 before. null: too few tries to say. */
-  trend: 'better' | 'worse' | 'same' | null
 }
 
 /** A visit to the site's own public search page, with no name typed and no customer's data (docs/admin.md "Site checks"). */
@@ -153,12 +157,10 @@ export interface AdminSites {
   sites: AdminSite[]
 }
 
-/** `audit`: a free audit that did not work. It reads by plain code only, so it says nothing about the site and is in no rate. */
+/** `audit`: a free audit that did not work. It reads by plain code only, so it says nothing about the site and is in no count. */
 export type AdminPage = 'search' | 'audit' | 'opt_out' | 'confirm' | 'form'
 
 export interface AdminSiteDetail extends AdminSite {
-  /** The last 30 days, by page and outcome. */
-  outcomes: { page: AdminPage; outcome: string; days7: number; days30: number; lastAt: number }[]
   /** The newest tries, newest first. */
   recent: { at: number; page: AdminPage; outcome: string; reason: string | null; customer: number | null }[]
   /** The page a check opens. null: checks are off, or this site is not checked. */
@@ -201,6 +203,10 @@ export const ADMIN_WORK_STATES = ['setting_up', 'audit_only', 'working', 'ai_wai
  */
 export type AdminWorkState = (typeof ADMIN_WORK_STATES)[number]
 
+/** `stuck`: requests we could not finish. `gave_up`: listings whose removal we gave up on. `ai_waits`: AI work stands still at a limit. `loss`: they pay, and cost more than that. */
+export const ADMIN_TROUBLES = ['stuck', 'gave_up', 'ai_waits', 'loss'] as const
+export type AdminTrouble = (typeof ADMIN_TROUBLES)[number]
+
 export interface AdminCustomer {
   number: number
   /** `dependent`: a person without a sign-in, managed by another customer. */
@@ -220,17 +226,31 @@ export interface AdminCustomer {
     requestsStuck: number
     listings: number
     listingsGone: number
+    /** Their removal was given up on. */
+    listingsFailed: number
     /** Cards that wait for the customer. */
     openTasks: number
   }
   /** Their own AI work in the last 30 and 365 days, the windows the limits look at. */
   ai: { days30Usd: number; days365Usd: number }
+  /** What they pay in a year, what they cost and what is left (`AdminCustomerDetail.result`). null: another customer's plan pays for them. `paysUsd` null: a price we do not know. */
+  money: { paysUsd: number | null; costUsd: number; leftUsd: number | null } | null
+  /** What needs a look. Empty: nothing. */
+  trouble: AdminTrouble[]
 }
 
-export const ADMIN_CUSTOMER_SORTS = ['newest', 'oldest', 'ai', 'stuck'] as const
+/** `newest`: the newest first, after those that need a look when everybody is listed. */
+export const ADMIN_CUSTOMER_SORTS = ['newest', 'ai'] as const
+/** `trouble`: any. The others: only that one. */
+export const ADMIN_CUSTOMER_SHOWS = ['trouble', 'stuck', 'gave_up', 'paying'] as const
+export type AdminCustomerShow = (typeof ADMIN_CUSTOMER_SHOWS)[number]
 export const ADMIN_CUSTOMERS_PER_PAGE = 50
 
 export interface AdminCustomers {
+  /** Over everybody, whatever the filter. */
+  all: { customers: number; paying: number; trouble: number }
+  /** The operator set what a sale costs. Without it no customer's cost holds the store and card fees. */
+  feesSet: boolean
   total: number
   /** From 1. */
   page: number
@@ -258,6 +278,11 @@ export interface AdminCustomerDetail extends AdminCustomer {
     lastScan: { at: number; status: string; sitesSearched: number; sitesTotal: number } | null
   }
   openTasks: { kind: string; n: number; oldestAt: number }[]
+  /**
+   * What was done for them in the last 90 days, newest first, counted per quarter of an hour, so that it falls into the reader's own days. `search`: sites
+   * searched. Without the broker or the site: where somebody was listed is theirs.
+   */
+  done: { at: number; kind: 'letter' | 'request_done' | 'listing_gone' | 'search'; n: number }[]
   /** The newest ones, newest first. */
   failures: AdminLogRow[]
   limits: {
@@ -351,14 +376,6 @@ export interface AdminLogRow {
   reason: string | null
 }
 
-export interface AdminLogs {
-  rows: AdminLogRow[]
-  /** Ask with this for the ones before. null: there are none. */
-  next: string | null
-  /** Error lines this API process logged in the last hour, by message. Messages are fixed sentences without details. */
-  errors: { message: string; n: number }[]
-}
-
 export const ADMIN_ACTIONS = ['customer_opened', 'email_revealed', 'letters_held', 'letters_resumed', 'site_check'] as const
 export type AdminAction = (typeof ADMIN_ACTIONS)[number]
 
@@ -376,9 +393,13 @@ export interface AdminActionRow {
   outcome: 'asked' | 'done' | 'refused' | 'not_found' | 'failed'
 }
 
-export interface AdminActions {
-  rows: AdminActionRow[]
+/** The logs and the admin log in one list, newest first. */
+export interface AdminActivity {
+  rows: ({ log: 'trouble' } & AdminLogRow | { log: 'admin' } & AdminActionRow)[]
+  /** Ask with this for the ones before. null: there are none. */
   next: string | null
+  /** Error lines this API process logged in the last hour, by message. Messages are fixed sentences without details. */
+  errors: { message: string; n: number }[]
 }
 
 // ───────────── what the lists can be asked ─────────────
@@ -389,7 +410,17 @@ const number = AdminCustomerNumber
 /** A filter left empty is no filter. */
 const empty = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (v === '' ? undefined : v), schema.optional())
 export const AdminSitesQuery = z.object({ state: empty(z.enum(ADMIN_SITE_STATES)), kind: empty(z.enum(ADMIN_SITE_KINDS)), q: empty(z.string().max(100)) })
-export const AdminCustomersQuery = z.object({ plan: empty(z.enum(ADMIN_PLAN_KINDS)), work: empty(z.enum(ADMIN_WORK_STATES)), number: empty(number), sort: empty(z.enum(ADMIN_CUSTOMER_SORTS)), page: empty(number) })
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).transform((d) => Date.parse(`${d}T00:00:00Z`)).refine(Number.isFinite)
-export const AdminLogsQuery = z.object({ kind: empty(z.enum(ADMIN_LOG_KINDS)), site: empty(z.string().max(100)), customer: empty(number), day: empty(day), cursor: empty(z.string().regex(/^\d{1,15}\.[A-Za-z0-9_-]{1,80}$/)) })
-export const AdminLogQuery = z.object({ cursor: empty(number) })
+export const AdminCustomersQuery = z.object({ plan: empty(z.enum(ADMIN_PLAN_KINDS)), work: empty(z.enum(ADMIN_WORK_STATES)), number: empty(number), show: empty(z.enum(ADMIN_CUSTOMER_SHOWS)), sort: empty(z.enum(ADMIN_CUSTOMER_SORTS)), page: empty(number) })
+const time = z.string().regex(/^\d{1,15}$/).transform(Number)
+/** A few values with commas between them. */
+const some = <T extends z.ZodType<unknown, string>>(one: T) => z.string().transform((v) => v.split(',')).pipe(z.array(one).max(60))
+export const AdminOverviewQuery = z.object({ since: empty(time) })
+export const AdminActivityQuery = z.object({
+  kind: empty(some(z.enum([...ADMIN_LOG_KINDS, ...ADMIN_ACTIONS]))),
+  site: empty(some(z.string().max(100))),
+  customer: empty(number),
+  from: empty(time),
+  until: empty(time),
+  /** The time of the last line shown, then where each of the two lists was left: `<at>~<at>.<id>~<id>`. */
+  cursor: empty(z.string().regex(/^\d{1,15}~(\d{1,15}\.[A-Za-z0-9_-]{1,80})?~\d{0,10}$/)),
+})

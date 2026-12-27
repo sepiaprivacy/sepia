@@ -1,6 +1,6 @@
 # The admin panel
 
-For the people who run a hosted Sepia. It shows what works and what does not, over all customers, and has two buttons. It does not
+For the people who run a hosted Sepia. It answers a few questions over all customers, and has two buttons. It does not
 exist when you run Sepia for yourself: there is no sign-in there to put it behind.
 
 It is at `/admin` in the web app, and not in the phone apps. Nothing in the app links to it. Sign in at `/sign-in?next=/admin`, then keep
@@ -28,33 +28,53 @@ The address of one customer is shown after you type a reason, and nothing else w
 
 **The admin log** has a line for every customer opened, every address asked for (also when it was refused or went wrong) and
 every button pressed: who, what, when, which customer or site, the reason, and how it ended. For a customer or an address
-the line is written before the answer leaves, and without the line there is no answer. The panel shows the log. Nobody can change or empty it: the database
+the line is written before the answer leaves, and without the line there is no answer. The panel shows the log under Activity. Nobody can change or empty it: the database
 refuses. It is kept for good, so do not type a name or an address as the reason; a ticket number is best. A reason needs at least 5 characters, among them 3 letters or digits.
 
 ## Pages
 
-| Page | What it says |
-|---|---|
-| Overview | Whether letters go out, and if not why. Email used this month. The alerts of the health check. The last backup. Today's sign-ups, audits, letters and removals. AI spend against the daily stop |
-| Sites | Every people-search site and every broker that is reached by a web form, what does not work first |
-| One site | The last 30 days by outcome, the newest tries, the latest check, and how to opt out there |
-| Customers, one customer | See above. One customer also has the open cards by kind, what failed, the AI cost by kind against the limits, what they pay, and an estimate of what is left |
-| Money | An estimate, see below |
-| Logs | Failed tries and events of trouble, by kind, site, customer number and day, 90 days back without a day; and the error lines of the last hour. An event has a kind and a time here: its text is encrypted and is not opened |
-| Admin log | See above |
+Every page opens with its answer in a sentence or two, written from the data. Below it is only what supports the answer or can be acted on. What
+is not there is left out, and is no "0" or "never".
 
-Days are UTC days. The demo account of the store reviewers is left out everywhere.
+| Page | The question | What is on it |
+|---|---|---|
+| Today | Is anything broken, and do I have to do something? | The worst thing by its name, then what needs you: what happened, why it matters, and one thing to do. What was done today. Limits when three quarters are used. The hold on letters |
+| Sites | Which sites can we search and remove from, which not, since when, why? | Sites with a problem first, with an answer for Search and one for Remove. Then a line for each that works, and for each that opens and was not searched yet. What nobody tried is folded. Web forms of brokers have a part of their own |
+| One site | Does it work, and how do we know? | The picture of the last visit, what happened there (checks and customers' tries in one list), how a removal goes, "Check now" |
+| Customers | What does each pay, cost and leave, and are they being served? | Those that need a look first, in words. Number, plan, "12 of 40 removed", what they pay a year, and what they cost and leave so far |
+| One customer | The same for one | What waits and for whom, the money in a line that adds up, what was done and what failed by day, the address on request |
+| Money | What comes in, what goes out, what is left? | One sum for a month once somebody pays, the costs that are not counted yet, what the AI work was for, who pays and who does not |
+| Activity | What happened? | For looking something up: failed tries, events of trouble and the admin log as one list |
+
+Times are in the reader's own time zone, and "today" is the reader's day. The daily stop on AI spend goes by the UTC day. The demo
+account of the store reviewers is left out everywhere.
+
+**What needs you** comes from the health check (`apps/api/src/ops.ts`). `apps/app/src/admin/needs.ts` has the words for each alert, and a test fails when
+one has none. The worst comes first. Where the fix is on the server, "Copy the fix instructions" copies the check's own text with the numbers and commands. Sites that changed, a
+hold that is on and customers at their AI limit are said elsewhere on the page.
+
+**A customer needs a look** when a request is stuck, when a removal was given up on, when their AI work waits at a limit, or when they pay and cost more than that.
+
+**Activity** takes a site's name, a customer's number, a word such as letters, replies or removals, and a day. The same trouble on one day is one line, with every customer it hit. Trouble goes back 90 days unless
+a day is given, the admin log to its first line. An event has a kind and a time here: its text is encrypted and is not opened. A button that changes something is
+written to the admin log before and after; the list shows the two as one line, and says so when the second is missing.
+
+The sentences are functions with tests (`say.ts`, `needs.ts` and `timeline.ts` in `apps/app/src/admin`, `apps/app/test/admin.test.ts`). With
+`EXPO_PUBLIC_API_MOCK=1` the panel runs on made-up data in three states: `/admin?scene=today`, `trouble` and `busy`.
 
 ### When does a site work?
 
 From the tries made for real in the last 14 days, the newest ten: it works when at least half of them did. Otherwise it is what
 went wrong most often: it asks for a human check, it turns us away, or it changed and could not be read. A search that found nobody
-worked. Without a try in 14 days it is "not checked lately". Tries that our own side stopped (the browser was down, its answer was lost,
+worked. Without a try in 14 days it is "not tried lately", or "not tried yet". Tries that our own side stopped (the browser was down, its answer was lost,
 a limit was reached) do not count. Neither do free audits that failed: they read by plain code only, so what they cannot read says
-nothing about the site. Its page and the logs show them as "free audit". `apps/api/src/admin-sites.ts` decides this.
+nothing about the site. Its page and the activity show them as a free audit. `apps/api/src/admin-sites.ts` decides this.
 
-"Since" is the first failure after the last time it worked, from tries or checks. "On and off" means that the newest
-try worked and most did not.
+How long it has not worked counts from the first failure after the last time it worked, from tries or checks. "On and off" means that the newest
+try worked and most did not. How long it has worked counts from the first success after the last failure, and is named from two days on. Before that the page says when it last worked.
+
+"Works" needs a search, a form or a removal request that went through in the last 30 days. A site that only a check has seen "opens for us". A removal request that a site accepted
+is not yet a listing that is gone: "removed" counts only listings seen gone and requests a broker finished.
 
 The state of a people-search site is about its search. Its opt-out form has a state of its own.
 
@@ -70,7 +90,7 @@ any. Where the catalog has only the address of a results page, or no search page
 |---|---|
 | Works | It opens, and the search form can be read. That is not yet a search that works |
 | Unreadable | It opens without a search form that code can read, or it does not open: not found, an error of the site, no answer, moved to another site |
-| Asks for a human check | We never try to pass one. One that goes away by itself within ten seconds does not count |
+| Asks for a human check | One that goes away by itself within ten seconds does not count |
 | Turns us away | "Access denied", too many requests |
 | Error on our side | Our browser failed. It says nothing about the site: its state and its picture stay as they were, and it is tried again after two hours |
 
@@ -86,11 +106,11 @@ The parts: `POST /check` in `services/browser/app/check.py`, `apps/api/src/site-
 
 ### Money
 
-Every figure is an estimate. Income is the list price of the plans that were bought and are on now, before tax and refunds. Customers with an
+Every figure is an estimate. A month's income is a twelfth of the list price of the plans that were bought and are on now, before tax and refunds. Customers with an
 access code, a grant or a test purchase count as paying nothing. AI cost is what the spend ledger says
 ([spend-limits.md](spend-limits.md)).
 
-Your other costs are not known until you set them. An empty one is shown as not set and left out.
+Your other costs are not known until you set them. An empty one is left out of the sum, and the page says so beside what is left. "Copy what to set" copies the names.
 
 | Setting | What |
 |---|---|

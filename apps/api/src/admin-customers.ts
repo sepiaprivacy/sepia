@@ -2,7 +2,7 @@
 // asks it for everybody at once, over rows that were read once. Nothing is written, and nothing personal is read.
 
 import { CAP_MONTH_MS, CAP_YEAR_MS, checkBudget, readConfig } from '@sepia/agent'
-import { ADMIN_CUSTOMERS_PER_PAGE, ADMIN_LOG_KINDS, type AdminCustomer, type AdminCustomerDetail, type AdminCustomers, type AdminLogRow, type AdminMoney, type AdminPays, type AdminPlanKind, type AdminWorkState } from '@sepia/contracts'
+import { ADMIN_CUSTOMERS_PER_PAGE, ADMIN_LOG_KINDS, type AdminCustomer, type AdminCustomerDetail, type AdminCustomerShow, type AdminCustomers, type AdminLogRow, type AdminMoney, type AdminPays, type AdminPlanKind, type AdminTrouble, type AdminWorkState } from '@sepia/contracts'
 import { limitAfterChange, planPriceUsd, sharedLimitUsd } from '@sepia/core'
 import type { AdminCustomerRow, AdminStore, AppStore, EntitlementInput, TroubleRow } from '@sepia/db'
 import { groupBy, siteName } from './admin-sites.ts'
@@ -50,12 +50,20 @@ interface Described {
   row: AdminCustomerRow
   customer: AdminCustomer
   pays: AdminPays
+  result: AdminCustomerDetail['result']
 }
+
+const troubleOf = (counts: Pick<AdminCustomer['counts'], 'requestsStuck' | 'listingsFailed'>, work: AdminWorkState, r: AdminCustomerDetail['result']): AdminTrouble[] => [...(counts.requestsStuck ? ['stuck' as const] : []), ...(counts.listingsFailed ? ['gave_up' as const] : []), ...(work === 'ai_waits' ? ['ai_waits' as const] : []), ...(r && r.incomeUsd > 0 && r.leftUsd < 0 ? ['loss' as const] : [])]
 
 /** Everybody (or one), described. */
 async function describe(deps: Deps, admin: AdminStore, rows: readonly AdminCustomerRow[], view: AppStore, now: number, only?: string): Promise<Described[]> {
   const caps = readConfig(deps.env.raw).caps
-  const [work, spent] = await Promise.all([admin.workCounts(only), admin.spendWindows(now)])
+  const [work, spent, paidFor] = await Promise.all([
+    admin.workCounts(only),
+    admin.spendWindows(now),
+    // Every run an account paid for, also for people its plan no longer covers.
+    deps.store.sharedTotals(only === undefined ? rows.map((r) => r.userId) : [only], now - CAP_YEAR_MS).then((all) => new Map(all.map((x) => [x.payerId, x.usd]))),
+  ])
   const numbers = new Map(rows.map((r) => [r.userId, r.number]))
   const at = { env: deps.env, store: view }
   const out: Described[] = []
@@ -70,9 +78,15 @@ async function describe(deps: Deps, admin: AdminStore, rows: readonly AdminCusto
     const ai = spent.get(row.userId) ?? { days30: 0, days365: 0 }
     const atLimit = (caps.monthUsd > 0 && ai.days30 >= caps.monthUsd) || (caps.yearUsd > 0 && ai.days365 >= caps.yearUsd)
     const state: AdminWorkState = row.status === 'deleting' ? 'leaving' : row.stopped ? 'stopped' : row.status === 'paused' ? 'paused' : !access.removal ? 'audit_only' : row.status === 'onboarding' ? 'setting_up' : atLimit ? 'ai_waits' : 'working'
+    const pays = paysOf(bought, now)
+    const sale = pays.yearUsd ? saleCosts(deps, 1, pays.yearUsd) : 0
+    const aiUsd = paidFor.get(row.userId) ?? 0
+    const result = payer === undefined && pays.yearUsd !== null ? { incomeUsd: pays.yearUsd, saleCostsUsd: sale === null ? null : cents(sale), aiUsd: cents(aiUsd), leftUsd: cents(pays.yearUsd - (sale ?? 0) - aiUsd) } : null
+    const counts = { requests: sum(requests), requestsDone: sum(requests, ['deleted', 'opted_out']), requestsStuck: requests.stuck ?? 0, listings: sum(listings) - (listings.rejected ?? 0), listingsGone: listings.removed ?? 0, listingsFailed: listings.failed ?? 0, openTasks: w?.openTasks ?? 0 }
     out.push({
       row,
-      pays: paysOf(bought, now),
+      pays,
+      result,
       customer: {
         number: row.number,
         kind: row.login ? 'login' : 'dependent',
@@ -81,8 +95,10 @@ async function describe(deps: Deps, admin: AdminStore, rows: readonly AdminCusto
         people: on?.people ?? 0,
         payer: payer === undefined ? null : (numbers.get(payer) ?? null),
         work: state,
-        counts: { requests: sum(requests), requestsDone: sum(requests, ['deleted', 'opted_out']), requestsStuck: requests.stuck ?? 0, listings: sum(listings) - (listings.rejected ?? 0), listingsGone: listings.removed ?? 0, openTasks: w?.openTasks ?? 0 },
+        counts,
         ai: { days30Usd: ai.days30, days365Usd: ai.days365 },
+        money: payer !== undefined ? null : { paysUsd: pays.yearUsd, costUsd: cents(aiUsd + (sale ?? 0)), leftUsd: result?.leftUsd ?? null },
+        trouble: troubleOf(counts, state, result),
       },
     })
   }
@@ -98,18 +114,26 @@ export interface CustomersFilter {
   plan?: AdminPlanKind | undefined
   work?: AdminWorkState | undefined
   number?: number | undefined
-  sort: 'newest' | 'oldest' | 'ai' | 'stuck'
+  show?: AdminCustomerShow | undefined
+  sort: 'newest' | 'ai'
   page: number
 }
 
 export async function adminCustomers(deps: Deps, admin: AdminStore, f: CustomersFilter, now: number): Promise<AdminCustomers> {
-  const all = (await everybody(deps, admin, now)).map((d) => d.customer).filter((c) => (!f.plan || c.plan === f.plan) && (!f.work || c.work === f.work) && (f.number === undefined || c.number === f.number))
-  const by = { newest: () => 0, oldest: () => 0, ai: (a: AdminCustomer, b: AdminCustomer) => b.ai.days365Usd - a.ai.days365Usd, stuck: (a: AdminCustomer, b: AdminCustomer) => b.counts.requestsStuck - a.counts.requestsStuck }
   // They come newest first, by when they joined.
-  if (f.sort === 'oldest') all.reverse()
-  all.sort(by[f.sort])
-  const pages = Math.max(1, Math.ceil(all.length / ADMIN_CUSTOMERS_PER_PAGE))
-  return { total: all.length, page: f.page, pages, customers: all.slice((f.page - 1) * ADMIN_CUSTOMERS_PER_PAGE, f.page * ADMIN_CUSTOMERS_PER_PAGE) }
+  const everyone = (await everybody(deps, admin, now)).map((d) => ({ c: d.customer, paying: d.pays.yearUsd !== 0 }))
+  const some = everyone.filter(({ c, paying }) => (!f.plan || c.plan === f.plan) && (!f.work || c.work === f.work) && (f.number === undefined || c.number === f.number) && (!f.show || (f.show === 'paying' ? paying : f.show === 'trouble' ? c.trouble.length > 0 : c.trouble.includes(f.show)))).map((x) => x.c)
+  if (f.sort === 'ai') some.sort((a, b) => b.ai.days365Usd - a.ai.days365Usd)
+  // Among everybody, those that need a look come first.
+  else if (!f.plan && !f.work && !f.show && f.number === undefined) some.sort((a, b) => Number(b.trouble.length > 0) - Number(a.trouble.length > 0))
+  return {
+    all: { customers: everyone.length, paying: everyone.filter((x) => x.paying).length, trouble: everyone.filter((x) => x.c.trouble.length).length },
+    feesSet: saleCosts(deps, 0, 0) !== null,
+    total: some.length,
+    page: f.page,
+    pages: Math.max(1, Math.ceil(some.length / ADMIN_CUSTOMERS_PER_PAGE)),
+    customers: some.slice((f.page - 1) * ADMIN_CUSTOMERS_PER_PAGE, f.page * ADMIN_CUSTOMERS_PER_PAGE),
+  }
 }
 
 /** What selling costs the operator in a year: the part of the price and the fixed part they set. null: neither is set. */
@@ -124,15 +148,14 @@ export async function adminCustomer(deps: Deps, admin: AdminStore, row: AdminCus
   const [rows, view] = await Promise.all([admin.customers(), billingView(deps, admin)])
   const [[one], shared] = await Promise.all([describe(deps, admin, rows.some((r) => r.userId === id) ? rows : [...rows, row], view, now, id), sharedLimitOf({ env: deps.env, store: view }, id, now)])
   const { customer, pays } = one!
-  const [work, openTasks, lastScan, kinds, failures, budget, paidFor] = await Promise.all([
+  const [work, openTasks, lastScan, kinds, failures, budget, done] = await Promise.all([
     admin.workCounts(id),
     admin.openTasks(id),
     admin.lastScan(id),
     admin.spendKinds(now, id),
     admin.trouble({ kinds: ADMIN_LOG_KINDS, since: now - 90 * DAY, customer: row.number, limit: 25 }),
     checkBudget(deps.store, caps, id, now, shared),
-    // Every run this account paid for, also for people its plan no longer covers.
-    deps.store.sharedSpend(id, now - CAP_YEAR_MS),
+    admin.done(id, now - 90 * DAY),
   ])
 
   let together: AdminCustomerDetail['limits']['shared'] = null
@@ -147,16 +170,15 @@ export async function adminCustomer(deps: Deps, admin: AdminStore, row: AdminCus
   }
 
   const paidByOther = customer.payer !== null || (!!shared && shared.payerId !== id)
-  let result: AdminCustomerDetail['result'] = null
-  if (!paidByOther && pays.yearUsd !== null) {
-    const costs = pays.yearUsd > 0 ? saleCosts(deps, 1, pays.yearUsd) : 0
-    const aiUsd = paidFor.reduce((n, s) => n + s.usd, 0)
-    result = { incomeUsd: pays.yearUsd, saleCostsUsd: costs === null ? null : cents(costs), aiUsd: cents(aiUsd), leftUsd: cents(pays.yearUsd - (costs ?? 0) - aiUsd) }
-  }
+  const result = paidByOther ? null : one!.result
+  const state: AdminWorkState = customer.work === 'working' && budget.stop && budget.stop !== 'global_day' ? 'ai_waits' : customer.work
   const w = work.get(id)
   return {
     ...customer,
-    work: customer.work === 'working' && budget.stop && budget.stop !== 'global_day' ? 'ai_waits' : customer.work,
+    work: state,
+    money: paidByOther ? null : customer.money,
+    trouble: troubleOf(customer.counts, state, result),
+    done,
     progress: { requests: w?.requests ?? {}, listings: w?.listings ?? {}, lastRunAt: row.lastRunAt, nextRunAt: row.nextRunAt, lastScan },
     openTasks,
     failures: failures.map(toLogRow),
