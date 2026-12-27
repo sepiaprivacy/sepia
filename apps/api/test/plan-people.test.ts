@@ -137,7 +137,7 @@ describe.skipIf(!DATABASE_URL)('the people on a plan', { timeout: 60_000 }, () =
     expect((await home(first)).members.every((m) => m.covered === undefined)).toBe(true)
     // The owner reads it in the feed. The adult who lost their place hears it by email too; the child has no login.
     expect((await eventsOf(h, owner.id, 'plan_started')).some((e) => /^Sepia Privacy for 2 people is on\. 2 people in your household have no place on it, and nothing new is sent for them\./.test(e.summary))).toBe(true)
-    expect((await eventsOf(h, last.id, 'plan_ended')).map((e) => e.summary)).toEqual([expect.stringMatching(/^The plan that covered you now covers fewer people, and you are not one of them\. Your agent sends nothing new\./)])
+    expect((await eventsOf(h, last.id, 'plan_ended')).map((e) => e.summary)).toEqual([expect.stringMatching(/^The plan that covered you now covers fewer people, and you are not one of them\. Nothing new is sent\./)])
     expect(h.mail.outbox.slice(mails).map((m) => m.to)).toEqual([last.email])
     expect(ended(first)).toHaveLength(0)
     // Nobody new fits, and somebody who leaves makes room for the next in line, with nothing to press.

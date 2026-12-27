@@ -243,10 +243,11 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
     await h.deps.store.ensureCustomer(kit.id)
     await h.deps.store.setNoticeState(kit.id, { sentMonth: new Date(whenIts(8, 0, 'America/New_York')).toISOString().slice(0, 7), sentCount: NOTICES_PER_MONTH })
     await h.deps.store.addTask(kit.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })
-    expect(await sendUpdates(h.deps, whenIts(8, 0, 'America/New_York'), kit.id)).toMatchObject({ sent: 0, kept: 0 })
+    // Nor does it cost them a question only they can answer.
+    expect(await sendUpdates(h.deps, whenIts(8, 0, 'America/New_York'), kit.id)).toMatchObject({ sent: 1, kept: 0 })
     expect(await noticeExport(h.deps, kit.id, false)).toBe(true)
     expect(await noticeSignIn(h.deps, { id: 's-new', userId: kit.id, userAgent: 'Other browser', ipAddress: null })).toBe(true)
-    expect(inbox(kit.email).map((m) => m.subject)).toEqual(['Your sign-in link', 'Your data was downloaded', 'New sign-in to your account'])
+    expect(inbox(kit.email).map((m) => m.subject)).toEqual(['Your sign-in link', 'One thing needs you', 'Your data was downloaded', 'New sign-in to your account'])
   })
 
   it('without a plan, "that is me" promises removal with a plan, not with a signature', async () => {
