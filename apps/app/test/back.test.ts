@@ -20,7 +20,7 @@ vi.mock('react-native', () => ({
 vi.mock('expo-router', () => ({ useFocusEffect: (effect: () => void | (() => void)) => void (phone.focus = effect) }))
 
 const { useBack } = await import('../src/lib/back')
-const { barButtons } = await import('../src/lib/bars')
+const { barButtons, underButtons } = await import('../src/lib/bars')
 
 beforeEach(() => Object.assign(phone, { os: 'android', listeners: [], focus: null }))
 
@@ -52,5 +52,11 @@ describe('the three buttons', () => {
     expect(barButtons({ onTabs: true, scheme: 'dark' })).toBe('light')
     expect(barButtons({ onTabs: false, scheme: 'dark' })).toBe('light')
     expect(barButtons({ onTabs: false, scheme: 'light' })).toBe('dark')
+  })
+
+  it('have the page behind them covered; a gesture line and an iPhone do not', () => {
+    expect(underButtons({ os: 'android', bottom: 48 })).toBe(48)
+    expect(underButtons({ os: 'android', bottom: 24 })).toBe(0)
+    expect(underButtons({ os: 'ios', bottom: 48 })).toBe(0)
   })
 })

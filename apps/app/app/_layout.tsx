@@ -17,6 +17,7 @@ import { BillingSync } from '../src/billing/BillingSync'
 import { ConfirmProvider } from '../src/components/Confirm'
 import { UpdateGate } from '../src/components/UpdateApp'
 import { BackBar, Rail } from '../src/components/Nav'
+import { UnderButtons } from '../src/components/UnderButtons'
 import { RailContext } from '../src/components/Screen'
 import { clearExports } from '../src/lib/files'
 import { barButtons } from '../src/lib/bars'
@@ -46,6 +47,7 @@ function Navigator() {
   const segment: string = useSegments()[0] ?? ''
   // `none` is self mode, which has no sign-in. Pricing is public, and part of the app once you are signed in.
   const inside = session.status === 'signedIn' || session.status === 'none'
+  const onTabs = segment === '(tabs)' && !wide
   const rail = wide && inside && (IN_APP.has(segment) || segment === 'pricing')
   useEffect(() => {
     // Signed in: make sure this phone is still registered for alerts (a token can change; a failed try is repeated).
@@ -56,7 +58,7 @@ function Navigator() {
   }, [c.bg])
   return (
     <>
-      <NavigationBar style={barButtons({ onTabs: segment === '(tabs)' && !wide, scheme: c.scheme })} />
+      <NavigationBar style={barButtons({ onTabs, scheme: c.scheme })} />
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.bg }}>
         {rail ? <Rail /> : null}
         <RailContext.Provider value={rail}>
@@ -87,6 +89,8 @@ function Navigator() {
             <Stack.Screen name="email-confirmed" options={{ animation: 'fade', title: 'Email confirmed' }} />
             <Stack.Screen name="shared" options={{ animation: 'fade', title: 'Sepia Privacy' }} />
           </Stack>
+          {/* The tab bar is behind the buttons itself, and setup has its own colours (onboarding/Flow.tsx). */}
+          {onTabs || segment === 'onboarding' ? null : <UnderButtons />}
         </View>
         </RailContext.Provider>
       </View>

@@ -5,3 +5,10 @@
  * https://developer.android.com/develop/ui/views/layout/edge-to-edge#create-transparent-system-bars
  */
 export const barButtons = (at: { onTabs: boolean; scheme: 'light' | 'dark' }): 'light' | 'dark' => (at.onTabs || at.scheme === 'dark' ? 'light' : 'dark')
+
+/**
+ * How much of a page's foot to cover on Android with three buttons, where no tab bar of ours stands behind them: a page
+ * scrolls under them, and the words there and the buttons made each other unreadable. The thin line of gesture navigation
+ * (24 points, the buttons are 48) hides nothing, so there the page runs to the edge.
+ */
+export const underButtons = (at: { os: string; bottom: number }): number => (at.os === 'android' && at.bottom >= 40 ? at.bottom : 0)

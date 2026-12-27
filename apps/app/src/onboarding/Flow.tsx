@@ -11,6 +11,7 @@ import { useBack } from '../lib/back'
 import { familiesEnabled } from '../lib/config'
 import { LogoLockup } from '../components/Logo'
 import { Text } from '../components/Text'
+import { UnderButtons } from '../components/UnderButtons'
 import { useProfile } from '../profile/ProfileProvider'
 import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
 import { night, space } from '../theme/tokens'
@@ -186,6 +187,7 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
               {screen}
             </Animated.View>
           </View>
+          <UnderButtons />
         </View>
       </PaletteOverride>
     </SubjectContext.Provider>

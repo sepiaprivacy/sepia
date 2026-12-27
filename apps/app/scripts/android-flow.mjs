@@ -307,15 +307,20 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Full legal name', { field: true })
   await phone.tap('Continue')
   await phone.type('Search', 'Calif', { scroll: true })
+  phone.shot('place-keyboard')
   await phone.tap('California', { starts: true })
   await phone.see('Change the place, now California')
   phone.shot('place')
-  await phone.tap('Start the free audit')
+  await phone.type('City (optional)', 'Fresno', { scroll: true })
+  phone.shot('city-keyboard')
+  await phone.tap('Start the free audit', { aboveKeyboard: true })
 
   step('The free audit')
   await phone.see('Have Sepia remove them', { seconds: 90 })
   phone.shot('audit')
   await phone.tap('Have Sepia remove them')
+  await phone.see('Set it up')
+  phone.shot('agent') // on ink: light buttons
   await phone.tap('Set it up')
   await phone.see('Sepia Family is on.', { seconds: 60 })
   phone.shot('plan')
@@ -327,6 +332,8 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   phone.shot('emails')
   await phone.tap('Continue')
   await phone.type('Birth year', '1985', { scroll: true })
+  await phone.type('Phone numbers', '5105550142', { scroll: true }) // the last field of a long page
+  phone.shot('details-keyboard')
   await phone.hideKeyboard()
   await phone.tap('Save and continue', { scroll: true })
   await phone.see('Let your agent act for you.')
@@ -337,7 +344,10 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
 
   step('First letters')
   await phone.tap('Show me the first letter', { seconds: 90 })
+  await phone.see("Here's your first letter", { starts: true })
+  phone.shot('letter')
   await phone.tap('Looks good')
+  await phone.see('Approve and send', { starts: true })
   phone.shot('approve')
   await phone.tap('Approve and send', { starts: true })
   await phone.see('How you hear from me.')
@@ -388,18 +398,21 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   step('The export goes to the share sheet')
   await phone.tap('Download my data', { scroll: true, seconds: 90 })
   await phone.inFront('the share sheet', 60)
+  await phone.see('sepia-export-', { starts: true }) // it names the file
   phone.shot('share-sheet')
   await phone.back()
   await phone.inFront(APP)
 
   step('Dark, large type, and the back gesture')
   await phone.tap('Dark', { scroll: true, seconds: 90 })
+  await sleep(1500) // nothing to read says so: the picture does
   phone.shot('settings-dark')
   await phone.navigation('gestural')
   await phone.fontScale(1.8)
   await phone.tap('Home', { seconds: 60 })
   phone.shot('home-dark-large')
   await phone.tap('Requests')
+  await phone.see('All, ', { starts: true })
   phone.shot('requests-dark-large')
   await phone.fontScale(1)
   await phone.tap('Settings', { seconds: 60 })
@@ -407,6 +420,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Back')
   await phone.swipeBack()
   await phone.see('Settings')
+  await phone.inFront(APP) // a home screen has a "Settings" too
   await phone.navigation('threebutton')
   await phone.see('Settings', { seconds: 60 })
   phone.shot('three-buttons-dark')
@@ -435,6 +449,8 @@ async function main() {
   phone.sh('settings put secure show_ime_with_hard_keyboard 1')
   // What Android does by itself once the domain names this app's key (docs/deploy.md); the key of a test build it never will.
   phone.sh(`pm set-app-links-user-selection --user 0 --package ${APP} true app.sepiaprivacy.com`)
+  // The one app of a bare emulator that takes a file. Android opens a single one at once and shows no share sheet.
+  phone.sh('pm disable-user --user 0 com.android.bluetooth')
   await phone.navigation('threebutton')
   phone.adb('logcat', '-c')
   phone.stop()
