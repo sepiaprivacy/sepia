@@ -323,7 +323,7 @@ export interface AdminMoney {
   ai: { todayUsd: number; days30Usd: number; days365Usd: number; byKind: { kind: AdminSpendKind; days30Usd: number; days365Usd: number }[] }
   /** What the operator set in the environment. null: not set, and then it is in no sum. */
   costs: { fixedMonthUsd: number | null; perSaleUsd: number | null; perSalePercent: number | null }
-  /** A month: income, less sale costs, fixed costs and the AI work of the last 30 days. */
+  /** A month: income, less what sales, the service and the last month of AI work take. */
   result: { incomeUsd: number; saleCostsUsd: number | null; fixedUsd: number | null; aiUsd: number; leftUsd: number }
 }
 
