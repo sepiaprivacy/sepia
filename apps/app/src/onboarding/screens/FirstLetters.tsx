@@ -7,9 +7,9 @@ import { Busy, Button, Notice } from '../../components/ui'
 import { brandName, firstName } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { approveTitle } from '../../lib/words'
-import { useTheme } from '../../theme/ThemeProvider'
+import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
-import { Cta, Fact, Facts, Headline, Lead, Reveal, Step } from '../components'
+import { Beside, Cta, Fact, Facts, Headline, Lead, Opening, Reveal, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -26,38 +26,46 @@ function usePreview() {
 export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
   const preview = usePreview()
+  const { wide } = useLayout()
   const l = preview.data?.letter ?? null
+  // The letter itself is the picture: a sheet of paper on the ink where there is room for it, else in the page.
+  const sheet = l ? (
+    <Reveal delay={150}>
+      <Sheet label="Letter preview">
+        <SheetHead
+          rows={[
+            ['From', l.from],
+            ['To', l.to],
+            ['Subject', l.subject],
+          ]}
+        />
+        <SheetBody>{l.body}</SheetBody>
+      </Sheet>
+    </Reveal>
+  ) : null
   return (
-    <Step footer={<Cta label="Looks good" disabled={!preview.data} onPress={ctl.next} />}>
-      <View style={{ gap: space.md }}>
+    // On a phone the letter is in the page, and on the ink stands the one company it goes to.
+    <Step scene={wide ? { kind: 'shape', shape: 'none', words: 'legal' } : { kind: 'companies', bright: l ? [brandName(l.broker)] : [], struck: [] }} onInk={wide ? sheet : undefined} ink="low" footer={<Cta label="Looks good" disabled={!preview.data} onPress={ctl.next} />}>
+      <Opening>
         {/* The short name people know the company by; the letter itself uses the legal name. */}
-        <Headline text={l ? `Here's ${who.your} first letter, to ${brandName(l.broker)}.` : `${who.Your} first letter.`} />
+        <Headline small text={l ? `Here's ${who.your} first letter,` : `${who.Your} first letter.`} quiet={l ? `to ${brandName(l.broker)}.` : undefined} />
         <Lead>
           This is the letter as it will be sent, from {who.your} privacy address. The wording comes from fixed templates for the law where {who.dep ? `${who.first} lives` : 'you live'}. The AI never writes legal text.
         </Lead>
-      </View>
+      </Opening>
       {l ? (
-        <Reveal delay={150}>
-          <Sheet label="Letter preview">
-            <SheetHead
-              rows={[
-                ['From', l.from],
-                ['To', l.to],
-                ['Subject', l.subject],
-              ]}
-            />
-            <SheetBody>{l.body}</SheetBody>
-          </Sheet>
-        </Reveal>
+        wide ? null : (
+          sheet
+        )
       ) : preview.error ? (
         <Notice tone="danger" action={<Button size="sm" variant="secondary" label="Try again" onPress={() => void preview.refetch()} />}>
           {preview.error instanceof Error ? preview.error.message : 'Could not load the letter.'}
         </Notice>
       ) : (
-        <Text tone="muted">{preview.data ? 'There is no broker left to write to by email.' : 'Writing the letter…'}</Text>
+        <Text tone="muted" center>{preview.data ? 'There is no broker left to write to by email.' : 'Writing the letter…'}</Text>
       )}
-      <Text variant="callout" tone="muted">
-        This letter lists only the details shown above: no ID, no birth date, no phone number, and only the email addresses you put in letters.
+      <Text variant="callout" tone="muted" center={wide}>
+        This letter lists only the details shown {wide ? 'beside this' : 'above'}: no ID, no birth date, no phone number, and only the email addresses you put in letters.
       </Text>
     </Step>
   )
@@ -84,20 +92,21 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
       ctl.next()
     },
   })
+  const [title, quiet] = approveTitle(first, who.dep ? who.first : null, q.data?.held === true)
   return (
     <Step
+      scene={{ kind: 'companies', bright: batch.map((b) => brandName(b.name)), struck: [] }}
+      read={n ? { label: q.data?.held ? 'Written to first' : 'Letters for today', value: String(n), quiet: true } : undefined}
       footer={
         <>
           <Cta label={q.data?.held ? 'Approve the letters' : n ? `Approve and send ${n} letter${n === 1 ? '' : 's'}` : 'Approve and start'} disabled={!q.data} loading={approve.isPending} onPress={() => approve.mutate()} />
           {approve.error ? (
-            <Text tone="danger" variant="callout" role="alert">
-              {approve.error instanceof Error ? approve.error.message : 'Could not approve. Try again.'}
-            </Text>
+            <Beside danger>{approve.error instanceof Error ? approve.error.message : 'Could not approve. Try again.'}</Beside>
           ) : null}
         </>
       }
     >
-      <Headline text={approveTitle(first, who.dep ? who.first : null, q.data?.held === true)} />
+      <Headline small text={title} quiet={quiet} />
       {q.data ? (
         <>
           <Facts>

@@ -10,6 +10,7 @@ import { memory } from '../src/auth/memory'
 import { useSession } from '../src/auth/session'
 import { Text } from '../src/components/Text'
 import { Button, Loading, Notice } from '../src/components/ui'
+import { OnPaper } from '../src/ink/Frame'
 import { familiesEnabled } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
 import { useProfile } from '../src/profile/ProfileProvider'
@@ -47,13 +48,17 @@ export default function Invite() {
   })
 
   if (!familiesEnabled) return <Redirect href="/" />
-  if (session.status === 'loading') return <Loading />
+  if (session.status === 'loading') {
+    return (
+      <OnPaper>
+        <Loading />
+      </OnPaper>
+    )
+  }
 
   if (!valid) {
     return (
-      <AuthShell shape="ring" title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one.">
-        <Button label="Open Sepia Privacy" size="lg" onPress={() => router.replace('/')} style={{ alignSelf: 'flex-start' }} />
-      </AuthShell>
+      <AuthShell shape="torn" title="This invite link" quiet="is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one." footer={<Button label="Open Sepia Privacy" size="lg" onPress={() => router.replace('/')} />} />
     )
   }
 
@@ -61,12 +66,17 @@ export default function Invite() {
   if (session.status === 'signedOut' && closed && mode === 'register') {
     return (
       <AuthShell
-        title="This invite has to wait."
+        title="This invite"
+        quiet="has to wait."
         lead="Sepia Privacy isn't open to new accounts yet, so this invite can't be accepted today. We plan to open in early 2027. Join the waitlist and we plan to email you once when sign-ups open; then ask for a fresh invite."
-        aside={<Privacy />}
+        footer={
+          <>
+            <Button label="Join the waitlist" size="lg" onPress={() => router.push('/register')} />
+            <Button label="I already have an account" size="lg" variant="ghost" onPress={() => setMode('signIn')} />
+          </>
+        }
       >
-        <Button label="Join the waitlist" size="lg" onPress={() => router.push('/register')} />
-        <Button label="I already have an account" variant="ghost" onPress={() => setMode('signIn')} />
+        <Privacy />
       </AuthShell>
     )
   }
@@ -75,9 +85,10 @@ export default function Invite() {
     return (
       <AuthForm
         mode={mode}
-        title="Join a household on Sepia Privacy."
+        title="Join a household"
+        quiet="on Sepia Privacy."
         lead={mode === 'register' ? 'Create your account to accept. You get your own agent and your own private dashboard.' : 'Sign in to accept the invite.'}
-        aside={<Privacy />}
+        note={<Privacy />}
         next={path}
         onSwitchMode={() => setMode(mode === 'register' ? 'signIn' : 'register')}
       />
@@ -87,7 +98,25 @@ export default function Invite() {
   const error = accept.error
   const already = error instanceof ApiError && error.status === 409
   return (
-    <AuthShell title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the household that invited you. Its plan then covers you.`} aside="facts">
+    <AuthShell
+      title="Join"
+      quiet="the household?"
+      lead={`You're signed in as ${session.email}. Accept to join the household that invited you. Its plan then covers you.`}
+      footer={
+        <>
+          <Button label="Accept and join" size="lg" loading={accept.isPending} onPress={() => accept.mutate()} />
+          <Button
+            label="Not now"
+            size="lg"
+            variant="ghost"
+            onPress={() => {
+              void memory.setReturnTo(null)
+              router.replace('/')
+            }}
+          />
+        </>
+      }
+    >
       <View style={{ gap: space.md }}>
         <Text variant="bodyStrong">What the household can see</Text>
         <Text tone="muted">The owner and admins see your name and your progress totals: how many companies were written to, how many requests are closed, and how many things need you.</Text>
@@ -98,22 +127,13 @@ export default function Invite() {
           {error instanceof Error ? error.message : 'Could not accept the invite.'}
         </Notice>
       ) : null}
-      <Button label="Accept and join" size="lg" loading={accept.isPending} onPress={() => accept.mutate()} />
-      <Button
-        label="Not now"
-        variant="ghost"
-        onPress={() => {
-          void memory.setReturnTo(null)
-          router.replace('/')
-        }}
-      />
     </AuthShell>
   )
 }
 
 function Privacy() {
   return (
-    <Text variant="callout" tone="muted">
+    <Text variant="callout" tone="muted" center>
       Your data stays yours. The household's owner and admins see your name and totals, never your letters or emails.
     </Text>
   )

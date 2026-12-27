@@ -301,12 +301,12 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   phone.shot('register-keyboard')
   await phone.hideKeyboard()
   await phone.tap('Create my account', { scroll: true })
-  await phone.see('Check your inbox.')
+  await phone.see('Check your inbox.', { starts: true })
   phone.shot('check-your-inbox')
   await phone.back()
   await phone.see('Email', { field: true })
   await phone.tap('Create my account', { scroll: true })
-  await phone.see('Check your inbox.')
+  await phone.see('Check your inbox.', { starts: true })
 
   step('Sign in with the emailed link')
   phone.open(`sepiaprivacy:///auth/open?${await emailedLink(mail, email)}`)
@@ -318,7 +318,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.type('Full legal name', NAME)
   phone.shot('name-keyboard')
   await phone.tap('Continue', { aboveKeyboard: true })
-  await phone.see('Where do you live?')
+  await phone.see('Where do you live?', { starts: true })
   await phone.back()
   await phone.see('Full legal name', { field: true })
   await phone.tap('Continue')
@@ -366,7 +366,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Approve and send', { starts: true })
   phone.shot('approve')
   await phone.tap('Approve and send', { starts: true })
-  await phone.see('How you hear from me.')
+  await phone.see('How you hear from Sepia.')
   phone.shot('how-you-hear')
   await phone.tap('Continue')
   await phone.tap('Add the others') // what a code for several people leads to
@@ -460,7 +460,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   phone.shot('home-animated')
   await phone.tap('Settings', { seconds: 90 })
   await phone.tap('Sign out', { scroll: true, seconds: 90 })
-  await phone.see('Welcome back.', { seconds: 60 })
+  await phone.see('Welcome back.', { starts: true, seconds: 60 })
   phone.shot('signed-out')
 }
 

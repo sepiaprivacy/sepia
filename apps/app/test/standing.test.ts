@@ -48,9 +48,9 @@ describe('sentences about what comes next', () => {
     expect(listingsNote(held, 'Rosa')).toBe('You say which listings are Rosa. Once letters start, the agent asks the site to remove each one and keeps proof.')
   })
   it('the approval screen does not announce letters that are held', () => {
-    expect(approveTitle('Casey', null, false)).toBe('Casey, ready to send the first letters?')
-    expect(approveTitle('Casey', null, true)).toBe('Casey, approve the first letters?')
-    expect(approveTitle('Casey', 'Rosa', true)).toBe('Approve Rosa\'s first letters?')
+    expect(approveTitle('Casey', null, false)).toEqual(['Casey, ready', 'to send the first letters?'])
+    expect(approveTitle('Casey', null, true)).toEqual(['Casey, approve', 'the first letters?'])
+    expect(approveTitle('Casey', 'Rosa', true)).toEqual(['Approve', "Rosa's first letters?"])
   })
   it('the free audit is told which email it really gets', () => {
     expect(auditEmails).toMatch(/at most one email in 30 days/)

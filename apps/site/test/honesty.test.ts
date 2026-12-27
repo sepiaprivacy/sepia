@@ -135,7 +135,7 @@ describe('numbers in the copy come from the data and the code', () => {
   })
 
   it('says how many listings get a screenshot wherever the app mentions listing screenshots', () => {
-    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/auth/AuthShell.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
   })
 
   it('says which sites the free audit covers the way the code picks them: plain code, not "no account"', () => {
@@ -393,7 +393,7 @@ describe('claims the product cannot keep are not made anywhere', () => {
     })
 
     it('an old waitlist link in the app ends on our own page, not on a list of routes', () => {
-      expect(read('apps/app/app/+not-found.tsx')).toContain("This page isn't here.")
+      expect(read('apps/app/app/+not-found.tsx')).toContain('title="This page" quiet="isn\'t here."')
       const { plugins } = JSON.parse(read('apps/app/app.json')).expo as { plugins: (string | [string, Record<string, unknown>])[] }
       expect(plugins.find((p) => p[0] === 'expo-router')).toEqual(['expo-router', { sitemap: false }])
     })

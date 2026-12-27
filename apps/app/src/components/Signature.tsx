@@ -57,6 +57,11 @@ export function SignSheet({ text, signature: s, label, hint, error, children }: 
   useEffect(() => {
     // On a phone the box is often below what is shown: go there, or the words beside it are said to nobody.
     if (!s.tries || !s.boxProblem || s.nameProblem) return
+    // In a browser the buttons stand over the foot of a long page, and the words would be behind them.
+    if (Platform.OS === 'web') {
+      void (s.box.current as unknown as HTMLElement | null)?.scrollIntoView?.({ block: 'center' })
+      return
+    }
     const t = setTimeout(() => reveal?.(s.box.current), 350)
     return () => clearTimeout(t)
     // Each press of the button, not each change of the form.

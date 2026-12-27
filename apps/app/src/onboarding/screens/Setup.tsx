@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys, useAuthorization } from '../../api'
-import { Disclosure } from '../../components/Disclosure'
 import { SignSheet, useSignature } from '../../components/Signature'
 import { Busy, Button, Notice } from '../../components/ui'
 import { EmailList } from '../../profile/EmailList'
@@ -13,7 +12,9 @@ import { haptics } from '../../lib/haptics'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 import { DetailsForm } from '../../profile/DetailsForm'
-import { Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
+import { inkName, MADE_UP_BUT_YOURS } from '../../ink/read'
+import { signatureLines } from '../../ink/scene'
+import { Cta, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -33,15 +34,16 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
   // No address in letters is allowed, but say what that means for being found.
   const noEmail = noLettersEmailWarning(me.data?.customer, who.dep ? who.first : undefined)
   return (
-    <Step footer={<Cta label={emails.length ? 'Continue' : 'Continue without an email'} variant={emails.length ? 'primary' : 'secondary'} onPress={ctl.next} />}>
-      <View style={{ gap: space.md }}>
-        <Headline text={who.dep ? `Which emails should ${who.first}'s letters list?` : 'Which emails should your letters list?'} />
+    // The sign every address has, made of the name the letters carry.
+    <Step scene={{ kind: 'large', lines: ['@'], words: { mine: ctl.data.legalName } }} ink="low" footer={<Cta label={emails.length ? 'Continue' : 'Continue without an email'} variant={emails.length ? 'primary' : 'secondary'} onPress={ctl.next} />}>
+      <Opening>
+        <Headline small text="Which emails should" quiet={`${who.dep ? `${who.first}'s` : 'your'} letters list?`} />
         <Lead>
           {who.dep
             ? `Brokers file people by email. Listing an address ${who.first} has used helps a broker find the record, and it tells that broker the address. Add only the ones you want in the letters. If ${who.first} has none, carry on.`
             : 'Brokers file people by email. Listing an address helps a broker find your record, and it tells that broker the address. Add only the ones you want in your letters.'}
         </Lead>
-      </View>
+      </Opening>
       <EmailList signInOffer={!who.dep} />
       {noEmail ? (
         <Notice tone="warn">{noEmail}</Notice>
@@ -57,11 +59,12 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
 export function DetailsScreen({ ctl, onDone }: { ctl: OnboardingController; onDone: () => void }) {
   const who = useWho(ctl.data.legalName)
   return (
-    <Step>
-      <View style={{ gap: space.md }}>
-        <Headline text={who.dep ? `Help us find the right ${who.first}.` : 'Help us find the right you.'} />
+    // Their own line among the others: telling the two apart is what this step is for.
+    <Step scene={{ kind: 'line', text: inkName(ctl.data.legalName) }} read={{ label: MADE_UP_BUT_YOURS(who.dep) }} ink="low">
+      <Opening>
+        <Headline small text="Help us find" quiet={`the right ${who.dep ? who.first : 'you'}.`} />
         <Lead>{ctl.auditOnly ? 'Other people may share your name. Anything you add here helps tell your listings from theirs. It is all optional, and you can change it later.' : `Other people may share ${who.dep ? `${who.first}'s` : 'your'} name. Anything you add here helps us remove the right listings and ask you fewer questions. It's all optional, and you can change it later.`}</Lead>
-      </View>
+      </Opening>
       <DetailsForm setup onDone={onDone} />
     </Step>
   )
@@ -92,16 +95,27 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
     },
   })
   const signError = sign.error instanceof Error ? sign.error.message : null
+  const { wide } = useLayout()
+  // What is typed on the line stands large on the ink, set in the words that are being signed. A phone has no room for
+  // three lines of it: there the whole name stands on one, with nothing made up beside it.
+  const typed = wide ? signatureLines(signature.typed) : []
+  const words = doc.data ? { text: doc.data.text } : 'legal'
+  const written = !wide && signature.typed.trim()
   return (
-    <Step footer={<Cta label={who.dep ? `Sign for ${who.first}` : 'Sign authorization'} disabled={!doc.data || !signer} loading={sign.isPending} onPress={() => signature.attempt(sign.mutate)} />}>
-      <View style={{ gap: space.md }}>
-        <Headline text={who.dep ? `Sign for ${who.first}.` : 'Let your agent act for you.'} />
+    <Step
+      scene={written ? { kind: 'line', text: signature.typed.trim().replace(/\s+/g, ' ').slice(0, 60), alone: true } : typed.length ? { kind: 'large', lines: typed, words, fine: true } : { kind: 'shape', shape: 'page', words }}
+      read={doc.data ? { label: typed.length ? 'Your name, in the words you are signing.' : 'The words you are signing.', quiet: true } : undefined}
+      ink="low"
+      footer={<Cta label={who.dep ? `Sign for ${who.first}` : 'Sign authorization'} disabled={!doc.data || !signer} loading={sign.isPending} onPress={() => signature.attempt(sign.mutate)} />}
+    >
+      <Opening>
+        {who.dep ? <Headline small text={`Sign for ${who.first}.`} /> : <Headline small text="Let your agent" quiet="act for you." />}
         <Lead>
           {who.dep
             ? `This page lets Sepia write to brokers in ${who.first}'s name. You sign it with your own legal name, and you can withdraw it at any time in Settings.`
             : 'This one page is what lets Sepia write to brokers in your name. Sepia keeps the exact text you sign, and you can withdraw it at any time in Settings.'}
         </Lead>
-      </View>
+      </Opening>
       {who.dep && doc.data && !signer ? (
         <Notice tone="warn">
           Finish setting up your own profile first: your saved legal name is what you sign with for {who.first}.
@@ -156,20 +170,20 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
     const blocked = step === 'profile' ? 'jurisdiction' : step === 'authorize' ? 'authorize' : null
     return (
       <Step
+        scene={{ kind: 'line', text: '' }}
         footer={
           blocked ? (
-            <Cta label={blocked === 'authorize' ? 'Go to the authorization' : 'Go back to your details'} onPress={() => ctl.go(blocked, -1)} />
+            <Cta label={blocked === 'authorize' ? 'Go to the authorization' : 'Go back to your details'} onPress={() => ctl.go(blocked)} />
           ) : slow ? (
-            <>
+            <Pair>
               <Cta label="Try again" onPress={() => void me.refetch()} />
-              <SecondaryCta label="Go back" onPress={() => ctl.go(ctl.steps.includes('authorize') ? 'authorize' : 'details', -1)} />
-            </>
+              <SecondaryCta label="Go back" onPress={() => ctl.go(ctl.steps.includes('authorize') ? 'authorize' : 'details')} />
+            </Pair>
           ) : undefined
         }
       >
-        <Guide pose="thinking" />
         <View style={{ gap: space.lg }} role={blocked || slow ? undefined : 'progressbar'} accessibilityLabel={blocked || slow ? undefined : 'Creating the private mailbox'}>
-          <Headline text={blocked ? 'One step is still open.' : slow ? 'This is taking longer than it should.' : `Creating ${who.your} private mailbox…`} />
+          {blocked ? <Headline small text="One step" quiet="is still open." /> : slow ? <Headline small text="This is taking" quiet="longer than it should." /> : <Headline small text={`Creating ${who.your}`} quiet="private mailbox…" />}
           {blocked || slow ? (
             <Lead>
               {blocked === 'authorize'
@@ -179,7 +193,9 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
                   : `${who.Your} mailbox is not ready yet. Nothing is lost. Try again, or go back a step.`}
             </Lead>
           ) : (
-            <Busy label="This takes a few seconds" />
+            <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
+              <Busy label="This takes a few seconds" />
+            </View>
           )}
         </View>
       </Step>
@@ -187,12 +203,11 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
   }
   const selfMode = config.mode === 'self'
   return (
-    <Step footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
-      <Guide pose="envelope">{`Brokers are asked to reply here, not to ${who.dep ? `${who.first}'s` : 'your'} inbox.`}</Guide>
-      <Headline text={selfMode ? 'Your letters go out from this address.' : `${who.Your} private Sepia address.`} />
+    <Step scene={{ kind: 'line', text: mailbox }} fills page="ready" footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
+      {selfMode ? <Headline small text="Your letters go out" quiet="from this address." /> : <Headline small text={`${who.Your} private`} quiet="Sepia address." />}
       <Reveal delay={200}>
-        <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line, paddingVertical: space.xl }} accessibilityLabel={`The privacy address is ${mailbox}`}>
-          <Text mono selectable style={{ fontSize: wide ? 22 : 18, lineHeight: 28, letterSpacing: -0.4 }}>
+        <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line, paddingVertical: space.xl, alignItems: 'center' }} accessibilityLabel={`The privacy address is ${mailbox}`}>
+          <Text mono selectable center style={{ fontSize: wide ? 22 : 18, lineHeight: 28, letterSpacing: -0.4 }}>
             {mailbox}
           </Text>
         </View>

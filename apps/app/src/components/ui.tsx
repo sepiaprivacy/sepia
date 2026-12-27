@@ -9,7 +9,7 @@ import { useMotion } from '../lib/motion'
 import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
-import { fonts, radius, space, type } from '../theme/tokens'
+import { faceOf, fonts, radius, space, type } from '../theme/tokens'
 import { Text } from './Text'
 import { Input } from './Input'
 
@@ -392,6 +392,12 @@ export function SectionTitle({ title, note, right }: { title: string; note?: str
 
 let fieldSeq = 0
 
+/**
+ * Set by the frame of sign-up and setup (src/ink/Frame.tsx): a field there is one ruled line to write on, the line the
+ * site signs its letters on, and not a box.
+ */
+export const RuledFields = createContext(false)
+
 /** Text in a field. Without a line height on phones: iOS puts a field's text at the foot of a tall line, so it slid down at large text sizes. */
 export const inputType: TextStyle = NATIVE ? { ...type.body, lineHeight: undefined } : type.body
 
@@ -402,9 +408,10 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
   const { c } = useTheme()
   const [focused, setFocused] = useState(false)
   const [id] = useState(() => `field-${++fieldSeq}`)
+  const ruled = useContext(RuledFields)
   return (
     <View style={{ gap: 6 }}>
-      <Text variant="micro" tone="muted" nativeID={`${id}-label`}>
+      <Text variant={ruled ? 'callout' : 'micro'} tone={ruled ? 'ink' : 'muted'} nativeID={`${id}-label`} style={ruled ? { fontWeight: '500' } : undefined}>
         {label}
       </Text>
       <Input
@@ -424,7 +431,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
         style={[
           inputType,
           {
-            fontFamily: fonts.regular,
+            fontFamily: faceOf(fonts.regular, !NATIVE),
             fontWeight: 'normal',
             color: c.ink,
             backgroundColor: c.bg,
@@ -435,10 +442,12 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
             minHeight: 52,
             fontSize: 17,
           },
+          ruled && { fontSize: 22, letterSpacing: -0.4, lineHeight: undefined, borderWidth: 0, borderBottomWidth: focused ? 2 : 1, borderColor: error ? c.danger : focused ? c.brand : c.ink, borderRadius: 0, backgroundColor: 'transparent', paddingHorizontal: 0, paddingBottom: focused ? 0 : 1 },
           // The border already shows focus, in sepia like every other control: no second ring from the browser.
           NO_OUTLINE,
           style,
         ]}
+        {...(ruled ? { maxFontSizeMultiplier: 1.6 } : null)}
         {...rest}
       />
       {error ? (

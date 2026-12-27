@@ -5,8 +5,6 @@ import { Button } from '../src/components/ui'
 /** An address that is not a page: an old waitlist link, or a link with a typing mistake. */
 export default function NotFound() {
   return (
-    <AuthShell shape="ring" title="This page isn't here." lead="The link may be old, or part of it is missing.">
-      <Button label="Open Sepia Privacy" size="lg" onPress={() => router.replace('/')} style={{ alignSelf: 'flex-start' }} />
-    </AuthShell>
+    <AuthShell shape="ring" title="This page" quiet="isn't here." lead="The link may be old, or part of it is missing." footer={<Button label="Open Sepia Privacy" size="lg" onPress={() => router.replace('/')} />} />
   )
 }

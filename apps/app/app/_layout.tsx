@@ -20,7 +20,7 @@ import { BackBar, Rail } from '../src/components/Nav'
 import { UnderButtons } from '../src/components/UnderButtons'
 import { RailContext } from '../src/components/Screen'
 import { clearExports } from '../src/lib/files'
-import { barButtons } from '../src/lib/bars'
+import { barButtons, isFramed } from '../src/lib/bars'
 import { alertPath, configureForegroundNotifications, refreshPush } from '../src/lib/push'
 import { isFreshInstall, markInstalled } from '../src/lib/secure'
 import { profileOf } from '../src/lib/alert-target'
@@ -58,7 +58,7 @@ function Navigator() {
   }, [c.bg])
   return (
     <>
-      <NavigationBar style={barButtons({ onTabs, scheme: c.scheme })} />
+      <NavigationBar style={barButtons({ onTabs, scheme: isFramed(segment) ? 'light' : c.scheme })} />
       <View style={{ flex: 1, flexDirection: 'row', backgroundColor: c.bg }}>
         {rail ? <Rail /> : null}
         <RailContext.Provider value={rail}>
@@ -92,8 +92,8 @@ function Navigator() {
             <Stack.Screen name="email-confirmed" options={{ animation: 'fade', title: 'Email confirmed' }} />
             <Stack.Screen name="shared" options={{ animation: 'fade', title: 'Sepia Privacy' }} />
           </Stack>
-          {/* The tab bar is behind the buttons itself, and setup has its own colours (onboarding/Flow.tsx). */}
-          {onTabs || segment === 'onboarding' ? null : <UnderButtons />}
+          {/* The tab bar is behind the buttons itself, and sign-up and setup have their own colours (ink/Frame.tsx). */}
+          {onTabs || isFramed(segment) ? null : <UnderButtons />}
         </View>
         </RailContext.Provider>
       </View>

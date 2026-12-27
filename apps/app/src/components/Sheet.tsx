@@ -2,7 +2,7 @@ import { forwardRef, useState, type ComponentRef, type ReactNode } from 'react'
 import { Platform, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native'
 import { NATIVE } from '../lib/platform'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
-import { familyFor, radius, space } from '../theme/tokens'
+import { faceOf, familyFor, radius, space } from '../theme/tokens'
 import { fullLines, Text } from './Text'
 import { Input } from './Input'
 
@@ -125,7 +125,7 @@ export const SignatureLine = forwardRef<ComponentRef<typeof TextInput>, TextInpu
           onBlur?.(e)
         }}
         style={[
-          { flex: large ? undefined : 1, minWidth: 0, ...(large ? { minHeight: 48 } : { height: 48 }), padding: 0, fontFamily: familyFor(400), fontSize: 20, letterSpacing: -0.3, color: c.ink, borderBottomWidth: focused ? 2 : 1, borderBottomColor: invalid ? c.danger : focused ? c.brand : c.ink },
+          { flex: large ? undefined : 1, minWidth: 0, ...(large ? { minHeight: 48 } : { height: 48 }), padding: 0, fontFamily: faceOf(familyFor(400), !NATIVE), fontSize: 20, letterSpacing: -0.3, color: c.ink, borderBottomWidth: focused ? 2 : 1, borderBottomColor: invalid ? c.danger : focused ? c.brand : c.ink },
           Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null,
           style,
         ]}

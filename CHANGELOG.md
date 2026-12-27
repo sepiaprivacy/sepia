@@ -102,6 +102,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **Sign-up and setup look like the site**: paper beside ink, a short centred question, and pictures made of type instead of the
+  cartoon. The steps, their order, what you sign and what is sent are the same. The name you type is drawn into the picture
+  on your own device; every other record in it is made up, and the page says so. These pages are paper and ink in dark mode too.
 - **The spend caps are higher: $11 in 30 days and $40 in 12 months** (before: $3 and $25).
   **Your `.env` wins:** one that names `SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD` or `SPEND_CAP_SCAN_SHARE` keeps the old
   numbers until you change them there. A limit you set at OpenRouter still holds.

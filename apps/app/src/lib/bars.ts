@@ -7,6 +7,13 @@
 export const barButtons = (at: { onTabs: boolean; scheme: 'light' | 'dark' }): 'light' | 'dark' => (at.onTabs || at.scheme === 'dark' ? 'light' : 'dark')
 
 /**
+ * The pages of the frame of sign-up and setup (src/ink/Frame.tsx) are paper whatever the phone asks for, and cover what is
+ * behind the buttons themselves. By the first part of their address.
+ */
+const FRAMED = new Set(['register', 'sign-in', 'invite', 'onboarding', 'auth', 'email-confirmed', 'goodbye', '+not-found'])
+export const isFramed = (segment: string): boolean => FRAMED.has(segment)
+
+/**
  * How much of a page's foot to cover on Android with three buttons, where no tab bar of ours stands behind them: a page
  * scrolls under them, and the words there and the buttons made each other unreadable. The thin line of gesture navigation
  * (24 points, the buttons are 48) hides nothing, so there the page runs to the edge.

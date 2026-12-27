@@ -11,6 +11,7 @@ import { Platform } from 'react-native'
 import { LAWS, letter, MAX_PEOPLE, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
 import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, productId, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type NotificationChoices, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type StillBilled, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
+import { LETTER_COUNTS } from '../data/letterCompanies'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
 import { signedDate } from '../lib/format'
@@ -991,8 +992,8 @@ export const mockApi: Api = {
     return {
       first: facts.slice(0, 20).map((b) => ({ brokerId: b.id, name: b.display, site: b.site, email: b.email })),
       perDay: 20,
-      total: 721,
-      byEmail: 682,
+      total: LETTER_COUNTS[c.jurisdiction ?? 'us-ca'] + 39,
+      byEmail: LETTER_COUNTS[c.jurisdiction ?? 'us-ca'],
       byForm: 39,
       emails: c.knownEmails.filter((e) => e.verifiedAt).map((e) => e.address),
       unconfirmed: c.knownEmails.filter((e) => !e.verifiedAt).map((e) => e.address),

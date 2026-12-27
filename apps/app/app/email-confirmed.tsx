@@ -17,23 +17,24 @@ export default function EmailConfirmed() {
   const signedIn = session.status === 'signedIn' || session.status === 'none'
   return (
     <AuthShell
-      shape={ok ? undefined : 'ring'}
-      title={ok ? 'Email confirmed.' : 'This link did not work.'}
+      shape={ok ? undefined : 'torn'}
+      title={ok ? 'Email confirmed.' : 'This link'}
+      quiet={ok ? 'Letters can list it now.' : 'did not work.'}
       lead={
         ok
           ? 'Letters sent from now on list this address, so brokers can find the records filed under it.'
           : 'It was already used, or a newer link replaced it. Open Sepia Privacy, go to Settings, and send the confirmation again.'
       }
-    >
-      <Button
-        label={signedIn ? 'Back to Sepia Privacy' : 'Open Sepia Privacy'}
-        size="lg"
-        onPress={() => {
-          void qc.invalidateQueries()
-          router.replace(signedIn && !ok ? '/settings' : '/')
-        }}
-        style={{ alignSelf: 'flex-start' }}
-      />
-    </AuthShell>
+      footer={
+        <Button
+          label={signedIn ? 'Back to Sepia Privacy' : 'Open Sepia Privacy'}
+          size="lg"
+          onPress={() => {
+            void qc.invalidateQueries()
+            router.replace(signedIn && !ok ? '/settings' : '/')
+          }}
+        />
+      }
+    />
   )
 }

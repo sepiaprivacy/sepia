@@ -9,7 +9,8 @@ import { AUDIT_SITES } from '../../data/fieldSites'
 import { NATIVE } from '../../lib/platform'
 import { useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
-import { Cta, Fact, Facts, Guide, Headline, Lead, Option, Reveal, Step } from '../components'
+import { inkName, lettersTo, MADE_UP_BUT_YOURS, searchedFor } from '../../ink/read'
+import { Beside, Cta, Fact, Facts, Headline, Lead, Opening, Option, Reveal, Step } from '../components'
 import { placeFor, placesFor } from '../places'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
@@ -24,12 +25,11 @@ const JOBS: { title: string; body: string }[] = [
 export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
   return (
-    <Step footer={<Cta label="Set it up" onPress={ctl.next} />}>
-      <Guide pose="writing" />
-      <View style={{ gap: space.md }}>
-        <Headline text={`Removal is ${who.your} agent's job.`} />
+    <Step scene={{ kind: 'companies', bright: [], struck: [] }} read={lettersTo(ctl.data.jurisdiction)} footer={<Cta label="Set it up" onPress={ctl.next} />}>
+      <Opening>
+        <Headline small text="Removal is" quiet={`${who.your} agent's job.`} />
         <Lead>It runs on its own and asks you only when a person is needed. What it could not do is shown, not hidden.</Lead>
-      </View>
+      </Opening>
       <Facts>
         {JOBS.map((j) => (
           <Fact key={j.title} k={j.title}>
@@ -41,7 +41,7 @@ export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
   )
 }
 
-export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: OnboardingController; onContinue: () => void; saving: boolean }) {
+export function JurisdictionScreen({ ctl, onContinue, saving, error }: { ctl: OnboardingController; onContinue: () => void; saving: boolean; error: string | null }) {
   const { c } = useTheme()
   const who = useWho(ctl.data.legalName)
   const [query, setQuery] = useState('')
@@ -52,21 +52,32 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
   const picked = useRef(false)
   useEffect(() => {
     // The row that was pressed is gone: keep a keyboard or a screen reader where the choice now stands.
-    if (!choosing && picked.current) change.current?.focus?.()
+    // Without scrolling: the page starts at its top again, where the place now stands on the ink.
+    if (!choosing && picked.current) (change.current as { focus?: (o?: object) => void } | null)?.focus?.({ preventScroll: true })
   }, [choosing])
   const list = useMemo(() => placesFor(query), [query])
   const place = placeFor(selected, ctl.data.region)
   const law = selected ? LAWS[selected] : null
   const open = choosing || !law
+  const name = ctl.data.legalName.trim().replace(/\s+/g, ' ')
+  const searched = searchedFor({ ...ctl.data, region: place?.region ?? null })
   return (
     <Step
+      scene={open || !place ? { kind: 'line', text: inkName(name) } : { kind: 'map', place: place.key, mine: `${name} ${place.region ?? place.label}` }}
+      read={open ? (name ? { label: MADE_UP_BUT_YOURS(who.dep) } : undefined) : { label: 'The audit searches for', value: searched, state: law.binding ? law.short : undefined, quiet: true }}
+      ink={open ? 'low' : 'mid'}
+      page={open ? 'choose' : 'chosen'}
       footer={
         open ? undefined : ctl.auditOnly ? (
-          <Cta label="Continue" loading={saving} onPress={onContinue} />
+          <>
+            {error ? <Beside danger>{error}</Beside> : null}
+            <Cta label="Continue" loading={saving} onPress={onContinue} />
+          </>
         ) : (
           <>
+            {error ? <Beside danger>{error}</Beside> : null}
             {/* The press sends their details to other companies, so the button and the line above it say so. */}
-            <Text variant="caption" tone="muted" center>
+            <Text variant="caption" tone="muted" center style={{ width: '100%' }}>
               This types {who.your} name and place into {AUDIT_SITES.length} people-search sites.
             </Text>
             <Cta label="Start the free audit" loading={saving} onPress={onContinue} />
@@ -74,14 +85,16 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
         )
       }
     >
-      <View style={{ gap: space.md }}>
-        <Headline text={who.dep ? `Where does ${who.first} live?` : 'Where do you live?'} />
-        <Lead>{ctl.auditOnly ? 'The place helps find the right listings. Sites that search by place get your city and state.' : <>Where {who.dep ? `${who.first} lives` : 'you live'} decides which privacy law the letters name, if Sepia has one on file. The place also helps find the right listings.</>}</Lead>
-        <Disclosure field="jurisdiction" />
-      </View>
+      <Opening>
+        <Headline small text={who.dep ? `Where does ${who.first} live?` : 'Where do you live?'} quiet={ctl.auditOnly ? undefined : 'The law depends on it.'} />
+        <Lead>{ctl.auditOnly ? 'The place helps find the right listings. Sites that search by place get your city and state.' : `${who.Your} letters name the privacy law for that place, if Sepia has one on file. The place also helps find the right listings.`}</Lead>
+      </Opening>
       {open ? (
         <>
-          <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" />
+          <View style={{ gap: space.sm }}>
+            <Field label="Search" value={query} onChangeText={setQuery} placeholder="State or country" autoCorrect={false} autoCapitalize="none" />
+            <Disclosure field="jurisdiction" />
+          </View>
           <View role="radiogroup" accessibilityLabel={who.dep ? `Where ${who.first} lives` : 'Where you live'}>
             {list.map((l, i) => (
               <Option
@@ -130,7 +143,8 @@ export function JurisdictionScreen({ ctl, onContinue, saving }: { ctl: Onboardin
             </View>
             <View style={{ gap: space.sm }}>
               <Field label="City (optional)" value={ctl.data.city} onChangeText={(city) => ctl.update({ city })} placeholder="e.g. Springfield" help={`Tells ${who.you} apart from people with the same name.`} autoComplete="postal-address-locality" textContentType="addressCity" />
-              <Disclosure field="place" />
+              {/* One line for both: the city just above, and the state or country chosen before it. */}
+              <Disclosure field={['place', 'jurisdiction']} />
             </View>
           </View>
         </Reveal>

@@ -5,6 +5,7 @@ import { useAuthGate } from '../src/auth/guard'
 import { memory } from '../src/auth/memory'
 import { useSession } from '../src/auth/session'
 import { Loading } from '../src/components/ui'
+import { OnPaper } from '../src/ink/Frame'
 import { OnboardingFlow } from '../src/onboarding/Flow'
 import { isFinishing, loadOnboarding, reconcile, stepForServer, type OnboardingData } from '../src/onboarding/state'
 import type { Subject } from '../src/onboarding/subject'
@@ -63,7 +64,13 @@ export default function OnboardingRoute() {
   }, [ready, initial, activeId, dependent, viewing, me.data, userId, auditOnly])
 
   if (gate) return gate
-  if (!initial || initial.for !== activeId) return <Loading />
+  if (!initial || initial.for !== activeId) {
+    return (
+      <OnPaper>
+        <Loading />
+      </OnPaper>
+    )
+  }
   if (initial.done) return <Redirect href="/home" />
   return <OnboardingFlow key={`${userId}:${activeId ?? 'self'}`} initial={initial.data} auditOnly={auditOnly} userId={userId} profileId={activeId} subject={subject} />
 }

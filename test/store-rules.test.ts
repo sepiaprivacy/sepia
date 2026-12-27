@@ -28,7 +28,7 @@ describe('the screens and the stores’ rules', () => {
   it('removal is not offered in an app where it cannot be had', () => {
     const audit = read('src/onboarding/screens/Audit.tsx')
     expect(audit).toContain('const noOffer = billing.shut && billing.status?.removal === false')
-    expect(audit).toMatch(/\) : noOffer \? \(\s*<Cta label="Open my dashboard" onPress=\{onAuditOnly\} \/>\s*\) : \(\s*<>\s*<Cta label=\{hits \? 'Have Sepia remove them'/)
+    expect(audit).toMatch(/\) : noOffer \? \(\s*<Cta label="Open my dashboard" onPress=\{onAuditOnly\} \/>\s*\) : \(\s*<Pair>\s*<Cta label=\{hits \? 'Have Sepia remove them'/)
   })
 
   it('a phone’s table of plans has nothing in it that a plan bought there does not give', () => {
@@ -65,7 +65,8 @@ describe('the screens and the stores’ rules', () => {
     expect(finish).toMatch(/style=\{large \? \{ flex: 1 \} : \{ display: 'contents' \}\}>\s*<Text variant="headline" role=\{undefined\} style=\{large \? undefined : \{ flex: 1 \}\}>\s*\{p\.name\}/)
     expect(read('src/onboarding/screens/Audit.tsx')).toMatch(/large \? \{ gap: 2 \} : \{ flexDirection: 'row'[\s\S]{0,400}adjustsFontSizeToFit: true/)
     // The page after "Create my account" starts at its heading, not where the form was scrolled to.
-    expect(read('src/auth/AuthShell.tsx')).toContain('<PageScroll key={title}')
+    expect(read('src/auth/AuthShell.tsx')).toContain('<Frame page={title}')
+    expect(read('src/ink/Frame.tsx').match(/<PageScroll key=\{page\}/g)).toHaveLength(2)
   })
 
   it('no web page writes a sign-in token into an address of our scheme, which any app can claim', () => {

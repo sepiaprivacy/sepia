@@ -3,8 +3,8 @@
 The Sepia Privacy logo is a line-drawn mark of Sepia the cuttlefish: a pointed mantle, scalloped fins on each side,
 two eyes and three tentacles. The mark and the wordmark "Sepia Privacy" in Geist (weight 500) are the brand's
 official logo. The cartoon mascot (`sepia-*.png`, [SEPIA.md](SEPIA.md)) belongs to the app only: it isn't the logo,
-and the marketing site doesn't use it. Even in the app it appears only as a small, static illustration in onboarding
-and empty states, never animated and never on the sign-in screens.
+and the marketing site doesn't use it. Even in the app it appears only as a small, static illustration in empty states,
+never animated and never in sign-up, sign-in or setup.
 
 ## Files
 
@@ -29,11 +29,10 @@ mode) and `favicon.png` (64 px). It also writes `src/logo.ts`, the mark and lock
 react-native-svg (`LogoMark`, `LogoLockup` in `apps/app/src/components/Logo.tsx`). Re-run it after `build-logo.mjs`, and then
 `node apps/app/store/screenshots/graphics.mjs` for Google Play's icon and feature graphic (the lockup in ink on paper).
 
-In the app the lockup heads every screen outside the app itself (sign-in, register, invites, the sign-in callback, the
-pages a link from an email opens, goodbye), stands beside onboarding on wide screens, and tops the navigation rail. The
-ink panel beside the sign-in screens draws the site's own field shapes (an envelope, a lens, an empty ring:
-`apps/app/src/auth/InkField.tsx`), never the cuttlefish. The mark alone is for the waitlist letter. The cartoon mascot
-stays in onboarding and empty states only, small and static.
+In the app the lockup stands in the ink bar over sign-up, sign-in, invites, the pages a link from an email opens and every
+step of setup (`apps/app/src/ink/Frame.tsx`), as in the site's own bar, and tops the navigation rail. The ink below that
+bar shows pictures made of type (`apps/app/src/ink`), never the cuttlefish. The mark alone is for the waitlist letter. The
+cartoon mascot stays in empty states only, small and static.
 
 ## Using it
 
