@@ -1,8 +1,9 @@
 // The operator's reports (removals-cli.ts): what removal costs, what failed and why, and what is stuck. Text only.
 // Brokers and sites are named; customers never are: a profile appears as its id, and only in the money section.
 
-import { transition } from '@sepia/core'
-import { AGE_BUCKETS, DELETED_PROFILE, type AppStore, type RemovalHealth, type SpendCaps, type SpendKind, type SpendReport, type StuckRequest, type WeeklyHealth } from '@sepia/db'
+import { CAP_MONTH_MS, CAP_YEAR_MS } from '@sepia/agent'
+import { sharedLimitUsd, sizeInWindow, transition } from '@sepia/core'
+import { AGE_BUCKETS, DELETED_PROFILE, type AppStore, type RemovalHealth, type SharedPayer, type SpendCaps, type SpendKind, type SpendReport, type StuckRequest, type WeeklyHealth } from '@sepia/db'
 
 // Finished with a removal. "No record found" is the broker's word, not a removal: it is listed apart.
 const DONE = ['deleted', 'opted_out']
@@ -11,6 +12,8 @@ const OURS = ['unavailable']
 const sum = (counts: Record<string, number>, keys: readonly string[]) => keys.reduce((n, k) => n + (counts[k] ?? 0), 0)
 const list = (counts: Record<string, number>) => Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')
 const usd = (n: number) => (n > 0 && n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`)
+/** The limits people on one plan share, by its size: "$4.80 in 30 days and $40.00 in a year for two people, ..." */
+const sharedCaps = (c: SpendCaps) => `${usd(sharedLimitUsd(c.monthUsd, c.addedMonthUsd, 2))} in 30 days and ${usd(sharedLimitUsd(c.yearUsd, c.addedYearUsd, 2))} in a year for two people, ${usd(c.addedMonthUsd)} and ${usd(c.addedYearUsd)} more for each one after that`
 
 /** The operator's list of what does not work yet, worst first: the companies most customers are stuck on. All time. */
 export function removalReport(h: RemovalHealth, names: ReadonlyMap<string, string>, all = false, caps?: SpendCaps): string {
@@ -32,7 +35,7 @@ export function removalReport(h: RemovalHealth, names: ReadonlyMap<string, strin
   const ours = [
     h.outageAlerts ? `OUR SIDE: ${h.outageAlerts} time${h.outageAlerts === 1 ? '' : 's'} in the last 14 days a customer's browser work failed 8 tries in a row because our own browser or model was not available. Check the browser service, BROWSER_MODEL and the provider rules (OPENROUTER_ZDR, OPENROUTER_PROVIDERS). Each is retried once a day until it works.` : '',
     h.overCap && caps ? `SPEND: ${h.overCap} profile${h.overCap === 1 ? ' is' : 's are'} over the spend cap (${usd(caps.monthUsd)} in 30 days, ${usd(caps.yearUsd)} in a year). Their AI work (replies, forms, scans) waits until their spend is back under it; letters and deadlines go on.` : '',
-    h.householdsOverCap && caps ? `SPEND: ${h.householdsOverCap} Family household${h.householdsOverCap === 1 ? ' is' : 's are'} at the limit ${h.householdsOverCap === 1 ? 'its' : 'their'} members share (${usd(caps.householdMonthUsd)} in 30 days, ${usd(caps.householdYearUsd)} in a year). The AI work of everyone in ${h.householdsOverCap === 1 ? 'it' : 'them'} waits; letters and deadlines go on.` : '',
+    h.householdsOverCap && caps ? `SPEND: ${h.householdsOverCap} plan${h.householdsOverCap === 1 ? '' : 's'} for several people ${h.householdsOverCap === 1 ? 'is' : 'are'} at the limit ${h.householdsOverCap === 1 ? 'its' : 'their'} people share (${sharedCaps(caps)}). The AI work of everyone on ${h.householdsOverCap === 1 ? 'it' : 'them'} waits; letters and deadlines go on.` : '',
   ].filter(Boolean)
   return [
     ...ours,
@@ -97,8 +100,8 @@ export interface WeeklyInput {
   /** Dollars per profile over the last 30 and 365 days: what the caps are counted over. */
   month: { userId: string; usd: number }[]
   year: { userId: string; usd: number }[]
-  /** Family households by payer: what each plan paid for everyone it covers, over the same two windows. */
-  households: { payerId: string; month: number; year: number }[]
+  /** Plans for several people by payer: the size, and what each paid for everyone it covers, over the same two windows. */
+  households: (SharedPayer & { month: number; year: number })[]
   /** Every profile together, since the start of the UTC day. */
   todayUsd: number
   health: WeeklyHealth
@@ -201,9 +204,11 @@ export function weeklyReport(i: WeeklyInput): string {
   lines.push(`  Stopped by a spend cap now: ${stopped.length} profile${stopped.length === 1 ? '' : 's'}. Their letters and deadlines continue; replies, forms and scans wait.`)
   for (const p of stopped.slice(0, 50)) lines.push(`    ${p.id.padEnd(36)} 30 days ${usd(p.month)}   365 days ${usd(p.year)}`)
 
-  const full = i.households.filter((h) => (i.caps.householdMonthUsd > 0 && h.month >= i.caps.householdMonthUsd) || (i.caps.householdYearUsd > 0 && h.year >= i.caps.householdYearUsd)).sort((a, b) => b.year - a.year)
-  lines.push(`  Family households at the limit they share now: ${full.length} of ${i.households.length}${i.caps.householdYearUsd > 0 ? ` (${usd(i.caps.householdMonthUsd)} in 30 days, ${usd(i.caps.householdYearUsd)} in a year)` : ''}, by payer:`)
-  for (const h of full.slice(0, 50)) lines.push(`    ${h.payerId.padEnd(36)} 30 days ${usd(h.month)}   365 days ${usd(h.year)}`)
+  const monthLimit = (h: SharedPayer) => sharedLimitUsd(i.caps.monthUsd, i.caps.addedMonthUsd, sizeInWindow(h, CAP_MONTH_MS, i.now))
+  const yearLimit = (h: SharedPayer) => sharedLimitUsd(i.caps.yearUsd, i.caps.addedYearUsd, sizeInWindow(h, CAP_YEAR_MS, i.now))
+  const full = i.households.filter((h) => (monthLimit(h) > 0 && h.month >= monthLimit(h)) || (yearLimit(h) > 0 && h.year >= yearLimit(h))).sort((a, b) => b.year - a.year)
+  lines.push(`  Plans for several people at the limit those people share now: ${full.length} of ${i.households.length} (${sharedCaps(i.caps)}), by payer:`)
+  for (const h of full.slice(0, 50)) lines.push(`    ${h.payerId.padEnd(36)} ${h.people} people   30 days ${usd(h.month)}   365 days ${usd(h.year)}`)
   if (!full.length) lines.push('    none')
 
   lines.push('  Most expensive brokers and sites in the window:')

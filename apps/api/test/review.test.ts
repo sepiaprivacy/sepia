@@ -298,7 +298,7 @@ describe.skipIf(!DATABASE_URL)('switched on', () => {
 
   it('a test purchase counts as its plan, so a reviewer can try buying; for anybody else it does not', async () => {
     const { id } = await open(h)
-    const bought = { ...EMPTY_ENTITLEMENT, plan: 'sepia', period: 'yearly', status: 'active', source: 'app_store', sandbox: true, expiresAt: Date.now() + 86_400_000 } as const
+    const bought = { ...EMPTY_ENTITLEMENT, plan: 'sepia', people: 1, period: 'yearly', status: 'active', source: 'app_store', sandbox: true, expiresAt: Date.now() + 86_400_000 } as const
     const deps = { env: { ...h.deps.env, billingSandbox: false, billingSandboxAllow: [] }, store: h.deps.store }
     expect(await counted(deps, id, bought)).toEqual(bought)
     expect(await counted(deps, 'x'.repeat(32), bought)).toBeNull()

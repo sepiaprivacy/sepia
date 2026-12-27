@@ -62,8 +62,8 @@ export interface SpendStore {
   /** Dollars spent for one profile since a time; only rows of `kinds` when given. */
   spentSince(userId: string, since: number, kinds?: readonly string[]): Promise<number>
   /**
-   * What one payer's Family plan spent since a time, by profile: every run it paid for, also for people who have left
-   * or were deleted since (`DELETED_PROFILE`), and what the payer spent with no Family plan paying (before they had it).
+   * What one payer's plan spent since a time, by profile: every run it paid for, also for people who have left
+   * or were deleted since (`DELETED_PROFILE`), and what the payer spent while the plan covered only them.
    */
   sharedSpend(payerId: string, since: number, kinds?: readonly string[]): Promise<{ userId: string; usd: number }[]>
   /** The total of `sharedSpend` for each of these payers (operator reports). */
@@ -84,7 +84,7 @@ const toUsd = (micro: number | string | null | undefined) => Number(micro ?? 0) 
 export function createSpendStore(db: Db, now: () => number, opts: {
   stepUsd: number
   owner(userId: string): Promise<string>
-  /** The profile whose Family plan pays for this one's work now, or null. Decided in the API (billing.ts `sharedLimitOf`). */
+  /** The profile whose plan for several people pays for this one's work now, or null. Decided in the API (billing.ts `sharedLimitOf`). */
   payerOf(userId: string): Promise<string | null>
   digest(value: string): string
 }): SpendStore {

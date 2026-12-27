@@ -49,13 +49,13 @@ describe('.env.example', () => {
 
   it('gives the spend caps the values the code uses without them, in every file that names one', () => {
     const caps = readConfig({}).caps
-    const defaults: Record<string, number> = { MONTH_USD: caps.monthUsd, YEAR_USD: caps.yearUsd, HOUSEHOLD_MONTH_USD: caps.householdMonthUsd, HOUSEHOLD_YEAR_USD: caps.householdYearUsd, GLOBAL_DAY_USD: caps.globalDayUsd, SCAN_SHARE: caps.scanShare }
+    const defaults: Record<string, number> = { MONTH_USD: caps.monthUsd, YEAR_USD: caps.yearUsd, ADDED_MONTH_USD: caps.addedMonthUsd, ADDED_YEAR_USD: caps.addedYearUsd, GLOBAL_DAY_USD: caps.globalDayUsd, SCAN_SHARE: caps.scanShare }
     for (const [name, value] of Object.entries(defaults)) {
       for (const file of ['.env.example', 'deploy/production.env.example', 'docker-compose.prod.yml']) {
         const text = readFileSync(join(ROOT, file), 'utf8')
         const given = [...text.matchAll(new RegExp(`^\\s*SPEND_CAP_${name}(?:=|: \\$\\{SPEND_CAP_${name}:-)([\\d.]+)`, 'gm'))].map((m) => Number(m[1]))
-        // Compose hands the whole .env to the API; it spells out the household's two, with their defaults.
-        if (file.endsWith('.example') || name.startsWith('HOUSEHOLD')) expect(given.length, `${file}: SPEND_CAP_${name}`).toBeGreaterThan(0)
+        // Compose hands the whole .env to the API; it spells out the two for an added person, with their defaults.
+        if (file.endsWith('.example') || name.startsWith('ADDED')) expect(given.length, `${file}: SPEND_CAP_${name}`).toBeGreaterThan(0)
         for (const n of given) expect(n, `${file}: SPEND_CAP_${name}`).toBe(value)
       }
     }

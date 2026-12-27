@@ -264,12 +264,19 @@ export const complaints = pgTable('complaints', {
   filedAt: ms('filed_at'),
 }, (t) => [index('complaints_user').on(t.userId)])
 
-/** A group of profiles under one plan (Sepia Family). `plan` and `seats` are the billing seam. */
+/**
+ * A group of profiles under one plan. `plan` and `seats` (how many people the plan covers) are the billing seam. In
+ * every `plan` column 'family' is the plan for four people that was once planned: no longer written, still read
+ * (core `peopleOf`), because access codes and accounts from then go on working.
+ */
 export const households = pgTable('households', {
   id: text('id').primaryKey(),
   name: text('name').notNull(), // PII
   plan: text('plan').$type<'free' | 'sepia' | 'family'>().notNull(),
   seats: integer('seats').notNull(),
+  /** The bigger number of seats the plan had until `seats_before_at`: the shared limit still counts it for work done then (core `sizeInWindow`). */
+  seatsBefore: integer('seats_before'),
+  seatsBeforeAt: ms('seats_before_at'),
   createdBy: text('created_by').notNull(),
   createdAt: ms('created_at').notNull(),
 })
@@ -492,7 +499,7 @@ export const spend = pgTable('spend', {
   steps: integer('steps').notNull().default(0),
   at: ms('at').notNull(),
   /**
-   * Set when a Family plan paid for this run: an HMAC of the payer's profile id (the key `seat_log` uses). It is how
+   * Set when a plan for several people paid for this run: an HMAC of the payer's profile id (the key `seat_log` uses). It is how
    * the household's shared limit is added up, and it stays when the person leaves or their rows go to no one's id, so
    * neither gives the household its money back. Emptied when the payer's own profile is deleted.
    */
@@ -526,6 +533,8 @@ export const seatLog = pgTable('seat_log', {
 export const entitlements = pgTable('entitlements', {
   userId: text('user_id').primaryKey(),
   plan: text('plan').$type<'free' | 'sepia' | 'family'>().notNull(),
+  /** How many people the plan covers. null: a row from before sizes (core `peopleOf`). */
+  people: integer('people'),
   period: text('period').$type<'monthly' | 'yearly'>(),
   status: text('status').$type<'none' | 'active' | 'cancelled' | 'billing_issue' | 'paused' | 'expired' | 'refunded'>().notNull(),
   source: text('source').$type<'app_store' | 'play_store' | 'web' | 'promotional' | 'other'>(),
@@ -555,6 +564,8 @@ export const accessCodes = pgTable('access_codes', {
   /** The operator's own note ("friends"). Never about a person. */
   label: text('label'),
   plan: text('plan').$type<'sepia' | 'family'>().notNull(),
+  /** How many people the plan covers. null: made before sizes (core `peopleOf`). */
+  people: integer('people'),
   /** How long the plan lasts from the day it is used. */
   days: integer('days').notNull(),
   maxUses: integer('max_uses').notNull(),
@@ -577,6 +588,8 @@ export const accessGrants = pgTable('access_grants', {
   userId: text('user_id'),
   personKey: text('person_key').notNull(),
   plan: text('plan').$type<'sepia' | 'family'>().notNull(),
+  /** How many people the plan covers. null: made before sizes (core `peopleOf`). */
+  people: integer('people'),
   startsAt: ms('starts_at').notNull(),
   expiresAt: ms('expires_at').notNull(),
   /** The operator took it back before its day. */

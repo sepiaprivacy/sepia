@@ -3,7 +3,7 @@
 // packages depend on them.
 
 import { z } from 'zod'
-import { validBirthDate, type Channel, type JurisdictionId, type Profile, type ReplyKind, type Request, type RequestState } from '@sepia/core'
+import { FAMILY_PEOPLE, MAX_PEOPLE, validBirthDate, type Channel, type JurisdictionId, type Profile, type ReplyKind, type Request, type RequestState } from '@sepia/core'
 
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
@@ -597,7 +597,7 @@ export interface AgentRunner {
 //
 // Registration comes first: in cloud/dev every customer route needs a signed-in user. A *profile* is one person
 // whose data we remove (legal name, emails, mailbox, requests). A *user* is a login. Every user owns one profile (their
-// own). A *household* groups profiles under one plan (Sepia Family: up to 4).
+// own). A *household* groups profiles under one plan, which covers as many people as it was bought for.
 //
 // Tenancy rules, enforced by the API on every request and covered by tests:
 // - A request acts on exactly one profile: the caller's own, or the one named in the `X-Sepia-Profile` header.
@@ -627,12 +627,19 @@ export interface HouseholdMember {
   totals: Pick<Totals, 'contacted' | 'removed' | 'waiting' | 'needsYou'> | null
   /** A dependent's relationship to the person who manages them (shown only to those who manage them). */
   relationship?: 'child' | 'managed_adult' | null
+  /**
+   * false: the owner's plan is on and covers fewer people than are set up, and this person is not one of them, so
+   * nothing new is sent for them. Told only to the person and to those who manage the household. Absent: covered, or
+   * there is no plan that could cover anybody.
+   */
+  covered?: false
 }
 
 export interface Household {
   id: string
   name: string
-  plan: 'free' | 'sepia' | 'family'
+  plan: 'free' | PaidPlan
+  /** How many people the owner's plan covers, the owner included. There can be more members than that after the plan was made smaller. */
   seats: number
   members: HouseholdMember[]
   /**
@@ -1040,39 +1047,69 @@ export const PEOPLE_SEARCH_ROUTES = {
 // reconcile) and enforces it: without a paid plan an account gets the audit (people-search scan and report) but no
 // removal (letters, forms, opt-outs). BILLING_MODE=beta (the default) treats every account as paid.
 
-/** RevenueCat entitlement identifiers. Family products grant both, so anything that checks `sepia` passes for Family. */
-export const ENTITLEMENTS = { sepia: 'sepia', family: 'family' } as const
+/** There is one plan. It is sold for 1 to `MAX_PEOPLE` people, and `people` says which size an account has. */
+export type PaidPlan = 'sepia'
+
+/** The plan as people read it: "Sepia Privacy", "Sepia Privacy for 3 people". */
+export const planName = (people: number): string => (people > 1 ? `Sepia Privacy for ${people} people` : 'Sepia Privacy')
+
+/** The marker in a product id, a package id and an entitlement that says how many people: none for one person. */
+const size = (people: number) => (people === 1 ? 'sepia' : `sepia_${people}`)
 
 /**
- * Store product ids: the ones Sepia sells, yearly plans only. Google Play shows them as `<subscription>:<base plan>`,
- * e.g. `sepia:yearly` (docs/billing.md).
+ * What RevenueCat calls a plan. Every product grants `sepia` ("removal is on"), and one for more than one person grants
+ * `sepia_<people>` too. That second one is how the size is known for a product whose id says nothing, such as Stripe's
+ * `prod_…` ids. `family` was the plan for four people: never sold, still read.
  */
-export const PRODUCTS = {
-  sepia: { yearly: 'sepia_yearly' },
-  family: { yearly: 'family_yearly' },
-} as const
+export const ENTITLEMENTS = { sepia: 'sepia', family: 'family' } as const
+export const entitlementsFor = (people: number): string[] => (people === 1 ? [ENTITLEMENTS.sepia] : [ENTITLEMENTS.sepia, size(people)])
+
+/**
+ * The store product (and RevenueCat package) for a plan of this size. Apple and Google sell a subscription once, with no
+ * quantity, so each size is a product of its own in one group: `sepia_yearly`, `sepia_2_yearly` … `sepia_5_yearly`.
+ */
+export const productId = (people: number): string => `${size(people)}_yearly`
+/** The same on Google Play: a subscription for each size, each with the base plan `yearly`. */
+export const playProductId = (people: number): string => `${size(people)}:yearly`
 
 export type BillingMode = 'beta' | 'live'
-export type PaidPlan = 'sepia' | 'family'
 /**
  * How a plan is paid. Only `yearly` is sold. `monthly` stays so that a monthly purchase that arrives anyway (an old
  * product, a mistake in a store) is recognised and works at the slower pace (docs/billing.md, "Pacing").
  */
 export type BillingPeriod = 'monthly' | 'yearly'
 
+export interface ProductPlan {
+  plan: PaidPlan
+  people: number
+  period: BillingPeriod | null
+}
+
+/** "sepia_3", "sepia-3:yearly", "com.sepiaprivacy.sepia_3.yearly" -> 3. Never more than a plan can cover. */
+function sizeIn(id: string): number {
+  const n = Number(id.match(/(?:^|[^a-z0-9])sepia[_-](\d+)(?![a-z0-9])/)?.[1])
+  return n >= 1 ? Math.min(MAX_PEOPLE, n) : 1
+}
+
 /**
- * The plan and period of a store product (or RevenueCat package) id. Accepts the ids in docs/billing.md on every
- * store: `sepia_yearly` (App Store, Web Billing), `sepia:yearly` (Google Play subscription + base plan), and close
- * variants (`sepia_annual`, `com.sepiaprivacy.family.yearly`). A monthly id (`family-monthly`) is read too, though no
- * such product is sold.
+ * The size and period of a store product (or RevenueCat package) id. Accepts the ids in docs/billing.md on every
+ * store: `sepia_2_yearly` (App Store, web), `sepia_2:yearly` (Google Play subscription + base plan), and close variants
+ * (`sepia_annual`). A `family` id is four people. A monthly id (`sepia-monthly`) is read too, though no such product is
+ * sold. null: the id says nothing about our plan (Stripe's `prod_…`).
  */
-export function productPlan(productId: string | null | undefined): { plan: PaidPlan; period: BillingPeriod | null } | null {
+export function productPlan(productId: string | null | undefined): ProductPlan | null {
   if (!productId) return null
   const id = productId.toLowerCase()
-  const plan: PaidPlan | null = /family/.test(id) ? 'family' : /sepia|privacy/.test(id) ? 'sepia' : null
-  if (!plan) return null
+  const people = /family/.test(id) ? FAMILY_PEOPLE : /sepia|privacy/.test(id) ? sizeIn(id) : null
+  if (!people) return null
   const period: BillingPeriod | null = /year|annual|p1y|12m/.test(id) ? 'yearly' : /month|p1m/.test(id) ? 'monthly' : null
-  return { plan, period }
+  return { plan: 'sepia', people, period }
+}
+
+/** How many people the entitlements an account has are for: the biggest of them. null: none of them is ours. */
+export function entitledPeople(ids: readonly string[] | null | undefined): number | null {
+  const sizes = (ids ?? []).flatMap((id) => (id === ENTITLEMENTS.family ? [FAMILY_PEOPLE] : /^sepia(_\d+)?$/.test(id) ? [sizeIn(id)] : []))
+  return sizes.length ? Math.max(...sizes) : null
 }
 /**
  * active: renews. cancelled: will not renew, in effect until it expires. billing_issue: a payment failed; in effect
@@ -1086,13 +1123,15 @@ export interface BillingStatus {
   mode: BillingMode
   /** The account's own plan in effect now ('free' when none, or when it ended). */
   plan: 'free' | PaidPlan
+  /** How many people that plan covers, this account included. 0 without a plan. */
+  people: number
   period: BillingPeriod | null
   status: EntitlementStatus
   /** Where it was bought: manage or cancel it there (managementUrl). */
   source: BillingSource | null
   productId: string | null
-  /** A downgrade or period change that starts at the next renewal. */
-  pending: { plan: PaidPlan; period: BillingPeriod | null } | null
+  /** A plan for fewer people, or another period, that starts at the next renewal. */
+  pending: ProductPlan | null
   expiresAt: number | null
   /** While a payment is failing, the plan stays on until this time. */
   graceExpiresAt: number | null
@@ -1102,13 +1141,13 @@ export interface BillingStatus {
   sandbox: boolean
   /** Removal (letters, forms, opt-outs) is on for the profile this request acts on. */
   removal: boolean
-  /** Why removal is on: beta, self-hosted, the account's own plan, or the household owner's Family plan. */
+  /** Why removal is on: beta, self-hosted, the account's own plan, or the household owner's. */
   coveredBy: 'beta' | 'self' | 'own' | 'household' | null
   /**
    * Set only while a bigger plan from a code is on: the subscription behind it. It is billed whatever the code gives, so an
    * app must show it and must not say that nothing is charged. Absent from an older API.
    */
-  bought?: { plan: PaidPlan; period: BillingPeriod | null; status: EntitlementStatus; source: BillingSource | null; expiresAt: number | null; willRenew: boolean }
+  bought?: { plan: PaidPlan; people: number; period: BillingPeriod | null; status: EntitlementStatus; source: BillingSource | null; expiresAt: number | null; willRenew: boolean }
   /** Plans can be bought at all. false: there is no store behind this service yet, and only a code gives a plan. */
   forSale: boolean
 }
@@ -1167,6 +1206,7 @@ export const RevenueCatSubscription = z
     unsubscribe_detected_at: z.string().nullish(),
     billing_issues_detected_at: z.string().nullish(),
     refunded_at: z.string().nullish(),
+    purchase_date: z.string().nullish(),
     period_type: z.string().nullish(),
     product_plan_identifier: z.string().nullish(),
     management_url: z.string().nullish(),
@@ -1302,4 +1342,4 @@ export const PUSH_CHANNEL = 'default'
  * opened by somebody without the app. deploy/Caddyfile and apps/app/app.json repeat this list
  * (test/app-links.test.ts).
  */
-export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/family', '/authorization'] as const
+export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/people', '/authorization'] as const

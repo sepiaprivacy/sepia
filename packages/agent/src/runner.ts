@@ -57,7 +57,7 @@ export interface AgentRunnerDeps {
   /** The same check with how the plan is paid, which sets the pace. Wins over `removal` when both are given. */
   plan?: (userId: string) => Promise<PlanStanding>
   /**
-   * The household whose Family plan pays for this profile's AI work, or null. Asked at every budget check, so somebody
+   * The household whose plan for several people pays for this profile's AI work, or null. Asked at every budget check, so somebody
    * who joins or leaves while a turn runs is counted right at its next step. Absent: nobody shares a limit.
    */
   shared?: (userId: string) => Promise<SharedLimit | null>

@@ -149,7 +149,7 @@ describe.skipIf(!DATABASE_URL)('marketing email', () => {
     expect(await ids('free_not_upgraded')).toEqual([ann.id, eve.id].sort())
     h.deps.env.marketing.betaFreeSegment = false
     h.deps.env.billingMode = 'live'
-    await h.deps.store.saveEntitlement(eve.id, { plan: 'sepia', period: 'yearly', status: 'active', source: 'web', productId: 'sepia_yearly', pendingProductId: null, expiresAt: Date.now() + 300 * DAY, graceExpiresAt: null, willRenew: true, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null })
+    await h.deps.store.saveEntitlement(eve.id, { plan: 'sepia', people: 1, period: 'yearly', status: 'active', source: 'web', productId: 'sepia_yearly', pendingProductId: null, expiresAt: Date.now() + 300 * DAY, graceExpiresAt: null, willRenew: true, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null })
     expect(await ids('free_not_upgraded')).toEqual([ann.id])
   })
 
@@ -303,7 +303,7 @@ describe.skipIf(!DATABASE_URL)('the lifecycle email', () => {
         await h.deps.store.upsertListing(id, { siteId: 'spokeo', listingUrl: `https://www.spokeo.com/p/${email}/${i}`, verdict: 'match', details: { name: 'X', age: null, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId, now: finishedAt - 1000 })
       }
     }
-    if (opts.paid) await h.deps.store.saveEntitlement(id, { plan: 'sepia', period: 'yearly', status: 'active', source: 'web', productId: 'sepia_yearly', pendingProductId: null, expiresAt: NOW + 300 * DAY, graceExpiresAt: null, willRenew: true, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null })
+    if (opts.paid) await h.deps.store.saveEntitlement(id, { plan: 'sepia', people: 1, period: 'yearly', status: 'active', source: 'web', productId: 'sepia_yearly', pendingProductId: null, expiresAt: NOW + 300 * DAY, graceExpiresAt: null, willRenew: true, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null })
     return id
   }
 

@@ -6,16 +6,20 @@
 
 import { randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from 'drizzle-orm'
+import type { PaidPlan } from '@sepia/contracts'
 import type { Db } from './client.ts'
+import { planFrom } from './billing.ts'
 import type { Cipher } from './crypto.ts'
 import { accessCodes, accessGrants } from './schema.ts'
 
-export type AccessPlan = 'sepia' | 'family'
+export type AccessPlan = PaidPlan
 
 export interface AccessCodeRecord {
   id: string
   label: string | null
   plan: AccessPlan
+  /** How many people the plan covers. */
+  people: number
   days: number
   maxUses: number
   uses: number
@@ -30,6 +34,7 @@ export interface AccessGrantRecord {
   /** null once the account is deleted. */
   userId: string | null
   plan: AccessPlan
+  people: number
   startsAt: number
   expiresAt: number
   revokedAt: number | null
@@ -41,13 +46,13 @@ export type RedeemResult = { ok: true; grant: AccessGrantRecord } | { ok: false;
 
 export interface AccessCodeStore {
   /** Throws `AccessCodeTaken` when the same word is in use. */
-  createAccessCode(c: { code: string; label: string | null; plan: AccessPlan; days: number; maxUses: number; redeemUntil: number }): Promise<AccessCodeRecord>
+  createAccessCode(c: { code: string; label: string | null; plan: AccessPlan; people: number; days: number; maxUses: number; redeemUntil: number }): Promise<AccessCodeRecord>
   /** Newest first, each with how many people have its plan right now. */
   listAccessCodes(): Promise<(AccessCodeRecord & { active: number })[]>
   /** No further use. Plans it already gave go on. Returns false when there is no such code. */
   disableAccessCode(id: string): Promise<boolean>
   /** What a code that can be used right now gives, or null. Changes nothing. */
-  peekAccessCode(code: string): Promise<{ plan: AccessPlan; days: number } | null>
+  peekAccessCode(code: string): Promise<{ plan: AccessPlan; people: number; days: number } | null>
   redeemAccessCode(r: { code: string; userId: string; email: string }): Promise<RedeemResult>
   /** Every plan a code gave this account, oldest first. */
   listAccessGrants(userId: string): Promise<AccessGrantRecord[]>
@@ -91,8 +96,8 @@ export function createAccessCodeStore(db: Db, cipher: Cipher, now: () => number)
   const hashOf = (code: string) => cipher.digest(`access-code:${normalizeAccessCode(code)}`)
   // The code's id is part of it: the uses one person made of two codes cannot be linked.
   const personOf = (codeId: string, email: string) => cipher.digest(`access-code-use:${codeId}:${samePersonEmail(email)}`)
-  const toCode = ({ codeHash: _h, ...r }: typeof accessCodes.$inferSelect): AccessCodeRecord => r
-  const toGrant = ({ personKey: _p, ...r }: typeof accessGrants.$inferSelect): AccessGrantRecord => r
+  const toCode = ({ codeHash: _h, ...r }: typeof accessCodes.$inferSelect): AccessCodeRecord => ({ ...r, ...planFrom(r) })
+  const toGrant = ({ personKey: _p, ...r }: typeof accessGrants.$inferSelect): AccessGrantRecord => ({ ...r, ...planFrom(r) })
   const usable = (c: typeof accessCodes.$inferSelect, at: number) => c.disabledAt === null && c.uses < c.maxUses && at < c.redeemUntil
 
   return {
@@ -125,7 +130,7 @@ export function createAccessCodeStore(db: Db, cipher: Cipher, now: () => number)
 
     async peekAccessCode(code) {
       const [row] = await db.select().from(accessCodes).where(eq(accessCodes.codeHash, hashOf(code)))
-      return row && usable(row, now()) ? { plan: row.plan, days: row.days } : null
+      return row && usable(row, now()) ? { ...planFrom(row), days: row.days } : null
     },
 
     async redeemAccessCode({ code, userId, email }) {
@@ -138,7 +143,7 @@ export function createAccessCodeStore(db: Db, cipher: Cipher, now: () => number)
         const [before] = await tx.select({ id: accessGrants.id }).from(accessGrants).where(and(eq(accessGrants.codeId, row.id), or(eq(accessGrants.personKey, personKey), eq(accessGrants.userId, userId))))
         if (before) return { ok: false, why: 'already_used' }
         if (!usable(row, at)) return { ok: false, why: 'invalid' }
-        const [grant] = await tx.insert(accessGrants).values({ id: newId('grant'), codeId: row.id, userId, personKey, plan: row.plan, startsAt: at, expiresAt: at + row.days * 86_400_000 }).returning()
+        const [grant] = await tx.insert(accessGrants).values({ id: newId('grant'), codeId: row.id, userId, personKey, plan: row.plan, people: row.people, startsAt: at, expiresAt: at + row.days * 86_400_000 }).returning()
         await tx.update(accessCodes).set({ uses: row.uses + 1 }).where(eq(accessCodes.id, row.id))
         return { ok: true, grant: toGrant(grant!) }
       })

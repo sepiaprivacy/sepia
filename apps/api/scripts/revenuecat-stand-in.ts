@@ -6,9 +6,10 @@
 
 import { randomUUID } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import type { RevenueCatEvent } from '@sepia/contracts'
+import { entitlementsFor, productId, type RevenueCatEvent } from '@sepia/contracts'
+import { PLAN_SIZES } from '@sepia/core'
 
-const ENTITLED: Record<string, string[]> = { sepia_yearly: ['sepia'], family_yearly: ['family', 'sepia'] }
+const ENTITLED: Record<string, string[]> = Object.fromEntries(PLAN_SIZES.map((people) => [productId(people), entitlementsFor(people)]))
 
 interface Sub {
   product: string
@@ -135,7 +136,7 @@ export function startRevenueCatStandIn(opts: { port: number; webhook: string; au
 
   const offerings = {
     current_offering_id: 'default',
-    offerings: [{ identifier: 'default', description: 'Plans', metadata: {}, packages: ['sepia_yearly', 'family_yearly'].map((p) => ({ identifier: p, platform_product_identifier: p })) }],
+    offerings: [{ identifier: 'default', description: 'Plans', metadata: {}, packages: Object.keys(ENTITLED).map((p) => ({ identifier: p, platform_product_identifier: p })) }],
   }
 
   const server = createServer((req, res) => {

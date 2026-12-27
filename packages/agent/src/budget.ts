@@ -3,14 +3,16 @@
 // a scan, listing research, an opt-out. Over a cap, AI work stops for that profile only. Work that needs no model
 // (letters from templates, deadlines) goes on, and the operator's report lists the profile.
 //
-// People covered by one Family plan also share one limit (`SharedLimit`): what the plan paid for all of them is added up.
-// Each person keeps the caps of a single plan inside it, and a part of the shared limit is kept for each of them, so
-// one busy member cannot leave the others with nothing. A single plan and a self-hosted install have no shared limit.
+// The people one plan covers also share one limit (`SharedLimit`), which grows with each person added to the plan: what
+// the plan paid for all of them is added up. Each person keeps the caps of a plan for one inside it, and a part of the
+// shared limit is kept for each of them, so one busy member cannot leave the others with nothing. A plan for one person
+// and a self-hosted install have no shared limit.
 //
 // Scans have a share of each cap and no more (`checkScanBudget`). Removal comes first: a scan is forty searches in
 // one hour, and without its own limit one scan could use the month and leave no room to read what brokers answer.
 
 import type { Store } from '@sepia/contracts'
+import { sharedLimitUsd, sizeInWindow, type PlanSize } from '@sepia/core'
 import type { SpendCaps } from './config.ts'
 
 const DAY = 86_400_000
@@ -23,14 +25,14 @@ export interface SpendReader {
   spentSince(userId: string, since: number, kinds?: readonly string[]): Promise<number>
   spentByAllSince(since: number): Promise<number>
   /**
-   * What one payer's Family plan has spent since a time, by profile. It includes people who have left or were deleted
-   * (their work was paid from the same limit) and what the payer spent before the household existed.
+   * What one payer's plan has spent since a time, by profile. It includes people who have left or were deleted
+   * (their work was paid from the same limit) and what the payer spent while the plan covered only them.
    */
   sharedSpend(payerId: string, since: number, kinds?: readonly string[]): Promise<{ userId: string; usd: number }[]>
 }
 
-/** The household whose Family plan pays for a profile's work. Who that is, the API's billing check says. */
-export interface SharedLimit {
+/** The household whose plan pays for a profile's work, and the plan's size. Who that is, the API's billing check says. */
+export interface SharedLimit extends PlanSize {
   /** The profile the plan belongs to. */
   payerId: string
   /** Everyone the plan covers now, the payer too. A member with a plan of their own is not one of them. */
@@ -44,7 +46,7 @@ export const HOUSEHOLD_KEPT = 0.5
 export const SCAN_KINDS = ['scan', 'research'] as const
 
 /**
- * `household_…`: the limit a Family plan shares has no room left for this person. `global_day` is not about the
+ * `household_…`: the limit the plan's people share has no room left for this person. `global_day` is not about the
  * profile: every profile's AI work waits for the next UTC day.
  */
 export type BudgetStop = 'month' | 'year' | 'household_month' | 'household_year' | 'global_day'
@@ -76,14 +78,17 @@ export function roomInShared(limitUsd: number, spent: readonly { userId: string;
 /** The household window that has no room left for this member, if any. `part`: the share of each limit that counts (scans). */
 async function sharedStop(store: Partial<SpendReader>, caps: SpendCaps, shared: SharedLimit | null, userId: string, now: number, part = 1, kinds?: readonly string[]): Promise<'household_year' | 'household_month' | null> {
   if (!shared || !store.sharedSpend) return null
-  const full = async (limitUsd: number, since: number) => limitUsd > 0 && !roomInShared(limitUsd * part, await store.sharedSpend!(shared.payerId, since, kinds), shared, userId)
-  const [year, month] = await Promise.all([full(caps.householdYearUsd, now - CAP_YEAR_MS), full(caps.householdMonthUsd, now - CAP_MONTH_MS)])
+  const full = async (firstUsd: number, addedUsd: number, windowMs: number) => {
+    const limitUsd = sharedLimitUsd(firstUsd, addedUsd, sizeInWindow(shared, windowMs, now))
+    return limitUsd > 0 && !roomInShared(limitUsd * part, await store.sharedSpend!(shared.payerId, now - windowMs, kinds), shared, userId)
+  }
+  const [year, month] = await Promise.all([full(caps.yearUsd, caps.addedYearUsd, CAP_YEAR_MS), full(caps.monthUsd, caps.addedMonthUsd, CAP_MONTH_MS)])
   return year ? 'household_year' : month ? 'household_month' : null
 }
 
 /**
- * A store without a ledger (tests, older stubs) has no caps to hold anyone to. `shared`: the household whose Family
- * plan covers the profile; null for everybody else. The figures returned are the person's own, never the household's:
+ * A store without a ledger (tests, older stubs) has no caps to hold anyone to. `shared`: the household whose plan
+ * for several people covers the profile; null for everybody else. The figures returned are the person's own, never the household's:
  * what the others cost is not theirs to see.
  */
 export async function checkBudget(store: Partial<SpendReader>, caps: SpendCaps, userId: string, now: number, shared: SharedLimit | null = null): Promise<Budget> {

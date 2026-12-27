@@ -14,19 +14,22 @@
 
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { ENTITLEMENTS, productPlan, PRODUCTS, type PaidPlan } from '@sepia/contracts'
-import { PLANS } from '../../../packages/brand/src/plans.ts'
+import { entitlementsFor, playProductId, productId, productPlan } from '@sepia/contracts'
+import { PLAN_SIZES, planPriceUsd } from '@sepia/core'
 
 const BUNDLE = 'com.sepiaprivacy.app'
-const PLAN_IDS = ['sepia', 'family'] as const
-type AppType = 'app_store' | 'play_store' | 'rc_billing'
-const STORES: Record<AppType, { name: string; product: (p: PaidPlan) => string; keyName: string }> = {
-  app_store: { name: 'App Store', product: (p) => PRODUCTS[p].yearly, keyName: 'EXPO_PUBLIC_REVENUECAT_IOS_KEY' },
-  play_store: { name: 'Google Play', product: (p) => `${p}:yearly`, keyName: 'EXPO_PUBLIC_REVENUECAT_ANDROID_KEY' },
-  rc_billing: { name: 'Web Billing', product: (p) => PRODUCTS[p].yearly, keyName: 'EXPO_PUBLIC_REVENUECAT_WEB_KEY' },
+type AppType = 'app_store' | 'play_store' | 'stripe'
+/**
+ * The three apps in the project. `product`: the id each size has in that store. Stripe makes its own ids (`prod_…`), which
+ * say nothing, so there the package a product is in says which size it is.
+ */
+const STORES: Record<AppType, { name: string; product: ((people: number) => string) | null; keyName: string }> = {
+  app_store: { name: 'App Store', product: productId, keyName: 'EXPO_PUBLIC_REVENUECAT_IOS_KEY' },
+  play_store: { name: 'Google Play', product: playProductId, keyName: 'EXPO_PUBLIC_REVENUECAT_ANDROID_KEY' },
+  stripe: { name: 'Stripe', product: null, keyName: 'EXPO_PUBLIC_REVENUECAT_WEB_KEY' },
 }
-/** In cents, from the one place prices are kept. */
-const priceOf = (p: PaidPlan): number => Number(PLANS.find((x) => x.id === p)!.price.match(/^\$(\d+)\/year$/)![1]) * 100
+/** Every entitlement: `sepia` for all, and one for each size above one person. */
+const ENTITLED = [...new Set(PLAN_SIZES.flatMap(entitlementsFor))]
 
 export interface Finding {
   state: 'ok' | 'wrong' | 'skipped'
@@ -77,7 +80,7 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
   }
 
   async function project(base: string, key: string) {
-    type App = { id: string; type: string; app_store?: { bundle_id?: string | null; subscription_key_configured?: boolean; app_store_connect_api_key_configured?: boolean }; play_store?: { package_name?: string | null; play_service_account_credentials_configured?: boolean }; rc_billing?: { stripe_account_id?: string | null } }
+    type App = { id: string; type: string; app_store?: { bundle_id?: string | null; subscription_key_configured?: boolean; app_store_connect_api_key_configured?: boolean }; play_store?: { package_name?: string | null; play_service_account_credentials_configured?: boolean }; stripe?: { stripe_account_id?: string | null } }
     const [apps, products, entitlements, offerings, hooks] = await Promise.all([
       list<App>(`${base}/apps?limit=100`, key),
       list<Product>(`${base}/products?limit=100&expand=items.indicative_price`, key),
@@ -86,9 +89,22 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
       list<{ url: string; environment: string | null; event_types: string[] | null; app_id: string | null; status?: string }>(`${base}/integrations/webhooks?limit=100`, key),
     ])
 
+    // ── the offering the apps read, and what is in each package ──
+    const current = offerings.filter((o) => o.is_current)
+    check(current.length === 1 && current[0]!.lookup_key === 'default', 'Offerings: default is the current one', current.length ? `the current one is ${current[0]!.lookup_key}` : 'none is current, so no app has anything to sell')
+    const packages = current[0] ? await list<{ id: string; lookup_key: string }>(`${base}/offerings/${current[0].id}/packages?limit=100`, key) : []
+    const inside = new Map<number, Set<string>>()
+    for (const people of PLAN_SIZES) {
+      const pkg = packages.find((p) => p.lookup_key === productId(people))
+      if (pkg) inside.set(people, new Set((await list<{ product: Product }>(`${base}/packages/${pkg.id}/products?limit=100`, key)).map((x) => x.product.id)))
+      else if (current[0]) say('wrong', `Offering: package ${productId(people)} is missing`)
+    }
+    for (const p of packages) if (!PLAN_SIZES.some((people) => productId(people) === p.lookup_key)) say('wrong', `Offering: package ${p.lookup_key} is not one we sell. Remove it`)
+
     // ── the three store apps, their credentials and their products ──
     const live = products.filter((p) => p.state !== 'inactive')
-    const idOf = new Map<string, Product>()
+    const found: { type: AppType; people: number; product: Product }[] = []
+    if (apps.some((a) => a.type === 'rc_billing')) say('wrong', 'Web: there is a RevenueCat Web Billing app. It cannot hand sales tax to Stripe, and the web sells through Stripe Billing. Remove it')
     for (const type of Object.keys(STORES) as AppType[]) {
       const store = STORES[type]
       const mine = apps.filter((a) => a.type === type)
@@ -104,27 +120,29 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
       } else if (type === 'play_store') {
         check(app.play_store?.package_name === BUNDLE, `${store.name}: the package is ${BUNDLE}`, 'it is another one')
         check(app.play_store?.play_service_account_credentials_configured === true, `${store.name}: the service account key is uploaded`, 'without it no purchase can be confirmed')
-      } else check(!!app.rc_billing?.stripe_account_id, `${store.name}: a Stripe account is connected`, 'nobody can be charged on the web')
+      } else check(!!app.stripe?.stripe_account_id, `${store.name}: a Stripe account is connected`, 'nobody can be charged on the web')
 
       const own = live.filter((p) => p.app_id === app.id)
-      for (const plan of PLAN_IDS) {
-        const want = store.product(plan)
-        const p = own.find((x) => x.store_identifier === want)
+      for (const people of PLAN_SIZES) {
+        const p = store.product ? own.find((x) => x.store_identifier === store.product!(people)) : own.find((x) => inside.get(people)?.has(x.id))
+        const want = store.product ? store.product(people) : `the product for ${people} ${people === 1 ? 'person' : 'people'}`
         if (!p) {
-          say('wrong', `${store.name}: product ${want} is missing${own.some((x) => productPlan(x.store_identifier)?.plan === plan) ? ' (there is one under another id)' : ''}`)
+          if (store.product || inside.has(people)) say('wrong', `${store.name}: ${store.product ? `product ${want}` : want} is missing${store.product ? (own.some((x) => productPlan(x.store_identifier)?.people === people) ? ' (there is one under another id)' : '') : `: package ${productId(people)} has none`}`)
           continue
         }
-        idOf.set(`${type}:${plan}`, p)
+        found.push({ type, people, product: p })
         const duration = p.subscription?.duration
         check(p.type === 'subscription' && (duration === 'P1Y' || duration === 'P12M'), `${store.name}: ${want} renews every year`, `its period is ${duration ?? 'unknown'}, and the app would sell it as a yearly plan`)
         if (p.subscription?.trial_duration) say('wrong', `${store.name}: ${want} has a free trial. Nothing in the app says so, and both stores ask for it`)
         const price = p.indicative_price
         const cents = Math.round(Number(price?.amount_micros) / 10_000)
-        if (!price || !Number.isFinite(cents)) say('skipped', `${store.name}: RevenueCat has no price for ${want}. Look in the store: $${priceOf(plan) / 100}`)
-        else if (price.currency !== 'USD') say('skipped', `${store.name}: RevenueCat gives the price of ${want} in ${price.currency}. Look at the US price in the store: $${priceOf(plan) / 100}`)
-        else check(cents === priceOf(plan), `${store.name}: ${want} costs $${priceOf(plan) / 100}`, `it costs $${(cents / 100).toFixed(2)}`)
+        const right = planPriceUsd(people)
+        if (!price || !Number.isFinite(cents)) say('skipped', `${store.name}: RevenueCat has no price for ${want}. Look in the store: $${right}`)
+        else if (price.currency !== 'USD') say('skipped', `${store.name}: RevenueCat gives the price of ${want} in ${price.currency}. Look at the US price in the store: $${right}`)
+        else check(cents === right * 100, `${store.name}: ${want} costs $${right}`, `it costs $${(cents / 100).toFixed(2)}`)
+        if (store.product && inside.has(people)) check(inside.get(people)!.has(p.id), `Offering: package ${productId(people)} has the ${store.name} product`, 'attach it, or that app shows no price')
       }
-      for (const p of own) if (!PLAN_IDS.some((plan) => store.product(plan) === p.store_identifier)) say('wrong', `${store.name}: product ${p.store_identifier} is not one we sell. Archive it (${productPlan(p.store_identifier)?.period === 'monthly' ? 'no monthly plan is sold' : 'unknown id'})`)
+      for (const p of own) if (!found.some((x) => x.product.id === p.id)) say('wrong', `${store.name}: product ${p.store_identifier} is not one we sell. Archive it (${store.product === null ? 'it is in none of our packages' : productPlan(p.store_identifier)?.period === 'monthly' ? 'no monthly plan is sold' : 'unknown id'})`)
 
       const given = env[store.keyName]?.trim()
       if (!given) say('skipped', `${store.name}: ${store.keyName} is not in this environment`)
@@ -137,40 +155,18 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
 
     // ── entitlements: the names the API reads ──
     const names = entitlements.filter((e) => e.state !== 'inactive').map((e) => e.lookup_key)
-    check(names.length === 2 && PLAN_IDS.every((p) => names.includes(ENTITLEMENTS[p])), 'Entitlements: exactly sepia and family', `there are: ${names.join(', ') || 'none'}`)
-    for (const plan of PLAN_IDS) {
-      const e = entitlements.find((x) => x.lookup_key === ENTITLEMENTS[plan])
+    check(names.length === ENTITLED.length && ENTITLED.every((e) => names.includes(e)), `Entitlements: exactly ${ENTITLED.join(', ')}`, `there are: ${names.join(', ') || 'none'}`)
+    for (const name of ENTITLED) {
+      const e = entitlements.find((x) => x.lookup_key === name)
       if (!e) continue
       const has = new Set((await list<Product>(`${base}/entitlements/${e.id}/products?limit=100`, key)).map((p) => p.id))
-      for (const [slot, p] of idOf) {
-        const its = slot.endsWith(':family') ? 'family' : 'sepia'
-        // Family includes Sepia Privacy; Sepia Privacy must never open Family.
-        const should = plan === 'sepia' || its === 'family'
-        const where = `${STORES[slot.split(':')[0] as AppType].name} ${p.store_identifier}`
-        if (has.has(p.id) !== should) say('wrong', `Entitlement ${plan}: ${should ? `${where} is not attached` : `${where} is attached and must not be: everybody with that plan would get Family`}`)
-      }
-      if (out.every((f) => f.state !== 'wrong' || !f.text.startsWith(`Entitlement ${plan}:`))) say('ok', `Entitlement ${plan}: the right products are attached`)
-    }
-
-    // ── the offering the apps read ──
-    const current = offerings.filter((o) => o.is_current)
-    check(current.length === 1 && current[0]!.lookup_key === 'default', 'Offerings: default is the current one', current.length ? `the current one is ${current[0]!.lookup_key}` : 'none is current, so no app has anything to sell')
-    if (current[0]) {
-      const packages = await list<{ id: string; lookup_key: string }>(`${base}/offerings/${current[0].id}/packages?limit=100`, key)
-      for (const plan of PLAN_IDS) {
-        const want = PRODUCTS[plan].yearly
-        const pkg = packages.find((p) => p.lookup_key === want)
-        if (!pkg) {
-          say('wrong', `Offering: package ${want} is missing`)
-          continue
-        }
-        const inside = new Set((await list<{ product: Product }>(`${base}/packages/${pkg.id}/products?limit=100`, key)).map((x) => x.product.id))
-        for (const type of Object.keys(STORES) as AppType[]) {
-          const p = idOf.get(`${type}:${plan}`)
-          if (p) check(inside.has(p.id), `Offering: package ${want} has the ${STORES[type].name} product`, 'attach it, or that app shows no price')
-        }
-      }
-      for (const p of packages) if (!PLAN_IDS.some((plan) => PRODUCTS[plan].yearly === p.lookup_key)) say('wrong', `Offering: package ${p.lookup_key} is not one we sell. Remove it`)
+      const bad = found.flatMap(({ type, people, product }) => {
+        const should = entitlementsFor(people).includes(name)
+        const where = `${STORES[type].name} ${product.store_identifier} (${people} ${people === 1 ? 'person' : 'people'})`
+        return has.has(product.id) === should ? [] : [`Entitlement ${name}: ${should ? `${where} is not attached` : `${where} is attached and must not be: everybody with that plan would get another number of people`}`]
+      })
+      for (const text of bad) say('wrong', text)
+      if (!bad.length) say('ok', `Entitlement ${name}: the right products are attached`)
     }
 
     // ── the webhook as RevenueCat has it ──
@@ -211,8 +207,9 @@ export async function checkStores(env: Record<string, string | undefined>, fetch
 
 /** What no key can read. Looked at by a person, once. */
 export const BY_HAND = [
-  'App Store Connect: the Paid Apps agreement is active; Family is level 1 and Sepia Privacy level 2 of the one group; Family Sharing is off for both; Billing Grace Period is 16 days; the notification URLs are RevenueCat’s.',
-  'Google Play Console: both yearly base plans are active, with a grace period; real-time notifications go to RevenueCat’s topic; no other base plan or offer is active.',
+  'App Store Connect: the Paid Apps agreement is active; the plan for 5 people is level 1 of the one group and the plan for 1 person level 5, in order; Family Sharing is off for all; Billing Grace Period is 16 days; the notification URLs are RevenueCat’s.',
+  'Google Play Console: the yearly base plan of every size is active, with a grace period; real-time notifications go to RevenueCat’s topic; no other base plan or offer is active.',
+  'Stripe: Managed Payments is on and every product has a tax code it takes. RevenueCat sells a product that is not eligible as an ordinary sale without a word, and the sales tax is then ours. The customer portal lets people switch between our five prices.',
   'RevenueCat, Project settings, General: "Transfer to new App User ID".',
 ]
 

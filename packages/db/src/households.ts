@@ -7,18 +7,31 @@ import { and, eq, gte, isNull, ne, or, sql, count, gt, inArray } from 'drizzle-o
 import { alias } from 'drizzle-orm/pg-core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
+import { planFrom, type EntitlementPlan } from './billing.ts'
 import { events, householdMembers, households, peopleSearchOptOuts, requests, seatLog, spend } from './schema.ts'
 
-export type Plan = 'free' | 'sepia' | 'family'
+export type Plan = EntitlementPlan
 export type Role = 'owner' | 'admin' | 'member'
 
 export interface HouseholdRecord {
   id: string
   name: string
   plan: Plan
+  /** How many people the owner's plan covers. */
   seats: number
+  /** The bigger number it covered until `seatsBeforeAt`, if the plan was made smaller. */
+  seatsBefore: number | null
+  seatsBeforeAt: number | null
   createdBy: string
   createdAt: number
+}
+
+/** The owner of a household whose plan covers several people, with the plan's size: who shares a limit on AI work. */
+export interface SharedPayer {
+  payerId: string
+  people: number
+  peopleBefore: number | null
+  beforeAt: number | null
 }
 
 export interface MemberRecord {
@@ -95,8 +108,8 @@ export interface HouseholdStore {
   /** Detaches a dependent but keeps its row (and all its data) with removed_at set. */
   markDependentRemoved(householdId: string, profileId: string): Promise<boolean>
   deleteHousehold(id: string): Promise<void>
-  /** The owners of households on Family, oldest first (operator reports). */
-  familyPayers(): Promise<string[]>
+  /** The owners whose plan covers more than one person, oldest household first (operator reports). */
+  sharedPayers(): Promise<SharedPayer[]>
   /** Events of one kind on one profile since a time (rate limits). */
   countEvents(profileId: string, kind: string, since: number): Promise<number>
 }
@@ -119,7 +132,7 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
     removedAt: r.removedAt,
     createdAt: r.createdAt,
   })
-  const toHousehold = (r: typeof households.$inferSelect): HouseholdRecord => ({ ...r, name: cipher.decrypt(r.name) })
+  const toHousehold = (r: typeof households.$inferSelect): HouseholdRecord => ({ ...r, plan: planFrom(r).plan, name: cipher.decrypt(r.name) })
 
   type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
   /** Lock the household row, then make sure a seat is free. Expired invites and removed dependents hold no seat. */
@@ -259,7 +272,7 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
     },
 
     async createHousehold(h) {
-      const record = { id: newHouseholdId(), name: cipher.encrypt(h.name), plan: h.plan, seats: h.seats, createdBy: h.ownerProfileId, createdAt: now() }
+      const record = { id: newHouseholdId(), name: cipher.encrypt(h.name), plan: h.plan, seats: h.seats, seatsBefore: null, seatsBeforeAt: null, createdBy: h.ownerProfileId, createdAt: now() }
       try {
         await db.transaction(async (tx) => {
           await tx.insert(households).values(record)
@@ -325,6 +338,12 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
           // The invite held the seat; who takes it is only known now.
           const [h] = await tx.select({ seats: households.seats }).from(households).where(eq(households.id, row.householdId)).for('update')
           if (!h) throw new HouseholdError('no_household')
+          // Unless the plan was made smaller meanwhile: then there is no place left to take.
+          const [inside] = await tx
+            .select({ n: count() })
+            .from(householdMembers)
+            .where(and(eq(householdMembers.householdId, row.householdId), eq(householdMembers.status, 'active'), isNull(householdMembers.removedAt)))
+          if ((inside?.n ?? 0) >= h.seats) throw new HouseholdError('seats_full')
           await logSeat(tx, row.householdId, h.seats, profileId)
           await tx
             .update(householdMembers)
@@ -364,14 +383,13 @@ export function createHouseholdStore(db: Db, cipher: Cipher, now: () => number):
       await db.delete(households).where(eq(households.id, hid))
     },
 
-    async familyPayers() {
-      const rows = await db
-        .select({ id: householdMembers.profileId })
+    async sharedPayers() {
+      return db
+        .select({ payerId: householdMembers.profileId, people: households.seats, peopleBefore: households.seatsBefore, beforeAt: households.seatsBeforeAt })
         .from(householdMembers)
         .innerJoin(households, eq(households.id, householdMembers.householdId))
-        .where(and(eq(households.plan, 'family'), eq(householdMembers.role, 'owner'), eq(householdMembers.status, 'active')))
+        .where(and(ne(households.plan, 'free'), gt(households.seats, 1), eq(householdMembers.role, 'owner'), eq(householdMembers.status, 'active')))
         .orderBy(households.createdAt)
-      return rows.map((r) => r.id)
     },
 
     async countEvents(profileId, kind, since) {

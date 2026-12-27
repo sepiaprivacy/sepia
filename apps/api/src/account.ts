@@ -245,8 +245,8 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         createdAt: iso(login?.createdAt),
         signedInDevices: sessions.map((x) => ({ since: iso(x.createdAt), device: describeDevice(x.userAgent), userAgent: x.userAgent, ip: x.ip })),
         notificationDevices: phones.map((x) => ({ platform: x.platform, token: x.token })),
-        plan: { plan: billing.plan, period: billing.period, status: billing.status, boughtFrom: billing.source === 'code' ? null : billing.source, freeFromCode: billing.source === 'code', expiresAt: iso(billing.expiresAt), willRenew: billing.willRenew, removalIncluded: billing.removal, coveredBy: billing.coveredBy },
-        accessCodesUsed: codes.map((g) => ({ plan: g.plan, usedAt: iso(g.startsAt), freeUntil: iso(g.expiresAt), endedEarlyAt: iso(g.revokedAt) })),
+        plan: { plan: billing.plan, people: billing.people, period: billing.period, status: billing.status, boughtFrom: billing.source === 'code' ? null : billing.source, freeFromCode: billing.source === 'code', expiresAt: iso(billing.expiresAt), willRenew: billing.willRenew, removalIncluded: billing.removal, coveredBy: billing.coveredBy },
+        accessCodesUsed: codes.map((g) => ({ plan: g.plan, people: g.people, usedAt: iso(g.startsAt), freeUntil: iso(g.expiresAt), endedEarlyAt: iso(g.revokedAt) })),
         notifications: { emailAboutProgress: !notices.emailOff, lastWeeklySummaryAt: iso(notices.digestAt), lastNeedsYouEmailAt: iso(notices.needsYouAt) },
       }),
     )

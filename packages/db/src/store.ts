@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
 import { createPeopleSearchStore, type PeopleSearchStore } from './people-search.ts'
-import { oneFullStop, type JurisdictionId, type Profile, type ReplyKind, type Request, type StuckReason } from '@sepia/core'
+import { oneFullStop, sharedLimitUsd, sizeInWindow, type JurisdictionId, type Profile, type ReplyKind, type Request, type StuckReason } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
@@ -52,7 +52,7 @@ export interface StoreOptions {
   /** BROWSER_STEP_COST_USD: dollars per model step, for a browser run that reports no cost of its own. Default 0.01. */
   browserStepUsd?: number
   /**
-   * The profile whose Family plan pays for this one's AI work now, or null. Written on each spend row, so a household's
+   * The profile whose plan for several people pays for this one's AI work now, or null. Written on each spend row, so a household's
    * shared limit can be added up. Without it nobody shares one.
    */
   payerOf?: (profileId: string) => Promise<string | null>
@@ -166,7 +166,7 @@ export interface RemovalHealth {
   outageAlerts?: number
   /** Profiles over their spend cap right now (asked for with `caps`, counted from the spend ledger): their AI work waits. */
   overCap?: number
-  /** The same for Family households at the limit their members share. */
+  /** The same for plans for several people, at the limit those people share. */
   householdsOverCap?: number
 }
 
@@ -174,8 +174,9 @@ export interface RemovalHealth {
 export interface SpendCaps {
   monthUsd: number
   yearUsd: number
-  householdMonthUsd: number
-  householdYearUsd: number
+  /** What each person added to a plan adds to the limit its people share. */
+  addedMonthUsd: number
+  addedYearUsd: number
 }
 
 export interface StoredFormRun {
@@ -1031,9 +1032,13 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
               from spend where user_id <> ${DELETED_PROFILE} group by user_id)
             select count(*)::int as n from totals where (${caps.monthUsd}::float8 > 0 and m >= ${caps.monthUsd}::float8) or (${caps.yearUsd}::float8 > 0 and y >= ${caps.yearUsd}::float8)`)
         : [undefined]
-      const payers = caps && (caps.householdMonthUsd > 0 || caps.householdYearUsd > 0) ? await householdStore.familyPayers() : []
-      const atLimit = async (limitUsd: number, days: number) => (limitUsd > 0 ? (await spendStore.sharedTotals(payers, now() - days * day)).filter((p) => p.usd >= limitUsd).map((p) => p.payerId) : [])
-      const householdsOver = caps && payers.length ? new Set([...(await atLimit(caps.householdMonthUsd, 30)), ...(await atLimit(caps.householdYearUsd, 365))]).size : 0
+      const payers = caps && (caps.monthUsd > 0 || caps.yearUsd > 0) ? await householdStore.sharedPayers() : []
+      const atLimit = async (firstUsd: number, addedUsd: number, days: number) => {
+        if (firstUsd <= 0) return []
+        const spent = await spendStore.sharedTotals(payers.map((p) => p.payerId), now() - days * day)
+        return payers.filter((p, i) => spent[i]!.usd >= sharedLimitUsd(firstUsd, addedUsd, sizeInWindow(p, days * day, now()))).map((p) => p.payerId)
+      }
+      const householdsOver = caps && payers.length ? new Set([...(await atLimit(caps.monthUsd, caps.addedMonthUsd, 30)), ...(await atLimit(caps.yearUsd, caps.addedYearUsd, 365))]).size : 0
       const [states, forms, mail, sites, unverified, stuck] = await Promise.all([
         db.select({ brokerId: requests.brokerId, key: requests.state, n }).from(requests).groupBy(requests.brokerId, requests.state),
         db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number), cost: sql<number>`coalesce(sum(${formRuns.costUsd}), 0)`.mapWith(Number) }).from(formRuns)
@@ -1206,7 +1211,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         const personKey = cipher.digest(userId)
         await tx.update(seatLog).set({ endedAt: at, worked: await seatWorked(tx, userId) }).where(and(eq(seatLog.personKey, personKey), isNull(seatLog.endedAt)))
         await tx.delete(seatLog).where(eq(seatLog.ownerKey, personKey))
-        // What a Family plan of this profile paid for others: the key made from this id goes with it, like the seat record.
+        // What a plan of this profile paid for others: the key made from this id goes with it, like the seat record.
         await tx.update(spend).set({ payerKey: null }).where(eq(spend.payerKey, personKey))
         // What the work cost stays as totals, under no one's id. The key of whoever paid for it stays: the household's
         // shared limit still counts it.

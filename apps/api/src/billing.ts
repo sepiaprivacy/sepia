@@ -1,7 +1,7 @@
 // Billing: one entitlement per account, from RevenueCat, enforced here (docs/billing.md).
 //
-// - RevenueCat is the single source of truth on iOS (App Store), Android (Google Play) and the web (RevenueCat Web
-//   Billing, on Stripe). The App User ID is the Better Auth user id, so whatever platform a plan was bought on, the
+// - RevenueCat is the single source of truth on iOS (App Store), Android (Google Play) and the web (Stripe, through
+//   RevenueCat). The App User ID is the Better Auth user id, so whatever platform a plan was bought on, the
 //   same account has it everywhere.
 // - The webhook (POST /api/billing/revenuecat) applies each event at once, idempotently (by event id) and in order (an
 //   event older than the last one applied is skipped). When REVENUECAT_SECRET_KEY is set it then queues a reconcile,
@@ -11,7 +11,8 @@
 // - Whether a plan is in effect is computed at read time (`isEntitled`) from status, expiry and grace period, so an
 //   expiry takes effect without any job running.
 // - Who gets removal (`removalAccess`): everyone while BILLING_MODE=beta and in self mode (nobody with AUDIT_ONLY); otherwise an account with
-//   its own paid plan, or any active member (adult or dependent) of a household whose owner has Family. Free accounts
+//   its own paid plan, or an active member (adult or dependent) of a household whose owner's plan has a place for them
+//   (`coveredBy`). There is one plan, for 1 to 5 people, and the product that was bought says how many. Free accounts
 //   keep the audit: the people-search scan and the report. The answer carries how the plan is paid, which sets the
 //   pace of the work (docs/billing.md, "Pacing").
 // - A plan can also come from an access code (access-codes.ts): free, for a set time, with no store behind it. It is
@@ -21,7 +22,8 @@
 //   (`counted`): BILLING_SANDBOX, BILLING_SANDBOX_ALLOW.
 
 import { timingSafeEqual } from 'node:crypto'
-import { ENTITLEMENTS, productPlan, RevenueCatSubscriber, RevenueCatWebhook, type RevenueCatSubscription, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEntitlementInfo, type RevenueCatEvent } from '@sepia/contracts'
+import { entitledPeople, planName, productPlan, RevenueCatSubscriber, RevenueCatWebhook, type RevenueCatSubscription, type BillingPeriod, type BillingSource, type BillingStatus, type PaidPlan, type RevenueCatEvent } from '@sepia/contracts'
+import { MAX_PEOPLE } from '@sepia/core'
 import type { SharedLimit } from '@sepia/agent'
 import type { AccessGrantRecord, AppStore, EntitlementInput, EntitlementRecord, MemberRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
@@ -32,7 +34,6 @@ import type { Deps } from './wiring.ts'
 
 export { productPlan }
 
-export const FAMILY_SEATS = 4
 const DAY = 86_400_000
 /**
  * A plan that is set to renew stays on this long past its end while the renewal is on its way. Google Play can report
@@ -43,15 +44,22 @@ export const RENEWAL_LEEWAY_MS = 6 * 3_600_000
 
 // ───────────── products and plans ─────────────
 
-const RANK: Record<'free' | PaidPlan, number> = { free: 0, sepia: 1, family: 2 }
+/**
+ * The size and period of what was bought. A product id we know says both. Stripe's (`prod_…`) say nothing: there the size
+ * comes from the entitlements the product grants (contracts `ENTITLEMENTS`), and the period from how long was paid for.
+ * If the two disagree about the size the bigger one counts: nobody gets fewer places than they paid for.
+ */
+function planOf(entitlementIds: readonly string[] | null | undefined, productId: string | null | undefined, from: number | null | undefined, to: number | null | undefined): { plan: PaidPlan; people: number; period: BillingPeriod | null } | null {
+  const product = productPlan(productId)
+  const people = Math.max(entitledPeople(entitlementIds) ?? 0, product?.people ?? 0)
+  return people ? { plan: 'sepia', people, period: product ? product.period : periodBetween(from, to) } : null
+}
 
-/** Entitlement ids from RevenueCat win over the product id (they are what the dashboard attached). */
-function planOf(entitlementIds: readonly string[] | null | undefined, productId: string | null | undefined): { plan: PaidPlan; period: BillingPeriod | null } | null {
-  const fromProduct = productPlan(productId)
-  const ids = entitlementIds ?? []
-  if (ids.includes(ENTITLEMENTS.family)) return { plan: 'family', period: fromProduct?.period ?? null }
-  if (ids.includes(ENTITLEMENTS.sepia)) return { plan: fromProduct?.plan === 'family' ? 'family' : 'sepia', period: fromProduct?.period ?? null }
-  return fromProduct
+function periodBetween(from: number | null | undefined, to: number | null | undefined): BillingPeriod | null {
+  if (!from || !to) return null
+  const days = (to - from) / DAY
+  // Anything else (a day of grace, a trial) is not a period anybody bought.
+  return days >= 300 ? 'yearly' : days >= 20 && days <= 45 ? 'monthly' : null
 }
 
 /** RevenueCat `store` values (webhook and REST). */
@@ -80,6 +88,7 @@ const isTest = (environment: string | null | undefined, store: string | null | u
 
 export const EMPTY_ENTITLEMENT: EntitlementInput = {
   plan: 'free',
+  people: 0,
   period: null,
   status: 'none',
   source: null,
@@ -127,7 +136,7 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
   if (test && !stored.sandbox && isEntitled(stored, at)) return null
   const base = !test && stored.sandbox ? { ...EMPTY_ENTITLEMENT, lastEventAt: stored.lastEventAt } : stored
   const product = ev.product_id ?? null
-  const fromEvent = planOf(ev.entitlement_ids, product)
+  const fromEvent = planOf(ev.entitlement_ids, product, ev.purchased_at_ms, ev.expiration_at_ms)
   const common = {
     lastEventAt: at,
     sandbox: test,
@@ -138,14 +147,15 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
   if (ON.has(ev.type)) {
     if (!fromEvent) return null
     const keepsPending = ev.type === 'UNCANCELLATION' || ev.type === 'SUBSCRIPTION_EXTENDED' || ev.type === 'TEMPORARY_ENTITLEMENT_GRANT'
-    // A second, lesser subscription (say a monthly Sepia bought on the web while Family runs on iOS) does not replace
+    // A second, lesser subscription (say one for one person bought on the web while one for three runs on iOS) does not replace
     // the plan in effect: the REST reconcile sorts out who has what.
     // A pending downgrade's renewal is not such a subscription: it is the change taking effect.
-    if (inEffect && base.productId && product !== base.productId && product !== base.pendingProductId && RANK[fromEvent.plan] < RANK[base.plan]) return { ...base, ...common, source: base.source }
+    if (inEffect && base.productId && product !== base.productId && product !== base.pendingProductId && fromEvent.people < base.people) return { ...base, ...common, source: base.source }
     return {
       ...base,
       ...common,
       plan: fromEvent.plan,
+      people: fromEvent.people,
       period: fromEvent.period,
       productId: product,
       pendingProductId: keepsPending && base.pendingProductId !== product ? base.pendingProductId : null,
@@ -159,22 +169,22 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
   if (ev.type === 'PRODUCT_CHANGE') {
     const next = productPlan(ev.new_product_id)
     if (!next || !ev.new_product_id) return null
-    const current = base.plan !== 'free' ? base.plan : (fromEvent?.plan ?? 'free')
+    const current = base.plan !== 'free' ? base.people : (fromEvent?.people ?? 0)
     // Google Play names the new product only when the change waits for the renewal. An immediate one comes without it
     // and with an INITIAL_PURCHASE: https://www.revenuecat.com/docs/integrations/webhooks/event-types-and-fields
-    if (RANK[next.plan] > RANK[current] && common.source !== 'play_store') {
-      // An upgrade (Sepia → Family) takes effect now in the App Store and on the web: the person paid the difference.
-      return { ...base, ...common, plan: next.plan, period: next.period, productId: ev.new_product_id, pendingProductId: null, status: 'active', willRenew: true, expiresAt: ev.expiration_at_ms ?? base.expiresAt }
+    if (next.people > current && common.source !== 'play_store') {
+      // People were added: that takes effect now in the App Store and on the web: the person paid the difference.
+      return { ...base, ...common, plan: next.plan, people: next.people, period: next.period, productId: ev.new_product_id, pendingProductId: null, status: 'active', willRenew: true, expiresAt: ev.expiration_at_ms ?? base.expiresAt }
     }
-    // A downgrade or a period change starts at the next renewal; the RENEWAL for the new product applies it.
+    // Fewer people, or another period, starts at the next renewal; the RENEWAL for the new product applies it.
     return { ...base, ...common, pendingProductId: ev.new_product_id === base.productId ? null : ev.new_product_id }
   }
 
   if (OFF.has(ev.type)) {
     if (base.productId && product && product !== base.productId && inEffect) return { ...base, lastEventAt: at }
-    const plan = fromEvent ?? (base.plan !== 'free' ? { plan: base.plan, period: base.period } : null)
+    const plan = fromEvent ?? (base.plan !== 'free' ? { plan: base.plan, people: base.people, period: base.period } : null)
     if (!plan) return null
-    const own = { ...base, ...common, plan: plan.plan, period: plan.period, productId: product ?? base.productId }
+    const own = { ...base, ...common, plan: plan.plan, people: plan.people, period: plan.period ?? base.period, productId: product ?? base.productId }
     switch (ev.type) {
       case 'CANCELLATION':
         // A refund (cancel_reason CUSTOMER_SUPPORT): RevenueCat revokes access at once.
@@ -196,9 +206,10 @@ export function stateFromEvent(prev: EntitlementRecord | null, ev: RevenueCatEve
 
 const ms = (iso: string | null | undefined) => (iso ? Date.parse(iso) : null)
 
-/** What a subscriber has for one plan: from an entitlement, or straight from a subscription. */
+/** One plan a subscriber has: from an entitlement, or straight from a subscription. */
 interface Owned {
-  plan: PaidPlan
+  people: number
+  period: BillingPeriod | null
   productId: string | null
   sub: RevenueCatSubscription | undefined
   expiresAt: number | null
@@ -215,24 +226,26 @@ const productIdOf = (id: string | null | undefined, basePlan: string | null | un
 export function stateFromSubscriber(body: RevenueCatSubscriber, prev: EntitlementRecord | null, now: number): EntitlementInput {
   const { entitlements, subscriptions, management_url } = body.subscriber
   const live = (o: Owned | null) => !!o && (o.expiresAt === null || o.expiresAt > now || (o.graceExpiresAt ?? 0) > now)
-  const fromEntitlement = (plan: PaidPlan): Owned | null => {
-    const e: RevenueCatEntitlementInfo | undefined = entitlements[ENTITLEMENTS[plan]]
-    if (!e) return null
-    const id = e.product_identifier
-    const sub = id ? (subscriptions[id] ?? subscriptions[productIdOf(id, e.product_plan_identifier)!]) : undefined
-    return { plan, sub, productId: productIdOf(id, e.product_plan_identifier ?? sub?.product_plan_identifier), expiresAt: ms(e.expires_date), graceExpiresAt: ms(e.grace_period_expires_date ?? sub?.grace_period_expires_date) }
-  }
-  const all = [fromEntitlement('family'), fromEntitlement('sepia')].filter((o) => o !== null)
+  // Every product grants `sepia`, and one for several people `sepia_<people>` too: the biggest one in effect is the plan.
+  const all = Object.entries(entitlements)
+    .flatMap(([name, e]): Owned[] => {
+      const id = e.product_identifier
+      const sub = id ? (subscriptions[id] ?? subscriptions[productIdOf(id, e.product_plan_identifier)!]) : undefined
+      const productId = productIdOf(id, e.product_plan_identifier ?? sub?.product_plan_identifier)
+      const what = entitledPeople([name]) === null ? null : planOf([name], productId, ms(e.purchase_date ?? sub?.purchase_date), ms(e.expires_date))
+      return what ? [{ ...what, sub, productId, expiresAt: ms(e.expires_date), graceExpiresAt: ms(e.grace_period_expires_date ?? sub?.grace_period_expires_date) }] : []
+    })
+    .sort((a, b) => b.people - a.people)
   // With nothing in effect: the most recent one, to show what ended and when.
   let own: Owned | null = all.find(live) ?? [...all].sort((a, b) => (b.expiresAt ?? 0) - (a.expiresAt ?? 0))[0] ?? null
   if (own?.sub && isTest(own.sub.is_sandbox ? 'SANDBOX' : null, own.sub.store)) {
     // An entitlement names one product, and here it is a test purchase. A plan really bought beside it goes first.
     const real = Object.entries(subscriptions).flatMap(([id, sub]): Owned[] => {
       const productId = productIdOf(id, sub.product_plan_identifier)
-      const plan = productPlan(productId)?.plan
-      return plan && !sub.refunded_at && !isTest(sub.is_sandbox ? 'SANDBOX' : null, sub.store) ? [{ plan, productId, sub, expiresAt: ms(sub.expires_date), graceExpiresAt: ms(sub.grace_period_expires_date) }] : []
+      const plan = productPlan(productId)
+      return plan && !sub.refunded_at && !isTest(sub.is_sandbox ? 'SANDBOX' : null, sub.store) ? [{ ...plan, productId, sub, expiresAt: ms(sub.expires_date), graceExpiresAt: ms(sub.grace_period_expires_date) }] : []
     })
-    own = real.filter(live).sort((a, b) => RANK[b.plan] - RANK[a.plan])[0] ?? own
+    own = real.filter(live).sort((a, b) => b.people - a.people)[0] ?? own
   }
   const refreshed = { refreshedAt: now, managementUrl: own?.sub?.management_url ?? management_url ?? null, lastEventAt: prev?.lastEventAt ?? null }
   if (!own) return { ...EMPTY_ENTITLEMENT, ...refreshed }
@@ -244,8 +257,9 @@ export function stateFromSubscriber(body: RevenueCatSubscriber, prev: Entitlemen
   const status: EntitlementInput['status'] = !on ? (sub?.refunded_at ? 'refunded' : 'expired') : sub?.billing_issues_detected_at ? 'billing_issue' : sub?.unsubscribe_detected_at ? 'cancelled' : 'active'
   return {
     ...refreshed,
-    plan: own.plan,
-    period: productPlan(productId)?.period ?? null,
+    plan: 'sepia',
+    people: own.people,
+    period: own.period,
     status,
     source: sourceOf(sub?.store) ?? (productId ? 'promotional' : null),
     productId,
@@ -302,11 +316,11 @@ const endOf = (g: AccessGrantRecord) => Math.min(g.expiresAt, g.revokedAt ?? Num
 
 /** A plan an access code gave, in the shape of an entitlement. It has an end, never renews and has no store. */
 export function entitlementFromGrant(g: AccessGrantRecord): EntitlementInput {
-  return { ...EMPTY_ENTITLEMENT, plan: g.plan, status: 'active', source: 'code', expiresAt: endOf(g) }
+  return { ...EMPTY_ENTITLEMENT, plan: g.plan, people: g.people, status: 'active', source: 'code', expiresAt: endOf(g) }
 }
 
 /**
- * Which of an account's plans counts at `now`. The bigger plan first; between equals the one that was bought, so a
+ * Which of an account's plans counts at `now`. The plan for more people first; between equals the one that was bought, so a
  * purchase takes over from a code at once; then the one that lasts longest. With none on, the bought one if there
  * ever was one, else the code that ended last: it says what the account had.
  */
@@ -315,7 +329,7 @@ export function pickEntitlement(bought: EntitlementInput | null, grants: readonl
   const codes = grants.map(entitlementFromGrant).sort((a, b) => end(b) - end(a))
   const on = [...(bought ? [bought] : []), ...codes].filter((e) => isEntitled(e, now))
   // A stable sort: of two equal plans the bought one stays first, then the longest code.
-  if (on.length) return on.sort((a, b) => RANK[b.plan] - RANK[a.plan])[0]!
+  if (on.length) return on.sort((a, b) => b.people - a.people)[0]!
   const last = codes[0] ?? null
   return bought && bought.plan !== 'free' && (!last || end(bought) >= end(last)) ? bought : (last ?? bought)
 }
@@ -335,30 +349,62 @@ export async function removalAccess(deps: BillingDeps, profileId: string, now = 
   if (isEntitled(own, now)) return { removal: true, coveredBy: 'own', period: own!.period }
   const m = await deps.store.membershipOf(profileId)
   if (m?.status === 'active') {
-    const owner = (await deps.store.listMembers(m.householdId)).find((x) => x.role === 'owner' && x.status === 'active')
+    const people = (await deps.store.listMembers(m.householdId)).filter((x) => x.status === 'active')
+    const owner = people.find((x) => x.role === 'owner')
     if (owner && owner.profileId !== profileId) {
       const e = await entitlementOf(deps, owner.profileId, now)
-      if (e?.plan === 'family' && isEntitled(e, now)) return { removal: true, coveredBy: 'household', period: e.period }
+      // With a place for everybody there is no need to work out who has one.
+      if (isEntitled(e, now) && (people.length <= e!.people || (await coveredOf(deps, people, e!.people, now)).includes(profileId))) return { removal: true, coveredBy: 'household', period: e!.period }
     }
   }
   return { removal: false, coveredBy: null, period: null }
 }
 
 /**
- * A household's plan and seats from its owner's entitlement. Family (bought) → 4 seats. Otherwise one seat; during the
- * beta FAMILY_BETA still gives 4 (as before billing existed).
+ * Whom a household's plan covers, by profile id: the owner first, then the others in the order they were added, until the
+ * places are taken. There can be more people than places after the plan was made smaller. Nobody is removed then: whoever
+ * has no place is on hold, and gets one as soon as somebody ahead of them leaves or the plan grows. An adult with a plan of
+ * their own needs no place. `people`: the active members.
  */
-export function householdPlanFor(env: Pick<Env, 'familyBeta' | 'billingMode'>, owner: EntitlementInput | null, now: number): { plan: 'free' | PaidPlan; seats: number } {
-  if (owner?.plan === 'family' && isEntitled(owner, now)) return { plan: 'family', seats: FAMILY_SEATS }
-  if (env.billingMode === 'beta') return env.familyBeta ? { plan: 'family', seats: FAMILY_SEATS } : { plan: 'sepia', seats: 1 }
-  return { plan: isEntitled(owner, now) ? 'sepia' : 'free', seats: 1 }
+async function coveredOf(deps: BillingDeps, people: readonly MemberRecord[], places: number, now: number): Promise<string[]> {
+  // Dependents have no login, so they never have a plan of their own.
+  const ownPlan = async (x: MemberRecord) => x.role !== 'owner' && x.kind === 'adult' && isEntitled(await entitlementOf(deps, x.profileId, now), now)
+  const need = (await Promise.all(people.map(async (x) => ((await ownPlan(x)) ? null : x)))).filter((x) => x !== null)
+  const first = (x: MemberRecord) => (x.role === 'owner' ? 0 : 1)
+  return need
+    .sort((a, b) => first(a) - first(b) || a.createdAt - b.createdAt || (a.profileId < b.profileId ? -1 : 1))
+    .slice(0, places)
+    .map((x) => x.profileId)
+}
+
+/** The active members of a household who have no place on the owner's plan. Empty while no plan is on: then nobody has one. */
+export async function withoutPlace(deps: BillingDeps, members: readonly MemberRecord[], now = Date.now()): Promise<Set<string>> {
+  const people = members.filter((x) => x.status === 'active')
+  const owner = people.find((x) => x.role === 'owner')
+  if (!owner || deps.env.mode === 'self' || deps.env.billingMode === 'beta') return new Set()
+  const e = await entitlementOf(deps, owner.profileId, now)
+  if (!isEntitled(e, now) || people.length <= e!.people) return new Set()
+  const covered = new Set(await coveredOf(deps, people, e!.people, now))
+  const out = await Promise.all(people.map(async (x) => (covered.has(x.profileId) || (await removalAccess(deps, x.profileId, now)).removal ? null : x.profileId)))
+  return new Set(out.filter((id) => id !== null))
 }
 
 /**
- * The household whose Family plan pays for this profile's AI work, with everyone it covers: they share one limit
- * (packages/agent/src/budget.ts). Null for everybody else: a single plan, the free audit, a self-hosted install, and a
- * member who has a plan of their own, whose work that plan pays for. A plan from an access code counts like a bought
- * one, and so does a beta household with Family seats.
+ * A household's plan and seats from its owner's entitlement: as many seats as the plan is for people. Without a plan one
+ * seat; during the beta FAMILY_BETA gives as many as a plan can have.
+ */
+export function householdPlanFor(env: Pick<Env, 'familyBeta' | 'billingMode'>, owner: EntitlementInput | null, now: number): { plan: 'free' | PaidPlan; seats: number } {
+  const on = isEntitled(owner, now)
+  if (on && (owner!.people > 1 || env.billingMode !== 'beta')) return { plan: 'sepia', seats: owner!.people }
+  if (env.billingMode === 'beta') return { plan: 'sepia', seats: env.familyBeta ? MAX_PEOPLE : 1 }
+  return { plan: 'free', seats: 1 }
+}
+
+/**
+ * The household whose plan for several people pays for this profile's AI work, with everyone it covers and its size: they
+ * share one limit (packages/agent/src/budget.ts). Null for everybody else: a plan for one, the free audit, a self-hosted
+ * install, a member the plan has no place for, and one with a plan of their own, whose work that plan pays for. A plan from
+ * an access code counts like a bought one, and so does a beta household with seats for several.
  */
 export async function sharedLimitOf(deps: Omit<BillingDeps, 'env'> & { env: BillingDeps['env'] & Pick<Env, 'familyBeta'> }, profileId: string, now = Date.now()): Promise<SharedLimit | null> {
   if (deps.env.mode === 'self' || deps.env.auditOnly) return null
@@ -366,11 +412,13 @@ export async function sharedLimitOf(deps: Omit<BillingDeps, 'env'> & { env: Bill
   if (m?.status !== 'active') return null
   const people = (await deps.store.listMembers(m.householdId)).filter((x) => x.status === 'active')
   const payer = people.find((x) => x.role === 'owner')
-  if (!payer || householdPlanFor(deps.env, await entitlementOf(deps, payer.profileId, now), now).plan !== 'family') return null
-  // Dependents have no login, so they never have a plan of their own.
-  const ownPlan = async (x: MemberRecord) => x !== payer && x.kind === 'adult' && isEntitled(await entitlementOf(deps, x.profileId, now), now)
-  const covered = (await Promise.all(people.map(async (x) => ((await ownPlan(x)) ? null : x.profileId)))).filter((id) => id !== null)
-  return covered.includes(profileId) ? { payerId: payer.profileId, memberIds: covered } : null
+  if (!payer) return null
+  const { plan, seats } = householdPlanFor(deps.env, await entitlementOf(deps, payer.profileId, now), now)
+  if (plan === 'free' || seats < 2) return null
+  const covered = await coveredOf(deps, people, seats, now)
+  if (!covered.includes(profileId)) return null
+  const h = await deps.store.getHousehold(m.householdId)
+  return { payerId: payer.profileId, memberIds: covered, people: seats, ...(h?.seatsBefore ? { peopleBefore: h.seatsBefore, beforeAt: h.seatsBeforeAt } : {}) }
 }
 
 /** Can a plan be bought? Only with a store behind the API: RevenueCat, which is told nothing without its key. */
@@ -388,6 +436,7 @@ export async function billingStatus(deps: Deps, userId: string, profileId: strin
   return {
     mode: deps.env.billingMode,
     plan: on && e ? e.plan : 'free',
+    people: on && e ? e.people : 0,
     period: on ? (e?.period ?? null) : null,
     // A plan whose time ran out before its EXPIRATION event arrived reads as expired.
     status: !e ? 'none' : !on && e.plan !== 'free' && e.status !== 'refunded' ? 'expired' : e.status,
@@ -402,14 +451,13 @@ export async function billingStatus(deps: Deps, userId: string, profileId: strin
     sandbox: e?.sandbox ?? false,
     removal: access.removal,
     coveredBy: access.coveredBy,
-    ...(on && live?.source === 'code' && real && isEntitled(real, now) ? { bought: { plan: real.plan as PaidPlan, period: real.period, status: real.status, source: real.source, expiresAt: real.expiresAt, willRenew: real.willRenew } } : {}),
+    ...(on && live?.source === 'code' && real && isEntitled(real, now) ? { bought: { plan: real.plan as PaidPlan, people: real.people, period: real.period, status: real.status, source: real.source, expiresAt: real.expiresAt, willRenew: real.willRenew } } : {}),
     forSale: plansForSale(deps.env),
   }
 }
 
 // ───────────── applying a new state ─────────────
 
-const PLAN_NAME: Record<PaidPlan, string> = { sepia: 'Sepia Privacy', family: 'Sepia Family' }
 const STORE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'your Sepia billing page', promotional: 'Sepia', code: 'Sepia', other: 'the store you bought it in' }
 
 const CANCEL_WHERE: Record<BillingSource, string> = {
@@ -432,13 +480,26 @@ export function subscriptionNotice(e: EntitlementInput | null, now: number): { s
   return { store, managementUrl: e.managementUrl, message: `Deleting your Sepia account does not cancel your subscription. ${CANCEL_WHERE[store]}${e.managementUrl ? ` You can also manage it here: ${e.managementUrl}` : ''}` }
 }
 
-/** Profiles a paid plan covers: the account itself, and for a Family owner every active member and dependent. */
-async function coveredProfiles(deps: Deps, userId: string, plan: 'free' | PaidPlan): Promise<string[]> {
-  const ids = [userId]
-  if (plan !== 'family') return ids
-  const m = await deps.store.membershipOf(userId)
-  if (m?.role === 'owner' && m.status === 'active') for (const x of await deps.store.listMembers(m.householdId)) if (x.status === 'active' && x.profileId !== userId) ids.push(x.profileId)
-  return ids
+/** Profiles a plan covers: the account itself, and in a household it owns as many others as the plan has places for. */
+async function coveredProfiles(deps: Deps, userId: string, people: number, now: number): Promise<string[]> {
+  const m = people > 1 ? await deps.store.membershipOf(userId) : null
+  if (m?.role !== 'owner' || m.status !== 'active') return [userId]
+  return coveredOf(deps, (await deps.store.listMembers(m.householdId)).filter((x) => x.status === 'active'), people, now)
+}
+
+/**
+ * Adults who had a place on somebody's plan and have none now: their agent stops, and nobody else would tell them. The
+ * people an owner manages have no login; the owner is told about them.
+ */
+async function tellUncovered(deps: Deps, had: readonly string[], ended: boolean, now: number): Promise<void> {
+  for (const id of had) {
+    const m = await deps.store.membershipOf(id)
+    if (m?.kind !== 'adult' || (await removalAccess(deps, id, now)).removal) continue
+    const what = ended ? 'The plan that covered you has ended.' : 'The plan that covered you now covers fewer people, and you are not one of them.'
+    const then = 'Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.'
+    await deps.store.addEvent(id, { actor: 'system', kind: 'plan_ended', ref: null, summary: `${what} ${then}`, data: { plan: 'free', status: 'none' } })
+    await billingEmail(deps, id, 'Your plan with Sepia Privacy has ended', `${what} Whoever owns your household manages that plan.\n\nWhat happens now: ${then} Your account and your data stay as they are. You can still run the free audit, and export or delete your data at any time: ${deps.env.appUrl}`)
+  }
 }
 
 /** What an account had just before a change, for `planChanged` to compare with what it has now. */
@@ -447,6 +508,8 @@ interface Before {
   plan: EntitlementInput | null
   /** A plan was on at the last moment the changed record was in effect. */
   ran: boolean
+  /** How many people the plan covered that was on then. */
+  people: number
 }
 
 /**
@@ -456,6 +519,8 @@ interface Before {
  */
 async function planChanged(deps: Deps, userId: string, before: Before, live: EntitlementInput | null, now: number, moved = false): Promise<boolean> {
   const is = isEntitled(live, now)
+  const billed = deps.env.billingMode === 'live'
+  const had = billed ? (await coveredProfiles(deps, userId, before.people, now)).filter((id) => id !== userId) : []
   const m = await deps.store.membershipOf(userId)
   if (m?.role === 'owner' && m.status === 'active') {
     const h = await deps.store.getHousehold(m.householdId)
@@ -465,16 +530,19 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
       deps.log.info('household plan changed', { householdId: h.id, plan: want.plan, seats: want.seats })
     }
   }
-  const billed = deps.env.billingMode === 'live'
-  const data = { plan: live?.plan ?? 'free', status: live?.status ?? 'none' }
-  if (is && live && (!before.plan || before.plan.plan !== live.plan || (before.plan.source === 'code' && live.source !== 'code'))) {
+  const data = { plan: live?.plan ?? 'free', people: live?.people ?? 0, status: live?.status ?? 'none' }
+  if (is && live && (!before.plan || before.plan.people !== live.people || (before.plan.source === 'code' && live.source !== 'code'))) {
     const c = await deps.store.getCustomer(userId)
     // Only what is true now: before the first letters are approved, or while letters are held, the agent sends nothing.
     const working = billed && c?.firstLettersApprovedAt != null && c.status === 'active' && !(await deps.outbound.paused())
+    // The plan was made smaller than the household. Nobody is removed, so the owner has to hear who is left out.
+    const left = m?.role === 'owner' ? (await withoutPlace(deps, await deps.store.listMembers(m.householdId), now)).size : 0
+    const out = billed && left ? ` ${left === 1 ? 'One person' : `${left} people`} in your household ${left === 1 ? 'has' : 'have'} no place on it, and nothing new is sent for them. The People page shows who. There you can remove somebody, or add people to your plan.` : ''
     const free = live.source === 'code' && live.expiresAt ? ` It is free until ${dayOf(live.expiresAt)}. It does not renew, and nothing is charged for it.` : ''
-    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_started', ref: null, summary: `${PLAN_NAME[live.plan as PaidPlan]} is on.${free}${working ? ' Your agent is removing your data.' : ''}`, data })
+    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_started', ref: null, summary: `${planName(live.people)} is on.${out}${free}${working ? ' Your agent is removing your data.' : ''}`, data })
     if (billed) {
-      for (const id of await coveredProfiles(deps, userId, live.plan)) {
+      await tellUncovered(deps, had, false, now)
+      for (const id of await coveredProfiles(deps, userId, live.people, now)) {
         const p = await deps.store.getCustomer(id)
         if (p?.firstLettersApprovedAt && p.status !== 'paused') await deps.jobs.enqueueTurn(id, { type: 'tick' })
       }
@@ -498,6 +566,7 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
       moved ? 'Your plan with Sepia Privacy was moved' : 'Your plan with Sepia Privacy has ended',
       `${what}\n\nWhat happens now: your agent sends nothing new. No new letters, web forms or opt-outs, and no reminders. Requests that were already sent keep their place, and what brokers answer is still filed, so you can see how each one ended. You can still run the free audit, and export or delete your data at any time.\n\n${next}`,
     )
+    await tellUncovered(deps, had, true, now)
     return true
   }
   return false
@@ -526,7 +595,7 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
   const last = Math.min(now, had?.expiresAt != null ? Math.max(had.expiresAt, had.graceExpiresAt ?? 0) - 1 : now)
   const bought = await counted(deps, userId, saved)
   const live = pickEntitlement(bought, grants, now)
-  const said = await planChanged(deps, userId, { plan: isEntitled(was, now) ? was : null, ran: isEntitled(had, last) }, isEntitled(live, now) ? live : bought, now, moved)
+  const said = await planChanged(deps, userId, { plan: isEntitled(was, now) ? was : null, ran: isEntitled(had, last), people: isEntitled(was, now) ? was!.people : isEntitled(had, last) ? had!.people : 0 }, isEntitled(live, now) ? live : bought, now, moved)
   if (said || !isEntitled(bought, now)) return saved
 
   const add = (summary: string, kind: string) => deps.store.addEvent(userId, { actor: 'system', kind, ref: null, summary, data: { plan: saved.plan, status: saved.status } })
@@ -549,8 +618,8 @@ export async function grantStarted(deps: Deps, userId: string, grant: AccessGran
   const was = pickEntitlement(bought, grants.filter((g) => g.id !== grant.id), now)
   const live = pickEntitlement(bought, grants, now)
   const on = isEntitled(was, now) ? was : null
-  if (!(await planChanged(deps, userId, { plan: on, ran: false }, live, now)))
-    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_extended', ref: null, summary: `${PLAN_NAME[grant.plan]} now stays on until ${dayOf(grant.expiresAt)}. It does not renew, and nothing is charged for it.`, data: { plan: grant.plan } })
+  if (!(await planChanged(deps, userId, { plan: on, ran: false, people: on?.people ?? 0 }, live, now)))
+    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_extended', ref: null, summary: `${planName(grant.people)} now stays on until ${dayOf(grant.expiresAt)}. It does not renew, and nothing is charged for it.`, data: { plan: grant.plan, people: grant.people } })
 }
 
 /** A plan from a code came to its day, or was taken back: tell the person and give the household its plan back. Once. */
@@ -560,7 +629,7 @@ export async function grantEnded(deps: Deps, grant: AccessGrantRecord, now = Dat
   const bought = await counted(deps, grant.userId, record)
   const last = endOf(grant) - 1
   const was = pickEntitlement(bought, grants, last)
-  await planChanged(deps, grant.userId, { plan: was, ran: isEntitled(was, last) }, pickEntitlement(bought, grants, now), now)
+  await planChanged(deps, grant.userId, { plan: was, ran: isEntitled(was, last), people: isEntitled(was, last) ? was!.people : 0 }, pickEntitlement(bought, grants, now), now)
 }
 
 /** The daily tick: every plan from a code whose time is up. It was off from its last moment; this says so. */

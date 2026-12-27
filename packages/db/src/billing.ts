@@ -1,11 +1,15 @@
 // Billing rows: the cached entitlement per account and the webhook events already processed. No policy here: what a
 // state means (is the plan in effect, who it covers) is decided in apps/api/src/billing.ts.
 
-import { and, eq, isNotNull, isNull, lt, ne, notInArray, or } from 'drizzle-orm'
+import { and, eq, isNotNull, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm'
+import { peopleOf } from '@sepia/core'
+import type { PaidPlan } from '@sepia/contracts'
 import type { Db } from './client.ts'
 import { billingEvents, entitlements, households } from './schema.ts'
 
-export type EntitlementPlan = 'free' | 'sepia' | 'family'
+export type EntitlementPlan = 'free' | PaidPlan
+/** A stored plan as everything above the store knows it: one plan and a number of people. 'family' is read here and nowhere else. */
+export const planFrom = <P extends string>(row: { plan: P; people?: number | null }) => ({ plan: (row.plan === 'family' ? 'sepia' : row.plan) as Exclude<P, 'family'>, people: peopleOf(row.plan, row.people) })
 export type EntitlementPeriod = 'monthly' | 'yearly'
 export type EntitlementStatus = 'none' | 'active' | 'cancelled' | 'billing_issue' | 'paused' | 'expired' | 'refunded'
 /** `code` is never stored in this table: it marks a plan read from `access_grants` (apps/api/src/billing.ts `entitlementFromGrant`). */
@@ -14,6 +18,8 @@ export type EntitlementSource = 'app_store' | 'play_store' | 'web' | 'promotiona
 export interface EntitlementRecord {
   userId: string
   plan: EntitlementPlan
+  /** How many people the plan covers. 0 without one. */
+  people: number
   period: EntitlementPeriod | null
   status: EntitlementStatus
   source: EntitlementSource | null
@@ -53,7 +59,7 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
   return {
     async getEntitlement(userId) {
       const [row] = await db.select().from(entitlements).where(eq(entitlements.userId, userId))
-      return row ? { ...row, period: row.period ?? null, source: row.source ?? null } : null
+      return row ? { ...row, ...planFrom(row), period: row.period ?? null, source: row.source ?? null } : null
     },
 
     async saveEntitlement(userId, { source, ...rest }) {
@@ -62,7 +68,7 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
       const e = { ...rest, source }
       const values = { ...e, userId, updatedAt: now() }
       const [row] = await db.insert(entitlements).values(values).onConflictDoUpdate({ target: entitlements.userId, set: { ...e, updatedAt: values.updatedAt } }).returning()
-      return { ...row!, period: row!.period ?? null, source: row!.source ?? null }
+      return { ...row!, ...planFrom(row!), period: row!.period ?? null, source: row!.source ?? null }
     },
 
     async billingEventSeen(id) {
@@ -104,7 +110,17 @@ export function createBillingStore(db: Db, now: () => number): BillingStore {
     },
 
     async setHouseholdPlan(householdId, plan, seats) {
-      await db.update(households).set({ plan, seats }).where(eq(households.id, householdId))
+      // Made smaller: the bigger size and the moment it ended stay on record, for the shared limit (core `sizeInWindow`).
+      const smaller = sql`${households.seats} > ${seats}`
+      await db
+        .update(households)
+        .set({
+          plan,
+          seats,
+          seatsBefore: sql`case when ${smaller} then greatest(${households.seats}, case when ${households.seatsBeforeAt} > ${now() - 365 * 86_400_000} then ${households.seatsBefore} end) else ${households.seatsBefore} end`,
+          seatsBeforeAt: sql`case when ${smaller} then ${now()} else ${households.seatsBeforeAt} end`,
+        })
+        .where(eq(households.id, householdId))
     },
   }
 }

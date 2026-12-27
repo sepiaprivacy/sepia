@@ -21,7 +21,7 @@ import { AcceptInviteInput, CreateHouseholdInput, DependentInput, InviteInput, P
 import { HouseholdError, newProfileId, type MemberRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { deleteProfileEverywhere } from './account.ts'
-import { entitlementOf, householdPlanFor } from './billing.ts'
+import { entitlementOf, householdPlanFor, withoutPlace } from './billing.ts'
 import { ATTESTATION_VERSION, clientIp, recordAttestation } from './identity.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, visibility, type Vars } from './tenancy.ts'
 import { sendViewLink, VIEW_LINKS_PER_DAY } from './shared-view.ts'
@@ -36,8 +36,8 @@ const ERRORS: Record<string, { status: 400 | 403 | 404 | 409 | 410 | 429; messag
   not_available_in_self_mode: { status: 404, message: 'Households are not available when you run Sepia yourself.' },
   no_household: { status: 404, message: 'You are not in a household.' },
   already_in_household: { status: 409, message: 'You are already in a household. Leave it first.' },
-  seats_full: { status: 409, message: 'Every seat in this household is taken.' },
-  seat_year_limit: { status: 409, message: 'A household covers its seats plus one replacement in any 12 months, and this one has reached that. A place opens a year after someone left.' },
+  seats_full: { status: 409, message: 'Every place on this plan is taken. The person who has the plan can add people to it.' },
+  seat_year_limit: { status: 409, message: 'A plan covers its people plus one replacement in any 12 months, and this one has reached that. A place opens a year after someone left.' },
   seat_month_limit: { status: 409, message: 'Too many people were added to this household in the last 30 days. You can add someone again when 30 days have passed since the first of them was added.' },
   forbidden: { status: 403, message: 'Only the household owner or an admin can do that.' },
   not_found: { status: 404, message: 'No such member in your household.' },
@@ -73,6 +73,7 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
   if (!household) return null
   const now = Date.now()
   const members = await deps.store.listMembers(household.id)
+  const noPlace = await withoutPlace(deps, members, now)
   const out: HouseholdMember[] = await Promise.all(
     members.map(async (m): Promise<HouseholdMember> => {
       const v = visibility(me, m)
@@ -98,6 +99,7 @@ export async function buildHousehold(deps: Deps, userId: string): Promise<Househ
         onboardingStep: v.progress && customer ? onboardingStep(customer, deps.env.mode) : null,
         totals,
         ...(v.canManage && m.kind === 'dependent' ? { relationship: m.relationship } : {}),
+        ...(v.progress && noPlace.has(m.profileId) ? { covered: false as const } : {}),
       }
     }),
   )
@@ -137,7 +139,7 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
     const { name } = await input(c, CreateHouseholdInput)
     const userId = c.get('userId')
     await store.ensureCustomer(userId)
-    // Seats come from the owner's plan: Sepia Family gives 4 (billing.ts householdPlanFor).
+    // Seats come from the owner's plan: as many as it is for people (billing.ts householdPlanFor).
     await store.createHousehold({ name: name.trim(), ownerProfileId: userId, ...householdPlanFor(env, await entitlementOf(deps, userId), Date.now()) })
     await store.addEvent(userId, { actor: 'user', kind: 'household_created', ref: null, summary: 'You created a household.' })
     return view(c)

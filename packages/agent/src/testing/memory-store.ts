@@ -45,7 +45,7 @@ export interface MemoryStore extends AgentStore {
   wakes: { userId: string; at: number; trigger: AgentTrigger }[]
   /** The spend ledger: one entry per model run and per browser run that used a model. */
   spend: (SpendEntry & { userId: string; at: number; payerId?: string | null })[]
-  /** Who pays for a profile through a Family plan: noted on each new ledger entry, as the database store does. */
+  /** Who pays for a profile through a plan for several people: noted on each new ledger entry, as the database store does. */
   payers: Map<string, string>
   /** People-search: listings per user, opt-out runs, and the mode per user (default dry_run). */
   listings: (AgentListing & { userId: string; taskId?: string | null; needs?: ListingNeeds | null })[]

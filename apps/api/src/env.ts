@@ -39,7 +39,7 @@ export interface Env {
   googleClientId: string | null
   googleClientSecret: string | null
   sesTopicArn: string | null
-  /** Households get the Family plan (4 seats) without billing. FAMILY_BETA=1; on by default in dev, off elsewhere. */
+  /** Households get as many seats as a plan can have, without billing. FAMILY_BETA=1; on by default in dev, off elsewhere. */
   familyBeta: boolean
   /** Billing (docs/billing.md). beta (default): every account is treated as paid. live: the API enforces plans. */
   billingMode: 'beta' | 'live'

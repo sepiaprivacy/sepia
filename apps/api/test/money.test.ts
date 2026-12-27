@@ -62,7 +62,7 @@ describe.skipIf(!DATABASE_URL)('test purchases', () => {
 
   it('a sandbox purchase is recorded but is not a plan: no removal, no agent, no family seats', async () => {
     const tester = await signUp(h, 'tester@example.com')
-    expect(await send(event(tester.id, 'INITIAL_PURCHASE', { environment: 'SANDBOX', product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'] }))).toMatchObject({ outcome: 'applied' })
+    expect(await send(event(tester.id, 'INITIAL_PURCHASE', { environment: 'SANDBOX', product_id: 'sepia_4_yearly', entitlement_ids: ['sepia', 'sepia_4'] }))).toMatchObject({ outcome: 'applied' })
     expect(await status(tester)).toMatchObject({ plan: 'free', sandbox: true, removal: false, coveredBy: null })
     expect((await removalAccess(h.deps, tester.id)).removal).toBe(false)
     await h.deps.jobs.drain('agent-turn')
@@ -103,7 +103,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     const monthly = await signUp(h, 'monthly@example.com')
     const free = await signUp(h, 'free@example.com')
     await send(event(yearly.id, 'INITIAL_PURCHASE'))
-    await send(event(monthly.id, 'INITIAL_PURCHASE', { product_id: 'family_monthly', entitlement_ids: ['sepia', 'family'], expiration_at_ms: Date.now() + 30 * DAY }))
+    await send(event(monthly.id, 'INITIAL_PURCHASE', { product_id: 'sepia_4_monthly', entitlement_ids: ['sepia', 'sepia_4'], expiration_at_ms: Date.now() + 30 * DAY }))
     expect(await h.agentDeps.plan(yearly.id)).toEqual({ removal: true, period: 'yearly' })
     expect(await h.agentDeps.plan(monthly.id)).toEqual({ removal: true, period: 'monthly' })
     expect(await h.agentDeps.plan(free.id)).toEqual({ removal: false, period: null })
