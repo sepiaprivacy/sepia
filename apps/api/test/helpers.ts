@@ -2,6 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserClient, MailDriver, Mode } from '@sepia/contracts'
+import type { VisitSite } from '@sepia/agent'
 import type { MailProblem, MarketingSender } from '@sepia/mail'
 import { createTestDatabase } from '@sepia/db/testing'
 import { createApp } from '../src/app.ts'
@@ -17,7 +18,7 @@ if (process.env.CI && !DATABASE_URL) throw new Error('DATABASE_URL is not set in
 /** self mode: the secret every request carries (local-guard.ts). `call` sends it; pass your own headers to test without. */
 export const SELF_TOKEN = 'test-local-token-0123456789abcdef'
 
-export async function setup(mode: Mode, opts: { env?: Record<string, string>; fetch?: typeof fetch; browser?: BrowserClient; marketingMail?: MarketingSender | null; realMail?: MailDriver; mailCheck?: () => Promise<MailProblem[]> } = {}) {
+export async function setup(mode: Mode, opts: { env?: Record<string, string>; fetch?: typeof fetch; browser?: BrowserClient; marketingMail?: MarketingSender | null; realMail?: MailDriver; mailCheck?: () => Promise<MailProblem[]>; visitSite?: VisitSite } = {}) {
   const db = await createTestDatabase(DATABASE_URL!)
   const filesDir = await mkdtemp(join(tmpdir(), 'bh-api-'))
   const selfMailbox = 'me@example.com'
@@ -33,7 +34,7 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
     // browser is a fake one, and the model loop (`harness`) is off unless a test puts a scripted one in.
     // BROWSER_STEP_COST_USD=0: the fake browser's steps are not model steps, so they cost nothing unless a test says so.
     { MODE: mode, BROWSER_URL: 'http://127.0.0.1:9', DATABASE_URL: db.url, FILES_DIR: filesDir, APP_URL: 'http://localhost:8081', PUBLIC_URL: 'http://localhost:8787', SELF_MAILBOX: selfMailbox, SELF_API_TOKEN: SELF_TOKEN, BROWSER_STEP_COST_USD: '0', ...(opts.env?.PEOPLE_SEARCH_AI === 'on' ? { OPENROUTER_API_KEY: 'x' } : {}), ...opts.env },
-    { harness: null, mail: opts.realMail ?? mail, agent: (d) => ((agentDeps = d), (agent = new StubAgentRunner({ store: d.store }))), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}), ...(opts.mailCheck ? { mailCheck: opts.mailCheck } : {}) },
+    { harness: null, mail: opts.realMail ?? mail, agent: (d) => ((agentDeps = d), (agent = new StubAgentRunner({ store: d.store }))), log: createLogger({}, 'error'), ...(opts.fetch ? { fetch: opts.fetch } : {}), ...(opts.browser ? { browser: opts.browser } : {}), ...(opts.marketingMail !== undefined ? { marketingMail: opts.marketingMail } : {}), ...(opts.mailCheck ? { mailCheck: opts.mailCheck } : {}), ...(opts.visitSite ? { visitSite: opts.visitSite } : {}) },
   )
   await startRuntime(deps, { schedules: false })
   const app = createApp(deps)

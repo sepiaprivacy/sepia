@@ -160,6 +160,10 @@ export const OTHER: Record<string, string> = {
   push_tokens: 'userId sessionId',
   ops_state: 'key value',
   held_turns: 'userId kind trigger',
+  // The operator's record of its own employees. A customer is only a number in it; `who` and `reason` are encrypted.
+  admin_log: 'who action site reason outcome',
+  // About people-search sites, not about people: whether each one's own public page opens.
+  site_checks: 'siteId result reason siteResult siteReason screenshotKey',
   sender_domains: 'brokerId domain status',
   complaints: 'id userId taskId',
   people_search_names: 'accountId nameKey',

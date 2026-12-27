@@ -1,4 +1,4 @@
-"""HTTP API: GET /health, POST /fill, GET /fill/{jobKey}, POST /search. Run with `uv run uvicorn app.main:app --port 8790`."""
+"""HTTP API: GET /health, POST /fill, GET /fill/{jobKey}, POST /search, POST /check. Run with `uv run uvicorn app.main:app --port 8790`."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .config import DEFAULT_ALLOWED_HOSTS, Settings
 from .jobs import JobQueue, QueueFull, Runner, SearchRunner
-from .models import FillRequest, FillResult, SearchRequest, SearchResult
+from .models import CheckRequest, CheckResult, FillRequest, FillResult, SearchRequest, SearchResult
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s %(message)s')
 log = logging.getLogger('sepia.browser')
@@ -105,6 +105,19 @@ def create_app(settings: Settings | None = None, runner: Runner | None = None, s
 		except QueueFull:
 			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
 		log.info('search %s -> %s, %d candidates in %.1fs, %d steps', host, res.outcome, len(res.candidates), res.seconds, res.steps)
+		return res
+
+	@app.post('/check', response_model=CheckResult)
+	async def check(req: CheckRequest) -> CheckResult:
+		"""Is a site's own public search page open and readable? Looks only (app/check.py)."""
+		from .check import run_check
+
+		host = urlparse(req.url).hostname or '?'
+		try:
+			res = await queue.submit_check(req, lambda r: run_check(r, settings))
+		except QueueFull:
+			raise HTTPException(status_code=503, detail='queue full', headers={'Retry-After': '60'})
+		log.info('check %s -> %s (%s) in %.1fs', host, res.result, res.reason or '-', res.seconds)
 		return res
 
 	return app

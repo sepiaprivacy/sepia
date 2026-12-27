@@ -145,6 +145,18 @@ export function searchable(site: PeopleSearchSite): boolean {
 }
 
 /**
+ * The site's own public search page, for looking whether it opens (the site check). Never an address with a name in it: a
+ * `searchUrl` that is a results address with placeholders, or "unknown", gives the site's front page.
+ */
+export function publicSearchPage(site: PeopleSearchSite): string {
+  const front = `https://${site.domains[0]}/`
+  if (typeof site.searchUrl !== 'string' || !site.searchUrl.startsWith('https://')) return front
+  const u = new URL(site.searchUrl.replace(/\{[a-z_]+\}/g, 'x'))
+  if (!site.searchUrl.includes('{') && !u.search && !u.hash) return site.searchUrl
+  return site.searchUrl.startsWith(`${u.origin}/`) ? `${u.origin}/` : front
+}
+
+/**
  * The step of this site's opt-out Sepia cannot do yet, or null when it does it all alone: a phone call or SMS to a
  * number Sepia does not control ('phone'), an account with a password ('account'), or a site that is gone. These are
  * the seams for the planned drivers: per-customer phone numbers and managed site accounts make them automatic.

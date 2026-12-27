@@ -5,7 +5,7 @@
 // operator (stuck requests, sender domains to decide, people-search listings given up on), and emails OPERATOR_EMAIL
 // when something is wrong: one email when a problem starts, a reminder every OPS_ALERT_REPEAT_HOURS while it lasts, and
 // one when everything is fine again.
-// Alerts name queues, counts and times. Never a customer.
+// Alerts name queues, counts, times and people-search sites. Never a customer.
 //
 // The switch ("hold outgoing letters"): OUTBOUND_PAUSED=1 in the environment, or `pnpm --filter @sepia/api ops
 // hold-letters on` (no restart). While it is on:
@@ -61,6 +61,13 @@ export const WATCHED_EVENTS = { ai: ['agent_error'], turnBudget: ['agent_budget'
 const TURN_BUDGET_STOPS = 5
 /** The alert's own log line, and the line about a missing OPERATOR_EMAIL: not errors to alert about again. */
 const OWN_ERRORS = new Set(['ops alert', 'ops alerts cannot be emailed: OPERATOR_EMAIL is not set', 'ops alert email failed', 'the mail provider refuses to send'])
+
+/** Sites that stopped working or came back (site-checks.ts). News, not a state: mailed when there is something new, all sites together, at most once a day. */
+const SITES_ALERT = 'sites_changed'
+const SITES_NEWS_EVERY_MS = 24 * HOUR
+/** News stays among the alerts a little longer than that, so that none falls between two emails. */
+const SITES_NEWS_FOR_MS = 25 * HOUR
+const SITE_DOES = { works: 'works', unreadable: 'its search form cannot be read', human_check: 'asks for a human check', turned_away: 'turns us away' } as const
 
 export class OutboundPausedError extends Error {
   /** How the agent recognises it (packages/agent `isHeld`): the work stays due and is never recorded as failed. */
@@ -216,7 +223,7 @@ async function diskPercentOf(path: string): Promise<number | null> {
 }
 
 /** Everything that is wrong right now. An empty list means the service is doing its work. */
-export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'>, now = Date.now(), probes: OpsProbes = {}): Promise<OpsAlert[]> {
+export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'> & Partial<Pick<Deps, 'siteChecks'>>, now = Date.now(), probes: OpsProbes = {}): Promise<OpsAlert[]> {
   const { env, store } = deps
   const alerts: OpsAlert[] = []
   const add = (id: string, title: string, detail: string) => alerts.push({ id, title, detail })
@@ -319,6 +326,23 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
     add('listings_failed', 'People-search opt-outs need a look', `${parts.join('; ').replace(/^./, (c) => c.toUpperCase())}. Customers were told it is on our list. See which sites with: pnpm --filter @sepia/api removals. After a fix: pnpm --filter @sepia/api people-search retry <site id>`)
   }
 
+  // ── people-search sites whose own page changed (only with SITE_CHECKS) ──
+  const news = (await deps.siteChecks?.news(now - SITES_NEWS_FOR_MS)) ?? []
+  if (news.length) {
+    const stopped = news.filter((s) => s.stopped)
+    const back = news.filter((s) => !s.stopped)
+    add(
+      SITES_ALERT,
+      stopped.length ? `${some(stopped.length, 'people-search site', 'people-search sites')} stopped working` : `${some(back.length, 'people-search site works', 'people-search sites work')} again`,
+      [
+        ...(stopped.length ? [`Failed two checks in a row: ${stopped.map((s) => `${s.name} (${SITE_DOES[s.result]})`).join(', ')}.`] : []),
+        ...(back.length ? [`Works again: ${back.map((s) => s.name).join(', ')}.`] : []),
+        ...(stopped.length >= 5 ? ['So many at once can also be our browser or our network.'] : []),
+        'The admin panel shows each site with a picture.',
+      ].join(' '),
+    )
+  }
+
   // ── web sales: who sold them, and refunds that left the subscription running ──
   const web = await webSales(deps)
   if (web.closedAt !== null)
@@ -339,14 +363,17 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
  * Run the check and tell the operator what changed: a new problem at once, a lasting one again every
  * OPS_ALERT_REPEAT_HOURS (default 12), and "all clear" once when the last problem is gone.
  */
-export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'> & Partial<Pick<Deps, 'push'>>, now = Date.now(), probes: OpsProbes = {}): Promise<{ alerts: OpsAlert[]; emailed: boolean }> {
+export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outbound' | 'log'> & Partial<Pick<Deps, 'push' | 'siteChecks'>>, now = Date.now(), probes: OpsProbes = {}): Promise<{ alerts: OpsAlert[]; emailed: boolean }> {
   const { env, store, log } = deps
   const alerts = await checkOps(deps, now, probes)
   const repeatMs = num(env.raw.OPS_ALERT_REPEAT_HOURS, 12, 1, 24 * 7) * HOUR
   const sent = ((await store.getOpsState(ALERTS_KEY))?.value ?? {}) as Record<string, number>
   // The hold is something the operator did, sometimes for weeks: a reminder a day is enough to not forget it.
-  const due = alerts.filter((a) => now - (sent[a.id] ?? 0) >= (a.id === 'outbound_paused' ? Math.max(repeatMs, 24 * HOUR) : repeatMs))
-  const cleared = Object.keys(sent).length > 0 && alerts.length === 0
+  const sitesTold = sent[SITES_ALERT] ?? 0
+  const sitesDue = now - sitesTold >= SITES_NEWS_EVERY_MS && !!(await deps.siteChecks?.news(Math.max(sitesTold, now - SITES_NEWS_FOR_MS)))?.length
+  const due = alerts.filter((a) => (a.id === SITES_ALERT ? sitesDue : now - (sent[a.id] ?? 0) >= (a.id === 'outbound_paused' ? Math.max(repeatMs, 24 * HOUR) : repeatMs)))
+  // News about sites passes by itself. It is not a problem that is over, so it never leads to an "all clear".
+  const cleared = Object.keys(sent).some((id) => id !== SITES_ALERT) && !alerts.some((a) => a.id !== SITES_ALERT)
   for (const a of alerts) log.error('ops alert', { alert: a.id, title: a.title, detail: a.detail })
   const next = Object.fromEntries(alerts.map((a) => [a.id, due.includes(a) ? now : sent[a.id]!]))
   if (!due.length && !cleared) {
@@ -361,14 +388,14 @@ export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'o
     await store.setOpsState(ALERTS_KEY, next)
     return { alerts, emailed: false }
   }
-  const lines = alerts.length
+  const lines = due.length
     ? alerts.map((a) => `${due.includes(a) ? '' : '(still) '}${a.title}\n${a.detail}`).join('\n\n')
     : 'Every check passes again. Nothing needs you.'
   try {
     await deps.mail.send({
       from: `Sepia alerts <no-reply@${env.notifyDomain}>`,
       to: env.operatorEmail,
-      subject: alerts.length ? `Sepia needs attention: ${due[0]!.title}${alerts.length > 1 ? ` (and ${alerts.length - 1} more)` : ''}` : 'Sepia: all clear',
+      subject: due.length ? `Sepia needs attention: ${due[0]!.title}${alerts.length > 1 ? ` (and ${alerts.length - 1} more)` : ''}` : 'Sepia: all clear',
       text: `${lines}\n\nChecked ${new Date(now).toISOString()} on ${env.publicUrl}. Details: pnpm --filter @sepia/api ops status`,
     })
     await store.setOpsState(ALERTS_KEY, next)

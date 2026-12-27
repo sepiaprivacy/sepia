@@ -79,6 +79,15 @@ export interface Env {
   siteOrigins: string[]
   /** OPERATOR_EMAIL: where the health check sends alerts (ops.ts). Unset: alerts only reach the log. */
   operatorEmail: string | null
+  /**
+   * ADMIN_EMAILS: who may use the admin panel (docs/admin.md), whole addresses. Empty, the default: there is no panel. Never
+   * in self mode.
+   */
+  adminEmails: string[]
+  /** ADMIN_COST_…: what the operator says the service costs, for the panel's estimate. null: not set. */
+  adminCosts: { fixedMonthUsd: number | null; perSaleUsd: number | null; perSalePercent: number | null }
+  /** SITE_CHECKS: look at each people-search site's own search page once a day (site-checks.ts). Hosted service only. */
+  siteChecks: boolean
   /** MAIL_PLAN_PER_MONTH: emails the provider's plan includes a month. 0: not set, so nothing is held back for it (mail-watch.ts). */
   mailPlanPerMonth: number
   /**
@@ -224,6 +233,21 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     const weak = weakKey(reviewKey)
     if (weak) throw new Error(weak)
   }
+  // The panel is behind the sign-in, and self mode has none. A whole domain is refused: everybody with an address there would
+  // see every customer.
+  const adminEmails = (raw.ADMIN_EMAILS ?? '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)
+  if (adminEmails.length && mode === 'self') throw new Error('ADMIN_EMAILS is for the hosted service only: self mode has no sign-in')
+  if (adminEmails.some((e) => !/^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(e))) throw new Error('ADMIN_EMAILS must be whole email addresses, separated by commas (not a domain)')
+  if (reviewEmail && adminEmails.includes(reviewEmail)) throw new Error('REVIEW_EMAIL is the demo account of the store reviewers and cannot be in ADMIN_EMAILS')
+  const siteChecks = on(raw.SITE_CHECKS)
+  if (siteChecks && mode === 'self') throw new Error('SITE_CHECKS is for the hosted service only: what it finds is shown in the admin panel')
+  const cost = (name: string, value: string | undefined, max: number) => {
+    const v = value?.trim()
+    if (!v) return null
+    const n = Number(v)
+    if (!Number.isFinite(n) || n < 0 || n > max) throw new Error(`${name} must be a number from 0 to ${max} (got ${v})`)
+    return n
+  }
   const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
   if (mode !== 'cloud') siteOrigins.push('http://localhost:4321', 'http://127.0.0.1:4321')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
@@ -268,6 +292,13 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     waitlistAllow: list(raw.WAITLIST_ALLOW),
     siteOrigins,
     operatorEmail: raw.OPERATOR_EMAIL?.trim() || null,
+    adminEmails,
+    adminCosts: {
+      fixedMonthUsd: cost('ADMIN_COST_FIXED_MONTH_USD', raw.ADMIN_COST_FIXED_MONTH_USD, 1_000_000),
+      perSaleUsd: cost('ADMIN_COST_PER_SALE_USD', raw.ADMIN_COST_PER_SALE_USD, 1_000),
+      perSalePercent: cost('ADMIN_COST_PER_SALE_PERCENT', raw.ADMIN_COST_PER_SALE_PERCENT, 100),
+    },
+    siteChecks,
     mailPlanPerMonth: Math.max(0, Math.floor(Number(raw.MAIL_PLAN_PER_MONTH?.trim()) || 0)),
     updates: { on: raw.CUSTOMER_UPDATES?.trim() ? on(raw.CUSTOMER_UPDATES) : mode !== 'cloud', allow: list(raw.UPDATES_ALLOW) },
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),

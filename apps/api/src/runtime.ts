@@ -262,6 +262,13 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       sweepOrphans: async () => {
         await sweepOrphans(deps)
       },
+      ...(deps.siteChecks
+        ? {
+            siteCheck: async () => {
+              await deps.siteChecks!.checkNext()
+            },
+          }
+        : {}),
       ...(deps.env.marketing.automations
         ? {
             marketingTick: async () => {

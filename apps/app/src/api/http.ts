@@ -39,20 +39,23 @@ function route(name: RouteName, params: Record<string, string> = {}): { method: 
 }
 
 /**
- * The one place requests are made. Customer routes carry `X-Sepia-Profile` when you are viewing someone else's
+ * Customer routes carry `X-Sepia-Profile` when you are viewing someone else's
  * profile (a dependent you manage); household routes act on the user and never carry it.
  */
 async function call<T>(name: RouteName, opts: { params?: Record<string, string>; query?: Record<string, string>; body?: unknown; /** Ask for this profile (null: one's own) instead of the open one. */ profile?: string | null } = {}): Promise<T> {
   const { method, path: bare } = route(name, opts.params)
   const query = Object.entries(opts.query ?? {}).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
-  const path = query ? `${bare}?${query}` : bare
-  const headers: Record<string, string> = { accept: 'application/json', ...appHeaders, ...selfAuth() }
-  if (opts.body !== undefined) headers['content-type'] = 'application/json'
+  const profile = opts.profile === undefined ? getActiveProfile() : opts.profile
+  return ask<T>(method, query ? `${bare}?${query}` : bare, opts.body, profile && !HOUSEHOLD_ROUTE_NAMES.has(name) ? { [PROFILE_HEADER]: profile } : {})
+}
+
+/** The one place requests are made: `call` for customers' routes, src/admin/client.ts for the admin panel's. */
+export async function ask<T>(method: string, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<T> {
+  const headers: Record<string, string> = { accept: 'application/json', ...appHeaders, ...selfAuth(), ...extra }
+  if (body !== undefined) headers['content-type'] = 'application/json'
   const cookie = await authCookieHeader()
   if (cookie) headers.cookie = cookie
-  const profile = opts.profile === undefined ? getActiveProfile() : opts.profile
-  if (profile && !HOUSEHOLD_ROUTE_NAMES.has(name)) headers[PROFILE_HEADER] = profile
-  const init: RequestInit = { method, headers, credentials: CREDENTIALS, body: opts.body === undefined ? (method === 'POST' ? '{}' : undefined) : JSON.stringify(opts.body) }
+  const init: RequestInit = { method, headers, credentials: CREDENTIALS, body: body === undefined ? (method === 'POST' ? '{}' : undefined) : JSON.stringify(body) }
   const started = Date.now()
   const limit = method === 'GET' ? READ_MS : WRITE_MS
   let res: Response

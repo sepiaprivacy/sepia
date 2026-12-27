@@ -1,11 +1,12 @@
 // Builds everything the API runs on from the environment. The only place that chooses implementations.
 
 import type { AgentRunner, BrowserClient, MailDriver } from '@sepia/contracts'
-import { closeDb, createCipher, createDb, createStore, type AppStore, type Db, type FileStore } from '@sepia/db'
+import { closeDb, createCipher, createDb, createSiteCheckStore, createStore, type AppStore, type Db, type FileStore } from '@sepia/db'
 import { createAuth, type Auth } from './auth.ts'
 import { noMail, searchOnly } from './audit-only.ts'
 import { mayAct } from './authorization.ts'
 import { createRevenueCatClient, removalAccess, sharedLimitOf, type RevenueCatClient } from './billing.ts'
+import { createSiteChecks, type SiteChecks } from './site-checks.ts'
 import { createStripeClient, type StripeClient } from './stripe.ts'
 import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
@@ -20,7 +21,7 @@ import { createPush, type Push } from './push.ts'
 import { createReviewSignIn, noReviewForms, noReviewMail, noReviewTurns, type ReviewSignIn } from './review.ts'
 import { buildReviewAccount } from './review-data.ts'
 import { isReviewProfile } from './review-ids.ts'
-import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding, type SharedLimit } from '@sepia/agent'
+import { createAgentRunner, createBrowserClient, createPiHarness, createSiteVisitor, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding, type SharedLimit, type VisitSite } from '@sepia/agent'
 import { createMailCheck, createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MailProblem, type MarketingSender } from '@sepia/mail'
 import { newMailHealth, type MailHealth } from './mail-health.ts'
 
@@ -57,6 +58,8 @@ export interface Deps {
   revenuecat: RevenueCatClient | null
   /** Reads who sold each web subscription; null without STRIPE_CHECK_KEY. */
   stripe: StripeClient | null
+  /** The scheduled look at each people-search site's own page (site-checks.ts). null without SITE_CHECKS. */
+  siteChecks?: SiteChecks | null
   close(): Promise<void>
 }
 
@@ -71,6 +74,8 @@ export interface DepsOverrides {
   agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; shared: (profileId: string) => Promise<SharedLimit | null>; held: () => Promise<boolean>; lettersWait: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
   /** null: no model loop, whatever the settings say (tests, which must never reach a model provider). */
   harness?: AgentHarness | null
+  /** Replaces the browser service for site checks (tests). */
+  visitSite?: VisitSite
   log?: Logger
   fetch?: typeof fetch
 }
@@ -185,6 +190,7 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     review,
     revenuecat,
     stripe,
+    siteChecks: env.siteChecks ? createSiteChecks({ db, env, log: log.child({ component: 'site-checks' }) }, createSiteCheckStore(db, createCipher(env.encryptionKey), files), overrides.visitSite ?? createSiteVisitor(env.raw)) : null,
     async close() {
       await jobs.stop().catch((err) => log.warn('jobs stop failed', { err }))
       await closeDb(db).catch((err) => log.warn('db close failed', { err }))
