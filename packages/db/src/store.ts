@@ -20,6 +20,7 @@ import { accessGrants, billingEvents, brokerStats, complaints, customers, deleti
 import { createSpendStore, DELETED_PROFILE, type SpendStore } from './spend.ts'
 import { createHealthStore, type HealthStore } from './health.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
+import { createUpdatesStore, type UpdatesStore } from './updates.ts'
 import { createOpsStore, type OpsStore } from './ops.ts'
 import { createRetentionStore, type RetentionStore } from './retention.ts'
 import { createBackfillStore, type BackfillStore } from './backfill.ts'
@@ -109,10 +110,12 @@ export interface Customer {
   firstLettersApprovedAt: number | null
   lastAgentRunAt: number | null
   nextAgentRunAt: number | null
+  /** The login's time zone as its app reported it; null when it never did. */
+  timeZone: string | null
   createdAt: number
 }
 
-export type CustomerPatch = Partial<Omit<Customer, 'userId' | 'createdAt' | 'knownEmails'>>
+export type CustomerPatch = Partial<Omit<Customer, 'userId' | 'createdAt' | 'knownEmails' | 'timeZone'>>
 
 export interface StoredMessage {
   id: string
@@ -211,7 +214,7 @@ export interface StuckRequest {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore, UpdatesStore {
   readonly db: Db
   // users and customers
   /** Create the user, or give an existing one this email (self mode: the mailbox may be added later). */
@@ -366,6 +369,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     firstLettersApprovedAt: row.firstLettersApprovedAt,
     lastAgentRunAt: row.lastAgentRunAt,
     nextAgentRunAt: row.nextAgentRunAt,
+    timeZone: row.timeZone,
     createdAt: row.createdAt,
   })
 
@@ -559,6 +563,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   const waitlistStore = createWaitlistStore(db, cipher, now)
   const letters = createLettersStore(db, cipher, now)
   const account = createAccountStore(db, cipher, now)
+  const updates = createUpdatesStore(db, cipher, now)
 
   const store: AppStore = {
     db,
@@ -575,6 +580,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...spendStore,
     ...createHealthStore(db, now),
     ...account,
+    ...updates,
 
     // ───────────── contracts Store ─────────────
 
@@ -1237,6 +1243,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         // Marketing consent history, suppression and sends go with the account (docs/marketing.md).
         Object.assign(counts, await marketing.deleteMarketing(tx, userId))
         Object.assign(counts, await account.deleteAccountRows(tx, userId))
+        Object.assign(counts, await updates.deleteUpdates(tx, userId))
         counts.customers = (await tx.delete(customers).where(eq(customers.userId, userId)).returning({ k: customers.userId })).length
         if (opts.login) {
           counts.sessions = (await tx.delete(session).where(eq(session.userId, userId)).returning({ k: session.id })).length

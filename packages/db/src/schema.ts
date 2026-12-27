@@ -48,9 +48,12 @@ export const customers = pgTable('customers', {
   /**
    * The login's notice choices and what was already sent, so nothing is mailed twice: `emailOff` (opted out of email
    * about their account's progress), `digestAt` (last weekly summary), `needsYouAt` (last "something needs you" mail),
-   * `firstDeletionAt` (the first-deletion milestone was mailed).
+   * `firstDeletionAt` (the first-deletion milestone was mailed). Also how often to write, discreet mode and the alerts
+   * chosen (account.ts `NoticeState`). What each message said is in `customer_updates`.
    */
   notifications: jsonb('notifications').$type<{ emailOff?: boolean; digestAt?: number; needsYouAt?: number; firstDeletionAt?: number; digestKey?: string }>(),
+  /** The login's time zone as its app reported it (IANA name), so email arrives in their morning. null: the main zone of their state. */
+  timeZone: text('time_zone'),
   firstLettersApprovedAt: ms('first_letters_approved_at'),
   lastAgentRunAt: ms('last_agent_run_at'),
   nextAgentRunAt: ms('next_agent_run_at'),
@@ -606,6 +609,69 @@ export const accessGrants = pgTable('access_grants', {
   /** The end of this plan was dealt with (the person was told, the household updated). */
   endedAt: ms('ended_at'),
 }, (t) => [uniqueIndex('access_grants_code_person').on(t.codeId, t.personKey), uniqueIndex('access_grants_code_user').on(t.codeId, t.userId), index('access_grants_user').on(t.userId)])
+
+// ───────────── Updates: what a customer was told about their own account (docs/customer-updates.md) ─────────────
+
+/**
+ * One row per message to a login: written before it is sent, finished after. It is what stops a fact from being told
+ * twice, and it is the list of past messages in the app. `told` holds ids, refs and times only, so the next message knows
+ * where this one ended; what the message said is encrypted.
+ */
+export const customerUpdates = pgTable('customer_updates', {
+  id: text('id').primaryKey(),
+  /** The login it is for. */
+  userId: text('user_id').notNull(),
+  kind: text('kind').notNull(),
+  /**
+   * `claimed`: being sent. A process that died in the middle leaves it so, and it is never sent again: nobody can know
+   * whether it went out. What it told counts as not told. `kept`: written for the app only, because the person chose not to get it by email.
+   */
+  status: text('status').$type<'claimed' | 'sent' | 'kept' | 'failed'>().notNull(),
+  /** The day it was for, where the person lives (YYYY-MM-DD). */
+  day: text('day').notNull(),
+  told: jsonb('told').$type<UpdateTold>().notNull(),
+  subject: text('subject').notNull(), // encrypted
+  /** Encrypted JSON: the message as the app shows it (contracts UpdateMessage). */
+  content: text('content').notNull(),
+  /** The email said only that there is an update. The app has the whole message. */
+  discreet: boolean('discreet').notNull().default(false),
+  at: ms('at').notNull(),
+  finishedAt: ms('finished_at'),
+}, (t) => [index('customer_updates_user').on(t.userId, t.at)])
+
+/**
+ * What a message uses up: its own name ("first-deletion") and the day or slot it fills ("regular:2027-02-09"). The
+ * primary key is what stops a second one, whatever restarted or ran twice. A message that failed gives its keys back.
+ */
+export const customerUpdateKeys = pgTable('customer_update_keys', {
+  userId: text('user_id').notNull(),
+  key: text('key').notNull(),
+  updateId: text('update_id').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.key] }), index('customer_update_keys_update').on(t.updateId)])
+
+/** Where one message ended. Results are remembered one by one, by ref and time; the rest by the moment counted up to. */
+export interface ToldOfProfile {
+  /** Everything up to this moment was counted (letters, forms, answers). Absent on a message about one thing only. */
+  upTo?: number
+  deleted?: string[]
+  gone?: string[]
+  back?: string[]
+  optedOut?: string[]
+  noRecord?: string[]
+  /** Refs whose first answer had a message of its own. */
+  answered?: string[]
+}
+export interface UpdateTold {
+  profiles?: Record<string, ToldOfProfile>
+  /** Open cards it named, and how often each has been named now (0 first, 1 and 2 are the reminders). */
+  cards?: Record<string, number>
+  /** Something on our side that it explained ("hold", "limit", "browser"), and since when. */
+  ours?: Record<string, number>
+  /** Counts worth keeping because their rows are deleted later: what the first audit found. */
+  before?: { sites: number; pages: number; possible: number }
+  /** Which of its forms the message took ("dates", "notices"). */
+  variant?: string
+}
 
 // ───────────── Marketing email: opt-in product updates (docs/marketing.md) ─────────────
 // Keyed by the login (Better Auth user id = the account's own profile id). Dependents have no login, so no rows.

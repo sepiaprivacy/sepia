@@ -75,7 +75,7 @@ export interface Me {
     stoppedByPersonAt?: number | null
   } | null
   /** The signed-in login's own choice (never a dependent's): email about things that need them and progress. */
-  notifications?: { email: boolean }
+  notifications?: NotificationChoices
 }
 
 /**
@@ -868,7 +868,205 @@ export interface MessageDetail extends MessageRow {
   links: string[]
 }
 
-export const NotificationsInput = z.object({ email: z.boolean() })
+/**
+ * How often Sepia writes about the work (docs/customer-updates.md):
+ * `right`: mornings in the first two weeks when there is news, then weekly, then monthly after 90 days.
+ * `everything`: as it happens, at most three a day. `daily`: weekday mornings when there is news. `weekly`: always, on the
+ * same day. `needs_me`: only questions the person alone can answer.
+ * Email about signing in, security and the plan is not part of this and always comes.
+ */
+export const UPDATE_PACES = ['right', 'everything', 'daily', 'weekly', 'needs_me'] as const
+export type UpdatePace = (typeof UPDATE_PACES)[number]
+
+/** The login's own choices about being written to (never a dependent's: they have no login). */
+export interface NotificationChoices {
+  /** false: no email about the work at all. Every message is still kept in the app. */
+  email: boolean
+  pace?: UpdatePace
+  /** Emails say only that there is something to read: neutral subject and sender, no logo, no numbers. Alerts are off. */
+  discreet?: boolean
+  /** Alerts on the phone, by kind. Whether this phone gets any is the phone's own registration. */
+  push?: { needsYou: boolean; results: boolean }
+  /** The IANA name in use, and whether the app reported it (`false`: worked out from the state or country). */
+  timeZone?: { name: string; known: boolean }
+  /** Our email does not reach the sign-in address any more. */
+  trouble?: { at: number; why: 'bounced' | 'complaint' } | null
+}
+
+/** Every field is optional: only what is sent is changed. `{ email }` alone is what older apps send. */
+export const NotificationsInput = z
+  .object({
+    email: z.boolean().optional(),
+    pace: z.enum(UPDATE_PACES).optional(),
+    discreet: z.boolean().optional(),
+    push: z.object({ needsYou: z.boolean().optional(), results: z.boolean().optional() }).optional(),
+    timeZone: z.string().max(64).optional(),
+  })
+  .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change' })
+export type NotificationsInput = z.infer<typeof NotificationsInput>
+
+// ───────────────────────────── Progress: what was done, and what the person was told ─────────────────────────────
+//
+// GET /api/progress is the whole progress page of one profile: your own, or a dependent you manage. Every number is
+// counted from the database at that moment, by the same functions that write the emails, so the page and an email never
+// say two different things. `said`: who a result rests on. "company": they wrote it. "checked": Sepia read the page itself.
+
+export type UpdateKind =
+  | 'welcome' | 'half_way' | 'audit_ready' | 'day_one' | 'not_yet' | 'note' | 'first_answer' | 'first_deletion' | 'first_gone' | 'last_gone'
+  | 'needs_you' | 'week' | 'month' | 'ninety_days' | 'year' | 'ours' | 'late_answer'
+
+/** One counted line. `n` null: a sentence without a number in front. */
+export interface UpdateLine {
+  n: number | null
+  text: string
+}
+
+export interface UpdateSection {
+  title: string
+  lines: UpdateLine[]
+}
+
+/**
+ * The page as a drawing: one mark for each company on the list. `open`: not written to yet. `struck`: written to, still
+ * waiting. `gone`: the company says it deleted the person. `faint`: ended or stuck in any other way; never drawn as gone.
+ * `pagesUp`, `pagesGone`: people-search pages that showed the person; gone only when Sepia read the page again itself.
+ */
+export interface PageMarks {
+  open: number
+  struck: number
+  gone: number
+  faint: number
+  pagesUp: number
+  pagesGone: number
+}
+
+/** A message as it was written. The email is this, laid out; discreet mode sends a neutral one instead. */
+export interface UpdateMessage {
+  kind: UpdateKind
+  subject: string
+  /** Two tones: ink, then grey. */
+  headline: [string, string]
+  /** The first sentence. With the subject and the headline it is all a locked phone shows, so it says nothing about the person. */
+  intro: string
+  sections: UpdateSection[]
+  paragraphs: string[]
+  /** `path`: a page of the app, opened after sign-in. */
+  button: { label: string; path: string } | null
+  /** Drawn from the numbers of that moment. null: this message has no drawing. */
+  marks: PageMarks | null
+  /** For the reports: the drawing on day one, beside `marks`. */
+  before?: PageMarks | null
+}
+
+export interface UpdateRow {
+  id: string
+  at: number
+  kind: UpdateKind
+  subject: string
+  headline: [string, string]
+  /** false: kept here only, because of the person's choice or because no email reaches them. */
+  emailed: boolean
+}
+
+export interface UpdateDetail extends UpdateRow {
+  message: UpdateMessage
+}
+
+/** One real thing behind a number, newest first. */
+export interface ProofItem {
+  /** `letter`, `reply`: open GET /api/messages/:id. `form`: the request page. `page`: a people-search listing. */
+  kind: 'letter' | 'reply' | 'form' | 'page'
+  id: string
+  at: number
+  ref: string | null
+  /** The company or site. */
+  who: string
+  said: 'company' | 'checked' | null
+  /** What it shows, in one plain line. */
+  text: string
+  /** A reply only: the company's own words the result rests on. */
+  quote?: string | null
+  /** The picture from when the page still showed the person, or a form's confirmation. null: none was kept. */
+  picture?: string | null
+}
+
+export interface ProgressStanding {
+  /** Companies on the list (skipped ones are not on it). */
+  list: number
+  written: number
+  answered: number
+  /** They say they deleted the person's data. */
+  deleted: number
+  optedOut: number
+  noRecord: number
+  /** Written to, and the date they were asked to answer by has not passed. */
+  waiting: number
+  /** Written to, and that date has passed. */
+  overdue: number
+  /** Sepia's own next step: a form, a confirmation link. */
+  withSepia: number
+  /** We could not reach the company or finish the request. */
+  unable: number
+  /** Refused, or silent through every letter. */
+  refused: number
+  /** Still to be written to. */
+  toWrite: number
+  /** People-search pages that are the person's: confirmed, or a sure match. */
+  pages: number
+  pagesGone: number
+  pagesUp: number
+}
+
+export interface ProgressView {
+  generatedAt: number
+  timeZone: string
+  /** The newest message's headline; null before there is one. Home shows the same words. */
+  headline: [string, string] | null
+  standing: ProgressStanding
+  marks: PageMarks
+  /** One per company on the list, for the drawing and for the plain list beside it. */
+  companies: { ref: string; name: string; mark: 'open' | 'struck' | 'gone' | 'faint'; label: string }[]
+  /** Counted since `since`: the last time this page was marked as seen, or the last 7 days the first time. */
+  recent: { since: number; lines: UpdateLine[] }
+  proof: ProofItem[]
+  next: {
+    /** Days on which companies have been asked to answer by, soonest first. */
+    dates: { day: string; count: number }[]
+    lastSearch: { at: number; sites: number } | null
+    nextSearchAt: number | null
+    /** First letters still to go, and about when the last one goes at today's pace. null: nothing is going out. */
+    letters: { left: number; perDay: number; lastDay: string } | null
+  }
+  /** What did not work, said plainly. */
+  unable: { ref: string; name: string; label: string }[]
+  /** Every message to this login, newest first. Empty while a dependent's profile is open: messages belong to the login. */
+  updates: UpdateRow[]
+  /** Reports that can be opened now. */
+  reports: ('ninety_days' | 'year')[]
+}
+
+/** The 90-day and the yearly report, counted now from the record itself (letters, replies, pages), not from today's states alone. */
+export interface ProgressReport {
+  kind: 'ninety_days' | 'year'
+  from: number
+  to: number
+  message: UpdateMessage
+  /** With names, for the person's own copy. The app leaves these out of the copy "to show somebody". */
+  confirmations: { ref: string; company: string; at: number; quote: string | null }[]
+  pages: { id: string; site: string; goneAt: number }[]
+  months: { month: string; letters: number; answered: number; deleted: number; pagesGone: number }[]
+}
+
+export const PROGRESS_ROUTES = {
+  progress: 'GET /api/progress', // -> ProgressView
+  progressSeen: 'POST /api/progress/seen', // -> { ok: true } (moves `recent.since` to now)
+  update: 'GET /api/progress/updates/:id', // -> UpdateDetail (the login's own messages only)
+  report: 'GET /api/progress/report/:kind', // -> ProgressReport (409 `too_early` before its day)
+  stopUpdates: 'GET|POST /api/updates/stop?token=', // public: a page with one button; POST turns updates off (RFC 8058)
+} as const
+
+/** The page every update opens. The same address for everybody, so it says nothing about who followed a link. */
+export const PROGRESS_PATH = '/progress'
 
 /** A signed-in device, from Better Auth's sessions. */
 export interface SessionRow {
@@ -1387,6 +1585,8 @@ export const APP_ROUTES = {
 
 /** Android: the channel every alert is filed under. The API names it in a push, the app makes it on the phone. */
 export const PUSH_CHANNEL = 'default'
+/** Android: results (a first deletion, a page gone). Used only for people who turned these on, in an app that made the channel. */
+export const PUSH_RESULTS_CHANNEL = 'results'
 
 /**
  * Pages a phone opens in the installed app when their web address is tapped (universal links, App Links). The rest stay

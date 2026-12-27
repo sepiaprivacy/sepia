@@ -33,5 +33,6 @@ export { normalizeWaitlistEmail, type WaitlistCounts, type WaitlistPlan, type Wa
 export { type BillingStore, type EntitlementInput, type EntitlementPeriod, type EntitlementPlan, type EntitlementRecord, type EntitlementSource, type EntitlementStatus, type OpenSubscription } from './billing.ts'
 export { browserRunCost, DELETED_PROFILE, type BrowserRun, type SpendEntry, type SpendKind, type SpendReport, type SpendStore } from './spend.ts'
 export { AGE_BUCKETS, TROUBLE_EVENTS, type AgeBucket, type HealthStore, type WeeklyHealth } from './health.ts'
+export { type LedgerRow, type ProgressRecord, type StoredUpdate, type ToldOfProfile, type UpdateLogin, type UpdatesStore, type UpdateTold } from './updates.ts'
 export { type AccountStore, type AuthorizationRecord, type AuthorizationRecordInput, type NoticeState, type SessionRecord, type ViewLinkRecord } from './account.ts'
 export { AccessCodeTaken, normalizeAccessCode, samePersonEmail, type AccessCodeRecord, type AccessCodeStore, type AccessGrantRecord, type AccessPlan, type RedeemResult } from './access-codes.ts'
