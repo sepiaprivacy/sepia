@@ -394,7 +394,8 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     expect((await codes('create', '--plan', 'family', '--uses', '1', '--days', '30')).out).toMatch(/: Sepia Privacy for 4 people, free for 30 days/)
     expect((await codes('disable', id)).ok).toBe(true)
     expect((await status(nia)).removal).toBe(true)
-    for (const [args, says] of [
+    // Each is a process of its own, which takes seconds to start on a busy runner: side by side.
+    const refused = [
       [['create', '--plan', 'gold', '--uses', '1', '--days', '1'], /--plan is the old spelling/],
       [['create', '--uses', '1', '--days', '1'], /--people is needed/],
       [['create', '--people', '6', '--uses', '1', '--days', '1'], /--people must be a whole number from 1 to 5/],
@@ -402,12 +403,13 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
       [['create', '--plan', 'sepia', '--uses', '1', '--days', '1', '--code', 'short'], /at least 8/],
       [['create', '--plan', 'sepia', '--uses', '1', '--days', '1', '--until', '2020-01-01'], /in the past/],
       [['revoke', 'code_none'], /No such code/],
-    ] as const) {
-      const r = await codes(...args)
-      expect(r.ok).toBe(false)
-      expect(r.out).toMatch(says)
+    ] as const
+    const answers = await Promise.all(refused.map(([args]) => codes(...args)))
+    for (const [i, [args, says]] of refused.entries()) {
+      expect(answers[i]!.ok, args.join(' ')).toBe(false)
+      expect(answers[i]!.out).toMatch(says)
     }
-  }, 60_000)
+  }, 120_000)
 })
 
 describe.skipIf(!DATABASE_URL)('a code beside a store', () => {
