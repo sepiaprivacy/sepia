@@ -177,6 +177,8 @@ that need it.
 
 ## Rules
 
+- This repository is public. What the hosted service costs to run, earns or plans stays out of it: files, comments, tests, commit
+  messages and pull requests. Defaults here are for whoever runs Sepia themselves.
 - TypeScript strict, ESM, Node 22, pnpm 10. Exact dependency versions, each published at least two weeks ago.
 - `packages/core` (law table, letters, state machine), the data in `packages/broker-data` and `packages/contracts`
   are what everything else relies on. Change them in a pull request of their own, with a source for every changed
