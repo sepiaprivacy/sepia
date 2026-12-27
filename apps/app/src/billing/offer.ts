@@ -4,8 +4,8 @@
 // There is one plan. What is chosen is how many people it covers, so a "step" is about a number of people.
 
 import { MAX_PEOPLE, PLAN_NUMBERS } from '@sepia/core'
-import { SIZES } from '@sepia/brand'
-import { planName, type BillingSource, type BillingStatus } from '@sepia/contracts'
+import { brand, SIZES } from '@sepia/brand'
+import { planName, type BillingSource, type BillingStatus, type StillBilled } from '@sepia/contracts'
 import { longDate } from '../lib/format'
 import type { SizePrice } from './types'
 
@@ -101,6 +101,10 @@ export type PlanStep =
   | 'elsewhere'
   /** Bought on the web and changed there on the billing page: another purchase would be a second subscription. */
   | 'portal'
+  /** The renewal of the plan they had here is still being tried: another purchase would be charged beside it. */
+  | 'unpaid'
+  /** Web: the plan they had was refunded, and its subscription is not canceled. */
+  | 'refunded'
   /** This store has no price for it. */
   | 'unavailable'
   | 'buy'
@@ -111,10 +115,24 @@ export type PlanStep =
   /** The same plan by the month (an old purchase): the yearly one replaces it. */
   | 'yearly'
 
-export type Standing = Pick<BillingStatus, 'people' | 'period' | 'source' | 'pending' | 'coveredBy' | 'bought'>
+export type Standing = Pick<BillingStatus, 'people' | 'period' | 'source' | 'pending' | 'coveredBy' | 'bought' | 'stillBilled'>
+
+/** Somebody else's plan covers them. The owner of a plan has it themselves, also when an older API says "household" because a child's profile is open. */
+export const coveredByOthers = (s: Pick<BillingStatus, 'people' | 'coveredBy' | 'bought'>): boolean => s.coveredBy === 'household' && !s.people && !s.bought
+
+/**
+ * The subscription that has to be settled before another one is bought in this app, for somebody who has no plan that was
+ * bought. One whose renewal is still being tried stands in the way everywhere, except on an iPhone when it is Apple's own:
+ * all sizes are in one group there, and the App Store runs one at a time. One that was refunded and not canceled is charged
+ * again in a year, and only the web would show the two side by side.
+ */
+export function toSettle(s: Pick<BillingStatus, 'stillBilled'>, here: BillingSource): StillBilled | null {
+  const open = s.stillBilled ?? []
+  return open.find((o) => o.why === 'unpaid' && !(o.source === 'app_store' && here === 'app_store')) ?? open.find((o) => o.why === 'refunded' && here === 'web' && o.source === 'web') ?? null
+}
 
 export function planStep(people: number, status: Standing, at: { here: BillingSource; sellable: boolean }): PlanStep {
-  if (status.coveredBy === 'household') return 'covered'
+  if (coveredByOthers(status)) return 'covered'
   // What can be bought depends on the subscription, also while a bigger plan from a code stands in front of it.
   const s = { ...status, ...status.bought }
   // Given and not bought: nothing is replaced in a store, and buying takes over at once.
@@ -124,6 +142,8 @@ export function planStep(people: number, status: Standing, at: { here: BillingSo
   if (s.pending?.people === people) return 'pending'
   if (s.people && !given && s.source && s.source !== at.here) return 'elsewhere'
   if (s.people && !given && at.here === 'web') return 'portal'
+  const open = !s.people || given ? toSettle(status, at.here) : null
+  if (open) return open.source === at.here ? open.why : 'elsewhere'
   if (!at.sellable) return 'unavailable'
   if (!s.people || given) return 'buy'
   if (s.people === people) return 'yearly'
@@ -132,6 +152,8 @@ export function planStep(people: number, status: Standing, at: { here: BillingSo
 
 /** The steps that lead to the store's own payment sheet. Every other step has words and no button. */
 export const buys = (step: PlanStep): boolean => step === 'buy' || step === 'more' || step === 'fewer' || step === 'yearly'
+/** The steps whose button opens the place where the subscription is managed. Nothing is bought by them. */
+export const manages = (step: PlanStep): boolean => step === 'portal' || step === 'unpaid' || step === 'refunded'
 
 /** `now`: how many people the plan covers today, to say how many are added. */
 export function stepLabel(step: PlanStep, people: number, now = 0): string {
@@ -154,6 +176,10 @@ export function stepLabel(step: PlanStep, people: number, now = 0): string {
       return 'Change it where you bought it'
     case 'portal':
       return 'Change it on your billing page'
+    case 'unpaid':
+      return 'Update your card'
+    case 'refunded':
+      return 'Open the billing page'
     case 'unavailable':
       return 'Not available here yet'
   }
@@ -166,7 +192,7 @@ export function stepLabel(step: PlanStep, people: number, now = 0): string {
 export function leftOut(people: number, setUp: number): string | null {
   if (setUp <= people) return null
   const stays = people === 1 ? 'only you' : `you and the ${people === 2 ? 'person' : `${people - 1} people`} you added first`
-  return `${setUp} people are set up. A plan for ${people === 1 ? 'one person' : people} covers ${stays}. For the others nothing new is sent until there is a place again, and nothing of theirs is deleted. To choose who stays, remove somebody from your household first.`
+  return `${setUp} people are set up. A plan for ${people === 1 ? 'one person' : people} covers ${stays}. For the ${setUp - people === 1 ? 'other person' : 'others'} nothing new is sent until there is a place again, and nothing of theirs is deleted. To choose who stays, remove somebody from your household first.`
 }
 
 /**
@@ -191,7 +217,7 @@ function changeWords(step: PlanStep, s: Pick<BillingStatus, 'people' | 'expiresA
     if (os === 'android') return 'It starts at once. Google Play charges the difference for the rest of your year, and your renewal date stays the same.'
     return 'It starts at once.'
   }
-  if (step === 'portal') return `You bought this plan here on the web. ${BILLING_PAGE} It changes the number of people, and shows what it costs before you confirm. More people start at once, fewer at the renewal. A change there can take up to two hours to show here.`
+  if (step === 'portal') return `The billing page shows what a change costs before you confirm. ${BILLING_PAGE} More people start at once, fewer at the renewal. A change there can take up to two hours to show here.`
   if (step !== 'fewer') return null
   return `It starts when your plan renews${s.expiresAt && s.expiresAt > Date.now() ? ` on ${longDate(s.expiresAt)}` : ''}. Until then ${nameOf(s.people)} stays on.`
 }
@@ -217,6 +243,22 @@ export const TAX_AND_SELLER = 'Sales tax may be added, and you see the total bef
 
 /** Stripe's customer portal knows a person by the address they gave at its checkout, which need not be the one they sign in with here. */
 export const BILLING_PAGE = 'The billing page asks for the email address you used at checkout and sends a link there.'
+
+/** Said where something was bought or could be: nothing new, and why. `at`: "on the Sepia Privacy website". */
+export const settleNote = (open: StillBilled, here: BillingSource): string => {
+  if (open.why === 'refunded') return REFUNDED_OPEN
+  const where = open.source !== here ? `where you bought it, ${sourceAt(open.source)}` : here === 'web' ? 'on the billing page' : `in ${SOURCE_NAME[here]}`
+  return `The payment for the renewal of your plan did not go through, and it is still being tried. Update your card ${where}, and the plan goes on by itself. If you do not want it any more, cancel it there. Until then no other plan is sold to you here, because both would be charged.${open.source === 'web' && here === 'web' ? ` ${BILLING_PAGE}` : ''}`
+}
+export const REFUNDED_OPEN = `Your earlier plan was refunded, but its subscription is not canceled yet, and it would be charged again at its renewal. Cancel it on the billing page, or write to privacy@${brand.domain} and we cancel it. After that you can choose a plan again.`
+/** One from before that can still be charged, beside a plan that is on or on the way out. */
+export const leftoverNote = (s: Pick<BillingStatus, 'stillBilled'>): string | null => {
+  const open = s.stillBilled?.[0]
+  if (!open) return null
+  return `${open.why === 'refunded' ? `A plan you bought ${sourceAt(open.source)} was refunded, but its subscription is not canceled` : `The payment for a plan you bought ${sourceAt(open.source)} did not go through, and it is still being tried`}. Your card can still be charged for it. Cancel it there, or write to privacy@${brand.domain} for help.`
+}
+/** The plan has stopped only because its renewal is not paid yet. */
+export const renewalUnpaid = (s: Pick<BillingStatus, 'status' | 'source' | 'stillBilled'>): boolean => s.status === 'expired' && !!s.stillBilled?.some((o) => o.why === 'unpaid' && o.source === s.source)
 
 /** The web may not start a purchase now (BillingStatus.webClosed). A plan somebody has is not concerned. */
 export const WEB_CLOSED = 'Plans cannot be bought on the web right now. A plan you have goes on, and so does the free audit.'
@@ -244,6 +286,13 @@ export function manageAt(source: BillingSource | null, os: string): { button: bo
     default:
       return { button: false, text: 'Nothing is charged for this plan.' }
   }
+}
+
+/** Why there is no button to add people: the plan belongs to another store. A fact, and no way to buy somewhere else (rules.ts). null: it is changed here. */
+export function changedElsewhere(s: Pick<BillingStatus, 'people' | 'source' | 'bought'>, here: BillingSource): string | null {
+  const { source } = s.bought ?? s
+  if (!paidPeople(s) || !source || source === here || source === 'promotional') return null
+  return `Your plan was bought ${source === 'other' ? 'somewhere else' : sourceAt(source)}, so the number of people is not changed in ${here === 'web' ? 'the web app' : 'this app'}.`
 }
 
 /** Where a failed payment is put right. The page for a card on the web is in the email, not in a phone app. */

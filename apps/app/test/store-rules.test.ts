@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('react-native', () => ({ Platform: { OS: 'ios' } }))
 const { rules, rulesFor } = await import('../src/billing/rules')
 const { codePlanLine, NOT_IN_THIS_APP } = await import('../src/lib/words')
-const { billedBy, boughtLine, buys, changeNote, leftOut, manageAt, paymentFailed, planStep, renewsAt, saleTerms, stepLabel } = await import('../src/billing/offer')
+const { billedBy, boughtLine, buys, changedElsewhere, changeNote, leftoverNote, leftOut, manageAt, manages, paymentFailed, planStep, renewsAt, saleTerms, settleNote, stepLabel } = await import('../src/billing/offer')
 
 describe('the rules of each store', () => {
   it('iPhone: no codes, no price but the store’s, no web billing. Android: codes. Web: everything, as before', () => {
@@ -75,8 +75,45 @@ describe('what can be done about a plan', () => {
     expect(planStep(3, own(2, 'app_store'), web)).toBe('elsewhere')
   })
 
+  it('the owner of a plan is not covered by somebody else because a child’s profile is open', () => {
+    // As an older API said it.
+    expect(steps({ ...own(2), coveredBy: 'household' })).toEqual(['fewer', 'mine', 'more'])
+    expect(steps({ ...own(2, 'web'), coveredBy: 'household' }, web)).toEqual(['portal', 'mine', 'portal'])
+  })
+
+  it('sells nothing beside a subscription that can still be charged, on any platform', () => {
+    const android = { here: 'play_store' as const, sellable: true }
+    const open = (why: 'unpaid' | 'refunded', source: 'web' | 'app_store' | 'play_store', over = {}) => s({ stillBilled: [{ why, source }], ...over })
+    // Its renewal is still being tried.
+    expect([web, ios, android].map((at) => planStep(1, open('unpaid', 'web'), at))).toEqual(['unpaid', 'elsewhere', 'elsewhere'])
+    expect([web, ios, android].map((at) => planStep(2, open('unpaid', 'play_store'), at))).toEqual(['elsewhere', 'elsewhere', 'unpaid'])
+    // Apple runs one subscription of a group at a time, so buying again there replaces the old one.
+    expect([web, ios, android].map((at) => planStep(2, open('unpaid', 'app_store'), at))).toEqual(['elsewhere', 'buy', 'elsewhere'])
+    // Refunded in Stripe and not canceled: the web waits for that. A phone may sell, and the operator is told.
+    expect([web, ios, android].map((at) => planStep(1, open('refunded', 'web'), at))).toEqual(['refunded', 'buy', 'buy'])
+    // Also without a price from the store, and while a code gives a plan.
+    expect(planStep(1, open('unpaid', 'web'), { ...web, sellable: false })).toBe('unpaid')
+    expect(planStep(1, open('unpaid', 'web', { people: 1, source: 'code' }), web)).toBe('unpaid')
+    // Beside a plan that is on, that plan is what is changed.
+    expect(planStep(3, open('refunded', 'web', { people: 1, source: 'app_store', period: 'yearly', coveredBy: 'own' }), ios)).toBe('more')
+    for (const step of ['unpaid', 'refunded', 'portal'] as const) expect([buys(step), manages(step)]).toEqual([false, true])
+    expect(settleNote({ why: 'unpaid', source: 'web' }, 'app_store')).toMatch(/Update your card where you bought it, on the Sepia Privacy website,/)
+    expect(settleNote({ why: 'unpaid', source: 'web' }, 'app_store')).not.toMatch(/https?:|billing page/)
+    expect(settleNote({ why: 'unpaid', source: 'play_store' }, 'play_store')).toMatch(/Update your card in Google Play,/)
+    expect(leftoverNote({ stillBilled: [{ why: 'refunded', source: 'web' }] })).toBe('A plan you bought on the Sepia Privacy website was refunded, but its subscription is not canceled. Your card can still be charged for it. Cancel it there, or write to privacy@sepiaprivacy.com for help.')
+    expect(leftoverNote({})).toBeNull()
+  })
+
+  it('offers to add people only where the plan can be changed, and says a fact otherwise', () => {
+    expect(changedElsewhere(own(2, 'app_store'), 'app_store')).toBeNull()
+    expect(changedElsewhere(own(2, 'code'), 'app_store')).toBeNull()
+    expect(changedElsewhere(s(), 'app_store')).toBeNull()
+    expect(changedElsewhere(own(2, 'web'), 'app_store')).toBe('Your plan was bought on the Sepia Privacy website, so the number of people is not changed in this app.')
+    expect(changedElsewhere(own(2, 'app_store'), 'web')).toBe('Your plan was bought in the App Store, so the number of people is not changed in the web app.')
+  })
+
   it('has a button only for steps that reach the store, and says when a change starts', () => {
-    const all = ['mine', 'covered', 'pending', 'elsewhere', 'portal', 'unavailable', 'buy', 'more', 'fewer', 'yearly'] as const
+    const all = ['mine', 'covered', 'pending', 'elsewhere', 'portal', 'unpaid', 'refunded', 'unavailable', 'buy', 'more', 'fewer', 'yearly'] as const
     expect(all.filter((x) => buys(x))).toEqual(['buy', 'more', 'fewer', 'yearly'])
     for (const step of all) expect(stepLabel(step, 1)).not.toMatch(/\bpay\b|family/i)
     expect([stepLabel('buy', 1), stepLabel('buy', 3), stepLabel('more', 2, 1), stepLabel('more', 4, 1), stepLabel('fewer', 1, 3), stepLabel('fewer', 2, 3)]).toEqual(['Choose Sepia Privacy', 'Choose Sepia Privacy for 3 people', 'Add a person', 'Add 3 people', 'Change to one person', 'Change to 2 people'])
@@ -92,6 +129,7 @@ describe('what can be done about a plan', () => {
     const four = { people: 4, source: 'app_store' as const, expiresAt: Date.UTC(2099, 5, 1, 12) }
     expect(leftOut(3, 3)).toBeNull()
     expect(leftOut(1, 3)).toBe('3 people are set up. A plan for one person covers only you. For the others nothing new is sent until there is a place again, and nothing of theirs is deleted. To choose who stays, remove somebody from your household first.')
+    expect(leftOut(3, 4)).toMatch(/For the other person nothing new is sent until there is a place again/)
     expect(leftOut(2, 4)).toMatch(/A plan for 2 covers you and the person you added first\./)
     expect(leftOut(3, 5)).toMatch(/A plan for 3 covers you and the 2 people you added first\./)
     expect(changeNote('fewer', 2, four, 'ios', 4)).toMatch(/stays on\. 4 people are set up\. A plan for 2 covers you and the person you added first\./)

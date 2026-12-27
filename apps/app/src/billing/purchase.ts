@@ -3,7 +3,7 @@
 
 import type { BillingSource, BillingStatus } from '@sepia/contracts'
 import { longDate } from '../lib/format'
-import { buys, nameOf, paidPeople, planStep, WEB_CLOSED } from './offer'
+import { buys, nameOf, paidPeople, planStep, settleNote, toSettle, WEB_CLOSED } from './offer'
 import type { PurchaseResult, RestoreResult } from './types'
 
 export interface Outcome {
@@ -53,6 +53,8 @@ async function buySteps(shop: Shop, people: number): Promise<Outcome | null> {
   if (!buys(step)) {
     if (step === 'covered') return { tone: 'brand', text: 'Your household’s plan covers you already. Nothing was bought.', on: true }
     if (step === 'pending') return { tone: 'brand', text: `${nameOf(people)} starts at your next renewal. Nothing more was bought.`, on: false }
+    const open = paidPeople(before) ? null : toSettle(before, shop.here)
+    if (open) return { tone: 'warn', text: `Nothing was bought. ${settleNote(open, shop.here)}`, on: false }
     if (step === 'elsewhere') return { tone: 'warn', text: 'You have a plan that was bought somewhere else. Nothing was bought here, so you are not charged twice.', on: true }
     if (step === 'portal') return { tone: 'warn', text: 'You have a plan bought on the web. Choose Manage subscription to change the number of people. Nothing was bought here, so you are not charged twice.', on: true }
     return { tone: 'brand', text: `${nameOf(people)} is on already. Nothing was bought.`, on: true }

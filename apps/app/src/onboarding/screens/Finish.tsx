@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Image, Platform, Pressable, View } from 'react-native'
 import { router } from 'expo-router'
-import { ADDED_PRICE, FEATURES, NO_EXTRAS, PLANS } from '@sepia/brand'
+import { ADDED_PRICE, AI_LIMIT_LINE, FEATURES, noExtras, PLANS, SOME_SITES, TESTING } from '@sepia/brand'
 import { MAX_PEOPLE } from '@sepia/core'
 import { useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
 import { ArrowLink, Button, Notice } from '../../components/ui'
 import { CodeField } from '../../billing/CodeField'
-import { nameOf, renewsAt, WEB_CLOSED } from '../../billing/offer'
+import { nameOf, renewsAt, settleNote, toSettle, WEB_CLOSED } from '../../billing/offer'
 import type { Outcome } from '../../billing/purchase'
 import { PeoplePicker } from '../../billing/PeoplePicker'
 import { rules } from '../../billing/rules'
@@ -156,7 +156,9 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   const people = prices.find((r) => r.people === ctl.data.people)?.people ?? prices[0]?.people ?? 1
   const sold = live ? sizes.find((x) => x.people === people) : undefined
   /** The server enforces plans, and there is no store here to buy one from, or it has no price for it. */
-  const cannotBuy = !beta && (!sold || closed)
+  /** A subscription from before that can still be charged: nothing is sold beside it. */
+  const open = !beta && status ? toSettle(status, sourceHere()) : null
+  const cannotBuy = !beta && (!sold || closed || !!open)
   const chosen = cannotBuy ? 'free' : (ctl.data.plan ?? 'sepia')
   /** The plan can be chosen only where it can be had: in the beta, or where the store has a price for it. */
   const offered = [FREE, ...(cannotBuy ? [] : [PLAN])]
@@ -204,7 +206,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           {/* Beside the button and never a scroll away: what is charged, and that it renews. */}
           {!beta && plan?.id === 'sepia' && sold ? (
             <Text variant="caption" tone="muted" center>
-              {renewsAt(sold.price, Platform.OS)}
+              {renewsAt(sold.price, Platform.OS)} {AI_LIMIT_LINE}
             </Text>
           ) : null}
           <Cta
@@ -240,13 +242,17 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
     >
       <View style={{ gap: space.md }}>
         <Headline text={byCode || shut ? 'Removal needs a plan.' : 'One plan, for as many as you add.'} />
-        <Lead>{beta ? `Everything is free while we're in beta, for up to ${MAX_PEOPLE} people. When paid plans start, we'll ask first, and nothing already done is undone.` : byCode ? `${NOT_FOR_SALE} The audit stays free.` : shut ? 'Plans are not in this app yet. The audit stays free.' : `Removal needs a plan. The audit stays free. ${NO_EXTRAS}`}</Lead>
+        <Lead>{beta ? `Everything is free while we're in beta, for up to ${MAX_PEOPLE} people. When paid plans start, we'll ask first, and nothing already done is undone.` : byCode ? `${NOT_FOR_SALE} The audit stays free.` : shut ? 'Plans are not in this app yet. The audit stays free.' : `Removal needs a plan. The audit stays free. ${noExtras(Platform.OS === 'web' ? TESTING : SOME_SITES)}`}</Lead>
       </View>
       {byCode ? (
         <CodeField onTyped={setCodeTyped} />
       ) : unreachable ? (
         <Notice tone="warn" action={<Button label="Try again" size="sm" variant="secondary" onPress={retry} style={{ alignSelf: 'flex-start' }} />}>
           The prices could not be read from {SOURCE_NAME[sourceHere()]}. You can keep the free audit, and choose a plan later from Settings.
+        </Notice>
+      ) : open ? (
+        <Notice tone="warn" action={<Button label="Open Your plan" size="sm" variant="secondary" onPress={() => router.push('/plan')} style={{ alignSelf: 'flex-start' }} />}>
+          {settleNote(open, sourceHere())}
         </Notice>
       ) : cannotBuy && !shut && !loading ? (
         <Notice tone="warn">

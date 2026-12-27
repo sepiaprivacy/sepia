@@ -3,10 +3,10 @@ import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from '
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, View, type TextInput } from 'react-native'
 import { Redirect, router, Stack } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { comparison, FEATURES, LIMITS, NO_EXTRAS, PLANS, SOME_SITES, SOME_SITES_NOTE, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
+import { AI_LIMIT_LINE, comparison, FEATURES, LIMITS, noExtras, PLANS, SOME_SITES, SOME_SITES_NOTE, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
 import { CodeField } from '../src/billing/CodeField'
-import { buys, changeNote, nameOf, paidPeople, planStep, stepLabel, WEB_CLOSED, type PlanStep } from '../src/billing/offer'
+import { buys, changeNote, coveredByOthers, leftoverNote, manages, nameOf, paidPeople, planStep, renewalUnpaid, settleNote, stepLabel, toSettle, WEB_CLOSED, type PlanStep } from '../src/billing/offer'
 import { PeoplePicker } from '../src/billing/PeoplePicker'
 import { rules } from '../src/billing/rules'
 import { SaleTerms } from '../src/billing/SaleTerms'
@@ -93,9 +93,12 @@ function HostedPricing() {
   const buy = () => run('sepia', async () => setNote(await b.buy(people)))
   const restore = () => run('restore', async () => setNote(await b.restore()))
 
+  const open = b.live && b.signedIn && b.status ? (mine ? null : toSettle(b.status, sourceHere())) : null
+  const leftover = b.live && b.status && mine ? leftoverNote(b.status) : null
+
   const choose = (p: PlanInfo) => {
     if (p.id === 'self') return void Linking.openURL(REPO_URL)
-    if (b.live && b.signedIn && p.id !== 'free') return void (step === 'portal' ? run('sepia', b.manage) : buy())
+    if (b.live && b.signedIn && p.id !== 'free') return void (step && manages(step) ? run('sepia', b.manage) : buy())
     // Your plan says why the web sells nothing now, and holds what can still be done about a plan.
     if (b.closed && b.signedIn && p.id !== 'free' && step !== 'portal') return void router.push('/plan')
     // Nothing is for sale: the plan's button leads to where a code is entered, further down this page once signed in.
@@ -117,7 +120,7 @@ function HostedPricing() {
     // While sign-ups are closed these open the waitlist, so they say so.
     const cta = closed && !b.signedIn && p.id !== 'self' ? { ...plain, label: 'Join the waitlist' } : plain
     const row = b.prices.find((r) => r.people === people)
-    return { price: paid ? (row?.total ?? null) : p.price, who: paid && row ? (people === 1 ? 'For one person' : `For ${people} people`) : forWhom(p), yearly: paid, cta: web ? cta : null, mine: (b.live || b.byCode) && b.signedIn && (paid ? covers > 0 : covers === 0) }
+    return { price: paid ? (row?.total ?? null) : p.price, who: paid && row ? (people === 1 ? 'For one person' : `For ${people} people`) : forWhom(p), yearly: paid, cta: web ? cta : null, mine: (b.live || b.byCode) && b.signedIn && (paid ? covers > 0 && covers === people : covers === 0) }
   }
   const self = PLANS.find((p) => p.id === 'self')!
 
@@ -139,6 +142,7 @@ function HostedPricing() {
           {b.signedIn && b.status?.mode === 'beta' ? <Notice>Every plan is free while we're in beta, letters to brokers included. When paid plans start, we'll ask first, and nothing already done is undone.</Notice> : null}
           {web && (b.live || b.byCode) && b.signedIn && b.status ? <YourPlan store={b.live} status={b.status} busy={busy} onManage={() => void run('manage', b.manage)} onRestore={() => void restore()} /> : null}
           {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
+          {leftover ? <Notice tone="warn">{leftover}</Notice> : null}
 
           <View style={{ gap: space.md }}>
             {/* The site's plan panel: the free audit on ink, the plan printed on paper with the people it covers, and
@@ -151,14 +155,15 @@ function HostedPricing() {
                       <Tier p={p} {...card(p)} first={i === 0} wide={wide} busy={busy === p.id} onPress={() => choose(p)}>
                         {p.id === 'sepia' ? (
                           <>
-                            {b.prices.length > 1 ? <PeoplePicker rows={b.prices} people={people} onChange={pick} disabled={!!busy} /> : null}
+                            {b.prices.length > 1 ? <PeoplePicker rows={b.prices} people={people} onChange={pick} disabled={!!busy} now={mine} /> : null}
+                            {open ? <Text variant="caption">{settleNote(open, sourceHere())}</Text> : null}
                             {step && b.status && changeNote(step, people, b.status, Platform.OS, setUp) ? (
                               <Text variant="caption" tone="muted">
                                 {changeNote(step, people, b.status, Platform.OS, setUp)}
                               </Text>
                             ) : null}
                             <Text variant="caption" tone="muted">
-                              {NO_EXTRAS}
+                              {noExtras(web ? TESTING : SOME_SITES)} {AI_LIMIT_LINE}
                             </Text>
                           </>
                         ) : null}
@@ -196,7 +201,7 @@ function HostedPricing() {
             ) : null}
           </View>
 
-          {web && b.signedIn && b.status?.mode === 'live' && !(covers > 0 && b.status.source !== 'code') && b.status.coveredBy !== 'household' ? (
+          {web && b.signedIn && b.status?.mode === 'live' && !(covers > 0 && b.status.source !== 'code') && !coveredByOthers(b.status) ? (
             <View onLayout={(e) => (codeAt.current = e.nativeEvent.layout.y)}>
             <Section title="Use a code">
               <CodeField ref={codeField} onUsed={(s) => setNote({ tone: 'brand', text: `${nameOf(s.people)} is on. ${codePlanLine(s)}` })} />
@@ -297,7 +302,7 @@ function ctaFor(p: PlanInfo, s: BillingStatus | null, step: PlanStep | null, peo
   if (p.id === 'free') return { label: s.people ? 'Included' : 'Your plan', disabled: true }
   if (!step) return { label: 'Your plan', disabled: true }
   // The first purchase keeps the plan's own words; everything after it says what the change is.
-  return { label: step === 'buy' ? p.cta : step === 'elsewhere' ? `Change ${sourceAt(s.source!)}` : stepLabel(step, people, mine), disabled: !buys(step) && step !== 'portal' }
+  return { label: step === 'buy' ? p.cta : step === 'elsewhere' ? (s.people ? `Change ${sourceAt((s.bought ?? s).source!)}` : 'Not available here yet') : stepLabel(step, people, mine), disabled: !buys(step) && !manages(step) }
 }
 
 /** The account's plan: what it is, when it renews or ends, payment problems, and manage / restore. */
@@ -305,7 +310,7 @@ function YourPlan({ status: s, store, busy, onManage, onRestore }: { status: Bil
   const paid = s.plan !== 'free'
   const until = s.expiresAt ? day(Math.max(s.expiresAt, s.graceExpiresAt ?? 0)) : null
   let detail: string
-  if (!paid) detail = s.coveredBy === 'household' ? "Covered by your household's plan." : s.status === 'refunded' ? 'Your plan was refunded. The free audit continues.' : s.status === 'expired' ? 'Your plan has ended. The free audit continues. With a plan the letters start again.' : 'The audit is free. With a plan, Sepia writes to the brokers on its list.'
+  if (!paid) detail = coveredByOthers(s) ? "Covered by your household's plan." : s.status === 'refunded' ? 'Your plan was refunded. The free audit continues.' : renewalUnpaid(s) ? 'Your plan has stopped: its renewal has not been paid. The free audit continues.' : s.status === 'expired' ? 'Your plan has ended. The free audit continues. With a plan the letters start again.' : 'The audit is free. With a plan, Sepia writes to the brokers on its list.'
   else if (s.source === 'code') detail = codePlanLine(s)
   else if (s.status === 'billing_issue') detail = `A payment failed. Update it ${sourceAt(s.source ?? 'other')}${until ? `: your plan stays on until ${until}` : ''}.`
   else if (s.status === 'cancelled' || s.status === 'paused' || !s.willRenew) detail = until ? `Ends ${until}. It will not renew.` : 'It will not renew.'

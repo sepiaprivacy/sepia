@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { Platform, View, type ScrollView } from 'react-native'
 import { router, Stack, useLocalSearchParams } from 'expo-router'
-import { ADDED_PRICE, NO_EXTRAS, PLANS } from '@sepia/brand'
+import { ADDED_PRICE, AI_LIMIT_LINE, noExtras, PLANS, SOME_SITES, TESTING } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
 import { useAuditOnly, useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { CodeField } from '../src/billing/CodeField'
-import { BILLING_PAGE, billedBy, buys, changeNote, nameOf, paidPeople, paymentFailed, planStep, renewsAt, stepLabel, WEB_CLOSED, type SizeRow } from '../src/billing/offer'
+import { BILLING_PAGE, billedBy, buys, changeNote, coveredByOthers, leftoverNote, manages, nameOf, paidPeople, paymentFailed, planStep, renewalUnpaid, renewsAt, settleNote, stepLabel, toSettle, WEB_CLOSED, type SizeRow } from '../src/billing/offer'
 import { PeoplePicker } from '../src/billing/PeoplePicker'
 import type { Outcome } from '../src/billing/purchase'
 import { rules } from '../src/billing/rules'
@@ -27,8 +27,9 @@ function describe(s: BillingStatus, noPlace: boolean): { headline: string; detai
   const until = s.expiresAt ? longDate(Math.max(s.expiresAt, s.graceExpiresAt ?? 0)) : null
   const where = SOURCE_NAME[s.source ?? 'other']
   if (s.plan === 'free') {
-    if (s.coveredBy === 'household') return { headline: 'Covered by your household', detail: "Removal is on for you: you have a place on your household's plan. The person who owns the household manages it." }
-    if (noPlace) return { headline: 'No place on the plan', detail: "Your household's plan covers fewer people than are set up, and you are not one of them. Nothing new is sent for you, and what brokers answer is still filed. The person who owns the household can add people to the plan, or you choose one of your own.", warn: true }
+    if (coveredByOthers(s)) return { headline: 'Covered by your household', detail: "Removal is on for you: you have a place on your household's plan. The person who owns the household manages it." }
+    if (noPlace) return { headline: 'No place on the plan', detail: "Your household's plan has no place for you right now. Nothing new is sent for you, and what brokers answer is still filed. The person who owns the household can add people to the plan, or you choose one of your own.", warn: true }
+    if (renewalUnpaid(s)) return { headline: 'Your plan has stopped', detail: 'Its renewal has not been paid. The free audit continues. Nothing more is sent to brokers until the payment goes through.', warn: true }
     if (s.status === 'expired') return { headline: 'No plan', detail: `${s.source !== 'code' ? 'Your plan' : rules.codes ? 'The free plan from your code' : 'Your free plan'} has ended. The free audit continues. Nothing more is sent to brokers until you have a plan again.`, warn: true }
     if (s.status === 'refunded') return { headline: 'No plan', detail: 'Your plan was refunded. The free audit continues.' }
     return { headline: 'Free audit', detail: 'Sepia searches people-search sites and shows what it finds. It sends no letters and no opt-outs. Removal needs a plan.' }
@@ -102,9 +103,11 @@ export default function PlanScreen() {
   /** Everybody who is set up, to say who would have no place on a smaller plan. */
   const setUp = household && meMember?.role === 'owner' ? household.members.filter((m) => m.status === 'active').length : 1
   // A plan is changed where it was bought: buying it again in another store would charge twice.
+  const open = mine ? null : toSettle(s, sourceHere())
   const elsewhere = step === 'elsewhere' || planStep(1, s, { here: sourceHere(), sellable: true }) === 'elsewhere'
   /** Something renews somewhere, also behind a plan from a code. */
-  const subscribed = (paid && s.source !== 'code' && s.source !== 'promotional') || !!s.bought || !!s.managementUrl
+  const subscribed = (paid && s.source !== 'code' && s.source !== 'promotional') || !!s.bought || !!s.managementUrl || !!s.stillBilled
+  const leftover = mine ? leftoverNote(s) : null
 
   return (
     <>
@@ -134,9 +137,10 @@ export default function PlanScreen() {
               {s.removal && me.data?.customer && me.data.customer.onboardingStep !== 'done' ? <Button label="Set up removal" onPress={() => router.push('/onboarding')} style={{ alignSelf: 'flex-start' }} /> : null}
             </Section>
             {note && (note.people === undefined || note.people === s.people) ? <Notice tone={note.tone}>{note.text}</Notice> : null}
+            {leftover ? <Notice tone="warn">{leftover}</Notice> : null}
 
             {/* A code works beside a store too. On a plan that was bought it would give nothing, so it is not asked for. */}
-            {!rules.codes || s.coveredBy === 'household' || (paid && s.source !== 'code') ? null : (
+            {!rules.codes || coveredByOthers(s) || (paid && s.source !== 'code') ? null : (
               <Section title={s.source === 'code' && paid ? 'Another code' : 'Use a code'}>
                 <Text variant="callout" tone="muted">
                   A code turns on a plan, free, for a set time. It does not renew, and nothing is charged.{b.byCode && !paid ? ' For now we give codes to a limited number of people.' : ''}
@@ -145,8 +149,8 @@ export default function PlanScreen() {
               </Section>
             )}
             {/* On a plan from a code, with nothing for sale, there is nothing to change to. */}
-            {s.coveredBy === 'household' || ((b.byCode || b.shut) && paid) ? null : (
-              <Section title={b.byCode || b.shut ? 'The plan' : mine ? 'People on your plan' : 'Choose how many people'}>
+            {coveredByOthers(s) || ((b.byCode || b.shut) && paid) ? null : (
+              <Section title={b.byCode || b.shut || open ? 'The plan' : mine ? 'Change how many people' : 'Choose how many people'}>
                 {b.byCode ? (
                   <>
                     <Text>{NOT_FOR_SALE}</Text>
@@ -154,9 +158,13 @@ export default function PlanScreen() {
                   </>
                 ) : b.shut ? (
                   <Text>{NOT_IN_THIS_APP}</Text>
+                ) : open ? (
+                  <Notice tone="warn" action={manages(step) ? <Button label={stepLabel(step, people)} size="sm" variant="secondary" loading={busy === 'manage'} onPress={() => void run('manage', b.manage)} style={{ alignSelf: 'flex-start' }} /> : undefined}>
+                    {settleNote(open, sourceHere())}
+                  </Notice>
                 ) : elsewhere ? (
                   <Notice>{b.managing.text || `This plan was bought ${sourceAt(billedBy(s) ?? 'other')}. Change it there, so you are not charged twice.`}</Notice>
-                ) : b.closed ? (
+                ) : b.closed && (buys(step) || step === 'unavailable') ? (
                   <Notice tone="warn">{WEB_CLOSED}</Notice>
                 ) : b.unreachable ? (
                   <Notice tone="warn" action={<Button label="Try again" size="sm" variant="secondary" onPress={b.retry} style={{ alignSelf: 'flex-start' }} />}>
@@ -167,9 +175,11 @@ export default function PlanScreen() {
                 ) : (
                   <>
                     <Text variant="callout" tone="muted">
-                      {plan.tagline} {NO_EXTRAS}
+                      {plan.tagline} {noExtras(Platform.OS === 'web' ? TESTING : SOME_SITES)}
                     </Text>
-                    <PeoplePicker rows={rows} people={people} onChange={pick} disabled={!!busy} />
+                    <PeoplePicker rows={rows} people={people} onChange={pick} disabled={!!busy} now={mine} />
+                    {/* The one step that changes something comes first, and what to know about it after. */}
+                    {step === 'portal' ? <Button label={stepLabel(step, people, mine)} loading={busy === 'manage'} onPress={() => void run('manage', b.manage)} style={{ alignSelf: 'flex-start' }} /> : null}
                     {changeNote(step, people, s, Platform.OS, setUp) ? (
                       <Text variant="callout" tone="muted">
                         {changeNote(step, people, s, Platform.OS, setUp)}
@@ -180,12 +190,10 @@ export default function PlanScreen() {
                       <View style={{ gap: space.sm }}>
                         <Button label={stepLabel(step, people, mine)} variant={paid && step !== 'more' ? 'secondary' : 'primary'} disabled={!!busy && busy !== 'buy'} loading={busy === 'buy'} onPress={() => void buy(people)} style={{ alignSelf: 'flex-start' }} />
                         <Text variant="caption" tone="muted">
-                          {renewsAt(b.sizes.find((x) => x.people === people)?.price ?? row.total, Platform.OS)}
+                          {renewsAt(b.sizes.find((x) => x.people === people)?.price ?? row.total, Platform.OS)} {AI_LIMIT_LINE}
                         </Text>
                       </View>
-                    ) : step === 'portal' ? (
-                      <Button label={stepLabel(step, people, mine)} variant="secondary" loading={busy === 'manage'} onPress={() => void run('manage', b.manage)} style={{ alignSelf: 'flex-start' }} />
-                    ) : step === 'mine' ? null : (
+                    ) : step === 'mine' || step === 'portal' ? null : (
                       <Text variant="micro">{stepLabel(step, people, mine)}</Text>
                     )}
                     {buys(step) ? <SaleTerms /> : null}
@@ -201,12 +209,12 @@ export default function PlanScreen() {
                 <Section title="Cancel">
                   {subscribed && !b.managing.button ? (
                     <Text variant="callout" tone="muted">
-                      {b.managing.text} The plan stays on until the period you bought ends. What Sepia already did stays done, and your letters and proof stay yours to export.
+                      {b.managing.text}{open ? '' : ' The plan stays on until the period you bought ends.'} What Sepia already did stays done, and your letters and proof stay yours to export.
                     </Text>
                   ) : subscribed ? (
                     <>
                       <Text variant="callout" tone="muted">
-                        {billedBy(s) === 'web' ? `You cancel on the billing page, whenever you like. ${BILLING_PAGE} You can also cancel at link.com with that address.` : `Canceling takes one step, ${sourceAt(billedBy(s) && billedBy(s) !== 'code' ? billedBy(s)! : sourceHere())}, where the plan was bought.`} It stays on until the period you paid for ends. What Sepia already did stays done, and your letters and proof stay yours to export.
+                        {billedBy(s) === 'web' ? `You cancel on the billing page, whenever you like. ${BILLING_PAGE} You can also cancel at link.com with that address.` : `Canceling takes one step, ${sourceAt(billedBy(s) && billedBy(s) !== 'code' ? billedBy(s)! : sourceHere())}, where the plan was bought.`}{open ? '' : ' It stays on until the period you paid for ends.'} What Sepia already did stays done, and your letters and proof stay yours to export.
                       </Text>
                       <Button label="Manage or cancel subscription" size="sm" variant="secondary" loading={busy === 'manage'} onPress={() => void run('manage', b.manage)} style={{ alignSelf: 'flex-start' }} />
                     </>

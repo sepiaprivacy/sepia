@@ -9,7 +9,8 @@ import { api, queryKeys, useDashboard, useMarketingConsent, useMe } from '../../
 import { mockAuth } from '../../src/api/mock'
 import { setActiveProfile } from '../../src/api/profile'
 import { useSession } from '../../src/auth/session'
-import { boughtLine, nameOf, paymentFailed } from '../../src/billing/offer'
+import { ANYBODY } from '@sepia/brand'
+import { boughtLine, nameOf, paymentFailed, renewalUnpaid } from '../../src/billing/offer'
 import { rules } from '../../src/billing/rules'
 import { sourceAt, useBilling } from '../../src/billing/useBilling'
 import { useStanding } from '../../src/billing/useStanding'
@@ -161,7 +162,7 @@ export default function Settings() {
             {household ? (
               <Row label={household.name} detail={`${householdLine(household.members)}${household.removed?.length ? ` · ${household.removed.length} removed, data still held` : ''}`} value="Manage" onPress={() => router.push('/people')} last />
             ) : (
-              <Row label="Add people to your plan" detail={`One plan covers up to ${MAX_PEOPLE} people: invite the adults you live with and add your children.`} onPress={() => router.push('/people')} last />
+              <Row label="Add people to your plan" detail={`One plan covers up to ${MAX_PEOPLE} people: invite other adults, and add your children or people you care for. ${ANYBODY}`} onPress={() => router.push('/people')} last />
             )}
           </Rows>
         </Section>
@@ -171,7 +172,7 @@ export default function Settings() {
         <Section title="Plan">
           <Rows>
             <Row
-              label={!plan ? 'Loading…' : plan.mode === 'beta' ? 'Free during the beta' : plan.plan === 'free' ? (plan.coveredBy === 'household' ? 'Covered by your household' : 'Free audit: no plan') : nameOf(plan.people)}
+              label={!plan ? 'Loading…' : plan.mode === 'beta' ? 'Free during the beta' : plan.plan === 'free' ? (plan.coveredBy === 'household' ? 'Covered by your household' : renewalUnpaid(plan) ? 'Your plan has stopped' : 'Free audit: no plan') : nameOf(plan.people)}
               detail={
                 !plan
                   ? undefined
@@ -180,6 +181,8 @@ export default function Settings() {
                     : plan.plan === 'free'
                       ? plan.removal
                         ? 'Removal is on for you.'
+                        : renewalUnpaid(plan)
+                        ? 'Its renewal has not been paid.'
                         : plan.forSale || !rules.codes
                           ? 'Sepia searches and reports. Letters and opt-outs need a plan.'
                           : 'Sepia searches and reports. Letters and opt-outs need a plan, and a code gives one.'

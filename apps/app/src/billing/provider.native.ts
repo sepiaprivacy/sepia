@@ -6,6 +6,8 @@ import { Platform } from 'react-native'
 import type { CustomerInfo, PurchasesPackage } from 'react-native-purchases'
 import { entitledPeople, productPlan } from '@sepia/contracts'
 import { config } from '../lib/config'
+import { settleNote } from './offer'
+import { inTheWay } from './open'
 import { purchaseProblem } from './problems'
 import { sizesFromPackages, yearlySize, type BillingProvider } from './types'
 
@@ -85,7 +87,10 @@ export function createStoreProvider(): BillingProvider | null {
           // Read now, not from the cache, and only what Google Play sold: it cannot replace another store's plan.
           await Purchases.invalidateCustomerInfoCache()
           const info = await Purchases.getCustomerInfo()
-          const old = Object.values(info.subscriptionsByProductIdentifier).find((s) => s.isActive && s.store === 'PLAY_STORE' && productPlan(s.productIdentifier))
+          const mine = Object.values(info.subscriptionsByProductIdentifier).filter((s) => s.store === 'PLAY_STORE' && productPlan(s.productIdentifier))
+          // On account hold: it gives nothing, cannot be replaced, and comes back when the card works again.
+          if (inTheWay(mine) === 'unpaid') return { ok: false, cancelled: false, message: `Nothing was bought. ${settleNote({ why: 'unpaid', source: 'play_store' }, 'play_store')}` }
+          const old = mine.find((s) => s.isActive)
           if (old) {
             const up = people > productPlan(old.productIdentifier)!.people
             // More people: now, for the difference. Fewer, or another period: at the renewal.

@@ -3,11 +3,13 @@
 //
 // A purchase here always starts a NEW subscription ("The standard purchase flow always starts a new subscription":
 // https://www.revenuecat.com/docs/web/product-changes). So adding or taking off people on the web happens in Stripe's
-// customer portal (offer.ts, step `portal`), and `purchase` refuses while one from the web runs, whatever the screen
-// thought: the person would be charged for both. The SDK's own way of changing a plan (`productChangeInfo`) is not used:
+// customer portal (offer.ts, step `portal`), and `purchase` refuses while one from the web runs or can still be charged
+// (open.ts), whatever the screen thought: the person would be charged for both. The SDK's own way of changing a plan (`productChangeInfo`) is not used:
 // it is a beta, and where RevenueCat has no path between two products it buys a second subscription after all.
 
 import type { CustomerInfo, Package, Purchases } from '@revenuecat/purchases-js'
+import { settleNote } from './offer'
+import { inTheWay } from './open'
 import { sizesFromPackages, yearlySize, type BillingProvider } from './types'
 
 /**
@@ -23,10 +25,11 @@ function webKey(): string | null {
 
 export const SECOND_SUBSCRIPTION = 'You have a plan bought on the web already. Nothing was bought, so you are not charged twice. Choose Manage subscription to change the number of people.'
 
-/** Is one bought on the web still running? One from a phone store is not replaced here either, but the API knows about that. */
-const hasWebSubscription = (info: CustomerInfo): boolean => Object.values(info.subscriptionsByProductIdentifier).some((s) => (s.isActive || stillRenews(s)) && (s.store === 'stripe' || s.store === 'rc_billing'))
-/** Refunded and never canceled: it gives nothing any more, and it charges again at the renewal (docs/billing.md "Refunds"). */
-const stillRenews = (s: CustomerInfo['subscriptionsByProductIdentifier'][string]): boolean => !!s.refundedAt && !s.unsubscribeDetectedAt
+/** What of the web stands in the way of buying here, in words. One from a phone store is not replaced here either, but the API knows about that. */
+function whyNot(info: CustomerInfo): string | null {
+  const why = inTheWay(Object.values(info.subscriptionsByProductIdentifier).filter((s) => s.store === 'stripe' || s.store === 'rc_billing'))
+  return !why ? null : why === 'running' ? SECOND_SUBSCRIPTION : `Nothing was bought. ${settleNote({ why, source: 'web' }, 'web')}`
+}
 
 /** Stripe's product ids say nothing about the period, and the SDK does: a package that is not paid by the year is not sold. */
 const byTheYear = (p: Package): boolean => !p.webBillingProduct.normalPeriodDuration || /^P(1Y|12M)$/.test(p.webBillingProduct.normalPeriodDuration)
@@ -77,7 +80,8 @@ export function createStoreProvider(): BillingProvider | null {
       const pkg = packages.get(people)
       if (!pkg) return { ok: false, cancelled: false, message: 'This plan is not available yet.' }
       try {
-        if (hasWebSubscription(await p.getCustomerInfo())) return { ok: false, cancelled: false, message: SECOND_SUBSCRIPTION }
+        const message = whyNot(await p.getCustomerInfo())
+        if (message) return { ok: false, cancelled: false, message }
       } catch {
         return { ok: false, cancelled: false, message: 'Your current plan could not be checked, so nothing was bought. Try again in a few minutes.' }
       }

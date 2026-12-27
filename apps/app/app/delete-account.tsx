@@ -15,7 +15,7 @@ import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
 import { Button, Checkbox, Dashes, Field, Notice, Section } from '../src/components/ui'
 import { config, familiesEnabled } from '../src/lib/config'
-import { nameOf } from '../src/billing/offer'
+import { leftoverNote, nameOf } from '../src/billing/offer'
 import { longDate } from '../src/lib/format'
 import { haptics } from '../src/lib/haptics'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
@@ -73,6 +73,7 @@ function DeleteOwnAccount() {
   const plan = b.status
   // Behind a bigger plan from a code there can be one that was bought, and that is the one that renews.
   const sub = plan?.bought ?? plan
+  const leftover = config.mode !== 'self' && plan?.mode === 'live' ? leftoverNote({ stillBilled: plan.stillBilled }) : null
   const renews = config.mode !== 'self' && !!plan && plan.mode === 'live' && !!sub && sub.plan !== 'free' && sub.willRenew && sub.source !== 'promotional'
   const mustRemoveOthers = (owner && adultsOrInvites.length > 0) || serverBlock?.code === 'owner_must_transfer_or_remove'
   const needsDependentConsent = (owner && dependents.length > 0) || serverBlock?.code === 'dependents_need_confirmation'
@@ -91,7 +92,7 @@ function DeleteOwnAccount() {
     },
   })
 
-  const planBlocks = renews || serverBlock?.code === 'subscription_active'
+  const planBlocks = renews || !!leftover || serverBlock?.code === 'subscription_active'
   const ready = typed.trim() === 'DELETE' && !mustRemoveOthers && (!needsDependentConsent || withDependents) && (!planBlocks || knowsPlanStays)
   const genericError = del.error && !(del.error instanceof ApiError && (del.error.code === 'owner_must_transfer_or_remove' || del.error.code === 'dependents_need_confirmation' || del.error.code === 'subscription_active')) ? del.error : null
 
@@ -107,10 +108,11 @@ function DeleteOwnAccount() {
       {planBlocks ? (
         <Section title="Your subscription">
           <Notice tone="warn" action={b.managing.button ? <Button label="Manage subscription" variant="secondary" size="sm" onPress={() => void b.manage().catch((e: Error) => setNoPage(e.message))} style={{ alignSelf: 'flex-start' }} /> : undefined}>
-            {sub && sub.plan !== 'free'
+            {leftover ? `${leftover} ` : ''}
+            {!renews && leftover ? '' : sub && sub.plan !== 'free'
               ? `Your plan, ${nameOf(sub.people)},${sub.expiresAt ? ` renews on ${longDate(sub.expiresAt)}` : ' is set to renew'}, billed through ${SOURCE_NAME[sub.source ?? 'other']}. `
               : 'Your plan is set to renew. '}
-            Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.{b.managing.text ? ` ${b.managing.text}` : ''}{noPage ? ` ${noPage}` : ''}
+            Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.{b.managing.text && (renews || !leftover) ? ` ${b.managing.text}` : ''}{noPage ? ` ${noPage}` : ''}
           </Notice>
           <Checkbox checked={knowsPlanStays} onChange={setKnowsPlanStays} label="I understand my subscription is not canceled by deleting my account">
             <Text>I have canceled it, or I understand that it keeps renewing until I cancel it where I bought it.</Text>
@@ -199,7 +201,7 @@ function DeleteDependent({ m }: { m: HouseholdMember }) {
       <WhatGoes who={first} dependent />
       <WhatStays dependent />
       <Section title="Your household">
-        <Text tone="muted">{first} leaves the household and their seat frees up. Nothing about you or other members changes.</Text>
+        <Text tone="muted">{first} leaves the household and their place is free again. Nothing about you or other members changes.</Text>
       </Section>
       {viewingThem ? (
         <Section title="Want a copy first?">

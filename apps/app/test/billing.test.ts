@@ -76,11 +76,12 @@ describe('the bill a buyer sees before buying', () => {
 })
 
 describe('the web store provider', () => {
-  const SECOND = expect.stringMatching(/not charged twice\. Choose Manage subscription/)
+  const DAY = 86_400_000
+  const ago = (days: number) => new Date(Date.now() - days * DAY)
   const bought: string[] = []
   const sdkPackage = (p: (typeof OFFERING)[number] & { period?: string }) => ({ identifier: p.identifier, webBillingProduct: { identifier: p.productId, normalPeriodDuration: p.period ?? null, currentPrice: { formattedPrice: p.price, amountMicros: p.amount * 1e6, currency: p.currency } } })
   let offering: ((typeof OFFERING)[number] & { period?: string })[] = OFFERING
-  let subscriptions: Record<string, { isActive: boolean; store: string; refundedAt?: Date | null; unsubscribeDetectedAt?: Date | null }> | null = {}
+  let subscriptions: Record<string, { isActive: boolean; store: string; purchaseDate?: Date; expiresDate?: Date | null; refundedAt?: Date | null; unsubscribeDetectedAt?: Date | null; billingIssuesDetectedAt?: Date | null }> | null = {}
 
   beforeEach(() => {
     bought.length = 0
@@ -181,14 +182,43 @@ describe('the web store provider', () => {
     subscriptions = null
     expect(await p.purchase(2)).toMatchObject({ ok: false, message: expect.stringMatching(/nothing was bought/) })
     expect(bought).toEqual([])
-    // Refunded, and never canceled in Stripe: it gives nothing, and it still charges at the renewal.
-    subscriptions = { prod_Qx71Lm: { isActive: false, store: 'stripe', refundedAt: new Date(), unsubscribeDetectedAt: null } }
-    expect(await p.purchase(2)).toMatchObject({ ok: false, message: SECOND })
+  })
+
+  const old = { store: 'stripe', isActive: false, purchaseDate: ago(367), expiresDate: ago(2) }
+
+  it('nor while the renewal of the old one can still be paid: its time is up, and nobody canceled it', async () => {
+    const p = await provider()
+    for (const [what, sub] of [
+      ['the card failed and Stripe tries again', { ...old, billingIssuesDetectedAt: ago(2) }],
+      ['the renewal invoice is not paid yet', old],
+      ['two months later, the longest Stripe tries', { ...old, expiresDate: ago(61), billingIssuesDetectedAt: ago(61) }],
+      ['nothing says when it ended', { store: 'stripe', isActive: false }],
+    ] as const) {
+      subscriptions = { prod_Qx71Lm: sub }
+      expect(await p.purchase(2), what).toEqual({ ok: false, cancelled: false, message: 'Nothing was bought. The payment for the renewal of your plan did not go through, and it is still being tried. Update your card on the billing page, and the plan goes on by itself. If you do not want it any more, cancel it there. Until then no other plan is sold to you here, because both would be charged. The billing page asks for the email address you used at checkout and sends a link there.' })
+    }
     expect(bought).toEqual([])
-    subscriptions = { prod_Qx71Lm: { isActive: false, store: 'stripe', refundedAt: new Date(), unsubscribeDetectedAt: new Date() } }
+    // Canceled, or past every try: in nobody's way.
+    for (const sub of [{ ...old, unsubscribeDetectedAt: ago(30) }, { ...old, billingIssuesDetectedAt: ago(2), unsubscribeDetectedAt: ago(1) }, { ...old, expiresDate: ago(63) }]) {
+      subscriptions = { prod_Qx71Lm: sub }
+      expect(await p.purchase(2)).toEqual({ ok: true })
+    }
+    // People were added in the middle of the year, and the bigger plan was canceled since: the smaller one ended by the change.
+    subscriptions = { prod_Qx71Lm: { ...old, purchaseDate: ago(100), expiresDate: ago(40) }, prod_Qx72Lm: { ...old, purchaseDate: ago(40), expiresDate: ago(1), unsubscribeDetectedAt: ago(20) } }
     expect(await p.purchase(2)).toEqual({ ok: true })
-    // One that ended is in nobody's way.
-    subscriptions = { prod_Qx71Lm: { isActive: false, store: 'stripe' } }
+  })
+
+  it('refunded and never canceled: says exactly that, and does not call it a plan they have', async () => {
+    const p = await provider()
+    for (const isActive of [false, true]) {
+      subscriptions = { prod_Qx71Lm: { ...old, isActive, purchaseDate: ago(5), expiresDate: ago(-360), refundedAt: ago(1) } }
+      expect(await p.purchase(2)).toEqual({ ok: false, cancelled: false, message: 'Nothing was bought. Your earlier plan was refunded, but its subscription is not canceled yet, and it would be charged again at its renewal. Cancel it on the billing page, or write to privacy@sepiaprivacy.com and we cancel it. After that you can choose a plan again.' })
+    }
+    expect(bought).toEqual([])
+    subscriptions = { prod_Qx71Lm: { ...old, purchaseDate: ago(5), expiresDate: ago(-360), refundedAt: ago(1), unsubscribeDetectedAt: ago(0) } }
     expect(await p.purchase(2)).toEqual({ ok: true })
+    // Refunded in an earlier year and paid for since: a plan that runs.
+    subscriptions = { prod_Qx71Lm: { ...old, isActive: true, purchaseDate: ago(5), expiresDate: ago(-360), refundedAt: ago(200) } }
+    expect(await p.purchase(2)).toMatchObject({ ok: false, message: expect.stringMatching(/^You have a plan bought on the web already/) })
   })
 })

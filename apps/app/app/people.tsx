@@ -15,9 +15,9 @@ import { Actions, Button, Checkbox, ErrorState, Field, Loading, Notice, Row, Row
 import { MemberIdentity, TotalsLine } from '../src/family/components'
 import { Sepia } from '../src/guide/Sepia'
 import { familiesEnabled } from '../src/lib/config'
-import { MOST_PEOPLE } from '../src/billing/offer'
+import { changedElsewhere, MOST_PEOPLE } from '../src/billing/offer'
 import { rules } from '../src/billing/rules'
-import { useBilling } from '../src/billing/useBilling'
+import { sourceHere, useBilling } from '../src/billing/useBilling'
 import { longDate, shortDate } from '../src/lib/format'
 import { haptics } from '../src/lib/haptics'
 import { NATIVE } from '../src/lib/platform'
@@ -106,10 +106,10 @@ function CreateHousehold({ autoFocus }: { autoFocus: boolean }) {
                 : b.shut
                   ? 'Your plan has to cover more than one person first, and plans are not in this app yet.'
                   : b.status?.people
-                    ? `Your plan covers you. Add people to it first${rules.publishedPrices ? `: ${ADDED_PRICE.replace('/year', ' a year')} for each` : ''}, up to ${MAX_PEOPLE} in total.`
+                    ? changedElsewhere(b.status, sourceHere()) ? `Your plan covers you. ${changedElsewhere(b.status, sourceHere())}` : `Your plan covers you. Add people to it first${rules.publishedPrices ? `: ${ADDED_PRICE.replace('/year', ' a year')} for each` : ''}, up to ${MAX_PEOPLE} in total.`
                     : `Choose a plan first, for you and the people you add${rules.publishedPrices ? `. ${PRICE_LINE}` : `, up to ${MAX_PEOPLE} in total.`}`}
             </Text>
-            {b.shut ? null : <Button label={b.byCode ? 'Use a code' : b.status?.people ? 'Add a person to the plan' : 'Choose a plan'} onPress={() => toPlan(2)} style={{ alignSelf: 'flex-start' }} />}
+            {b.shut || (b.status?.people && changedElsewhere(b.status, sourceHere())) ? null : <Button label={b.byCode ? 'Use a code' : b.status?.people ? 'Add a person to the plan' : 'Choose a plan'} onPress={() => toPlan(2)} style={{ alignSelf: 'flex-start' }} />}
           </>
         ) : (
           <>
@@ -143,6 +143,9 @@ function HouseholdView({ h }: { h: Household }) {
   const owner = meMember?.role === 'owner'
   const without = h.members.filter((m) => m.covered === false)
   const b = useBilling()
+  /** The number of people is changed in this app only when the plan was bought in it. Otherwise it is said, and there is no button. */
+  const elsewhere = b.status && !b.byCode && !b.shut ? changedElsewhere(b.status, sourceHere()) : null
+  const canAdd = owner && h.seats < MAX_PEOPLE && !b.byCode && !b.shut && !elsewhere
   const active = h.members.filter((m) => m.status === 'active')
   const invited = h.members.filter((m) => m.status === 'invited')
   const ownProfileReady = !!meMember?.name && meMember.onboardingStep === 'done'
@@ -238,11 +241,14 @@ function HouseholdView({ h }: { h: Household }) {
         </Notice>
       ) : null}
       {canAdminister && without.length ? (
-        <Notice tone="warn" action={owner && h.seats < MAX_PEOPLE && !b.byCode && !b.shut ? <Button label="Add people to the plan" size="sm" variant="secondary" onPress={() => toPlan(h.members.length)} style={{ alignSelf: 'flex-start' }} /> : undefined}>
-          The plan covers {h.seats === 1 ? 'one person' : `${h.seats} people`}, and {h.members.length} are here. Places go to the owner first, then in the order people were added. For {without.length === 1 ? (without[0]!.name ?? 'one person') : `${without.length} people`} nothing new is sent. Nothing of theirs is deleted, and a place that opens is theirs by itself.
+        <Notice tone="warn" action={canAdd ? <Button label="Add people to the plan" size="sm" variant="secondary" onPress={() => toPlan(Math.max(h.members.length, h.seats + 1))} style={{ alignSelf: 'flex-start' }} /> : undefined}>
+          {h.placeHeld
+            ? `The plan covers ${h.seats === 1 ? 'one person' : `${h.seats} people`} and one replacement in any 12 months, and that replacement is used. The free place opens a year after somebody left.`
+            : `The plan covers ${h.seats === 1 ? 'one person' : `${h.seats} people`}, and ${h.members.length} are here. Places go to the owner first, then in the order people were added. When somebody leaves, the next one has the place, once in 12 months.`}{' '}
+          For {without.length === 1 ? (without[0]!.name ?? 'one person') : `${without.length} people`} nothing new is sent. Nothing of theirs is deleted.{owner && elsewhere ? ` ${elsewhere}` : ''}
         </Notice>
       ) : meMember?.covered === false ? (
-        <Notice tone="warn">The plan covers fewer people than are here, and you are not one of them. Nothing new is sent for you. The owner can add people to the plan, or you can choose a plan of your own under Plan in Settings.</Notice>
+        <Notice tone="warn">The plan has no place for you right now. Nothing new is sent for you. The owner can add people to the plan, or you can choose a plan of your own under Plan in Settings.</Notice>
       ) : null}
       <Section title="People" note="Other adults' letters, replies and emails are private to them. The owner and admins see their totals only.">
         <Rows>
@@ -290,12 +296,12 @@ function HouseholdView({ h }: { h: Household }) {
               : h.seats >= MAX_PEOPLE
                 ? `Every place is taken. ${MOST_PEOPLE} Remove someone to invite another adult or add a dependent.`
                 : owner
-                  ? b.byCode || b.shut
-                    ? 'Every place on your plan is taken. Remove someone to invite another adult or add a dependent.'
+                  ? b.byCode || b.shut || elsewhere
+                    ? `Every place on your plan is taken. ${elsewhere ? `${elsewhere} ` : ''}Remove someone to invite another adult or add a dependent.`
                     : 'Every place on your plan is taken. Add a person to the plan, and then invite an adult or add a dependent here.'
                   : 'Every place on the plan is taken. The owner can add people to it.'}
           </Text>
-          {owner && h.seats < MAX_PEOPLE && !without.length && !b.byCode && !b.shut ? <Button label={h.plan === 'free' ? 'See the plan' : 'Add a person to the plan'} onPress={() => toPlan(Math.max(h.members.length, h.seats) + (h.plan === 'free' ? 0 : 1))} style={{ alignSelf: 'flex-start' }} /> : null}
+          {canAdd && !without.length ? <Button label={h.plan === 'free' ? 'See the plan' : 'Add a person to the plan'} onPress={() => toPlan(Math.max(h.members.length, h.seats) + (h.plan === 'free' ? 0 : 1))} style={{ alignSelf: 'flex-start' }} /> : null}
         </Section>
       ) : (
         <>

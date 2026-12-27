@@ -165,7 +165,7 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   no_household: "You're not in a household yet.",
   not_found: "We couldn't find that. It may have been removed.",
   invalid_invite: 'This invite link is not valid. Ask the person who invited you to send a new one.',
-  not_available_in_self_mode: 'Families are not available when you run Sepia yourself.',
+  not_available_in_self_mode: 'Adding people is not available when you run Sepia yourself.',
   already_in_household: "You're already in a household. Leave it first to join another.",
   // The server's words fit both who adds somebody and who takes up an invitation.
   seats_full: '',

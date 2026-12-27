@@ -76,6 +76,19 @@ describe('buying a plan', () => {
     expect(down.log.bought).toEqual([])
   })
 
+  it('buys nothing while an earlier subscription can still be charged, and says which and why', async () => {
+    for (const [here, stillBilled, says] of [
+      ['web', { why: 'unpaid', source: 'web' }, /^Nothing was bought\. The payment for the renewal of your plan did not go through/],
+      ['app_store', { why: 'unpaid', source: 'web' }, /Update your card where you bought it/],
+      ['web', { why: 'refunded', source: 'web' }, /^Nothing was bought\. Your earlier plan was refunded, but its subscription is not canceled yet/],
+    ] as const) {
+      const { s, log } = shop([status({ status: 'expired', source: 'web', stillBilled: [stillBilled] })])
+      s.here = here
+      expect(await buyPlan(s, 1)).toMatchObject({ tone: 'warn', on: false, text: expect.stringMatching(says) })
+      expect(log.bought).toEqual([])
+    }
+  })
+
   it('while the web is closed nothing is bought there, and a phone buys as ever', async () => {
     const web = shop([status({ webClosed: true })])
     web.s.here = 'web'

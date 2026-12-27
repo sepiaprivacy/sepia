@@ -9,7 +9,7 @@
 
 import { Platform } from 'react-native'
 import { LAWS, letter, MAX_PEOPLE, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, productId, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type Task, type Totals } from '@sepia/contracts'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, productId, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type StillBilled, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
@@ -75,7 +75,8 @@ interface MockState {
   /** Export times per profile, for the same 3-per-hour limit the API enforces. */
   exports?: Record<string, number[]>
   /** The account's plan, for the fake store (EXPO_PUBLIC_MOCK_BILLING=live). */
-  billing?: { people: number; since: number; code?: boolean }
+  /** `owed`: they have none now, and the one they had can still be charged. */
+  billing?: { people: number; since: number; code?: boolean; owed?: StillBilled['why'] }
   /** Product updates: the account's consent records, newest last (append-only, like the API). */
   marketing?: { optedIn: boolean; source: 'signup' | 'settings'; at: number; wordingVersion: string | null }[]
   /** Email about progress and things that need you (on unless turned off). */
@@ -133,7 +134,7 @@ function initialState(): MockState {
       },
       household: {
         id: 'hh_demo',
-        name: 'The Rivera family',
+        name: 'The Rivera household',
         plan: 'sepia',
         seats: 4,
         members: [
@@ -735,8 +736,8 @@ function mockBillingStatus(): BillingStatus {
     plan: paid ? 'sepia' : 'free',
     people: b.people,
     period: paid && !code ? 'yearly' : null,
-    status: paid ? 'active' : 'none',
-    source: paid ? source : null,
+    status: paid ? 'active' : b.owed === 'unpaid' ? 'expired' : b.owed ? 'refunded' : 'none',
+    source: paid ? source : b.owed ? 'web' : null,
     productId: paid && !code ? productId(b.people) : null,
     pending: null,
     expiresAt: paid ? b.since + (code ? 90 : 365) * DAY : null,
@@ -747,6 +748,7 @@ function mockBillingStatus(): BillingStatus {
     removal: !live || paid,
     coveredBy: !live ? 'beta' : paid ? 'own' : null,
     forSale: config.mockBilling === 'live',
+    ...(b.owed && !paid ? { stillBilled: [{ why: b.owed, source: 'web' as const }] } : {}),
   }
 }
 

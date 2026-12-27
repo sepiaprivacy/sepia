@@ -112,7 +112,7 @@ export async function buildReviewAccount(deps: Deps, email: string): Promise<str
 
     at(25)
     const child = newReviewDependent()
-    const household = await store.createHousehold({ name: 'Kim family', plan: 'sepia', seats: PLAN_PEOPLE, ownerProfileId: id })
+    const household = await store.createHousehold({ name: 'The Kim household', plan: 'sepia', seats: PLAN_PEOPLE, ownerProfileId: id })
     await store.addDependent({ householdId: household.id, profileId: child, relationship: 'child', createdBy: id })
     await store.ensureCustomer(child)
     await store.saveAttestation({ profileId: child, byUserId: id, relationship: 'child', version: ATTESTATION_VERSION, text: ATTESTATION_TEXT.child, ip: null, at: clock })
