@@ -39,12 +39,8 @@ the web; a refund on one side). RevenueCat already merges App Store and Google P
 connection puts the web in the same customer, with the same entitlement ids and the same webhook.
 
 **Why Stripe Billing and not RevenueCat's own Web Billing** (read 2026-12-26): only with Stripe Billing can Stripe's *Managed
-Payments* be the seller and file the US sales tax. Three things to know:
-
-- Stripe has to confirm in writing that this product is eligible. **Open.**
-- If a product is not eligible, RevenueCat sells it as an ordinary Stripe sale **without saying so**, and the tax is ours.
-- Stripe makes its own product ids (`prod_…`). They say nothing about the plan, so the size is read from the
-  [entitlements](#sizes-products-and-entitlements) and the period from how long was paid for.
+Payments* be the seller and file the US sales tax. Stripe has to confirm in
+writing that this product is eligible: **open**. How it works, and what our code does about it: [Stripe](#stripe).
 
 The prices and what the plan includes: [PRICING.md](PRICING.md).
 
@@ -61,7 +57,8 @@ group.
 | 4 | `sepia_4_yearly` | `sepia_4:yearly` | `sepia`, `sepia_4` | 2 |
 | 5 | `sepia_5_yearly` | `sepia_5:yearly` | `sepia`, `sepia_5` | 1 |
 
-In Stripe: five products with ids of Stripe's own, each in the package of its size.
+In Stripe: five products, each in the package of its size. Made through Stripe's API they can have the App Store's ids. With ids
+of Stripe's own, [STRIPE_PRODUCTS](#names) says which is which.
 
 - `sepia` means "removal is on". `sepia_<people>` says how many, also where the product id cannot. When the two disagree the
   bigger number counts. Code: `packages/contracts` `productPlan`, `entitledPeople`, `entitlementsFor`; `apps/api/src/billing.ts`
@@ -77,7 +74,7 @@ In Stripe: five products with ids of Stripe's own, each in the package of its si
 |---|---|
 | Add a person, on a phone | The next bigger product replaces the old one at once. Apple refunds the unused part, Google charges the difference |
 | Fewer people, on a phone | The smaller product starts at the renewal. Until then everybody stays covered |
-| Either, for a plan bought on the web | On the billing page (Stripe's customer portal). **The app never calls `purchase()` for it**: on the web that always starts a second subscription, and both would be charged. `offer.ts` gives the step `portal`, `purchase.ts` stops, and `provider.web.ts` refuses once more when RevenueCat says a web subscription runs |
+| Either, for a plan bought on the web | On the billing page, Stripe's customer portal. **The app never starts a purchase for it** ([why](#changing-a-web-plan)) |
 | More people are set up than the plan covers | The owner has a place, then the others in the order they were added. **Nobody is removed and nothing is deleted.** Whoever has no place is on hold like at the end of a plan. The People page and the owner's feed say who; an adult who lost their place is emailed. When somebody ahead leaves, or people are added to the plan, the next one is covered at once and their agent works again with the next daily check |
 | An adult in the household has a plan of their own | They need no place, so the next person gets it |
 | An invitation is accepted after the plan was made smaller | Refused when no place is left (`seats_full`) |
@@ -94,6 +91,103 @@ with no number of people); product ids with `family` in them; the entitlement `f
 family`. Nothing writes it any more, except that a grant from an old code copies the code's row. New rows have the number in
 `people` (migration `0011_plan_sizes`, columns only).
 
+## Stripe
+
+What was read is linked, and was read on 2026-12-26. What was **tried** was tried that day in a Stripe sandbox with test cards and
+without RevenueCat. Nothing was tried through RevenueCat, and nothing with real money.
+
+### Names
+
+RevenueCat gives a product [the id it has in Stripe](https://www.revenuecat.com/docs/web/integrations/stripe/multi-price-migration):
+the product's (`prod_…`), or the price's (`price_…`) in a setup that goes by price. Neither says anything about a plan.
+
+- **Better: ids of ours.** Stripe's API takes an id of your own for a product, and sold products called `sepia_yearly` to
+  `sepia_5_yearly` as Managed Payments (tried). A price's id cannot be chosen, and which of the two RevenueCat then reports is **not
+  tried**: `store-check` shows it.
+- **Else `STRIPE_PRODUCTS`** on the API: `prod_abc=1,prod_def=2,…`, product or price ids, each with its number of people. All are
+  yearly. The API turns them into our own ids as an event or a read comes in (`apps/api/src/stripe.ts` `ourEvent`,
+  `ourSubscriber`), so nothing behind it knows Stripe's. A malformed list stops the start.
+- For an id nobody named, the size still comes from the [entitlements](#sizes-products-and-entitlements) and the period from how long
+  was paid for. That is a guess: people added with a month of the year left are paid for by the month that is left, and that
+  reads as a monthly plan. The API logs a warning, and `store-check` prints the line to set.
+
+### Who sold it
+
+With Managed Payments, Stripe is the seller under the name **Link**: it adds the sales tax to the price, files it, sends the receipt, and
+the card statement shows [`LINK.COM*` and our descriptor](https://docs.stripe.com/payments/managed-payments/how-it-works). If a
+product, its tax code or the account does not qualify, "the checkout session will proceed in non-managed payments mode. This means that
+[you'll take on merchant responsibility](https://www.revenuecat.com/docs/web/integrations/stripe/stripe-managed-payments)". The sale
+goes through, nobody is told, and the tax is ours.
+
+- **RevenueCat gives no signal.** Nothing in its events, its REST API or its web SDK that we found says which of the two a sale was.
+- **Stripe does:** [`managed_payments.enabled`](https://docs.stripe.com/api/subscriptions/object) on the subscription (tried: `true` for
+  a Managed Payments sale). It is known after the sale and not before, because RevenueCat makes the checkout. So the first wrong
+  sale cannot be stopped, and the second one is.
+- **The check.** Every 10 minutes the health check lists the subscriptions made since the last look, with `STRIPE_CHECK_KEY`. One that
+  is not a Managed Payments sale **closes the web's checkout** (`webClosed` in `GET /api/billing/me`: the web app says that plans cannot be
+  bought on the web right now) and emails the operator. The phones' stores are not concerned, and plans people have go on.
+- **Without the key the hosted service sells nothing on the web.** Stripe not answering closes nothing; after an hour the operator is told.
+- The key is a [restricted key](https://docs.stripe.com/keys/restricted-api-keys) with **Subscriptions: Read** and nothing else. The API
+  refuses to start with a full key, and with a sandbox key while test purchases do not count. We keep the ids and dates of wrong
+  sales, never who bought.
+
+**When it closed:**
+
+1. `pnpm --filter @sepia/api ops web-sales` lists the ordinary sales by their Stripe ids. The sales tax on them is ours: ask the tax adviser.
+   A subscription [cannot be moved into Managed Payments](https://docs.stripe.com/payments/managed-payments/update-checkout) later, and
+   its renewals will be ordinary sales too. The way out is to refund and cancel it, and ask the person to buy again.
+2. Find out why: Stripe → Settings → Managed Payments (still on? a message from Stripe?), the tax code on each product, and "Use Managed
+   Payments when available" in RevenueCat's Stripe app.
+3. Buy once in the sandbox and see "Sold through Link" on the checkout page.
+4. `pnpm --filter @sepia/api ops web-sales open`. A next wrong sale closes it again.
+
+### Changing a web plan
+
+"[The standard purchase flow always starts a new subscription](https://www.revenuecat.com/docs/web/product-changes)": a plain purchase
+for more people would charge for both plans. So:
+
+- **On the web a change is made in [Stripe's customer portal](https://docs.stripe.com/customer-management/configure-portal)**, which RevenueCat
+  names as [the place for it](https://www.revenuecat.com/docs/web/integrations/stripe) with Stripe Billing. The button opens the portal's
+  login link, which RevenueCat gives as the management address. The person types the email address they used at the checkout, and
+  Stripe [sends a link there](https://docs.stripe.com/no-code/customer-portal). We do not know that address, so the page says it.
+- **Three things stand in the way of a second subscription**: `offer.ts` gives the step `portal` and no buying button; `purchase.ts` asks
+  the API first and stops; `provider.web.ts` asks RevenueCat and refuses while a web subscription runs, or was refunded and
+  still renews. `apps/app/test/billing.test.ts` goes through every change from every size and fails if one reaches the checkout.
+- **More people**: charged at once for the rest of the year, on the same subscription. **Fewer**: from the renewal (both tried, with the
+  portal's API and the settings of step 4).
+- Not used: RevenueCat's own way of changing a plan from the web app (`productChangeInfo`). It is a beta whose API "may change in any release",
+  it needs a secret key that can issue tokens for anybody, and where no path is set between two products "the flow falls back to a
+  regular purchase".
+- RevenueCat can take up to two hours to see a change. When the person comes back from the billing page the app has the API read again.
+  A smaller plan that waits for the renewal is not shown: RevenueCat has it only in its REST API v2.
+
+### Canceling a web plan
+
+In the customer portal, or at [link.com](https://docs.stripe.com/payments/managed-payments/how-it-works) under the person's orders. It stays
+on until the paid year ends. If the address of the billing page is missing, the app says link.com and our email address.
+A person who asks **Link** to delete their data loses the subscription too: Stripe cancels it. Deleting the **Sepia** account cancels
+nothing, and the app, the answer and the last email say where to cancel.
+
+### Refunds
+
+Ours: the full price within 14 days, for any reason. Made in Stripe, not in RevenueCat.
+
+**A refund alone does not cancel** (tried: the subscription stays active and would charge again in a year). So never use "Refund" on the
+payment by itself:
+
+1. Stripe → the customer → the subscription → **Cancel subscription** → *Immediately* → refund *the last payment*
+   ([both in one step](https://docs.stripe.com/billing/subscriptions/cancel)).
+2. If people were added since the purchase there are two payments. Refund the other one under Payments.
+
+What follows by itself: the plan ends when RevenueCat reports the refund, and the person is told. A plan that was refunded and still
+renews is remembered (`status: refunded`, `willRenew: true`), read again every day, and after three hours the operator gets the alert "A
+refunded web plan still renews". A cancellation that comes after a refund does not switch the plan on again.
+
+- The buyer gets the sales tax back too. The card fee stays with Stripe (tried).
+- **Link can refund on its own**, within 60 days "in certain cases". Requests are approved without asking us unless Managed Payments →
+  Settings says otherwise, and an email to us that gets no answer in 48 hours may be decided without us. Read the support inbox.
+- A partial refund ends the plan here as well: the API cannot tell it from a full one.
+
 ## What each app may show
 
 Read in the stores' own words on 2026-12-25. They change: read them again before the first submission and before changing
@@ -107,7 +201,7 @@ Read in the stores' own words on 2026-12-25. They change: read them again before
 | Entering an access code | **no**, and a code is not named | yes | yes |
 | A plan from the web or a code | works | works | works |
 | A link or button to buy or change on the web | no | no | it is the web |
-| Canceling a plan bought here | one tap, Apple's own sheet | one tap, Google Play | one tap |
+| Canceling a plan bought here | one tap, Apple's own sheet | one tap, Google Play | the billing page, by a link Stripe emails, or link.com |
 | Canceling a plan bought elsewhere | words that say where | words that say where | a link |
 
 **Apple** ([App Review Guidelines, 3.1](https://developer.apple.com/app-store/review/guidelines/#payments)):
@@ -402,13 +496,13 @@ expires before the plan is back is lost. Say so to anyone who asks, and see step
 | Turn auto-renew back on | `UNCANCELLATION` | Renewing again |
 | Payment fails | `BILLING_ISSUE` (`grace_period_expiration_at_ms`) | Stays on through the store's grace period; the person is told where to fix it, in the feed and by email |
 | Ends | `EXPIRATION` | On hold: nothing new is sent, requests keep their state, replies are still filed. The person is emailed |
-| Refund | `CANCELLATION` (`CUSTOMER_SUPPORT`) | Off at once; `REFUND_REVERSED` turns it back on |
+| Refund | `CANCELLATION` (`CUSTOMER_SUPPORT`) | Off at once; `REFUND_REVERSED` turns it back on. On the web the renewal is [canceled separately](#refunds) |
 | People added | App Store: `PRODUCT_CHANGE` and `RENEWAL`. Google Play: `PRODUCT_CHANGE` without `new_product_id`, and `INITIAL_PURCHASE` | Bigger now: more seats, and whoever waited for a place is covered |
-| Fewer people, or a change of period | `PRODUCT_CHANGE` with `new_product_id`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal ([who stays covered](#adding-and-taking-off-people)). Stripe's comes without `new_product_id`: it is not shown as pending, and the read of RevenueCat that follows every event applies it |
+| Fewer people, or a change of period | `PRODUCT_CHANGE` with `new_product_id`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal ([who stays covered](#adding-and-taking-off-people)). Stripe's comes when the change takes effect, without `new_product_id` (`new_price_id` in a setup that goes by price): it is never shown as pending, and the read of RevenueCat that follows every event applies it |
 | Restore with another Sepia account | `TRANSFER` | The plan ends for the one and starts for the other; the first is told why. Both are re-read from RevenueCat |
 | Store paused (Google Play) | `SUBSCRIPTION_PAUSED` | On until the period ends |
 | RevenueCat cannot reach the store | `TEMPORARY_ENTITLEMENT_GRANT` (names no product) | Re-read from RevenueCat, which has it for a day |
-| The renewal is late | nothing yet | A plan set to renew stays on 6 hours past its end ([RevenueCat's own advice](https://www.revenuecat.com/docs/customers/google-play-renewal-extensions)) |
+| The renewal is late | nothing yet | A plan set to renew stays on 6 hours past its end ([RevenueCat's own advice](https://www.revenuecat.com/docs/customers/google-play-renewal-extensions)), one from the web 24 hours: there the event waits until the invoice is paid, and RevenueCat [asks to read the account before ending it](https://www.revenuecat.com/docs/web/integrations/stripe#renewal-webhooks-and-access-on-your-backend), which the daily run does |
 
 Delivery is **idempotent** (event ids are recorded; a redelivery is acknowledged and skipped) and **ordered** (an event
 older than the last one applied is skipped). Events of one account are handled one after the other, because RevenueCat sends
@@ -498,30 +592,67 @@ owner has approved the prices**: a product's price can be changed later, but peo
 5. **Real-time developer notifications** to the topic RevenueCat shows. A downgrade on Google Play
    [does not work without them](https://www.revenuecat.com/docs/subscription-guidance/managing-subscriptions).
 
-### 4. Stripe
+### 4. Stripe: the sandbox first, then live
 
-1. Get Stripe's **written answer** that Managed Payments takes this product, and switch it on (Settings → Managed Payments).
-   Describe what it is: software that sends data removal requests. It is not identity protection, which Stripe prohibits.
-2. Five products, one for each number of people, each with one yearly price as above and an eligible tax code.
-3. **Customer portal**: let people switch between the five prices, with proration, and cancel. The app sends people there to
-   change the number of people, so without this they cannot. Set fewer people to start at the end of the period.
-4. RevenueCat → apps → **Stripe** (Stripe Billing, not "Web Billing"), with "Use Managed Payments when available". Set the
-   customer portal's address there: it is what "Manage subscription" opens.
-5. Buy one in the Stripe sandbox and look at the checkout: it has to say that Link sells it. If it does not, the sale was an
-   ordinary one and the sales tax is ours.
+Do all of it in a **sandbox** first (account switcher → Sandboxes; it is an account of its own), with steps 5 to 8 for the web. Then do
+the same list again in the **live** account. Nothing is copied from one to the other.
 
-Nothing here was tried yet: no account exists. What was read is dated 2026-12-26.
+1. **Live only, first of all:** Stripe's **written answer** that Managed Payments takes this product. Describe what it is: software that
+   sends data removal requests by itself. It is not identity protection, which Stripe prohibits.
+2. Settings → **Managed Payments** → read the terms → Get started. Under its settings choose who answers refund requests: approved by itself,
+   or an email to us, answered within 48 hours.
+3. Settings → Business → Public details: the support email address somebody reads, and the **statement descriptor `SEPIAPRIVACY`** in one
+   word. Behind `LINK.COM* ` there is room for 12 characters, and `SEPIA PRIVACY` is cut (tried).
+4. **Five products**, each with one yearly price and the tax code `txcd_10103000` (software as a service, personal use; the closest
+   one, to be confirmed with Stripe's answer). With our own ids, which the dashboard cannot give. This script was not run as it stands:
+
+   ```sh
+   # STRIPE_KEY: a restricted key with "Products: Write" and "Prices: Write". Type it in, and delete it in Stripe afterwards.
+   for p in 'sepia_yearly|Sepia Privacy|6900' 'sepia_2_yearly|Sepia Privacy for 2 people|10900' 'sepia_3_yearly|Sepia Privacy for 3 people|14900' \
+            'sepia_4_yearly|Sepia Privacy for 4 people|18900' 'sepia_5_yearly|Sepia Privacy for 5 people|22900'; do
+     IFS='|' read -r id name cents <<< "$p"
+     curl -fsS https://api.stripe.com/v1/products -u "$STRIPE_KEY:" -d id="$id" --data-urlencode name="$name" -d tax_code=txcd_10103000
+     curl -fsS https://api.stripe.com/v1/prices -u "$STRIPE_KEY:" -d product="$id" -d currency=usd -d unit_amount="$cents" \
+       -d 'recurring[interval]=year' -d tax_behavior=exclusive
+   done
+   ```
+
+   `exclusive`: the tax comes on top of the price, as the app and the site say.
+5. Settings → Billing → **Customer portal**:
+
+   | Setting | Value | Why |
+   |---|---|---|
+   | Login link | **Activate** and copy it (`https://billing.stripe.com/p/login/…`) | For RevenueCat, step 5 |
+   | Switch plan | **On**, with the five products | Off by default: nobody could add a person |
+   | Prorate subscription updates | **On, invoiced immediately** | Off by default: more people would cost nothing until the renewal |
+   | Manage downgrades | **At the end of the billing period** | "Update immediately" by default |
+   | Update quantities, promotion codes, pause | Off | Not sold. A pause looks like a failed payment to RevenueCat |
+   | Cancel subscription | On, **at the end of the billing period** | The terms say so |
+   | Default redirect link | `https://app.sepiaprivacy.com/plan` | The way back |
+
+6. Settings → Billing → Subscriptions and emails: **Upcoming renewals** on. Stripe sends one before each yearly renewal anyway.
+7. Developers → API keys: a **restricted key** with **Subscriptions: Read** and nothing else. It is `STRIPE_CHECK_KEY`.
 
 ### 5. RevenueCat
 
 1. Apps: **App Store** (bundle id `com.sepiaprivacy.app`, the In-App Purchase key and an App Store Connect API key),
-   **Play Store** (package `com.sepiaprivacy.app`, the service account key), **Stripe** (step 4).
+   **Play Store** (package `com.sepiaprivacy.app`, the service account key), and **Stripe** (Stripe Billing, not "Web Billing"), one
+   for the sandbox and later one for the live account:
+   - Install RevenueCat's app in that Stripe account. Look at the permissions it asks for and compare them with what the privacy
+     policy says it can see (`apps/site/src/pages/privacy.astro`, "Link").
+   - Tick **"Use Managed Payments when available"**.
+   - **Stripe Customer Portal URL**: the login link of step 4. Without it nobody can change or cancel a web plan from the app.
+   - Tax behavior: exclusive.
+   - Webhook Configuration: put its address into Stripe → Webhooks with exactly
+     [these four events](https://www.revenuecat.com/docs/platform-resources/server-notifications/stripe-server-notifications):
+     `customer.subscription.updated`, `customer.subscription.deleted`, `charge.refunded`, `invoice.updated`. Its signing secret goes back
+     into RevenueCat. News of changes and refunds then comes sooner.
 2. App Store Connect → App Information → **App Store Server Notifications**: version 2, both URLs as RevenueCat shows them.
 3. **Entitlements**: exactly `sepia`, `sepia_2`, `sepia_3`, `sepia_4` and `sepia_5`.
 4. Import the fifteen products. Every one → **`sepia`**, and each one for more than one person → the entitlement of its size too
-   ([the table](#sizes-products-and-entitlements)). For Stripe's products this is the only place that says the size.
+   ([the table](#sizes-products-and-entitlements)). A Stripe product with no entitlement would take the money and give nothing.
 5. One **offering**, `default`, current, with five custom packages: **`sepia_yearly`**, **`sepia_2_yearly`** to
-   **`sepia_5_yearly`**, each with the matching product of all three stores.
+   **`sepia_5_yearly`**, each with the matching product of all three stores (and of the Stripe sandbox).
 6. Project settings → General → Transferring purchases: **Transfer to new App User ID** (the default). A plan then goes to who
    restores it with the Apple or Google account that is charged for it, also after they deleted their Sepia account.
    "Keep with original" would leave those people charged with no plan. The price of it: one plan can be moved from person to
@@ -537,7 +668,9 @@ Nothing here was tried yet: no account exists. What was read is dated 2026-12-26
 | `REVENUECAT_SECRET_KEY` | API `.env` on the server | RevenueCat → API keys → **secret** key, API **v1**. Never in an app |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` | EAS environment variables, `production` (and `preview`) | Public, `appl_…`. A build refuses anything else |
 | `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | the same | Public, `goog_…`. A build refuses anything else |
-| `EXPO_PUBLIC_REVENUECAT_WEB_KEY` | GitHub → repository **variable** `REVENUECAT_WEB_KEY` | Public, `strp_…` (a `strp_sb_…` key is the sandbox: nobody would be charged). **Not yet**: step 10. It turns on buying on the web, and the site's words with it |
+| `STRIPE_PRODUCTS` | API `.env` on the server | Only when `store-check` prints a line for it ([Names](#names)) |
+| `STRIPE_CHECK_KEY` | API `.env` on the server | Restricted, `rk_live_…`. Without it the web sells nothing ([Who sold it](#who-sold-it)) |
+| `EXPO_PUBLIC_REVENUECAT_WEB_KEY` | GitHub → repository **variable** `REVENUECAT_WEB_KEY` | Public, `strp_…`. **Not yet**: step 10. It turns on buying on the web, and the site's words about it with it: Link, sales tax, `LINK.COM*`. A build with a sandbox key (`strp_sb_…`) stops |
 | `REVENUECAT_CHECK_KEY` | nowhere: only in the shell, for step 7 | Secret key, API **v2**, read-only on project configuration. Delete it afterwards |
 
 The API needs both secrets or neither, or it does not start. **With both set the API says that plans are for sale**, and an
@@ -547,17 +680,29 @@ app without its own store key then says that plans cannot be bought in it yet. C
 
 ```sh
 REVENUECAT_CHECK_KEY=… REVENUECAT_SECRET_KEY=… REVENUECAT_WEBHOOK_AUTH=… EXPO_PUBLIC_REVENUECAT_IOS_KEY=… \
-  pnpm --filter @sepia/api store-check
+  EXPO_PUBLIC_REVENUECAT_WEB_KEY=… STRIPE_CHECK_KEY=… STRIPE_PRODUCTS=… pnpm --filter @sepia/api store-check
 ```
 
 Reads the project and asks our webhook. It says what is right and what is not (products, periods, prices, entitlements, the
-offering, the webhook, whose key is whose), prints no key, and changes nothing; RevenueCat makes one empty customer called
+offering, the webhook, whose key is whose, whether Stripe sold every web subscription so far), prints no key, and changes nothing; RevenueCat makes one empty customer called
 `sepia-setup-check`. At the end it lists what no key can read. Go on when it says "Nothing wrong".
+For the Stripe sandbox give the sandbox's two keys (`strp_sb_…` and `rk_test_…`): it then looks at that app.
 
 ### 8. Try it with test accounts
 
 Against a staging API with `BILLING_MODE=live` and `BILLING_SANDBOX=on`, or against the live one with the testers' emails in
 `BILLING_SANDBOX_ALLOW`. "Me" is `GET /api/billing/me`.
+
+**The web's part, on your own computer**, with no deploy: the API with `BILLING_MODE=live`, `BILLING_SANDBOX=on` and the sandbox's
+`STRIPE_CHECK_KEY`, and `pnpm --filter @sepia/app web` with the sandbox's web key (`strp_sb_…`). RevenueCat's webhook does not reach
+it, and does not have to: the app has the API read RevenueCat after a purchase. A staging build of the web app takes a sandbox key
+only with `EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX=1`. Before anything else, buy one plan and look at three things:
+
+1. The checkout page says **"Sold through Link"** and adds tax for a New York address.
+2. `ops web-sales` says "No ordinary sale was found. The web may sell." within 10 minutes (or after `store-check`).
+3. Me says `people` and `period: yearly` rightly, and `managementUrl` is the portal's login link.
+
+Then make one product ineligible (a tax code for a physical good), buy it, and see the web close and the alert arrive. Put it back.
 
 | Do | App Store | Google Play | Web | Expected |
 |---|---|---|---|---|
@@ -566,16 +711,17 @@ Against a staging API with `BILLING_MODE=live` and `BILLING_SANDBOX=on`, or agai
 | Close the sheet | Cancel | Back | Close | Nothing is said |
 | Decline | Sandbox account settings: Allow Purchases & Renewals off | "Test card, always declines" | `4000 0000 0000 9995` | One sentence, the button is back, Me unchanged |
 | Wait for approval | [Enable Ask to Buy](https://developer.apple.com/documentation/storekit/testing-ask-to-buy-in-the-sandbox-environment) in the sandbox account's settings (iOS 27.2 or later) | "Slow test card, approves after a few minutes" | | "Waiting for approval". Close the app. Approved: the plan is there at the next start |
-| Add two people | "Add 2 people" | the same | in the portal | "Sepia Privacy for 3 people" at once, 3 seats |
+| Add two people | "Add 2 people" | the same | "Change it on your billing page", in the portal | "Sepia Privacy for 3 people" at once, 3 seats. Web: **one** subscription in Stripe, charged for the difference |
 | Take them off | "Change to one person" | the same | in the portal | It stays, "Changes to Sepia Privacy at the next renewal" (not shown for the web), then it does |
-| Cancel | Manage or cancel subscription | the same | the same | "Canceled. It stays on until …" |
+| Cancel | Manage or cancel subscription | the same | the same, and once at link.com | "Canceled. It stays on until …" (web: within two hours) |
 | Fail a renewal | Allow Purchases & Renewals off, after buying | switch the card to "always declines" | `4000 0000 0000 0341` | "A payment failed", an email, the plan on through the grace period, then "has ended" |
-| Refund | not in the sandbox: with the real purchase of step 9 | Play Console → Orders | Stripe, and cancel the subscription there too | Off at once, "Your plan was refunded" |
+| Refund | not in the sandbox: with the real purchase of step 9 | Play Console → Orders | Stripe, [as described](#refunds). Once also without canceling | Off, "Your plan was refunded". Without canceling: the alert after three hours |
 | Two accounts, one phone | sign out, sign in as another, Restore | the same | | The plan moves, the first account gets the email |
 | Reinstall | delete, install, sign in | the same | | The plan is there without Restore |
 
 Renewals are faster there: a year is an hour in Apple's sandbox and half an hour in Google's, and they stop by themselves after
-some renewals, which also tries the end. RevenueCat → Webhooks → "Send test event" answers 200 with `outcome: test`.
+some renewals, which also tries the end. A Stripe sandbox runs in real time, and RevenueCat does not follow Stripe's test clocks: a
+web renewal cannot be tried. RevenueCat → Webhooks → "Send test event" answers 200 with `outcome: test`.
 
 ### 9. The phone apps go to the stores, with the subscriptions
 
@@ -593,10 +739,15 @@ some renewals, which also tries the end. RevenueCat → Webhooks → "Send test 
 
 `BILLING_MODE=live` is on already since sign-ups opened. What is left is the web:
 
-1. Set the GitHub variable `REVENUECAT_WEB_KEY` and deploy. The web app's plan page and the site then sell, together. Not
+1. Steps 4 to 7 are done **in the live Stripe account**, and `store-check` with the live values says "Nothing wrong". The server has
+   `STRIPE_CHECK_KEY` (and `STRIPE_PRODUCTS`, if asked for) and was restarted.
+2. Read the parts of the terms, the privacy policy, the security, support and pricing pages that a build with
+   `PUBLIC_PLANS_FOR_SALE=true` adds, and let a lawyer read them. They name Link, sales tax and the statement.
+3. Set the GitHub variable `REVENUECAT_WEB_KEY` and deploy. The web app's plan page and the site then sell, together. Not
    before the iPhone app with its subscriptions is in the store ([3.1.3(b)](#what-each-app-may-show)).
-2. Buy one plan on the web with a real card, and refund it.
-3. **What people see that day.**
+4. Buy one plan on the web with a real card. The receipt comes from Link, `ops web-sales` finds no ordinary sale, and Stripe lists the
+   payment as a Managed Payments one. Then refund it [as described](#refunds).
+5. **What people see that day.**
    - *On a code*: nothing changes. The plan goes on, free, until its day. Buying takes over at once, and the page offers it.
    - *On the free audit*: "See plans" and prices where it said that plans cannot be bought yet. Nobody is charged by itself.
    - *Beta users of a service that still runs `BILLING_MODE=beta`* (not ours any more): they become free accounts at the
@@ -604,7 +755,7 @@ some renewals, which also tries the end. RevenueCat → Webhooks → "Send test 
      code (`codes create`), so that nothing stops.
    - *Old phone apps built without a store key*: they say that plans are not in this app yet. Raise `APP_MIN_VERSION_*` only
      if you want them gone.
-4. **Back**: remove the GitHub variable and deploy, and the web sells nothing. In the stores: remove the subscriptions from
+6. **Back**: remove the GitHub variable and deploy, and the web sells nothing. In the stores: remove the subscriptions from
    sale. Plans that were bought go on. Never go back to `BILLING_MODE=beta` with sign-ups open: every account would be paid,
    and the API refuses to start that way.
 
@@ -623,7 +774,10 @@ charging until it is cancelled there, and Sepia cannot cancel a store subscripti
 When the account has a subscription that is still renewing, `DELETE /api/account`:
 
 - returns `subscription` in its answer (`store`, `managementUrl`, `message`) so the app can show it, and
-- sends one last email to the login's address saying the subscription is not cancelled and where to cancel it.
+- sends one last email to the login's address saying the subscription is not cancelled and where to cancel it (on the web: link.com,
+  with the address used at the checkout, or the billing page).
+
+A web plan that was refunded and still renews counts as one that renews.
 
 The deletion itself is not held back by this. Before the delete screen, the app can read the same facts from
 `GET /api/billing/me` (`willRenew`, `source`, `managementUrl`) and warn first.

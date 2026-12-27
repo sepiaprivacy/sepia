@@ -28,6 +28,12 @@ export const WAITLIST = import.meta.env.PUBLIC_WAITLIST !== 'false'
  * With sign-ups open and this off, prices are shown, no button offers to sell one, and a code is the way to a plan.
  */
 export const FOR_SALE = !WAITLIST && import.meta.env.PUBLIC_PLANS_FOR_SALE === 'true'
+/**
+ * What a plan bought on our website goes through: Stripe's Managed Payments, whose name for people is Link. Said only while
+ * plans are for sale there (FOR_SALE), so nothing false is published before (docs/billing.md "Who sold it").
+ */
+export const LINK_TERMS = 'https://link.com/terms#sold-through-link-terms'
+export const LINK_HELP = 'https://support.link.com/topics/sold-through-link'
 /** Sign-ups are open and a plan comes from a code only. */
 export const BY_CODE = !WAITLIST && !FOR_SALE
 /** Nobody can buy a plan anywhere: not here, and there are no phone apps that sell one. */

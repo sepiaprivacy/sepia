@@ -2,7 +2,7 @@
 // The free audit and the one plan, on ink: the plan is printed on paper, with what each number of people costs a year.
 // Self-hosting is one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
 import { ADDED_PRICE, FEATURES, NO_EXTRAS, PLANS, SIZES, type PlanId, type PlanInfo } from '@sepia/brand'
-import { BY_CODE, cta, LETTERS_HELD, LETTERS_HELD_LINE, links, planCta } from '../lib/site'
+import { BY_CODE, cta, FOR_SALE, LETTERS_HELD, LETTERS_HELD_LINE, links, planCta } from '../lib/site'
 import GitHubMark from './GitHubMark.astro'
 
 const by = (id: PlanId) => {
@@ -50,7 +50,7 @@ const self = PLANS.find((p) => p.id === 'self')!
               </div>
             )}
           </div>
-          {p.id === 'sepia' && <p class="plan__fine">{NO_EXTRAS}</p>}
+          {p.id === 'sepia' && <p class="plan__fine">{NO_EXTRAS}{FOR_SALE && ' Sales tax is added where it applies.'}</p>}
           <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} {...cta('site-pricing', p.id)}>{planCta(p)}</a>
         </article>
       )

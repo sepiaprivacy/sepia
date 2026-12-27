@@ -2,7 +2,7 @@
 import Legal from '../layouts/Legal.astro'
 import { MODEL_PROVIDERS, packetSoon, PROCESSORS_BOUND } from '@sepia/brand'
 import { legal, operator } from '../lib/legal'
-import { NO_SALES, WAITLIST } from '../lib/site'
+import { FOR_SALE, NO_SALES, WAITLIST } from '../lib/site'
 const mail = `mailto:${legal.email}`
 const who = legal.entity || 'The company that operates Sepia Privacy'
 ---
@@ -63,6 +63,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li><strong>Our own email provider:</strong> what you write to us when you email support.</li>
   </ul>
   {PROCESSORS_BOUND && <p>Each of these companies is bound by contract to give your information the same protection as this policy does, and may use it only for this work.</p>}
+  {FOR_SALE && <p><strong>Link, a Stripe company, if you buy a plan on our website.</strong> Link sells the plan to you and charges your card. You give it your name, email address, billing address and payment details, and it knows which plan you bought: that its name is Sepia Privacy and for how many people. It uses these under <a href="https://stripe.com/privacy" target="_blank" rel="noopener noreferrer">its own privacy policy</a>, also for its own support, tax and fraud checks, and shares them with tax authorities. We and RevenueCat can see the order and those contact details in our Stripe account, but not your full card number. Nothing about brokers, listings or your requests goes to Link. If you ask Link to delete your data, it also cancels the plan.</p>}
   <p><strong>Your household.</strong> The owner and admins of a household see each member’s name and progress totals. Other members do not. Owners and admins can open the full profile only of a dependent they manage. Other adults’ letters, replies and details stay private to them.</p>
   <p><strong>Regulators.</strong> We do not send your information to a regulator. If you complain about a broker, you file the complaint yourself{packetSoon() ? '' : ', using the packet we prepare for you'}.</p>
   <p><strong>Legal and business reasons.</strong> We may disclose information when the law requires it, to protect people’s rights or safety, or to a successor if the business is reorganized or sold.</p>

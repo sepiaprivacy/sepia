@@ -17,6 +17,13 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   `seats_before_at`); no data is changed. The prices are proposed and in one file, `packages/core/src/plan.ts`. Store products
   and entitlements have new names: [docs/billing.md](docs/billing.md#sizes-products-and-entitlements). `FAMILY_BETA` now gives 5 seats,
   and `PEOPLE_SEARCH_NAMES_PER_YEAR` is 7 unless you set it.
+- **Plans can be sold on the web through Stripe Billing**, for a service you host for others, so that Stripe can be the seller and file
+  the US sales tax. Nothing is for sale until you set it up: [docs/billing.md](docs/billing.md#stripe) has the steps, for a sandbox first.
+  Stripe's own product ids are read from the new setting `STRIPE_PRODUCTS`. With the new `STRIPE_CHECK_KEY`, a restricted key that
+  can only read subscriptions, the API sees whether Stripe really sold each web subscription; one that it did not closes the web's
+  checkout and alerts you (`ops web-sales`). **The hosted service sells nothing on the web without that key.** The number of people on
+  a web plan is changed on Stripe's page and never by a second purchase. A refund that left the subscription running is
+  reported to you. A web build refuses a Stripe sandbox key unless `EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX=1`.
 - **One limit on AI work for everybody on a plan**, for a service you host for others. It is a person's own caps ($25 in 12 months, $3
   in 30 days) and $15 and $1.80 more for each person added, shared, and a part is kept for each of them. New settings:
   `SPEND_CAP_ADDED_YEAR_USD`, `SPEND_CAP_ADDED_MONTH_USD`. New column `spend.payer_key` (added by itself at the next start; no

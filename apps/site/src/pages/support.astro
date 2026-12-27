@@ -3,7 +3,7 @@
 // easy way to contact you" (https://developer.apple.com/app-store/review/guidelines/#developer-information).
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
-import { REPO_URL } from '../lib/site'
+import { FOR_SALE, REPO_URL } from '../lib/site'
 import { legal } from '../lib/legal'
 
 const mail = `mailto:${legal.email}`
@@ -25,7 +25,7 @@ const mail = `mailto:${legal.email}`
       <p>Settings in the app has three steps: pause the agent, withdraw your authorization, or delete the account. Pausing stops everything that would be sent. Requests already with a broker cannot be recalled.</p>
 
       <h2>Cancel a plan</h2>
-      <p>Cancel it where you bought it: in the App Store, in Google Play, or under Settings, Your plan, on the web. It stays on until the time you paid for ends. Deleting the app does not cancel a plan.</p>
+      <p>Cancel it where you bought it: in the App Store, in Google Play, or under Settings, Your plan, on the web.{FOR_SALE && ' A plan bought on our website was sold through Link: you can also cancel it at link.com, with the email address you used at checkout. That is the LINK.COM* on your card statement.'} It stays on until the time you paid for ends. Deleting the app does not cancel a plan.</p>
 
       <h2>Delete my account</h2>
       <p>In the app, in a browser or by email: <a href="/delete-account">how to delete your account</a>, what goes with it, and what is kept.</p>
