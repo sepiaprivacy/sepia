@@ -69,6 +69,12 @@ export const keyboardTop = (dump) => {
   return tops.length ? Math.min(...tops) : null
 }
 
+/**
+ * Is the keyboard on the screen, from `dumpsys input_method`? With a hardware keyboard, which emulators have, Android can
+ * call it shown while only the black strip with the three buttons is drawn: that is not a keyboard, and proves nothing.
+ */
+export const keyboardShown = (dump) => /mInputShown=true/.test(dump) && !/mIsInputViewShown=false/.test(dump)
+
 /** The app in front, from `dumpsys activity activities`. */
 export const appInFront = (dump) => dump.match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[=:]\s*ActivityRecord\{\S+ \S+ ([\w.]+)\//)?.[1] ?? null
 
@@ -106,7 +112,7 @@ export class Phone {
       }
     }
   }
-  async look(words, { seconds = 40, scroll = false, ...how } = {}) {
+  async look(words, { scroll = false, seconds = scroll ? 90 : 40, ...how } = {}) {
     const until = Date.now() + seconds * 1000
     let before = ''
     let down = true
@@ -137,10 +143,16 @@ export class Phone {
     return { w, h }
   }
   async scroll(down = true) {
-    const { w, h } = this.size()
+    const { w } = this.size()
+    const h = this.bottom() // a finger on the keyboard scrolls nothing
     const [from, to] = down ? [0.62, 0.32] : [0.32, 0.62]
     this.sh(`input swipe ${w >> 1} ${Math.round(h * from)} ${w >> 1} ${Math.round(h * to)} 400`)
     await sleep(700)
+  }
+  /** Where what a person can see and press ends: at the keyboard, or at the foot of the screen. */
+  bottom() {
+    const { h } = this.size()
+    return this.keyboardOpen() ? (keyboardTop(this.sh('dumpsys window InputMethod')) ?? h * 0.6) : h
   }
   /**
    * Presses it once it stands still: a page that slides in moves under the finger. uiautomator also lists what is behind
@@ -155,7 +167,7 @@ export class Phone {
       if (again && again.top === v.top && again.left === v.left && again.enabled) break
       v = again ?? (await this.look(words, how))
     }
-    const top = this.keyboardOpen() ? (keyboardTop(this.sh('dumpsys window InputMethod')) ?? this.size().h * 0.6) : Infinity
+    const top = this.keyboardOpen() ? this.bottom() : Infinity
     if (aboveKeyboard && top === Infinity) throw new Error(`The keyboard is closed, so "${words}" proves nothing`)
     if ((v.top + v.bottom) / 2 > top) {
       if (aboveKeyboard) throw new Error(`The keyboard covers "${words}" (the keyboard starts at ${top}, it is at ${v.top} to ${v.bottom})`)
@@ -166,17 +178,22 @@ export class Phone {
     console.log(`  taps "${words}"`)
   }
   async type(label, text, how = {}) {
-    const read = async () => findView(await this.screen(), label, { field: true })?.text
+    const read = async () => findView(await this.screen(), label, { field: true })
     await this.tap(label, { ...how, field: true })
     await this.keyboard(true)
     this.sh(`input text ${typed(text)}`)
     let got
-    for (let i = 0; i < 10; i++) if ((got = await read()) === text) break
-    if (got !== text) throw new Error(`Typed "${text}" into "${label}" and it says "${got}"`)
+    for (let i = 0; i < 10; i++) if ((got = await read())?.text === text) break
+    if (got?.text !== text) throw new Error(`Typed "${text}" into "${label}" and it says "${got?.text}"`)
+    writeFileSync(join(this.shots, 'keyboard.txt'), `${this.sh('dumpsys window InputMethod')}\n${this.sh('dumpsys input_method')}`)
+    // Somebody who types must see what they type.
+    await this.keyboard(true)
+    const top = this.bottom()
+    if (got.bottom > top) throw new Error(`The keyboard covers the field "${label}" (the keyboard starts at ${top}, it is at ${got.top} to ${got.bottom})`)
     console.log(`  types into "${label}"`)
   }
   keyboardOpen() {
-    return /mInputShown=true/.test(this.sh('dumpsys input_method'))
+    return keyboardShown(this.sh('dumpsys input_method'))
   }
   async keyboard(open) {
     for (let i = 0; i < 20; i++) {
@@ -306,16 +323,16 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
 
   step('Emails, details, signature')
   await phone.tap(`List ${email}`)
-  await phone.see('Leave out of letters')
+  await phone.see('Leave out of letters', { scroll: true })
   phone.shot('emails')
   await phone.tap('Continue')
   await phone.type('Birth year', '1985', { scroll: true })
   await phone.hideKeyboard()
   await phone.tap('Save and continue', { scroll: true })
   await phone.see('Let your agent act for you.')
-  await phone.type('Type your full legal name to sign', NAME, { scroll: true })
+  await phone.type('Type your full legal name to sign', NAME, { scroll: true, seconds: 120 }) // under a long text
   phone.shot('sign-keyboard')
-  await phone.tap('I have read this authorization and I sign it electronically.', { scroll: true })
+  await phone.tap('I have read this authorization and I sign it electronically.', { starts: true, scroll: true })
   await phone.tap('Sign authorization')
 
   step('First letters')
@@ -414,6 +431,8 @@ async function main() {
   const phone = new Phone(values.shots)
   // A slow emulator's own dialogs ("System UI isn't responding") would cover the app.
   phone.sh('settings put global hide_error_dialogs 1')
+  // An emulator has a hardware keyboard, and Android then keeps the one on the screen away: "Use on-screen keyboard".
+  phone.sh('settings put secure show_ime_with_hard_keyboard 1')
   // What Android does by itself once the domain names this app's key (docs/deploy.md); the key of a test build it never will.
   phone.sh(`pm set-app-links-user-selection --user 0 --package ${APP} true app.sepiaprivacy.com`)
   await phone.navigation('threebutton')

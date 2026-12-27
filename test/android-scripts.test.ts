@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
-import { appInFront, findView, keyboardTop, parseScreen, Phone, linkFrom, strangersFreeze, typed } from '../apps/app/scripts/android-flow.mjs'
+import { appInFront, findView, keyboardShown, keyboardTop, parseScreen, Phone, linkFrom, strangersFreeze, typed } from '../apps/app/scripts/android-flow.mjs'
 import { loadAlignments, parseTree, PLAY, problems } from '../apps/app/scripts/check-apk.mjs'
 
 const permissions = JSON.parse(readFileSync(join(import.meta.dirname, '../apps/app/scripts/android-permissions.json'), 'utf8')) as Record<string, string>
@@ -45,6 +45,12 @@ describe('what is on the screen', () => {
     expect(appInFront('    mResumedActivity: ActivityRecord{1f2e u0 com.android.launcher3/.uioverrides.QuickstepLauncher t2}')).toBe('com.android.launcher3')
     expect(keyboardTop('    touchable region=SkRegion((0,1517,1080,2400))')).toBe(1517)
     expect(keyboardTop('nothing')).toBeNull()
+  })
+
+  it('takes a keyboard for one only when its keys are drawn, not the strip a hardware keyboard leaves', () => {
+    expect(keyboardShown('  mInputShown=true\n  mIsInputViewShown=true')).toBe(true)
+    expect(keyboardShown('  mInputShown=true\n  mIsInputViewShown=false')).toBe(false)
+    expect(keyboardShown('  mInputShown=false')).toBe(false)
   })
 })
 
@@ -95,6 +101,22 @@ esac
     writeFileSync(keyboard, 'false')
     at(1300)
     await expect(phone.tap('Continue', { aboveKeyboard: true })).rejects.toThrow('proves nothing')
+  })
+
+  it('types only into a field that stays in sight', async () => {
+    writeFileSync(keyboard, 'true')
+    const field = (top: number) => writeFileSync(join(dir, 'screen'), screen(node({ 'content-desc': 'Email', text: 'a@example.com', class: 'android.widget.EditText', clickable: 'true', bounds: `[40,${top}][1040,${top + 140}]` })))
+    field(1300)
+    await phone.type('Email', 'a@example.com')
+    expect(said()).toContain("input text 'a@example.com'")
+    field(1400) // its middle can be pressed, its lower edge is behind the keyboard
+    await expect(phone.type('Email', 'a@example.com')).rejects.toThrow('The keyboard covers the field "Email"')
+  })
+
+  it('scrolls on the page, not on the keyboard', async () => {
+    writeFileSync(keyboard, 'true')
+    await phone.scroll()
+    expect(said()).toContain('input swipe 540 930 540 480 400')
   })
 
   it('says what it did not find', async () => {
