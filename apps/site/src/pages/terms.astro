@@ -2,7 +2,7 @@
 import Legal from '../layouts/Legal.astro'
 import { optOutsSoon, packetSoon, PHONE_APPS, TESTING } from '@sepia/brand'
 import { legal, operator } from '../lib/legal'
-import { NO_SALES, links } from '../lib/site'
+import { FOR_SALE, LINK_HELP, LINK_TERMS, NO_SALES, links } from '../lib/site'
 const mail = `mailto:${legal.email}`
 ---
 
@@ -17,7 +17,7 @@ const mail = `mailto:${legal.email}`
     <li><strong>We are not a law firm.</strong> We do not give legal advice, and using Sepia does not create an attorney-client relationship. Our letters are standard requests made on your instructions.</li>
     <li><strong>We do not control brokers.</strong> A broker may refuse, delay, fail to find you, or publish your information again. Some information, such as public records and news, may be exempt from deletion. We do not promise that any broker deletes your information.</li>
     <li><strong>The law differs by place.</strong> Our letters name a privacy law only where we have one on file for where you live. Elsewhere they are polite requests that a broker may decline. What a law requires of a particular broker is a legal question we do not answer.</li>
-    <li><strong>AI work has a limit per person.</strong> If your account reaches it, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.</li>
+    <li><strong>AI work has a limit per person.</strong> The people on one plan also share a limit, which grows with each person added, so there can be less AI work for each of them than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.</li>
     <li><strong>We cannot find everything.</strong> Coverage changes, searches can miss listings, and automated matching can make mistakes. Please check anything the app asks you to confirm.</li>
     <li><strong>We do not prevent every harm.</strong> Sepia reduces exposure. It does not guarantee protection from identity theft, fraud, stalking or harassment, and it is not an emergency service. If you are in danger, contact your local emergency number.</li>
   </ul>
@@ -30,18 +30,20 @@ const mail = `mailto:${legal.email}`
   <p>You allow us to share the details needed for a request with the companies we contact, to receive and answer their replies at your Sepia mailbox, and to complete their forms and verification steps.</p>
   <p>You can withdraw your authorization at any time in Settings, or by emailing us. Pausing the agent in Settings stops all sending at once. After you withdraw we stop new requests, but we cannot recall those already sent.</p>
 
-  <h2>5. Families and dependents</h2>
-  <p>Each adult in a household uses their own account and signs their own authorization. You may add a dependent only if you are their parent or legal guardian, or are legally authorized to act for them. You confirm that is true whenever you add one, and you must tell us if it changes. The household owner is responsible for the plan and can remove members.</p>
+  <h2>5. People you add</h2>
+  <p>A household is what we call the people on one plan. They do not have to live together or be related. Each adult in a household uses their own account and signs their own authorization. You may add a dependent only if you are their parent or legal guardian, or are legally authorized to act for them. You confirm that is true whenever you add one, and you must tell us if it changes. The household owner is responsible for the plan and can remove members. If the plan covers fewer people than are in the household, it covers the owner first and then the others in the order they were added. For the rest we send nothing new until there is a place for them; we do not delete their information because of it. In any 12 months a plan covers its number of people and one replacement.</p>
 
   <h2>6. Plans, renewal and cancellation</h2>
   <ul>
-    <li><strong>Prices.</strong> {NO_SALES && 'Plans cannot be bought yet; what follows about buying applies once they can. '}Current plans are on our <a href="/pricing">pricing page</a>. The price, billing period and any tax are shown before you buy. If we offer paid features free during a beta, we will ask before charging you.</li>
+    <li><strong>Prices.</strong> {NO_SALES && 'Plans cannot be bought yet; what follows about buying applies once they can. '}The current price is on our <a href="/pricing">pricing page</a>. It depends on how many people the plan covers. There is no charge per letter or per removal. The price, billing period and any tax are shown before you buy. If we offer paid features free during a beta, we will ask before charging you.</li>
+    {FOR_SALE && <li><strong>Plans bought on our website.</strong> These are sold through Link, a Stripe company. Link charges your card, adds sales tax where it applies, and sends the receipt and the notices about renewals. You see the total with tax before you confirm. Your card statement shows LINK.COM* followed by our name. Link’s <a href={LINK_TERMS} target="_blank" rel="noopener noreferrer">Sold Through Link terms</a> apply to that purchase, beside these terms. We provide the service itself and answer for it.</li>}
     <li><strong>Access codes.</strong> A code turns on a plan free, for a set time. The app shows the plan and its last day. It does not renew and nothing is charged. A code works once per person. We may end a plan from a code early if the code was shared or used against these terms, and we will tell you when we do. After it ends, the free audit stays, and nothing already done is undone.</li>
-    <li><strong>Automatic renewal.</strong> Plans you buy are billed yearly and renew automatically each year at the then-current price, and your payment method is charged until you cancel.</li>
-    <li><strong>How to cancel.</strong> Cancel at any time from Manage subscription in the app, or in the App Store or Google Play if you bought there. If you have trouble, email us and we will help. To avoid the next charge, cancel before the renewal date; Apple asks for at least 24 hours. You keep the plan until the end of the period you paid for.</li>
-    <li><strong>Refunds.</strong> Apple and Google decide refunds for purchases made in their stores. For a plan bought on our website, email us within 14 days of buying it and we refund the full price, for any reason. The plan ends when we refund it. After 14 days we do not refund a plan, except where the law gives you that right, and you keep it until the end of the period you paid for.</li>
+    <li><strong>Automatic renewal.</strong> A plan you buy is billed yearly and renews automatically each year at the same price for the same number of people, unless we told you about a new price first (see “Price changes”). Your payment method is charged until you cancel.</li>
+    <li><strong>Changing the number of people.</strong> People you add are covered at once, and you are shown what you are charged before you confirm. Covering fewer people starts at the next renewal.</li>
+    <li><strong>How to cancel.</strong> Cancel at any time from Manage subscription in the app, or in the App Store or Google Play if you bought there.{FOR_SALE && ' A plan bought on our website can also be canceled at link.com, with the email address you used at checkout.'} If you have trouble, email us and we will help. To avoid the next charge, cancel before the renewal date; Apple asks for at least 24 hours. You keep the plan until the end of the period you paid for.</li>
+    <li><strong>Refunds.</strong> Apple and Google decide refunds for purchases made in their stores. For a plan bought on our website, email us within 14 days of buying it and we refund the full price, for any reason. The plan ends when we refund it. For somebody you add later, the 14 days run from the day you added them, and we refund what you were charged for that. The plan then goes on for the others until the end of the year you paid for, and does not renew by itself. After 14 days we do not refund a plan, except where the law gives you that right, and you keep it until the end of the period you paid for.{FOR_SALE && <> For a plan bought on our website you can also ask <a href={LINK_HELP} target="_blank" rel="noopener noreferrer">Link’s support</a>. In some cases Link refunds a purchase within 60 days of it by its own rules, and the plan ends then too.</>}</li>
     <li><strong>Price changes.</strong> We will tell you before a new price applies to your renewal, and ask for your agreement where required, so you can cancel first.</li>
-    <li><strong>Deleting your account does not cancel a subscription.</strong> Cancel it first where you bought it.</li>
+    <li><strong>Deleting your account does not cancel a subscription.</strong> Cancel it first where you bought it.{FOR_SALE && ' If you ask Link to delete your data, Link cancels a plan you bought on our website.'}</li>
   </ul>
 
   <h2>7. Using Sepia fairly</h2>

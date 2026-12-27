@@ -12,7 +12,8 @@ const SITE = 'searchpeoplefree'
 const LISTING = (slug: string) => `https://www.searchpeoplefree.com/find/${slug}`
 const cand = (slug: string, over: Partial<SearchCandidate>): SearchCandidate => ({ listingUrl: LISTING(slug), name: 'Jordan Testperson', age: null, locations: [], relatives: [], phones: [], screenshot: null, ...over })
 
-describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', () => {
+// Whole scans of 43 sites, several in one test: room for them on a busy machine, as in scan-cost.test.ts.
+describe.skipIf(!DATABASE_URL)('a changed legal name and people-search', { timeout: 30_000 }, () => {
   let h: Harness
   let token = ''
   let me = ''

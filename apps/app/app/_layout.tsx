@@ -33,7 +33,7 @@ void SplashScreen.preventAutoHideAsync().catch(() => {})
 clearExports()
 
 /** Pages that belong to the signed-in app: on wide screens they share the navigation rail. */
-const IN_APP = new Set(['(tabs)', 'request', 'people-search', 'your-information', 'task', 'mailbox', 'message', 'authorization', 'edit-profile', 'plan', 'help', 'family', 'delete-account'])
+const IN_APP = new Set(['(tabs)', 'request', 'people-search', 'your-information', 'task', 'mailbox', 'message', 'authorization', 'edit-profile', 'plan', 'help', 'people', 'delete-account', 'activity', 'update', 'report'])
 /** Pages opened from another one: a way back over them. */
 const backTo = (title: string) => ({ headerShown: true, title, header: (p: { options: { title?: string; headerShadowVisible?: boolean } }) => <BackBar title={p.options.title} past={p.options.headerShadowVisible === true} /> })
 
@@ -70,7 +70,7 @@ function Navigator() {
             <Stack.Screen name="invite" options={{ animation: 'fade', title: 'Invite' }} />
             <Stack.Screen name="onboarding" options={{ animation: 'fade', gestureEnabled: false }} />
             <Stack.Screen name="pricing" options={{ animation: 'fade', title: 'Pricing' }} />
-            <Stack.Screen name="family" options={back('Family', 'slide_from_right')} />
+            <Stack.Screen name="people" options={back('People', 'slide_from_right')} />
             <Stack.Screen name="delete-account" options={back('Delete', 'slide_from_bottom')} />
             <Stack.Screen name="goodbye" options={{ animation: 'fade', gestureEnabled: false }} />
             <Stack.Screen name="auth/callback" options={{ animation: 'fade' }} />
@@ -82,6 +82,9 @@ function Navigator() {
             <Stack.Screen name="task/[id]" options={back('Needs you')} />
             <Stack.Screen name="mailbox" options={back('Mailbox')} />
             <Stack.Screen name="message/[id]" options={back('Message')} />
+            <Stack.Screen name="activity" options={back('Every step')} />
+            <Stack.Screen name="update/[id]" options={back('Message')} />
+            <Stack.Screen name="report/[kind]" options={back('Report')} />
             <Stack.Screen name="authorization" options={back('Authorization')} />
             <Stack.Screen name="edit-profile" options={back('Edit details')} />
             <Stack.Screen name="plan" options={back('Plan', 'slide_from_right')} />
@@ -111,8 +114,8 @@ function AlertTaps() {
   useEffect(() => {
     if (!last || !known) return
     Notifications.clearLastNotificationResponse()
-    const data = last.notification.request.content.data
-    const path = alertPath(data)
+    const { data, body } = last.notification.request.content
+    const path = alertPath(data, body)
     void (async () => {
       const mine = manageable.map((m) => (m.isMe ? null : m.profileId))
       if (path.startsWith('/task/') && mine.some((id) => id !== activeId)) {

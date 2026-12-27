@@ -2,7 +2,7 @@
 import Legal from '../layouts/Legal.astro'
 import { MODEL_PROVIDERS, packetSoon, PROCESSORS_BOUND } from '@sepia/brand'
 import { legal, operator } from '../lib/legal'
-import { NO_SALES, WAITLIST } from '../lib/site'
+import { FOR_SALE, NO_SALES, WAITLIST } from '../lib/site'
 const mail = `mailto:${legal.email}`
 const who = legal.entity || 'The company that operates Sepia Privacy'
 ---
@@ -29,7 +29,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li><strong>Search results:</strong> people-search listings that may be about you, with screenshots. These can show your age, addresses, phone numbers and relatives, and may include other people with a similar name.</li>
     <li><strong>Household details:</strong> the household’s name, its members and their roles, and the email addresses of people you invite.</li>
     <li><strong>Plan details:</strong> your plan, billing period, status and where you bought it, or that an access code gave it and until when. {NO_SALES ? 'Plans cannot be bought yet, so we ask for no card. Once they can, card' : 'Card'} details go to the payment provider; we do not receive your full card number.</li>
-    <li><strong>Technical details:</strong> for each sign-in session, the browser or device type and the network part of the IP address (not the full address); a notification token if you turn notifications on; and service logs used to keep Sepia working and secure.</li>
+    <li><strong>Technical details:</strong> for each sign-in session, the browser or device type and the network part of the IP address (not the full address); a notification token if you turn notifications on; your time zone, so our emails come in your morning; and service logs used to keep Sepia working and secure.</li>
     <li><strong>Messages to us:</strong> what you send when you contact support.</li>
   </ul>
   <p>Most of this comes from you. The rest comes from data brokers, people-search sites, your payment or app store provider, Google if you use it to sign in, and the person who manages your household or profile.</p>
@@ -55,14 +55,15 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
   <p><strong>Providers that run the service for us,</strong> what each one receives, and why:</p>
   <ul>
     <li><strong>OpenRouter, and the AI model providers it routes to:</strong> what section 4 lists, so the agent can read replies, search sites and fill forms. Every request asks OpenRouter to use only providers that do not collect it for training and that keep no copy of it. When none qualifies, nothing is sent. {MODEL_PROVIDERS.length ? `The model providers are ${new Intl.ListFormat('en-US').format(MODEL_PROVIDERS)}.` : 'We name no fixed list of model providers yet.'}{!PROCESSORS_BOUND && ' They handle it under their own terms, and we cannot promise how long a provider keeps a request.'}</li>
-    <li><strong>Postmark:</strong> every email we send, with its content. That is the letters to brokers (your name, city and the email addresses in them) and the emails to you (sign-in links, confirmations, invitations).</li>
+    <li><strong>Postmark:</strong> every email we send, with its content. That is the letters to brokers (your name, city and the email addresses in them) and the emails to you (sign-in links, confirmations, invitations, and updates that count what was done for you).</li>
     <li><strong>Amazon Web Services:</strong> hosting, the database, file storage, backups, receiving email at your Sepia mailbox, and the remote browser that opens broker and people-search sites. Everything we store is on its servers.</li>
     <li><strong>RevenueCat, with Stripe on the web and Apple or Google in their stores:</strong> subscriptions. {NO_SALES && 'Not in use yet, because plans cannot be bought. Once they can: '}{NO_SALES ? 'we' : 'We'} give RevenueCat a random account id, not your name or email. The payment company you pay gets your payment details directly from you.</li>
-    <li><strong>Expo, with Apple and Google:</strong> phone notifications, if you turn them on. A notification carries one fixed line saying something needs you, and ids the app uses to open the right card. Never what the card says.</li>
+    <li><strong>Expo, with Apple and Google:</strong> phone notifications, if you turn them on. A notification carries one fixed line, saying that something needs you or that there is a result to see, and at most an id the app uses to open the right card. Never what the card says, or what the result is.</li>
     <li><strong>Google:</strong> sign-in, if you choose it.</li>
     <li><strong>Our own email provider:</strong> what you write to us when you email support.</li>
   </ul>
   {PROCESSORS_BOUND && <p>Each of these companies is bound by contract to give your information the same protection as this policy does, and may use it only for this work.</p>}
+  {FOR_SALE && <p><strong>Link, a Stripe company, if you buy a plan on our website.</strong> Link sells the plan to you and charges your card. You give it your name, email address, billing address and payment details, and it knows which plan you bought: that its name is Sepia Privacy and for how many people. It uses these under <a href="https://stripe.com/privacy" target="_blank" rel="noopener noreferrer">its own privacy policy</a>, also for its own support, tax and fraud checks, and shares them with tax authorities. We and RevenueCat can see the order and those contact details in our Stripe account, but not your full card number. Nothing about brokers, listings or your requests goes to Link. If you ask Link to delete your data, it also cancels the plan.</p>}
   <p><strong>Your household.</strong> The owner and admins of a household see each member’s name and progress totals. Other members do not. Owners and admins can open the full profile only of a dependent they manage. Other adults’ letters, replies and details stay private to them.</p>
   <p><strong>Regulators.</strong> We do not send your information to a regulator. If you complain about a broker, you file the complaint yourself{packetSoon() ? '' : ', using the packet we prepare for you'}.</p>
   <p><strong>Legal and business reasons.</strong> We may disclose information when the law requires it, to protect people’s rights or safety, or to a successor if the business is reorganized or sold.</p>

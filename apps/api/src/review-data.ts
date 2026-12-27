@@ -10,7 +10,6 @@ import { DAY, law, letter, newRef, newRequest, type LetterKind, type Profile, ty
 import { createCipher, createStore } from '@sepia/db'
 import { randomCode } from './access-codes.ts'
 import { AUTHORIZATION_VERSION, authorizationText, sha256 } from './authorization.ts'
-import { FAMILY_SEATS } from './billing.ts'
 import { REVIEW_BROKERS, REVIEW_SITES } from './review-fixtures.ts'
 import { newReviewDependent, newReviewLogin, newReviewMailbox } from './review-ids.ts'
 import type { Deps } from './wiring.ts'
@@ -18,6 +17,8 @@ import type { Deps } from './wiring.ts'
 const HOUR = 3_600_000
 /** The plan is a free one from a code, as real accounts have it; a reviewer can still buy one over it. */
 const PLAN_DAYS = 90
+/** Room for one more than the two who are there, so a reviewer can add somebody, and buy a bigger or a smaller plan. */
+const PLAN_PEOPLE = 3
 
 const ADULT = { legalName: 'Jordan Kim', city: 'Oakland', region: 'CA', email: 'jordan.kim@example.com', birthYear: 1991 }
 const CHILD = { legalName: 'Maya Kim', city: 'Oakland', region: 'CA' }
@@ -101,7 +102,7 @@ export async function buildReviewAccount(deps: Deps, email: string): Promise<str
 
     clock = start
     const code = randomCode()
-    await store.createAccessCode({ code, label: 'store review', plan: 'family', days: PLAN_DAYS, maxUses: 1, redeemUntil: start + DAY })
+    await store.createAccessCode({ code, label: 'store review', plan: 'sepia', people: PLAN_PEOPLE, days: PLAN_DAYS, maxUses: 1, redeemUntil: start + DAY })
     await store.redeemAccessCode({ code, userId: id, email })
 
     at(44)
@@ -111,7 +112,7 @@ export async function buildReviewAccount(deps: Deps, email: string): Promise<str
 
     at(25)
     const child = newReviewDependent()
-    const household = await store.createHousehold({ name: 'Kim family', plan: 'family', seats: FAMILY_SEATS, ownerProfileId: id })
+    const household = await store.createHousehold({ name: 'The Kim household', plan: 'sepia', seats: PLAN_PEOPLE, ownerProfileId: id })
     await store.addDependent({ householdId: household.id, profileId: child, relationship: 'child', createdBy: id })
     await store.ensureCustomer(child)
     await store.saveAttestation({ profileId: child, byUserId: id, relationship: 'child', version: ATTESTATION_VERSION, text: ATTESTATION_TEXT.child, ip: null, at: clock })
@@ -214,7 +215,7 @@ export async function buildReviewAccount(deps: Deps, email: string): Promise<str
       if (gone === null) continue
       at(gone)
       await store.setListingStatus(profileId, id, 'removed')
-      await store.addEvent(profileId, { actor: 'agent', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone. Sepia read the page to check` })
+      await store.addEvent(profileId, { actor: 'agent', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone. Sepia read the page to check`, data: { listingId: id, siteId: site.id } })
     }
     const latest = await run(3, 'scheduled')
     const asked = await listing(3, latest, { slug: 'jordan-kim-fresno', age: age + 1, city: 'Fresno, CA', verdict: 'possible', score: 55, reasons: ['Name matches.', 'Lists a city you lived in before (Fresno, CA).'] })

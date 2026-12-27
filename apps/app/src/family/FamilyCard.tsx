@@ -10,19 +10,19 @@ export function FamilyCard() {
   if (!household) return null
   const people = household.members.filter((m) => m.status === 'active')
   return (
-    <Section title={household.name} note={householdLine(household.members)} right={<ArrowLink label="Manage" accessibilityLabel="Manage family" onPress={() => router.push('/family')} />}>
+    <Section title={household.name} note={householdLine(household.members)} right={<ArrowLink label="Manage" accessibilityLabel="Manage people" onPress={() => router.push('/people')} />}>
       <Rows>
         {people.map((m, i) => {
           const t = m.totals
-          const state = t && t.contacted ? `${nf(t.removed)} removed · ${pct(t.removed, t.contacted)}%` : m.onboardingStep && m.onboardingStep !== 'done' ? 'Setting up' : t ? 'Starting soon' : 'Private'
+          const state = m.covered === false ? 'No place' : t && t.contacted ? `${nf(t.removed)} removed · ${pct(t.removed, t.contacted)}%` : m.onboardingStep && m.onboardingStep !== 'done' ? 'Setting up' : t ? 'Starting soon' : 'Private'
           return (
             <Row
               key={m.profileId}
               label={m.isMe ? 'You' : (m.name ?? 'Setting up')}
               detail={t && t.needsYou && m.canManage ? `${t.needsYou} ${t.needsYou === 1 ? 'needs' : 'need'} you` : undefined}
               value={state}
-              accessibilityLabel={`${m.isMe ? 'You' : (m.name ?? 'Member')}${t ? `, ${t.removed} of ${t.contacted} removed` : ''}. Open family`}
-              onPress={() => router.push('/family')}
+              accessibilityLabel={`${m.isMe ? 'You' : (m.name ?? 'Member')}${t ? `, ${t.removed} of ${t.contacted} removed` : ''}. Open people`}
+              onPress={() => router.push('/people')}
               last={i === people.length - 1}
             />
           )

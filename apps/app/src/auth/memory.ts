@@ -1,11 +1,13 @@
 // Small per-device memories around sign-in: whether this device has signed in before (send returning visitors to
 // /sign-in instead of /register), where to go after the magic-link round trip, and why they came (?intent=).
 
+import { MAX_PEOPLE } from '@sepia/core'
 import { kv } from '../lib/storage'
 
 const HAS_ACCOUNT = 'sepia.hasAccount'
 const RETURN_TO = 'sepia.returnTo'
 const INTENT = 'sepia.intent'
+const PEOPLE = 'sepia.people'
 const SIGNUP_CONSENT = 'sepia.signupProductUpdates'
 const CODE = 'sepia.accessCode'
 const LINK_ASKED = 'sepia.linkAsked'
@@ -14,7 +16,8 @@ const LINK_WORKS_MS = 15 * 60_000
 /** A code nobody came back to use is forgotten: it does not belong on a shared computer for ever. */
 const CODE_KEPT_MS = 7 * 86_400_000
 
-export type Intent = 'audit' | 'protect' | 'family'
+/** `people`: more than one person. Links and devices from before say `family` for it. */
+export type Intent = 'audit' | 'protect' | 'people'
 
 /** An access code on its way through sign-in. It stays on this device: never in a link we send, a log or an address. */
 export interface PendingCode {
@@ -56,6 +59,7 @@ export const memory = {
   async forgetAccount() {
     await kv.remove(HAS_ACCOUNT)
     await kv.remove(INTENT)
+    await kv.remove(PEOPLE)
     await kv.remove(RETURN_TO)
   },
   /** Only in-app paths ("/invite?token=…"), never full URLs. */
@@ -91,6 +95,14 @@ export const memory = {
   },
   async setIntent(intent: Intent | null) {
     if (intent) await kv.set(INTENT, intent)
+  },
+  /** For how many people a plan was looked at before signing up, so that the plan step starts there. */
+  async setPeople(people: number | null) {
+    if (people) await kv.set(PEOPLE, people)
+    else await kv.remove(PEOPLE)
+  },
+  async people(): Promise<number | null> {
+    return parsePeople(await kv.get<number>(PEOPLE))
   },
   /**
    * The "product updates" box on /register, kept across the magic-link round trip (the account does not exist until
@@ -134,8 +146,7 @@ export const memory = {
     return { code: v.code, use: v.use === true, ...(typeof v.error === 'string' ? { error: v.error } : {}) }
   },
   async intent(): Promise<Intent | null> {
-    const v = await kv.get<string>(INTENT)
-    return v === 'audit' || v === 'protect' || v === 'family' ? v : null
+    return parseIntent(await kv.get<string>(INTENT))
   },
 }
 
@@ -156,5 +167,11 @@ export function isSafePath(path: string): boolean {
 }
 
 export function parseIntent(v: unknown): Intent | null {
-  return v === 'audit' || v === 'protect' || v === 'family' ? v : null
+  return v === 'audit' || v === 'protect' || v === 'people' ? v : v === 'family' ? 'people' : null
+}
+
+/** A number of people one plan can cover, from an address or this device. */
+export function parsePeople(v: unknown): number | null {
+  const n = Number(v)
+  return Number.isInteger(n) && n >= 1 && n <= MAX_PEOPLE ? n : null
 }

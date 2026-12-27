@@ -63,6 +63,10 @@ services:
       APP_URL: https://${APP_HOST}
       HOST: 0.0.0.0
       PORT: "8787"
+      # What each person added to a plan adds to the limit on AI work its people share, in model dollars: any 30 days, any
+      # 365 days (docs/costs.md "People on one plan share one limit"). The other caps are read from .env as they are.
+      SPEND_CAP_ADDED_MONTH_USD: ${SPEND_CAP_ADDED_MONTH_USD:-11}
+      SPEND_CAP_ADDED_YEAR_USD: ${SPEND_CAP_ADDED_YEAR_USD:-35}
       # The API reads most of .env, but never the backup job's secrets: blanked here, so a break-in through the API
       # cannot read or decrypt a database dump.
       BACKUP_PASSPHRASE: ""

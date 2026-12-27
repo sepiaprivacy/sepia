@@ -161,7 +161,7 @@ export default function PeopleSearchScreen() {
 
               {goneSites.length ? (
                 <View>
-                  <SectionTitle title="Gone" note="Asked to remove it, and its page no longer shows the listing. Each scan checks again." />
+                  <SectionTitle title="Gone" note="Asked to remove it, and its page no longer shows the listing. Later scans look again, in turns." />
                   {goneSites.map((s) => (
                     <Site key={s.siteId} site={s} onAdd={setAdding} />
                   ))}

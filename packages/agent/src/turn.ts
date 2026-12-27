@@ -2,9 +2,9 @@
 // sees it, and applying a classified reply. Nothing here asks a model.
 
 import type { BrowserClient, InboundMail, MailDriver, Store, Task } from '@sepia/contracts'
-import { CLOSED, CLOSING_KINDS, DAY, domainOf, linkAllowed, senderAccepted, transition, type Broker, type ReplyKind, type Request, type RequestState } from '@sepia/core'
-import { letterQueue, type BrokerDirectory } from './brokers.ts'
-import type { AgentConfig } from './config.ts'
+import { CLOSED, CLOSING_KINDS, DAY, domainOf, linkAllowed, REMOVAL_WORK_USD, senderAccepted, transition, type Broker, type ReplyKind, type Request, type RequestState } from '@sepia/core'
+import { createBrokerDirectory, letterQueue, type BrokerDirectory } from './brokers.ts'
+import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, applyTransition, describeOutcomes, tellOutcomes, type AgentProfile, type EffectContext } from './effects.ts'
 import { formLadder, holdUntil, linkLadder, type BrowserOutages, type FormAttempt } from './form-ladder.ts'
 import { linksIn, pickLinks } from './forms.ts'
@@ -31,7 +31,9 @@ export interface AgentStore extends Store, Partial<PeopleSearchAgentStore> {
   addSpend?(userId: string, e: SpendEntry): Promise<void>
   addBrowserSpend?(userId: string, kind: SpendEntry['kind'], run: { outcome: string; model: string; steps: number; costUsd?: number | null | undefined }, extra?: { ref?: string | null; target?: string | null }): Promise<number>
   spentSince?(userId: string, since: number, kinds?: readonly string[]): Promise<number>
-  spentByAllSince?(since: number): Promise<number>
+  spentByAllSince?(since: number, kinds?: readonly string[]): Promise<number>
+  /** What one payer's plan spent for everyone it covered, by profile (budget.ts `SpendReader`). */
+  sharedSpend?(payerId: string, since: number, kinds?: readonly string[]): Promise<{ userId: string; usd: number }[]>
   /** Events of one kind for a profile since a time (how often a turn was cut short today). */
   countEvents?(userId: string, kind: string, since: number): Promise<number>
   /** Save what an inbound message was classified as (and the quote that justifies it). */
@@ -181,7 +183,7 @@ const NO_OUTAGES: BrowserOutages = { outages: 0, lastAt: 0 }
  * do browser work at all: a job that cannot run must not cost an agent turn to find that out again. The spend cap is
  * the one rule for all AI work (budget.ts, read through `turn.overBudget`); the outage wait is the browser's own.
  */
-export async function browserGate(turn: Turn): Promise<BrowserGate> {
+export async function browserGate(turn: Pick<Turn, 'store' | 'userId' | 'now' | 'overBudget'>): Promise<BrowserGate> {
   const [o, overBudget] = await Promise.all([turn.store.browserOutages ? turn.store.browserOutages(turn.userId) : NO_OUTAGES, turn.overBudget ? turn.overBudget() : false])
   const until = holdUntil(o)
   return { heldUntil: until > turn.now ? until : 0, outages: o.outages, busy: o.busy === true, overBudget }
@@ -246,7 +248,7 @@ export function optOutDue(l: Pick<AgentListing, 'status' | 'approved' | 'retryAt
 export const optOutsHeld = (turn: Pick<Turn, 'config' | 'profile'>): boolean => turn.config.optOutsNeedApproval && turn.profile.firstLettersApprovedAt === null
 
 /** A listing handed to the customer (manual, failed) leaves OPT_OUT_DUE, so it is never retried behind their back. */
-async function peopleSearchDue(turn: Turn, inbound: { id: string; ref: string | null; authentic: boolean }[]) {
+async function peopleSearchDue(turn: DueTurn, inbound: { id: string; ref: string | null; authentic: boolean }[]) {
   const s = turn.store
   if (!s.peopleSearchMode || !s.listListings) return { psMode: 'dry_run' as const, optOuts: [], psMail: 0 }
   const [psMode, listings] = await Promise.all([s.peopleSearchMode(turn.userId), s.listListings(turn.userId, [...OPT_OUT_DUE, ...AWAITING_MAIL])])
@@ -259,67 +261,92 @@ async function peopleSearchDue(turn: Turn, inbound: { id: string; ref: string | 
 /** On hold, a reply that was already classified waits for its answer: it is not read again until work resumes. */
 export const filedOnHold = (turn: Pick<Turn, 'removal'>, m: { classifiedAs?: ReplyKind }): boolean => !turn.removal && !!m.classifiedAs
 
-function hasFormUrl(turn: Turn, r: Request): boolean {
+function hasFormUrl(turn: Pick<Turn, 'brokers'>, r: Request): boolean {
   const b = turn.brokers.get(r.brokerId)
   return !!(b?.privacyUrl ?? b?.website)
 }
 
-export async function computeDue(turn: Turn): Promise<Due> {
-  const [requests, inbound, tasks, attempts, dead, gate] = await Promise.all([
+/** What `computeDue` reads of a turn: enough to ask what is due without running one (`removalWaitingUsd`). */
+type DueTurn = Pick<Turn, 'userId' | 'store' | 'brokers' | 'config' | 'profile' | 'now' | 'handled' | 'escalate' | 'only' | 'removal' | 'overBudget'>
+
+/** The work a model or a browser does, and what is behind it. No letters: they cost no AI work. */
+async function aiWorkDue(turn: DueTurn) {
+  const [requests, inbound, tasks, attempts, dead] = await Promise.all([
     turn.store.listRequests(turn.userId),
     turn.store.unhandledInbound(turn.userId),
     turn.store.openTasks ? turn.store.openTasks(turn.userId) : Promise.resolve([] as Task[]),
     turn.store.formAttempts ? turn.store.formAttempts(turn.userId) : Promise.resolve([] as FormAttempt[]),
     turn.store.deadEnds ? turn.store.deadEnds(turn.now) : Promise.resolve({ brokers: new Set<string>() }),
-    browserGate(turn),
   ])
-  // While our own browser is down, or the profile is over its spend cap, no browser step is work for the model.
-  const open = !gate.heldUntil && !gate.overBudget
   const found = await peopleSearchDue(turn, inbound)
-  const ps = open ? found : { ...found, optOuts: [], psMail: 0 }
   // A card about a reply (unclear, or mail that failed the sender check) says nothing about the form: it does not hold it back.
   const waitingOnCustomer = new Set(tasks.filter((t) => t.status === 'open' && t.ref && t.kind !== 'unclear_reply').map((t) => t.ref))
-  // Biggest first (people-search sites, then by delete requests on record), not the order the rows were written.
-  const queue = letterQueue(turn.brokers, requests, turn.profile.jurisdiction)
-  const counts: Partial<Record<RequestState, number>> = {}
-  for (const r of requests) counts[r.state] = (counts[r.state] ?? 0) + 1
-  const sent = sentToday(requests, turn.now)
   const approved = turn.profile.firstLettersApprovedAt !== null
   // A broker with no email address starts as a `form` draft: its web form is its first letter.
   const firstForms = requests.filter((r) => r.state === 'draft' && r.channel === 'form' && hasFormUrl(turn, r))
-  // An outage of ours is not a try: it does not use up the day's forms.
-  const triedToday = new Set(attempts.filter((a) => a.at >= dayStart(turn.now) && a.outcome !== 'unavailable' && a.kind !== 'confirm').map((a) => a.ref)).size
   const ladders = new Map<string, ReturnType<typeof formLadder>>()
   const ladderOf = (r: Request) => ladders.get(r.ref) ?? ladders.set(r.ref, formLadder(attempts, r.ref, r.retryFrom ?? 0)).get(r.ref)!
   const due = (r: Request) => !ladderOf(r).stop && (ladderOf(r).retryAt ?? 0) <= turn.now
   // A form that last met an outage of ours goes behind the others: if it is that one page that breaks our browser,
   // it must not keep every other form waiting.
-  const forms = !open
-    ? []
-    : [...requests.filter((r) => r.state === 'form_needed'), ...(approved ? firstForms : [])]
-        .filter((r) => !waitingOnCustomer.has(r.ref) && !dead.brokers.has(r.brokerId) && due(r))
-        .sort((a, b) => ladderOf(a).outages - ladderOf(b).outages)
-        .slice(0, Math.max(0, turn.config.formsPerDay - triedToday))
+  const forms = [...requests.filter((r) => r.state === 'form_needed'), ...(approved ? firstForms : [])]
+    .filter((r) => !waitingOnCustomer.has(r.ref) && !dead.brokers.has(r.brokerId) && due(r))
+    .sort((a, b) => ladderOf(a).outages - ladderOf(b).outages)
   // A confirmation link is due when the broker gave one we may open and it has not been opened yet.
   const verify = requests.filter((r) => r.state === 'verify_needed' && !waitingOnCustomer.has(r.ref))
+  const links = verify.filter((r) => linkLadder(attempts, r.ref, r.links ?? [], turn.now, r.retryFrom ?? 0).next !== null)
+  // Mail already classified (a letter could not be sent then) is finished by code, not read again by a model.
+  const inbox = inbound.filter((m) => m.authentic && m.ref && !m.classifiedAs && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id) && !filedOnHold(turn, m)).length
+  return { requests, attempts, found, approved, firstForms, forms, verify, links, inbox }
+}
+
+export async function computeDue(turn: DueTurn): Promise<Due> {
+  const [work, gate] = await Promise.all([aiWorkDue(turn), browserGate(turn)])
+  const { requests, attempts, found, approved, firstForms, forms, verify, links, inbox } = work
+  // While our own browser is down, or the profile is over its spend cap, no browser step is work for the model.
+  const open = !gate.heldUntil && !gate.overBudget
+  const ps = open ? found : { ...found, optOuts: [], psMail: 0 }
+  // Biggest first (people-search sites, then by delete requests on record), not the order the rows were written.
+  const queue = letterQueue(turn.brokers, requests, turn.profile.jurisdiction)
+  const counts: Partial<Record<RequestState, number>> = {}
+  for (const r of requests) counts[r.state] = (counts[r.state] ?? 0) + 1
+  const sent = sentToday(requests, turn.now)
+  // An outage of ours is not a try: it does not use up the day's forms.
+  const triedToday = new Set(attempts.filter((a) => a.at >= dayStart(turn.now) && a.outcome !== 'unavailable' && a.kind !== 'confirm').map((a) => a.ref)).size
   return {
     approved,
     sentToday: sent,
     lettersLeftToday: Math.max(0, turn.config.lettersPerDay - sent),
     notContacted: queue.filter((q) => !q.draft).length,
     drafts: queue.flatMap((q) => (q.draft ? [q.draft] : [])),
-    // Mail already classified (a letter could not be sent then) is finished by code, not read again by a model.
-    inbox: inbound.filter((m) => m.authentic && m.ref && !m.classifiedAs && !isPeopleSearchRef(m.ref) && !turn.handled.has(m.id) && (!turn.only || turn.only.has(m.id)) && !turn.escalate?.has(m.id) && !filedOnHold(turn, m)).length,
-    forms,
+    inbox,
+    forms: open ? forms.slice(0, Math.max(0, turn.config.formsPerDay - triedToday)) : [],
     formsWaiting: approved ? firstForms.length + requests.filter((r) => r.state === 'form_needed').length : 0,
     verify,
-    links: open ? verify.filter((r) => linkLadder(attempts, r.ref, r.links ?? [], turn.now, r.retryFrom ?? 0).next !== null) : [],
+    links: open ? links : [],
     overdue: requests.filter((r) => !CLOSED.has(r.state) && r.dueAt !== undefined && r.dueAt <= turn.now),
     counts,
     total: requests.length,
     ...ps,
     gate,
   }
+}
+
+let directory: BrokerDirectory | null = null
+
+/**
+ * What the removal work waiting for this profile right now will cost, in model dollars (core `REMOVAL_WORK_USD`): replies to
+ * read, web forms, confirmation links and opt-outs whose time has come, also those that wait for another day's pace, for our
+ * browser or for room under a cap. Searching a site again leaves this much alone (budget.ts `checkScanBudget`). Work that is
+ * due later is not in it. 0 for a paused profile: nothing is about to run.
+ */
+export async function removalWaitingUsd(deps: { store: Store; env: NodeJS.ProcessEnv; brokers?: BrokerDirectory }, userId: string, now: number): Promise<number> {
+  const store = deps.store as AgentStore
+  const profile = await store.getProfile(userId)
+  if (!profile || profile.paused) return 0
+  const due = await aiWorkDue({ userId, store, brokers: deps.brokers ?? (directory ??= createBrokerDirectory()), config: readConfig(deps.env), profile, now, handled: new Set(), escalate: null, only: null, removal: true })
+  const usd = REMOVAL_WORK_USD
+  return due.forms.length * usd.form + due.inbox * usd.reply + (due.links.length + due.found.psMail) * usd.link + due.found.optOuts.length * usd.optOut
 }
 
 /** True when a model has something to do. Lets the runner skip the model (and its cost) on quiet wakes. */

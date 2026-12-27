@@ -1,7 +1,7 @@
 // Settings the agent reads from the environment. Everything has a safe default so a missing variable never
 // makes the agent spend more or write more letters than intended.
 
-import { AGENT_NAME, type Voice } from '@sepia/core'
+import { AGENT_NAME, PLAN_NUMBERS, type Voice } from '@sepia/core'
 
 /** Cheap default: strong tool calling at a low price. */
 export const DEFAULT_MODEL = 'anthropic/claude-haiku-5.5'
@@ -63,11 +63,19 @@ export interface SpendCaps {
   monthUsd: number
   /** SPEND_CAP_YEAR_USD: model dollars per profile in any 365 days. */
   yearUsd: number
+  /**
+   * SPEND_CAP_ADDED_MONTH_USD: what each person added to a plan adds, in any 30 days, to the limit everybody on the plan
+   * shares. That limit is `monthUsd` and one of these for each added person. Each person's own caps hold inside it too.
+   */
+  addedMonthUsd: number
+  /** SPEND_CAP_ADDED_YEAR_USD: the same in any 365 days, on top of `yearUsd`. */
+  addedYearUsd: number
   /** SPEND_CAP_GLOBAL_DAY_USD: model dollars for every profile together in a UTC day. Over it, all AI work waits for tomorrow. */
   globalDayUsd: number
   /**
-   * SPEND_CAP_SCAN_SHARE: the part of the month's and the year's cap that people-search scans may use (0 to 1). The
-   * rest is only for removal: reading replies, web forms, opt-outs. Without it one scan could use the whole month.
+   * SPEND_CAP_SCAN_SHARE: the most of every cap (a person's, a plan's and the service's day) that people-search scans may use
+   * (0 to 1). The rest is only for removal: reading replies, web forms, opt-outs, confirmation links. A site searched before
+   * gives way to removal below that too (budget.ts `checkScanBudget`).
    */
   scanShare: number
 }
@@ -103,10 +111,12 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
     lettersPerDayMonthly: Math.min(lettersPerDay, int(env.LETTERS_PER_DAY_MONTHLY, 3, 0, 500)),
     formsPerDayMonthly: Math.min(formsPerDay, int(env.FORMS_PER_DAY_MONTHLY, 1, 0, 100)),
     caps: {
-      monthUsd: num(env.SPEND_CAP_MONTH_USD, 3, 0, 10_000),
-      yearUsd: num(env.SPEND_CAP_YEAR_USD, 25, 0, 100_000),
+      monthUsd: num(env.SPEND_CAP_MONTH_USD, PLAN_NUMBERS.aiFirstMonthUsd, 0, 10_000),
+      yearUsd: num(env.SPEND_CAP_YEAR_USD, PLAN_NUMBERS.aiFirstYearUsd, 0, 100_000),
+      addedMonthUsd: num(env.SPEND_CAP_ADDED_MONTH_USD, PLAN_NUMBERS.aiAddedMonthUsd, 0, 10_000),
+      addedYearUsd: num(env.SPEND_CAP_ADDED_YEAR_USD, PLAN_NUMBERS.aiAddedYearUsd, 0, 100_000),
       globalDayUsd: num(env.SPEND_CAP_GLOBAL_DAY_USD, 20, 0, 1_000_000),
-      scanShare: num(env.SPEND_CAP_SCAN_SHARE, 0.5, 0, 1),
+      scanShare: num(env.SPEND_CAP_SCAN_SHARE, PLAN_NUMBERS.aiScanShare, 0, 1),
     },
     // A custom endpoint (the person's own model server) sends no bill: nothing is assumed for it unless they say so.
     browserStepUsd: num(env.BROWSER_STEP_COST_USD, custom ? 0 : 0.01, 0, 5),

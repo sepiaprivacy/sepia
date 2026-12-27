@@ -2,12 +2,11 @@
 // localized-looking prices and a purchase changes the mock account's plan. Charges nothing, contacts nothing.
 
 import { mockBillingPurchase } from '../api/mock'
-import { plansFromPackages, type BillingProvider } from './types'
+import { productId } from '@sepia/contracts'
+import { PLAN_SIZES, planPriceUsd } from '@sepia/core'
+import { sizesFromPackages, type BillingProvider } from './types'
 
-const PACKAGES = [
-  { identifier: 'sepia_yearly', productId: 'sepia_yearly', price: '$69.00' },
-  { identifier: 'family_yearly', productId: 'family_yearly', price: '$149.00' },
-]
+const PACKAGES = PLAN_SIZES.map((people) => ({ identifier: productId(people), productId: productId(people), price: `$${planPriceUsd(people)}.00`, amount: planPriceUsd(people), currency: 'USD' }))
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
@@ -16,12 +15,11 @@ export const mockStoreBilling: BillingProvider = {
   async configure() {},
   async offerings() {
     await wait(150)
-    return plansFromPackages(PACKAGES)
+    return sizesFromPackages(PACKAGES)
   },
-  async purchase(planId) {
-    if (planId === 'free') return { ok: true }
+  async purchase(people) {
     await wait(600)
-    await mockBillingPurchase(planId)
+    await mockBillingPurchase(people)
     return { ok: true }
   },
   async restore() {

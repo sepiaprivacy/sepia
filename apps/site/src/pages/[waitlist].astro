@@ -53,7 +53,7 @@ export const getStaticPaths = () => (WAITLIST ? [{ params: { waitlist: 'waitlist
 </style>
 
 <script>
-  // With JavaScript, a link like /waitlist?plan=family carries the plan into the form.
+  // With JavaScript, a link like /waitlist?plan=sepia carries the plan into the form.
   const plan = new URLSearchParams(location.search).get('plan')
   const field = document.querySelector<HTMLInputElement>('.wlp [data-wl-plan]')
   if (field && plan && /^(free|sepia|family)$/.test(plan)) field.value = plan

@@ -19,7 +19,7 @@ import type { AgentRunner, AgentTrigger, AgentTurnResult, BrowserClient, MailDri
 import { CLOSED, DAY, letterRecipient, REPLY_WORDS, STATE_WORDS, transition } from '@sepia/core'
 import { z } from 'zod/v4'
 import { createBrokerDirectory, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
-import { checkBudget, noteBudgetStop } from './budget.ts'
+import { checkBudget, noteBudgetStop, type SharedLimit } from './budget.ts'
 import { readConfig, type AgentConfig } from './config.ts'
 import { applyEffects, applyTransition, isHeld, sendLetter, tellOutcomes, VOUCH_OPTIONS } from './effects.ts'
 import { modelSettings } from './endpoint.ts'
@@ -56,6 +56,11 @@ export interface AgentRunnerDeps {
   removal?: (userId: string) => Promise<boolean>
   /** The same check with how the plan is paid, which sets the pace. Wins over `removal` when both are given. */
   plan?: (userId: string) => Promise<PlanStanding>
+  /**
+   * The household whose plan for several people pays for this profile's AI work, or null. Asked at every budget check, so somebody
+   * who joins or leaves while a turn runs is counted right at its next step. Absent: nobody shares a limit.
+   */
+  shared?: (userId: string) => Promise<SharedLimit | null>
   /** Where errors that must not stop a turn are reported (a ledger write that failed). Defaults to stderr. */
   log?: { error(msg: string, fields?: Record<string, unknown>): void }
   /**
@@ -376,7 +381,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       const plan: PlanStanding = deps.plan ? await deps.plan(userId) : { removal: deps.removal ? await deps.removal(userId) : true, period: null }
       // On hold: no plan covers removal (the free audit, or a plan that ended).
       const removal = plan.removal
-      const budget = () => checkBudget(store, config.caps, userId, clock())
+      const budget = async () => checkBudget(store, config.caps, userId, clock(), (await deps.shared?.(userId)) ?? null)
       const turn: Turn = {
         userId,
         store,

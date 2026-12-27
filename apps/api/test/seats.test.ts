@@ -1,4 +1,4 @@
-// Family seats over time: a household covers its seats plus one replacement in any 12 months, counted from a
+// Seats over time: a plan covers its people plus one replacement in any 12 months, counted from a
 // permanent record, not from who is in it today. Without that, one plan could serve any number of people in turn.
 // Work is a letter, an opt-out or any model money spent (a scan); and however little was done, only so many people
 // may be added in 30 days.
@@ -12,18 +12,22 @@ import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
 
-describe.skipIf(!DATABASE_URL)('family seats', () => {
+/** These tests count on a plan for four people. */
+const four = async (h: Harness, ownerId: string) => h.deps.store.setHouseholdPlan((await h.deps.store.membershipOf(ownerId))!.householdId, 'sepia', 4)
+
+describe.skipIf(!DATABASE_URL)('seats', () => {
   let h: Harness
   let owner = ''
   let ownerId = ''
   let n = 0
 
   beforeAll(async () => {
-    h = await setup('dev') // FAMILY_BETA is on in dev: a household has 4 seats
+    h = await setup('dev') // FAMILY_BETA is on in dev: a household has as many seats as a plan can have
     owner = await h.signIn('owner@example.com')
     h.setToken(null)
     ownerId = (await h.callAs<Me>(owner, 'GET', '/api/me')).json.user!.id
-    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ seats: 4 })
+    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ seats: 5 })
+    await four(h, ownerId)
   })
   afterAll(async () => {
     await h?.close()
@@ -82,7 +86,8 @@ describe.skipIf(!DATABASE_URL)('family seats', () => {
     const home = (await h.deps.store.membershipOf(ownerId))!.householdId
     for (const d of await h.deps.store.listDependents(home)) expect((await h.callAs(owner, 'DELETE', `/api/household/members/${d.profileId}?purge=1`, { confirm: 'DELETE' })).status).toBe(200)
     expect((await h.callAs(owner, 'POST', '/api/household/leave')).status).toBe(200)
-    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'New home' })).json).toMatchObject({ seats: 4 })
+    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'New home' })).json).toMatchObject({ seats: 5 })
+    await four(h, ownerId)
     // More than a month on, so only the year's count is in play (five people were added in the first month).
     await h.deps.db.$client`update seat_log set started_at = started_at - ${31 * DAY}`
     // Owner, Ann, Ben and Eve were served this year; Cay never was. One place is left, then the limit again.
@@ -108,7 +113,7 @@ describe.skipIf(!DATABASE_URL)('family seats', () => {
   })
 })
 
-describe.skipIf(!DATABASE_URL)('family seats: what counts as work, and how many people a month', { timeout: 60_000 }, () => {
+describe.skipIf(!DATABASE_URL)('seats: what counts as work, and how many people a month', { timeout: 60_000 }, () => {
   let h: Harness
   let owner = ''
   const browser = createFakeBrowser(undefined, (req) => (req.useAi === false ? { outcome: 'none', model: '', steps: 0 } : { outcome: 'none', costUsd: 0.06, model: 'vision', steps: 9 }))
@@ -118,7 +123,8 @@ describe.skipIf(!DATABASE_URL)('family seats: what counts as work, and how many 
     h = await setup('dev', { browser, env: { PEOPLE_SEARCH_AI: 'on', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', SPEND_CAP_MONTH_USD: '0.2' } })
     owner = await h.signIn('payer@example.com')
     h.setToken(null)
-    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ seats: 4 })
+    expect((await h.callAs<Household>(owner, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ seats: 5 })
+    await four(h, (await h.callAs<Me>(owner, 'GET', '/api/me')).json.user!.id)
   })
   afterAll(async () => {
     await h?.close()

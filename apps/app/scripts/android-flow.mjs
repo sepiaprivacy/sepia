@@ -338,7 +338,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Set it up')
   phone.shot('agent') // on ink: light buttons
   await phone.tap('Set it up')
-  await phone.see('Sepia Family is on.', { seconds: 60 })
+  await phone.see('Sepia Privacy for 5 people is on.', { seconds: 60 })
   phone.shot('plan')
   await phone.tap('Set up removal')
 
@@ -369,9 +369,9 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('How you hear from me.')
   phone.shot('how-you-hear')
   await phone.tap('Continue')
-  await phone.tap('Set up my family') // what a Family code leads to
+  await phone.tap('Add the others') // what a code for several people leads to
   await phone.see('Household name', { field: true })
-  phone.shot('family')
+  phone.shot('people')
   await phone.hideKeyboard()
   await phone.back() // nothing is before this page: Home, not out of the app
   await phone.see('Hi, Casey', { seconds: 60 })

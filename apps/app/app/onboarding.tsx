@@ -40,7 +40,7 @@ export default function OnboardingRoute() {
   useEffect(() => {
     if (!ready || initial?.for === activeId) return
     const kind = dependent ? 'dependent' : 'self'
-    void Promise.all([loadOnboarding(userId, activeId), memory.intent()]).then(([saved, intent]) => {
+    void Promise.all([loadOnboarding(userId, activeId), memory.intent(), memory.people()]).then(([saved, intent, people]) => {
       const customer = me.data?.customer
       const server = customer?.onboardingStep ?? null
       const local = reconcile(saved, server, kind, auditOnly)
@@ -56,7 +56,8 @@ export default function OnboardingRoute() {
       if (customer?.legalName) start.legalName = customer.legalName
       else if (!start.legalName) start.legalName = (dependent ? viewing?.name : null) ?? ''
       if (customer?.jurisdiction) Object.assign(start, { jurisdiction: customer.jurisdiction, region: customer.region })
-      if (!start.plan && intent) start.plan = intent === 'audit' ? 'free' : intent === 'family' ? 'family' : 'sepia'
+      if (!start.plan && intent) start.plan = intent === 'audit' ? 'free' : 'sepia'
+      if (!start.people) start.people = people ?? (intent === 'people' ? 2 : null)
       setInitial({ for: activeId, data: start, done })
     })
   }, [ready, initial, activeId, dependent, viewing, me.data, userId, auditOnly])

@@ -42,6 +42,12 @@ module.exports = ({ config: base }) => {
     // allowed (3.1.3(b)). `preview` may be built without the key: it is for the team, before the store is set up.
     if (env.EAS_BUILD_PROFILE === 'production' && env.EAS_BUILD_PLATFORM === 'ios' && !env.EXPO_PUBLIC_REVENUECAT_IOS_KEY) throw new Error('EXPO_PUBLIC_REVENUECAT_IOS_KEY is missing: an iPhone build for the App Store must be able to sell the plans (docs/billing.md "The way to live")')
   }
+  // The web's store. Only a Stripe Billing key sells there, and with a sandbox key nobody is charged: a build for people
+  // stops here. A staging build that is meant to use the sandbox says so. https://www.revenuecat.com/docs/web/integrations/stripe
+  const webKey = env.EXPO_PUBLIC_REVENUECAT_WEB_KEY
+  if (webKey && !webKey.startsWith('strp_')) throw new Error('EXPO_PUBLIC_REVENUECAT_WEB_KEY must be the public key of the Stripe app in RevenueCat, which starts with strp_ (docs/billing.md "Stripe")')
+  if (webKey?.startsWith('strp_sb_') && env.NODE_ENV === 'production' && env.EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX !== '1') throw new Error('EXPO_PUBLIC_REVENUECAT_WEB_KEY is a sandbox key: nobody would be charged. Use the live key (strp_...), or set EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX=1 for a staging build')
+  if (env.EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX && env.EAS_BUILD_PROFILE) throw new Error('EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX is for a web build, and never for a phone app')
   const extra = { ...config.extra, ...(env.EAS_PROJECT_ID ? { eas: { projectId: env.EAS_PROJECT_ID } } : {}), ...(env.GOOGLE_SERVICES_JSON ? { androidAlerts: true } : {}) }
   const android = env.GOOGLE_SERVICES_JSON ? { ...config.android, googleServicesFile: env.GOOGLE_SERVICES_JSON } : config.android
   return { ...config, android, ...(Object.keys(extra).length ? { extra } : {}) }

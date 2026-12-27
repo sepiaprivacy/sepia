@@ -1,19 +1,18 @@
 ---
-import { brand, comparison, FEATURES, LIMITS, PLANS, TESTING, type Feature, type PlanId } from '@sepia/brand'
+import { ADDED_PRICE, ANYBODY, brand, comparison, FEATURES, LIMITS, NO_EXTRAS, PLANS, PRICE_LINE, TESTING, type Feature, type PlanId } from '@sepia/brand'
+import { MAX_PEOPLE } from '@sepia/core'
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
 import PlanGrid from '../components/PlanGrid.astro'
 import Compare from '../components/Compare.astro'
 import Edge from '../components/Edge.astro'
 import Cta from '../components/Cta.astro'
-import { SITE_URL, availability, FOR_SALE, WAITLIST, paidPlans, yearlyPrice } from '../lib/site'
+import { SITE_URL, FOR_SALE, offersOf, WAITLIST } from '../lib/site'
 import { coverage } from '../lib/registry'
 import { audit, weeksToWriteAll } from '../lib/audit'
 
 const groups = [...new Set(FEATURES.map((f) => f.group))]
-const family = PLANS.find((p) => p.id === 'family')!
 const single = PLANS.find((p) => p.id === 'sepia')!
-const perPerson = (yearlyPrice(family) / 4).toFixed(2).replace(/\.00$/, '')
 const rivals = comparison(coverage.label)
 /** A cell of the table. A row for something not built yet says so in its cells, never "yes". */
 const cell = (f: Feature, id: PlanId) => {
@@ -26,33 +25,33 @@ const jsonLd = [{
   '@context': 'https://schema.org',
   '@type': 'Product',
   name: brand.name,
-  description: 'Data broker removal requests by an AI agent: deletion letters, replies answered, deadlines tracked and a monthly re-check of people-search sites.',
+  description: 'Data broker removal requests by an AI agent: deletion letters, replies answered, deadlines tracked, and people-search sites searched again.',
   brand: { '@type': 'Brand', name: brand.name },
   url: `${SITE_URL}/pricing`,
-  offers: PLANS.map((p) => ({ '@type': 'Offer', name: p.name, price: yearlyPrice(p), priceCurrency: 'USD', url: `${SITE_URL}/pricing`, availability: availability(p) })),
+  offers: PLANS.flatMap((p) => offersOf(p, `${SITE_URL}/pricing`)),
 }]
 ---
 
-<Base title="Data broker removal pricing" og="pricing" description={`Sepia Privacy pricing: a free audit, ${single.price} for one person, ${family.price} for a household of up to four, or free and open source if you host it yourself.`} jsonLd={jsonLd}>
+<Base title="Data broker removal pricing" og="pricing" description={`Sepia Privacy pricing: a free audit, ${single.price} for one person and ${ADDED_PRICE} for each person you add, up to ${MAX_PEOPLE}, or free and open source if you host it yourself.`} jsonLd={jsonLd}>
   <PageHead shape="coin" title={`Search ${audit.count} people-search sites, free. Then Sepia writes to the brokers.`} lede={`The free audit searches ${audit.count} people-search sites and shows what it finds, with screenshots. A site that turns the search away is shown as could not be read. A plan sends a deletion letter to each of the ${coverage.emailLabel} brokers on Sepia’s list that take email, reads the replies and follows up on each request. ${WAITLIST || FOR_SALE ? 'Cancel any time; your' : 'Your'} letters and replies stay yours to export.`} />
 
   <Edge from="paper" />
   <section class="ink plans-sec" aria-labelledby="plans-h">
     <div class="wrap">
-      <h2 id="plans-h" class="sr-only">Plans</h2>
+      <h2 id="plans-h" class="sr-only">The free audit and the plan</h2>
       <PlanGrid />
       <div class="notes">
         <div>
           <h3>Billed yearly</h3>
-          <p>{paidPlans.map((p) => `${p.name} is ${p.price}`).join('. ')}. A plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and people-search sites are checked again every month. It renews each year until you cancel. A plan bought here can be refunded in full within 14 days.</p>
+          <p>{PRICE_LINE} {NO_EXTRAS.replace(/ It renews .*$/, '')} The plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and a people-search site is searched again about every three months. It renews each year at the same price until you cancel. A plan bought here can be refunded in full within 14 days, and so can the price of somebody you add later.</p>
         </div>
         <div>
-          <h3>Sepia Family</h3>
-          <p>Up to four people in one household for {family.price}, about ${perPerson} each. Everyone gets their own profile, letters and private mailbox, so no letter names another member of the household. The household’s owner and admins see each member’s progress totals.</p>
+          <h3>Adding people</h3>
+          <p>One plan covers up to {MAX_PEOPLE} people. {ANYBODY} Add somebody at any time, or have fewer from the next renewal. Everyone gets their own profile, letters and private mailbox, so no letter names another person on the plan. In the app the people on one plan are called a household. Its owner and admins see each person’s progress totals.</p>
         </div>
         <div>
           <h3>Self-hosted is free</h3>
-          <p>Same agent, same letters, on your own computer with your own mailbox and your own AI key. You pay the AI provider directly. We have not measured a typical month yet. By default Sepia stops at $3 of model calls in any 30 days, and you can raise that limit. <a href="/self-host">How to run it</a></p>
+          <p>Same agent, same letters, on your own computer with your own mailbox and your own AI key. You pay the AI provider directly. We have not measured a typical month yet. By default Sepia stops at $11 of model calls in any 30 days, and you can raise that limit. <a href="/self-host">How to run it</a></p>
         </div>
       </div>
     </div>
@@ -61,7 +60,7 @@ const jsonLd = [{
 
   <section class="wrap matrix-sec" aria-labelledby="matrix">
     <div class="matrix-head">
-      <h2 id="matrix" class="h2">What each plan includes</h2>
+      <h2 id="matrix" class="h2">What the plan includes</h2>
       <p class="fine">“{TESTING.replace(/^./, (c) => c.toUpperCase())}” means built, but not yet proven on real sites. “Soon” means not built yet.</p>
     </div>
       <table class="matrix" role="table" aria-labelledby="matrix">
@@ -117,18 +116,18 @@ const jsonLd = [{
   .matrix td.no { color: var(--faint); }
   .matrix .hi { background: var(--paper-2); }
 
-  /* Phones: each feature on its own line with the four plans under it, and the plan names repeated at every group.
+  /* Phones: each feature on its own line with the three columns under it, and their names repeated at every group.
      Nothing scrolls sideways. The roles in the markup keep it a table for a screen reader. */
   @media (max-width: 719px) {
     .matrix, .matrix tbody { display: block; }
     .matrix thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-    .matrix tr { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+    .matrix tr { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); }
     .matrix tbody th[scope='row'] { grid-column: 1 / -1; width: auto; border: 0; padding: 14px 0 6px; }
     .matrix td { border: 0; padding: 4px 6px 14px 0; font-size: 0.6875rem; line-height: 1.35; }
     .matrix td.hi { background: none; }
     .matrix tr.grp { display: block; border: 0; }
     .matrix .grp th { display: block; padding: 40px 0 10px; }
-    .grp__plans { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 14px; font-size: 0.6875rem; color: var(--faint); }
+    .grp__plans { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 14px; font-size: 0.6875rem; color: var(--faint); }
     /* Two-word names always break in two, so neighbours never read as one phrase. */
     .grp__plans span { padding-right: 10px; word-spacing: 100vw; }
   }

@@ -4,7 +4,7 @@
 //   ses      cloud: SES out, SES receipt rule -> S3 + SNS webhook in
 // MAIL_OUTBOUND_DRIVER=postmark replaces only the sending side (Postmark HTTP API); MAIL_DRIVER still receives, so
 // cloud runs MAIL_DRIVER=ses (inbound) + MAIL_OUTBOUND_DRIVER=postmark. createMailEvents() reads Postmark's webhooks.
-// All drivers send plain-text letters only, with our own Message-ID and proper threading headers, honour
+// All drivers send letters in plain text only (email to our own customers may carry HTML, common.ts), with our own Message-ID and proper threading headers, honour
 // MAIL_REDIRECT_TO (staging), and rate-limit sends per process (MAIL_MAX_PER_SECOND, default 5).
 
 import type { MailDriver } from '@sepia/contracts'
@@ -25,11 +25,16 @@ export { outboundDriverOf }
 export function postmarkConfigFrom(env: NodeJS.ProcessEnv): PostmarkConfig {
   const token = env.POSTMARK_SERVER_TOKEN?.trim()
   if (!token) throw new Error('mail: POSTMARK_SERVER_TOKEN is required for MAIL_OUTBOUND_DRIVER=postmark')
+  const letters = env.POSTMARK_LETTERS_STREAM?.trim() || 'broker-letters'
+  const updates = env.POSTMARK_UPDATES_STREAM?.trim()
+  if (updates && updates === letters) throw new Error('mail: POSTMARK_UPDATES_STREAM must not be the letters stream')
+  const notifyToken = env.POSTMARK_NOTIFY_SERVER_TOKEN?.trim() || token
   return {
     domain: required(env, 'MAIL_DOMAIN'),
     notifyDomain: env.NOTIFY_DOMAIN?.trim() || undefined,
-    letters: { token, stream: env.POSTMARK_LETTERS_STREAM?.trim() || 'broker-letters' },
-    notify: { token: env.POSTMARK_NOTIFY_SERVER_TOKEN?.trim() || token, stream: env.POSTMARK_NOTIFY_STREAM?.trim() || 'outbound' },
+    letters: { token, stream: letters },
+    ...(updates ? { updates: { token: notifyToken, stream: updates } } : {}),
+    notify: { token: notifyToken, stream: env.POSTMARK_NOTIFY_STREAM?.trim() || 'outbound' },
     redirectTo: env.MAIL_REDIRECT_TO?.trim() || undefined,
   }
 }
@@ -128,7 +133,7 @@ function createInboundDriver(env: NodeJS.ProcessEnv, limiter: Limiter, deps: Dri
 }
 
 export type { DriverDeps, PollStateStore, ImapPollState, MailEvent, MailEventSource } from './types.ts'
-export { MailSendError, postmarkWebhookAuthorized, type MailSendErrorCode } from './postmark.ts'
+export { MailSendError, neverConnected, postmarkWebhookAuthorized, type MailSendErrorCode } from './postmark.ts'
 export { WebhookError } from './sns.ts'
 export { parseInbound } from './parse.ts'
 export { parseBounce, type BounceReport } from './bounce.ts'

@@ -17,8 +17,9 @@ import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { NATIVE } from '../../src/lib/platform'
 import { fonts, maxContentWidth, radius, space } from '../../src/theme/tokens'
 import { Input } from '../../src/components/Input'
+import { MARK_LABEL, markOfFilter, markOfRow, type MarkFilter } from '../../src/updates/words'
 
-type Filter = Group | 'all' | 'overdue'
+type Filter = Group | 'all' | 'overdue' | MarkFilter
 
 const rowKey = (r: RequestRow) => r.ref
 const renderRow = ({ item }: { item: RequestRow }) => <RequestRowItem row={item} />
@@ -50,16 +51,20 @@ export default function Requests() {
   const overdue = rows.filter((r) => r.overdue).length
   const shown = useMemo(() => {
     const s = query.trim().toLowerCase()
+    const mark = markOfFilter(filter)
     return rows.filter(
       (r) =>
-        (filter === 'all' || (filter === 'overdue' ? r.overdue : r.group === filter)) &&
+        (filter === 'all' || (mark ? markOfRow(r) === mark : filter === 'overdue' ? r.overdue : r.group === filter)) &&
         (!s || r.broker.toLowerCase().includes(s) || r.site.toLowerCase().includes(s) || r.ref.includes(s) || r.label.toLowerCase().includes(s)),
     )
   }, [rows, filter, query])
 
   if (q.isPending) return <Loading label="Loading requests" />
 
+  const mark = markOfFilter(filter)
   const chips: { id: Filter; label: string; count: number }[] = [
+    // Opened from a number on the progress page: that group, as it was counted there.
+    ...(mark ? [{ id: filter, label: MARK_LABEL[mark], count: rows.filter((r) => markOfRow(r) === mark).length }] : []),
     { id: 'all', label: 'All', count: rows.length },
     ...GROUPS.filter((g) => counts[g.id]).map((g) => ({ id: g.id as Filter, label: g.label, count: counts[g.id] ?? 0 })),
     ...(overdue ? [{ id: 'overdue' as Filter, label: 'Overdue', count: overdue }] : []),

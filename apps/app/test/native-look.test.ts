@@ -21,7 +21,7 @@ describe('VoiceOver reads words, not what is drawn', () => {
   it('spells out short times and drops arrows', () => {
     expect(spoken('due in 7d →')).toBe('due in 7 days')
     expect(spoken('1d ago')).toBe('1 day ago')
-    expect(spoken('Agent idle · next run in 2h')).toBe('Agent idle, next run in 2 hours')
+    expect(spoken('Next check in 2h')).toBe('Next check in 2 hours')
     expect(spoken('← Back')).toBe('Back')
     expect(spoken('Sent a deletion request to Truth Now LLC.. Your agent, 8:14 PM')).toBe('Sent a deletion request to Truth Now LLC. Your agent, 8:14 PM')
     expect(spoken('Is this you on Spokeo?. 4m ago')).toBe('Is this you on Spokeo? 4 minutes ago')

@@ -2,7 +2,7 @@
 // cached entitlement, when a plan is in effect, and what a household gets.
 
 import { describe, expect, it } from 'vitest'
-import type { RevenueCatEvent, RevenueCatSubscriber } from '@sepia/contracts'
+import { entitledPeople, entitlementsFor, playProductId, productId, type RevenueCatEvent, type RevenueCatSubscriber } from '@sepia/contracts'
 import type { EntitlementInput, EntitlementRecord } from '@sepia/db'
 import { EMPTY_ENTITLEMENT, householdPlanFor, isEntitled, productPlan, RENEWAL_LEEWAY_MS, sourceOf, stateFromEvent, stateFromSubscriber, webhookAuthorized } from '../src/billing.ts'
 
@@ -28,11 +28,28 @@ const run = (...events: RevenueCatEvent[]) => events.reduce<EntitlementRecord | 
 
 describe('products', () => {
   it('reads plan and period from App Store, Play (subscription:base plan) and web ids', () => {
-    expect(productPlan('sepia_yearly')).toEqual({ plan: 'sepia', period: 'yearly' })
-    expect(productPlan('sepia:monthly')).toEqual({ plan: 'sepia', period: 'monthly' })
-    expect(productPlan('family:yearly')).toEqual({ plan: 'family', period: 'yearly' })
-    expect(productPlan('com.sepiaprivacy.family.monthly')).toEqual({ plan: 'family', period: 'monthly' })
-    expect(productPlan('sepia_annual')).toEqual({ plan: 'sepia', period: 'yearly' })
+    expect(productPlan('sepia_yearly')).toEqual({ plan: 'sepia', people: 1, period: 'yearly' })
+    expect(productPlan('sepia:monthly')).toEqual({ plan: 'sepia', people: 1, period: 'monthly' })
+    expect(productPlan('sepia_annual')).toEqual({ plan: 'sepia', people: 1, period: 'yearly' })
+    for (const people of [2, 3, 4, 5]) {
+      const want = { plan: 'sepia', people, period: 'yearly' }
+      expect(productPlan(productId(people))).toEqual(want)
+      expect(productPlan(playProductId(people))).toEqual(want)
+      expect(productPlan(`com.sepiaprivacy.sepia-${people}.yearly`)).toEqual(want)
+    }
+    // A period in the id is not a number of people, and nothing covers more than a plan can.
+    expect(productPlan('sepia_12m')).toEqual({ plan: 'sepia', people: 1, period: 'yearly' })
+    expect(productPlan('sepia_9_yearly')).toMatchObject({ people: 5 })
+    expect(productPlan('sepia_0_yearly')).toMatchObject({ people: 1 })
+    // Family, as it was once planned: four people.
+    expect(productPlan('family_yearly')).toEqual({ plan: 'sepia', people: 4, period: 'yearly' })
+    expect(productPlan('com.sepiaprivacy.family.monthly')).toEqual({ plan: 'sepia', people: 4, period: 'monthly' })
+    // Stripe makes its own ids: they say nothing, and the entitlements say the size.
+    expect(productPlan('prod_SePia2Family3')).toMatchObject({ plan: 'sepia' })
+    expect(productPlan('prod_Qx7LmN2pR')).toBeNull()
+    expect(entitlementsFor(1)).toEqual(['sepia'])
+    expect(entitlementsFor(3)).toEqual(['sepia', 'sepia_3'])
+    expect([['sepia'], ['sepia', 'sepia_3'], ['sepia', 'family'], ['pro'], []].map(entitledPeople)).toEqual([1, 3, 4, null, null])
     expect(productPlan('coins_100')).toBeNull()
     expect(productPlan(null)).toBeNull()
   })
@@ -91,13 +108,13 @@ describe('webhook events', () => {
     expect(isEntitled(back, T + 5 * DAY)).toBe(true)
   })
 
-  it('upgrade Sepia → Family takes effect now; downgrade Family → Sepia waits for the renewal', () => {
-    const up = run(ev('INITIAL_PURCHASE'), ev('PRODUCT_CHANGE', { new_product_id: 'family_yearly', event_timestamp_ms: T + DAY }))!
-    expect(up).toMatchObject({ plan: 'family', period: 'yearly', productId: 'family_yearly', pendingProductId: null, status: 'active' })
+  it('adding people takes effect now; fewer people waits for the renewal', () => {
+    const up = run(ev('INITIAL_PURCHASE'), ev('PRODUCT_CHANGE', { new_product_id: 'sepia_4_yearly', event_timestamp_ms: T + DAY }))!
+    expect(up).toMatchObject({ plan: 'sepia', people: 4, period: 'yearly', productId: 'sepia_4_yearly', pendingProductId: null, status: 'active' })
 
-    const fam = { product_id: 'family_monthly', entitlement_ids: ['sepia', 'family'], expiration_at_ms: T + 30 * DAY }
-    let down = run(ev('INITIAL_PURCHASE', fam), ev('PRODUCT_CHANGE', { ...fam, new_product_id: 'sepia_monthly', event_timestamp_ms: T + DAY }))!
-    expect(down).toMatchObject({ plan: 'family', productId: 'family_monthly', pendingProductId: 'sepia_monthly' })
+    const four = { product_id: 'sepia_4_monthly', entitlement_ids: ['sepia', 'sepia_4'], expiration_at_ms: T + 30 * DAY }
+    let down = run(ev('INITIAL_PURCHASE', four), ev('PRODUCT_CHANGE', { ...four, new_product_id: 'sepia_monthly', event_timestamp_ms: T + DAY }))!
+    expect(down).toMatchObject({ plan: 'sepia', people: 4, productId: 'sepia_4_monthly', pendingProductId: 'sepia_monthly' })
     expect(isEntitled(down, T + 2 * DAY)).toBe(true)
     down = rec(stateFromEvent(down, ev('RENEWAL', { product_id: 'sepia_monthly', entitlement_ids: ['sepia'], event_timestamp_ms: T + 30 * DAY, expiration_at_ms: T + 60 * DAY }), T))!
     expect(down).toMatchObject({ plan: 'sepia', period: 'monthly', productId: 'sepia_monthly', pendingProductId: null })
@@ -112,11 +129,11 @@ describe('webhook events', () => {
   })
 
   it('an event about another, lesser subscription does not replace or end the plan in effect', () => {
-    const fam = run(ev('INITIAL_PURCHASE', { product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'] }))!
-    const both = rec(stateFromEvent(fam, ev('INITIAL_PURCHASE', { product_id: 'sepia_monthly', store: 'RC_BILLING', event_timestamp_ms: T + DAY }), T))!
-    expect(both).toMatchObject({ plan: 'family', productId: 'family_yearly', source: 'app_store' })
+    const four = run(ev('INITIAL_PURCHASE', { product_id: 'sepia_4_yearly', entitlement_ids: ['sepia', 'sepia_4'] }))!
+    const both = rec(stateFromEvent(four, ev('INITIAL_PURCHASE', { product_id: 'sepia_monthly', store: 'RC_BILLING', event_timestamp_ms: T + DAY }), T))!
+    expect(both).toMatchObject({ plan: 'sepia', people: 4, productId: 'sepia_4_yearly', source: 'app_store' })
     const after = rec(stateFromEvent(both, ev('EXPIRATION', { product_id: 'sepia_monthly', event_timestamp_ms: T + 40 * DAY }), T))!
-    expect(after).toMatchObject({ plan: 'family', status: 'active' })
+    expect(after).toMatchObject({ plan: 'sepia', people: 4, status: 'active' })
   })
 
   it('sandbox purchases are marked; unrelated event types change nothing', () => {
@@ -126,20 +143,22 @@ describe('webhook events', () => {
   })
 
   it('entitlement ids win over the product id', () => {
-    expect(run(ev('INITIAL_PURCHASE', { product_id: 'promo_1', entitlement_ids: ['family'] }))!.plan).toBe('family')
+    expect(run(ev('INITIAL_PURCHASE', { product_id: 'promo_1', entitlement_ids: ['sepia_4'] }))!.people).toBe(4)
+    // The name from before, granted by hand: four people too.
+    expect(run(ev('INITIAL_PURCHASE', { product_id: 'promo_1', entitlement_ids: ['family'] }))!.people).toBe(4)
   })
 })
 
 describe('each store, as RevenueCat documents its events', () => {
   // https://www.revenuecat.com/docs/integrations/webhooks/event-flows and /event-types-and-fields
   const play = { store: 'PLAY_STORE', product_id: 'sepia:yearly' }
-  const playFamily = { store: 'PLAY_STORE', product_id: 'family:yearly', entitlement_ids: ['sepia', 'family'] }
+  const playFour = { store: 'PLAY_STORE', product_id: 'sepia_4:yearly', entitlement_ids: ['sepia', 'sepia_4'] }
 
   it('App Store upgrade: PRODUCT_CHANGE and RENEWAL come together, in either order', () => {
-    const change = (at: number) => ev('PRODUCT_CHANGE', { new_product_id: 'family_yearly', event_timestamp_ms: at })
-    const renewal = (at: number) => ev('RENEWAL', { product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'], event_timestamp_ms: at, expiration_at_ms: T + 366 * DAY })
+    const change = (at: number) => ev('PRODUCT_CHANGE', { new_product_id: 'sepia_4_yearly', event_timestamp_ms: at })
+    const renewal = (at: number) => ev('RENEWAL', { product_id: 'sepia_4_yearly', entitlement_ids: ['sepia', 'sepia_4'], event_timestamp_ms: at, expiration_at_ms: T + 366 * DAY })
     for (const events of [[change(T + DAY), renewal(T + DAY + 1)], [renewal(T + DAY), change(T + DAY + 1)]]) {
-      expect(run(ev('INITIAL_PURCHASE'), ...events)).toMatchObject({ plan: 'family', productId: 'family_yearly', pendingProductId: null, status: 'active', expiresAt: T + 366 * DAY })
+      expect(run(ev('INITIAL_PURCHASE'), ...events)).toMatchObject({ plan: 'sepia', people: 4, productId: 'sepia_4_yearly', pendingProductId: null, status: 'active', expiresAt: T + 366 * DAY })
     }
   })
 
@@ -147,17 +166,17 @@ describe('each store, as RevenueCat documents its events', () => {
     const before = run(ev('INITIAL_PURCHASE', play))!
     expect(before).toMatchObject({ plan: 'sepia', period: 'yearly', source: 'play_store' })
     expect(stateFromEvent(before, ev('PRODUCT_CHANGE', { ...play, event_timestamp_ms: T + DAY }), T)).toBeNull()
-    const after = rec(stateFromEvent(before, ev('INITIAL_PURCHASE', { ...playFamily, event_timestamp_ms: T + DAY }), T))!
-    expect(after).toMatchObject({ plan: 'family', period: 'yearly', productId: 'family:yearly' })
+    const after = rec(stateFromEvent(before, ev('INITIAL_PURCHASE', { ...playFour, event_timestamp_ms: T + DAY }), T))!
+    expect(after).toMatchObject({ plan: 'sepia', people: 4, period: 'yearly', productId: 'sepia_4:yearly' })
     // The old subscription ends beside it. That is not the end of the plan.
-    expect(rec(stateFromEvent(after, ev('EXPIRATION', { ...play, event_timestamp_ms: T + DAY + 1 }), T))).toMatchObject({ plan: 'family', status: 'active' })
+    expect(rec(stateFromEvent(after, ev('EXPIRATION', { ...play, event_timestamp_ms: T + DAY + 1 }), T))).toMatchObject({ plan: 'sepia', people: 4, status: 'active' })
   })
 
   it('Google Play: a change that names its new product waits for the renewal, whichever way it goes', () => {
-    const down = run(ev('INITIAL_PURCHASE', playFamily), ev('PRODUCT_CHANGE', { ...playFamily, new_product_id: 'sepia:yearly', event_timestamp_ms: T + DAY }))!
-    expect(down).toMatchObject({ plan: 'family', pendingProductId: 'sepia:yearly' })
+    const down = run(ev('INITIAL_PURCHASE', playFour), ev('PRODUCT_CHANGE', { ...playFour, new_product_id: 'sepia:yearly', event_timestamp_ms: T + DAY }))!
+    expect(down).toMatchObject({ plan: 'sepia', people: 4, pendingProductId: 'sepia:yearly' })
     expect(rec(stateFromEvent(down, ev('RENEWAL', { ...play, event_timestamp_ms: T + 365 * DAY, expiration_at_ms: T + 730 * DAY }), T))).toMatchObject({ plan: 'sepia', pendingProductId: null })
-    expect(run(ev('INITIAL_PURCHASE', play), ev('PRODUCT_CHANGE', { ...play, new_product_id: 'family:yearly', event_timestamp_ms: T + DAY }))).toMatchObject({ plan: 'sepia', pendingProductId: 'family:yearly' })
+    expect(run(ev('INITIAL_PURCHASE', play), ev('PRODUCT_CHANGE', { ...play, new_product_id: 'sepia_4:yearly', event_timestamp_ms: T + DAY }))).toMatchObject({ plan: 'sepia', pendingProductId: 'sepia_4:yearly' })
   })
 
   it('Google Play pause: on until the period ends, off with the EXPIRATION', () => {
@@ -192,7 +211,7 @@ describe('a test purchase beside a real plan', () => {
   it('never replaces or ends a plan that was bought', () => {
     const real = run(ev('INITIAL_PURCHASE'))!
     for (const e of [
-      ev('INITIAL_PURCHASE', { ...test, product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'], event_timestamp_ms: T + DAY }),
+      ev('INITIAL_PURCHASE', { ...test, product_id: 'sepia_4_yearly', entitlement_ids: ['sepia', 'sepia_4'], event_timestamp_ms: T + DAY }),
       ev('RENEWAL', { ...test, event_timestamp_ms: T + DAY }),
       ev('EXPIRATION', { ...test, event_timestamp_ms: T + DAY }),
       ev('CANCELLATION', { ...test, cancel_reason: 'CUSTOMER_SUPPORT', event_timestamp_ms: T + DAY }),
@@ -200,8 +219,8 @@ describe('a test purchase beside a real plan', () => {
   })
 
   it('makes way for a real purchase, also of a smaller plan', () => {
-    const tested = run(ev('INITIAL_PURCHASE', { ...test, product_id: 'family_yearly', entitlement_ids: ['sepia', 'family'] }))!
-    expect(tested).toMatchObject({ plan: 'family', sandbox: true })
+    const tested = run(ev('INITIAL_PURCHASE', { ...test, product_id: 'sepia_4_yearly', entitlement_ids: ['sepia', 'sepia_4'] }))!
+    expect(tested).toMatchObject({ plan: 'sepia', people: 4, sandbox: true })
     expect(rec(stateFromEvent(tested, ev('INITIAL_PURCHASE', { event_timestamp_ms: T + DAY }), T))).toMatchObject({ plan: 'sepia', productId: 'sepia_yearly', sandbox: false, status: 'active' })
   })
 
@@ -216,16 +235,16 @@ describe('REST subscriber', () => {
     subscriber: { management_url: 'https://apps.apple.com/account/subscriptions', entitlements: {}, subscriptions: {}, ...over },
   })
 
-  it('picks Family over Sepia when both are active', () => {
+  it('picks the plan for more people when two are active', () => {
     const e = stateFromSubscriber(
       sub({
-        entitlements: { sepia: { expires_date: iso(T + 300 * DAY), product_identifier: 'family:yearly' }, family: { expires_date: iso(T + 300 * DAY), product_identifier: 'family:yearly' } },
-        subscriptions: { 'family:yearly': { expires_date: iso(T + 300 * DAY), store: 'PLAY_STORE', is_sandbox: true } },
+        entitlements: { sepia: { expires_date: iso(T + 300 * DAY), product_identifier: 'sepia_4:yearly' }, family: { expires_date: iso(T + 300 * DAY), product_identifier: 'sepia_4:yearly' } },
+        subscriptions: { 'sepia_4:yearly': { expires_date: iso(T + 300 * DAY), store: 'PLAY_STORE', is_sandbox: true } },
       }),
       null,
       T,
     )
-    expect(e).toMatchObject({ plan: 'family', period: 'yearly', status: 'active', source: 'play_store', willRenew: true, sandbox: true, refreshedAt: T, managementUrl: 'https://apps.apple.com/account/subscriptions' })
+    expect(e).toMatchObject({ plan: 'sepia', people: 4, period: 'yearly', status: 'active', source: 'play_store', willRenew: true, sandbox: true, refreshedAt: T, managementUrl: 'https://apps.apple.com/account/subscriptions' })
   })
 
   it('reads cancelled, billing issue with grace, refunded and expired', () => {
@@ -248,20 +267,20 @@ describe('REST subscriber', () => {
     const e = stateFromSubscriber(body, null, T)
     expect(e).toMatchObject({ plan: 'sepia', period: 'yearly', productId: 'sepia:yearly', source: 'play_store', willRenew: true, sandbox: false, managementUrl: 'https://play.google.com/store/account/subscriptions' })
     // The webhook writes the same id: a pending change survives the read, and a cancellation is about this plan.
-    const pending = rec({ ...e, pendingProductId: 'family:yearly' })
-    expect(stateFromSubscriber(body, pending, T).pendingProductId).toBe('family:yearly')
+    const pending = rec({ ...e, pendingProductId: 'sepia_4:yearly' })
+    expect(stateFromSubscriber(body, pending, T).pendingProductId).toBe('sepia_4:yearly')
     expect(stateFromEvent(rec(e), ev('CANCELLATION', { store: 'PLAY_STORE', product_id: 'sepia:yearly', cancel_reason: 'UNSUBSCRIBE', event_timestamp_ms: T + DAY }), T)!.status).toBe('cancelled')
   })
 
   it('a real plan goes before a test purchase of a bigger one', () => {
     const both = sub({
-      entitlements: { family: { expires_date: iso(T + 9 * DAY), product_identifier: 'family_yearly' }, sepia: { expires_date: iso(T + 9 * DAY), product_identifier: 'family_yearly' } },
-      subscriptions: { family_yearly: { expires_date: iso(T + 9 * DAY), store: 'app_store', is_sandbox: true }, sepia_yearly: { expires_date: iso(T + 5 * DAY), store: 'app_store', is_sandbox: false } },
+      entitlements: { family: { expires_date: iso(T + 9 * DAY), product_identifier: 'sepia_4_yearly' }, sepia: { expires_date: iso(T + 9 * DAY), product_identifier: 'sepia_4_yearly' } },
+      subscriptions: { sepia_4_yearly: { expires_date: iso(T + 9 * DAY), store: 'app_store', is_sandbox: true }, sepia_yearly: { expires_date: iso(T + 5 * DAY), store: 'app_store', is_sandbox: false } },
     })
     expect(stateFromSubscriber(both, null, T)).toMatchObject({ plan: 'sepia', productId: 'sepia_yearly', sandbox: false, status: 'active', expiresAt: T + 5 * DAY })
     // A real one that was refunded, or is over, is no plan: the test purchase is what there is.
     both.subscriber.subscriptions.sepia_yearly!.refunded_at = iso(T - DAY)
-    expect(stateFromSubscriber(both, null, T)).toMatchObject({ plan: 'family', sandbox: true })
+    expect(stateFromSubscriber(both, null, T)).toMatchObject({ plan: 'sepia', people: 4, sandbox: true })
   })
 
   it('a renewal on its way is not an end, unless something says that it is', () => {
@@ -287,15 +306,16 @@ describe('REST subscriber', () => {
 })
 
 describe('households and the webhook secret', () => {
-  const family = { ...EMPTY_ENTITLEMENT, plan: 'family' as const, status: 'active' as const, expiresAt: T + DAY }
-  const sepia = { ...family, plan: 'sepia' as const }
+  const four = { ...EMPTY_ENTITLEMENT, plan: 'sepia' as const, people: 4, status: 'active' as const, expiresAt: T + DAY }
+  const one = { ...four, people: 1 }
 
-  it('Family gives 4 seats; otherwise one (FAMILY_BETA still gives 4 during the beta)', () => {
-    expect(householdPlanFor({ billingMode: 'live', familyBeta: false }, family, T)).toEqual({ plan: 'family', seats: 4 })
-    expect(householdPlanFor({ billingMode: 'live', familyBeta: true }, sepia, T)).toEqual({ plan: 'sepia', seats: 1 })
+  it('a household has as many seats as its owner’s plan is for people; one without a plan (FAMILY_BETA gives the most a plan can have during the beta)', () => {
+    for (const people of [1, 2, 3, 4, 5]) expect(householdPlanFor({ billingMode: 'live', familyBeta: false }, { ...four, people }, T)).toEqual({ plan: 'sepia', seats: people })
+    expect(householdPlanFor({ billingMode: 'live', familyBeta: true }, one, T)).toEqual({ plan: 'sepia', seats: 1 })
     expect(householdPlanFor({ billingMode: 'live', familyBeta: true }, null, T)).toEqual({ plan: 'free', seats: 1 })
-    expect(householdPlanFor({ billingMode: 'live', familyBeta: false }, family, T + 2 * DAY)).toEqual({ plan: 'free', seats: 1 }) // expired
-    expect(householdPlanFor({ billingMode: 'beta', familyBeta: true }, null, T)).toEqual({ plan: 'family', seats: 4 })
+    expect(householdPlanFor({ billingMode: 'live', familyBeta: false }, four, T + 2 * DAY)).toEqual({ plan: 'free', seats: 1 }) // expired
+    expect(householdPlanFor({ billingMode: 'beta', familyBeta: true }, null, T)).toEqual({ plan: 'sepia', seats: 5 })
+    expect(householdPlanFor({ billingMode: 'beta', familyBeta: true }, one, T)).toEqual({ plan: 'sepia', seats: 5 })
     expect(householdPlanFor({ billingMode: 'beta', familyBeta: false }, null, T)).toEqual({ plan: 'sepia', seats: 1 })
   })
 

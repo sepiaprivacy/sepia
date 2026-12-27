@@ -8,6 +8,7 @@
 //   pnpm --filter @sepia/api ops tombstones                print the keyed hashes of deleted profiles (before a restore)
 //   pnpm --filter @sepia/api ops redo-deletions <file>     after a restore: delete again who was deleted since the backup
 //   pnpm --filter @sepia/api ops encrypt-existing          once per release that encrypts more columns: encrypt old rows
+//   pnpm --filter @sepia/api ops web-sales [open]          web sales Stripe did not sell for us; open: let the web sell again
 //   pnpm --filter @sepia/api ops clear-stop <profile id>   lift a managed adult's own stop, only when they ask you to
 //
 // Prints counts, times and queue names. Never a customer.
@@ -19,10 +20,11 @@ import { createLogger } from './log.ts'
 import { checkOps, OUTBOUND_PAUSED_KEY, runOpsCheck, setOutboundPaused } from './ops.ts'
 import { formatTombstones, parseTombstones, redoDeletions } from './restore.ts'
 import { runRetention } from './retention.ts'
+import { openWebSales, webClosed, webSales } from './stripe.ts'
 import { createDeps } from './wiring.ts'
 
 function usage(): never {
-  console.error('usage: ops status | check | hold-letters on [reason] | hold-letters off | retention | tombstones | redo-deletions <file> | encrypt-existing | clear-stop <profile id>')
+  console.error('usage: ops status | check | hold-letters on [reason] | hold-letters off | retention | tombstones | redo-deletions <file> | encrypt-existing | web-sales [open] | clear-stop <profile id>')
   process.exit(2)
 }
 
@@ -65,6 +67,12 @@ try {
     console.log(`${hashes.profiles.length} deleted profiles and ${hashes.mailboxes.length} deleted mailboxes in the file; ${profiles} profiles were back in this database and are deleted again.`)
   } else if (command === 'encrypt-existing') {
     console.log(JSON.stringify(await deps.store.encryptExisting()))
+  } else if (command === 'web-sales') {
+    if (arg && arg !== 'open') usage()
+    if (arg === 'open') await openWebSales(deps)
+    const { ordinary } = await webSales(deps)
+    console.log(ordinary.length ? `Sold as ordinary Stripe sales (the sales tax is ours):\n${ordinary.map((s) => `- ${s.id}, ${new Date(s.at).toISOString()}`).join('\n')}` : 'No ordinary sale was found.')
+    console.log(`The web ${(await webClosed(deps)) ? `sells nothing${deps.env.stripeCheckKey ? ' until: ops web-sales open' : ': STRIPE_CHECK_KEY is not set'}` : 'may sell'}.`)
   } else if (command === 'clear-stop') {
     if (!arg) usage()
     console.log((await allowAgainByPerson(deps, arg, 'operator')) ? 'The stop is lifted. Nothing is sent until the authorization is signed again.' : 'No stop stands on that profile.')

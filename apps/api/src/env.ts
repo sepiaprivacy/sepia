@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Mode, PORTS } from '@sepia/contracts'
 import { weakKey } from './review-key.ts'
+import { parseStripeProducts, type StripeProducts } from './stripe.ts'
 
 export interface Env {
   mode: Mode
@@ -39,12 +40,16 @@ export interface Env {
   googleClientId: string | null
   googleClientSecret: string | null
   sesTopicArn: string | null
-  /** Households get the Family plan (4 seats) without billing. FAMILY_BETA=1; on by default in dev, off elsewhere. */
+  /** Households get as many seats as a plan can have, without billing. FAMILY_BETA=1; on by default in dev, off elsewhere. */
   familyBeta: boolean
   /** Billing (docs/billing.md). beta (default): every account is treated as paid. live: the API enforces plans. */
   billingMode: 'beta' | 'live'
   revenuecatSecretKey: string | null
   revenuecatWebhookAuth: string | null
+  /** STRIPE_PRODUCTS: Stripe's own product or price ids, and for how many people each is (stripe.ts). */
+  stripeProducts: StripeProducts
+  /** STRIPE_CHECK_KEY: a restricted Stripe key that can read subscriptions, to see who sold each of them (stripe.ts). */
+  stripeCheckKey: string | null
   /**
    * BILLING_SANDBOX: do test purchases (a store's sandbox, Stripe test mode) count as a plan? `off` in cloud unless
    * set (a test purchase never unlocks the production service), `on` elsewhere.
@@ -74,6 +79,13 @@ export interface Env {
   siteOrigins: string[]
   /** OPERATOR_EMAIL: where the health check sends alerts (ops.ts). Unset: alerts only reach the log. */
   operatorEmail: string | null
+  /** MAIL_PLAN_PER_MONTH: emails the provider's plan includes a month. 0: not set, so nothing is held back for it (mail-watch.ts). */
+  mailPlanPerMonth: number
+  /**
+   * CUSTOMER_UPDATES: progress email (notices.ts). On outside cloud; in cloud off until the operator turns it on, and
+   * then only what needs the person is written. UPDATES_ALLOW: addresses or domains that get it before that.
+   */
+  updates: { on: boolean; allow: string[] }
   /** OUTBOUND_PAUSED=1: hold every outgoing letter and form while inbound mail keeps arriving (ops.ts). */
   outboundPaused: boolean
   /** Retention periods in days (retention.ts, docs/retention.md). */
@@ -154,6 +166,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     need('REVENUECAT_SECRET_KEY')
     need('REVENUECAT_WEBHOOK_AUTH')
   }
+  if (raw.CUSTOMER_UPDATES?.trim() && !/^(on|1|true|yes|off|0|false|no)$/i.test(raw.CUSTOMER_UPDATES.trim())) throw new Error(`CUSTOMER_UPDATES must be on or off (got ${raw.CUSTOMER_UPDATES})`)
   const postalAddress = (raw.COMPANY_POSTAL_ADDRESS ?? '').trim()
   const automations = /^(on|1|true|yes)$/i.test(raw.MARKETING_AUTOMATIONS?.trim() ?? '')
   if (automations && mode === 'self') throw new Error('MARKETING_AUTOMATIONS is for the hosted service only (there is no marketing email in self mode)')
@@ -169,6 +182,13 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   }
   const billingSandbox = raw.BILLING_SANDBOX?.trim().toLowerCase() || (mode === 'cloud' ? 'off' : 'on')
   if (billingSandbox !== 'on' && billingSandbox !== 'off') throw new Error(`BILLING_SANDBOX must be on or off (got ${raw.BILLING_SANDBOX})`)
+  const stripeProducts = parseStripeProducts(raw.STRIPE_PRODUCTS)
+  const stripeCheckKey = raw.STRIPE_CHECK_KEY?.trim() || null
+  // A full key could refund, charge and read every customer, and this one lies on a server for one question. The error
+  // never repeats the key. https://docs.stripe.com/keys/restricted-api-keys
+  if (stripeCheckKey && !/^rk_(live|test)_/.test(stripeCheckKey)) throw new Error('STRIPE_CHECK_KEY must be a restricted Stripe key (rk_...) with only "Subscriptions: Read"')
+  // A sandbox's key sees no real sale, so the check would always say that all is well.
+  if (stripeCheckKey?.startsWith('rk_test_') && mode === 'cloud' && billingSandbox === 'off') throw new Error('STRIPE_CHECK_KEY is the key of a Stripe sandbox, and test purchases do not count here (BILLING_SANDBOX=off). Use the live key')
   // This switch, not the site's PUBLIC_WAITLIST, is what really lets people create accounts. The site build refuses to
   // open without a named company (apps/site/src/lib/legal.ts); the API holds the same line, so nobody can sign up
   // under terms that name no company because only one of the two switches was flipped.
@@ -231,6 +251,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     billingMode: billingMode as Env['billingMode'],
     revenuecatSecretKey: raw.REVENUECAT_SECRET_KEY?.trim() || null,
     revenuecatWebhookAuth: raw.REVENUECAT_WEBHOOK_AUTH?.trim() || null,
+    stripeProducts,
+    stripeCheckKey,
     billingSandbox: billingSandbox === 'on',
     billingSandboxAllow: list(raw.BILLING_SANDBOX_ALLOW),
     marketing: {
@@ -243,6 +265,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     waitlistAllow: list(raw.WAITLIST_ALLOW),
     siteOrigins,
     operatorEmail: raw.OPERATOR_EMAIL?.trim() || null,
+    mailPlanPerMonth: Math.max(0, Math.floor(Number(raw.MAIL_PLAN_PER_MONTH?.trim()) || 0)),
+    updates: { on: raw.CUSTOMER_UPDATES?.trim() ? on(raw.CUSTOMER_UPDATES) : mode !== 'cloud', allow: list(raw.UPDATES_ALLOW) },
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),
     retention: { rejectedListingDays: days(raw.RETENTION_REJECTED_LISTING_DAYS, 7), resultsScreenshotDays: days(raw.RETENTION_RESULTS_SCREENSHOT_DAYS, 30) },
     review: reviewEmail ? { email: reviewEmail, key: reviewKey } : null,

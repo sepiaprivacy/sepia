@@ -28,7 +28,7 @@ export function needsYouNote(tasks: readonly Pick<Task, 'ref'>[]): string {
   return n === 1 ? 'one company, question below' : 'one company each, questions below'
 }
 
-/** Who a plan is for, in the site's words. The price beside it says the rest. */
+/** Who a plan is for, in the site's words. */
 export const forWhom = (p: { people: string }) => (p.people === 'You' ? 'For one person' : p.people)
 
 const ORDER: Record<RequestRow['group'], number> = { needs_you: 0, stuck: 1, working: 2, waiting: 3, removed: 4, closed: 5, queued: 6, off: 7 }
@@ -130,11 +130,13 @@ export function agentStanding(s: Standing & { setUp: boolean; stopped: boolean; 
   return { label: 'Working', detail: 'Sends letters, reads replies and follows up.' }
 }
 
-/** Beside the title on Home and Activity. A next run is named only when that run will do something. */
+/** Beside the title on Home and Activity. A next check is named only when it will do something. Never "idle" to somebody whose plan is on. */
 export function agentLine(agent: Pick<Dashboard['agent'], 'status' | 'nextRunAt' | 'held'>, s: Pick<Standing, 'noPlan'>): string {
   if (agent.status === 'paused') return 'Agent paused'
   if (agent.status === 'working') return 'Agent working…'
-  return `Agent idle${agent.nextRunAt && !agent.held && !s.noPlan ? ` · next run ${relative(agent.nextRunAt)}` : ''}`
+  if (s.noPlan) return 'Agent idle'
+  if (agent.held) return 'Letters on hold'
+  return agent.nextRunAt ? `Next check ${relative(agent.nextRunAt)}` : 'Nothing due right now'
 }
 
 /** On a request that has not gone out yet. */
@@ -163,18 +165,18 @@ export function approveTitle(first: string | null, dependent: string | null, hel
   return dependent ? `Ready to send ${dependent}'s first letters?` : `${first ? `${first}, ready` : 'Ready'} to send the first letters?`
 }
 
-/** What the email about progress is, in Settings. An account that only has the audit gets one kind of it. */
-export const progressEmails = (auditOnly: boolean): string =>
-  `${auditOnly ? 'When your audit has a question for you, at most once in 30 days.' : 'When something needs you (at most one a day), when the first broker confirms a deletion, and a weekly summary if anything changed. Counts only, never a broker’s reply or a listing.'} Email about the security of your account (a new sign-in, a download of your data) cannot be turned off.`
+/** What the updates are for an account that only has the audit, in Settings. */
+export const auditEmails = 'With the free audit you get the result, and after that at most one email in 30 days, when it has a question for you. The rest starts with the first letter.'
 
 /** On Home, when the code from sign-up gave nothing. `why`: the server's words, which already say what to do. */
 export const codeFailed = (why: string): string => why.replace(/^That code does not work\./, 'Your code did not work.')
 
-/** The button on a paid plan while plans come from a code only. null: the ordinary button. */
-export function codeCta(id: 'sepia' | 'family', s: Pick<BillingStatus, 'plan' | 'coveredBy'> | null): { label: string; disabled: boolean } | null {
-  if (s?.plan === id) return null
-  // Nothing to enter a code for: a bigger plan is on, or the household's plan covers them.
-  if (s?.coveredBy === 'household' || (s?.plan === 'family' && id === 'sepia')) return { label: 'Included', disabled: true }
+/** The button on the plan while it comes from a code only. null: the ordinary button. */
+export function codeCta(people: number, s: Pick<BillingStatus, 'people' | 'coveredBy'> | null): { label: string; disabled: boolean } | null {
+  // On already, for as many as are chosen. A code for more people would still give something.
+  if (s && s.people >= people) return null
+  // Nothing to enter a code for: the household's plan covers them.
+  if (s?.coveredBy === 'household') return { label: 'Included', disabled: true }
   return { label: 'I have a code', disabled: false }
 }
 
@@ -196,7 +198,7 @@ export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now
   const gone = d.totals.removed ?? 0
   const goneToo = gone ? ` ${gone} listing${gone === 1 ? ' is' : 's are'} gone.` : ''
   const { found, possible, notFound } = d.totals
-  if (!found && !possible) return `No clear listing on the ${sites(notFound)} we could read.${goneToo} That does not prove ${name ? `${name} is` : 'you are'} not listed.${d.nextScanAt ? ' A new scan runs every month.' : ''}`
+  if (!found && !possible) return `No clear listing on the ${sites(notFound)} we could read.${goneToo} That does not prove ${name ? `${name} is` : 'you are'} not listed.${d.nextScanAt ? ' The sites are searched again later.' : ''}`
   const where = found && possible ? `Found on ${sites(found)}, maybe on ${possible} more` : found ? `Found on ${sites(found)}` : `Maybe on ${sites(possible)}`
   return `${where}.${goneToo} Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt, now)}.`
 }
@@ -205,12 +207,15 @@ export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now
  * Protected means set up: letters go out for them. Somebody just added is not protected yet. A plain member is not told
  * how far the others are (no step at all), so for them the line only counts people.
  */
-export function householdLine(members: readonly Pick<HouseholdMember, 'status' | 'onboardingStep'>[]): string {
-  const active = members.filter((m) => m.status === 'active')
+export function householdLine(members: readonly Pick<HouseholdMember, 'status' | 'onboardingStep' | 'covered'>[]): string {
+  const all = members.filter((m) => m.status === 'active')
+  // The plan covers fewer people than are set up: nothing new is sent for these, so they are not called protected.
+  const out = all.filter((m) => m.covered === false).length
+  const active = all.filter((m) => m.covered !== false)
   const settingUp = active.filter((m) => m.onboardingStep && m.onboardingStep !== 'done').length
-  const invited = members.length - active.length
+  const invited = members.length - all.length
   const people = active.some((m) => m.onboardingStep == null) ? [`${active.length} member${active.length === 1 ? '' : 's'}`] : [`${active.length - settingUp} protected`, settingUp ? `${settingUp} setting up` : '']
-  return [...people, invited ? `${invited} invite${invited === 1 ? '' : 's'} pending` : ''].filter(Boolean).join(' · ')
+  return [...people, out ? `${out} without a place` : '', invited ? `${invited} invite${invited === 1 ? '' : 's'} pending` : ''].filter(Boolean).join(' · ')
 }
 
 /** Are any optional details on file? Clearing the form is then a change to save, not a step to skip. */

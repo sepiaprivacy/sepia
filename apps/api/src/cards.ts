@@ -98,10 +98,10 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
     const optOut = site && site.optOutUrl !== 'unknown' ? httpsOnly(site.optOutUrl) : null
     if (task.kind === 'verify_email') {
       out.messageId = await ctx.latestInbound(`${PS_REF_PREFIX}${listing.id}`)
-      say({ [LISTING_ANSWERS.done]: `Sepia records that you confirmed the removal with ${name}. The next scan checks that the listing is gone.` })
+      say({ [LISTING_ANSWERS.done]: `Sepia records that you confirmed the removal with ${name}. A later scan checks whether the listing is gone.` })
     } else {
       out.link = optOut ? { label: `Open ${name}'s opt-out page`, url: optOut } : null
-      say({ [LISTING_ANSWERS.done]: `Sepia records that you sent ${name}'s opt-out yourself. The next scan checks that the listing is gone.` })
+      say({ [LISTING_ANSWERS.done]: `Sepia records that you sent ${name}'s opt-out yourself. A later scan checks whether the listing is gone.` })
     }
     return out
   }

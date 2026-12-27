@@ -3,7 +3,7 @@
 // agent's tools. Every query filters by the profile id. PII is encrypted; listing URLs are found by an HMAC.
 
 import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gte, inArray, isNull, lt, notInArray, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
 import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput } from '@sepia/contracts'
 import { nameParts } from '@sepia/core'
 import type { Db } from './client.ts'
@@ -19,6 +19,9 @@ export interface ListingStatusExtra {
   confirmMailAt?: number | null
   recordKnown?: boolean
   pickChecked?: boolean
+  returnedAt?: number | null
+  /** With `removed` only: settled without its page having been read (the site is off). It carries no `removedAt`. */
+  unproven?: true
 }
 
 export interface ScanRecord {
@@ -109,6 +112,8 @@ export interface ListingRecord extends ListingDetails {
   pickChecked: boolean
   /** When the listing's own page was read and no longer showed the person. */
   removedAt: number | null
+  /** When it was last seen again after it had been gone. Null: it never came back. */
+  returnedAt: number | null
   screenshotKey: string | null
   lastScanId: string | null
   firstSeenAt: number
@@ -183,8 +188,11 @@ export interface PeopleSearchStore {
   addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null; steps?: number; costUsd?: number | null; reason?: string; queries?: SiteQuery[] }): Promise<string>
   /** The newest result per site. */
   latestSiteResults(userId: string): Promise<SiteResultRecord[]>
-  /** When each site was last really searched for this profile. Results with one of `notSearched` outcomes do not count. */
-  lastSearchedAt(userId: string, notSearched: readonly string[]): Promise<Map<string, number>>
+  /**
+   * When each site was last really searched for this profile, since a time (0: ever). Results with one of `notSearched`
+   * outcomes do not count, and neither do searches an outage of ours stopped (`OUTAGES`).
+   */
+  lastSearchedAt(userId: string, notSearched: readonly string[], since?: number): Promise<Map<string, number>>
   /** Insert or refresh a listing (by profile, site and URL). Returns the record and what it was before. */
   upsertListing(
     userId: string,
@@ -210,7 +218,7 @@ export interface PeopleSearchStore {
   dropUnanswered(userId: string, ids: readonly string[]): Promise<number>
   findListingByTask(userId: string, taskId: string): Promise<ListingRecord | null>
   listOptOutRuns(userId: string, listingId?: string): Promise<OptOutRecord[]>
-  /** Profiles with at least one finished scan (the monthly re-scan wakes these). */
+  /** Profiles with at least one finished scan (the scheduled scans wake these). */
   profilesWithScans(): Promise<string[]>
   /**
    * "Not me": the listing is someone else's, so what we hold about them shrinks to what stops us asking again and
@@ -249,6 +257,9 @@ export interface PeopleSearchStore {
   /** Delete every people-search row of a profile (files go with screenshots/<id>/). Returns counts. */
   deletePeopleSearch(tx: Pick<Db, 'delete'>, userId: string): Promise<Record<string, number>>
 }
+
+/** `reason` of a search that never reached the site: our browser or our model was down. */
+const OUTAGES = ['unreachable', 'browser_error', 'model_error']
 
 const id = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
 
@@ -311,6 +322,7 @@ export function createPeopleSearchStore(
       recordKnown: row.recordKnown,
       pickChecked: row.pickChecked,
       removedAt: row.removedAt,
+      returnedAt: row.returnedAt,
       screenshotKey: row.screenshotKey,
       lastScanId: row.lastScanId,
       firstSeenAt: row.firstSeenAt,
@@ -407,8 +419,9 @@ export function createPeopleSearchStore(
       if (extra.confirmMailAt !== undefined) set.confirmMailAt = extra.confirmMailAt
       if (extra.recordKnown !== undefined) set.recordKnown = extra.recordKnown
       if (extra.pickChecked !== undefined) set.pickChecked = extra.pickChecked
+      if (extra.returnedAt !== undefined) set.returnedAt = extra.returnedAt
       // "removed" is a claim: it carries the time the listing's page was read and found gone.
-      set.removedAt = status === 'removed' ? now() : null
+      set.removedAt = status === 'removed' && !extra.unproven ? now() : null
       await db.update(peopleSearchListings).set(set).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     },
     async recordSiteStat(siteId, outcome, model) {
@@ -559,11 +572,11 @@ export function createPeopleSearchStore(
         .orderBy(peopleSearchResults.siteId, desc(peopleSearchResults.at))
       return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), queries: r.queries ? decJson<SiteQuery[]>(r.queries) : [], screenshotKey: r.screenshotKey, at: r.at }))
     },
-    async lastSearchedAt(userId, notSearched) {
+    async lastSearchedAt(userId, notSearched, since = 0) {
       const rows = await db
         .select({ siteId: peopleSearchResults.siteId, at: sql<string>`max(${peopleSearchResults.at})` })
         .from(peopleSearchResults)
-        .where(and(eq(peopleSearchResults.userId, userId), notInArray(peopleSearchResults.outcome, [...notSearched])))
+        .where(and(eq(peopleSearchResults.userId, userId), gte(peopleSearchResults.at, since), or(isNull(peopleSearchResults.reason), notInArray(peopleSearchResults.reason, OUTAGES)), notInArray(peopleSearchResults.outcome, [...notSearched])))
         .groupBy(peopleSearchResults.siteId)
       return new Map(rows.map((r) => [r.siteId, Number(r.at)]))
     },

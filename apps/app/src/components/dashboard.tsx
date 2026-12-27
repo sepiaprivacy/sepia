@@ -19,7 +19,7 @@ import { Text } from './Text'
 import { Linked } from './Linked'
 import { Actions, ArrowLink, Button, Pill, PulseDot, Row, standing } from './ui'
 
-/** "Agent working…" with a breathing dot, "Agent idle · next run in 3h", or "Agent paused". */
+/** "Agent working…" with a breathing dot, "Next check in 3h", or "Agent paused". */
 export function AgentStatus({ agent }: { agent: Dashboard['agent'] }) {
   const { c } = useTheme()
   const working = agent.status === 'working'

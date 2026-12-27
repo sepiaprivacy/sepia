@@ -91,6 +91,16 @@
             {
               "scheme": "https",
               "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/progress"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
+              "pathPrefix": "/update/"
+            },
+            {
+              "scheme": "https",
+              "host": "app.sepiaprivacy.com",
               "pathPrefix": "/activity"
             },
             {
@@ -126,7 +136,7 @@
             {
               "scheme": "https",
               "host": "app.sepiaprivacy.com",
-              "pathPrefix": "/family"
+              "pathPrefix": "/people"
             },
             {
               "scheme": "https",

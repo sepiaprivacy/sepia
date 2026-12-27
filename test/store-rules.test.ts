@@ -50,8 +50,8 @@ describe('the screens and the stores’ rules', () => {
     expect(plan).toMatch(/This types \{who\.your\} name and place into \{AUDIT_SITES\.length\} people-search sites\.\s*<\/Text>\s*<Cta label="Start the free audit"/)
   })
 
-  it('a button that charges says "Choose", for both plans, and a page of ours opened in the app has no way to a checkout', () => {
-    expect(read('src/onboarding/screens/Finish.tsx')).toContain("beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`")
+  it('a button that charges says "Choose", for every number of people, and a page of ours opened in the app has no way to a checkout', () => {
+    expect(read('src/onboarding/screens/Finish.tsx')).toContain("beta ? `Continue with ${plan.name}` : `Choose ${nameOf(people)}`")
     expect(read('src/lib/links.ts')).toMatch(/openBrowserAsync\(inApp\(url\)\)/)
     const site = join(root, '../site/src')
     expect(readFileSync(join(site, 'layouts/Base.astro'), 'utf8')).toMatch(/app=1[^\n]*classList\.add\('in-app'\)/)

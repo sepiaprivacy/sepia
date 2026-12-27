@@ -40,7 +40,7 @@ export function isSendableAddress(deps: Pick<Deps, 'env'>, email: string): boole
   return !ours.has(domain) && !BROKER_ADDRESSES.has(a)
 }
 
-/** True when the account has removal through a paid plan (its own, or its household owner's Family). */
+/** True when the account has removal through a paid plan (its own, or a place on its household owner's). */
 async function paid(deps: Deps, userId: string): Promise<boolean> {
   return (await removalAccess({ env: { ...deps.env, billingMode: 'live' }, store: deps.store }, userId)).removal
 }
@@ -229,7 +229,7 @@ export async function sendTest(deps: Deps, campaign: Campaign, to: string): Prom
 
 // ───────────────────────────── the lifecycle email ─────────────────────────────
 //
-// "Your audit found N listings": once, to opted-in free accounts, a day after their first people-search audit
+// "After your audit": once, to opted-in free accounts, a day after their first people-search audit
 // finished with at least one listing. Audits that finished more than LIFECYCLE_WINDOW_MS ago are left alone, so
 // switching MARKETING_AUTOMATIONS on later does not email everyone at once about an old audit.
 

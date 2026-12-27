@@ -13,7 +13,7 @@
 
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { ATTESTATION_TEXT, ATTESTATION_VERSION } from '@sepia/contracts'
-import { relatedName } from '@sepia/core'
+import { MAX_PEOPLE, relatedName } from '@sepia/core'
 import type { AttestationRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import type { Vars } from './tenancy.ts'
@@ -22,10 +22,10 @@ import type { Deps } from './wiring.ts'
 const DAY = 86_400_000
 const NAMES_WINDOW_MS = 365 * DAY
 
-/** PEOPLE_SEARCH_NAMES_PER_YEAR: different names one account may have searched in a year (default 6: a household of four, and two corrections). */
+/** PEOPLE_SEARCH_NAMES_PER_YEAR: different names one account may have searched in a year (default 7: as many people as one plan covers, and two corrections). */
 export function namesPerYear(env: NodeJS.ProcessEnv): number {
   const n = Number(env.PEOPLE_SEARCH_NAMES_PER_YEAR)
-  return env.PEOPLE_SEARCH_NAMES_PER_YEAR?.trim() && Number.isInteger(n) && n >= 1 && n <= 50 ? n : 6
+  return env.PEOPLE_SEARCH_NAMES_PER_YEAR?.trim() && Number.isInteger(n) && n >= 1 && n <= 50 ? n : MAX_PEOPLE + 2
 }
 
 const norm = (s: string) => s.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()

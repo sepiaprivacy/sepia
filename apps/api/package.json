@@ -11,6 +11,7 @@
     "people-search": "tsx src/people-search-cli.ts",
     "removals": "tsx src/removals-cli.ts",
     "marketing": "tsx src/marketing-cli.ts",
+    "updates": "tsx src/updates-cli.ts",
     "waitlist": "tsx src/waitlist-cli.ts",
     "codes": "tsx src/access-codes-cli.ts",
     "ops": "tsx src/ops-cli.ts",
@@ -23,6 +24,7 @@
     "@aws-sdk/client-s3": "3.1191.0",
     "@better-auth/expo": "1.7.30",
     "@sepia/agent": "workspace:*",
+    "@sepia/brand": "workspace:*",
     "@sepia/broker-data": "workspace:*",
     "@sepia/contracts": "workspace:*",
     "@sepia/core": "workspace:*",
@@ -33,6 +35,7 @@
     "drizzle-orm": "0.45.4",
     "hono": "4.13.27",
     "pg-boss": "12.42.1",
+    "sharp": "0.35.6",
     "tsx": "4.23.16"
   }
 }

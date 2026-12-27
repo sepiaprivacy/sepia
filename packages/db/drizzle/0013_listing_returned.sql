@@ -1,0 +1,1 @@
+ALTER TABLE "people_search_listings" ADD COLUMN "returned_at" bigint;

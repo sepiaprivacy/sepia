@@ -6,7 +6,7 @@ account, no signing identity, no money.
 ```sh
 export DATABASE_URL=postgres://…@127.0.0.1:55432/postgres        # any Postgres on this computer
 pnpm --filter @sepia/api local-stack --port 8797 --store          # the API, and a stand-in for RevenueCat on 8799
-apps/app/scripts/ios-store-test.sh --family SEPIA-… --shots /tmp/store-shots    # build the app for it, run every purchase test. The code: local-stack prints it
+apps/app/scripts/ios-store-test.sh --people SEPIA-… --shots /tmp/store-shots    # build the app for it, run every purchase test. The code: local-stack prints it
 apps/app/scripts/ios-store-test.sh --skip-build --only testAskToBuyWaits
 apps/app/scripts/ios-store-test.sh --delete                       # remove the simulator and the build output
 ```
@@ -16,7 +16,7 @@ the plans stay for sale in it: open Your plan and press the buttons yourself. (A
 
 | File | What it is |
 |---|---|
-| `Sepia.storekit` | The two yearly products as App Store Connect will have them: one group, Family above Sepia, $149 and $69, Family Sharing off, no offers. `test/store-kit.test.ts` compares it with the code |
+| `Sepia.storekit` | The five yearly products as App Store Connect will have them, one for each number of people: one group, more people above fewer, $69 to $265, Family Sharing off, no offers. `test/store-kit.test.ts` compares it with the code |
 | `PurchaseTests.swift` | Drives the app: signs up, presses the buttons, answers Apple's payment sheet |
 | `../scripts/ios-store-test.sh` | Builds and runs it. Each test gets a new install |
 | `apps/api/scripts/revenuecat-stand-in.ts` | Answers what the app's SDK and the API ask RevenueCat, reads what StoreKit signed, sends the webhooks RevenueCat documents. `POST /apple` with `refund`, `cancel`, `payment-fails` or `expire` says what Apple would tell RevenueCat's server |

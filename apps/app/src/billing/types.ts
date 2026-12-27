@@ -1,27 +1,20 @@
 // Billing types and helpers shared by every provider (beta, RevenueCat native, RevenueCat web, mock).
 
-import { PLANS, type PlanInfo } from '@sepia/brand'
-import { productPlan, type PaidPlan } from '@sepia/contracts'
+import { productPlan } from '@sepia/contracts'
 
-export type { PaidPlan }
-export type BillablePlanId = 'free' | PaidPlan
-
-/** A plan's yearly price, localized by the store (App Store, Google Play, or RevenueCat Web Billing). */
-export interface StorePrice {
-  /** RevenueCat package identifier, e.g. `sepia_yearly`. */
+/** One size of the plan as the store sells it: for how many people, and what a year of it costs there. */
+export interface SizePrice {
+  people: number
+  /** RevenueCat package identifier, e.g. `sepia_2_yearly`. */
   packageId: string
-  /** Store product id, e.g. `sepia_yearly` or `sepia:yearly` on Google Play. */
+  /** Store product id: `sepia_2_yearly`, `sepia_2:yearly` on Google Play, `prod_…` at Stripe. */
   productId: string
-  /** "$69.00", "69,00 €", as the store formats it. */
+  /** "$118.00", "118,00 €", as the store formats it. */
   price: string
-}
-
-export interface Plan extends PlanInfo {
-  id: BillablePlanId
-  /** What it costs today: "Free during beta" while billing is in beta, else the store's yearly price. */
-  priceNow: string | null
-  /** The store's real yearly price. Null in beta and when the store has no yearly product for the plan. */
-  yearly: StorePrice | null
+  /** The same as a number, in units of `currency`: to say what one more person costs. null: the store gave none. */
+  amount: number | null
+  /** ISO 4217, e.g. "USD". */
+  currency: string | null
 }
 
 export type PurchaseResult =
@@ -38,13 +31,14 @@ export type PurchaseResult =
 export type RestoreResult = { ok: true; active: boolean } | { ok: false; message: string }
 
 export interface BillingProvider {
-  /** beta: no store, nothing is charged. revenuecat: App Store / Google Play / Web Billing. mock: fake store (mock mode). */
+  /** beta: no store, nothing is charged. revenuecat: App Store / Google Play / Stripe. mock: fake store (mock mode). */
   kind: 'beta' | 'revenuecat' | 'mock'
   /** Ties purchases to the signed-in account: the RevenueCat App User ID is the Better Auth user id. */
   configure(userId: string): Promise<void>
-  offerings(): Promise<Plan[]>
-  /** Buys the plan's yearly package: the only one sold (docs/billing.md). */
-  purchase(planId: BillablePlanId): Promise<PurchaseResult>
+  /** The sizes the store sells, smallest first. Empty where nothing is sold. */
+  offerings(): Promise<SizePrice[]>
+  /** Buys the yearly plan for this many people: the only kind sold (docs/billing.md). */
+  purchase(people: number): Promise<PurchaseResult>
   /** Re-reads purchases made with this Apple / Google account (or this web account) and attaches them to the user. */
   restore(): Promise<RestoreResult>
   /** Where to manage or cancel: App Store or Google Play subscriptions, or the web customer portal. */
@@ -52,52 +46,43 @@ export interface BillingProvider {
   /** iPhone: Apple's own subscriptions sheet over the app. Resolves when it is closed; false when it cannot be shown. */
   manageSheet?(): Promise<boolean>
   /**
-   * Phones: called with the plan the store knows, whenever that changes. This is how a purchase arrives that ended
+   * Phones: called with the size of the plan the store knows (0: none), whenever that changes. This is how a purchase arrives that ended
    * while the app was closed: approved by a parent, or cut off by a lost connection.
    */
-  watch?(listener: (plan: 'free' | PaidPlan) => void): void
+  watch?(listener: (people: number) => void): void
 }
 
 /** "$69.00" is shown as "$69", as on the site. A price with real cents stays as the store wrote it. */
 export const shortPrice = (price: string) => price.replace(/[.,]00(?=\D*$)/, '')
 
-export const billablePlans = PLANS.filter((p): p is PlanInfo & { id: BillablePlanId } => p.id !== 'self')
-
-export const PLAN_RANK: Record<BillablePlanId, number> = { free: 0, sepia: 1, family: 2 }
-
-/** A package as any SDK reports it, reduced to what the plan cards show. */
-export interface StorePackage {
-  identifier: string
-  productId: string
-  price: string
-}
+/** A package as any SDK reports it. */
+export type StorePackage = Omit<SizePrice, 'people' | 'packageId'> & { identifier: string }
 
 /**
- * The plan a store package sells, or null when the app does not sell it. Sepia sells yearly plans only, so a package
- * for any other period is never shown or bought, even when the store's offering contains one. A package belongs to a
- * plan and period by its identifier or its product id (`sepia_yearly`, `family:yearly`, see docs/billing.md), and it
- * is refused when either of the two reads as monthly.
+ * For how many people a store package sells the plan, or null when the app does not sell it. Sepia sells by the year only,
+ * so a package for any other period is never shown or bought, even when the store's offering contains one. A package says
+ * its size and period by its identifier or its product id (`sepia_2_yearly`, `sepia_2:yearly`, see docs/billing.md). It is
+ * refused when either of the two reads as monthly, and when they name different sizes: what is shown and what is charged
+ * would not be the same thing.
  */
-export function yearlyPlan(pkg: { identifier: string; productId: string }): PaidPlan | null {
+export function yearlySize(pkg: { identifier: string; productId: string }): number | null {
   const byPackage = productPlan(pkg.identifier)
   const byProduct = productPlan(pkg.productId)
   // The product is what the store charges for: a monthly one is never sold, whatever its package is called.
   if (byPackage?.period === 'monthly' || byProduct?.period === 'monthly') return null
+  if (byPackage && byProduct && byPackage.people !== byProduct.people) return null
   const pp = byPackage?.period ? byPackage : byProduct
-  return pp?.period === 'yearly' ? pp.plan : null
+  return pp?.period === 'yearly' ? pp.people : null
 }
 
-/** Store packages → plans, each with its yearly price. Anything else in the offering is ignored. */
-export function plansFromPackages(packages: readonly StorePackage[]): Plan[] {
-  const yearly: Partial<Record<PaidPlan, StorePrice>> = {}
-  for (const pkg of packages) {
-    const plan = yearlyPlan(pkg)
-    if (plan) yearly[plan] = { packageId: pkg.identifier, productId: pkg.productId, price: pkg.price }
+/** Store packages → the sizes of the plan, smallest first. Anything else in the offering is ignored. */
+export function sizesFromPackages(packages: readonly StorePackage[]): SizePrice[] {
+  const sizes = new Map<number, SizePrice>()
+  for (const { identifier, ...pkg } of packages) {
+    const people = yearlySize({ identifier, productId: pkg.productId })
+    if (people) sizes.set(people, { ...pkg, people, packageId: identifier })
   }
-  return billablePlans.map((p) => {
-    const own = p.id === 'free' ? null : (yearly[p.id] ?? null)
-    return { ...p, yearly: own, priceNow: p.id === 'free' ? p.price : own ? `${own.price}/year` : null }
-  })
+  return [...sizes.values()].sort((a, b) => a.people - b.people)
 }
 
 export class BillingUnavailable extends Error {}

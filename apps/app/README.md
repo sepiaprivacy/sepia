@@ -146,27 +146,28 @@ Cloud mode only. `src/auth/client.ts` creates the Better Auth client at `${EXPO_
 **Registration comes first.** In cloud/dev, every app route is behind `useAuthGate()` (`src/auth/guard.tsx`): signed-out
 visitors go to `/register`, or `/sign-in` if this device has signed in before. Routes:
 
-- `/register?intent=audit|protect|family` — "Create your account" (magic link, Google), copy tailored by `intent`; the
-  intent also preselects the plan in onboarding. The marketing site links here.
+- `/register?intent=audit|protect|people`: "Create your account" (magic link, Google), copy tailored by `intent`; the
+  intent also preselects the plan in onboarding, and `&people=3` for how many. `family`, from older links, reads as `people`. The marketing site links here.
 - `/sign-in` — returning customers. Both take `?next=<in-app path>` to continue after the link.
 - `/invite?token=…` — from an invite email. Signed out: register or sign in, then return here (the path rides on the
   magic link's `callbackURL` as `?next=` and is also kept on the device). Signed in: an explicit "Accept and join"
-  (it explains that the household sees totals only), then `/family`.
+  (it explains that the household sees totals only), then `/people`.
 - `/auth/callback` — where links land; continues to `?next=` or the gate.
 
-## Families and profiles
+## People on a plan, and profiles
 
 - **Active profile** (`src/api/profile.ts`, `src/profile/ProfileProvider.tsx`): null = your own profile, else a
   dependent's `profileId`. `src/api/http.ts` adds `X-Sepia-Profile` to every customer call when set, and never to
   household routes; `resourceHeaders()` gives the same headers to `ApiImage` for form-run screenshots (web fetches a
   blob, native passes `headers`). Persisted per device; cleared on sign-out; reset to you if the household no longer
   lists that profile as `canManage`. Switching cancels in-flight profile queries and resets them.
-- **`/family`**: create a household; members with role/kind/status badges, your and your dependents' progress, other
+- **`/people`** (`/family` leads there): create a household; members with role/kind/status badges, your and your dependents' progress, other
   adults' totals only; "Open"/"Set up" a dependent (switches profile); invite an adult (member/admin) and revoke
-  pending invites; add a dependent (legal name, child / adult I care for, legal attestation); remove; leave. Actions
+  pending invites; add a dependent (legal name, child / adult I care for, legal attestation); remove; leave. Who has no place
+  on a plan for fewer people is marked (`covered: false`). When every place is taken the page leads to the plan. Actions
   follow `role` and `canManage`; the owner sees why they can't leave while others remain (`owner_cannot_leave`).
 - **Switcher**: "Viewing: Maya ▾" at the top of Home when you manage dependents; other screens show a "viewing Maya"
-  banner with "Back to me". Home shows the household card; Settings has a Family section.
+  banner with "Back to me". Home shows the household card; Settings has a People section.
 - **Dependent onboarding**: the same flow with their copy ("What's Maya's full legal name?"), without notifications
   and plan; the guardian signs the authorization on their behalf with the guardian's own saved legal name. A child
   needs no email address.
@@ -203,7 +204,7 @@ App (tabs; a left rail on wide screens): **Home** (confirmed deletions, with "no
 apart; waiting / with Sepia / needs you / stuck; "Needs you" cards; the audit; the mailbox; states for no plan,
 unfinished setup, a withdrawn authorization and a paused agent), **Requests** (search, status filters, list →
 **request detail** with what happens next, open cards, letters and replies with tappable links, form attempts with
-screenshots, a timeline, and where to complain yourself), **Activity**, **Settings** (edit name or place, family,
+screenshots, a timeline, and where to complain yourself), **Activity**, **Settings** (edit name or place, people,
 pause, authorization, mailbox, emails, details, plan, email notices and phone alerts, signed-in devices, appearance,
 your data, help, sign out).
 
@@ -214,7 +215,7 @@ an access code; self-hosted: no plans), `/people-search` (the audit with listing
 `/email-confirmed` (where a confirmation link lands), `/shared?token=` (no sign-in: what an adult who is managed sees,
 with a stop button), `/your-information`.
 
-Also `/register`, `/sign-in`, `/invite`, `/family`, `/pricing`, `/delete-account`, `/goodbye` and `/auth/callback`.
+Also `/register`, `/sign-in`, `/invite`, `/people`, `/pricing`, `/delete-account`, `/goodbye` and `/auth/callback`.
 
 ## Your data (export and deletion)
 
@@ -235,7 +236,7 @@ Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
   outside the auth gate.
 - **Viewing a dependent** (guardian): "Download Maya's data" and "Delete Maya's data permanently" →
   `/delete-account?profile=<id>` → `DELETE /api/household/members/:id?purge=1`, then back to your own profile and
-  `/family` with a notice. Plain "Remove" in Family detaches a dependent and keeps their data for 30 days; the same
+  `/people` with a notice. Plain "Remove" there detaches a dependent and keeps their data for 30 days; the same
   delete screen works for someone removed earlier.
 
 Mock mode implements the same rules against the fixtures, including the 3-per-hour limit and both 409s. The mock has

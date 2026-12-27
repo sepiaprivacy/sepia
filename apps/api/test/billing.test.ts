@@ -1,5 +1,5 @@
 // Billing through the API with a database: the RevenueCat webhook (auth, idempotency, ordering), GET /api/billing/me,
-// enforcement (free accounts keep the audit, lose removal), Family households (4 seats, members covered by the
+// enforcement (free accounts keep the audit, lose removal), households (as many seats as the plan is for people, members covered by the
 // owner's plan, downgrade), the REST reconcile, and BILLING_MODE=beta treating everyone as paid. No network.
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -25,8 +25,8 @@ function event(userId: string, type: string, over: Partial<RevenueCatEvent> = {}
     app_user_id: userId,
     original_app_user_id: userId,
     aliases: [userId],
-    product_id: 'family_yearly',
-    entitlement_ids: ['sepia', 'family'],
+    product_id: 'sepia_4_yearly',
+    entitlement_ids: ['sepia', 'sepia_4'],
     event_timestamp_ms: now + seq, // strictly increasing, as RevenueCat's are
     purchased_at_ms: now,
     expiration_at_ms: now + 365 * DAY,
@@ -100,11 +100,11 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     expect(await h.deps.store.latestScan(carol.id)).not.toBeNull()
   })
 
-  it('a Family purchase turns removal on and wakes the agent', async () => {
+  it('a purchase turns removal on and wakes the agent', async () => {
     expect(await send(event(alice.id, 'INITIAL_PURCHASE'))).toMatchObject({ outcome: 'applied' })
-    expect(await status(alice)).toMatchObject({ plan: 'family', period: 'yearly', status: 'active', source: 'app_store', willRenew: true, sandbox: true, removal: true, coveredBy: 'own' })
+    expect(await status(alice)).toMatchObject({ plan: 'sepia', people: 4, period: 'yearly', status: 'active', source: 'app_store', willRenew: true, sandbox: true, removal: true, coveredBy: 'own' })
     await h.waitForTurn((c) => c.userId === alice.id && c.trigger.type === 'tick')
-    expect((await h.deps.store.listEvents(alice.id, {})).some((e) => e.kind === 'plan_started' && e.summary.startsWith('Sepia Family is on'))).toBe(true)
+    expect((await h.deps.store.listEvents(alice.id, {})).some((e) => e.kind === 'plan_started' && e.summary.startsWith('Sepia Privacy for 4 people is on'))).toBe(true)
   })
 
   it('is idempotent: a redelivered event is acknowledged and skipped; an older event is not applied', async () => {
@@ -117,26 +117,27 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     expect(await send(event(alice.id, 'UNCANCELLATION'))).toMatchObject({ outcome: 'applied' })
     // Delivered late: an expiration stamped before the uncancellation.
     expect(await send(event(alice.id, 'EXPIRATION', { event_timestamp_ms: Date.now() - DAY }))).toMatchObject({ outcome: 'stale' })
-    expect(await status(alice)).toMatchObject({ plan: 'family', status: 'active', removal: true })
+    expect(await status(alice)).toMatchObject({ plan: 'sepia', people: 4, status: 'active', removal: true })
   })
 
-  it('Family: the household gets 4 seats and every member is covered by the owner', async () => {
+  it('a plan for four: the household gets 4 seats and every member is covered by the owner', async () => {
     const hh = (await h.callAs<Household>(alice.token, 'POST', '/api/household', { name: 'The Lees' })).json
-    expect(hh).toMatchObject({ plan: 'family', seats: 4 })
+    expect(hh).toMatchObject({ plan: 'sepia', seats: 4 })
     sam = (await h.callAs<Household>(alice.token, 'POST', '/api/household/dependents', { legalName: 'Sam Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json.members.find((m) => m.kind === 'dependent')!.profileId
     await h.callAs(alice.token, 'POST', '/api/household/invites', { email: 'bob@example.com' })
     const link = [...h.mail.outbox].reverse().find((m) => m.to === 'bob@example.com' && /invite\?token=/.test(m.text))!.text.match(/https?:\/\/\S+invite\?token=\S+/)![0]
     await h.callAs(bob.token, 'POST', '/api/household/invites/accept', { token: decodeURIComponent(new URL(link).searchParams.get('token')!) })
 
     expect(await status(bob)).toMatchObject({ plan: 'free', removal: true, coveredBy: 'household' })
-    expect(await status(alice, as(sam))).toMatchObject({ plan: 'family', removal: true, coveredBy: 'household' })
+    expect(await status(alice, as(sam))).toMatchObject({ plan: 'sepia', people: 4, removal: true, coveredBy: 'own' })
+    // Bob is covered by the household whichever profile is asked about, and Carol by nobody.
     expect(await status(carol)).toMatchObject({ removal: false })
   })
 
   it('a downgrade waits for the renewal, then the household drops to one seat and members lose removal', async () => {
     const change = event(alice.id, 'PRODUCT_CHANGE', { new_product_id: 'sepia_monthly' })
     expect(await send(change)).toMatchObject({ outcome: 'applied' })
-    expect(await status(alice)).toMatchObject({ plan: 'family', pending: { plan: 'sepia', period: 'monthly' } })
+    expect(await status(alice)).toMatchObject({ plan: 'sepia', people: 4, pending: { plan: 'sepia', people: 1, period: 'monthly' } })
     expect((await household(alice))!.seats).toBe(4)
 
     await send(event(alice.id, 'RENEWAL', { product_id: 'sepia_monthly', entitlement_ids: ['sepia'], expiration_at_ms: Date.now() + 30 * DAY }))
@@ -148,19 +149,19 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     expect(await status(alice, as(sam))).toMatchObject({ removal: false })
     expect((await h.callAs(alice.token, 'POST', '/api/household/dependents', { legalName: 'Max Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json).toMatchObject({ error: 'seats_full' })
 
-    // Upgrade back: Family again, 4 seats, members covered.
-    await send(event(alice.id, 'PRODUCT_CHANGE', { product_id: 'sepia_monthly', entitlement_ids: ['sepia'], new_product_id: 'family_monthly' }))
-    expect(await household(alice)).toMatchObject({ plan: 'family', seats: 4 })
+    // Upgrade back: four people again, 4 seats, members covered.
+    await send(event(alice.id, 'PRODUCT_CHANGE', { product_id: 'sepia_monthly', entitlement_ids: ['sepia'], new_product_id: 'sepia_4_monthly' }))
+    expect(await household(alice)).toMatchObject({ plan: 'sepia', seats: 4 })
     expect(await status(bob)).toMatchObject({ removal: true, coveredBy: 'household' })
   })
 
   it('billing issue keeps the plan through the grace period; a refund ends it at once', async () => {
     const now = Date.now()
-    await send(event(alice.id, 'BILLING_ISSUE', { product_id: 'family_monthly', expiration_at_ms: now - 1000, grace_period_expiration_at_ms: now + 6 * DAY }))
-    expect(await status(alice)).toMatchObject({ plan: 'family', status: 'billing_issue', graceExpiresAt: now + 6 * DAY, removal: true })
+    await send(event(alice.id, 'BILLING_ISSUE', { product_id: 'sepia_4_monthly', expiration_at_ms: now - 1000, grace_period_expiration_at_ms: now + 6 * DAY }))
+    expect(await status(alice)).toMatchObject({ plan: 'sepia', people: 4, status: 'billing_issue', graceExpiresAt: now + 6 * DAY, removal: true })
     expect((await h.deps.store.listEvents(alice.id, {})).some((e) => e.kind === 'plan_billing_issue')).toBe(true)
 
-    await send(event(alice.id, 'CANCELLATION', { product_id: 'family_monthly', cancel_reason: 'CUSTOMER_SUPPORT' }))
+    await send(event(alice.id, 'CANCELLATION', { product_id: 'sepia_4_monthly', cancel_reason: 'CUSTOMER_SUPPORT' }))
     expect(await status(alice)).toMatchObject({ plan: 'free', status: 'refunded', removal: false })
     expect(await status(bob)).toMatchObject({ removal: false })
     expect(await household(alice)).toMatchObject({ plan: 'free', seats: 1 })
@@ -198,7 +199,7 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     const over = { ...bill, expiration_reason: 'BILLING_ERROR' }
     await Promise.all([send(event(eve.id, 'EXPIRATION', over)), send(event(eve.id, 'EXPIRATION', over))])
     expect((await kinds()).filter((k) => k === 'plan_ended')).toHaveLength(1)
-    expect(h.mail.outbox.filter((m) => m.to === 'eve@example.com' && m.subject === 'Your plan with Sepia Privacy has ended')).toHaveLength(1)
+    expect(h.mail.outbox.filter((m) => m.to === 'eve@example.com' && m.subject === 'Your plan has ended')).toHaveLength(1)
   })
 
   it('a plan moved to another account by a restore: the one that lost it is told what happened', async () => {
@@ -213,7 +214,7 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     expect(await send(transfer({}))).toMatchObject({ outcome: 'applied' })
     expect(await status(fay)).toMatchObject({ plan: 'free', status: 'expired', removal: false })
     expect((await h.deps.store.listEvents(fay.id, {})).some((e) => e.kind === 'plan_ended' && e.summary.startsWith('Your plan was moved to another Sepia account.'))).toBe(true)
-    const mail = h.mail.outbox.find((m) => m.to === 'fay@example.com' && m.subject === 'Your plan with Sepia Privacy was moved')!
+    const mail = h.mail.outbox.find((m) => m.to === 'fay@example.com' && m.subject === 'Your plan was moved')!
     expect(mail.text).toContain('Restore purchases')
     // Who has it now is nobody else's business.
     expect(mail.text).not.toContain('gus@')
@@ -302,7 +303,7 @@ describe.skipIf(!DATABASE_URL)('billing reconcile from the RevenueCat REST API',
     await h.callAs(who.token, 'POST', '/api/billing/sync')
     subscriber = at(past, past)
     expect((await h.callAs<BillingStatus>(who.token, 'POST', '/api/billing/sync')).json).toMatchObject({ status: 'billing_issue', removal: true })
-    const mail = h.mail.outbox.find((m) => m.to === 'ida@example.com' && m.subject === 'A payment for your plan with Sepia Privacy failed')!
+    const mail = h.mail.outbox.find((m) => m.to === 'ida@example.com' && m.subject === 'There is a problem with your plan')!
     expect(mail.text).toContain(portal)
   })
 

@@ -8,7 +8,8 @@ import { TOO_MANY_SIGNUPS } from '../src/auth.ts'
 import { loadEnv } from '../src/env.ts'
 import { MAX_BODY, MAX_WEBHOOK_BODY } from '../src/limits.ts'
 import { runRetention } from '../src/retention.ts'
-import { DATABASE_URL, setup, type Harness, SELF_TOKEN } from './helpers.ts'
+import { DATABASE_URL, setup, type Harness, SELF_TOKEN, whenIts } from './helpers.ts'
+import { sendUpdates } from '../src/notices.ts'
 
 const ORIGIN = 'http://localhost:8081'
 const noBrowser: BrowserClient = {
@@ -97,8 +98,9 @@ describe.skipIf(!DATABASE_URL)('sessions: a copy of the database is not a way in
     const pushesFor = async (title: string) => {
       pushes.length = 0
       await h.deps.store.addTask(userId, { ref: null, kind: 'question', title, body: 'With details.', options: ['Yes'] })
-      // Sent in the background: up to two seconds for it to arrive, so none means none.
-      for (let i = 0; i < 40 && !pushes.length; i++) await new Promise((r) => setTimeout(r, 50))
+      // One alert a day at most: every card here comes on a day of its own.
+      await sql`delete from customer_update_keys where user_id = ${userId}`
+      await sendUpdates(h.deps, whenIts(10, 0.01, 'America/New_York'), userId)
       return pushes.length
     }
     expect((await register(token)).status).toBe(200)

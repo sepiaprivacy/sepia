@@ -1,4 +1,4 @@
-import { brand, PHONE_APPS, PLANS, type PlanInfo } from '@sepia/brand'
+import { brand, PHONE_APPS, type PlanInfo, SIZES } from '@sepia/brand'
 
 /** The app (sign in, register, dashboard). PUBLIC_APP_URL wins; otherwise the dev server or production. */
 export const APP_URL = (import.meta.env.PUBLIC_APP_URL || (import.meta.env.DEV ? 'http://localhost:8081' : brand.appUrl)).replace(/\/$/, '')
@@ -28,6 +28,12 @@ export const WAITLIST = import.meta.env.PUBLIC_WAITLIST !== 'false'
  * With sign-ups open and this off, prices are shown, no button offers to sell one, and a code is the way to a plan.
  */
 export const FOR_SALE = !WAITLIST && import.meta.env.PUBLIC_PLANS_FOR_SALE === 'true'
+/**
+ * What a plan bought on our website goes through: Stripe's Managed Payments, whose name for people is Link. Said only while
+ * plans are for sale there (FOR_SALE), so nothing false is published before (docs/billing.md "Who sold it").
+ */
+export const LINK_TERMS = 'https://link.com/terms#sold-through-link-terms'
+export const LINK_HELP = 'https://support.link.com/topics/sold-through-link'
 /** Sign-ups are open and a plan comes from a code only. */
 export const BY_CODE = !WAITLIST && !FOR_SALE
 /** Nobody can buy a plan anywhere: not here, and there are no phone apps that sell one. */
@@ -44,7 +50,7 @@ export const LETTERS_HELD_LINE = 'Letters to brokers have not started yet. Once 
  * which components/Waitlist.astro opens as a dialog instead when JavaScript runs. `source` says where it was clicked.
  */
 export function cta(source: string, plan?: PlanInfo['id']): Record<string, string> {
-  if (BY_CODE && (plan === 'sepia' || plan === 'family')) return { href: links.code }
+  if (BY_CODE && plan === 'sepia') return { href: links.code }
   if (!WAITLIST || plan === 'self') return { href: plan ? links.register(plan) : links.audit }
   return { href: `/waitlist${plan ? `?plan=${plan}` : ''}`, 'data-waitlist': source, ...(plan ? { 'data-plan': plan } : {}) }
 }
@@ -53,7 +59,7 @@ export function cta(source: string, plan?: PlanInfo['id']): Record<string, strin
 export const ctaLabel = (open: string, waitlist = 'Join the waitlist') => (WAITLIST ? waitlist : open)
 
 /** The label on a plan's button. A plan nobody can buy yet is not offered: its button asks for the code instead. */
-export const planCta = (p: PlanInfo) => ctaLabel(BY_CODE && (p.id === 'sepia' || p.id === 'family') ? 'I have a code' : p.cta)
+export const planCta = (p: PlanInfo) => ctaLabel(BY_CODE && p.id === 'sepia' ? 'I have a code' : p.cta)
 
 /** For search engines: a plan is in stock only when somebody can really have it now. */
 export const availability = (p: PlanInfo) => `https://schema.org/${WAITLIST ? 'PreOrder' : FOR_SALE || p.id === 'free' || p.id === 'self' ? 'InStock' : 'OutOfStock'}`
@@ -72,6 +78,8 @@ export function yearlyPrice(p: PlanInfo): number {
   return m ? Number(m[1]) : 0
 }
 
-export const paidPlans = PLANS.filter((p) => p.id === 'sepia' || p.id === 'family')
+/** For search engines: one offer for each number of people the plan is sold for, and one for each of the others. */
+export const offersOf = (p: PlanInfo, url: string) =>
+  (p.id === 'sepia' ? SIZES.map((s) => ({ name: `${p.name}, ${s.people === 1 ? 'one person' : `${s.people} people`}`, price: s.usd })) : [{ name: p.name, price: yearlyPrice(p) }]).map((o) => ({ '@type': 'Offer', ...o, priceCurrency: 'USD', url, availability: availability(p), ...(o.price > 0 ? { priceSpecification: { '@type': 'UnitPriceSpecification', price: o.price, priceCurrency: 'USD', unitText: 'YEAR' } } : {}) }))
 
 export const fmt = (n: number) => n.toLocaleString('en-US')

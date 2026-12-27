@@ -7,7 +7,7 @@
 #   2. apps/app/scripts/ios-store-test.sh                build the app for it, run every purchase test
 #
 #   --today CODE      today's state instead: against a local-stack without --store, with the access code it printed
-#   --family CODE     the access code local-stack printed: also buys behind a free Family plan
+#   --people CODE     the access code local-stack printed: also buys behind a free plan for more people
 #   --only NAME       one test, such as testAskToBuy
 #   --skip-build      the app that is built already
 #   --port PORT       the port of local-stack (default 8797; the stand-in is on PORT+2)
@@ -17,10 +17,10 @@
 set -euo pipefail
 
 APP="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-port=8797 name=sepia-store only='' build=true shots='' today='' family='' failed=false
+port=8797 name=sepia-store only='' build=true shots='' today='' people='' failed=false
 while [ $# -gt 0 ]; do
   case "$1" in
-    --family) family="$2"; shift ;;
+    --people) people="$2"; shift ;;
     --only) only="$2"; shift ;;
     --today) today="$2"; only=testNothingForSaleYet; shift ;;
     --skip-build) build=false ;;
@@ -94,14 +94,14 @@ store_folder() {
 for test in ${only:-$(sed -n 's/^  func \(test[A-Za-z]*\)().*/\1/p' "$APP/storekit/PurchaseTests.swift")}; do
   # Before the app is removed: with it would go the plans of the last test, which stay for sale for whoever wants to try them.
   if [ "$test" = testNothingForSaleYet ] && [ -z "$today" ]; then echo "skipped $test (--today)"; continue; fi
-  if [ "$test" = testBuyBehindAFreeFamilyPlan ] && [ -z "$family" ]; then echo "skipped $test (--family)"; continue; fi
+  if [ "$test" = testBuyBehindABiggerFreePlan ] && [ -z "$people" ]; then echo "skipped $test (--people)"; continue; fi
   xcrun simctl uninstall "$udid" com.sepiaprivacy.app || true
   xcrun simctl spawn "$udid" launchctl kickstart -k user/foreground/com.apple.storekitd >/dev/null 2>&1 || true
   [ -z "$sim" ] || pkill -P "$sim" -f ASOctaneSupportXPCService || true
   rm -f "$data"/Containers/Data/System/*/Documents/Persistence/store.db*
   xcrun simctl install "$udid" "$app"
   plans="$(store_folder)/Documents/Persistence/Octane/com.sepiaprivacy.app"
-  SIMCTL_CHILD_API="$api" SIMCTL_CHILD_STORE="$store" SIMCTL_CHILD_SHOTS="$shots" SIMCTL_CHILD_ONLY="$test" SIMCTL_CHILD_PLANS="$plans" SIMCTL_CHILD_CODE="$today" SIMCTL_CHILD_FAMILY_CODE="$family" \
+  SIMCTL_CHILD_API="$api" SIMCTL_CHILD_STORE="$store" SIMCTL_CHILD_SHOTS="$shots" SIMCTL_CHILD_ONLY="$test" SIMCTL_CHILD_PLANS="$plans" SIMCTL_CHILD_CODE="$today" SIMCTL_CHILD_PEOPLE_CODE="$people" \
     xcrun simctl launch --console --terminate-running-process "$udid" com.sepiaprivacy.app.storetest.xctrunner > "$work/$test.log" 2>&1 || true
   cat "$work/$test.log" >> "$work/test.log"
   # The end of the runner is the end of the test, however it ended: only a "passed" counts.

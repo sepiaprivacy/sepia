@@ -11,11 +11,13 @@
 // code itself is never logged and never stored, only a keyed hash of it (packages/db/src/access-codes.ts).
 
 import { randomInt } from 'node:crypto'
-import { APP_HEADER, RedeemCodeInput, type PaidPlan } from '@sepia/contracts'
+import { APP_HEADER, RedeemCodeInput } from '@sepia/contracts'
+import { sharedLimitUsd } from '@sepia/core'
+import type { SpendCaps } from '@sepia/agent'
 import { SEAT_REPLACEMENTS, type AccessCodeRecord } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { readAppVersion } from './app-version.ts'
-import { billingStatus, entitlementOf, FAMILY_SEATS, grantEnded, grantStarted, isEntitled, removalAccess } from './billing.ts'
+import { billingStatus, entitlementOf, grantEnded, grantStarted, householdPeople, isEntitled, removalAccess } from './billing.ts'
 import { tooMany } from './limits.ts'
 import type { Vars } from './tenancy.ts'
 import type { Deps } from './wiring.ts'
@@ -38,18 +40,20 @@ export function randomCode(): string {
 }
 
 /** How many people one use of a code can cover over its life: a household's seats plus its replacements each year. */
-const peopleOf = (c: Pick<AccessCodeRecord, 'plan' | 'days'>) => (c.plan === 'family' ? FAMILY_SEATS + SEAT_REPLACEMENTS * Math.ceil(c.days / 365) : 1)
+const servedBy = (c: Pick<AccessCodeRecord, 'people' | 'days'>) => (c.people > 1 ? c.people + SEAT_REPLACEMENTS * Math.ceil(c.days / 365) : 1)
 
 /**
  * The most the AI work of `uses` uses of a code can cost, in dollars, from the spend caps (docs/costs.md "Caps"): per
- * person the smaller of the monthly cap for every 30 days begun and the yearly cap for every year begun, and never more
- * than the daily stop for everybody allows over the whole time these plans can run: the uses are taken on different days,
- * the last on the code's last day. null: no cap is set, so there is no limit to name.
+ * person the smaller of the monthly cap for every 30 days begun and the yearly cap for every year begun; for a code
+ * for several people never more than the same sum of the limit they share; and never more than the daily stop for everybody
+ * allows over the whole time these plans can run: the uses are taken on different days, the last on the code's last
+ * day. null: no cap is set, so there is no limit to name.
  */
-export function worstCaseUsd(c: Pick<AccessCodeRecord, 'plan' | 'days' | 'redeemUntil'>, uses: number, caps: { monthUsd: number; yearUsd: number; globalDayUsd: number }, now = Date.now()): number | null {
+export function worstCaseUsd(c: Pick<AccessCodeRecord, 'people' | 'days' | 'redeemUntil'>, uses: number, caps: Pick<SpendCaps, 'monthUsd' | 'yearUsd' | 'addedMonthUsd' | 'addedYearUsd' | 'globalDayUsd'>, now = Date.now()): number | null {
   const period = c.days + Math.max(0, Math.ceil((c.redeemUntil - now) / DAY))
-  const each = Math.min(caps.monthUsd > 0 ? caps.monthUsd * Math.ceil(c.days / 30) : Infinity, caps.yearUsd > 0 ? caps.yearUsd * Math.ceil(c.days / 365) : Infinity)
-  const all = Math.min(uses > 0 ? each * peopleOf(c) * uses : 0, caps.globalDayUsd > 0 ? caps.globalDayUsd * period : Infinity)
+  const over = (month: number, year: number) => Math.min(month > 0 ? month * Math.ceil(c.days / 30) : Infinity, year > 0 ? year * Math.ceil(c.days / 365) : Infinity)
+  const each = Math.min(over(caps.monthUsd, caps.yearUsd) * servedBy(c), c.people > 1 ? over(sharedLimitUsd(caps.monthUsd, caps.addedMonthUsd, c.people), sharedLimitUsd(caps.yearUsd, caps.addedYearUsd, c.people)) : Infinity)
+  const all = Math.min(uses > 0 ? each * uses : 0, caps.globalDayUsd > 0 ? caps.globalDayUsd * period : Infinity)
   return Number.isFinite(all) ? all : null
 }
 
@@ -68,8 +72,6 @@ export async function revokeCode(deps: Deps, codeId: string): Promise<number | n
   }
   return n
 }
-
-const RANK: Record<'free' | PaidPlan, number> = { free: 0, sepia: 1, family: 2 }
 
 const INVALID = { error: 'invalid_code', message: 'That code does not work. Check the spelling, or ask whoever gave it to you.' } as const
 const USED = { error: 'code_already_used', message: 'You have used this code before. A code works once per person.' } as const
@@ -94,14 +96,16 @@ export function accessCodeRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts
     }
     const offer = await store.peekAccessCode(code)
     if (offer) {
-      // Said before the code is used: it would give nothing they do not have, and a code works once per person. A bigger
-      // plan always goes through, and so does a code that lasts longer than the one they are on.
+      // Said before the code is used: it would give nothing they do not have, and a code works once per person. A plan
+      // for more people always goes through, and so does a code that lasts longer than the one they are on.
       const now = Date.now()
       const [mine, access] = await Promise.all([entitlementOf(deps, userId, now), removalAccess(deps, userId, now)])
-      const bought = isEntitled(mine, now) && mine!.source !== 'code' ? RANK[mine!.plan] : 0
-      if (Math.max(bought, access.coveredBy === 'household' ? RANK.family : 0) >= RANK[offer.plan]) return c.json({ error: 'plan_already_on', message: 'You already have this plan, so the code was not used. Keep it for later.' }, 409)
+      const bought = isEntitled(mine, now) && mine!.source !== 'code' ? mine!.people : 0
+      // Somebody on another person's plan has what that plan gives. A code for more people gives them a plan of their own.
+      const theirs = access.coveredBy === 'household' ? await householdPeople(deps, userId, now) : 0
+      if (Math.max(theirs, bought) >= offer.people) return c.json({ error: 'plan_already_on', message: 'You already have this plan, so the code was not used. Keep it for later.' }, 409)
       const until = now + offer.days * DAY
-      if ((await store.listAccessGrants(userId)).some((g) => g.revokedAt === null && RANK[g.plan] >= RANK[offer.plan] && g.expiresAt >= until)) return c.json({ error: 'plan_already_on', message: 'Your plan already runs longer than this code gives, so the code was not used. Keep it for later.' }, 409)
+      if ((await store.listAccessGrants(userId)).some((g) => g.revokedAt === null && g.people >= offer.people && g.expiresAt >= until)) return c.json({ error: 'plan_already_on', message: 'Your plan already runs longer than this code gives, so the code was not used. Keep it for later.' }, 409)
     }
     const email = (await store.getUser(userId))?.email
     if (!email) return c.json(INVALID, 400)
@@ -111,7 +115,7 @@ export function accessCodeRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts
       deps.log.info('access code refused', { why: out.why })
       return out.why === 'already_used' ? c.json(USED, 409) : c.json(INVALID, 400)
     }
-    deps.log.info('access code used', { codeId: out.grant.codeId, plan: out.grant.plan, days: Math.round((out.grant.expiresAt - out.grant.startsAt) / DAY) })
+    deps.log.info('access code used', { codeId: out.grant.codeId, people: out.grant.people, days: Math.round((out.grant.expiresAt - out.grant.startsAt) / DAY) })
     await grantStarted(deps, userId, out.grant)
     return c.json(await billingStatus(deps, userId, c.get('profileId')))
   })

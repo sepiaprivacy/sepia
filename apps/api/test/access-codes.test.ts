@@ -54,20 +54,23 @@ describe('a code', () => {
   })
 
   it('states the worst case from the spend caps', () => {
-    const caps = { monthUsd: 3, yearUsd: 25, globalDayUsd: 0 }
+    const caps = { monthUsd: 3, yearUsd: 25, addedMonthUsd: 1.8, addedYearUsd: 15, globalDayUsd: 0 }
     const now = Date.UTC(2027, 0, 1)
-    const code = (plan: 'sepia' | 'family', days: number, openDays = 90) => ({ plan, days, redeemUntil: now + openDays * DAY })
-    expect(worstCaseUsd(code('sepia', 30), 10, caps, now)).toBe(30)
-    expect(worstCaseUsd(code('sepia', 365), 10, caps, now)).toBe(250) // the yearly cap is the lower one
-    expect(worstCaseUsd(code('family', 365), 2, caps, now)).toBe(250) // four seats and one replacement each
-    expect(worstCaseUsd(code('sepia', 365), 0, caps, now)).toBe(0)
-    expect(worstCaseUsd(code('sepia', 365), 1, { monthUsd: 0, yearUsd: 0, globalDayUsd: 0 }, now)).toBeNull()
+    const code = (people: number, days: number, openDays = 90) => ({ people, days, redeemUntil: now + openDays * DAY })
+    expect(worstCaseUsd(code(1, 30), 10, caps, now)).toBe(30)
+    expect(worstCaseUsd(code(1, 365), 10, caps, now)).toBe(250) // the yearly cap is the lower one
+    expect(worstCaseUsd(code(4, 365), 2, caps, now)).toBe(140) // everyone on one plan shares its limit: $70 for four
+    expect(worstCaseUsd(code(4, 30), 1, caps, now)).toBeCloseTo(8.4, 6)
+    expect(worstCaseUsd(code(2, 365), 1, caps, now)).toBe(40)
+    expect(worstCaseUsd(code(4, 365), 2, { ...caps, addedMonthUsd: 100, addedYearUsd: 100 }, now)).toBe(250) // a shared limit nobody can reach: four people and one replacement each
+    expect(worstCaseUsd(code(1, 365), 0, caps, now)).toBe(0)
+    expect(worstCaseUsd(code(1, 365), 1, { monthUsd: 0, yearUsd: 0, addedMonthUsd: 0, addedYearUsd: 0, globalDayUsd: 0 }, now)).toBeNull()
     // The daily stop for everybody, over the whole time plans from the code can run: the last use may be taken on the
     // code's last day. 120 days at $20, not 30.
     const stop = { ...caps, globalDayUsd: 20 }
-    expect(worstCaseUsd(code('sepia', 30), 1000, stop, now)).toBe(2400)
-    expect(worstCaseUsd(code('sepia', 365), 1000, stop, now)).toBe(9100)
-    expect(worstCaseUsd(code('sepia', 365, -1), 1000, stop, now)).toBe(7300)
+    expect(worstCaseUsd(code(1, 30), 1000, stop, now)).toBe(2400)
+    expect(worstCaseUsd(code(1, 365), 1000, stop, now)).toBe(9100)
+    expect(worstCaseUsd(code(1, 365, -1), 1000, stop, now)).toBe(7300)
   })
 })
 
@@ -86,9 +89,9 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
   }
   const status = async (who: { token: string }) => (await h.callAs<BillingStatus>(who.token, 'GET', '/api/billing/me')).json
   const use = (who: { token: string }, code: string, from = `198.51.100.${(ip = (ip % 250) + 1)}`) => h.callAs(who.token, 'POST', '/api/billing/code', { code }, { 'x-forwarded-for': from })
-  const make = async (over: Partial<{ plan: 'sepia' | 'family'; days: number; maxUses: number; redeemUntil: number; code: string; label: string }> = {}) => {
+  const make = async (over: Partial<{ people: number; days: number; maxUses: number; redeemUntil: number; code: string; label: string }> = {}) => {
     const code = over.code ?? randomCode()
-    const record = await h.deps.store.createAccessCode({ plan: 'sepia', days: 90, maxUses: 5, redeemUntil: Date.now() + 30 * DAY, label: null, ...over, code })
+    const record = await h.deps.store.createAccessCode({ plan: 'sepia', people: 1, days: 90, maxUses: 5, redeemUntil: Date.now() + 30 * DAY, label: null, ...over, code })
     return { code, ...record }
   }
   /** Moves a plan from a code so that it ends at `at`. */
@@ -231,13 +234,30 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     expect((await h.callAs(people.get('cat')!.token, 'GET', '/api/billing/code?code=X')).status).toBe(404)
   })
 
-  it('a family code covers the household by the ordinary seat rules, and its end gives the seats back', async () => {
+  it('a code made when there was a Family plan, and a plan it gave, still cover four people', async () => {
+    const old = await make({ days: 60 })
+    // As the rows in the database are from then: the plan’s old name, and no number of people.
+    await h.deps.db.$client`update access_codes set plan = 'family', people = null where id = ${old.id}`
+    const fran = await person('fran')
+    expect((await use(fran, old.code)).json).toMatchObject({ plan: 'sepia', people: 4, source: 'code', removal: true })
+    expect(await h.deps.db.$client`select plan, people from access_grants where user_id = ${fran.id}`).toEqual([{ plan: 'family', people: null }])
+    expect((await h.callAs<Household>(fran.token, 'POST', '/api/household', { name: 'Old home' })).json).toMatchObject({ plan: 'sepia', seats: 4 })
+    // A household row from then reads the same, and a single code is one person.
+    await h.deps.db.$client`update households set plan = 'family' where created_by = ${fran.id}`
+    expect((await h.callAs<Household>(fran.token, 'GET', '/api/household')).json).toMatchObject({ plan: 'sepia', seats: 4 })
+    const one = await make({ days: 60 })
+    await h.deps.db.$client`update access_codes set people = null where id = ${one.id}`
+    expect((await use(await person('flo'), one.code)).json).toMatchObject({ plan: 'sepia', people: 1 })
+    expect((await h.deps.store.listAccessCodes()).filter((c) => [old.id, one.id].includes(c.id)).map((c) => [c.plan, c.people]).sort()).toEqual([['sepia', 1], ['sepia', 4]])
+  })
+
+  it('a code for four people covers the household by the ordinary seat rules, and its end gives the seats back', async () => {
     const gil = await person('gil')
     expect((await h.callAs<Household>(gil.token, 'POST', '/api/household', { name: 'Home' })).json).toMatchObject({ plan: 'free', seats: 1 })
     expect((await h.callAs(gil.token, 'POST', '/api/household/invites', { email: 'hal@example.com', role: 'member' })).status).toBe(409)
-    const { code } = await make({ plan: 'family', days: 60 })
-    expect((await use(gil, code)).json).toMatchObject({ plan: 'family', source: 'code' })
-    expect((await h.callAs<Household>(gil.token, 'GET', '/api/household')).json).toMatchObject({ plan: 'family', seats: 4 })
+    const { code } = await make({ people: 4, days: 60 })
+    expect((await use(gil, code)).json).toMatchObject({ plan: 'sepia', people: 4, source: 'code' })
+    expect((await h.callAs<Household>(gil.token, 'GET', '/api/household')).json).toMatchObject({ plan: 'sepia', seats: 4 })
     expect((await h.callAs(gil.token, 'POST', '/api/household/invites', { email: 'hal@example.com', role: 'member' })).status).toBe(200)
     const hal = await person('hal')
     const invite = h.mail.outbox.filter((m) => m.to === 'hal@example.com').map((m) => m.text.match(/invite\?token=(\S+)/)?.[1]).find(Boolean)!
@@ -267,7 +287,7 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     expect(await endGrants(h.deps)).toBe(0)
     const ended = await eventsOf(h, ida.id, 'plan_ended')
     expect(ended).toHaveLength(1)
-    expect(ended[0]!.summary).toBe('Your free plan has ended. Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.')
+    expect(ended[0]!.summary).toBe('Your free plan has ended. Nothing new is sent. Answers to letters already sent are still filed for you.')
     const mails = emailsTo('ida@example.com', /has ended/)
     expect(mails).toHaveLength(1)
     // Plans are not for sale, so the email does not send anybody to buy one.
@@ -297,8 +317,8 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     expect(await usesOf(shorter.id)).toBe(0)
     expect(await eventsOf(h, pam.id, 'plan_extended')).toHaveLength(0)
     // A bigger plan always goes through, however short.
-    expect((await use(pam, (await make({ plan: 'family', days: 60 })).code)).json).toMatchObject({ plan: 'family' })
-    // The smaller plan under it: refused while family lasts at least as long, taken when it reaches further.
+    expect((await use(pam, (await make({ people: 4, days: 60 })).code)).json).toMatchObject({ plan: 'sepia', people: 4 })
+    // The smaller plan under it: refused while the bigger one lasts at least as long, taken when it reaches further.
     const under = await make({ days: 45 })
     expect((await use(pam, under.code)).status).toBe(409)
     expect(await usesOf(under.id)).toBe(0)
@@ -345,7 +365,7 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     }
     const json = JSON.parse(account)
     expect(json.plan).toMatchObject({ plan: 'sepia', boughtFrom: null, freeFromCode: true, willRenew: false })
-    expect(json.accessCodesUsed).toEqual([{ plan: 'sepia', usedAt: expect.any(String), freeUntil: expect.any(String), endedEarlyAt: null }])
+    expect(json.accessCodesUsed).toEqual([{ plan: 'sepia', people: 1, usedAt: expect.any(String), freeUntil: expect.any(String), endedEarlyAt: null }])
     expect(all).not.toMatch(/NAUTILUS/i)
   })
 
@@ -354,7 +374,7 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     const cwd = join(import.meta.dirname, '..')
     const env = { ...process.env, MODE: 'dev', BILLING_MODE: 'live', DATABASE_URL: h.deps.env.databaseUrl, APP_URL: 'https://app.example.com', MAIL_DRIVER: 'mailpit', FILES_DIR: h.deps.env.filesDir }
     const codes = (...args: string[]) => run(process.execPath, ['--import', 'tsx', 'src/access-codes-cli.ts', ...args], { cwd, env }).then((r) => ({ ok: true, out: r.stdout }), (e) => ({ ok: false, out: String(e.stderr) }))
-    const made = await codes('create', '--plan', 'family', '--uses', '3', '--days', '180', '--label', 'press')
+    const made = await codes('create', '--people', '4', '--uses', '3', '--days', '180', '--label', 'press')
     expect(made.ok).toBe(true)
     const code = made.out.match(/^Code: (\S+)$/m)![1]!
     expect(made.out).toContain(`https://app.example.com/register?code=${code}`)
@@ -362,18 +382,22 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     // While letters are held the operator is told that the days run all the same.
     const held = await run(process.execPath, ['--import', 'tsx', 'src/access-codes-cli.ts', 'create', '--plan', 'sepia', '--uses', '1', '--days', '30'], { cwd, env: { ...env, OUTBOUND_PAUSED: '1' } })
     expect(held.stdout).toMatch(/Letters are on hold now, and the days of a code run from the day it is used/)
-    const id = made.out.match(/^(code_\w+): family, free for 180 days/m)![1]!
+    const id = made.out.match(/^(code_\w+): Sepia Privacy for 4 people, free for 180 days/m)![1]!
     const nia = await person('nia')
-    expect((await use(nia, code)).json).toMatchObject({ plan: 'family' })
+    expect((await use(nia, code)).json).toMatchObject({ plan: 'sepia', people: 4 })
     const listed = (await codes('list')).out
-    // 2 uses, five people each, the lower of six months at $3 and one year at $25: $18 a person.
-    expect(listed).toMatch(new RegExp(`${id}  family for 180 days  "press"\\n    2 of 3 uses left, 1 with a plan from it now, last day \\d{4}-\\d\\d-\\d\\d, worst-case AI cost of the uses left \\$180\\.00`))
+    // 2 uses, each a household: the lower of six months at $44 and one year at $145, for everyone in it together.
+    expect(listed).toMatch(new RegExp(`${id}  Sepia Privacy for 4 people, 180 days  "press"\\n    2 of 3 uses left, 1 with a plan from it now, last day \\d{4}-\\d\\d-\\d\\d, worst-case AI cost of the uses left \\$290\\.00`))
     expect(listed).not.toContain(code)
     expect(listed).not.toContain('nia@example.com')
+    // The old spelling, in somebody's notes, still makes the same thing.
+    expect((await codes('create', '--plan', 'family', '--uses', '1', '--days', '30')).out).toMatch(/: Sepia Privacy for 4 people, free for 30 days/)
     expect((await codes('disable', id)).ok).toBe(true)
     expect((await status(nia)).removal).toBe(true)
     for (const [args, says] of [
-      [['create', '--plan', 'gold', '--uses', '1', '--days', '1'], /--plan must be/],
+      [['create', '--plan', 'gold', '--uses', '1', '--days', '1'], /--plan is the old spelling/],
+      [['create', '--uses', '1', '--days', '1'], /--people is needed/],
+      [['create', '--people', '6', '--uses', '1', '--days', '1'], /--people must be a whole number from 1 to 5/],
       [['create', '--plan', 'sepia', '--uses', '0', '--days', '1'], /--uses must be/],
       [['create', '--plan', 'sepia', '--uses', '1', '--days', '1', '--code', 'short'], /at least 8/],
       [['create', '--plan', 'sepia', '--uses', '1', '--days', '1', '--until', '2020-01-01'], /in the past/],
@@ -391,12 +415,12 @@ describe.skipIf(!DATABASE_URL)('a code beside a store', () => {
   let subscriber: unknown = { request_date_ms: 1, subscriber: { entitlements: {}, subscriptions: {} } }
   const send = async (ev: RevenueCatEvent) => (await h.callAs<{ outcome: string }>(null, 'POST', '/api/billing/revenuecat', { api_version: '1.0', event: ev }, { authorization: AUTH })).json
   const status = async (who: { token: string }) => (await h.callAs<BillingStatus>(who.token, 'GET', '/api/billing/me')).json
-  const withCode = async (email: string, plan: 'sepia' | 'family' = 'sepia', days = 90) => {
+  const withCode = async (email: string, people = 1, days = 90) => {
     const token = await h.signIn(email)
     h.setToken(null)
     const id = (await h.callAs<Me>(token, 'GET', '/api/me')).json.user!.id
     const code = randomCode()
-    await h.deps.store.createAccessCode({ code, label: null, plan, days, maxUses: 1, redeemUntil: Date.now() + DAY })
+    await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', people, days, maxUses: 1, redeemUntil: Date.now() + DAY })
     expect((await h.callAs(token, 'POST', '/api/billing/code', { code })).status).toBe(200)
     return { token, id }
   }
@@ -441,15 +465,15 @@ describe.skipIf(!DATABASE_URL)('a code beside a store', () => {
   })
 
   it('a bigger plan wins, whichever side it is on', async () => {
-    const cy = await withCode('cy@example.com', 'family')
+    const cy = await withCode('cy@example.com', 4)
     await send(event(cy.id, 'INITIAL_PURCHASE'))
     // Both are said: what the code gives, and the subscription that is billed behind it.
-    expect(await status(cy)).toMatchObject({ plan: 'family', source: 'code', willRenew: false, bought: { plan: 'sepia', period: 'yearly', status: 'active', source: 'app_store', willRenew: true, expiresAt: expect.any(Number) } })
+    expect(await status(cy)).toMatchObject({ plan: 'sepia', people: 4, source: 'code', willRenew: false, bought: { plan: 'sepia', people: 1, period: 'yearly', status: 'active', source: 'app_store', willRenew: true, expiresAt: expect.any(Number) } })
     // The bought plan still renews, so deleting the account still warns about it.
     expect((await h.callAs(cy.token, 'DELETE', '/api/account', { confirm: 'DELETE' })).json).toMatchObject({ error: 'subscription_active' })
     // Somebody who bought the plan already keeps the code for later.
     const code = randomCode()
-    await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', days: 9, maxUses: 1, redeemUntil: Date.now() + DAY })
+    await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', people: 1, days: 9, maxUses: 1, redeemUntil: Date.now() + DAY })
     const token = await h.signIn('dee@example.com')
     h.setToken(null)
     const id = (await h.callAs<Me>(token, 'GET', '/api/me')).json.user!.id
@@ -472,7 +496,7 @@ describe.skipIf(!DATABASE_URL)('codes in the beta and in self mode', () => {
     try {
       const token = await h.signIn('beta@example.com')
       const code = randomCode()
-      await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', days: 9, maxUses: 1, redeemUntil: Date.now() + DAY })
+      await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', people: 1, days: 9, maxUses: 1, redeemUntil: Date.now() + DAY })
       expect(await h.callAs(token, 'POST', '/api/billing/code', { code })).toMatchObject({ status: 409, json: { error: 'code_not_needed' } })
       expect((await h.deps.store.listAccessCodes())[0]!.uses).toBe(0)
     } finally {

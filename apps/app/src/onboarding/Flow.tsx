@@ -99,8 +99,8 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
   const finish = useCallback(() => {
     ctl.update({ completed: true, auditOnly: false })
     void qc.invalidateQueries()
-    // Chose Sepia Family: set up the household next.
-    if (!dependent && ctl.data.plan === 'family' && familiesEnabled && !household) router.replace({ pathname: '/family', params: { create: '1' } })
+    // A plan for more than one person: add the others next.
+    if (!dependent && ctl.data.plan === 'sepia' && (ctl.data.people ?? 1) > 1 && familiesEnabled && !household) router.replace({ pathname: '/people', params: { create: '1' } })
     else router.replace('/')
   }, [ctl, qc, dependent, household])
 
@@ -158,7 +158,7 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
             {dependent ? (
               <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md, minHeight: 44, borderBottomWidth: 1, borderBottomColor: palette.line }}>
                 <Text variant="caption" color={palette.muted} style={{ flex: 1 }} numberOfLines={1}>
-                  Setting up {subject.name ?? 'a family member'}
+                  Setting up {subject.name ?? 'someone you manage'}
                 </Text>
                 <Pressable
                   role="button"

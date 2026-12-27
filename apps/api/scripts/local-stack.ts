@@ -19,6 +19,7 @@ import { serve } from '@hono/node-server'
 import type { FillRequest, FillResult, SearchCandidate, SearchRequest, SearchResult } from '@sepia/contracts'
 import { runMigrations } from '@sepia/db'
 import { dropDatabase, ensureDatabase } from '@sepia/db/testing'
+import { MAX_PEOPLE } from '@sepia/core'
 import { randomCode } from '../src/access-codes.ts'
 import { createApp } from '../src/app.ts'
 import { startRuntime } from '../src/runtime.ts'
@@ -132,8 +133,8 @@ process.on('SIGTERM', () => void stop())
 
 if (values.plans === 'live') {
   const code = randomCode()
-  await deps.store.createAccessCode({ code, label: 'local', plan: 'family', days: 90, maxUses: 50, redeemUntil: Date.now() + 90 * 86_400_000 })
-  console.log(`Access code (Family, 90 days): ${code}`)
+  await deps.store.createAccessCode({ code, label: 'local', plan: 'sepia', people: MAX_PEOPLE, days: 90, maxUses: 50, redeemUntil: Date.now() + 90 * 86_400_000 })
+  console.log(`Access code (${MAX_PEOPLE} people, 90 days): ${code}`)
 }
 console.log(`API http://localhost:${port}   email http://localhost:8025`)
 if (store) console.log(`Stand-in for RevenueCat http://localhost:${storePort}   what it was asked: /log`)

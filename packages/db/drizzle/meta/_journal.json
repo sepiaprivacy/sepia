@@ -71,6 +71,41 @@
       "when": 1798127684031,
       "tag": "0009_access_codes",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798332967659,
+      "tag": "0010_household_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798334681991,
+      "tag": "0011_plan_sizes",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798339220149,
+      "tag": "0012_still_billed",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798342943222,
+      "tag": "0013_listing_returned",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798349164240,
+      "tag": "0014_customer_updates",
+      "breakpoints": true
     }
   ]
 }

@@ -16,7 +16,7 @@ export function useAuthGate(): ReactElement | null {
   const pathname = usePathname()
   const signedOut = needsSignIn && session.status === 'signedOut'
   useEffect(() => {
-    // Come back here after signing in (deep links into /requests, /family, …).
+    // Come back here after signing in (deep links into /requests, /people, …).
     if (signedOut && worthReturningTo(pathname)) void memory.setReturnTo(pathname)
   }, [signedOut, pathname])
   if (!needsSignIn) return null

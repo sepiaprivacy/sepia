@@ -27,7 +27,8 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 # EXPO_PUBLIC_* values are inlined into the bundle at export time, so they are build args.
 ARG EXPO_PUBLIC_API_URL=http://localhost:8787
 ARG EXPO_PUBLIC_MODE=cloud
-# RevenueCat Web Billing public key (docs/billing.md). Empty: the web app stays on the beta billing provider.
+# Public key of the Stripe app in RevenueCat, strp_... (docs/billing.md). Empty: the web app sells nothing. A sandbox key
+# (strp_sb_...) stops the build.
 ARG EXPO_PUBLIC_REVENUECAT_WEB_KEY=
 # Empty: /register asks the API (GET /api/waitlist/status). true: always the waitlist.
 ARG EXPO_PUBLIC_WAITLIST=

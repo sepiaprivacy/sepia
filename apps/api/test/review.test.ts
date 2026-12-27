@@ -14,6 +14,7 @@ import { REVIEW_BROKERS, REVIEW_SITES } from '../src/review-fixtures.ts'
 import { isReviewLogin, isReviewMailbox, isReviewProfile, newReviewDependent, newReviewLogin } from '../src/review-ids.ts'
 import { newReviewKey, sameKey, weakKey } from '../src/review-key.ts'
 import { createReviewSignIn, deleteReviewAccounts, findReviewLogins, MAY_CHANGE, REVIEW_BUILDS_PER_HOUR, REVIEW_TRIES_PER_HOUR, reviewMayChange, tidyReview } from '../src/review.ts'
+import { sendUpdates } from '../src/notices.ts'
 import { runAgentTurn, runScanOnce } from '../src/runtime.ts'
 import { mailboxHint } from '../src/onboarding.ts'
 import { newProfileId } from '@sepia/db'
@@ -90,7 +91,7 @@ describe.skipIf(!DATABASE_URL)('switched off, the default', () => {
     expect((await enter(h, { email: EMAIL, key: KEY })).status).toBe(404)
     const link = await h.callAs(null, 'POST', '/api/auth/sign-in/magic-link', { email: EMAIL, callbackURL: 'http://localhost:8081/' })
     expect(link.json).toEqual({ status: true })
-    expect(h.mail.lastTo(EMAIL)?.subject).toBe('Your Sepia Privacy sign-in link')
+    expect(h.mail.lastTo(EMAIL)?.subject).toBe('Your sign-in link')
     expect(await findReviewLogins(h.deps.db)).toEqual([])
   })
 })
@@ -288,9 +289,10 @@ describe.skipIf(!DATABASE_URL)('switched on', () => {
     await open(h)
     const mails = h.mail.outbox.filter((m) => m.to === EMAIL).length
     await runAccountTick(h.deps)
+    for (let hour = 0; hour < 24; hour++) await sendUpdates(h.deps, Date.now() + hour * 3_600_000)
     expect(h.mail.outbox.filter((m) => m.to === EMAIL).length).toBe(mails)
     expect(await findReviewLogins(h.deps.db)).toHaveLength(1)
-    // Not even tried: a second sign-in, an export and the weekly summary are all things a person is mailed about.
+    // Not even tried: a second sign-in, an export and the updates are all things a person is mailed about.
     const { id } = await open(h)
     expect((await h.deps.store.getNoticeState(id)).sentMonth).toBeUndefined()
     expect((await h.deps.store.listEvents(id, { limit: 500 })).some((e) => e.summary.startsWith('New sign-in'))).toBe(true)
@@ -298,7 +300,7 @@ describe.skipIf(!DATABASE_URL)('switched on', () => {
 
   it('a test purchase counts as its plan, so a reviewer can try buying; for anybody else it does not', async () => {
     const { id } = await open(h)
-    const bought = { ...EMPTY_ENTITLEMENT, plan: 'sepia', period: 'yearly', status: 'active', source: 'app_store', sandbox: true, expiresAt: Date.now() + 86_400_000 } as const
+    const bought = { ...EMPTY_ENTITLEMENT, plan: 'sepia', people: 1, period: 'yearly', status: 'active', source: 'app_store', sandbox: true, expiresAt: Date.now() + 86_400_000 } as const
     const deps = { env: { ...h.deps.env, billingSandbox: false, billingSandboxAllow: [] }, store: h.deps.store }
     expect(await counted(deps, id, bought)).toEqual(bought)
     expect(await counted(deps, 'x'.repeat(32), bought)).toBeNull()
@@ -347,7 +349,7 @@ describe('what it may change', () => {
     'POST /api/mailbox/:id/genuine', 'POST /api/marketing/consent', 'POST /api/onboarding/approve', 'POST /api/onboarding/emails', 'POST /api/onboarding/profile',
     'POST /api/people-search/hints', 'POST /api/people-search/scan', 'POST /api/profile', 'POST /api/profile/name',
   ]
-  const PUBLIC = ['POST /api/auth/sign-in/magic-link', 'POST /api/auth/sign-out', 'POST /api/billing/revenuecat', 'POST /api/inbound/ses', 'POST /api/mail/postmark', 'POST /api/marketing/unsubscribe', 'POST /api/shared', 'POST /api/shared/start', 'POST /api/shared/stop', 'POST /api/waitlist']
+  const PUBLIC = ['POST /api/auth/sign-in/magic-link', 'POST /api/auth/sign-out', 'POST /api/billing/revenuecat', 'POST /api/inbound/ses', 'POST /api/mail/postmark', 'POST /api/marketing/unsubscribe', 'POST /api/shared', 'POST /api/shared/start', 'POST /api/shared/stop', 'POST /api/updates/stop', 'POST /api/waitlist']
 
   it('every route that changes something was decided about', () => {
     expect(routes.length).toBeGreaterThan(45)

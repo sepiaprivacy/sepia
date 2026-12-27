@@ -1,14 +1,15 @@
 import { keyboardScroll } from '../src/components/KeyboardSafe'
-import { useRef, useState, type ComponentRef } from 'react'
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react'
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, View, type TextInput } from 'react-native'
 import { Redirect, router, Stack } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { comparison, FEATURES, LIMITS, PLANS, SOME_SITES, SOME_SITES_NOTE, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
+import { AI_LIMIT_LINE, comparison, FEATURES, LIMITS, noExtras, PLANS, SOME_SITES, SOME_SITES_NOTE, TESTING, type Cell, type Feature, type PlanInfo } from '@sepia/brand'
 import type { BillingStatus } from '@sepia/contracts'
-import { shortPrice, type PaidPlan, type BillablePlanId } from '../src/billing'
 import { CodeField } from '../src/billing/CodeField'
-import { buys, PLAN_NAME, planStep, stepLabel } from '../src/billing/offer'
+import { buys, changeNote, coveredByOthers, leftoverNote, manages, nameOf, paidPeople, planStep, renewalUnpaid, settleNote, stepLabel, toSettle, WEB_CLOSED, type PlanStep } from '../src/billing/offer'
+import { PeoplePicker } from '../src/billing/PeoplePicker'
 import { rules } from '../src/billing/rules'
+import { SaleTerms } from '../src/billing/SaleTerms'
 import { sourceHere, sourceAt, SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { LogoLockup } from '../src/components/Logo'
 import { BackBar } from '../src/components/Nav'
@@ -19,6 +20,7 @@ import { Actions, ArrowLink, Badge, Button, Dash, Notice, Section } from '../src
 import { Text } from '../src/components/Text'
 import { codeCta, codePlanLine, forWhom, NOT_FOR_SALE, NOT_IN_THIS_APP } from '../src/lib/words'
 import { REPO_URL } from '../src/lib/links'
+import { useProfile } from '../src/profile/ProfileProvider'
 import { light, maxContentWidth, night, radius, space } from '../src/theme/tokens'
 import { PaletteOverride, useLayout, useTheme } from '../src/theme/ThemeProvider'
 import { config } from '../src/lib/config'
@@ -32,10 +34,11 @@ const inThisApp = (f: Feature) => web || !(f.soon || ABOUT_APPS.test(f.label) ||
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
 
 /**
- * Public pricing page: the plans, everything each includes, and what Sepia cannot do yet. Also the web landing's
+ * Public pricing page: the free audit and the plan, how many people it covers and what that costs a year, everything it
+ * includes, and what Sepia cannot do yet. Also the web landing's
  * /pricing. The comparison with other services shows only once their figures were checked first-hand (@sepia/brand).
  * Signed in with billing live, it is also where you buy, change, restore and manage your plan, with the store's real
- * yearly prices (useBilling). Otherwise the prices are the published ones from @sepia/brand. Plans are sold by the
+ * yearly prices (useBilling). Otherwise the prices are the published ones from @sepia/brand. The plan is sold by the
  * year only.
  *
  * In the phone apps it only compares: a plan is chosen under Your plan, where the store's terms stand beside the button,
@@ -56,6 +59,7 @@ function HostedPricing() {
   const features = FEATURES.filter(inThisApp)
   const groups = [...new Set(features.map((f) => f.group))]
   const b = useBilling({ store: true })
+  const { household, meMember } = useProfile()
   const closed = useWaitlistClosed()
   const stand = usePlansStand()
   /** Prices are shown, and nothing can be bought: the account's own answer once signed in, the service's before. */
@@ -65,9 +69,13 @@ function HostedPricing() {
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null)
   const codeField = useRef<ComponentRef<typeof TextInput>>(null)
   const codeAt = useRef(0)
-  const store = new Map(b.plans.map((p) => [p.id, p]))
-  const hasPrices = b.live && b.plans.some((p) => p.yearly)
-  const current = b.status?.plan ?? 'free'
+  const covers = b.status?.people ?? 0
+  const [picked, pick] = useState<number | null>(null)
+  // What was bought is where the picker starts next time.
+  useEffect(() => pick(null), [covers])
+  const mine = b.status ? paidPeople(b.status) : 0
+  const people = b.prices.find((r) => r.people === (picked ?? (covers || 1)))?.people ?? b.prices[0]?.people ?? 1
+  const setUp = household && meMember?.role === 'owner' ? household.members.filter((m) => m.status === 'active').length : 1
   const rivals = web ? comparison(COVERAGE_LABEL) : []
 
   const run = async (key: string, fn: () => Promise<void>) => {
@@ -82,12 +90,17 @@ function HostedPricing() {
     }
   }
 
-  const buy = (id: PaidPlan) => run(id, async () => setNote(await b.buy(id)))
+  const buy = () => run('sepia', async () => setNote(await b.buy(people)))
   const restore = () => run('restore', async () => setNote(await b.restore()))
+
+  const open = b.live && b.signedIn && b.status ? (mine ? null : toSettle(b.status, sourceHere())) : null
+  const leftover = b.live && b.status && mine ? leftoverNote(b.status) : null
 
   const choose = (p: PlanInfo) => {
     if (p.id === 'self') return void Linking.openURL(REPO_URL)
-    if (b.live && b.signedIn && p.id !== 'free') return void buy(p.id)
+    if (b.live && b.signedIn && p.id !== 'free') return void (step && manages(step) ? run('sepia', b.manage) : buy())
+    // Your plan says why the web sells nothing now, and holds what can still be done about a plan.
+    if (b.closed && b.signedIn && p.id !== 'free' && step !== 'portal') return void router.push('/plan')
     // Nothing is for sale: the plan's button leads to where a code is entered, further down this page once signed in.
     if (byCode && p.id !== 'free' && b.signedIn) {
       if (!codeField.current) return void router.push('/plan')
@@ -95,19 +108,19 @@ function HostedPricing() {
       // On the web the browser would jump to a focused field; the scroll above goes there instead.
       return void (codeField.current as { focus(o?: { preventScroll: boolean }): void }).focus({ preventScroll: true })
     }
-    if (byCode && p.id !== 'free') return void router.push({ pathname: '/register', params: { intent: p.id === 'family' ? 'family' : 'protect', code: '' } })
+    if (byCode && p.id !== 'free') return void router.push({ pathname: '/register', params: { intent: people > 1 ? 'people' : 'protect', people: String(people), code: '' } })
     // Signed-in visitors are bounced from /register to the gate, which resumes wherever they are.
-    router.push({ pathname: '/register', params: { intent: p.id === 'free' ? 'audit' : p.id === 'family' ? 'family' : 'protect' } })
+    router.push({ pathname: '/register', params: p.id === 'free' ? { intent: 'audit' } : { intent: people > 1 ? 'people' : 'protect', people: String(people) } })
   }
 
+  const step = b.live && b.signedIn && b.status ? planStep(people, b.status, { here: sourceHere(), sellable: b.sizes.some((x) => x.people === people) }) : null
   const card = (p: PlanInfo) => {
-    const live = p.id !== 'self' ? store.get(p.id) : undefined
-    const price = hasPrices ? live?.yearly : undefined
-    const plain = ctaFor(p, (b.live || b.byCode) && b.signedIn ? b.status : null, !!price, byCode)
+    const paid = p.id === 'sepia'
+    const plain = ctaFor(p, (b.live || b.byCode) && b.signedIn ? b.status : null, step, people, mine, byCode)
     // While sign-ups are closed these open the waitlist, so they say so.
     const cta = closed && !b.signedIn && p.id !== 'self' ? { ...plain, label: 'Join the waitlist' } : plain
-    const shown = price ? shortPrice(price.price) : rules.publishedPrices || p.id === 'free' ? p.price.replace(/\/year$/, '') : null
-    return { price: shown, yearly: !!shown && (!!price || p.price.endsWith('/year')), cta: web ? cta : null, mine: (b.live || b.byCode) && b.signedIn && current === p.id }
+    const row = b.prices.find((r) => r.people === people)
+    return { price: paid ? (row?.total ?? null) : p.price, who: paid && row ? (people === 1 ? 'For one person' : `For ${people} people`) : forWhom(p), yearly: paid, cta: web ? cta : null, mine: (b.live || b.byCode) && b.signedIn && (paid ? covers > 0 && covers === people : covers === 0) }
   }
   const self = PLANS.find((p) => p.id === 'self')!
 
@@ -129,16 +142,32 @@ function HostedPricing() {
           {b.signedIn && b.status?.mode === 'beta' ? <Notice>Every plan is free while we're in beta, letters to brokers included. When paid plans start, we'll ask first, and nothing already done is undone.</Notice> : null}
           {web && (b.live || b.byCode) && b.signedIn && b.status ? <YourPlan store={b.live} status={b.status} busy={busy} onManage={() => void run('manage', b.manage)} onRestore={() => void restore()} /> : null}
           {note ? <Notice tone={note.tone}>{note.text}</Notice> : null}
+          {leftover ? <Notice tone="warn">{leftover}</Notice> : null}
 
           <View style={{ gap: space.md }}>
-            {/* The site's plan panel: three tiers side by side on ink, removal for one person printed on paper, and
+            {/* The site's plan panel: the free audit on ink, the plan printed on paper with the people it covers, and
                 self-hosting as one row underneath, since it is a different kind of choice. */}
             <PaletteOverride palette={night}>
               <View style={{ backgroundColor: night.bg, borderWidth: 1, borderColor: c.scheme === 'dark' ? night.lineStrong : night.bg, borderRadius: radius.lg, overflow: 'hidden' }}>
                 <View style={{ flexDirection: wide ? 'row' : 'column' }}>
                   {PLANS.filter((p) => p.id !== 'self').map((p, i) => (
                     <PaletteOverride key={p.id} palette={p.highlight ? light : night}>
-                      <Tier p={p} {...card(p)} first={i === 0} wide={wide} busy={busy === p.id} onPress={() => choose(p)} />
+                      <Tier p={p} {...card(p)} first={i === 0} wide={wide} busy={busy === p.id} onPress={() => choose(p)}>
+                        {p.id === 'sepia' ? (
+                          <>
+                            {b.prices.length > 1 ? <PeoplePicker rows={b.prices} people={people} onChange={pick} disabled={!!busy} now={mine} /> : null}
+                            {open ? <Text variant="caption">{settleNote(open, sourceHere())}</Text> : null}
+                            {step && b.status && changeNote(step, people, b.status, Platform.OS, setUp) ? (
+                              <Text variant="caption" tone="muted">
+                                {changeNote(step, people, b.status, Platform.OS, setUp)}
+                              </Text>
+                            ) : null}
+                            <Text variant="caption" tone="muted">
+                              {noExtras(web ? TESTING : SOME_SITES)} {AI_LIMIT_LINE}
+                            </Text>
+                          </>
+                        ) : null}
+                      </Tier>
                     </PaletteOverride>
                   ))}
                 </View>
@@ -162,31 +191,32 @@ function HostedPricing() {
               </View>
             </PaletteOverride>
             {byCode ? <Text style={{ maxWidth: 680 }}>{NOT_FOR_SALE}</Text> : null}
+            {b.closed ? <Text style={{ maxWidth: 680 }}>{WEB_CLOSED}</Text> : null}
             {!web && b.shut ? <Text style={{ maxWidth: 680 }}>{NOT_IN_THIS_APP}</Text> : null}
             {!web && b.signedIn && !b.shut && b.status?.mode === 'live' ? <ArrowLink label={byCode ? 'Use a code' : 'Choose a plan'} onPress={() => router.push('/plan')} /> : null}
             {web && b.live && b.signedIn ? (
-              <Text variant="caption" tone="muted" style={{ maxWidth: 680 }}>
-                Payment is handled by our billing partner. Subscriptions renew automatically until canceled; cancel any time from Manage subscription. One plan covers your account wherever you sign in.
-              </Text>
+              <View style={{ maxWidth: 680 }}>
+                <SaleTerms />
+              </View>
             ) : null}
           </View>
 
-          {web && b.signedIn && b.status?.mode === 'live' && !(current !== 'free' && b.status.source !== 'code') && b.status.coveredBy !== 'household' ? (
+          {web && b.signedIn && b.status?.mode === 'live' && !(covers > 0 && b.status.source !== 'code') && !coveredByOthers(b.status) ? (
             <View onLayout={(e) => (codeAt.current = e.nativeEvent.layout.y)}>
             <Section title="Use a code">
-              <CodeField ref={codeField} onUsed={(s) => setNote({ tone: 'brand', text: `${PLAN_NAME[s.plan]} is on. ${codePlanLine(s)}` })} />
+              <CodeField ref={codeField} onUsed={(s) => setNote({ tone: 'brand', text: `${nameOf(s.people)} is on. ${codePlanLine(s)}` })} />
             </Section>
             </View>
           ) : null}
 
           <View style={{ gap: space.lg }}>
             <View style={{ gap: space.xs }}>
-              <Text variant="title">What each plan includes</Text>
+              <Text variant="title">What the plan includes</Text>
               <Text variant="caption" tone="muted">
                 {web ? `“${TESTING.replace(/^./, (x) => x.toUpperCase())}” means built, but not yet proven on real sites. “Soon” means not built yet.` : `“${SOME_SITES.replace(/^./, (x) => x.toUpperCase())}”: ${SOME_SITES_NOTE.replace(/^./, (x) => x.toLowerCase())}`}
               </Text>
             </View>
-            {/* On a phone the four plans sit under each feature, so all of them are on screen. A table that scrolls
+            {/* On a phone the columns sit under each feature, so all of them are on screen. A table that scrolls
                 sideways showed only the free column, and read as if Sepia did nothing. */}
             {wide ? <PlanNames /> : null}
             {groups.map((g, i) => (
@@ -213,7 +243,7 @@ function HostedPricing() {
               <Text variant="title">How Sepia Privacy compares</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ minWidth: '100%' }}>
                 <View style={{ minWidth: 860, flex: 1 }}>
-                  <CompareRow header cells={['Service', 'Price per person / year', 'Coverage', 'Family', 'Rescans', 'Open source']} />
+                  <CompareRow header cells={['Service', 'Price per person / year', 'Coverage', 'More people', 'Rescans', 'Open source']} />
                   {rivals.map((x, i) => (
                     <CompareRow key={x.name} strong={i === 0} cells={[x.name, x.price, x.coverage, x.family, x.rescans, x.openSource ? 'Yes' : 'No']} />
                   ))}
@@ -231,10 +261,10 @@ function HostedPricing() {
 }
 
 /** One tier of the panel. */
-function Tier({ p, price, yearly, cta, mine, first, wide, busy, onPress }: { p: PlanInfo; /** null: no price may be shown here. */ price: string | null; yearly: boolean; /** null: nothing is chosen on this page. */ cta: { label: string; disabled: boolean } | null; mine: boolean; first: boolean; wide: boolean; busy: boolean; onPress: () => void }) {
+function Tier({ p, price, who, yearly, cta, mine, first, wide, busy, onPress, children }: { p: PlanInfo; /** null: no price may be shown here. */ price: string | null; who: string; yearly: boolean; /** null: nothing is chosen on this page. */ cta: { label: string; disabled: boolean } | null; mine: boolean; first: boolean; wide: boolean; busy: boolean; onPress: () => void; /** Between the words and the button: how many people. */ children?: ReactNode }) {
   const { c } = useTheme()
   return (
-    <View style={{ flex: wide ? (p.highlight ? 1.25 : 1) : undefined, minWidth: 0, backgroundColor: c.bg, padding: space.xl, gap: space.md, borderLeftWidth: wide && !first && !p.highlight ? 1 : 0, borderTopWidth: !wide && !first && !p.highlight ? 1 : 0, borderColor: c.line }}>
+    <View style={{ flex: wide ? (p.highlight ? 1.5 : 1) : undefined, minWidth: 0, backgroundColor: c.bg, padding: space.xl, gap: space.md, borderLeftWidth: wide && !first && !p.highlight ? 1 : 0, borderTopWidth: !wide && !first && !p.highlight ? 1 : 0, borderColor: c.line }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', minHeight: 24 }}>
         <Text variant="headline">{p.name}</Text>
         {mine ? <Badge label="Your plan" /> : null}
@@ -251,30 +281,28 @@ function Tier({ p, price, yearly, cta, mine, first, wide, busy, onPress }: { p: 
           ) : null}
         </View> : null}
         <Text variant="micro" tone="muted">
-          {forWhom(p)}
+          {who}
         </Text>
       </View>
-      <Text variant="bodyStrong" style={{ flexGrow: 1, paddingBottom: space.lg }}>
+      <Text variant="bodyStrong" style={{ flexGrow: children ? undefined : 1, paddingBottom: children ? 0 : space.lg }}>
         {p.tagline}
       </Text>
+      {children}
       {cta ? <Button label={cta.label} variant={p.highlight && !cta.disabled ? 'primary' : 'secondary'} disabled={cta.disabled} loading={busy} onPress={onPress} /> : null}
     </View>
   )
 }
 
-/** The button on one plan card, given the signed-in account's plan (null: not signed in, or billing not live). */
-function ctaFor(p: PlanInfo, s: BillingStatus | null, sellable: boolean, byCode: boolean): { label: string; disabled: boolean } {
+/** The button on one card, given the signed-in account's plan (null: not signed in, or billing not live). */
+function ctaFor(p: PlanInfo, s: BillingStatus | null, step: PlanStep | null, people: number, mine: number, byCode: boolean): { label: string; disabled: boolean } {
   // No button offers to sell what cannot be bought: it asks for the code instead.
-  const code = byCode && (p.id === 'sepia' || p.id === 'family') ? codeCta(p.id, s) : null
+  const code = byCode && p.id === 'sepia' ? codeCta(people, s) : null
   if (code) return code
   if (!s || p.id === 'self') return { label: p.cta, disabled: false }
-  const id = p.id as BillablePlanId
-  const current = s.plan
-  if (id === 'free') return { label: current === 'free' ? 'Your plan' : 'Included', disabled: true }
-  if (byCode && current === id) return { label: 'Your plan', disabled: true }
-  const step = planStep(id, s, { here: sourceHere(), sellable })
+  if (p.id === 'free') return { label: s.people ? 'Included' : 'Your plan', disabled: true }
+  if (!step) return { label: 'Your plan', disabled: true }
   // The first purchase keeps the plan's own words; everything after it says what the change is.
-  return { label: step === 'buy' ? p.cta : step === 'elsewhere' ? `Change ${sourceAt(s.source!)}` : stepLabel(step, id), disabled: !buys(step) }
+  return { label: step === 'buy' ? p.cta : step === 'elsewhere' ? (s.people ? `Change ${sourceAt((s.bought ?? s).source!)}` : 'Not available here yet') : stepLabel(step, people, mine), disabled: !buys(step) && !manages(step) }
 }
 
 /** The account's plan: what it is, when it renews or ends, payment problems, and manage / restore. */
@@ -282,16 +310,16 @@ function YourPlan({ status: s, store, busy, onManage, onRestore }: { status: Bil
   const paid = s.plan !== 'free'
   const until = s.expiresAt ? day(Math.max(s.expiresAt, s.graceExpiresAt ?? 0)) : null
   let detail: string
-  if (!paid) detail = s.coveredBy === 'household' ? "Covered by your household's Sepia Family plan." : s.status === 'refunded' ? 'Your plan was refunded. The free audit continues.' : s.status === 'expired' ? 'Your plan has ended. The free audit continues. With a plan the letters start again.' : 'The audit is free. With a plan, Sepia writes to the brokers on its list.'
+  if (!paid) detail = coveredByOthers(s) ? "Covered by your household's plan." : s.status === 'refunded' ? 'Your plan was refunded. The free audit continues.' : renewalUnpaid(s) ? 'Your plan has stopped: its renewal has not been paid. The free audit continues.' : s.status === 'expired' ? 'Your plan has ended. The free audit continues. With a plan the letters start again.' : 'The audit is free. With a plan, Sepia writes to the brokers on its list.'
   else if (s.source === 'code') detail = codePlanLine(s)
   else if (s.status === 'billing_issue') detail = `A payment failed. Update it ${sourceAt(s.source ?? 'other')}${until ? `: your plan stays on until ${until}` : ''}.`
   else if (s.status === 'cancelled' || s.status === 'paused' || !s.willRenew) detail = until ? `Ends ${until}. It will not renew.` : 'It will not renew.'
   else detail = `${s.period === 'monthly' ? 'Monthly' : 'Yearly'}${until ? `, renews ${until}` : ''}. Billed through ${SOURCE_NAME[s.source ?? 'other']}.`
-  const pending = s.pending ? `Changes to ${PLAN_NAME[s.pending.plan]}${s.pending.period ? `, ${s.pending.period}` : ''} at the next renewal.` : null
+  const pending = s.pending ? `Changes to ${nameOf(s.pending.people)}${s.pending.period === 'monthly' ? ', monthly' : ''} at the next renewal.` : null
   return (
     <Section title="Your plan">
       <View style={{ gap: space.xs }}>
-        <Text variant="bodyStrong">{PLAN_NAME[s.plan]}</Text>
+        <Text variant="bodyStrong">{nameOf(s.people)}</Text>
         <Text variant="callout" tone={s.status === 'billing_issue' ? 'danger' : 'muted'}>
           {detail}
         </Text>

@@ -7,6 +7,7 @@ import type { Customer } from '@sepia/db'
 import { requestAnswers } from './answers.ts'
 import { cardContext, presentTask } from './cards.ts'
 import { REVIEW_BROKERS } from './review-fixtures.ts'
+import { zoneOf } from './time-zone.ts'
 import type { Deps } from './wiring.ts'
 
 /** The registry by id. The made-up companies of the store reviewers' demo account are found by id too, and never listed or counted. */
@@ -110,11 +111,20 @@ export function onboardingStep(c: Customer, mode: Mode): OnboardingStep {
 /** `user` is the signed-in login; `customer` is the profile the request acts on (their own, or a dependent's). */
 export async function buildMe(deps: Deps, userId: string, profileId: string = userId): Promise<Me> {
   const [u, c, notices] = await Promise.all([deps.store.getUser(userId), deps.store.getCustomer(profileId), deps.store.getNoticeState(userId)])
+  const login = profileId === userId ? c : await deps.store.getCustomer(userId)
   return {
     mode: deps.env.mode,
     ...(deps.env.auditOnly ? { auditOnly: true } : {}),
     user: u,
-    notifications: { email: !notices.emailOff },
+    notifications: {
+      email: !notices.emailOff,
+      pace: notices.pace ?? 'right',
+      discreet: !!notices.discreet,
+      // Discreet mode turns alerts off unless one was turned on by hand.
+      push: { needsYou: notices.pushNeedsYou ?? !notices.discreet, results: !!notices.pushResults },
+      ...(login ? { timeZone: zoneOf(login) } : {}),
+      trouble: notices.trouble ?? null,
+    },
     customer: c && {
       legalName: c.legalName,
       jurisdiction: c.jurisdiction,

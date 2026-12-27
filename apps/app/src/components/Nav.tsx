@@ -19,7 +19,7 @@ import { Text } from './Text'
 const TABS = [
   { href: '/home', label: 'Home' },
   { href: '/requests', label: 'Requests' },
-  { href: '/activity', label: 'Activity' },
+  { href: '/progress', label: 'Progress' },
   { href: '/settings', label: 'Settings' },
 ] as const
 type Href = (typeof TABS)[number]['href']
@@ -27,7 +27,7 @@ type Href = (typeof TABS)[number]['href']
 /** Which tab a page belongs to: its own, or the one that leads to it. */
 export function tabFor(path: string): Href {
   if (path.startsWith('/request')) return '/requests'
-  if (path.startsWith('/activity')) return '/activity'
+  if (/^\/(progress|activity|update|report)/.test(path)) return '/progress'
   if (/^\/(home|task|people-search|mailbox|message)/.test(path)) return '/home'
   return '/settings'
 }
@@ -127,7 +127,7 @@ export function Rail() {
 /**
  * The bar over a page that was opened from another: the way back, and nothing else (the page carries its own title).
  * On the web a page can be opened directly, from an email, a bookmark or a reload. There is then nothing to go back to,
- * so the link leads to the dashboard. The same after setup, which ends on the family page, and after an alert.
+ * so the link leads to the dashboard. The same after setup, which can end on the page about the people on the plan, and after an alert.
  *
  * On a phone the bar takes over the title once the page's own has scrolled away (`past`), with a line under it.
  */
