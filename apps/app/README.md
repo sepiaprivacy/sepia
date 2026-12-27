@@ -189,7 +189,7 @@ on sign-out, and trusted only as far as the server agrees with it (`reconcile` i
    the dashboard here; the rest of the flow sets up removal
 5. **What your agent does**: letters, replies, forms, follow-up
 6. **Plan** (hosted only, never for a dependent): from `@sepia/brand` through `src/billing`. With plans enforced,
-   choosing the free audit ends setup here
+   choosing the free audit ends setup here. Somebody whose plan is on already, their own or the household's they joined, is told so and chooses nothing
 7. **Emails in your letters**: every address is a choice, the sign-in email too (one tap, no link); others get a
    confirmation link; any can be removed; none is required (`src/profile/EmailList.tsx`, also used in Settings)
 8. **Details** (optional): what tells you apart from people with your name
@@ -197,19 +197,22 @@ on sign-out, and trusted only as far as the server agrees with it (`reconcile` i
 10. **Mailbox**: waits for the server to create it, and says so (with a way back) if a step before it is open
 11. **First letter**: the real letter from `core.letter()` to the first company `GET /api/onboarding/first-letters` names
 12. **Approve**: the companies and the number the server really sends on day one, and the emails each letter lists
-13. **Notifications**: what Sepia emails; on a phone, alerts (their text is fixed and names nothing)
+13. **How you hear from Sepia**: how often it writes, and discreet emails (`src/updates/Choices.tsx`, also used in Settings); on a
+    phone, alerts (their text is fixed and names nothing). In self mode nothing is emailed, and it says so
 14. **Launch**
 
 App (tabs; a left rail on wide screens): **Home** (confirmed deletions, with "no data held" and opt-outs listed
 apart; waiting / with Sepia / needs you / stuck; "Needs you" cards; the audit; the mailbox; states for no plan,
 unfinished setup, a withdrawn authorization and a paused agent), **Requests** (search, status filters, list →
 **request detail** with what happens next, open cards, letters and replies with tappable links, form attempts with
-screenshots, a timeline, and where to complain yourself), **Activity**, **Settings** (edit name or place, people,
-pause, authorization, mailbox, emails, details, plan, email notices and phone alerts, signed-in devices, appearance,
+screenshots, a timeline, and where to complain yourself), **Progress** (what was done and what came of it, the proof, the dates
+ahead, every message: [docs/customer-updates.md](../../docs/customer-updates.md#in-the-app)), **Settings** (edit name or place, people,
+pause, authorization, mailbox, emails, details, plan, how often Sepia writes and phone alerts, signed-in devices, appearance,
 your data, help, sign out).
 
 Other screens: `/task/[id]` (one card: the message it is about, each choice and what follows), `/mailbox` and
 `/message/[id]` (everything sent and received, in full), `/authorization` (the text as signed, withdraw, sign again),
+`/activity` (every step), `/update/[id]` (one message in full), `/report/[kind]` (90 days, the year),
 `/edit-profile` (place; a name change with a new signature), `/plan` (buy, change, restore, cancel, on the web and Android
 an access code; self-hosted: no plans), `/people-search` (the audit with listing, results-page and opt-out screenshots), `/help`,
 `/email-confirmed` (where a confirmation link lands), `/shared?token=` (no sign-in: what an adult who is managed sees,
