@@ -66,6 +66,11 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **The re-check of people-search sites is described as it is.** The site, the app, the store texts and the docs said the sites are
+  re-checked monthly. A scan starts every 30 days, but the limit on AI work lets it search only some of the sites, so a full
+  round takes about two months or longer, and some sites turn the search away. The scans themselves did not change. To search
+  more in each scan when you run Sepia yourself, raise `SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD` or `SPEND_CAP_SCAN_SHARE`. See
+  [docs/costs.md](docs/costs.md#how-often-a-site-is-searched-again).
 - **Billing reads RevenueCat better** (only for a service with plans): a Google Play plan is known to be yearly; a test
   purchase never replaces a real plan; events that arrive together are handled in order; a renewal that is a few hours late
   does not switch a plan off; a plan moved to another account by a restore says so to the one that lost it. No new setting.

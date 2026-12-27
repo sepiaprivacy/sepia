@@ -540,11 +540,11 @@ const peopleSearchOptOut = browserTool({
     const maybeSent = !!lastTry && (lastTry.outcome === 'unconfirmed' || lastTry.submitPressed === true)
     // The one more try after an unconfirmed submit did not succeed either (or a site that sends no email was not
     // confirmed twice). A third copy helps nobody, and the customer cannot tell more than we can: it stops here for the
-    // operator, and the next scan shows whether the listing is gone.
+    // operator, and a later scan shows whether the listing is gone.
     if (secondTry || (maybeSent && site.confirmation === 'none' && listing.attempts > 0)) {
       await s.setListingStatus(turn.userId, listingId, 'failed', { retryAt: null })
-      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_unconfirmed', ref: null, summary: `${site.name}'s opt-out was tried again and its website still did not confirm it. Sepia stops here. The next scan shows whether your listing is gone.`, data: { listingId, siteId: site.id, final: true, outcomes: tries.map((t) => t.outcome) } })
-      return fail(`${site.name}'s opt-out was not confirmed after the second try (${tries.map((t) => t.outcome).join(', ')}). Stopped: no third copy is sent and the customer is not asked. Nothing more to do for it.`, `${site.name}'s opt-out was not confirmed after a second try. Sepia stops here; the next scan shows whether the listing is gone.`)
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_unconfirmed', ref: null, summary: `${site.name}'s opt-out was tried again and its website still did not confirm it. Sepia stops here. A later scan shows whether your listing is gone.`, data: { listingId, siteId: site.id, final: true, outcomes: tries.map((t) => t.outcome) } })
+      return fail(`${site.name}'s opt-out was not confirmed after the second try (${tries.map((t) => t.outcome).join(', ')}). Stopped: no third copy is sent and the customer is not asked. Nothing more to do for it.`, `${site.name}'s opt-out was not confirmed after a second try. Sepia stops here; a later scan shows whether the listing is gone.`)
     }
     if (maybeSent) {
       // Not a failed round: the opt-out may have gone through. Wait for the site's email (it is matched to this

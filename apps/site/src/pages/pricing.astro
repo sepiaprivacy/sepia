@@ -26,7 +26,7 @@ const jsonLd = [{
   '@context': 'https://schema.org',
   '@type': 'Product',
   name: brand.name,
-  description: 'Data broker removal requests by an AI agent: deletion letters, replies answered, deadlines tracked and a monthly re-check of people-search sites.',
+  description: 'Data broker removal requests by an AI agent: deletion letters, replies answered, deadlines tracked, and people-search sites searched again in turns.',
   brand: { '@type': 'Brand', name: brand.name },
   url: `${SITE_URL}/pricing`,
   offers: PLANS.map((p) => ({ '@type': 'Offer', name: p.name, price: yearlyPrice(p), priceCurrency: 'USD', url: `${SITE_URL}/pricing`, availability: availability(p) })),
@@ -44,7 +44,7 @@ const jsonLd = [{
       <div class="notes">
         <div>
           <h3>Billed yearly</h3>
-          <p>{paidPlans.map((p) => `${p.name} is ${p.price}`).join('. ')}. A plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and people-search sites are checked again every month. It renews each year until you cancel. A plan bought here can be refunded in full within 14 days.</p>
+          <p>{paidPlans.map((p) => `${p.name} is ${p.price}`).join('. ')}. A plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and a full round of searching the people-search sites again takes about two months or longer. It renews each year until you cancel. A plan bought here can be refunded in full within 14 days.</p>
         </div>
         <div>
           <h3>Sepia Family</h3>

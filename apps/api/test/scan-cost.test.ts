@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { Me, PeopleSearchReport, SearchCandidate } from '@sepia/contracts'
 import { call, createFakeBrowser, scriptedModel, type FakeBrowser } from '@sepia/agent/testing'
 import { checkBudget, readConfig } from '@sepia/agent'
-import { MAX_RETRY_SCANS, NOT_SEARCHABLE, POSTPONED, RESCAN_INTERVAL_MS, rescanOnVisit, scanOrder, scanSites, scheduleScans, startScan } from '../src/people-search.ts'
+import { auditSites, MAX_RETRY_SCANS, NOT_SEARCHABLE, POSTPONED, RESCAN_INTERVAL_MS, rescanOnVisit, scanOrder, scanSites, scheduleScans, startScan } from '../src/people-search.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
@@ -184,6 +184,31 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
     expect(waited.filter((id) => !everPaid.has(id))).toEqual([])
   })
 
+  it('at the default limits one scan does not reach every site, two do, and once the year\'s share is used only plain code searches', async () => {
+    const browser = paidSearches()
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' }) // $3 in 30 days, $25 in a year, half of each for scans
+    /** The sites this scan got to: read by a model or by plain code, not put off. */
+    const reached = async () => (await h.deps.store.latestSiteResults(me)).filter((r) => r.outcome !== POSTPONED && Date.now() - r.at < DAY).map((r) => r.siteId)
+    expect(await scheduleScans(h.deps)).toBe(1)
+    await drain()
+    const first = await reached()
+    expect(first.length).toBeLessThan(scanSites().length)
+    // The day after there is no room, so what was left out waits for the next scan, 30 days after this one.
+    expect(await scheduleScans(h.deps, Date.now() + DAY)).toBe(0)
+    await aMonthLater()
+    expect(await scheduleScans(h.deps)).toBe(1)
+    await drain()
+    const both = new Set([...first, ...(await reached())])
+    expect(both.size).toBe(scanSites().length) // a full round: two scans, about two months
+    // Later in the year the scans' part of $25 is gone. A scan still starts, and reads what plain code can.
+    await aMonthLater()
+    await h.deps.store.addSpend(me, { kind: 'scan', model: 'vision', usd: 10 })
+    await h.deps.db.$client`update spend set at = at - ${31 * DAY} where user_id = ${me}`
+    expect(await scheduleScans(h.deps)).toBe(1)
+    expect((await drain()).trigger).toBe('audit')
+    expect((await reached()).sort()).toEqual(auditSites().map((x) => x.id).sort())
+  })
+
   it('a site that waited for room is searched when there is room, however long after the scan', async () => {
     const browser = paidSearches()
     await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '1' })
@@ -292,7 +317,7 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
     expect((await drain()).trigger).toBe('audit')
   })
 
-  it('a plan that includes removal keeps its monthly re-scan', async () => {
+  it('a plan that includes removal gets its next scan 30 days after the last', async () => {
     const browser = createFakeBrowser(undefined, () => ({ outcome: 'none' }))
     await start(browser) // beta: everyone has removal
     await startScan(h.deps, me, 'manual')

@@ -92,7 +92,10 @@ export const FEATURES: Feature[] = [
   { group: 'Remove it', label: 'People-search opt-outs, after you confirm a listing is you', plans: paid(TESTING) },
 
   { group: 'Follow through', label: 'Deadlines tracked, with a reminder and a final notice, where a privacy law sets one', plans: paid() },
-  { group: 'Follow through', label: 'Monthly re-check of people-search sites', plans: paid() },
+  // A scan starts every 30 days, and the limit on AI work lets it search only some of the sites (docs/costs.md "How
+  // often a site is searched again"). So no copy says that the sites are searched every month. In testing: many sites
+  // still turn the search away.
+  { group: 'Follow through', label: 'People-search sites searched again in turns, a full round in about two months or longer', plans: paid(TESTING) },
   { group: 'Follow through', label: 'A listing that comes back after an opt-out is opened again', plans: paid(TESTING) },
   // One packet per regulator: dated letters, delivery records, replies, the regulator's filing link
   // (apps/api/src/complaints.ts). Sepia never files: the customer does.
@@ -113,12 +116,18 @@ export const packetSoon = (): boolean => isSoon(/complaint packet/i)
 /** Are people-search opt-outs still marked as not sent on the hosted service? (They are sent: see the row above.) */
 export const optOutsSoon = (): boolean => isSoon(/^People-search opt-outs/)
 
+/**
+ * How often people-search sites are searched again, in the one sentence every page uses. It is what the scans can do at
+ * today's limits; `apps/site/test/honesty.test.ts` works it out from the code and bans the monthly claim that stood here.
+ */
+export const SEARCHED_AGAIN = 'People-search sites are searched again in turns. A full round takes about two months or longer, and some sites turn the search away.'
+
 /** What Sepia cannot do yet, said plainly wherever the plans are sold. Each line is checked against the code. */
 export const LIMITS: string[] = [
   'It cannot promise that a broker deletes you. Brokers can refuse, ignore a letter or collect your data again.',
   'It cannot promise to get through a site’s human check (CAPTCHA). When a check stops a form, the attempt is recorded and tried again later.',
   'It does not file regulator complaints. You file them yourself.',
-  'It does not ask a broker again once that broker has answered. Only people-search sites are re-checked each month.',
+  'It does not ask a broker again once that broker has answered. Only people-search sites are searched again, in turns: a full round takes about two months or longer, and some sites turn every search away. When the year’s part of the AI limit for scans is used up, only the few sites plain code can read are searched until there is room.',
   'It works within a limit on AI use per person. On Sepia Family the household also shares one limit, so with three or four people there can be less AI work for each than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.',
   optOutsSoon()
     ? 'It does not send people-search opt-outs yet. It finds the listings and shows them to you. It will not be able to finish an opt-out that needs a phone call, a text message or an account on the site.'
@@ -174,7 +183,7 @@ export function comparison(brokers: string, rows: readonly Competitor[] = COMPET
     coverage: `Letters to ${brokers} companies; people-search opt-outs ${optOutsSoon() ? 'coming soon' : TESTING}`,
     family: `${family.price.replace('/year', '')} for 4`,
     openSource: true,
-    rescans: 'Monthly, people-search sites only',
+    rescans: 'In turns, about two months or longer a round; people-search sites only',
   }
   return [sepia, ...checked]
 }

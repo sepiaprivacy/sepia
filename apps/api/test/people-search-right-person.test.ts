@@ -276,7 +276,7 @@ describe.skipIf(!DATABASE_URL)('people-search: the right person', () => {
       expect(events.map((e) => (e.data as { gaveUp: boolean }).gaveUp)).toEqual([false, true])
       // Two forms went out and the site confirmed neither by email. The person is told exactly that, and gets no card
       // that says it "kept failing" and asks them to do it: there is nothing only they could do.
-      expect(events.at(-1)!.summary).toBe('Spokeo did not confirm the opt-out after two requests. Sepia stops here. The next scan shows whether your listing is gone.')
+      expect(events.at(-1)!.summary).toBe('Spokeo did not confirm the opt-out after two requests. Sepia stops here. A later scan shows whether your listing is gone.')
       expect((await h.deps.store.listTasks(me, 'open')).filter((t) => t.kind === 'form_blocked')).toEqual([])
       expect(given.taskId === null || (await h.deps.store.getTask(me, given.taskId))?.kind !== 'form_blocked').toBe(true)
       const health = await h.deps.store.peopleSearchHealth(0)

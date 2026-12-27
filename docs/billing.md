@@ -126,7 +126,7 @@ Where it is enforced (`apps/api/src/billing.ts` `removalAccess`, the one check):
   notices (`packages/agent/src/tools.ts` `removalTool`, `runner.ts`);
 - people-search does not wake the agent for opt-outs without a plan, and does not re-scan a free account on a
   schedule. (This needs `BILLING_MODE=live`. In the beta every account counts as having removal, so every account
-  keeps the monthly re-scan, by plain code only unless a plan was bought.)
+  keeps the scheduled scans, by plain code only unless a plan was bought.)
 
 In `self` mode everything is always on (self-hosting is free). Tests: `apps/api/test/billing.test.ts`,
 `apps/api/test/billing-state.test.ts`, `apps/api/test/money.test.ts`, `apps/api/test/seats.test.ts`,

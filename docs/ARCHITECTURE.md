@@ -421,7 +421,8 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
 
 People-search sites (Spokeo, Whitepages, FastPeopleSearch, ...) publish a page per person, and most opt-outs need that
 page's URL. So Sepia searches first, matches, then submits each site's own opt-out, then clicks the emailed
-confirmation, and re-checks monthly.
+confirmation, and searches the sites again in turns (a full round takes about two months or longer at the default spend
+caps: [costs.md](costs.md#how-often-a-site-is-searched-again)).
 
 - **Catalog:** `packages/broker-data/data/people-search.json` (loader `@sepia/broker-data/people-search`): 47 sites with
   their search URL template, opt-out URL, whether the opt-out takes the listing URL, how it is confirmed (email link,
@@ -457,7 +458,7 @@ confirmation, and re-checks monthly.
   retries a failed search once on `BROWSER_MODEL_STRONG`, opens a `possible` listing's own page to compare more detail (a "deep check", never in the
   free audit; its spend is capped per scan and stored on the scan), stores results (`people_search_*` tables, PII
   encrypted, screenshots under `screenshots/<profile>/ps/`), records `broker_stats` per site (`ps:<site>`).
-- **Schedule:** a daily `people-search-tick` queues each customer's first scan, the monthly re-scan, and a daily retry
+- **Schedule:** a daily `people-search-tick` queues each customer's first scan, the next one 30 days after each full scan, and a daily retry
   of sites whose search failed in the last four days. It also settles opt-outs whose confirmation email never came
   (two days: sent again once, then marked failed) and deletes "possibly you" listings nobody answered and no scan
   has found for 35 days.

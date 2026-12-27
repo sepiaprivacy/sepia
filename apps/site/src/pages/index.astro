@@ -1,5 +1,5 @@
 ---
-import { brand, comparison, packetSoon, phoneAppsLine, PLANS } from '@sepia/brand'
+import { brand, comparison, packetSoon, phoneAppsLine, PLANS, SEARCHED_AGAIN } from '@sepia/brand'
 import { LAWS } from '@sepia/core'
 import Base from '../layouts/Base.astro'
 import Edge from '../components/Edge.astro'
@@ -61,7 +61,7 @@ const steps = [
   },
   {
     t: 'Sepia follows up',
-    b: `Deadlines are tracked to the day, then a reminder and a final notice. A broker that a privacy law binds and that still refuses goes into a complaint packet, which you file yourself${packetSoon() ? '' : ' with the record Sepia prepares'}. The people-search sites are checked again every month.`,
+    b: `Deadlines are tracked to the day, then a reminder and a final notice. A broker that a privacy law binds and that still refuses goes into a complaint packet, which you file yourself${packetSoon() ? '' : ' with the record Sepia prepares'}. ${SEARCHED_AGAIN}`,
   },
 ]
 

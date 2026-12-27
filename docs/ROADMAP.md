@@ -82,7 +82,7 @@ Make removal work end to end, prove it, launch.
 | Find your listing: search, screenshots, deterministic matching | blocked | Every site has an address, but in a test on 2026-12-22 none of the 43 let the server's browser finish a search: bot checks, blocks or paywalls. Amazon's cloud browser (AgentCore), tested the same day, opened 24 of the 43 and returned results on at least 7. Next: letter first, then the cloud browser, then the customer's own browser for sites that refuse the cloud; lean on letters, which already reach the companies behind 33 of the 46 active sites without a search |
 | Opt-out, confirmation-email click, evidence | built | |
 | Fully automated: search, match, opt-out, confirm, re-scan, all on a schedule | built | Unsure matches are settled with more evidence before asking "Is this you?" |
-| Monthly re-scan and re-removal | built | |
+| People-search sites searched again, and a returned listing removed again | built, in testing | A scan starts every 30 days and the limit on AI work lets it search only some of the sites, so a full round takes about two months or longer. Next: spread the year's scans evenly, and get more sites to answer |
 | Dry run on the owner, then live | next | The M0 gate |
 | Wider catalog: 100+ sites, regional and niche directories | later | |
 

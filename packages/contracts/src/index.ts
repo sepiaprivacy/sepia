@@ -985,7 +985,7 @@ export interface PeopleSearchSiteRow {
 export interface PeopleSearchReport {
   mode: PeopleSearchMode
   scan: { id: string; status: 'running' | 'done' | 'failed'; trigger: ScanTrigger; startedAt: number; finishedAt: number | null; sitesSearched: number; sitesTotal: number } | null
-  /** When the next scheduled scan is due (first scan, then monthly). */
+  /** When the next scheduled scan is due (the first one, then 30 days after each full scan; not every site is searched in each). */
   nextScanAt: number | null
   /**
    * `removed`: listings proven gone (their own page was read and no longer shows the person). `checking`: opt-outs sent

@@ -277,9 +277,9 @@ export function handoffTask(reason: ListingNeeds, site: { name: string; domains:
   const where = site.optOutUrl !== 'unknown' ? site.optOutUrl : `https://${site.domains[0]}/`
   switch (reason) {
     case 'phone':
-      return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs a phone call`, body: `${site.name} only confirms a removal by calling or texting a phone number, and Sepia has no phone line for you yet. Open ${where}, follow its steps with your listing, and answer the call. We check that it is gone at the next monthly scan.`, options: ['I did it'] }
+      return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs a phone call`, body: `${site.name} only confirms a removal by calling or texting a phone number, and Sepia has no phone line for you yet. Open ${where}, follow its steps with your listing, and answer the call. A later scan checks whether it is gone.`, options: ['I did it'] }
     case 'account':
-      return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs an account`, body: `${site.name} only removes listings from inside an account with a password, which Sepia does not create for you yet. Sign in at ${where} and remove the listing. We check that it is gone at the next monthly scan.`, options: ['I did it'] }
+      return { kind: 'form_blocked', title: `Remove your ${site.name} listing: it needs an account`, body: `${site.name} only removes listings from inside an account with a password, which Sepia does not create for you yet. Sign in at ${where} and remove the listing. A later scan checks whether it is gone.`, options: ['I did it'] }
     case 'birthYear':
     case 'birthDate': {
       // The explanation comes from the field registry, computed against the catalog.
@@ -296,8 +296,8 @@ export function handoffTask(reason: ListingNeeds, site: { name: string; domains:
         kind: 'form_blocked',
         title: `Which ${site.name} record is yours?`,
         body: opts.sent
-          ? `Sepia sent ${site.name}'s removal form, and afterwards could not confirm that the form acted on your record and not on a relative's or a namesake's. A request went to ${site.name}, and it may concern another person's record. Sepia does not count it, does not open its confirmation email and sends nothing more. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; we check that it is gone at the next scan.`
-          : `Sepia could not confirm that ${site.name}'s removal form was acting on your record and not on a relative's or a namesake's, so it stopped before sending anything. It will not guess. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; we check that it is gone at the next scan.`,
+          ? `Sepia sent ${site.name}'s removal form, and afterwards could not confirm that the form acted on your record and not on a relative's or a namesake's. A request went to ${site.name}, and it may concern another person's record. Sepia does not count it, does not open its confirmation email and sends nothing more. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; a later scan checks whether it is gone.`
+          : `Sepia could not confirm that ${site.name}'s removal form was acting on your record and not on a relative's or a namesake's, so it stopped before sending anything. It will not guess. Adding your birth year, a relative or a past city under "Details" lets your agent tell the records apart and try again. Or remove your own record at ${where}; a later scan checks whether it is gone.`,
         options: ['I did it'],
       }
   }

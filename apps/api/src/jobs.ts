@@ -14,7 +14,7 @@
 //   agent-wake  delayed jobs from Store.scheduleWake; forwards to agent-turn when due
 //   mail-poll   every minute, for pull drivers (mailpit, smtp/imap); SES arrives at POST /api/inbound/ses instead
 //   people-search-scan  one customer's people-search scan (singleton per customer, one at a time per instance)
-//   people-search-tick  daily cron: first scans, monthly re-scans and retries of failed sites, per customer
+//   people-search-tick  daily cron: first scans, the next one every 30 days and retries of failed sites, per customer
 //   billing-reconcile   re-read one account from RevenueCat (after a webhook; singleton per account)
 //   billing-tick        daily cron: reconcile paid accounts about to expire or not read for a week
 //   marketing-tick      hourly cron, only with MARKETING_AUTOMATIONS=on: the lifecycle email (marketing-campaigns.ts)

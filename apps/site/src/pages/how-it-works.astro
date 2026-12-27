@@ -4,7 +4,7 @@ import PageHead from '../components/PageHead.astro'
 import Sheet from '../components/Sheet.astro'
 import Cta from '../components/Cta.astro'
 import Toc from '../components/Toc.astro'
-import { LIMITS, optOutsSoon } from '@sepia/brand'
+import { LIMITS, optOutsSoon, SEARCHED_AGAIN } from '@sepia/brand'
 import { LAWS, REMINDER_GRACE_DAYS, NOTICE_GRACE_DAYS } from '@sepia/core'
 import { coverage } from '../lib/registry'
 import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from '../lib/audit'
@@ -156,7 +156,7 @@ const toc = [
 
       <section id="stay" class="s">
         <h2 class="s__h">Checking again</h2>
-        <div class="prose"><p>Removal isn’t permanent: brokers buy fresh data. Sepia checks the people-search sites again every month{optOuts ? ', and a listing that returns after an opt-out is opened again' : ' and shows you what it finds'}. It does not yet write again to a broker that has already answered.</p></div>
+        <div class="prose"><p>Removal isn’t permanent: brokers buy fresh data. {SEARCHED_AGAIN} {optOuts ? 'When a scan sees that a listing is back after an opt-out, it is opened again.' : 'You see what each scan finds.'} Sites where you have an open listing go first. Sepia does not yet write again to a broker that has already answered.</p></div>
       </section>
 
       <section id="limits" class="s">

@@ -210,7 +210,7 @@ export interface PeopleSearchStore {
   dropUnanswered(userId: string, ids: readonly string[]): Promise<number>
   findListingByTask(userId: string, taskId: string): Promise<ListingRecord | null>
   listOptOutRuns(userId: string, listingId?: string): Promise<OptOutRecord[]>
-  /** Profiles with at least one finished scan (the monthly re-scan wakes these). */
+  /** Profiles with at least one finished scan (the scheduled scans wake these). */
   profilesWithScans(): Promise<string[]>
   /**
    * "Not me": the listing is someone else's, so what we hold about them shrinks to what stops us asking again and

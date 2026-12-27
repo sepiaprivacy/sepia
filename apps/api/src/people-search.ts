@@ -2,7 +2,7 @@
 // recognising a site's confirmation email. Every function acts on one profile id handed in by the caller (routes get
 // it from tenancy.ts, jobs from their payload); no query here crosses profiles.
 //
-// Flow: POST /api/people-search/scan (or the monthly cron) → people-search-scan job → browser /search per catalog site,
+// Flow: POST /api/people-search/scan (or the daily tick, 30 days after the last) → people-search-scan job → browser /search per catalog site,
 // a few at a time → core.matchListing() scores each candidate → match/possible listings are stored with their
 // screenshots and become "Is this you?" tasks → the customer confirms → (mode approve/auto) the agent's
 // people_search_opt_out tool submits the site's form → the site's confirmation email is tagged here → the agent opens
@@ -46,7 +46,11 @@ const HOUR = 3_600_000
 const DAY = 24 * HOUR
 /** What a scan may be asked again after, in cloud (dev and self: any time). Gentle on the sites. */
 export const MANUAL_SCAN_INTERVAL_MS = DAY
-/** Scheduled re-scan interval: every customer is searched again monthly, and re-removed when a listing returns. */
+/**
+ * How long after a full scan the next one starts. Not how often a site is searched: the scans' share of the spend caps
+ * lets one scan search some of the sites, and the rest take their turn in the next (docs/costs.md "How often a site is
+ * searched again"). A listing seen to be back is removed again.
+ */
 export const RESCAN_INTERVAL_MS = 30 * DAY
 /**
  * Sites whose search failed are retried daily (stronger model), at most this many times and only this long after the
@@ -71,8 +75,8 @@ const STOPPED_MAIL_MS = 7 * DAY
  */
 const stoppedAfterSending = (l: ListingRecord, now: number) => ((l.status === 'manual' && l.needs === 'pick') || l.status === 'rejected') && l.submittedAt != null && now - l.submittedAt < STOPPED_MAIL_MS
 /**
- * "Possibly you" listings nobody answered are other people's records until proven otherwise. One that the monthly
- * re-scan no longer finds is deleted this long after it was last seen.
+ * "Possibly you" listings nobody answered are other people's records until proven otherwise. One that
+ * scans no longer find is deleted this long after it was last seen.
  */
 export const UNANSWERED_KEEP_MS = 35 * DAY
 /** A scan may wait this long for its turn in the queue (one runs at a time) before it is treated as lost. */
@@ -92,7 +96,7 @@ const SETTLED: readonly ListingStatus[] = ['rejected', 'removed']
  * The order one profile's sites are searched in. A cap can end a scan early, so what matters most goes first: sites
  * with a listing that is open or was opted out of (the scan is how Sepia sees that it is gone), then the sites whose
  * last real search is oldest, never searched first. `searchedAt` leaves out the times a site was postponed, so the
- * sites take turns: in catalog order the same tail would be left out every month. Ties keep the catalog order.
+ * sites take turns: in catalog order the same tail would be left out every time. Ties keep the catalog order.
  */
 export function scanOrder(sites: readonly PeopleSearchSite[], listings: readonly { siteId: string; status: ListingStatus }[], searchedAt: ReadonlyMap<string, number>): PeopleSearchSite[] {
   const listed = new Set(listings.filter((l) => !SETTLED.includes(l.status)).map((l) => l.siteId))
@@ -177,7 +181,7 @@ const researchBudget = (deps: Deps) => {
  * read, so they cost no model call on any plan.
  *
  * PEOPLE_SEARCH_EXTRA_AI_SEARCHES: the same on sites only the model can read (default 0, at most 2). Each one is a
- * paid model run every month, and nothing here caps what a profile's searches cost, so it is off until the operator
+ * paid model run on every scan, and nothing here caps what a profile's searches cost, so it is off until the operator
  * turns it on.
  */
 const extraSearches = (deps: Deps, plain: boolean) => (plain ? num(deps.env.raw.PEOPLE_SEARCH_EXTRA_SEARCHES, 3, 0, 6) : Math.min(num(deps.env.raw.PEOPLE_SEARCH_EXTRA_SEARCHES, 3, 0, 6), num(deps.env.raw.PEOPLE_SEARCH_EXTRA_AI_SEARCHES, 0, 0, 2)))
@@ -275,10 +279,10 @@ export async function startScan(deps: Deps, userId: string, trigger: ScanTrigger
 }
 
 /**
- * The daily people-search tick, per customer, like the letters' tick: the first scan, the monthly re-scan, and a daily
+ * The daily people-search tick, per customer, like the letters' tick: the first scan, the next one every 30 days, and a daily
  * retry (stronger model) of sites whose search failed, a few times after each full scan. Nobody has to press anything.
  *
- * The monthly re-scan and the retries are for profiles whose plan includes removal: it is how Sepia checks a listing
+ * The scheduled scans and the retries are for profiles whose plan includes removal: it is how Sepia checks a listing
  * stays gone. A free account is not searched for on a schedule for ever: it gets a fresh audit when the person comes
  * back to it (`rescanOnVisit`) or asks for one.
  */
@@ -295,7 +299,7 @@ export async function scheduleScans(deps: Deps, now = Date.now()): Promise<numbe
     if (scanInProgress(last, now)) continue
     if (last && !(await removalAccess(deps, userId)).removal) continue
     // The legal name changed after the last search began, and no search for the new name followed (the profile was
-    // paused then, or the scan could not be queued): it is due now, not at the monthly re-scan.
+    // paused then, or the scan could not be queued): it is due now, not 30 days after the last scan.
     const renamed = !!last && (await deps.store.countEvents(userId, 'name_changed', last.startedAt + 1)) > 0
     const fullAt = last ? await lastFullScanAt(deps, userId, last) : 0
     if (!last || renamed || now - fullAt >= RESCAN_INTERVAL_MS) {
@@ -356,7 +360,7 @@ export async function settleWaiting(deps: Deps, userId: string, now = Date.now()
     const attempts = l.attempts + 1
     if (attempts >= 2) {
       await store.setListingStatus(userId, l.id, 'failed', { attempts, retryAt: null })
-      await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_missing', ref: null, summary: `${site.name} did not confirm the opt-out after two requests. Sepia stops here. The next scan shows whether your listing is gone.`, data: { ...data, gaveUp: true } })
+      await store.addEvent(userId, { actor: 'system', kind: 'ps_confirmation_missing', ref: null, summary: `${site.name} did not confirm the opt-out after two requests. Sepia stops here. A later scan shows whether your listing is gone.`, data: { ...data, gaveUp: true } })
       continue
     }
     await store.setListingStatus(userId, l.id, 'confirmed', { attempts, retryAt: null, confirmMailAt: null })
@@ -1006,7 +1010,7 @@ export async function forgetOldName(deps: Deps, userId: string): Promise<number>
 
 /**
  * The customer's one action on a hand-off task linked to a listing ("I did it"): the opt-out is theirs now, and the
- * monthly re-scan checks it worked. Returns true when the task belonged to a listing.
+ * later scan checks it worked. Returns true when the task belonged to a listing.
  */
 export async function applyListingTaskAnswer(deps: Deps, userId: string, taskId: string, answer: string | null): Promise<boolean> {
   const listing = await deps.store.findListingByTask(userId, taskId)

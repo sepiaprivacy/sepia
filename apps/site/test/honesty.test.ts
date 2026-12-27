@@ -6,12 +6,12 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { comparison, COUNSEL_REVIEWED, FEATURES, LIMITS, optOutsSoon, PLANS } from '@sepia/brand'
+import { comparison, COUNSEL_REVIEWED, FEATURES, LIMITS, optOutsSoon, PLANS, SEARCHED_AGAIN, TESTING } from '@sepia/brand'
 import { ProfileInput, SearchInputs } from '../../../packages/contracts/src/index.ts'
 import { DAY, LAWS, letter, type LetterKind, type Profile, type Request } from '@sepia/core'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { EXPORT_COVERAGE } from '../../api/src/account.ts'
-import { auditSites as apiAuditSites } from '../../api/src/people-search.ts'
+import { auditSites as apiAuditSites, RESCAN_INTERVAL_MS, scanSites } from '../../api/src/people-search.ts'
 import { PUSH_TEXT } from '../../api/src/push.ts'
 import { readConfig } from '../../../packages/agent/src/config.ts'
 import { envPeopleSearchMode, searchFor } from '../../../packages/agent/src/people-search.ts'
@@ -182,8 +182,8 @@ describe('claims the product cannot keep are not made anywhere', () => {
     [/sessions with IP address and browser|its IP address and its browser|does not yet include people-search screenshots/i, 'sessions keep a device label and the network part of the address; the export holds screenshots, devices and the plan'],
     [/a right to (have personal data deleted|deletion)|is the strongest for this|makes registered brokers publish/i, 'no unreviewed statement of what a law gives or requires'],
     [/kept failing\. Open|Remove your \$\{[\w.]+\} listing yourself|over several hours/i, 'a failed opt-out goes to the operator, not to the customer as a chore'],
-    // The owner's decision: yearly plans only. A cap "in a month", what somebody else sells by the month and the monthly
-    // re-check are not offers, and stay.
+    // The owner's decision: yearly plans only. A cap "in a month" and what somebody else sells by the month are not offers,
+    // and stay.
     [/\/\s?month\b|\bor \$\d[\d.,]* (a|per) month\b/i, NO_MONTHLY],
     [/\b(billed|bills?|billing|charged|paid|pay|renew(s|ing)?) (monthly|by the month|each month|every month|month to month)\b|\bmonth-to-month\b/i, NO_MONTHLY],
     [/\bmonthly (plan|price|pricing|billing|subscription|payment|option|rate)s?\b/i, NO_MONTHLY],
@@ -206,7 +206,73 @@ describe('claims the product cannot keep are not made anywhere', () => {
   it('catches the words of a monthly offer, and leaves honest uses of the word alone', () => {
     const hit = (text: string) => banned.some(([pattern, why]) => why === NO_MONTHLY && pattern.test(text))
     for (const offer of ['or $8/month', '$15/month', '$8.00 /month', '${price}/month', 'or $8 a month', 'billed monthly', 'A plan paid by the month sends 3 a day', "{ id: 'monthly', label: 'Monthly' }", 'Yearly or monthly', 'for the same period, monthly or yearly', 'a day on a monthly plan']) expect(hit(offer), offer).toBe(true)
-    for (const honest of ['Monthly re-check of people-search sites', "rescans: 'Monthly, people-search sites only'", 'Only people-search sites are re-checked each month.', '$3 of model calls in any 30 days', 'Starter is $19 a month', 'Raise the daily stop, also when nobody is at the monthly cap', 'We have not measured a typical month yet', "s.period === 'monthly' ? 'Monthly' : 'Yearly'", '$69/year', 'billed yearly']) expect(hit(honest), honest).toBe(false)
+    for (const honest of ['$3 of model calls in any 30 days', 'Starter is $19 a month', 'Raise the daily stop, also when nobody is at the monthly cap', 'We have not measured a typical month yet', "s.period === 'monthly' ? 'Monthly' : 'Yearly'", '$69/year', 'billed yearly']) expect(hit(honest), honest).toBe(false)
+  })
+
+  /**
+   * "Monthly" and searching or checking in one sentence, in either order. Line breaks and dashes count as spaces. That a
+   * scan starts every 30 days is true and may be said; that the sites are searched every month is not.
+   */
+  const MONTHLY_SEARCH = [
+    /\b(monthly|(every|each|once a|per) (calendar )?month)\b[^.|!?;:]{0,60}\b(re ?check|re ?scan|scan|check|search)/i,
+    /\b(re ?check|re ?scan|scan|check|search)(s|ed|es|ing|ning)?\b[^.|!?;:]{0,70}\b(monthly|(every|each|once a|per) (calendar )?month)\b/i,
+  ]
+  const claimsMonthly = (text: string) => {
+    const flat = text.replace(/\n\s*(\/\/|\*)/g, ' ').replace(/[-‑\s]+/g, ' ')
+    return MONTHLY_SEARCH.map((p) => flat.match(p)?.[0]).find(Boolean) ?? null
+  }
+
+  it('never says that people-search sites are searched every month: the limits do not allow it', () => {
+    const told = [
+      ...COPY,
+      'README.md',
+      'docs/ROADMAP.md',
+      'docs/ARCHITECTURE.md',
+      'docs/billing.md',
+      'docs/self-host.md',
+      ...files('apps/app/store', /\.(json|txt|md)$/),
+      // What the cards, the feed and the report say.
+      'apps/api/src/cards.ts',
+      'apps/api/src/people-search.ts',
+      'packages/agent/src/people-search.ts',
+      'packages/agent/src/tools.ts',
+    ]
+    const hits = told.flatMap((path) => (claimsMonthly(read(path)) ? [`${path}: "${claimsMonthly(read(path))}"`] : []))
+    // Two files say it is not so.
+    expect(hits.filter((h) => !/^(packages\/brand\/src\/plans\.ts|docs\/costs\.md): .*(no copy says|refuses the claim|searched every month)/.test(h))).toEqual([])
+    expect(read('packages/brand/src/plans.ts')).toContain('So no copy says that the sites are searched every month.')
+    expect(read('docs/costs.md').replace(/\s+/g, ' ')).toContain('refuses the claim that the sites are searched every month')
+  })
+
+  it('catches the old wording wherever it comes back, and leaves a month that is about something else alone', () => {
+    for (const lie of ['Monthly re-check of people-search sites', "rescans: 'Monthly, people-search scans only'", 'Only people-search sites are re-checked each month.', 'checks people-search sites again every month', 'The people-search sites are checked again\n  every month.', 'so with a plan Sepia searches again each month', ' A new scan runs every month.', 'We check that it is gone at the next monthly scan.', 'Monthly check: 7 people-search sites searched', 'and re-checks monthly', '| Monthly re-scan and re-removal | built |', 'Every month your agent searches the sites again']) expect(claimsMonthly(lie), lie).not.toBeNull()
+    for (const fine of [SEARCHED_AGAIN, 'Starter is $19 a month', '$3 of model calls in any 30 days', 'We have not measured a typical month yet', 'The $3 limit is for 30 days. Scans have half of it.', 'A scan starts every 30 days', 'A free account that comes back a month later gets one fresh audit']) expect(claimsMonthly(fine), fine).toBeNull()
+  })
+
+  it('says how long a full round of searching takes, as the caps and the catalog make it', () => {
+    const caps = readConfig({}).caps
+    const [sites, plain] = [scanSites().length, apiAuditSites().length]
+    // A made-up number for the sum: one scan gets to half of the sites.
+    const perScan = Math.floor(sites / 2)
+    expect(perScan).toBeLessThan(sites - plain) // one scan does not reach them all: "every month" is false
+    const days = (sites / perScan) * (RESCAN_INTERVAL_MS / DAY)
+    expect(days).toBeGreaterThan(40)
+    expect(days).toBeLessThan(70) // "about two months", for one person
+    // "Or longer": four people share one scan budget, and the year's part is used up before the year is over.
+    expect(((4 * sites) / ((caps.householdMonthUsd / caps.monthUsd) * perScan)) * 30).toBeGreaterThan(70)
+    expect(caps.yearUsd / caps.monthUsd).toBeLessThan(12)
+    expect(SEARCHED_AGAIN).toBe('People-search sites are searched again in turns. A full round takes about two months or longer, and some sites turn the search away.')
+    // Told beside the plans, in the table, in the limits and on the pages, and marked as in testing.
+    const row = FEATURES.find((f) => /searched again/.test(f.label))!
+    expect(row.label).toMatch(/in turns, a full round in about two months or longer/)
+    expect(row.plans).toEqual({ free: false, sepia: TESTING, family: TESTING, self: TESTING })
+    expect(LIMITS.some((l) => /in turns: a full round takes about two months or longer, and some sites turn every search away/.test(l))).toBe(true)
+    for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/how-it-works.astro']) expect(read(path), path).toContain('{SEARCHED_AGAIN}')
+    for (const path of ['README.md', 'docs/ROADMAP.md', 'docs/ARCHITECTURE.md', 'apps/site/src/pages/pricing.astro', 'apps/app/store/apple.json', 'apps/app/store/google/en-US/full_description.txt', 'apps/api/marketing/2026-12-what-your-agent-does.md', 'apps/api/marketing/lifecycle/audit-found-listings.md']) expect(read(path).replace(/\s+/g, ' '), path).toMatch(/full round.{0,60} takes about two months or longer/)
+    expect(read('docs/costs.md')).toContain('"about two months or longer"')
+    // The numbers the docs give with it.
+    expect(read('docs/ROADMAP.md')).toContain('lets it search only some of the sites')
+    expect(read('docs/costs.md')).toContain(`only the ${plain} sites plain code can read`)
   })
 
   it('mentions a local model only while the code can use one, and then calls it experimental', () => {
