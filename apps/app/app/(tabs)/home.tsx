@@ -8,6 +8,7 @@ import { useBilling } from '../../src/billing/useBilling'
 import { usePendingCode } from '../../src/billing/useRedeemCode'
 import { useStanding } from '../../src/billing/useStanding'
 import { config } from '../../src/lib/config'
+import { useMotion } from '../../src/lib/motion'
 import { ActivityRow, AgentStatus, TaskCard, TaskRow } from '../../src/components/dashboard'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
@@ -22,6 +23,7 @@ import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
 
 export default function Home() {
+  const motion = useMotion()
   const { wide, phone } = useLayout()
   const me = useMe()
   const q = useDashboard()
@@ -88,7 +90,7 @@ export default function Home() {
 
   const needsYou =
     d && d.tasks.length > 0 ? (
-      <Animated.View entering={phone ? undefined : FadeIn.delay(80).duration(300)} onLayout={(e) => (cardsAt.current = e.nativeEvent.layout.y)}>
+      <Animated.View entering={phone ? undefined : motion(FadeIn.delay(80).duration(300))} onLayout={(e) => (cardsAt.current = e.nativeEvent.layout.y)}>
         <Section title={`Needs you · ${d.tasks.length}`} stacked>
           {phone ? (
             <Rows>
@@ -170,7 +172,7 @@ export default function Home() {
       ) : null}
 
       {counted ? (
-        <Animated.View entering={FadeIn.duration(300)} style={{ flexDirection: wide ? 'row' : 'column', columnGap: space.xxxl, rowGap: space.xl, alignItems: wide ? 'flex-end' : 'stretch' }}>
+        <Animated.View entering={motion(FadeIn.duration(300))} style={{ flexDirection: wide ? 'row' : 'column', columnGap: space.xxxl, rowGap: space.xl, alignItems: wide ? 'flex-end' : 'stretch' }}>
           <View style={{ flex: wide ? 1 : undefined, gap: space.md }}>
             <Text variant="figure" accessibilityLabel={started ? `${t.contacted} companies written to` : `${t.confirmedDeleted} brokers say they deleted your data`} style={wide ? { marginLeft: -8, fontSize: 184, lineHeight: 176, letterSpacing: -10 } : { marginLeft: -4 }}>
               {nf(started ? t.contacted : t.confirmedDeleted)}
@@ -215,7 +217,7 @@ export default function Home() {
         </Section>
       ) : null}
 
-      <Animated.View entering={FadeIn.delay(100).duration(300)}>
+      <Animated.View entering={motion(FadeIn.delay(100).duration(300))}>
         <Section title="The record">
           <Rows>
             {search ? <Row label="People-search scan" detail={peopleSearchLine(search, dependent)} accessibilityLabel={`People-search scan. ${peopleSearchLine(search, dependent)}`} onPress={() => router.push('/people-search')} last={!customer?.mailbox} /> : null}
@@ -225,13 +227,13 @@ export default function Home() {
       </Animated.View>
 
       {phone && !household ? null : (
-        <Animated.View entering={FadeIn.delay(110).duration(300)}>
+        <Animated.View entering={motion(FadeIn.delay(110).duration(300))}>
           <FamilyCard />
         </Animated.View>
       )}
 
       {d && d.activity.length ? (
-        <Animated.View entering={FadeIn.delay(140).duration(300)}>
+        <Animated.View entering={motion(FadeIn.delay(140).duration(300))}>
           <Section title={activeId ? `Latest from ${name ? `${name}'s` : 'their'} agent` : 'Latest from your agent'} right={<ArrowLink label="See all" accessibilityLabel="See all activity" onPress={() => router.push('/activity')} />}>
             <Rows>
               {d.activity.slice(0, 6).map((a, i, all) => (

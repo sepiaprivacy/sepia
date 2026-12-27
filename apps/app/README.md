@@ -254,6 +254,8 @@ no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.js
   of it is `modules/caret`, the app's only native code of its own. Read `Caret.m` when React Native changes.
 - **Scrolling pages:** `Screen` or `PageScroll` inside a `KeyboardSafe`. They give the field somebody types in room for its help
   line, put the title into the bar once it has scrolled away, and go back to the top when the open tab is pressed again.
+- **Things that fade in:** give `entering` and `exiting` through `useMotion` (`src/lib/motion.ts`), so that nothing animates for somebody who
+  turned animations off. Reanimated's own way of skipping them left parts of a page invisible.
 - **Dialogs:** use `useConfirm`, `Overlay` or `BottomSheet`: a pressable around a dialog hides its buttons from VoiceOver.
 - **Links:** our own pages open over the app, with `?app=1` so that they come without the site's menu and buttons; anybody else's in the phone's browser, after saying where they lead.
 - **Without a connection** a page says so and offers to try again. A server that takes the connection and never answers is given up after

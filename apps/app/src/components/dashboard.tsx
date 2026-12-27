@@ -7,6 +7,7 @@ import { useStanding } from '../billing/useStanding'
 import { api, queryKeys, type ActivityItem, type Dashboard, type RequestRow, type Task } from '../api'
 import { haptics } from '../lib/haptics'
 import { brandName, relative, shortDate, time } from '../lib/format'
+import { useMotion } from '../lib/motion'
 import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
 import { outbox, Undone, useOutbox } from '../lib/undo'
@@ -63,6 +64,7 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
     },
     onError: () => setPicked(null),
   })
+  const motion = useMotion()
   // The complaint card: the packet is a file to read and file with the regulator. Sepia never files it.
   const packet = useMutation({ mutationFn: () => api.complaintPacket(task.id) })
   const dependent = useDependentName()
@@ -75,7 +77,7 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
   const held = useOutbox().answers.get(task.id)
   if (NATIVE && held !== undefined) return <Answered id={task.id} answer={held} title={task.title} last={last} />
   return (
-    <Animated.View exiting={FadeOut.duration(200)}>
+    <Animated.View exiting={motion(FadeOut.duration(200))}>
       <View style={{ flexDirection: wide ? 'row' : 'column', columnGap: space.xxxl, rowGap: space.sm, paddingTop: space.lg, paddingBottom: last ? 0 : space.lg, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
         {/* The same two columns as a <Section>, so every text on the page starts on one line. */}
         <View style={{ width: wide ? 240 : undefined, gap: space.xs }}>
@@ -138,10 +140,11 @@ export function TaskCard({ task, last }: { task: Task; last?: boolean }) {
 /** A question just answered on the phone, and for a few seconds the way to take it back (lib/undo.ts). */
 export function Answered({ id, answer, title, last = true }: { id: string; answer: string; /** What was asked, where that is no longer in sight. */ title?: string; last?: boolean }) {
   const { c } = useTheme()
+  const motion = useMotion()
   const dependent = useDependentName()
   const canUndo = useOutbox().undoable.has(id)
   return (
-    <Animated.View entering={FadeIn.duration(150)} style={{ paddingVertical: space.lg, gap: space.xs, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
+    <Animated.View entering={motion(FadeIn.duration(150))} style={{ paddingVertical: space.lg, gap: space.xs, borderBottomWidth: last ? 0 : 1, borderBottomColor: c.line }}>
       {title ? (
         <Text variant="caption" tone="muted">
           {title}

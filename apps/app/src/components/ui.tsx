@@ -5,6 +5,7 @@ import Animated, { FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, w
 import type { Group } from '@sepia/contracts'
 import { haptics } from '../lib/haptics'
 import { dayLabel, GROUPS, shortDate, time } from '../lib/format'
+import { useMotion } from '../lib/motion'
 import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
@@ -537,9 +538,10 @@ export function Divider() {
 
 export function Loading({ label = 'Loading' }: { label?: string }) {
   const { c } = useTheme()
+  const motion = useMotion()
   return (
     // On a phone the words wait a moment: most answers are there sooner, and a word that flashes by only worries.
-    <Animated.View entering={NATIVE ? FadeIn.delay(350).duration(200) : undefined} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: space.xxl, gap: 10, backgroundColor: c.bg }} accessible={NATIVE || undefined} accessibilityLabel={label} role="progressbar">
+    <Animated.View entering={NATIVE ? motion(FadeIn.delay(350).duration(200)) : undefined} style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: space.xxl, gap: 10, backgroundColor: c.bg }} accessible={NATIVE || undefined} accessibilityLabel={label} role="progressbar">
       <PulseDot />
       <Text variant="micro" tone="muted">
         {label}

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAuditOnly, useDashboard } from '../api'
 import { useBack } from '../lib/back'
 import { haptics } from '../lib/haptics'
+import { useMotion } from '../lib/motion'
 import { NATIVE } from '../lib/platform'
 import { PaletteOverride, useLayout, useTheme } from '../theme/ThemeProvider'
 import { night, radius, space } from '../theme/tokens'
@@ -132,6 +133,7 @@ export function Rail() {
  */
 export function BackBar({ fallback = '/home', label = 'Back', title, past = false }: { fallback?: string; label?: string; title?: string; past?: boolean }) {
   const { c } = useTheme()
+  const motion = useMotion()
   const { wide } = useLayout()
   const insets = useSafeAreaInsets()
   const go = useCallback(() => (router.canGoBack() ? router.back() : router.replace(fallback as never)), [fallback])
@@ -148,7 +150,7 @@ export function BackBar({ fallback = '/home', label = 'Back', title, past = fals
       </Pressable>
       {title && past ? (
         // The page's own title is the heading; this one repeats it for the eye.
-        <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(100)} style={{ position: 'absolute', left: 96, right: 96, bottom: 0, height: 48, justifyContent: 'center' }} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <Animated.View entering={motion(FadeIn.duration(150))} exiting={motion(FadeOut.duration(100))} style={{ position: 'absolute', left: 96, right: 96, bottom: 0, height: 48, justifyContent: 'center' }} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <Text center numberOfLines={1} maxFontSizeMultiplier={1.3} style={{ fontWeight: '500' }}>
             {title}
           </Text>

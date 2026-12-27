@@ -8,6 +8,7 @@ import { Button, type ButtonProps } from '../components/ui'
 import { balanced, fullLines, Text } from '../components/Text'
 import { Sepia, type SepiaPose } from '../guide/Sepia'
 import { haptics } from '../lib/haptics'
+import { useMotion } from '../lib/motion'
 import { NATIVE } from '../lib/platform'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { maxColumnWidth, space } from '../theme/tokens'
@@ -193,8 +194,8 @@ export function Fact({ k, children }: { k: string; children: ReactNode }) {
 
 /** Fades lines in one after another: opacity only, no movement. */
 export function Reveal({ delay, children }: { delay: number; children: ReactNode }) {
-  const reduced = useReducedMotion()
-  return <Animated.View entering={reduced ? FadeIn.duration(1) : FadeIn.delay(delay).duration(400)}>{children}</Animated.View>
+  const motion = useMotion()
+  return <Animated.View entering={motion(FadeIn.delay(delay).duration(400))}>{children}</Animated.View>
 }
 
 /** Sepia beside a line of its own, above the heading. The same size and place on every screen that has it. */

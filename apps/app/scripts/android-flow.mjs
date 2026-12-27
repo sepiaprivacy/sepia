@@ -255,6 +255,10 @@ export class Phone {
     this.sh(`cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.${kind}`)
     await sleep(3000)
   }
+  /** "Remove animations" in the phone's settings. An app reads it when it starts. */
+  async animations(on) {
+    for (const what of ['window_animation_scale', 'transition_animation_scale', 'animator_duration_scale']) this.sh(`settings put global ${what} ${on ? 1 : 0}`)
+  }
   /** "Font size" in the phone's settings. Android starts the page again for it, and the app opens on Home. */
   async fontScale(scale) {
     this.sh(`settings put system font_scale ${scale}`)
@@ -445,8 +449,13 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   phone.shot('mailbox')
 
   step('Closed and opened again: still signed in. Then signed out')
+  // All of the above ran without animations, as somebody has it who turned them off. The rest has them.
+  await phone.animations(true)
   phone.stop()
   phone.start()
+  await phone.see('Hi, Casey', { seconds: 90 })
+  await phone.see('People-search scan.', { starts: true, scroll: true })
+  phone.shot('home-animated')
   await phone.tap('Settings', { seconds: 90 })
   await phone.tap('Sign out', { scroll: true, seconds: 90 })
   await phone.see('Welcome back.', { seconds: 60 })
@@ -463,6 +472,7 @@ async function main() {
   phone.sh('settings put secure show_ime_with_hard_keyboard 1')
   // What Android does by itself once the domain names this app's key (docs/deploy.md); the key of a test build it never will.
   phone.sh(`pm set-app-links-user-selection --user 0 --package ${APP} true app.sepiaprivacy.com`)
+  await phone.animations(false)
   await phone.navigation('threebutton')
   phone.adb('logcat', '-c')
   try {
