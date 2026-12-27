@@ -16,6 +16,7 @@ export const encrypted: { what: string; where: string }[] = [
   { what: 'Confirmation links a broker sent', where: 'packages/db/src/store.ts (requests.links)' },
   { what: '“Needs you” cards and your answers', where: 'packages/db/src/store.ts (tasks)' },
   { what: 'The activity log: each line and the detail kept with it', where: 'packages/db/src/store.ts (events)' },
+  { what: 'The subject and text of every update we wrote to you about the work', where: 'packages/db/src/updates.ts (customer_updates)' },
   { what: 'Web-form attempts: the notes, the address the form started and ended on, and the confirmation text read from the page', where: 'packages/db/src/store.ts (form runs)' },
   { what: 'Complaint packets', where: 'packages/db/src/letters.ts (complaints)' },
   { what: 'People-search listings: the details read from a listing, its address, the searches that were run, and scan and opt-out notes', where: 'packages/db/src/people-search.ts' },
@@ -27,6 +28,7 @@ export const encrypted: { what: string; where: string }[] = [
 
 /** Stored readable by anyone who can read the database or a backup of it. Disk and bucket encryption still apply. */
 export const notEncrypted: { what: string; where: string }[] = [
+  { what: 'Your time zone, so an email comes in your morning; which updates were written, when, and which requests they covered. What an update said is encrypted', where: 'packages/db/src/updates.ts, packages/db/src/schema.ts (customers, customer_updates)' },
   { what: 'Your sign-in email address', where: 'packages/db/src/auth-schema.ts (user.email)' },
   { what: 'If you sign in with Google: the name and picture link Google gives us, and your Google account id', where: 'packages/db/src/auth-schema.ts (user, account)' },
   { what: 'For each sign-in session: a device label such as “Chrome on Mac” and the network part of the IP address. Never the full address or the browser’s own string', where: 'apps/api/src/auth.ts (session), apps/api/src/device.ts' },

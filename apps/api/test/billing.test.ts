@@ -199,7 +199,7 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     const over = { ...bill, expiration_reason: 'BILLING_ERROR' }
     await Promise.all([send(event(eve.id, 'EXPIRATION', over)), send(event(eve.id, 'EXPIRATION', over))])
     expect((await kinds()).filter((k) => k === 'plan_ended')).toHaveLength(1)
-    expect(h.mail.outbox.filter((m) => m.to === 'eve@example.com' && m.subject === 'Your plan with Sepia Privacy has ended')).toHaveLength(1)
+    expect(h.mail.outbox.filter((m) => m.to === 'eve@example.com' && m.subject === 'Your plan has ended')).toHaveLength(1)
   })
 
   it('a plan moved to another account by a restore: the one that lost it is told what happened', async () => {
@@ -214,7 +214,7 @@ describe.skipIf(!DATABASE_URL)('billing (BILLING_MODE=live)', () => {
     expect(await send(transfer({}))).toMatchObject({ outcome: 'applied' })
     expect(await status(fay)).toMatchObject({ plan: 'free', status: 'expired', removal: false })
     expect((await h.deps.store.listEvents(fay.id, {})).some((e) => e.kind === 'plan_ended' && e.summary.startsWith('Your plan was moved to another Sepia account.'))).toBe(true)
-    const mail = h.mail.outbox.find((m) => m.to === 'fay@example.com' && m.subject === 'Your plan with Sepia Privacy was moved')!
+    const mail = h.mail.outbox.find((m) => m.to === 'fay@example.com' && m.subject === 'Your plan was moved')!
     expect(mail.text).toContain('Restore purchases')
     // Who has it now is nobody else's business.
     expect(mail.text).not.toContain('gus@')
@@ -303,7 +303,7 @@ describe.skipIf(!DATABASE_URL)('billing reconcile from the RevenueCat REST API',
     await h.callAs(who.token, 'POST', '/api/billing/sync')
     subscriber = at(past, past)
     expect((await h.callAs<BillingStatus>(who.token, 'POST', '/api/billing/sync')).json).toMatchObject({ status: 'billing_issue', removal: true })
-    const mail = h.mail.outbox.find((m) => m.to === 'ida@example.com' && m.subject === 'A payment for your plan with Sepia Privacy failed')!
+    const mail = h.mail.outbox.find((m) => m.to === 'ida@example.com' && m.subject === 'There is a problem with your plan')!
     expect(mail.text).toContain(portal)
   })
 

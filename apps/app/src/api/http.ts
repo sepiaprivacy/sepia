@@ -21,6 +21,16 @@ const OFFLINE = config.mode === 'cloud' ? "Can't reach Sepia. Check your connect
 /** On phones the session is the cookie from SecureStore above, and only that: never a copy the system kept. */
 const CREDENTIALS = Platform.OS === 'web' ? 'include' : 'omit'
 
+/** The device's time zone, when it knows one. */
+function timeZone(): Record<string, string> {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return tz ? { tz } : {}
+  } catch {
+    return {}
+  }
+}
+
 /** Split a contracts route ("POST /api/tasks/:id/resolve") and fill its params. */
 function route(name: RouteName, params: Record<string, string> = {}): { method: string; path: string } {
   const [method = 'GET', template = ''] = ALL_ROUTES[name].split(' ')
@@ -32,8 +42,10 @@ function route(name: RouteName, params: Record<string, string> = {}): { method: 
  * The one place requests are made. Customer routes carry `X-Sepia-Profile` when you are viewing someone else's
  * profile (a dependent you manage); household routes act on the user and never carry it.
  */
-async function call<T>(name: RouteName, opts: { params?: Record<string, string>; body?: unknown; /** Ask for this profile (null: one's own) instead of the open one. */ profile?: string | null } = {}): Promise<T> {
-  const { method, path } = route(name, opts.params)
+async function call<T>(name: RouteName, opts: { params?: Record<string, string>; query?: Record<string, string>; body?: unknown; /** Ask for this profile (null: one's own) instead of the open one. */ profile?: string | null } = {}): Promise<T> {
+  const { method, path: bare } = route(name, opts.params)
+  const query = Object.entries(opts.query ?? {}).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
+  const path = query ? `${bare}?${query}` : bare
   const headers: Record<string, string> = { accept: 'application/json', ...appHeaders, ...selfAuth() }
   if (opts.body !== undefined) headers['content-type'] = 'application/json'
   const cookie = await authCookieHeader()
@@ -151,7 +163,8 @@ function safeJson(text: string): unknown {
 }
 
 export const httpApi: Api = {
-  me: () => call<Me>('me'),
+  // With this device's time zone, so that email comes in the person's own morning.
+  me: () => call<Me>('me', { query: timeZone() }),
   saveProfile: (input) => call<Me>('profile', { body: input }),
   addEmail: (address) => call<Me>('addEmail', { body: { address } }),
   setEmailLetters: (address, letters) => call<Me>('emailLetters', { body: { address, letters } }),

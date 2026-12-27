@@ -22,11 +22,12 @@
 // What this cannot see is the server being down altogether. That needs a monitor outside it (docs/deploy.md).
 
 import { statfs } from 'node:fs/promises'
-import type { BrowserClient, MailDriver, SearchRequest } from '@sepia/contracts'
+import { PUSH_CHANNEL, type BrowserClient, type MailDriver, type SearchRequest } from '@sepia/contracts'
 import { heartbeatKey } from '@sepia/db'
 import { QUEUES } from './jobs.ts'
 import { errorsSince } from './log.ts'
-import { mailRefused } from './mail-watch.ts'
+import { mailRefused, mailRoom, MAIL_SHARE } from './mail-watch.ts'
+import { PUSH_TEXT } from './push.ts'
 import { webSales } from './stripe.ts'
 import type { Deps } from './wiring.ts'
 
@@ -44,8 +45,6 @@ const ALERTS_KEY = 'alerts'
 const WATCH_START_KEY = 'ops_watch_started'
 /** When the operator's phone was last told that email is down: at most once per OPS_ALERT_REPEAT_HOURS. */
 const OPERATOR_PUSH_KEY = 'operator_push'
-/** The share of the month's emails (MAIL_PLAN_PER_MONTH) from which the operator is warned, while email still works. */
-const MAIL_PLAN_WARN = 0.8
 
 /** Heartbeat names (packages/db ops.ts `touchHeartbeat`). The backup container writes `backup` itself (backup.sh). */
 export const HEARTBEAT = { inbound: 'inbound-webhook', delivery: 'delivery-webhook', backup: 'backup' } as const
@@ -79,14 +78,20 @@ export interface OutboundHold {
   forget(): void
 }
 
-export function createOutboundHold(deps: { env: Pick<Deps['env'], 'outboundPaused'>; store: () => Pick<Deps['store'], 'getOpsState'>; now?: () => number }): OutboundHold {
+export function createOutboundHold(deps: { env: Pick<Deps['env'], 'outboundPaused'> & Partial<Pick<Deps['env'], 'mailPlanPerMonth'>>; store: () => Pick<Deps['store'], 'getOpsState'> & Partial<Pick<Deps['store'], 'mailSent'>>; now?: () => number }): OutboundHold {
   const now = deps.now ?? Date.now
   let cached: { on: boolean; at: number } | null = null
   return {
     async paused() {
       if (deps.env.outboundPaused) return true
       const t = now()
-      if (!cached || t - cached.at > 5_000) cached = { on: (await deps.store().getOpsState(OUTBOUND_PAUSED_KEY))?.value.on === true, at: t }
+      if (!cached || t - cached.at > 5_000) {
+        const { mailPlanPerMonth = 0 } = deps.env
+        const store = deps.store()
+        // The last tenth of the mail plan is for sign-in links: letters wait for next month, or for a bigger plan.
+        const full = mailPlanPerMonth > 0 && !!store.mailSent && !(await mailRoom({ env: { mailPlanPerMonth }, store: { mailSent: () => store.mailSent!() } })).letters
+        cached = { on: full || (await store.getOpsState(OUTBOUND_PAUSED_KEY))?.value.on === true, at: t }
+      }
       return cached.on
     },
     forget() {
@@ -233,8 +238,8 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
     const why = refused.why === 'limit' ? "the plan's sending limit is reached" : 'the account may not send (not approved yet, blocked, or a wrong token)'
     add('mail_refused', 'The mail provider refuses to send our email', `Our email to other people is refused, last ${ago(refused.at, now)}: ${why}. Sign-in links do not arrive, so nobody new can come in. Raise the plan or fix the account at the provider. An email to you or to our own domains may still arrive. This clears by itself with the next email that goes out to anybody else.`)
   }
-  const plan = num(env.raw.MAIL_PLAN_PER_MONTH, 0, 0, 100_000_000)
-  if (plan > 0 && mailed.n >= plan * MAIL_PLAN_WARN) add('mail_plan', 'The email plan is nearly used up', `${mailed.n} of ${plan} emails (MAIL_PLAN_PER_MONTH) went out this month. At the limit the provider stops everything, sign-in links included. Raise the plan now.`)
+  const plan = env.mailPlanPerMonth
+  if (plan > 0 && mailed.n >= plan * MAIL_SHARE.updates) add('mail_plan', 'The email plan is nearly used up', `${mailed.n} of ${plan} emails (MAIL_PLAN_PER_MONTH) went out this month. Progress email to customers waits from here, and letters to brokers wait from ${Math.floor(plan * MAIL_SHARE.letters)}, so that sign-in links keep going out. At the limit the provider stops those too. Raise the plan now, and MAIL_PLAN_PER_MONTH with it.`)
 
   // ── mail webhooks: silence is the failure ──
   const beat = async (name: string) => {
@@ -305,7 +310,7 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
   // ── the switch itself: easy to forget once the incident is over ──
   if (await deps.outbound.paused()) {
     const state = (await store.getOpsState(OUTBOUND_PAUSED_KEY))?.value
-    add('outbound_paused', 'Outgoing letters are on hold', `The hold switch is on${typeof state?.at === 'number' && state.on === true ? ` since ${ago(state.at, now)}` : ' (OUTBOUND_PAUSED in the environment)'}. No letter or form goes out until it is cleared.`)
+    add('outbound_paused', 'Outgoing letters are on hold', `The hold switch is on${typeof state?.at === 'number' && state.on === true ? ` since ${ago(state.at, now)}` : env.outboundPaused ? ' (OUTBOUND_PAUSED in the environment)' : ' because the email plan is nearly used up'}. No letter or form goes out until it is cleared.`)
   }
   return alerts
 }
@@ -355,7 +360,7 @@ export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'o
     // is signed in with OPERATOR_EMAIL and has notifications on).
     const told = (await store.getOpsState(OPERATOR_PUSH_KEY))?.value.at
     const login = typeof told === 'number' && now - told < repeatMs ? null : await store.loginByEmail(env.operatorEmail)
-    if (login && deps.push && (await deps.push.notifyOperator(login)).sent) await store.setOpsState(OPERATOR_PUSH_KEY, { at: now })
+    if (login && deps.push && (await deps.push.notify(login, { body: PUSH_TEXT.operator, channel: PUSH_CHANNEL })).sent) await store.setOpsState(OPERATOR_PUSH_KEY, { at: now })
     return { alerts, emailed: false }
   }
 }

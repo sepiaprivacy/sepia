@@ -23,6 +23,7 @@ import type { Context, Hono } from 'hono'
 import { deleteProfileEverywhere } from './account.ts'
 import { entitlementOf, householdPlanFor, withoutPlace } from './billing.ts'
 import { ATTESTATION_VERSION, clientIp, recordAttestation } from './identity.ts'
+import { accountMail } from './notice-email.ts'
 import { canAddPeople, canInviteAs, canRemove, INVITE_TTL_MS, INVITES_PER_DAY, visibility, type Vars } from './tenancy.ts'
 import { sendViewLink, VIEW_LINKS_PER_DAY } from './shared-view.ts'
 import { askedRefs, onboardingStep, toRow, totalsFor } from './views.ts'
@@ -157,16 +158,23 @@ export function householdRoutes(app: Hono<Vars>, deps: Deps, input: Input) {
 
     const token = randomBytes(32).toString('base64url')
     await store.addInvite({ householdId: actor.householdId, email: address, role, tokenHash: hashInviteToken(token), expiresAt: Date.now() + INVITE_TTL_MS, invitedBy: userId })
-    const [household, inviter] = await Promise.all([store.getHousehold(actor.householdId), store.getUser(userId)])
+    const inviter = await store.getUser(userId)
     const link = `${env.appUrl}/invite?token=${encodeURIComponent(token)}`
     await deps.mail.send({
-      from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
       to: address,
-      subject: `${inviter?.name || 'Someone'} invited you to their household on Sepia Privacy`,
-      text:
-        `You are invited to join the household "${household?.name ?? ''}" on Sepia Privacy, so your own agent can get your personal data deleted from data brokers.\n\n` +
-        `Accept (sign in or create an account with any email):\n\n${link}\n\n` +
-        `Your letters, replies and tasks stay private to you; the household only sees your progress totals. This link works once and expires in 7 days. If you were not expecting it, ignore this email.`,
+      ...accountMail(deps, {
+        // Who asks is not in the subject or the first line: those show on a locked phone.
+        subject: 'You have an invitation',
+        headline: ['You have an invitation.', 'Nothing starts without you.'],
+        intro: 'There is a place for you on a Sepia Privacy plan. Sepia writes to data brokers and asks them to delete what they hold about you.',
+        paragraphs: [
+          `${inviter?.name || 'Somebody you know'} asked us to send you this.`,
+          `Your letters, replies and pages stay yours. ${inviter?.name || 'Whoever invited you'} sees totals only.`,
+          'You can sign in or make an account with any email address. The link works once, for 7 days. If you do not know who asked, ignore this email.',
+        ],
+        button: { label: 'Read the invitation', url: link },
+        why: 'You get this because somebody gave us this address to invite you.',
+      }),
     })
     await store.addEvent(userId, { actor: 'user', kind: 'household_invite_sent', ref: null, summary: 'You invited someone to your household.' })
     deps.log.info('household invite sent', { householdId: actor.householdId, role })

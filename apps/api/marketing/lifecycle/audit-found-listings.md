@@ -1,6 +1,6 @@
 ---
-subject: Your audit found {{listings}} {{listings_word}}
-preheader: What they are, and what a plan does about {{them}}.
+subject: After your audit
+preheader: What a plan does, and what you can do yourself.
 ---
 Your free audit is done. It found **{{listings}} {{listings_word}}** on people-search sites that look like you: pages that show your name and city, and often your age, relatives and phone number, to anyone who searches for you.
 

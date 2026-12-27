@@ -27,6 +27,19 @@ export async function mailRefused(store: Pick<AppStore, 'getOpsState' | 'mailSen
 
 export type Refusal = 'limit' | 'blocked'
 
+/**
+ * What the mail plan leaves room for this month. At the limit the provider stops everything, and a sign-in link is an
+ * email: so progress email stops at four fifths of the plan, letters to brokers at nine tenths, and the last tenth is
+ * for signing in, security and plans. Nothing is lost: both go on when there is room. No MAIL_PLAN_PER_MONTH: no limit.
+ */
+export const MAIL_SHARE = { updates: 0.8, letters: 0.9 } as const
+export async function mailRoom(deps: { env: Pick<Env, 'mailPlanPerMonth'>; store: Pick<AppStore, 'mailSent'> }): Promise<{ updates: boolean; letters: boolean }> {
+  const plan = deps.env.mailPlanPerMonth
+  if (!plan) return { updates: true, letters: true }
+  const { n } = await deps.store.mailSent()
+  return { updates: n < plan * MAIL_SHARE.updates, letters: n < plan * MAIL_SHARE.letters }
+}
+
 /** Does this failure say that no email goes out now, whoever it is for? null: it is about one message or a hiccup. */
 export function refusalOf(err: unknown): Refusal | null {
   if (err instanceof MailSendError) return err.code === 'sending_limit' || err.code === 'rate_limited' ? 'limit' : err.code === 'account_blocked' ? 'blocked' : null

@@ -229,7 +229,7 @@ export async function sendTest(deps: Deps, campaign: Campaign, to: string): Prom
 
 // ───────────────────────────── the lifecycle email ─────────────────────────────
 //
-// "Your audit found N listings": once, to opted-in free accounts, a day after their first people-search audit
+// "After your audit": once, to opted-in free accounts, a day after their first people-search audit
 // finished with at least one listing. Audits that finished more than LIFECYCLE_WINDOW_MS ago are left alone, so
 // switching MARKETING_AUTOMATIONS on later does not email everyone at once about an old audit.
 

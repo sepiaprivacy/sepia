@@ -15,7 +15,7 @@ import { createLimits, type Limits } from './limits.ts'
 import { createLogger, type Logger } from './log.ts'
 import { watchMail } from './mail-watch.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
-import { loginsFor, noticeSignIn, noticeTaskCreated } from './notices.ts'
+import { noticeSignIn } from './notices.ts'
 import { createPush, type Push } from './push.ts'
 import { createReviewSignIn, noReviewForms, noReviewMail, noReviewTurns, type ReviewSignIn } from './review.ts'
 import { buildReviewAccount } from './review-data.ts'
@@ -109,16 +109,11 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   // Sign-in links on the hosted service never follow the staging redirect (MAIL_REDIRECT_TO): a link opens an account,
   // so it goes to the address of that account or nowhere. (With sign-ups open the redirect is refused at startup.)
   const signInMail: MailDriver = env.mode === 'cloud' && env.raw.MAIL_REDIRECT_TO?.trim() && !overrides.mail ? noReviewMail(watched(createMailDriver({ ...env.raw, MAIL_REDIRECT_TO: '' })), review.isDemo) : mail
-  const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), loginsFor: (profileId) => loginsFor({ store: store! }, profileId), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+  const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
   store = createStore(db, {
     cipher: createCipher(env.encryptionKey),
     files,
     scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
-    // A new card: the person's phone (generic text) and, at most once a day, their email (notices.ts).
-    onTaskCreated: (userId, task) => {
-      void push.notifyTask(userId, task)
-      void noticeTaskCreated({ env, store: store!, mail, log, outbound }, userId, task).catch((err) => log.warn('needs-you notice failed', { err }))
-    },
     peopleSearchMode: envPeopleSearchMode(env.raw),
     browserStepUsd: readConfig(env.raw).browserStepUsd,
     payerOf: async (profileId) => (await shared(profileId))?.payerId ?? null,

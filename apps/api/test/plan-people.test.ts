@@ -351,7 +351,7 @@ describe.skipIf(!DATABASE_URL)('the people on a plan', { timeout: 60_000 }, () =
       expect((await home(owner)).members).toHaveLength(3)
       expect(ended(owner), name).toHaveLength(1)
       expect(ended(adult), name).toHaveLength(1)
-      expect(ended(adult)[0]!.text).toMatch(/^The plan that covered you has ended\. Whoever owns your household manages that plan\./)
+      expect(ended(adult)[0]!.text).toMatch(/The plan that covered you has ended\. Whoever owns your household manages that plan\./)
       // Bought again: everybody is back, with nothing to set up.
       await send(event(owner.id, 3))
       expect(await covered(owner.id, adult.id, kid), name).toEqual([true, true, true])

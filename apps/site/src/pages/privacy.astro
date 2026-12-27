@@ -29,7 +29,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li><strong>Search results:</strong> people-search listings that may be about you, with screenshots. These can show your age, addresses, phone numbers and relatives, and may include other people with a similar name.</li>
     <li><strong>Household details:</strong> the household’s name, its members and their roles, and the email addresses of people you invite.</li>
     <li><strong>Plan details:</strong> your plan, billing period, status and where you bought it, or that an access code gave it and until when. {NO_SALES ? 'Plans cannot be bought yet, so we ask for no card. Once they can, card' : 'Card'} details go to the payment provider; we do not receive your full card number.</li>
-    <li><strong>Technical details:</strong> for each sign-in session, the browser or device type and the network part of the IP address (not the full address); a notification token if you turn notifications on; and service logs used to keep Sepia working and secure.</li>
+    <li><strong>Technical details:</strong> for each sign-in session, the browser or device type and the network part of the IP address (not the full address); a notification token if you turn notifications on; your time zone, so our emails come in your morning; and service logs used to keep Sepia working and secure.</li>
     <li><strong>Messages to us:</strong> what you send when you contact support.</li>
   </ul>
   <p>Most of this comes from you. The rest comes from data brokers, people-search sites, your payment or app store provider, Google if you use it to sign in, and the person who manages your household or profile.</p>
@@ -58,7 +58,7 @@ const who = legal.entity || 'The company that operates Sepia Privacy'
     <li><strong>Postmark:</strong> every email we send, with its content. That is the letters to brokers (your name, city and the email addresses in them) and the emails to you (sign-in links, confirmations, invitations).</li>
     <li><strong>Amazon Web Services:</strong> hosting, the database, file storage, backups, receiving email at your Sepia mailbox, and the remote browser that opens broker and people-search sites. Everything we store is on its servers.</li>
     <li><strong>RevenueCat, with Stripe on the web and Apple or Google in their stores:</strong> subscriptions. {NO_SALES && 'Not in use yet, because plans cannot be bought. Once they can: '}{NO_SALES ? 'we' : 'We'} give RevenueCat a random account id, not your name or email. The payment company you pay gets your payment details directly from you.</li>
-    <li><strong>Expo, with Apple and Google:</strong> phone notifications, if you turn them on. A notification carries one fixed line saying something needs you, and ids the app uses to open the right card. Never what the card says.</li>
+    <li><strong>Expo, with Apple and Google:</strong> phone notifications, if you turn them on. A notification carries one fixed line, saying that something needs you or that there is a result to see, and at most an id the app uses to open the right card. Never what the card says, or what the result is.</li>
     <li><strong>Google:</strong> sign-in, if you choose it.</li>
     <li><strong>Our own email provider:</strong> what you write to us when you email support.</li>
   </ul>

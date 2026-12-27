@@ -303,8 +303,10 @@ describe('claims the product cannot keep are not made anywhere', () => {
   })
 
   it('says "we email you when something needs you" only while that email is really sent', () => {
+    // Also while the rest of the updates are switched off (CUSTOMER_UPDATES), and from the job that really runs.
     const notices = read('apps/api/src/notices.ts')
-    const sent = /export async function noticeTaskCreated/.test(notices) && /onTaskCreated[\s\S]{0,400}noticeTaskCreated\(/.test(read('apps/api/src/wiring.ts'))
+    const sent = /switchedOn\(deps, s\.email\) \? dueNow\(s\) : questionsOnly\(s\)/.test(notices) && /updatesTick: async \(\) => \{\s+const report = await sendUpdates\(deps\)/.test(read('apps/api/src/runtime.ts'))
+    expect(sent).toBe(true)
     if (sent) return
     for (const path of COPY) expect(read(path), path).not.toMatch(/we.ll email you when something needs you|we email you when something needs you/i)
   })
@@ -692,8 +694,11 @@ describe('the security and privacy pages list the facts', () => {
   it('the privacy policy says what a notification carries, who sees a name, what happens to a "not me" listing and to mail originals', () => {
     // Push: fixed words only (apps/api/src/push.ts), never a card's title or body.
     expect(PUSH_TEXT.own).toBe('Something in your account needs you.')
-    expect(read('apps/api/src/push.ts')).toMatch(/body: mine \? PUSH_TEXT\.own : PUSH_TEXT\.other|PUSH_TEXT\.(own|other)/)
-    expect(privacy).toContain('A notification carries one fixed line saying something needs you, and ids the app uses to open the right card. Never what the card says.')
+    expect(PUSH_TEXT.result).toBe('There is a result to see.')
+    // Only the sentences of PUSH_TEXT can be sent (the type of `body`), with a card's id or nothing.
+    expect(read('apps/api/src/push.ts')).toMatch(/type PushBody = Exclude<\(typeof PUSH_TEXT\)\[keyof typeof PUSH_TEXT\], typeof PUSH_TEXT\.title>/)
+    expect(read('apps/api/src/push.ts')).toMatch(/notify\(loginId: string, alert: \{ body: PushBody; channel: string; taskId\?: string \}\)/)
+    expect(privacy).toContain('A notification carries one fixed line, saying that something needs you or that there is a result to see, and at most an id the app uses to open the right card. Never what the card says, or what the result is.')
     // Household: a legal name goes to the person and to the owner and admins (who see progress), not to every member.
     expect(read('apps/api/src/household.ts')).toMatch(/name: v\.isMe \|\| v\.progress \? \(customer\?\.legalName \?\? null\) : null/)
     expect(privacy).toContain('The owner and admins of a household see each member’s name and progress totals. Other members do not.')
@@ -708,10 +713,10 @@ describe('the security and privacy pages list the facts', () => {
 
   it('the security page says what the export holds and what it leaves out, as the code lists it', () => {
     const left = Object.entries(EXPORT_COVERAGE).filter(([, where]) => where.startsWith('not exported'))
-    expect(left.map(([table]) => table).sort()).toEqual(['billing_events', 'held_turns', 'profile_view_links', 'spend'])
+    expect(left.map(([table]) => table).sort()).toEqual(['billing_events', 'customer_update_keys', 'held_turns', 'profile_view_links', 'spend'])
     const said = security.match(/It leaves out (\w+) internal records: ([^<]+)/)!
-    expect(said[1]).toBe('four')
-    for (const words of [/AI work for your account cost/, /operator hold put aside/, /payment notices already processed/, /private link sent to an adult you manage/]) expect(said[2]).toMatch(words)
+    expect(said[1]).toBe('five')
+    for (const words of [/AI work for your account cost/, /keeps us from sending an update twice/, /operator hold put aside/, /payment notices already processed/, /private link sent to an adult you manage/]) expect(said[2]).toMatch(words)
     // What it holds: screenshots of people-search too, the devices and the plan (account.ts).
     for (const table of ['people_search_listings', 'session', 'entitlements']) expect(EXPORT_COVERAGE[table], table).not.toMatch(/^not exported/)
     for (const words of [/your sign-in and devices/, /your plan/, /every screenshot/, /the people-search results/]) expect(security).toMatch(words)

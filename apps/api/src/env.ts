@@ -79,6 +79,13 @@ export interface Env {
   siteOrigins: string[]
   /** OPERATOR_EMAIL: where the health check sends alerts (ops.ts). Unset: alerts only reach the log. */
   operatorEmail: string | null
+  /** MAIL_PLAN_PER_MONTH: emails the provider's plan includes a month. 0: not set, so nothing is held back for it (mail-watch.ts). */
+  mailPlanPerMonth: number
+  /**
+   * CUSTOMER_UPDATES: progress email (notices.ts). On outside cloud; in cloud off until the operator turns it on, and
+   * then only what needs the person is written. UPDATES_ALLOW: addresses or domains that get it before that.
+   */
+  updates: { on: boolean; allow: string[] }
   /** OUTBOUND_PAUSED=1: hold every outgoing letter and form while inbound mail keeps arriving (ops.ts). */
   outboundPaused: boolean
   /** Retention periods in days (retention.ts, docs/retention.md). */
@@ -159,6 +166,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     need('REVENUECAT_SECRET_KEY')
     need('REVENUECAT_WEBHOOK_AUTH')
   }
+  if (raw.CUSTOMER_UPDATES?.trim() && !/^(on|1|true|yes|off|0|false|no)$/i.test(raw.CUSTOMER_UPDATES.trim())) throw new Error(`CUSTOMER_UPDATES must be on or off (got ${raw.CUSTOMER_UPDATES})`)
   const postalAddress = (raw.COMPANY_POSTAL_ADDRESS ?? '').trim()
   const automations = /^(on|1|true|yes)$/i.test(raw.MARKETING_AUTOMATIONS?.trim() ?? '')
   if (automations && mode === 'self') throw new Error('MARKETING_AUTOMATIONS is for the hosted service only (there is no marketing email in self mode)')
@@ -257,6 +265,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     waitlistAllow: list(raw.WAITLIST_ALLOW),
     siteOrigins,
     operatorEmail: raw.OPERATOR_EMAIL?.trim() || null,
+    mailPlanPerMonth: Math.max(0, Math.floor(Number(raw.MAIL_PLAN_PER_MONTH?.trim()) || 0)),
+    updates: { on: raw.CUSTOMER_UPDATES?.trim() ? on(raw.CUSTOMER_UPDATES) : mode !== 'cloud', allow: list(raw.UPDATES_ALLOW) },
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),
     retention: { rejectedListingDays: days(raw.RETENTION_REJECTED_LISTING_DAYS, 7), resultsScreenshotDays: days(raw.RETENTION_RESULTS_SCREENSHOT_DAYS, 30) },
     review: reviewEmail ? { email: reviewEmail, key: reviewKey } : null,

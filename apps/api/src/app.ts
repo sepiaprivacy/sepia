@@ -31,6 +31,9 @@ import { AUDIT_ONLY_REFUSAL } from './audit-only.ts'
 import { answerStartsWork, applyRequestAnswer, applyTaskAnswer, workRefusal } from './answers.ts'
 import { complaintRoutes } from './complaints.ts'
 import { mailboxRoutes } from './mailbox.ts'
+import { progressRoutes, updatesPublicRoutes } from './progress.ts'
+import { isTimeZone } from './time-zone.ts'
+import { noticeMailEvent } from './notices.ts'
 import { advance, approveFirstLetters, letterPreview, OnboardingError } from './onboarding.ts'
 import { AuthorizationError, signAuthorization, startRefusal, STOPPED_BY_PERSON } from './authorization.ts'
 import { acceptsAnswer, cardContext, cardRoutes, presentTask } from './cards.ts'
@@ -248,6 +251,7 @@ export function createApp(deps: Deps) {
     for (const event of events) {
       if (isMarketingStream(deps, event.stream)) outcomes.push((await handleMarketingMailEvent(deps, event)).status)
       else if (event.type === 'subscription') outcomes.push('ignored')
+      else if (await noticeMailEvent(deps, event)) outcomes.push('recorded')
       else outcomes.push((await handleMailEvent(deps, event)).status)
     }
     return c.json({ ok: true, received: events.length, outcomes })
@@ -255,6 +259,7 @@ export function createApp(deps: Deps) {
 
   billingWebhookRoute(app, deps)
   marketingPublicRoutes(app, deps)
+  updatesPublicRoutes(app, deps)
   waitlistRoutes(app, deps, { originAllowed: waitlistOrigin, clientIp })
   sharedViewRoutes(app, deps)
 
@@ -298,11 +303,16 @@ export function createApp(deps: Deps) {
   marketingRoutes(app, deps, input)
   complaintRoutes(app, deps)
   mailboxRoutes(app, deps)
+  progressRoutes(app, deps)
 
   // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 
   app.get('/api/me', async (c) => {
     const profileId = c.get('profileId')
+    // The app says which time zone it is in, so email comes in the person's own morning. A query, not a header: an
+    // older API ignores it, and no browser has to ask first.
+    const tz = c.req.query('tz')
+    if (tz && isTimeZone(tz)) await store.setTimeZone(c.get('userId'), tz)
     await advance(deps, profileId)
     return c.json(await me(c))
   })

@@ -15,6 +15,7 @@ import { ShareTokenInput, VIEW_LINK_DAYS, type SharedView } from '@sepia/contrac
 import type { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { allowAgainByPerson, stopByPerson } from './authorization.ts'
+import { accountMail } from './notice-email.ts'
 import { noticeAccountChange } from './notices.ts'
 import type { Vars } from './tenancy.ts'
 import { toRow, totalsFor } from './views.ts'
@@ -31,14 +32,19 @@ export async function sendViewLink(deps: Deps, p: { profileId: string; createdBy
   await store.createViewLink({ tokenHash: hashToken(token), profileId: p.profileId, createdBy: p.createdBy, expiresAt: Date.now() + VIEW_LINK_DAYS * DAY })
   const manager = await store.getCustomer(p.createdBy)
   await deps.mail.send({
-    from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
     to: p.email,
-    subject: 'What Sepia Privacy does in your name',
-    text:
-      `${manager?.legalName ?? 'Someone who looks after your affairs'} uses Sepia Privacy to ask data brokers to delete your personal data, and says you agreed to that.\n\n` +
-      `This private link shows what has been done in your name, and lets you stop it:\n\n${env.appUrl}/shared?token=${encodeURIComponent(token)}\n\n` +
-      `It works for ${VIEW_LINK_DAYS} days and needs no account. Anyone who has the link can see the same page, so keep it to yourself. ` +
-      `If you did not agree to this, open the link and choose "Stop everything", or write to privacy@sepiaprivacy.com.`,
+    ...accountMail(deps, {
+      subject: 'What is done in your name',
+      headline: ['What is done in your name.', 'You can stop it.'],
+      intro: 'Sepia Privacy asks data brokers to delete your personal data. This private link shows what has been done.',
+      paragraphs: [
+        `${manager?.legalName ?? 'Someone who looks after your affairs'} set this up and says you agreed to it.`,
+        `The link works for ${VIEW_LINK_DAYS} days and needs no account. Anyone who has it can see the same page, so keep it to yourself.`,
+        'If you did not agree to this, open the link and choose "Stop everything", or write to us.',
+      ],
+      button: { label: 'See what was done', url: `${env.appUrl}/shared?token=${encodeURIComponent(token)}` },
+      why: 'You get this because somebody who looks after your affairs gave us this address.',
+    }),
   })
   await store.addEvent(p.profileId, { actor: 'user', kind: 'view_link_sent', ref: null, summary: 'A private link to this page of requests was sent to the person it is about.', data: { sentBy: p.createdBy } })
 }

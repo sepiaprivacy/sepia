@@ -11,6 +11,7 @@
     "people-search": "tsx src/people-search-cli.ts",
     "removals": "tsx src/removals-cli.ts",
     "marketing": "tsx src/marketing-cli.ts",
+    "updates": "tsx src/updates-cli.ts",
     "waitlist": "tsx src/waitlist-cli.ts",
     "codes": "tsx src/access-codes-cli.ts",
     "ops": "tsx src/ops-cli.ts",

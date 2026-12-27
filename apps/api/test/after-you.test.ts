@@ -148,7 +148,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
 
     expect((await h.call('POST', `/api/household/members/${rosa}/share`, { email: 'rosa@example.com' })).json).toEqual({ ok: true })
     const mail = h.mail.lastTo('rosa@example.com')!
-    expect(mail.text).toContain('Alice Lee uses Sepia Privacy')
+    expect(mail.text).toContain('Alice Lee set this up and says you agreed to it')
     const linkToken = decodeURIComponent(mail.text.match(/shared\?token=(\S+)/)![1]!)
     // Only a hash of the token is stored, and not the address it went to.
     const [row] = await h.deps.db.$client`select * from profile_view_links where user_id = ${rosa}`
@@ -176,7 +176,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     expect((await h.call<Me>('GET', '/api/me', undefined, as(rosa))).json.customer).toMatchObject({ authorizationRevokedAt: expect.any(Number), stoppedByPersonAt: stopped.stoppedAt })
     expect((await h.deps.store.listAuthorizationRecords(rosa)).map((r) => r.kind)).toEqual(['signed', 'revoked'])
     expect((await h.deps.store.listEvents(rosa, {})).map((e) => e.kind)).toContain('stopped_by_person')
-    expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/asked Sepia Privacy to stop/)
+    expect(h.mail.lastTo('alice@example.com')!.subject).toBe('Work was stopped for someone you manage')
     expect(h.mail.lastTo('alice@example.com')!.text).toMatch(/cannot be signed again or resumed until they allow it themselves/)
     // Pressing it twice changes nothing more.
     expect((await h.callAs<SharedView>(null, 'POST', '/api/shared/stop', { token: linkToken })).json.stoppedAt).toBe(stopped.stoppedAt)
@@ -210,7 +210,7 @@ describe.skipIf(!DATABASE_URL)('what is held, and what is left behind', () => {
     // Only the person lifts it, from their own page. Nothing starts by that: someone has to sign for them again.
     const allowed = (await h.callAs<SharedView>(null, 'POST', '/api/shared/start', { token: newToken })).json
     expect(allowed).toMatchObject({ status: 'paused', stoppedAt: null, authorization: null })
-    expect(h.mail.lastTo('alice@example.com')!.subject).toMatch(/allowed Sepia Privacy to work for them again/)
+    expect(h.mail.lastTo('alice@example.com')!.subject).toBe('Someone you manage allowed the work again')
     expect(await h.deps.store.getCustomer(rosa)).toMatchObject({ status: 'paused', authorization: null, stoppedByPersonAt: null })
     expect((await h.authorize('Alice Lee', token, as(rosa))).status).toBe(200)
     expect((await h.deps.store.getCustomer(rosa))!.authorization).toMatchObject({ signedName: 'Alice Lee', onBehalfOf: 'Rosa Lee' })

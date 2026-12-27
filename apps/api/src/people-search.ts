@@ -375,6 +375,12 @@ async function lastFullScanAt(deps: Deps, userId: string, latest: { trigger: Sca
   return (await deps.store.latestFullScanAt(userId)) ?? 0
 }
 
+/** When the next full search of a profile with a plan is planned; null while there has been none. */
+export async function nextFullScanAt(deps: Pick<Deps, 'store'>, userId: string): Promise<number | null> {
+  const at = await deps.store.latestFullScanAt(userId)
+  return at === null ? null : at + RESCAN_INTERVAL_MS
+}
+
 /**
  * A free account opened its audit and the last one is a month old or more: run it again. This is the only way a free
  * account is re-scanned without asking, so someone who never comes back is not looked up again.

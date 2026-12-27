@@ -184,6 +184,7 @@ export const MAY_CHANGE: readonly RegExp[] = [
   /^POST \/api\/notifications$/,
   /^POST \/api\/onboarding\/(authorize|emails\/letters)$/,
   /^POST \/api\/people-search\/listings\/[^/]+\/confirm$/,
+  /^POST \/api\/progress\/seen$/,
   /^POST \/api\/push-token(\/remove)?$/,
   /^POST \/api\/requests\/[^/]+\/answer$/,
   /^POST \/api\/tasks\/[^/]+\/resolve$/,

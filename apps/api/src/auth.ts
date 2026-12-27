@@ -22,11 +22,14 @@ import { forwardedIp, type Limits } from './limits.ts'
 import { describeDevice, ipHint } from './device.ts'
 import type { Logger } from './log.ts'
 import { aboutOneAddress } from './mail-watch.ts'
+import { accountMail } from './notice-email.ts'
 import { isReviewLogin } from './review-ids.ts'
 import { REVIEW_PATH, reviewPlugin, type ReviewSignIn } from './review.ts'
 
 /** Origins the Expo app uses in development (Metro web, Expo Go). Only trusted outside cloud. */
 export const EXPO_DEV_ORIGINS = ['http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:19006', 'http://localhost:19000', 'exp://']
+/** How long a sign-in link works. The email says it. */
+const LINK_MINUTES = 15
 export const APP_SCHEME = 'sepiaprivacy://'
 /** The `error` the app gets on its sign-in callback when the new-account limit refused the sign-up (auth/callback.tsx). */
 export const TOO_MANY_SIGNUPS = 'too_many_signups'
@@ -153,7 +156,7 @@ export function createAuth(deps: {
     ...(google ? { socialProviders: google } : {}),
     plugins: [
       magicLink({
-        expiresIn: 15 * 60,
+        expiresIn: LINK_MINUTES * 60,
         storeToken: 'hashed',
         disableSignUp: closed && env.waitlistAllow.length === 0,
         sendMagicLink: async ({ email, url }, ctx) => {
@@ -167,19 +170,28 @@ export function createAuth(deps: {
           // tells anyone whether an address has an account.
           if (!known && deps.limits && !deps.limits.signUpAllowed(forwardedIp(ctx?.request?.headers))) {
             await deliver({
-              from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
               to: email,
-              subject: 'Sepia Privacy could not start your account today',
-              text: `You asked to sign in to Sepia Privacy with this address.\n\n${TOO_MANY_SIGNUPS_TEXT} A different network also works, for example mobile data instead of Wi-Fi.\n\nIf you did not ask for this, ignore this email.`,
+              ...accountMail(deps, {
+                subject: 'We could not start your account today',
+                headline: ['Not today.', 'Try again tomorrow.'],
+                intro: TOO_MANY_SIGNUPS_TEXT,
+                paragraphs: ['A different network also works, for example mobile data instead of Wi-Fi.', 'If you did not ask for this, ignore this email.'],
+                why: 'You get this because somebody asked to sign in with this address.',
+              }),
             })
             log.warn('sign-up rate limited: a notice was sent instead of a link')
             return
           }
           const sent = await deliver({
-            from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
             to: email,
-            subject: 'Your Sepia Privacy sign-in link',
-            text: `Sign in to Sepia Privacy:\n\n${signInLink(url, env.appUrl)}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
+            ...accountMail(deps, {
+              subject: 'Your sign-in link',
+              headline: ['Come on in.', 'This link signs you in once.'],
+              intro: `It works for ${LINK_MINUTES} minutes and only once.`,
+              paragraphs: ['If you did not ask for it, ignore this email and nothing happens.'],
+              button: { label: 'Sign in', url: signInLink(url, env.appUrl) },
+              why: 'You get this because somebody asked to sign in with this address.',
+            }),
           })
           if (sent) log.info('magic link sent')
         },

@@ -20,20 +20,22 @@
 //   marketing-tick      hourly cron, only with MARKETING_AUTOMATIONS=on: the lifecycle email (marketing-campaigns.ts)
 //   ops-check           every 10 minutes: the operator's health check and alert email (ops.ts)
 //   retention           daily cron: delete what is no longer needed (retention.ts, docs/retention.md)
-//   account-tick        daily cron: progress email, removed dependents past their 30 days, orphan sweep (account-tick.ts)
+//   updates-tick        every 10 minutes: progress email and alerts, each person's in their own waking hours (notices.ts)
+//   account-tick        daily cron: removed dependents past their 30 days, orphan sweep (account-tick.ts)
 //   orphan-sweep        delayed, after a deletion: rows a still-running job wrote under a deleted profile (account.ts)
 
 import { PgBoss } from 'pg-boss'
 import type { AgentTrigger } from '@sepia/contracts'
 import type { Logger } from './log.ts'
 
-export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', retention: 'retention', accountTick: 'account-tick', sweep: 'orphan-sweep' } as const
+export const QUEUES = { turn: 'agent-turn', tick: 'agent-tick', wake: 'agent-wake', poll: 'mail-poll', scan: 'people-search-scan', psTick: 'people-search-tick', billing: 'billing-reconcile', billingTick: 'billing-tick', marketing: 'marketing-tick', ops: 'ops-check', retention: 'retention', accountTick: 'account-tick', updates: 'updates-tick', sweep: 'orphan-sweep' } as const
 export const TICK_CRON = '0 15 * * *' // daily, 15:00 UTC (morning in the US)
 export const PS_TICK_CRON = '0 9 * * *' // daily, 09:00 UTC (night in the US: quiet hours for the sites)
 export const POLL_CRON = '* * * * *'
 export const BILLING_TICK_CRON = '30 8 * * *' // daily, 08:30 UTC
 export const MARKETING_TICK_CRON = '40 * * * *' // hourly: the lifecycle email (MARKETING_AUTOMATIONS=on only)
 export const OPS_CHECK_CRON = '*/10 * * * *'
+export const UPDATES_CRON = '5-59/10 * * * *'
 export const RETENTION_CRON = '20 7 * * *' // daily, 07:20 UTC
 
 /** Seconds without a heartbeat before a long job counts as dead and is retried. The worker refreshes at half this. */
@@ -70,7 +72,9 @@ export interface JobHandlers {
   opsCheck?(): Promise<void>
   /** The daily retention run (retention.ts). */
   retention?(): Promise<void>
-  /** The daily account tick: progress email, removed dependents past their keep time, the orphan sweep. */
+  /** Progress email and alerts that are due now (notices.ts). */
+  updatesTick?(): Promise<void>
+  /** The daily account tick: removed dependents past their keep time, the orphan sweep. */
   accountTick?(): Promise<void>
   /** Delete rows and files left under profiles that no longer exist. */
   sweepOrphans?(): Promise<void>
@@ -138,6 +142,8 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
       await boss.createQueue(QUEUES.ops, { policy: 'singleton', retryLimit: 0, expireInSeconds: 5 * 60 })
       await boss.createQueue(QUEUES.retention, { policy: 'singleton', retryLimit: 0, expireInSeconds: 60 * 60 })
       await boss.createQueue(QUEUES.accountTick, { policy: 'singleton', retryLimit: 1, expireInSeconds: 30 * 60 })
+      // Not retried: the next run is ten minutes away, and the messages that went out are on record.
+      await boss.createQueue(QUEUES.updates, { policy: 'singleton', retryLimit: 0, expireInSeconds: 30 * 60 })
       await boss.createQueue(QUEUES.sweep, { policy: 'standard', retryLimit: 2, retryDelay: 300 })
     },
 
@@ -190,6 +196,10 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         const tick = handlers.accountTick
         await boss.work(QUEUES.accountTick, async () => tick())
       }
+      if (handlers.updatesTick) {
+        const tick = handlers.updatesTick
+        await boss.work(QUEUES.updates, { pollingIntervalSeconds: 15 }, async () => tick())
+      }
       if (handlers.sweepOrphans) {
         const sweep = handlers.sweepOrphans
         await boss.work(QUEUES.sweep, { pollingIntervalSeconds: 30 }, async () => sweep())
@@ -202,6 +212,7 @@ export function createJobs(databaseUrl: string, log: Logger): Jobs {
         await boss.schedule(QUEUES.tick, TICK_CRON, null, { tz: 'UTC' })
         if (handlers.peopleSearchTick) await boss.schedule(QUEUES.psTick, PS_TICK_CRON, null, { tz: 'UTC' })
         if (handlers.billingTick) await boss.schedule(QUEUES.billingTick, BILLING_TICK_CRON, null, { tz: 'UTC' })
+        if (handlers.updatesTick) await boss.schedule(QUEUES.updates, UPDATES_CRON, null, { tz: 'UTC' })
         if (handlers.accountTick) await boss.schedule(QUEUES.accountTick, ACCOUNT_TICK_CRON, null, { tz: 'UTC' })
         // Switching MARKETING_AUTOMATIONS off removes the schedule on the next start.
         if (handlers.marketingTick) await boss.schedule(QUEUES.marketing, MARKETING_TICK_CRON, null, { tz: 'UTC' })

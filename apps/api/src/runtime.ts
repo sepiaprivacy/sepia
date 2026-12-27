@@ -12,6 +12,7 @@ import { handleInbound } from './inbound.ts'
 import { collectUnhandled } from './inbound-copy.ts'
 import { mailPolled } from './mail-health.ts'
 import { runAuditLifecycle } from './marketing-campaigns.ts'
+import { sendUpdates } from './notices.ts'
 import { releaseHeldTurns, runOpsCheck } from './ops.ts'
 import { runRetention } from './retention.ts'
 import { tidyReview } from './review.ts'
@@ -253,6 +254,10 @@ export async function startRuntime(deps: Deps, opts: { schedules?: boolean } = {
       },
       accountTick: async () => {
         deps.log.info('account tick', await runAccountTick(deps))
+      },
+      updatesTick: async () => {
+        const report = await sendUpdates(deps)
+        if (Object.values(report).some((n) => n > 0)) deps.log.info('updates', { ...report })
       },
       sweepOrphans: async () => {
         await sweepOrphans(deps)

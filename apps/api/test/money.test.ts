@@ -123,12 +123,12 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     const grace = Date.now() + 10 * DAY
     await send(event(p.id, 'BILLING_ISSUE', { grace_period_expiration_at_ms: grace }))
     const failed = h.mail.lastTo('lapsing@example.com')!
-    expect(failed.subject).toBe('A payment for your plan with Sepia Privacy failed')
+    expect(failed.subject).toBe('There is a problem with your plan')
     expect(failed.text).toContain('Update it in the App Store')
     expect(failed.text).toContain(new Date(Date.now() + 365 * DAY).toISOString().slice(0, 10))
     await send(event(p.id, 'EXPIRATION', { expiration_at_ms: Date.now() - 1000 }))
     const ended = h.mail.lastTo('lapsing@example.com')!
-    expect(ended.subject).toBe('Your plan with Sepia Privacy has ended')
+    expect(ended.subject).toBe('Your plan has ended')
     expect(ended.text).toContain('what brokers answer is still filed')
     expect(ended.from).toContain('no-reply@')
     const feed = await h.deps.store.listEvents(p.id, {})
@@ -144,7 +144,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     await send(event(p.id, 'INITIAL_PURCHASE', { expiration_at_ms: ends }))
     expect((await h.callAs<BillingStatus>(p.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'sepia', removal: true })
     const ended = async () => (await h.deps.store.listEvents(p.id, {})).filter((e) => e.kind === 'plan_ended')
-    const mails = () => h.mail.outbox.filter((m) => m.to === 'ran-out@example.com' && m.subject === 'Your plan with Sepia Privacy has ended')
+    const mails = () => h.mail.outbox.filter((m) => m.to === 'ran-out@example.com' && m.subject === 'Your plan has ended')
     await new Promise((r) => setTimeout(r, 500))
     // The time is past and nothing has told Sepia yet. It is set to renew, and a renewal can be hours late: still on.
     expect((await h.callAs<BillingStatus>(p.token, 'GET', '/api/billing/me')).json).toMatchObject({ plan: 'sepia', removal: true })
@@ -264,7 +264,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     expect(await h.deps.store.getEntitlement(p.id)).toBeNull()
   })
 
-  it('deleting an account without a renewing subscription sends nothing and says nothing about one', async () => {
+  it('deleting an account without a renewing subscription sends one goodbye, and says nothing about a subscription', async () => {
     const p = await signUp(h, 'cancelled@example.com')
     await send(event(p.id, 'INITIAL_PURCHASE'))
     await send(event(p.id, 'CANCELLATION', { cancel_reason: 'UNSUBSCRIBE' }))
@@ -272,7 +272,11 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     const res = await h.callAs<AccountDeleted>(p.token, 'DELETE', '/api/account', { confirm: 'DELETE' })
     expect(res.json).toMatchObject({ deleted: true })
     expect(res.json.subscription).toBeUndefined()
-    expect(h.mail.outbox.length).toBe(sent)
+    expect(h.mail.outbox.length).toBe(sent + 1)
+    const last = h.mail.lastTo('cancelled@example.com')!
+    expect(last.subject).toBe('Your account is deleted')
+    expect(last.text).toMatch(/Backups that still hold a copy are overwritten within \d+ days/)
+    expect(last.text).not.toMatch(/subscription|cancel/i)
   })
 
   it('a profile being deleted: no turn or scan runs, and nothing new is stored under its id', async () => {
