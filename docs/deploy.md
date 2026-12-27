@@ -257,7 +257,10 @@ Then set `PUBLIC_LETTERS_HELD=false` and run the deploy workflow, so the site st
 people who have one sign in as before, and their plans and codes go on. Then `PUBLIC_WAITLIST=true` and the deploy
 workflow, so the site shows the waitlist again. To stop the codes too: `codes disable <code id>` for each.
 
-What the operator hears: the health check emails `OPERATOR_EMAIL` when four fifths of `MAIL_PLAN_PER_MONTH` are used and
+**Progress email** to customers is off until you turn it on: docs/customer-updates.md "Switching it on".
+
+What the operator hears: the health check emails `OPERATOR_EMAIL` when four fifths of `MAIL_PLAN_PER_MONTH` are used (from
+there progress email waits, and from nine tenths letters to brokers do, so that sign-in links keep room) and
 when the provider refuses to send. In the second case that email may not arrive either (an account that is not approved
 yet can write to your own domains and to nobody else, and that does not clear the alert): `/api/health` then says
 `"email":"refused"`, so have your outside monitor alert when the answer does not contain `"email":"ok"`. A phone that is

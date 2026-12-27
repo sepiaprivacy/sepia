@@ -9,6 +9,18 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **Email that shows the work**, for a service you host for others: the first letters, the first answer, the first deletion, a page
+  that is gone, then a note, a week or a month at a time, each written from the database, in the person's own morning and never twice.
+  They choose how often, or discreet emails that say only that there is something to read. Every message is kept in the app and in
+  the export (`updates.json`), also when you run Sepia yourself, where nothing is emailed. The plan: [docs/customer-updates.md](docs/customer-updates.md).
+  **It is off on a hosted service until you set `CUSTOMER_UPDATES=on`** (`UPDATES_ALLOW` turns it on for single addresses first);
+  until then only "something needs you" is written, and the old weekly summary is gone. `pnpm --filter @sepia/api updates preview <email>`
+  shows what an account would get. New optional setting: `POSTMARK_UPDATES_STREAM`. The database gets two tables and one column by itself.
+- **Room for sign-in links in the email plan.** With `MAIL_PLAN_PER_MONTH` set, progress email waits from four fifths of the plan and
+  letters to brokers are held from nine tenths. Both go on by themselves next month, or when the number is raised.
+- Every email to a customer has one look now, sign-in links and plan notices included, with new and more discreet subjects. An alert on
+  the phone waits ten minutes for more cards to join it, comes between 9:00 and 20:00, and at most once a day. A deleted account
+  gets one last email.
 - **One plan, and people added to it**, for a service you host for others. There is no separate Family plan any more: the plan covers 1
   to 5 people, and what was bought (or what an access code gives) says how many. People are added at once; fewer start at the
   renewal, and then the owner stays covered first and the others in the order they were added. Nobody is removed and nothing is

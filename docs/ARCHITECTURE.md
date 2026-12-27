@@ -327,7 +327,8 @@ alerts, plan, notice choices; not in a dependent's export), `profile.json`, `ema
 text exactly as signed, and every signature, replacement and withdrawal), `requests.json`,
 `requests/<ref>_<broker>.json` (timeline, messages, form runs per request), `messages/*.eml` (replies byte for byte
 as received; letters rebuilt from the stored text, since no raw copy of outgoing mail is kept) with
-`messages/index.txt` and `index.json`, `form-runs/` (index and screenshots), `tasks.json`, `people-search.json`
+`messages/index.txt` and `index.json`, `form-runs/` (index and screenshots), `tasks.json`, `updates.json` (every
+message Sepia wrote about the work), `people-search.json`
 (listings with the phone numbers on them, opt-outs, every scan and site result) with `people-search/` (listing,
 results-page and opt-out screenshots), `activity.json` (with the detail stored per entry), `household.json` (your
 membership only) and `marketing.json`. `EXPORT_COVERAGE` in account.ts maps every table that holds a person's rows to
@@ -407,7 +408,8 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
   inbound mail is still received and stored. A refused letter is not recorded as failed: the request goes back, and
   the turns that were skipped are queued again when the hold is cleared. A form already being filled still
   finishes. [deploy.md](deploy.md).
-- **Push notifications** carry the same fixed words for every task and no personal data. A device is notified until
+- **Email about the work and phone alerts** are decided by one job that writes from the record alone, in each person's own
+  morning, and never twice: [customer-updates.md](customer-updates.md). Alerts carry a few fixed sentences and no personal data. A device is notified until
   its sign-in signs out, someone else signs in on the same phone, or the account is deleted. A session that only ran
   out does not end them: the card a customer must answer often comes weeks after they last opened the app, and the
   notification is the only way they hear of it. The app registers the device again on every launch and sign-in.

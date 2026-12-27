@@ -1,0 +1,227 @@
+# Telling customers what was done for them
+
+The plan for every email and phone alert a customer gets about their own account, and how the code carries it out. For the
+owner, who decides what it should say, and for contributors, who change it.
+
+## The idea: your page
+
+Every customer has one page with one line for each company on their list. A line is struck through when we write, and
+disappears when the company says it deleted them. Every message is that page as it stands today, plus one proof they can
+open and the next date somebody has to answer by. On day one it is full. Month by month it empties.
+
+The page, the email and the report are the same thing: one set of functions counts and writes for all three.
+
+## What a message may say
+
+- **Only what the data shows.** "Sent" is not "removed". "No record found" is not a deletion. A page we opened again and
+  found empty ("we checked") is told apart from a company saying so ("they say"). In the drawing, only a company's own word
+  that it deleted the person empties a line.
+- **Bad news has its line on the best day.** A page that came back or a request we could not finish is never left out.
+- **When nothing moved, the dates are the message**: who still has time, and until when. With no change, no date ahead and
+  no search planned, nothing is sent.
+- **Numbers come from the database**, counted by company or by page. A company that writes three times answered once.
+- **No work is invented.** No effort numbers, no hours saved, no offers, no prices.
+- **Data removal, never "identity protection".** Short and dry: "One down." "They asked for your ID. We said no." No
+  exclamation marks, no emoji. A test reads every message for this (`updates-rules.test.ts`).
+
+## What a message may not give away
+
+Some customers hide from somebody. So:
+
+- The subject, the headline and the first sentence are all a locked phone shows. They say nothing about the person, and an
+  invisible run of blanks after them ends the preview there.
+- No email or alert holds a name, a place, a phone number, a birth year, a company, a site, a request number or anything a
+  listing showed. The one exception is an invitation: it names who asks, in the body.
+- Nothing loads from a server. The logo is inside the message and the drawing is text. There is no open tracking and no
+  link tracking, and we do not know who opened what.
+- Every link opens the app after sign-in, and is the same for everybody. The one exception is the link that stops updates:
+  all it can do is stop them, and its page names nobody.
+- Another adult in the household is never mentioned. Somebody the reader manages is "someone you manage, added March 3".
+
+## The arc
+
+**The first day**: the audit is ready, and the first letters are out. A welcome only when the audit takes longer than 15
+minutes. By the evening the person has seen the pages that show them, can read a real letter in their name, and knows the
+first answer date.
+
+**The first week** (days 2 to 7): a short note on weekday mornings, because about 20 letters really go out each day.
+**Week two**: only on mornings with an answer, a result, a form that went through or a push-back.
+**Day 15 to 90**: once a week, always, on the weekday the first letters went out (Monday if that was a weekend).
+**Day 91**: the 90-day report. **After that**: once a month, on the first such weekday, and one single message when something
+is confirmed or comes back. While a new round of letters is open it is weekly again. **Thirty days before the plan year
+ends**: the year in one page.
+
+Four things do not wait for the morning: the first answer, the first deletion, the first page gone and the last one. At
+most one of these a day. In the morning they take the regular message with them, so nobody gets two.
+
+### How a busy day becomes one message
+
+Each message takes everything since the last regular one. The strongest fact gives the subject and the headline: page
+gone, deletion, page came back, push-back, answers, forms, letters. The rest are lines in a fixed order without the zeros.
+If something needs the person, that leads the morning in place of a second email. Weekend work is told on Monday.
+
+### Limits
+
+One regular message a day. 20 updates a month, 40 in the setting "everything". Nothing between 21:00 and 8:00 where they
+live. Account email is counted apart and is never held back.
+
+## The messages
+
+| # | Message | Subject | When |
+|---|---|---|---|
+| 01 | Sign-in link | Your sign-in link | At once |
+| 02 | Welcome | Here is what happens next | 15 minutes into a first audit that is still running |
+| 03 | Setup stopped | You were nearly done | The next weekday morning, once ever |
+| 04 | Audit ready | Your audit is ready | At once in waking hours |
+| 05 | First letters | Your first letters are out | When the first batch is out |
+| 06 | Letters on hold | Your letters are waiting | Two hours after approval while sending is on hold, once |
+| 07 | Morning note | "20 more letters went out", "3 answers came in", "They asked for your ID. We said no." | See the arc |
+| 08 | First answer | The first answer is in | Same day |
+| 09 | First deletion | One down | Same day, only when the company wrote it to us |
+| 10 | Page gone | We looked again. It is gone. | Same day for the first and the last one |
+| 11 | Page came back | One came back | The next weekday morning |
+| 12 | Needs you | 2 things need you | The next morning if the app was not opened since, again after 3 days, a last time after 10 |
+| 13 | Week | 11 down this week | See the arc |
+| 14 | Quiet week | Nothing moved this week | In place of 13 |
+| 15 | Dates arrive | The first answer dates are here, Our final notices are out | In place of 13, once each, when the reminders or notices really went |
+| 16 | Complaint ready | There is something to file, if you want to | As 12 |
+| 17 | Month | 6 down this month, A quiet month. We looked. | See the arc. "We looked" only when a search finished |
+| 18 | 90 days | Your first 90 days | Day 91 |
+| 19 | Year | Your year, in one page | 30 days before the plan year ends |
+| 20 | Our side is slow | Something is slow on our side | After three days, once for each time. One line when it runs again |
+| 21 | Someone they manage | An update for someone you manage | Part of the reader's own message; leads it when they have nothing new of their own |
+| 22 | Plan | Your plan has ended, will not renew, ends on March 15, was moved. There is a problem with your plan | At once, and 14 days before an end |
+| 23 | Late answer | An answer still came | A result for letters sent before the plan ended, at most weekly |
+| 24 | Invitation | You have an invitation | At once |
+| 25 | Security | New sign-in to your account, Your data was downloaded, A name was changed, An authorization was withdrawn | At once, at any hour |
+| 26 | Goodbye | Your account is deleted | Right after a deletion |
+| 27 | Discreet | An update is ready, Something needs an answer, About your account | In place of every message above but the sign-in link |
+| 28 | Alerts | "Something in your account needs you.", "There is a result to see." | 9:00 to 20:00, one a day of each kind |
+
+To read them all with made-up numbers: `pnpm --filter @sepia/api updates samples <folder>`, then open `index.html`.
+
+## What the person chooses
+
+**How often**: the right pace (default), everything as it happens (at most three a day), one daily note, once a week, only
+what needs me. **Discreet emails**: for anybody who shares a phone, a screen or an inbox. The sender is "Account updates",
+the text is plain, with no name of ours, no logo, no number and no link, and alerts are off. What it cannot hide: the
+sending address and the app on the phone still carry our name, and Settings has to say so. **Alerts**: "needs you" and
+"results", each with its own switch.
+
+Every update has two links: change how often (Settings, after sign-in) and stop these updates. The second opens a page with
+one button, so a mail filter that follows links switches nothing off. The unsubscribe button of Gmail, Yahoo and Apple Mail
+works by a POST to the same address (RFC 8058). Stopping never touches sign-in, security or plan email.
+
+Nothing is lost by choosing less: every message is written all the same and kept in the app.
+
+**Updates are not marketing.** Product news is opt-in, with its own consent, domain, stream and unsubscribe
+(docs/marketing.md). Neither list ever changes the other.
+
+## When it stops
+
+- **Paused**: nothing is written. When the work resumes, the next message starts where the last one ended.
+- **The plan ended**: the regular messages stop. What still happens: a deletion or a page gone for a letter sent before the
+  end is told, at most once a week, and questions about replies are asked.
+- **Deleted**: every message goes with the account, and one goodbye is sent.
+- **The address bounces**: updates stop and the app says why. A spam report also counts as "stop these updates".
+- **The mail plan runs short** (`MAIL_PLAN_PER_MONTH`): updates wait from four fifths of it, letters to brokers from nine
+  tenths. The last tenth is for sign-in links, security and plans. Both go on when there is room, and nothing is lost.
+
+## Never twice
+
+`customer_updates` holds one row per message, `customer_update_keys` what each one used up: its name (`first-deletion`) and
+its slot (`regular:2027-02-09`). The keys are taken in one transaction before the email is sent, so a second run at the
+same moment, or after a restart, finds them taken. The row remembers what was told, by request and time, so the next message
+starts exactly where it ended.
+
+- A send that fails gives its keys back. It is tried again after 10 minutes, then 20, up to 4 hours, and written anew from
+  what is true then.
+- A process that dies while sending leaves its message claimed. Nobody can know whether it went out, so it is not sent
+  again; what it held is told in the next message.
+- Accounts from before this ledger: what the old weekly summary told is not told again.
+
+## In the app
+
+`GET /api/progress` is the whole progress page: the counts and the drawing, one entry per company, what is new since the
+page was last read, the newest proof (a letter, a reply with the sentence we rely on, a form, a page before it was gone),
+the dates ahead, what did not work, and every message. `POST /api/progress/seen` marks it read.
+`GET /api/progress/updates/:id` is one message in full. `GET /api/progress/report/ninety_days` and `/year` are the reports:
+`message` alone is the copy to show somebody (numbers only); `confirmations` and `pages` add the company names for the
+person's own copy. The types are in `packages/contracts` under "Progress".
+
+The page acts on the open profile. Messages belong to the login, so a dependent's page shows none, and another adult's page
+is never reachable (`apps/api/src/tenancy.ts`).
+
+The app reports its time zone with `GET /api/me?tz=America/Denver`. Until it does, the main zone of the person's state or
+country is used.
+
+## Where the code is
+
+| File (`apps/api/src`) | What it does |
+|---|---|
+| `notices.ts` | Decides what is due, for whom and when; sends it once; alerts; security email; the dry run |
+| `notice-facts.ts` | Counts. Pure functions over one profile's record (`packages/db/src/updates.ts` reads it) |
+| `notice-words.ts` | Every sentence |
+| `notice-email.ts` | The layout, the drawing, the text part, discreet mode, account email |
+| `notice-samples.ts` | Every message with made-up numbers |
+| `progress.ts` | The page, the reports, the stop link |
+| `time-zone.ts` | Whose morning it is |
+| `push.ts` | The fixed sentences of the alerts, and Expo |
+
+The job is `updates-tick`, every ten minutes. Tests: `updates-rules.test.ts` (no database) and `updates.test.ts`.
+
+To add a message: count it in `notice-facts.ts` from something that really exists, write it in `notice-words.ts`, decide its
+moment and its key in `notices.ts` `dueNow`, add a sample, and test when it comes, that it comes once, and that it stays
+silent when the fact is not there.
+
+## Looking before anything is sent
+
+```
+pnpm --filter @sepia/api updates preview <email or id> [--at 2027-02-09T16:10:00Z]   what would go now, and why not
+pnpm --filter @sepia/api updates render  <email or id> <folder>                      every message its numbers can fill
+pnpm --filter @sepia/api updates samples --mailpit                                   all of them into Mailpit (dev)
+pnpm --filter @sepia/api updates status                                              this week, and the mail plan
+```
+
+None of these sends to a customer or marks anything as told.
+
+## Switching it on
+
+`CUSTOMER_UPDATES` is off in cloud until the operator turns it on. While it is off only "needs you" is written, as before.
+
+1. The progress page and the choices are in the app, and its words about email match this page. Every update links there.
+2. The mail plan fits. Nearly all mail in a customer's first month is letters, and a provider's free plan is not
+   enough. Set `MAIL_PLAN_PER_MONTH` to what the plan includes.
+3. Make a transactional stream for updates at Postmark and set `POSTMARK_UPDATES_STREAM`, so a spam report about an update
+   never blocks a sign-in link. Ask Postmark whether a weekly summary with our own one-click header belongs on it. Point the
+   bounce and complaint webhook of that stream at the same address as the others.
+4. Read every sample in Mailpit, then in Gmail, Apple Mail and Outlook, light and dark.
+5. `UPDATES_ALLOW=<your own address>` for a while, then `CUSTOMER_UPDATES=on`. The same switch turns it all off again
+   without touching sign-in, security or plan email.
+6. The privacy page and the store notes name what is stored: the messages and the time zone.
+
+## How much mail
+
+An estimate for one adult with a plan at the right pace, to be corrected from live testing: about 15 in the first month,
+about 6 a month in the second and third, about 1.5 after that, about 40 in the first year. Everything as it happens is about
+100, daily 75, weekly 55, only what needs me 5. A free audit gets two or three.
+
+
+## How we know it works
+
+No opens and no clicks are measured, so none of this uses them.
+
+- Numbers in a random sample, counted again by hand: no differences. A wrong "gone" or "deleted" stops that message.
+- Everybody with a plan heard from us within 8 days in the first 90 days, and within 32 days after that.
+- First letters to message 05: 15 minutes, in waking hours.
+- From the ledger: no fact told twice, no failed send left alone, no message without a change, a date or a search.
+- How many change the pace or stop, and at which message. More than 5 in 100 stopping in the first month is too much.
+- Spam reports on the updates stream below 1 in 1,000.
+- Ask five people after two weeks what Sepia has done for them so far. They should know without opening the app.
+
+## Not built yet
+
+- The page itself, the choices in Settings and at the end of setup, the second Android channel, and saving a report as PDF.
+- "Renewed": the store's own receipt says it. A line about an accepted invitation. A card whose link runs out the same day.
+- Whether the renewal date must be announced earlier or differently in some US states has to be checked before launch.
+- A sending domain without our name in it, for discreet mode, if customers ask for it.

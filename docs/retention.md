@@ -23,6 +23,8 @@ readable in backups taken before it ran until those backups expire (30 days).
 | A copy of each reply as it arrived (headers and body, read as UTF-8 text: a message in another encoding may not be exact to the byte) | file store, `raw/<profile>/` | yes |
 | "Needs you" cards: title, text, the answer | `tasks` | yes |
 | The activity feed: each line and the data kept with it | `events` | yes (the kind of event and its time are readable) |
+| Every update written to them: subject and text | `customer_updates` | yes (its kind, its day, and the refs and times of what it told are readable) |
+| Their time zone, as the app reported it | `customers` | no |
 | Web form runs: notes, the final address, the screenshot | `form_runs`, file store | yes (outcome, model and timing are readable) |
 | Listings that are the person's, opt-out runs and their screenshots | `people_search_*`, file store | yes |
 | Plans that access codes gave: which plan, from when until when | `access_grants` | no. With it a keyed hash of the code and the sign-in address, which cannot be read back. |

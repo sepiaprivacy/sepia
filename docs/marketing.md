@@ -124,7 +124,7 @@ On the server: `dc exec api pnpm --filter @sepia/api marketing send /repo/apps/a
 
 ## The lifecycle email
 
-"Your audit found N listings" (`apps/api/marketing/lifecycle/audit-found-listings.md`, campaign id
+"After your audit" (`apps/api/marketing/lifecycle/audit-found-listings.md`, campaign id
 `lifecycle-audit-listings`): once per account, to opted-in accounts in `free_not_upgraded`, at least a day after their
 **first** people-search audit finished with at least one listing. Audits that finished more than 14 days ago are left
 alone, so turning automations on later does not email anyone about an old audit. It runs hourly on pg-boss

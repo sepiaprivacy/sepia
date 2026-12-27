@@ -36,11 +36,12 @@ that need it.
 | `POSTMARK_UPDATES_STREAM` | mail (cloud) | Optional transactional stream for progress email (NOTIFY_DOMAIN), apart from sign-in links. Empty: the notify stream. Never the letters stream. docs/customer-updates.md |
 | `POSTMARK_WEBHOOK_SECRET` | api, mail (cloud) | Basic auth password Postmark sends to `POST /api/mail/postmark` (24+ characters; required in cloud with Postmark) |
 | `MAIL_REDIRECT_TO` | mail, api | Staging safety: every outbound email goes here instead. With `MODE=cloud` sign-in links never do, and the API refuses to start with it and `WAITLIST_MODE=off`: sign-in links of new people would go to one address. To open sign-ups with no letter going out, use `OUTBOUND_PAUSED` |
-| `MAIL_PLAN_PER_MONTH` | api | Emails the provider's plan includes per calendar month (UTC). From four fifths of it the health check warns the operator. Empty: no early warning. A provider that refuses to send is always reported (`apps/api/src/mail-watch.ts`) |
+| `MAIL_PLAN_PER_MONTH` | api | Emails the provider's plan includes per calendar month (UTC). From four fifths of it the health check warns the operator and progress email waits; from nine tenths letters to brokers are held, as by the hold switch. The last tenth is for sign-in links, security and plan email. Empty: no early warning and no room kept. A provider that refuses to send is always reported (`apps/api/src/mail-watch.ts`) |
+| `CUSTOMER_UPDATES`, `UPDATES_ALLOW` | api | Progress email to customers, `on` or `off` (docs/customer-updates.md). Off: only what needs the person is written. Default on in dev and self, off in cloud. `UPDATES_ALLOW`: addresses or domains that get it while it is off |
 | `POSTMARK_BROADCAST_STREAM` | api, mail (cloud) | Postmark Broadcast stream for opt-in marketing email: `product-updates`. Must differ from the letters and notify streams. docs/marketing.md |
 | `MARKETING_DOMAIN`, `MARKETING_FROM` | api, mail | Marketing sending domain and From: `news.sepiaprivacy.com`, `Sepia Privacy <updates@news.sepiaprivacy.com>`. Must differ from `MAIL_DOMAIN` and `NOTIFY_DOMAIN` |
 | `COMPANY_POSTAL_ADDRESS` | api | Legal name and postal address in every marketing email (CAN-SPAM). Empty: marketing email refuses to send, and the hosted service cannot open sign-ups |
-| `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("Your audit found N listings"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
+| `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("After your audit"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
 | `MARKETING_BETA_FREE_SEGMENT` | api | Testing only. `1`: while `BILLING_MODE=beta`, accounts without a bought plan count as free for the `free_not_upgraded` segment |
 | `OPENROUTER_API_KEY` | agent, browser | Not needed with `MODEL_BASE_URL` |
 | `MODEL_BASE_URL`, `MODEL_API_KEY` | agent, browser | Any OpenAI-compatible server instead of OpenRouter, e.g. Ollama at `http://localhost:11434/v1` (`packages/agent/src/endpoint.ts`). The OpenRouter key is never sent there. Costs are reported as 0 |
@@ -163,9 +164,14 @@ that need it.
 - `apps/api`: `pnpm --filter @sepia/api review key|status|reset` (operator only: the store reviewers' demo account)
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser
-- `apps/api`: customer email about their own account (`src/notices.ts`: needs-you, first deletion, weekly summary, new
-  sign-in, export downloaded) goes from `NOTIFY_DOMAIN` through the same `MailDriver`; a daily `account-tick` job sends
-  the summaries, deletes dependents removed 30 days ago and sweeps rows left under deleted profiles
+- `apps/api`: `pnpm --filter @sepia/api updates preview <email|id> [--at TIME] | render <email|id> <folder> | samples <folder>|--mailpit | status`
+  (operator only, a dry run: what one account would get now and why not, every message its numbers can fill, every
+  message with made-up numbers; docs/customer-updates.md)
+- `apps/api`: email to customers. Updates about the work (`src/notices.ts` decides, `notice-facts.ts` counts,
+  `notice-words.ts` writes, `notice-email.ts` lays out; job `updates-tick`, every 10 minutes) and account email (signing in,
+  security, plans: `accountMail` in `notice-email.ts`) go from `NOTIFY_DOMAIN` through the same `MailDriver`. Only these may
+  carry HTML: a letter to a broker is plain text, and the drivers refuse anything else. The daily `account-tick` job
+  deletes dependents removed 30 days ago and sweeps rows left under deleted profiles
 - `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @sepia/app web` / `ios` / `android`; `expo export -p web` builds the static web app
 
 ## Rules
