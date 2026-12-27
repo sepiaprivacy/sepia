@@ -11,10 +11,16 @@ describe('the plan', () => {
     expect(PLAN_SIZES.map(planPriceUsd)).toEqual([69, 118, 167, 216, 265])
   })
 
-  it('carries more AI work with each person, the same part of the year in a month, and never costs what it earns', () => {
+  it('carries $40 of AI work for the first person and $35 for each added one, in a year no 90 days can empty', () => {
     const n = PLAN_NUMBERS
-    expect(n.aiAddedMonthUsd / n.aiAddedYearUsd).toBeCloseTo(n.aiFirstMonthUsd / n.aiFirstYearUsd, 10)
-    for (const people of PLAN_SIZES) expect(sharedLimitUsd(n.aiFirstYearUsd, n.aiAddedYearUsd, people)).toBeGreaterThan(0)
+    const year = (people: number) => sharedLimitUsd(n.aiFirstYearUsd, n.aiAddedYearUsd, people)
+    const month = (people: number) => sharedLimitUsd(n.aiFirstMonthUsd, n.aiAddedMonthUsd, people)
+    expect(PLAN_SIZES.map(year)).toEqual([40, 75, 110, 145, 180])
+    for (const people of PLAN_SIZES) {
+      // Three 30-day windows full to the top still leave something of the year: the fourth starts after day 90.
+      expect(3 * month(people)).toBeLessThan(year(people))
+
+    }
   })
 
   it('reads a plan from before sizes: Family was four people, Sepia Privacy one', () => {

@@ -1,8 +1,8 @@
-// The one plan's numbers: what it costs, how many people it can cover, and how much AI work it carries. Every price,
-// size and limit in the code comes from here.
+// The one plan's numbers: what it costs, how many people it can cover, and how much AI work it carries. Every price, size and limit in the code comes from here.
 //
 // A STARTING PRICE. Nothing is on sale
-// yet.
+// yet. Changing a number here is all the code needs
+// (and the tables in docs/PRICING.md and docs/costs.md).
 //
 // One plan, sold by the year. It covers one person, and people are added to it. No charge per removal, and the same
 // price at each renewal.
@@ -14,12 +14,28 @@ export const PLAN_NUMBERS = {
   addedUsd: 49,
   /** The most people one plan covers, the first one included. */
   maxPeople: 5,
-  /** Model dollars the first person's part of the plan may use in 12 months, and in any 30 days (SPEND_CAP_*_USD). */
-  aiFirstYearUsd: 25,
-  aiFirstMonthUsd: 3,
-  /** What each added person adds to the limit everybody on the plan shares (SPEND_CAP_ADDED_*_USD): the same 12 percent a month. */
-  aiAddedYearUsd: 15,
-  aiAddedMonthUsd: 1.8,
+  /** Model dollars the first person's part of the plan may use in any 12 months (SPEND_CAP_YEAR_USD). */
+  aiFirstYearUsd: 40,
+  /** What each added person adds to the limit everybody on the plan shares (SPEND_CAP_ADDED_YEAR_USD). */
+  aiAddedYearUsd: 35,
+  /**
+   * The same in any 30 days, for the first person and for each added one (SPEND_CAP_MONTH_USD, SPEND_CAP_ADDED_MONTH_USD).
+   *
+   * More than an even twelfth of the year, because most of the work comes at the beginning.
+   *
+   *
+   *
+   * It is still a brake. A loop or a bad run stops at $11, and $40 needs four such windows, so nothing can empty a year
+   * in under 90 days; each run also has a ceiling of its own (AGENT_MAX_COST_USD, BROWSER_MAX_COST_USD). The same holds
+   * for an added person.
+   */
+  aiFirstMonthUsd: 11,
+  aiAddedMonthUsd: 11,
+  /**
+   * The most of each limit that searching people-search sites may use (SPEND_CAP_SCAN_SHARE). The rest is only ever for
+   * removal.
+   */
+  aiScanShare: 0.3,
 } as const
 
 export const MAX_PEOPLE = PLAN_NUMBERS.maxPeople

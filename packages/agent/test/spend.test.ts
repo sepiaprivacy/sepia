@@ -2,7 +2,7 @@
 // for one profile without stopping its letters, a turn that keeps failing backs off, and a monthly plan works at the
 // monthly pace.
 
-import { newRequest, sharedLimitUsd } from '@sepia/core'
+import { newRequest, PLAN_NUMBERS, PLAN_SIZES, sharedLimitUsd } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
 import { FillResult, SearchResult } from '@sepia/contracts'
 import { checkBudget, checkScanBudget, HOUSEHOLD_KEPT, noteScanShare, roomInShared, SCAN_CAP_EVENT, SPEND_CAP_EVENT, type SharedLimit } from '../src/budget.ts'
@@ -10,7 +10,7 @@ import { readConfig } from '../src/config.ts'
 import { BROWSER_TOOL_NAMES, OVER_BUDGET } from '../src/tools.ts'
 import { call, say } from '../src/testing/index.ts'
 import { createAgentRunner } from '../src/index.ts'
-import { DAY, USER, firstLetters, setup } from './fixture.ts'
+import { DAY, TEST_CAPS, USER, firstLetters, setup } from './fixture.ts'
 
 const HOUR = 3_600_000
 
@@ -105,16 +105,36 @@ describe('the spend ledger', () => {
 })
 
 describe('spend caps', () => {
-  it('defaults: $3 in 30 days and $25 in 12 months per profile, and a stop for the whole service per day', () => {
-    expect(readConfig({}).caps).toEqual({ monthUsd: 3, yearUsd: 25, addedMonthUsd: 1.8, addedYearUsd: 15, globalDayUsd: 20, scanShare: 0.5 })
-    expect(readConfig({ SPEND_CAP_MONTH_USD: '5', SPEND_CAP_YEAR_USD: '40', SPEND_CAP_GLOBAL_DAY_USD: '100', SPEND_CAP_SCAN_SHARE: '0.25' }).caps).toMatchObject({ monthUsd: 5, yearUsd: 40, globalDayUsd: 100, scanShare: 0.25 })
+  it('defaults: the plan\'s own numbers, and a stop for the whole service per day', () => {
+    expect(readConfig({}).caps).toEqual({ monthUsd: 11, yearUsd: 40, addedMonthUsd: 11, addedYearUsd: 35, globalDayUsd: 20, scanShare: 0.3 })
+    expect(readConfig({}).caps).toMatchObject({ monthUsd: PLAN_NUMBERS.aiFirstMonthUsd, yearUsd: PLAN_NUMBERS.aiFirstYearUsd, addedMonthUsd: PLAN_NUMBERS.aiAddedMonthUsd, addedYearUsd: PLAN_NUMBERS.aiAddedYearUsd, scanShare: PLAN_NUMBERS.aiScanShare })
+    expect(readConfig({ SPEND_CAP_MONTH_USD: '5', SPEND_CAP_YEAR_USD: '30', SPEND_CAP_GLOBAL_DAY_USD: '100', SPEND_CAP_SCAN_SHARE: '0.25' }).caps).toMatchObject({ monthUsd: 5, yearUsd: 30, globalDayUsd: 100, scanShare: 0.25 })
     expect(readConfig({ SPEND_CAP_ADDED_MONTH_USD: '2', SPEND_CAP_ADDED_YEAR_USD: '20' }).caps).toMatchObject({ addedMonthUsd: 2, addedYearUsd: 20 })
     expect(readConfig({ SPEND_CAP_SCAN_SHARE: '7' }).caps.scanShare).toBe(1)
   })
 
+  it('a loop that spends all it may every day still needs more than 90 days to empty the year, for one person and for five', async () => {
+    const { globalDayUsd: _, ...rest } = readConfig({}).caps
+    const caps = { ...rest, globalDayUsd: 0 }
+    for (const people of PLAN_SIZES) {
+      const s = setup()
+      const ids = PLAN_SIZES.slice(0, people).map((n) => `u${n}`)
+      const home: SharedLimit | null = people > 1 ? { payerId: 'u1', memberIds: ids, people } : null
+      if (home) ids.forEach((id) => s.store.payers.set(id, 'u1'))
+      let days = 0
+      const stops = async () => (await Promise.all(ids.map((id) => checkBudget(s.store, caps, id, s.now(), home)))).map((b) => b.stop)
+      while (!(await stops()).every((x) => x === 'year' || x === 'household_year')) {
+        for (const id of ids) while ((await checkBudget(s.store, caps, id, s.now(), home)).stop === null) await s.store.addSpend!(id, { kind: 'form', model: 'vision', usd: 0.5 })
+        s.advance(DAY)
+        days++
+      }
+      expect(days, `${people} people`).toBeGreaterThanOrEqual(90)
+    }
+  })
+
   it('scans have their own share of each cap: at the share scanning stops and everything else has room', async () => {
     const s = setup()
-    const caps = readConfig({}).caps
+    const caps = readConfig(TEST_CAPS).caps
     // Forms and turns do not count against the scans' share.
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 1.4 })
     await s.store.addSpend!(USER, { kind: 'scan', model: 'vision', usd: 1.44 })
@@ -170,7 +190,7 @@ describe('spend caps', () => {
 
   it('counts each window and names the cap that stopped the work', async () => {
     const s = setup()
-    const caps = readConfig({}).caps
+    const caps = readConfig(TEST_CAPS).caps
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 2.5 })
     expect((await checkBudget(s.store, caps, USER, s.now())).stop).toBeNull()
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 0.5 })
@@ -345,17 +365,16 @@ async function anyMail(s: ReturnType<typeof setup>) {
 describe('the limit a household shares', () => {
   const HOME = [USER, 'u2', 'u3', 'u4'] as const
   const shared: SharedLimit = { payerId: USER, memberIds: HOME, people: 4 }
-  const caps = readConfig({}).caps
+  const caps = readConfig(TEST_CAPS).caps
   type S = ReturnType<typeof setup>
   /** Everyone's work is paid by u1's plan from now on. */
   const home = (s: S, ids: readonly string[] = HOME) => ids.forEach((id) => s.store.payers.set(id, USER))
   const spend = (s: S, id: string, usd: number, kind: 'form' | 'scan' = 'form') => s.store.addSpend!(id, { kind, model: 'vision', usd })
   const stopOf = async (s: S, id: string, who: SharedLimit | null = shared) => (await checkBudget(s.store, caps, id, s.now(), who)).stop
 
-  it('grows with each person, and the 30-day figure stays the same part of the year', () => {
+  it('grows with each person', () => {
     expect([1, 2, 3, 4, 5].map((n) => sharedLimitUsd(caps.yearUsd, caps.addedYearUsd, n))).toEqual([25, 40, 55, 70, 85])
     expect([1, 2, 3, 4, 5].map((n) => sharedLimitUsd(caps.monthUsd, caps.addedMonthUsd, n))).toEqual([3, 4.8, 6.6, 8.4, 10.2])
-    expect(caps.addedMonthUsd / caps.addedYearUsd).toBeCloseTo(caps.monthUsd / caps.yearUsd, 10)
     // A limit switched off for one person is off for everybody.
     expect(sharedLimitUsd(0, 15, 4)).toBe(0)
     // People with their own caps full pass it, from two on: that is what the shared limit is for.

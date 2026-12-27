@@ -73,8 +73,8 @@ export interface SpendCaps {
   /** SPEND_CAP_GLOBAL_DAY_USD: model dollars for every profile together in a UTC day. Over it, all AI work waits for tomorrow. */
   globalDayUsd: number
   /**
-   * SPEND_CAP_SCAN_SHARE: the part of the month's and the year's cap, a person's and a plan's, that people-search scans may use (0 to 1). The
-   * rest is only for removal: reading replies, web forms, opt-outs. Without it one scan could use the whole month.
+   * SPEND_CAP_SCAN_SHARE: the most of the month's and the year's cap, a person's and a plan's, that people-search scans may use
+   * (0 to 1). The rest is only for removal: reading replies, web forms, opt-outs.
    */
   scanShare: number
 }
@@ -115,7 +115,7 @@ export function readConfig(env: NodeJS.ProcessEnv): AgentConfig {
       addedMonthUsd: num(env.SPEND_CAP_ADDED_MONTH_USD, PLAN_NUMBERS.aiAddedMonthUsd, 0, 10_000),
       addedYearUsd: num(env.SPEND_CAP_ADDED_YEAR_USD, PLAN_NUMBERS.aiAddedYearUsd, 0, 100_000),
       globalDayUsd: num(env.SPEND_CAP_GLOBAL_DAY_USD, 20, 0, 1_000_000),
-      scanShare: num(env.SPEND_CAP_SCAN_SHARE, 0.5, 0, 1),
+      scanShare: num(env.SPEND_CAP_SCAN_SHARE, PLAN_NUMBERS.aiScanShare, 0, 1),
     },
     // A custom endpoint (the person's own model server) sends no bill: nothing is assumed for it unless they say so.
     browserStepUsd: num(env.BROWSER_STEP_COST_USD, custom ? 0 : 0.01, 0, 5),

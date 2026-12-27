@@ -39,10 +39,12 @@ type Who = { token: string; id: string; email: string }
 describe.skipIf(!DATABASE_URL)('the limit the people on one plan share', { timeout: 60_000 }, () => {
   let h: Harness
   let n = 0
-  const caps = readConfig({}).caps
+  // Small limits, whatever the plan's own are: these tests are about who shares one, not how big it is.
+  const CAPS = { SPEND_CAP_MONTH_USD: '3', SPEND_CAP_YEAR_USD: '25', SPEND_CAP_ADDED_MONTH_USD: '1.80', SPEND_CAP_ADDED_YEAR_USD: '15' }
+  const caps = readConfig(CAPS).caps
 
   beforeAll(async () => {
-    h = await setup('dev', { browser: createFakeBrowser(), env: { BILLING_MODE: 'live', REVENUECAT_WEBHOOK_AUTH: AUTH, OPENROUTER_API_KEY: 'x' } })
+    h = await setup('dev', { browser: createFakeBrowser(), env: { BILLING_MODE: 'live', REVENUECAT_WEBHOOK_AUTH: AUTH, OPENROUTER_API_KEY: 'x', ...CAPS } })
   })
   afterAll(async () => {
     await h?.close()
