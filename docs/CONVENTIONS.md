@@ -33,6 +33,7 @@ that need it.
 | `MAIL_OUTBOUND_DRIVER` | mail | `postmark` sends through Postmark while `MAIL_DRIVER` keeps receiving. Empty: `MAIL_DRIVER` sends too |
 | `POSTMARK_SERVER_TOKEN`, `POSTMARK_NOTIFY_SERVER_TOKEN` | mail (cloud) | Postmark server token; optional second server for customer email (defaults to the first) |
 | `POSTMARK_LETTERS_STREAM`, `POSTMARK_NOTIFY_STREAM` | mail (cloud) | Transactional stream ids: `broker-letters` (MAIL_DOMAIN), `outbound` (NOTIFY_DOMAIN) |
+| `POSTMARK_UPDATES_STREAM` | mail (cloud) | Optional transactional stream for progress email (NOTIFY_DOMAIN), apart from sign-in links. Empty: the notify stream. Never the letters stream. docs/customer-updates.md |
 | `POSTMARK_WEBHOOK_SECRET` | api, mail (cloud) | Basic auth password Postmark sends to `POST /api/mail/postmark` (24+ characters; required in cloud with Postmark) |
 | `MAIL_REDIRECT_TO` | mail, api | Staging safety: every outbound email goes here instead. With `MODE=cloud` sign-in links never do, and the API refuses to start with it and `WAITLIST_MODE=off`: sign-in links of new people would go to one address. To open sign-ups with no letter going out, use `OUTBOUND_PAUSED` |
 | `MAIL_PLAN_PER_MONTH` | api | Emails the provider's plan includes per calendar month (UTC). From four fifths of it the health check warns the operator. Empty: no early warning. A provider that refuses to send is always reported (`apps/api/src/mail-watch.ts`) |

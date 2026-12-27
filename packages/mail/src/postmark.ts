@@ -9,8 +9,8 @@
 // own server is one extra variable (POSTMARK_NOTIFY_SERVER_TOKEN). See docs/deploy.md "Switching outbound to Postmark".
 //
 // What the SES driver guarantees, kept: our own Message-ID (sent as a custom header, plus X-PM-KeepID so Postmark
-// does not replace it; the live test checks the message as Postmark sent it), In-Reply-To / References, plain text
-// only, no open or link tracking, the same sender check and MAIL_REDIRECT_TO.
+// does not replace it; the live test checks the message as Postmark sent it), In-Reply-To / References, letters in plain
+// text only, no open or link tracking, the same sender check and MAIL_REDIRECT_TO.
 //
 // Errors become MailSendError. 406 (inactive recipient: it bounced hard or complained before) and an invalid To
 // address set `deadRecipient`, which the agent treats exactly like a hard bounce. HTTP 429 and 5xx are retried with
@@ -23,7 +23,7 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { OutboundMail } from '@sepia/contracts'
-import { addressOf, assertOwnSender, domainOf, newMessageId, threadingOf } from './common.ts'
+import { addressOf, assertOwnSender, assertPlainLetter, domainOf, newMessageId, threadingOf, unsubscribeHeaders } from './common.ts'
 import { WebhookError } from './sns.ts'
 import type { DriverDeps, Limiter, MailEvent, MailEventSource } from './types.ts'
 
@@ -44,6 +44,8 @@ export interface PostmarkConfig {
   notifyDomain?: string | undefined
   letters: PostmarkStream
   notify: PostmarkStream
+  /** Progress email from NOTIFY_DOMAIN (`stream: 'updates'`). Unset: the notify stream. */
+  updates?: PostmarkStream | undefined
   redirectTo?: string | undefined
   apiUrl?: string | undefined
   /** Attempts on HTTP 429 / 5xx / network errors, first one included (default 3). */
@@ -87,8 +89,9 @@ interface PostmarkResponse {
   MessageID?: string
 }
 
-/** The JSON body of POST /email for one plain-text letter. Exported for tests. */
+/** The JSON body of POST /email for one message: a plain-text letter, or email to a customer. Exported for tests. */
 export function postmarkBody(mail: OutboundMail, opts: { messageId: string; stream: string; redirectTo?: string | undefined }) {
+  assertPlainLetter(mail)
   const { inReplyTo, references } = threadingOf(mail)
   const redirect = opts.redirectTo?.trim()
   const headers: { Name: string; Value: string }[] = [
@@ -98,11 +101,14 @@ export function postmarkBody(mail: OutboundMail, opts: { messageId: string; stre
   if (inReplyTo) headers.push({ Name: 'In-Reply-To', Value: inReplyTo })
   if (references.length) headers.push({ Name: 'References', Value: references.join(' ') })
   if (redirect) headers.push({ Name: 'X-Original-To', Value: mail.to })
+  if (mail.unsubscribeUrl) for (const [Name, Value] of Object.entries(unsubscribeHeaders(mail.unsubscribeUrl))) headers.push({ Name, Value })
   return {
     From: mail.from,
     To: redirect || mail.to,
     Subject: mail.subject,
     TextBody: mail.text,
+    ...(mail.html !== undefined ? { HtmlBody: mail.html } : {}),
+    ...(mail.inline?.length ? { Attachments: mail.inline.map((a) => ({ Name: a.filename, Content: a.content, ContentType: a.contentType, ContentID: `cid:${a.contentId}` })) } : {}),
     MessageStream: opts.stream,
     TrackOpens: false,
     TrackLinks: 'None',
@@ -181,7 +187,7 @@ export function createPostmarkSender(cfg: PostmarkConfig, limiter: Limiter, deps
     kind: 'postmark' as const,
     async send(mail: OutboundMail): Promise<{ messageId: string }> {
       assertOwnSender(mail.from, canSendAs)
-      const target = domainOf(mail.from) === domain ? cfg.letters : cfg.notify
+      const target = domainOf(mail.from) === domain ? cfg.letters : mail.stream === 'updates' ? (cfg.updates ?? cfg.notify) : cfg.notify
       const messageId = newMessageId(domainOf(mail.from))
       const body = postmarkBody(mail, { messageId, stream: target.stream, redirectTo: cfg.redirectTo })
       await limiter.run(() => post(target.token, body))

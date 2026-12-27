@@ -3,6 +3,24 @@ import { compose, createRateLimiter, messageIdList, normalizeMessageId, slug } f
 import { createMailCheck, createMailDriver } from '../src/index.ts'
 import { describeMailError, isLoopback } from '../src/smtp.ts'
 
+describe('plain text or HTML', () => {
+  const letter = { from: 'a.b2c3@mail.example.com', to: 'privacy@acme-data.com', subject: 's', text: 't' }
+  it('a letter is one plain-text part, and is refused with anything more', async () => {
+    const raw = (await compose(letter, { messageIdDomain: 'mail.example.com' })).raw.toString()
+    expect(raw).toMatch(/^Content-Type: text\/plain/m)
+    expect(raw).not.toMatch(/multipart|text\/html|List-Unsubscribe/i)
+    await expect(compose({ ...letter, html: '<p>t</p>' }, { messageIdDomain: 'mail.example.com' })).rejects.toThrow(/a letter is plain text/)
+  })
+  it('email to a customer keeps its pictures inside the message', async () => {
+    const mail = { ...letter, from: 'Sepia Privacy <no-reply@notify.example.com>', html: '<img src="cid:logo">', inline: [{ contentId: 'logo', filename: 'l.png', contentType: 'image/png' as const, content: 'iVBORw0=' }], unsubscribeUrl: 'https://api.example.com/stop?token=t' }
+    const raw = (await compose(mail, { messageIdDomain: 'notify.example.com' })).raw.toString()
+    expect(raw).toMatch(/multipart\/alternative/)
+    expect(raw).toMatch(/^Content-ID: <logo>$/im)
+    expect(raw).toMatch(/^List-Unsubscribe: <https:\/\/api\.example\.com\/stop\?token=t>$/m)
+    expect(raw).toMatch(/^List-Unsubscribe-Post: List-Unsubscribe=One-Click$/m)
+  })
+})
+
 describe('redirect (MAIL_REDIRECT_TO)', () => {
   it('rewrites To, keeps the broker in X-Original-To, and never addresses the broker', async () => {
     const c = await compose({ from: 'jordan.k7x2@mail.example.com', to: 'Acme Privacy <privacy@acme-data.com>', subject: 'Deletion request', text: 'Hello' }, { messageIdDomain: 'mail.example.com', redirectTo: 'staging@team.example' })

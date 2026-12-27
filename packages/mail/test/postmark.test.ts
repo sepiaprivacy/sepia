@@ -99,6 +99,36 @@ describe('postmark driver: sending', () => {
     expect(m.calls[1]!.headers['x-postmark-server-token']).toBe(NOTIFY_TOKEN)
   })
 
+  it('customer email may carry HTML, a picture inside it and one-click unsubscribe, on the updates stream when there is one', async () => {
+    const update = {
+      from: 'Sepia Privacy <no-reply@notify.example.com>',
+      to: 'jordan@example.org',
+      subject: 'One down',
+      text: 'One down.',
+      html: '<p>One down.</p><img src="cid:logo">',
+      inline: [{ contentId: 'logo', filename: 'logo.png', contentType: 'image/png' as const, content: 'iVBORw0=' }],
+      unsubscribeUrl: 'https://api.example.com/api/updates/stop?token=t',
+      stream: 'updates' as const,
+    }
+    const m = mockFetch([ok(), ok()])
+    await driver(m.fetch, { POSTMARK_UPDATES_STREAM: 'updates' }).send(update)
+    expect(m.calls[0]!.body).toMatchObject({ MessageStream: 'updates', HtmlBody: update.html, TextBody: 'One down.', TrackOpens: false, TrackLinks: 'None', Attachments: [{ Name: 'logo.png', Content: 'iVBORw0=', ContentType: 'image/png', ContentID: 'cid:logo' }] })
+    expect(m.calls[0]!.body.Headers).toContainEqual({ Name: 'List-Unsubscribe', Value: '<https://api.example.com/api/updates/stop?token=t>' })
+    expect(m.calls[0]!.body.Headers).toContainEqual({ Name: 'List-Unsubscribe-Post', Value: 'List-Unsubscribe=One-Click' })
+    // Without a stream of its own it shares the one for sign-in links.
+    await driver(m.fetch).send(update)
+    expect(m.calls[1]!.body.MessageStream).toBe('outbound')
+    expect(() => driver(m.fetch, { POSTMARK_UPDATES_STREAM: 'broker-letters' })).toThrow(/must not be the letters stream/)
+  })
+
+  it('a letter to a broker is plain text: anything else is refused before it leaves', async () => {
+    const m = mockFetch([])
+    for (const extra of [{ html: '<p>x</p>' }, { unsubscribeUrl: 'https://example.com/u' }, { stream: 'updates' as const }, { inline: [{ contentId: 'a', filename: 'a.png', contentType: 'image/png' as const, content: '' }] }]) {
+      await expect(driver(m.fetch).send({ ...letter, ...extra })).rejects.toThrow(/a letter is plain text/)
+    }
+    expect(m.calls).toHaveLength(0)
+  })
+
   it('refuses to send as anyone but our own domains, without calling Postmark', async () => {
     const m = mockFetch([])
     await expect(driver(m.fetch).send({ ...letter, from: 'someone@gmail.com' })).rejects.toThrow(/refusing to send from someone@gmail\.com/)

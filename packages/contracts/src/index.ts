@@ -309,6 +309,25 @@ export interface OutboundMail {
   text: string
   inReplyTo?: string
   references?: string[]
+  /**
+   * Email to our own customers only (no-reply@NOTIFY_DOMAIN). A letter to a broker is plain text: a driver refuses to
+   * send one that carries `html`, `inline`, `unsubscribeUrl` or `stream`.
+   */
+  html?: string
+  /** Pictures inside the message, shown with `cid:<contentId>`. Never loaded from a server, so opening reports nothing. */
+  inline?: InlineImage[]
+  /** Our one-click address (RFC 8058). The driver puts it in the List-Unsubscribe headers. */
+  unsubscribeUrl?: string
+  /** `updates`: progress email, kept on a stream of its own so a complaint about one never blocks a sign-in link. */
+  stream?: 'updates'
+}
+
+export interface InlineImage {
+  contentId: string
+  filename: string
+  contentType: 'image/png'
+  /** Base64. */
+  content: string
 }
 
 export interface InboundMail {
