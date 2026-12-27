@@ -1,10 +1,13 @@
 # Billing
 
-Paid plans on iOS, Android and the web, with **one entitlement per account** that the API enforces. Plans and
-prices: [PRICING.md](PRICING.md) (source of truth in code: `packages/brand/src/plans.ts`).
+One plan on iOS, Android and the web, with **one entitlement per account** that the API enforces. What it costs and
+includes: [PRICING.md](PRICING.md). The numbers in code: `packages/core/src/plan.ts`.
 
-**Plans are sold by the year only**: Sepia Privacy at $69 a year and Sepia Family at $149 a year. No monthly plan is
-sold for now ([what the code still does about one, and how to add it back](#monthly-plans-are-not-sold)).
+**One plan, for 1 to 5 people, by the year only.** Proposed, not approved: $69 a year for one person and $40 for each person
+added ($109, $149, $189, $229). The product that was bought says how many people it covers, and the API decides from that who
+is covered. A plan called Family, for four people, was planned once and never sold: its codes, product ids and entitlement are
+still read as "4 people" ([below](#names-from-before)). No monthly plan is sold for now
+([what the code still does about one, and how to add it back](#monthly-plans-are-not-sold)).
 
 **A plan can also come from an access code**: free, for a set time, with no store ([Access codes](#access-codes)). That is how
 people get removal before RevenueCat and Stripe are set up.
@@ -20,7 +23,7 @@ behaves as paid, as it always has, and the app shows "Free during beta".
 |---|---|---|
 | iOS | App Store in-app subscription (Apple requires IAP for digital subscriptions) | `react-native-purchases` |
 | Android | Google Play subscription | `react-native-purchases` |
-| Web | RevenueCat Web Billing, which charges through **your Stripe account** connected to RevenueCat | `@revenuecat/purchases-js` |
+| Web | Stripe, through RevenueCat's **Stripe Billing** connection (not its own engine, "Web Billing") | `@revenuecat/purchases-js` |
 
 - **What each app may show** differs by store: [the rules](#what-each-app-may-show).
 - The RevenueCat **App User ID is the Better Auth user id**. Every SDK is configured with it after sign-in, so a plan
@@ -30,17 +33,66 @@ behaves as paid, as it always has, and the app shows "Free during beta".
   (`GET /v1/subscribers/{id}`): after every webhook, from `POST /api/billing/sync` (the app calls it after a purchase
   or restore), and daily for paid accounts expiring within two days or not read for a week.
 
-**Why not Stripe directly on the web plus RevenueCat on native?** That alternative works, but it means two sources of
-truth that the API has to merge: two webhooks, two state machines, and the cases where they disagree (someone with an
-App Store subscription buying again on the web; a refund on one side). RevenueCat already merges App Store and Google
-Play into one customer; Web Billing puts the web in the same customer, with the same entitlement ids, the same
-webhook and a hosted customer portal (cancel, update card, invoices). The money still goes through Stripe. Costs and
-limits to weigh: RevenueCat charges a share of tracked revenue above its free tier and Web Billing may add its own fee
-on top of Stripe's (check RevenueCat's pricing page before launch, and the terms of each store and of
-Stripe); Stripe Checkout features such as its own coupon
-and tax flows are not used. If we ever outgrow Web Billing, RevenueCat can also track subscriptions made directly in
-Stripe Billing (its Stripe integration), so moving the web to Stripe Checkout later does not change the API: the
-entitlement still comes from RevenueCat.
+**Why not Stripe directly on the web plus RevenueCat on native?** That means two sources of truth that the API has to merge:
+two webhooks, two state machines, and the cases where they disagree (someone with an App Store subscription buying again on
+the web; a refund on one side). RevenueCat already merges App Store and Google Play into one customer, and its Stripe
+connection puts the web in the same customer, with the same entitlement ids and the same webhook.
+
+**Why Stripe Billing and not RevenueCat's own Web Billing** (read 2026-12-26): only with Stripe Billing can Stripe's *Managed
+Payments* be the seller and file the US sales tax. Three things to know:
+
+- Stripe has to confirm in writing that this product is eligible. **Open.**
+- If a product is not eligible, RevenueCat sells it as an ordinary Stripe sale **without saying so**, and the tax is ours.
+- Stripe makes its own product ids (`prod_…`). They say nothing about the plan, so the size is read from the
+  [entitlements](#sizes-products-and-entitlements) and the period from how long was paid for.
+
+The prices and what the plan includes: [PRICING.md](PRICING.md).
+
+## Sizes, products and entitlements
+
+Apple and Google sell a subscription once: there is no quantity. So each number of people is a product of its own, all in one
+group.
+
+| People | App Store product and RevenueCat package | Google Play | Entitlements it grants | App Store level |
+|---|---|---|---|---|
+| 1 | `sepia_yearly` | `sepia:yearly` | `sepia` | 5 |
+| 2 | `sepia_2_yearly` | `sepia_2:yearly` | `sepia`, `sepia_2` | 4 |
+| 3 | `sepia_3_yearly` | `sepia_3:yearly` | `sepia`, `sepia_3` | 3 |
+| 4 | `sepia_4_yearly` | `sepia_4:yearly` | `sepia`, `sepia_4` | 2 |
+| 5 | `sepia_5_yearly` | `sepia_5:yearly` | `sepia`, `sepia_5` | 1 |
+
+In Stripe: five products with ids of Stripe's own, each in the package of its size.
+
+- `sepia` means "removal is on". `sepia_<people>` says how many, also where the product id cannot. When the two disagree the
+  bigger number counts. Code: `packages/contracts` `productPlan`, `entitledPeople`, `entitlementsFor`; `apps/api/src/billing.ts`
+  `planOf`.
+- The app sells a package only when its name and its product do not contradict each other
+  (`apps/app/src/billing/types.ts` `yearlySize`).
+- The buyer sees the price of the first person, the price of each added one and the total for a year
+  (`PeoplePicker.tsx`). In a phone app all three are worked out from the store's own prices.
+
+### Adding and taking off people
+
+| What happens | What it does |
+|---|---|
+| Add a person, on a phone | The next bigger product replaces the old one at once. Apple refunds the unused part, Google charges the difference |
+| Fewer people, on a phone | The smaller product starts at the renewal. Until then everybody stays covered |
+| Either, for a plan bought on the web | On the billing page (Stripe's customer portal). **The app never calls `purchase()` for it**: on the web that always starts a second subscription, and both would be charged. `offer.ts` gives the step `portal`, `purchase.ts` stops, and `provider.web.ts` refuses once more when RevenueCat says a web subscription runs |
+| More people are set up than the plan covers | The owner has a place, then the others in the order they were added. **Nobody is removed and nothing is deleted.** Whoever has no place is on hold like at the end of a plan. The People page and the owner's feed say who; an adult who lost their place is emailed. When somebody ahead leaves, or people are added to the plan, the next one is covered at once and their agent works again with the next daily check |
+| An adult in the household has a plan of their own | They need no place, so the next person gets it |
+| An invitation is accepted after the plan was made smaller | Refused when no place is left (`seats_full`) |
+| Somebody leaves or is removed | Their place is free, within the [limit on replacements](#places-on-a-plan) |
+| The plan ends or is refunded | Nobody is covered. The owner and every adult who was covered are told, once |
+| On a code, and buys | For at least as many people: the bought plan takes over at once. For fewer: the code's plan stays until its day, and the bought one stands behind it |
+
+Code: `apps/api/src/billing.ts` `coveredOf`, `withoutPlace`, `tellUncovered`. Tests: `apps/api/test/plan-people.test.ts`.
+
+### Names from before
+
+`family` is still read in four places, always as 4 people: the `plan` column of old codes, grants, entitlements and households (rows
+with no number of people); product ids with `family` in them; the entitlement `family`; and the operator's `codes create --plan
+family`. Nothing writes it any more, except that a grant from an old code copies the code's row. New rows have the number in
+`people` (migration `0011_plan_sizes`, columns only).
 
 ## What each app may show
 
@@ -98,24 +150,24 @@ Read in the stores' own words on 2026-12-25. They change: read them again before
 **Today, with no store keys.** The iPhone app has the free audit and says "plans are not in this app yet": no price, no
 button, no code. Android says that plans cannot be bought yet and takes a code. A plan somebody has works in both. This
 breaks no rule we found, but Apple decides at review, and an app that unlocks something it does not sell invites a question.
-**Our advice: submit the iPhone app for the first time together with the two subscriptions**, not before.
+**Our advice: submit the iPhone app for the first time together with the five subscriptions**, not before.
 
 **The stores' own codes**, for giving a plan away inside their rules:
 
 - *App Store*: [offer codes](https://developer.apple.com/documentation/storekit/supporting-offer-codes-in-your-app) on
-  `sepia_yearly` or `family_yearly`, for example free for a year. Single-use or one word for many, up to 1,000,000 a quarter
+  any of the five subscriptions, for example free for a year. Single-use or one word for many, up to 1,000,000 a quarter
   per app. People redeem them in the App Store or with a link. The plan **renews at the full price** unless they cancel,
   which our own codes never do: say so wherever you give one out. Afterwards they open Your plan in the app, which picks it up.
 - *Google Play*: [promo codes](https://support.google.com/googleplay/android-developer/answer/6321495) give a free trial
   of 3 to 90 days (10,000 single-use codes a quarter per subscription). They renew too.
 
-## What each plan unlocks (enforced server-side)
+## What the plan unlocks (enforced server-side)
 
 - **Free** (no plan): the audit. The people-search scan, its screenshots and the broker report. **No removal**: no
   letters, no web forms, no people-search opt-outs. Listings you confirm wait; removal starts the moment a plan does.
-- **Sepia Privacy**: removal for the account's own profile.
-- **Sepia Family**: removal for the owner and every active member and dependent of the owner's household; the
-  household gets 4 seats. Members are covered by the **owner's** plan.
+- **Sepia Privacy**: removal for the account's own profile, and for as many active members and dependents of the household it
+  owns as the plan has places for. The household has as many seats as the plan is for people. Members are covered by the
+  **owner's** plan.
 
 Where it is enforced (`apps/api/src/billing.ts` `removalAccess`, the one check):
 
@@ -129,7 +181,7 @@ Where it is enforced (`apps/api/src/billing.ts` `removalAccess`, the one check):
   keeps the scheduled scans, by plain code only unless a plan was bought.)
 
 In `self` mode everything is always on (self-hosting is free). Tests: `apps/api/test/billing.test.ts`,
-`apps/api/test/billing-state.test.ts`, `apps/api/test/money.test.ts`, `apps/api/test/seats.test.ts`,
+`apps/api/test/billing-state.test.ts`, `apps/api/test/money.test.ts`, `apps/api/test/seats.test.ts`, `apps/api/test/plan-people.test.ts`,
 `packages/agent/test/billing.test.ts`, `packages/agent/test/hold.test.ts`, `packages/agent/test/spend.test.ts`.
 
 ## Access codes
@@ -138,8 +190,8 @@ A code gives a person a plan free for a set time. No card, no store. It ends on 
 never charges.
 
 ```sh
-pnpm --filter @sepia/api codes create --plan sepia --uses 10 --days 90 --label friends
-#   --plan sepia|family   --uses 1 to 10000   --days 1 to 1098   optional: --label TEXT
+pnpm --filter @sepia/api codes create --people 1 --uses 10 --days 90 --label friends
+#   --people 1 to 5   --uses 1 to 10000   --days 1 to 1098   optional: --label TEXT
 #   --code WORD (a word you choose, 8+ letters or digits)   --until YYYY-MM-DD (the last day it can be used; default 90 days)
 pnpm --filter @sepia/api codes list               # uses left, how many people have a plan from it, last day, worst-case AI cost
 pnpm --filter @sepia/api codes disable <code id>  # no further use; plans it gave go on until their day
@@ -150,7 +202,7 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
   more than 60 random bits. A word you choose can be guessed: give it few uses.
 - **Limits.** Total uses (taken in one transaction with the code's row locked, so two people cannot take the last one),
   a last day, one use per account, and never twice for the same person: a new account with the same sign-in address, or
-  another spelling of it, is refused. A person can use a second, different code when it gives more: a bigger plan, or a later end.
+  another spelling of it, is refused. A person can use a second, different code when it gives more: more people, or a later end.
   One that gives nothing more is refused and not used up.
 - **Guessing.** 10 tries a day per account and 50 per network address (`RATE_LIMIT_CODES_PER_LOGIN`,
   `RATE_LIMIT_CODES_PER_IP`). A wrong, used-up, disabled and expired code get the same answer. Codes are in no log.
@@ -158,18 +210,18 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
   device until the sign-in link is opened there), on the plan step of setup, on Pricing and on Your plan.
 - **One check.** The plan is a row in `access_grants`, never in `entitlements`, which is a copy of what the stores say.
   `entitlementOf` (`apps/api/src/billing.ts`) puts the two together and `removalAccess` asks it. So no webhook and no
-  reconcile can change or erase a plan from a code. A purchase of the same or a bigger plan takes over at once, and if
-  it is refunded the days left of the code still count. A smaller plan bought meanwhile stands behind the code's until its day:
+  reconcile can change or erase a plan from a code. A purchase for the same number of people or more takes over at once, and if
+  it is refunded the days left of the code still count. A plan for fewer people bought meanwhile stands behind the code's until its day:
   `GET /api/billing/me` has it in `bought`, and the app says both, does not offer it again and never says that nothing is charged.
-- **A family code** gives the household its 4 seats, by the ordinary [seat rules](#family-seats), and its end takes
-  them back.
+- **A code for several people** gives the household that many seats, by the ordinary [rules](#places-on-a-plan), and its end
+  takes them back. A code made as a "family" code gives four.
 - **The days run from the day it is used**, also while letters are held ([deploy.md](deploy.md#open-sign-ups)). Give enough
   days to cover a hold.
 - **The end.** Off at its last moment, at read time. The daily tick then writes it in the feed and emails the person
   once ("Your plan with Sepia Privacy has ended"). Requests already sent keep their place.
 - **Cost.** `codes list` names the most the AI work of the uses left can cost, from the [spend caps](costs.md#caps): at the
-  default caps at most $9 for a person with 90 days and $25 with a year; a Family code counts as
-  one household, whose members share one limit (at most $60 with a year), and all of it stays under the daily stop for everybody over the time plans from the code can run
+  default caps at most $9 for a person with 90 days and $25 with a year; a code for several
+  people counts as one plan, whose people share one limit (at most $70 with a year for four), and all of it stays under the daily stop for everybody over the time plans from the code can run
   (until its last day, plus its days). People who have a plan from the code already come on top.
 - **In the beta** (`BILLING_MODE=beta`) codes are refused and not used up: every plan is on anyway.
 
@@ -192,8 +244,8 @@ setup share them.
 | What happens | What the person sees |
 |---|---|
 | Purchase | The API reads RevenueCat before the payment sheet opens (a plan bought elsewhere since is not bought twice) and after it, up to 20 seconds. "Sepia Privacy is on" is said when the API says so, never because the store did |
-| Upgrade to Family | At once. Apple refunds the unused part; Google charges the difference and keeps the renewal date |
-| Downgrade to Sepia | At the renewal, with the date, and who is not covered after it |
+| Add people | At once. Apple refunds the unused part; Google charges the difference and keeps the renewal date |
+| Fewer people | At the renewal, with the date, and who would have no place after it |
 | Sheet closed | Nothing |
 | Ask to Buy, a slow card | "Waiting for approval". The phone remembers that a purchase is open, for this account, and asks the store at every start until it has ended |
 | Connection lost after the money | "If you were charged, the plan starts by itself." Never "nothing was charged", never "try again". Same memory as above |
@@ -234,7 +286,7 @@ Not solved: someone who is refunded by the store after two weeks has had two wee
 
 The owner's decision: no monthly plans for now. Nothing public offers or prices one, no store has a monthly product
 (see [The way to live](#the-way-to-live)), and the app shows and buys only a plan's yearly package, even when the store's
-offering contains another (`apps/app/src/billing/types.ts` `yearlyPlan`, tested in `apps/app/test/billing.test.ts`).
+offering contains another (`apps/app/src/billing/types.ts` `yearlySize`, tested in `apps/app/test/billing.test.ts`).
 A package is read by its name and by its product id, and it is refused when either one reads as monthly: a monthly
 product attached to the `sepia_yearly` package by mistake is not shown or bought. The app goes by these ids alone.
 It does not read the billing period a store has set on a product, so each yearly product must renew yearly in its
@@ -255,7 +307,7 @@ hand in RevenueCat. The API does not reject it or mistake it for a yearly plan:
 
   Neither can be set above the yearly pace. At 3 a day the list takes about eight months.
   These two settings exist only for this case.
-- the pace comes from the plan covering the profile, so a family member works at the pace of the owner's plan. A
+- the pace comes from the plan covering the profile, so somebody added to a plan works at the pace of the owner's plan. A
   change to yearly takes effect when the store applies it (at renewal).
 
 Code: `apps/api/src/billing.ts` `removalAccess` (the `period`), `apps/api/src/onboarding.ts` `letterPreview`,
@@ -265,21 +317,20 @@ Code: `apps/api/src/billing.ts` `removalAccess` (the `period`), `apps/api/src/on
 **To sell a monthly plan again:**
 
 1. Decide the prices and the pace, and whether the slower pace above still fits them.
-2. Stores: create `sepia_monthly` and `family_monthly` (App Store and Web Billing; on Google Play a `monthly` base
-   plan, P1M, on each subscription), at the same subscription level as the yearly product of the same plan. Attach
+2. Stores: create a monthly product for each size (`sepia_monthly`, `sepia_2_monthly` and so on; on Google Play a `monthly`
+   base plan, P1M, on each subscription), at the same subscription level as the yearly product of the same size. Attach
    the entitlements and add the packages to the `default` offering, as in step 5 of [The way to live](#the-way-to-live).
-3. `packages/contracts` `PRODUCTS`: add the monthly ids.
-4. App: let `yearlyPlan` (`apps/app/src/billing/types.ts`) accept the monthly period, give `purchase` the period
+3. `packages/contracts` `productId`, `playProductId`: add the monthly ids.
+4. App: let `yearlySize` (`apps/app/src/billing/types.ts`) accept the monthly period, give `purchase` the period
    back, and put a period choice on `apps/app/app/plan.tsx` and `apps/app/app/pricing.tsx`. Say the slower pace
    before anyone pays.
-5. Copy: the price in `packages/brand/src/plans.ts`, [PRICING.md](PRICING.md), [costs.md](costs.md), the site's
+5. Copy: the price in `packages/core/src/plan.ts`, [PRICING.md](PRICING.md), [costs.md](costs.md), the site's
    pricing page, its FAQ and the terms ("billed yearly"). Take the monthly phrases off the banned list in
    `apps/site/test/honesty.test.ts` in the same commit.
 
-## Family seats
+## Places on a plan
 
-A household covers **its seats plus one replacement in any 12 months**. With 4 seats that is at most 5 different
-people in a year.
+A plan covers **its people plus one replacement in any 12 months**. A plan for 4 is at most 5 different people in a year.
 
 - The count comes from a permanent record (`seat_log`), not from who is in the household today. Removing someone
   does not give their place back; it opens again a year after they left.
@@ -311,8 +362,8 @@ their mail. New mail is kept unread. When they resume, the first turn reads it b
 that answered during the pause is never sent a reminder saying it did not respond. The app and the site say "One tap
 stops the agent"; this is what makes it true.
 
-**A plan that ended puts the agent on hold.** The rule is the same for a plan that expired, a refund, a family member
-whose owner downgraded, and an account that was never paid once billing is live.
+**A plan that ended puts the agent on hold.** The rule is the same for a plan that expired, a refund, somebody who
+has no place on a smaller plan any more, and an account that was never paid once billing is live.
 
 - **Requests keep their state.** Nothing is undone and nothing is closed.
 - **Nothing new is sent.** No letters, reminders, final notices, forms, opt-outs or confirmation links.
@@ -345,15 +396,15 @@ expires before the plan is back is lost. Say so to anyone who asks, and see step
 
 | What happens | RevenueCat sends | Sepia does |
 |---|---|---|
-| Purchase | `INITIAL_PURCHASE` | Plan on; agent woken; Family sets the household to 4 seats |
+| Purchase | `INITIAL_PURCHASE` | Plan on; agent woken; the household gets as many seats as were bought |
 | Renewal | `RENEWAL` | New expiry; a pending downgrade takes effect |
 | Cancel (turn off auto-renew) | `CANCELLATION` (`UNSUBSCRIBE`) | Stays on until it expires; "will not renew" shown |
 | Turn auto-renew back on | `UNCANCELLATION` | Renewing again |
 | Payment fails | `BILLING_ISSUE` (`grace_period_expiration_at_ms`) | Stays on through the store's grace period; the person is told where to fix it, in the feed and by email |
 | Ends | `EXPIRATION` | On hold: nothing new is sent, requests keep their state, replies are still filed. The person is emailed |
 | Refund | `CANCELLATION` (`CUSTOMER_SUPPORT`) | Off at once; `REFUND_REVERSED` turns it back on |
-| Upgrade Sepia → Family | App Store and web: `PRODUCT_CHANGE` and `RENEWAL`. Google Play: `PRODUCT_CHANGE` without `new_product_id`, and `INITIAL_PURCHASE` | Family now: 4 seats, members covered |
-| Downgrade, or a change of period | `PRODUCT_CHANGE` with `new_product_id`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal (household back to 1 seat: nobody is removed, members just stop being covered) |
+| People added | App Store: `PRODUCT_CHANGE` and `RENEWAL`. Google Play: `PRODUCT_CHANGE` without `new_product_id`, and `INITIAL_PURCHASE` | Bigger now: more seats, and whoever waited for a place is covered |
+| Fewer people, or a change of period | `PRODUCT_CHANGE` with `new_product_id`, then `RENEWAL` of the new product | Shown as pending; applied at the renewal ([who stays covered](#adding-and-taking-off-people)). Stripe's comes without `new_product_id`: it is not shown as pending, and the read of RevenueCat that follows every event applies it |
 | Restore with another Sepia account | `TRANSFER` | The plan ends for the one and starts for the other; the first is told why. Both are re-read from RevenueCat |
 | Store paused (Google Play) | `SUBSCRIPTION_PAUSED` | On until the period ends |
 | RevenueCat cannot reach the store | `TEMPORARY_ENTITLEMENT_GRANT` (names no product) | Re-read from RevenueCat, which has it for a day |
@@ -374,7 +425,7 @@ charge twice).
 ## Test purchases
 
 A purchase made in a store's sandbox (or Stripe test mode) is recorded and flagged `sandbox`, and **is not a plan on
-the production service**: no removal, no agent, no family seats. Otherwise anyone with a tester build would get the
+the production service**: no removal, no agent, no seats. Otherwise anyone with a tester build would get the
 paid service for nothing. One account can have both, such as a customer who also tries a test build: the test purchase never
 replaces or ends the real plan. RevenueCat's Test Store counts as a test, whatever it says about itself.
 
@@ -400,7 +451,8 @@ starts an agent turn, not even for mail to its Sepia address, until a request of
 ## The way to live
 
 In this order: each step needs the one before it. You do the steps with accounts, contracts, passwords and money. Product
-ids are the ones the code expects (`packages/contracts` `PRODUCTS`). Create only the two yearly products in each store.
+ids are the ones the code expects (`packages/contracts` `productId`, `playProductId`). Create only the five yearly products in each store. **Not before the
+owner has approved the prices**: a product's price can be changed later, but people who bought keep the old one or have to agree.
 
 ### 1. Accounts and contracts
 
@@ -415,15 +467,18 @@ ids are the ones the code expects (`packages/contracts` `PRODUCTS`). Create only
 ### 2. App Store Connect
 
 1. The app with bundle id `com.sepiaprivacy.app`. App → Subscriptions → one **subscription group**, "Sepia".
-2. Two auto-renewable subscriptions, and no others:
+2. Five auto-renewable subscriptions, and no others:
 
-   | Product id | Level | Duration | Price (US) | Display name |
+   | Product id | Level | Duration | Price (US, proposed) | Display name |
    |---|---|---|---|---|
-   | `family_yearly` | **1** | 1 year | $149.00 | Sepia Family |
-   | `sepia_yearly` | **2** | 1 year | $69.00 | Sepia Privacy |
+   | `sepia_5_yearly` | **1** | 1 year | $229.00 | Sepia Privacy for 5 people |
+   | `sepia_4_yearly` | **2** | 1 year | $189.00 | Sepia Privacy for 4 people |
+   | `sepia_3_yearly` | **3** | 1 year | $149.00 | Sepia Privacy for 3 people |
+   | `sepia_2_yearly` | **4** | 1 year | $109.00 | Sepia Privacy for 2 people |
+   | `sepia_yearly` | **5** | 1 year | $69.00 | Sepia Privacy |
 
-   Family has to be **above** Sepia: that makes Sepia → Family an upgrade (now) and the other way a downgrade (at renewal).
-3. **Family Sharing: off** for both. Shared, one $69 plan would be a plan for six Sepia accounts.
+   More people have to be **above** fewer: that makes adding a person an upgrade (now) and the other way a downgrade (at renewal).
+3. **Family Sharing: off** for all of them. Shared, one $69 plan would be a plan for six Sepia accounts.
 4. No introductory offer or free trial: the app says nothing about one, and Apple asks for it.
 5. **Billing Grace Period**: 16 days, all renewals.
 6. **In-App Purchase key** (Users and Access → Integrations → In-App Purchase): make it, for step 5.
@@ -435,30 +490,38 @@ ids are the ones the code expects (`packages/contracts` `PRODUCTS`). Create only
 
 1. Play needs an uploaded build that has the billing library before products can be made: upload a `production` build to the
    internal testing track first (apps/app/README.md "Store builds").
-2. Monetize → Subscriptions: two subscriptions, **`sepia`** and **`family`**, each with one auto-renewing **base plan** with the
-   id **`yearly`** (P1Y) at $69.00 and $149.00. RevenueCat calls them `sepia:yearly` and `family:yearly`. No offers.
+2. Monetize → Subscriptions: five subscriptions, **`sepia`**, **`sepia_2`**, **`sepia_3`**, **`sepia_4`** and **`sepia_5`**, each with
+   one auto-renewing **base plan** with the id **`yearly`** (P1Y) at the prices above. RevenueCat calls them `sepia:yearly`,
+   `sepia_2:yearly` and so on. No offers.
 3. On each base plan: a **grace period**, and account hold.
 4. A Google Cloud **service account** with the permissions RevenueCat lists, and its JSON key, for step 5.
 5. **Real-time developer notifications** to the topic RevenueCat shows. A downgrade on Google Play
    [does not work without them](https://www.revenuecat.com/docs/subscription-guidance/managing-subscriptions).
 
-### 4. Stripe and Web Billing
+### 4. Stripe
 
-1. RevenueCat → apps → **Web Billing**: connect the Stripe account, app name "Sepia Privacy", support email.
-2. Products `sepia_yearly` ($69.00) and `family_yearly` ($149.00), renewing yearly.
-3. Allow the change between the two in both directions
-   ([subscription changes](https://www.revenuecat.com/docs/web/web-billing/product-setup)): people change plan in the
-   customer portal.
+1. Get Stripe's **written answer** that Managed Payments takes this product, and switch it on (Settings → Managed Payments).
+   Describe what it is: software that sends data removal requests. It is not identity protection, which Stripe prohibits.
+2. Five products, one for each number of people, each with one yearly price as above and an eligible tax code.
+3. **Customer portal**: let people switch between the five prices, with proration, and cancel. The app sends people there to
+   change the number of people, so without this they cannot. Set fewer people to start at the end of the period.
+4. RevenueCat → apps → **Stripe** (Stripe Billing, not "Web Billing"), with "Use Managed Payments when available". Set the
+   customer portal's address there: it is what "Manage subscription" opens.
+5. Buy one in the Stripe sandbox and look at the checkout: it has to say that Link sells it. If it does not, the sale was an
+   ordinary one and the sales tax is ours.
+
+Nothing here was tried yet: no account exists. What was read is dated 2026-12-26.
 
 ### 5. RevenueCat
 
 1. Apps: **App Store** (bundle id `com.sepiaprivacy.app`, the In-App Purchase key and an App Store Connect API key),
-   **Play Store** (package `com.sepiaprivacy.app`, the service account key), Web Billing (step 4).
+   **Play Store** (package `com.sepiaprivacy.app`, the service account key), **Stripe** (step 4).
 2. App Store Connect → App Information → **App Store Server Notifications**: version 2, both URLs as RevenueCat shows them.
-3. **Entitlements**: exactly `sepia` and `family`.
-4. Import the six products. Every `sepia` product → **`sepia`**. Every `family` product → **`family` and `sepia`**.
-5. One **offering**, `default`, current, with two custom packages: **`sepia_yearly`** and **`family_yearly`**, each with the
-   matching product of all three stores.
+3. **Entitlements**: exactly `sepia`, `sepia_2`, `sepia_3`, `sepia_4` and `sepia_5`.
+4. Import the fifteen products. Every one → **`sepia`**, and each one for more than one person → the entitlement of its size too
+   ([the table](#sizes-products-and-entitlements)). For Stripe's products this is the only place that says the size.
+5. One **offering**, `default`, current, with five custom packages: **`sepia_yearly`**, **`sepia_2_yearly`** to
+   **`sepia_5_yearly`**, each with the matching product of all three stores.
 6. Project settings → General → Transferring purchases: **Transfer to new App User ID** (the default). A plan then goes to who
    restores it with the Apple or Google account that is charged for it, also after they deleted their Sepia account.
    "Keep with original" would leave those people charged with no plan. The price of it: one plan can be moved from person to
@@ -474,7 +537,7 @@ ids are the ones the code expects (`packages/contracts` `PRODUCTS`). Create only
 | `REVENUECAT_SECRET_KEY` | API `.env` on the server | RevenueCat → API keys → **secret** key, API **v1**. Never in an app |
 | `EXPO_PUBLIC_REVENUECAT_IOS_KEY` | EAS environment variables, `production` (and `preview`) | Public, `appl_…`. A build refuses anything else |
 | `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | the same | Public, `goog_…`. A build refuses anything else |
-| `EXPO_PUBLIC_REVENUECAT_WEB_KEY` | GitHub → repository **variable** `REVENUECAT_WEB_KEY` | Public, `rcb_…`. **Not yet**: step 10. It turns on buying on the web, and the site's words with it |
+| `EXPO_PUBLIC_REVENUECAT_WEB_KEY` | GitHub → repository **variable** `REVENUECAT_WEB_KEY` | Public, `strp_…` (a `strp_sb_…` key is the sandbox: nobody would be charged). **Not yet**: step 10. It turns on buying on the web, and the site's words with it |
 | `REVENUECAT_CHECK_KEY` | nowhere: only in the shell, for step 7 | Secret key, API **v2**, read-only on project configuration. Delete it afterwards |
 
 The API needs both secrets or neither, or it does not start. **With both set the API says that plans are for sale**, and an
@@ -498,16 +561,16 @@ Against a staging API with `BILLING_MODE=live` and `BILLING_SANDBOX=on`, or agai
 
 | Do | App Store | Google Play | Web | Expected |
 |---|---|---|---|---|
-| Set up | A Sandbox Apple Account, a TestFlight or `preview` build on a real iPhone | A license tester, the build from the internal track | Web Billing sandbox | Prices in the tester's currency, on the plan page and in setup |
-| Buy Sepia | Confirm | "Test card, always approves" | `4242 4242 4242 4242` | "Sepia Privacy is on." Me: `plan: sepia`, `period: yearly`, the right `source`, `sandbox: true` |
+| Set up | A Sandbox Apple Account, a TestFlight or `preview` build on a real iPhone | A license tester, the build from the internal track | A Stripe sandbox | Prices in the tester's currency, on the plan page and in setup |
+| Buy for one person | Confirm | "Test card, always approves" | `4242 4242 4242 4242` | "Sepia Privacy is on." Me: `plan: sepia`, `people: 1`, `period: yearly`, the right `source`, `sandbox: true` |
 | Close the sheet | Cancel | Back | Close | Nothing is said |
 | Decline | Sandbox account settings: Allow Purchases & Renewals off | "Test card, always declines" | `4000 0000 0000 9995` | One sentence, the button is back, Me unchanged |
 | Wait for approval | [Enable Ask to Buy](https://developer.apple.com/documentation/storekit/testing-ask-to-buy-in-the-sandbox-environment) in the sandbox account's settings (iOS 27.2 or later) | "Slow test card, approves after a few minutes" | | "Waiting for approval". Close the app. Approved: the plan is there at the next start |
-| Upgrade | Family | Family | in the portal | Family at once, 4 seats |
-| Downgrade | Sepia | Sepia | in the portal | Family stays, "Changes to Sepia Privacy at the next renewal", then it does |
+| Add two people | "Add 2 people" | the same | in the portal | "Sepia Privacy for 3 people" at once, 3 seats |
+| Take them off | "Change to one person" | the same | in the portal | It stays, "Changes to Sepia Privacy at the next renewal" (not shown for the web), then it does |
 | Cancel | Manage or cancel subscription | the same | the same | "Canceled. It stays on until …" |
 | Fail a renewal | Allow Purchases & Renewals off, after buying | switch the card to "always declines" | `4000 0000 0000 0341` | "A payment failed", an email, the plan on through the grace period, then "has ended" |
-| Refund | not in the sandbox: with the real purchase of step 9 | Play Console → Orders | RevenueCat → customer | Off at once, "Your plan was refunded" |
+| Refund | not in the sandbox: with the real purchase of step 9 | Play Console → Orders | Stripe, and cancel the subscription there too | Off at once, "Your plan was refunded" |
 | Two accounts, one phone | sign out, sign in as another, Restore | the same | | The plan moves, the first account gets the email |
 | Reinstall | delete, install, sign in | the same | | The plan is there without Restore |
 
@@ -516,7 +579,7 @@ some renewals, which also tries the end. RevenueCat → Webhooks → "Send test 
 
 ### 9. The phone apps go to the stores, with the subscriptions
 
-1. `production` builds with both keys. In App Store Connect, **add both subscriptions to the version** before submitting: the
+1. `production` builds with both keys. In App Store Connect, **add all five subscriptions to the version** before submitting: the
    first subscriptions are reviewed with an app version, and a build whose products are not approved shows "The prices could
    not be read".
 2. App Privacy and Data safety: Purchases and User ID, linked to the person, for app functionality, not for tracking

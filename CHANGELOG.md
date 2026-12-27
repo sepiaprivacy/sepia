@@ -9,12 +9,20 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
-- **One limit on AI work per Family household**, for a service you host for others. The people one Family plan covers share $60 in
-  12 months and $7.20 in 30 days, on top of each person's own caps, and a part is kept for each of them. New settings:
-  `SPEND_CAP_HOUSEHOLD_YEAR_USD`, `SPEND_CAP_HOUSEHOLD_MONTH_USD`. New column `spend.payer_key` (added by itself at the next start; no
+- **One plan, and people added to it**, for a service you host for others. There is no separate Family plan any more: the plan covers 1
+  to 5 people, and what was bought (or what an access code gives) says how many. People are added at once; fewer start at the
+  renewal, and then the owner stays covered first and the others in the order they were added. Nobody is removed and nothing is
+  deleted. `codes create` takes `--people N`; **codes and plans made for `family` go on working and cover four people**, and
+  `--plan sepia|family` still works. The database gets a few empty columns by itself at the next start (`people`, `seats_before`,
+  `seats_before_at`); no data is changed. The prices are proposed and in one file, `packages/core/src/plan.ts`. Store products
+  and entitlements have new names: [docs/billing.md](docs/billing.md#sizes-products-and-entitlements). `FAMILY_BETA` now gives 5 seats,
+  and `PEOPLE_SEARCH_NAMES_PER_YEAR` is 7 unless you set it.
+- **One limit on AI work for everybody on a plan**, for a service you host for others. It is a person's own caps ($25 in 12 months, $3
+  in 30 days) and $15 and $1.80 more for each person added, shared, and a part is kept for each of them. New settings:
+  `SPEND_CAP_ADDED_YEAR_USD`, `SPEND_CAP_ADDED_MONTH_USD`. New column `spend.payer_key` (added by itself at the next start; no
   data is changed). Spending from before this release counts for the person, and for the household only where it was the
   payer's. Nothing changes for a plan for one person or when you run Sepia for yourself. See
-  [docs/costs.md](docs/costs.md#a-household-shares-one-limit).
+  [docs/costs.md](docs/costs.md#people-on-one-plan-share-one-limit).
 - **The iPhone app builds and runs.** `apps/app/scripts/ios-sim.sh` builds it and starts it on a simulator, with no Apple
   account; `pnpm --filter @sepia/api local-stack` is a throwaway API for it. Store builds are set up in `apps/app/eas.json` and
   have not been made yet. For a hosted service, new settings, all optional: `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256`,

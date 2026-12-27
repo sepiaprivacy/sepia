@@ -69,7 +69,7 @@ broker's address. Deleted accounts have no login row, so they never appear. Nobo
 Segments (`selectSegment`):
 
 - `all_opted_in`: everyone above.
-- `free_not_upgraded`: of those, accounts without a paid plan (their own, or a Family owner's that covers them).
+- `free_not_upgraded`: of those, accounts without a paid plan (their own, or a place on a household owner's).
   While `BILLING_MODE=beta` everyone counts as paid, so this segment is **empty**; `MARKETING_BETA_FREE_SEGMENT=1`
   (testing only) counts accounts without a bought plan as free.
 

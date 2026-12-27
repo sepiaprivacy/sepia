@@ -4,7 +4,7 @@
 // here states what a law requires as a fact: until counsel signs the law table (lib/legal.ts COUNSEL_REVIEWED) the
 // answers say what the letters ask for and that the citations are unreviewed.
 import { LAWS, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS } from '@sepia/core'
-import { LIMITS, optOutsSoon, packetSoon } from '@sepia/brand'
+import { LIMITS, optOutsSoon, packetSoon, PRICE_LINE } from '@sepia/brand'
 import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from './audit'
 import { COUNSEL_REVIEWED } from './legal'
 import { coverage } from './registry'
@@ -39,8 +39,8 @@ export const faq = [
     a: `No. Sepia does not collect either and the agent will not send one. When a broker asks for an ID, Sepia answers with a fixed letter that refuses and asks the broker to verify you against what it already holds. Your birth date is different: it is optional. It helps tell you apart from people with your name, and it goes to a people-search site only when that site’s search or opt-out form calls for it, at the precision the site needs (the year alone when the year will do). The AI model that fills that form sees it too.${optOutsSoon() ? ' The hosted service does not send those opt-outs yet.' : ''}`,
   },
   {
-    q: 'What about my family?',
-    a: 'Sepia Family covers up to four people in one household, each with their own profile, letters and private mailbox. Every adult signs their own authorization. A parent or guardian signs for a child.',
+    q: 'Can one plan cover more than me?',
+    a: `Yes. ${PRICE_LINE} Each person has their own profile, letters and private mailbox. Every adult signs their own authorization. A parent or guardian signs for a child.`,
   },
   {
     q: 'How long does it take?',

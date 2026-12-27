@@ -244,7 +244,7 @@ does not start with the settings below, so it could not be rolled back to.
    setting that is missing or unsafe stops the API: `dc logs api` names it. Fix `.env` and run `./deploy.sh`.
 6. **Look:** `https://api.<domain>/api/waitlist/status` says `{"open":true,"plans":"code"}`. Sign up with an address that
    has no account. `ops status` still says ON HOLD.
-7. **Codes:** `dc exec -T api pnpm -s --filter @sepia/api codes create --plan sepia --uses 10 --days 90 --label friends`.
+7. **Codes:** `dc exec -T api pnpm -s --filter @sepia/api codes create --people 1 --uses 10 --days 90 --label friends`.
    It prints the code and a link, once ([billing.md](billing.md#access-codes)). **A code's days run while letters are
    held**: 90 days used during a 60-day hold leave 30 days of removal. Give enough days to cover the hold, or hand codes
    out when letters are about to start.

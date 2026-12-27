@@ -100,8 +100,8 @@ that cannot be delivered, the request goes back to waiting with its deadline int
 the broker), so it still ends at the complaint. An outage on our side (`unavailable`) is never counted against the
 broker. It is tried again after 15 minutes, an hour, four hours and then once a day, no other browser job starts
 for that customer meanwhile, and after eight in a row the operator's report says so. A profile over its spend cap
-(`SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD`), or whose household is at the limit a Family plan shares
-(`SPEND_CAP_HOUSEHOLD_…`), gets no browser jobs until there is room again. A form speaks in the
+(`SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD`), or whose plan is at the limit its people share
+(`SPEND_CAP_ADDED_…`), gets no browser jobs until there is room again. A form speaks in the
 same voice as the letters for that reference (`core.formVoice`). A form has no
 letter to thread a reply on, so mail that answers one is matched by the reference typed into the form, or by the
 sender's own domain plus a form this customer sent that broker (`packages/agent/src/form-mail.ts`). The model that
@@ -296,7 +296,8 @@ and keys change.
   *dependent* (a child, or an adult managed with their consent) is a profile with no login, managed by a household
   owner or admin. Domain tables are keyed by the profile id.
 - **Households:** they group up to `seats` profiles under one plan. `plan` and `seats` follow the owner's entitlement
-  (Sepia Family: 4 seats); every active member and dependent is covered by the owner's Family plan (docs/billing.md).
+  (1 to 5 people, by the product that was bought); the owner and then the members in the order they were added are
+  covered, as far as the seats go (docs/billing.md).
   Adults join only by invite and keep their own data private: owners see only their progress totals.
 - **The single check:** `apps/api/src/tenancy.ts` resolves the profile each request acts on, from the session plus an
   optional `X-Sepia-Profile` header. It allows only your own profile or a dependent you manage; anything else gets
