@@ -4,6 +4,7 @@ import { AuthShell } from '../../src/auth/AuthShell'
 import { isSafePath, memory } from '../../src/auth/memory'
 import { useSession } from '../../src/auth/session'
 import { Button, Loading } from '../../src/components/ui'
+import { OnPaper } from '../../src/ink/Frame'
 
 /**
  * Where a sign-in that began in this browser lands (a link, or Google): it already holds the session cookie. Then on
@@ -39,8 +40,12 @@ export default function AuthCallback() {
 
   if (failed) {
     return (
-      <AuthShell shape="ring" title={tooMany ? 'Too many new accounts from this network today.' : 'You are not signed in yet.'} lead={failed} footer={<Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => router.replace('/sign-in')} />} />
+      <AuthShell scene={tooMany ? { kind: 'globe' } : undefined} shape="torn" title={tooMany ? 'Too many new accounts' : 'You are not'} quiet={tooMany ? 'from this network today.' : 'signed in yet.'} lead={failed} footer={<Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => router.replace('/sign-in')} />} />
     )
   }
-  return <Loading label="Signing you in" />
+  return (
+    <OnPaper>
+      <Loading label="Signing you in" />
+    </OnPaper>
+  )
 }

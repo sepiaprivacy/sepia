@@ -6,8 +6,7 @@ import { CodeInput } from '../billing/CodeField'
 import { Disclosure } from '../components/Disclosure'
 import { Button, Checkbox, Field } from '../components/ui'
 import { Text } from '../components/Text'
-import { Buttons, Lead } from '../ink/Frame'
-import { MADE_UP } from '../ink/read'
+import { Buttons, Lead, OnPaper } from '../ink/Frame'
 import type { Scene } from '../ink/scene'
 import { useBack } from '../lib/back'
 import { config } from '../lib/config'
@@ -27,12 +26,23 @@ const validEmail = (s: string) => AddEmailInput.safeParse({ address: s.trim() })
 /** The site's globe, on the first page after it. */
 const GLOBE: Scene = { kind: 'globe' }
 
+type AuthFormProps = { mode: 'register' | 'signIn'; next?: string | null; onSwitchMode?: () => void; title: string; /** The heading's second line. */ quiet?: string; lead: string; /** Under the form: what else must be known before signing in here. */ note?: ReactNode; scene?: Scene; /** Sign-up only: offer to enter an access code. `open`: show the field at once. */ code?: { value: string; onChange: (v: string) => void; open: boolean } }
+
 /**
  * Email magic link (and Google when configured), for both /register and /sign-in. Better Auth creates the account
  * on first sign-in, so the two differ only in copy. Draws its own frame (AuthShell), so that the heading says what to
  * do next once the link is on its way.
  */
-export function AuthForm({ mode, next, onSwitchMode, title, quiet, lead, note, scene = GLOBE, code }: { mode: 'register' | 'signIn'; next?: string | null; onSwitchMode?: () => void; title: string; /** The heading's second line. */ quiet?: string; lead: string; /** Under the form: what else must be known before signing in here. */ note?: ReactNode; scene?: Scene; /** Sign-up only: offer to enter an access code. `open`: show the field at once. */ code?: { value: string; onChange: (v: string) => void; open: boolean } }) {
+export function AuthForm(props: AuthFormProps) {
+  // Around the form and not only in its frame: it takes colours of its own from the theme.
+  return (
+    <OnPaper>
+      <Form {...props} />
+    </OnPaper>
+  )
+}
+
+function Form({ mode, next, onSwitchMode, title, quiet, lead, note, scene = GLOBE, code }: AuthFormProps) {
   const { c } = useTheme()
   const session = useSession()
   const [email, setEmail] = useDraft('sign-in-email')
@@ -118,7 +128,7 @@ export function AuthForm({ mode, next, onSwitchMode, title, quiet, lead, note, s
   }
 
   return (
-    <AuthShell title={title} quiet={quiet} lead={lead} scene={scene} read={{ label: MADE_UP }} ink="low" folds>
+    <AuthShell title={title} quiet={quiet} lead={lead} scene={scene} ink="low" folds>
       {session.signInWithGoogle ? (
         <>
           <Pressable
@@ -183,7 +193,12 @@ export function AuthForm({ mode, next, onSwitchMode, title, quiet, lead, note, s
         <Button label={mode === 'register' ? 'Create my account' : 'Email me a sign-in link'} size="lg" loading={busy === 'email'} onPress={() => void send()} />
         {code && !codeOpen ? <Button label="I have a code" size="lg" variant="secondary" onPress={() => setCodeOpen(true)} /> : null}
       </Buttons>
-      <View style={{ alignItems: 'center' }}>
+      <View style={{ alignItems: 'center', gap: space.sm }}>
+        {mode === 'register' ? (
+          <Text variant="caption" tone="muted" center>
+            Never sends your ID. You approve before anything goes out.
+          </Text>
+        ) : null}
         {mode === 'register' ? (
           <Text variant="caption" tone="muted" center>
             By continuing you agree to the{' '}

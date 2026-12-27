@@ -1,11 +1,14 @@
-import { memo, useDeferredValue, useMemo, useState } from 'react'
+import { memo, startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { View } from 'react-native'
 import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated'
 import Svg, { Path } from 'react-native-svg'
 import { color } from '@sepia/brand'
 import { Text } from '../components/Text'
 import { isGlobe, wallOf, type Panel, type Scene } from './scene'
-import { globeInk, nearness, wallRows, type Ink, type Run } from './still'
+import { globeInk, nearness, TENTHS, wallRows, type Ink, type Run } from './still'
+
+/** How long a company stays bright under its line once its letter has gone (stage.ts). */
+const FRESH_MS = 4000
 
 export interface ArtProps {
   scene: Scene
@@ -29,7 +32,7 @@ export const InkArt = memo(function InkArt({ scene, wide, foot, aside }: ArtProp
   const panel = useMemo<Panel | null>(() => (w && h ? { w, h, wide, foot, aside } : null), [w, h, wide, foot, aside])
   const shown = useDeferredValue(scene)
   // One picture stays while its own words change (a name being typed); another one fades in over it.
-  const id = shown.kind === 'line' ? `line ${nearness(shown.text)}` : shown.kind === 'large' ? `large ${shown.fine ? '' : shown.lines.join()}` : shown.kind === 'shape' ? shown.shape : shown.kind === 'map' ? shown.place : shown.kind
+  const id = shown.kind === 'line' ? `line ${nearness(shown.text)} ${!!shown.alone}` : shown.kind === 'large' ? `large ${shown.fine ? '' : shown.lines.join()}` : shown.kind === 'shape' ? shown.shape : shown.kind === 'map' ? shown.place : shown.kind
   return (
     <View
       aria-hidden
@@ -37,7 +40,8 @@ export const InkArt = memo(function InkArt({ scene, wide, foot, aside }: ArtProp
       importantForAccessibility="no-hide-descendants"
       onLayout={(e) => {
         const { width, height } = e.nativeEvent.layout
-        setSize((s) => (s && Math.abs(s.w - width) < 1 && Math.abs(s.h - height) < 1 ? s : { w: width, h: height }))
+        // The first picture too is worked out after the page stands and can be used.
+        startTransition(() => setSize((s) => (s && Math.abs(s.w - width) < 1 && Math.abs(s.h - height) < 1 ? s : { w: width, h: height })))
       }}
       style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, overflow: 'hidden', pointerEvents: 'none' }}
     >
@@ -52,7 +56,7 @@ export const InkArt = memo(function InkArt({ scene, wide, foot, aside }: ArtProp
 
 const Inks = memo(function Inks({ inks, panel }: { inks: Ink[]; panel: Panel }) {
   return (
-    <Svg width={panel.w} height={panel.h} style={{ position: 'absolute', top: 0, left: 0 }}>
+    <Svg width={panel.w} height={panel.h} viewBox={`0 0 ${panel.w * TENTHS} ${panel.h * TENTHS}`} style={{ position: 'absolute', top: 0, left: 0 }}>
       {inks.map((ink, i) => (
         <Path key={i} d={ink.d} fill={ink.accent ? color.sepiaOnInk : color.onInk} fillOpacity={ink.opacity} />
       ))}
@@ -60,10 +64,29 @@ const Inks = memo(function Inks({ inks, panel }: { inks: Ink[]; panel: Panel }) 
   )
 })
 
+/** Companies whose letter went since this picture was last asked for: bright for a few seconds, then dim like the others. */
+function useFresh(struck: readonly string[]): ReadonlySet<string> {
+  const reduced = useReducedMotion()
+  const seen = useRef(new Set<string>())
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(() => new Set(reduced ? [] : struck))
+  const key = struck.join('|')
+  useEffect(() => {
+    const now = struck.filter((n) => !seen.current.has(n))
+    now.forEach((n) => seen.current.add(n))
+    if (!now.length || reduced) return
+    setFresh((f) => new Set([...f, ...now]))
+    // Not taken back when another one follows: each has its own few seconds.
+    setTimeout(() => setFresh((f) => new Set([...f].filter((n) => !now.includes(n)))), FRESH_MS)
+  }, [key, reduced])
+  return fresh
+}
+const NONE: readonly string[] = []
+
 /** The line somebody writes into is a layer of its own: a key press draws that line again and nothing else. */
 function Globe({ scene, panel, near }: { scene: Scene; panel: Panel; near: number }) {
   const key = scene.kind === 'companies' ? JSON.stringify(scene) : `${scene.kind} ${near}`
-  const others = useMemo(() => globeInk(scene, panel, 'others'), [key, panel])
+  const fresh = useFresh(scene.kind === 'companies' ? scene.struck : NONE)
+  const others = useMemo(() => globeInk(scene, panel, 'others', fresh), [key, panel, fresh])
   const text = scene.kind === 'line' ? scene.text : ''
   const mine = useMemo(() => globeInk(scene, panel, 'name'), [key, text, panel])
   return (
@@ -75,12 +98,22 @@ function Globe({ scene, panel, near }: { scene: Scene; panel: Panel; near: numbe
 }
 
 function Wall({ scene, panel }: { scene: Scene; panel: Panel }) {
-  const { rows, cell } = useMemo(() => {
+  const { rows, cell, dot } = useMemo(() => {
     const wall = wallOf(scene, panel)
-    return { rows: wall ? wallRows(wall) : [], cell: wall?.cell ?? 1 }
+    return { rows: wall ? wallRows(wall) : [], cell: wall?.cell ?? 1, dot: wall?.dot }
   }, [scene, panel])
-  return rows.map((runs, r) => <Row key={r} runs={runs} cell={cell} />)
+  return (
+    <>
+      {rows.map((runs, r) => (
+        <Row key={r} runs={runs} cell={cell} />
+      ))}
+      {dot ? <View style={{ position: 'absolute', left: dot.x - 5, top: dot.y - 5, width: 10, height: 10, borderRadius: 5, backgroundColor: color.sepiaOnInk }} /> : null}
+    </>
+  )
 }
+
+/** The rare character of a wall in the accent, as faint as on the site. */
+const ACCENT = `${color.sepiaOnInk}99`
 
 const Row = memo(
   function Row({ runs, cell }: { runs: Run[]; cell: number }) {
@@ -90,12 +123,12 @@ const Row = memo(
     return (
       <Text variant="mono" maxFontSizeMultiplier={1} allowFontScaling={false} numberOfLines={1} ellipsizeMode="clip" style={[type, { width: 4000, height: cell, whiteSpace: 'pre' } as object]}>
         {runs.map((run, i) => (
-          <Text key={i} variant="mono" allowFontScaling={false} color={`rgba(241,238,231,${run.opacity})`} style={[type, run.opacity > 0.5 ? { fontWeight: '500' } : null]}>
+          <Text key={i} variant="mono" allowFontScaling={false} color={run.accent ? ACCENT : `rgba(241,238,231,${run.opacity})`} style={[type, run.opacity > 0.7 ? { fontWeight: '500' } : null]}>
             {run.text}
           </Text>
         ))}
       </Text>
     )
   },
-  (a, b) => a.cell === b.cell && a.runs.length === b.runs.length && a.runs.every((x, i) => x.text === b.runs[i]!.text && x.opacity === b.runs[i]!.opacity),
+  (a, b) => a.cell === b.cell && a.runs.length === b.runs.length && a.runs.every((x, i) => x.text === b.runs[i]!.text && x.opacity === b.runs[i]!.opacity && x.accent === b.runs[i]!.accent),
 )

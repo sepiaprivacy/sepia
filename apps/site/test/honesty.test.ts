@@ -392,7 +392,7 @@ describe('claims the product cannot keep are not made anywhere', () => {
     })
 
     it('an old waitlist link in the app ends on our own page, not on a list of routes', () => {
-      expect(read('apps/app/app/+not-found.tsx')).toContain("This page isn't here.")
+      expect(read('apps/app/app/+not-found.tsx')).toContain('title="This page" quiet="isn\'t here."')
       const { plugins } = JSON.parse(read('apps/app/app.json')).expo as { plugins: (string | [string, Record<string, unknown>])[] }
       expect(plugins.find((p) => p[0] === 'expo-router')).toEqual(['expo-router', { sitemap: false }])
     })

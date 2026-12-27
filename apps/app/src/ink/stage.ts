@@ -14,6 +14,8 @@ const COLORS = [color.onInk, color.onInk, color.sepiaOnInk, color.onInk]
 /** How long the picture keeps moving by itself after the last change. */
 const AWAKE_MS = 40_000
 const MIX_MS = 700
+/** How long a company stays bright under its line once its letter has gone. */
+export const FRESH_MS = 4000
 
 class Sheet {
   private canvas = document.createElement('canvas')
@@ -32,7 +34,7 @@ class Sheet {
   }
   /** Each character is set once, the first time it is asked for: plain and in the caret's colour. */
   stamp(g: CanvasRenderingContext2D, ch: string, kind: Kind, x: number, y: number, k = 1) {
-    const key = kind === CARET ? `c${ch}` : ch
+    const key = kind === CARET ? `accent ${ch}` : ch
     let i = this.at.get(key)
     if (i === undefined) {
       i = this.at.size
@@ -62,6 +64,8 @@ export class Stage {
   private records: Globe | null = null
   private companies: Globe | null = null
   private bright = ''
+  /** When each company was first seen struck through. */
+  private gone = new Map<string, number>()
   private from: Wall | null = null
   private to: Wall | null = null
   private mixAt = 0
@@ -81,8 +85,8 @@ export class Stage {
   constructor() {
     const b = Stage.before
     if (b) {
-      const { now, time, panel, dpr, sheets, records, companies, bright, to } = b
-      Object.assign(this, { now: now && { ...now }, time, panel, dpr, sheets, records, companies, bright, to })
+      const { now, time, panel, dpr, sheets, records, companies, bright, gone, to } = b
+      Object.assign(this, { now: now && { ...now }, time, panel, dpr, sheets, records, companies, bright, gone, to })
     }
     Stage.before = this
   }
@@ -133,6 +137,7 @@ export class Stage {
   show(scene: Scene) {
     this.scene = scene
     this.stale = true
+    if (scene.kind === 'companies') for (const n of scene.struck) if (!this.gone.has(n)) this.gone.set(n, performance.now())
     this.wake()
   }
   /** The type has loaded: what was set before that is set again. */
@@ -205,16 +210,16 @@ export class Stage {
         this.from = this.to
         this.to = next
         this.mixAt = at
-      } else if (next && this.to) Object.assign(this.to, { bright: next.bright, dim: next.dim })
+      } else if (next && this.to) Object.assign(this.to, { bright: next.bright, dim: next.dim, flicker: next.flicker })
     }
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.clearRect(0, 0, g.canvas.width, g.canvas.height)
-    if (now.records > 0.02) this.globe((this.records ??= recordGlobe(p)), now.records)
+    if (now.records > 0.02) this.globe((this.records ??= recordGlobe(p)), now.records, at)
     if (now.companies > 0.02) {
       const bright = this.scene.kind === 'companies' ? this.scene.bright.map(plain).join('|') : this.bright
       if (!this.companies || bright !== this.bright) this.companies = companyGlobe(p, this.scene.kind === 'companies' ? this.scene.bright : [])
       this.bright = bright
-      this.globe(this.companies, now.companies)
+      this.globe(this.companies, now.companies, at)
     }
     if (now.wall > 0.02 && this.to) {
       const mix = this.from && !this.still ? Math.min(1, (at - this.mixAt) / MIX_MS) : 1
@@ -226,7 +231,7 @@ export class Stage {
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.globalAlpha = 1
   }
-  private globe(globe: Globe, seen: number) {
+  private globe(globe: Globe, seen: number, at: number) {
     const { scene, panel: p, dpr } = this
     const g = this.g!
     const now = this.now!
@@ -236,25 +241,30 @@ export class Stage {
     const sheet = this.sheet(big ? size * 3 : size)
     const k = big ? now.zoom / 3 : now.zoom
     const cut = seen > 0.98 ? 1.01 : seen
-    if (now.zoom < 1.4) this.dots(cut)
+    const alone = scene.kind === 'line' && !!scene.alone
+    if (now.zoom < 1.4 && !alone) this.dots(cut)
     const text = scene.kind === 'line' && drawable(scene.text) ? scene.text : ''
     const struck = scene.kind === 'companies' ? new Set(scene.bright.flatMap((n, i) => (scene.struck.includes(n) ? [i] : []))) : undefined
+    const fresh = scene.kind === 'companies' && !this.still ? new Set(scene.bright.flatMap((n, i) => (at - (this.gone.get(n) ?? -FRESH_MS) < FRESH_MS ? [i] : []))) : undefined
     const put = (ch: string, x: number, y: number, a: number, kind: Kind, rx: number, ry: number, ux: number, uy: number, order: number) => {
       if (order > cut) return
       g.globalAlpha = a
       g.setTransform(rx, -ry, -ux, uy, x * dpr, y * dpr)
-      if (ch !== ' ') sheet.stamp(g, ch, kind === BRIGHT ? BRIGHT : kind === CARET ? CARET : 0, 0, 0, k)
+      // The line runs behind the letters: over them it turned one letter into another.
       if (kind === STRUCK) {
         const w = size * 0.66 * now.zoom * dpr
-        g.globalAlpha = Math.max(0.35, a)
+        g.globalAlpha = Math.max(0.6, a)
         g.fillStyle = color.sepiaOnInk
-        g.fillRect(-w / 2 - 0.5, -0.9 * dpr, w + 1, 1.7 * dpr)
+        g.fillRect(-w / 2 - 0.5, -dpr, w + 1, 2 * dpr)
+        g.globalAlpha = a
       }
+      if (ch !== ' ') sheet.stamp(g, ch, kind === BRIGHT ? BRIGHT : kind === CARET ? CARET : 0, 0, 0, k)
     }
-    const caret = this.still || this.pace < 0.5 || Math.floor(this.time * 1.7) % 2 === 0
-    drawGlobe(globe, p, { ...now, t: this.time, text, caret, struck, hole: scene.kind === 'line' && !text && scene.text ? 16 : undefined }, put)
+    // Seen for most of its turn, and never away for longer than a third of a second.
+    const caret = this.still || this.pace < 0.5 || (at / 1000) % 1.1 < 0.77
+    drawGlobe(globe, p, { ...now, t: this.time, text, caret, alone, struck, fresh, hole: scene.kind === 'line' && !text && scene.text ? 16 : undefined }, put)
     const ring = Math.min(1, Math.max(0, 1 - (now.zoom - 1) / 0.35)) * Math.min(1, seen)
-    if (!globe.slow && ring > 0.02) drawOrbit(p, { ...now, t: this.time }, (ch, x, y, a, ...rest) => put(ch, x, y, a * ring, ...rest))
+    if (!globe.sways && !alone && ring > 0.02) drawOrbit(p, { ...now, t: this.time }, (ch, x, y, a, ...rest) => put(ch, x, y, a * ring, ...rest))
   }
   /** Bare latitudes behind the lines, as on the site. */
   private dots(seen: number) {
@@ -281,17 +291,24 @@ export class Stage {
     const g = this.g!
     const { dpr } = this
     const sheet = this.sheet(w.cell * (w.cell < 9 ? 1.04 : 0.87))
+    const beat = this.still ? 0 : Math.floor(this.time * 3)
     g.setTransform(1, 0, 0, 1, 0, 0)
     for (let r = 0; r < w.rows; r++) {
       const shift = r * 13 + (this.still ? 0 : Math.floor(this.time * (((r * 7919) % 5) - 2) * 0.7))
       for (let c = 0; c < w.cols; c++) {
         const i = r * w.cols + c
         if (!keep(hash(c, r))) continue
-        const { ch, a } = cellOf(w, i, shift)
+        const { ch, a, accent } = cellOf(w, i, shift, beat)
         if (ch === ' ' || a < 0.02) continue
         g.globalAlpha = a
-        sheet.stamp(g, ch, 0, (c + 0.5) * w.cell * dpr, (r + 0.5) * w.cell * dpr)
+        sheet.stamp(g, ch, accent ? CARET : 0, (c + 0.5) * w.cell * dpr, (r + 0.5) * w.cell * dpr)
       }
     }
+    if (!w.dot || !keep(0.5)) return
+    g.globalAlpha = 1
+    g.fillStyle = color.sepiaOnInk
+    g.beginPath()
+    g.arc(w.dot.x * dpr, w.dot.y * dpr, 5 * dpr, 0, Math.PI * 2)
+    g.fill()
   }
 }

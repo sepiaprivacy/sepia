@@ -8,6 +8,7 @@ import { cleanCode, memory, parseIntent, parsePeople, type Intent } from '../src
 import { COVERAGE_LABEL } from '../src/data/brokerFacts'
 import { AUDIT_SITES } from '../src/data/fieldSites'
 import { Loading } from '../src/components/ui'
+import { OnPaper } from '../src/ink/Frame'
 import { usePlansStand, useWaitlistClosed, WaitlistLetter } from '../src/waitlist'
 
 const COPY: Record<Intent | 'default', { title: string; quiet: string; lead: string }> = {
@@ -65,10 +66,15 @@ export default function Register() {
     })()
     // Once, for the address this page was opened with.
   }, [])
-  if (!read) return <Loading />
+  const wait = (
+    <OnPaper>
+      <Loading />
+    </OnPaper>
+  )
+  if (!read) return wait
   // Signed in already: the code waits in the field on Your plan. It is used when they press the button, not by a link.
   if (redirect) return code ? <Redirect href="/plan" /> : redirect
-  if (waitlist === null) return <Loading />
+  if (waitlist === null) return wait
   const toSignIn = () => {
     // A code typed or brought here goes along: after signing in it waits on Your plan.
     if (code.trim()) void memory.setCode({ code, use: false })

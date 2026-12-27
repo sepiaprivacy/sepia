@@ -9,7 +9,7 @@ import { haptics } from '../../lib/haptics'
 import { NATIVE } from '../../lib/platform'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
-import { Cta, Headline, Lead, Opening, Reveal, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -57,17 +57,24 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
     <Step
       // While it searches, a lens; then the number of sites that came out of it. Both are made of the name that was searched.
       scene={done && hits ? { kind: 'large', lines: [String(hits)], words } : { kind: 'shape', shape: 'lens', words }}
-      read={d?.scan ? { label: 'Sites in this search', value: String(d.scan.sitesTotal), state: running ? 'Searching' : done ? 'Audit done' : undefined } : undefined}
+      // Beside the big number, what that number is.
+      read={
+        !d?.scan
+          ? undefined
+          : done && hits
+            ? { label: `Sites that may list ${who.dep ? who.first : 'you'}`, value: `${String(hits)} of ${String(searched.length)}`, state: 'Audit done', quiet: true }
+            : { label: 'Sites in this search', value: String(d.scan.sitesTotal), state: running ? 'Searching' : 'Audit done' }
+      }
       footer={
         ctl.auditOnly ? (
           <Cta label="Open the full report" onPress={onAuditOnly} />
         ) : noOffer ? (
           <Cta label="Open my dashboard" onPress={onAuditOnly} />
         ) : (
-          <>
+          <Pair>
             <Cta label={hits ? 'Have Sepia remove them' : 'Set up removal'} onPress={ctl.next} />
             <SecondaryCta label="Keep the free audit for now" onPress={onAuditOnly} />
-          </>
+          </Pair>
         )
       }
     >

@@ -34,6 +34,8 @@ const OwnText = forwardRef<Handle, TextInputProps>(function OwnText({ value = ''
       maxFontSizeMultiplier={maxTextScale}
       selectionColor={c.brand}
       cursorColor={c.brand}
+      // The keyboard belongs to the page it writes on, also where a page keeps to paper whatever the phone asks.
+      keyboardAppearance={c.scheme}
       {...rest}
       onFocus={(e) => {
         onFocus?.(e)

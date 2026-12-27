@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { Pressable, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import Animated, { FadeIn, useReducedMotion } from 'react-native-reanimated'
 import { Button, type ButtonProps } from '../components/ui'
+import { PairedContext, usePaired } from '../ink/Frame'
+import { Fade } from '../components/Fade'
 import { fullLines, Text } from '../components/Text'
 import { haptics } from '../lib/haptics'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
@@ -12,11 +13,16 @@ import { space } from '../theme/tokens'
 export { Frame as Step, Headline, Lead, Opening } from '../ink/Frame'
 
 export function Cta(props: ButtonProps) {
-  return <Button size="lg" {...props} />
+  return <Button size="lg" style={usePaired()} {...props} />
 }
 
 export function SecondaryCta({ label, onPress }: { label: string; onPress: () => void }) {
-  return <Button size="lg" variant="secondary" label={label} onPress={onPress} />
+  return <Button size="lg" variant="secondary" label={label} onPress={onPress} style={usePaired()} />
+}
+
+/** Two buttons side by side. Where the page is narrow they share its width, so that they stay on one line or fill two. */
+export function Pair({ children }: { children: ReactNode }) {
+  return <PairedContext.Provider value>{children}</PairedContext.Provider>
 }
 
 /** What stands above a button and must be read with it: small, centred, a line of its own. */
@@ -115,6 +121,9 @@ export function Fact({ k, children }: { k: string; children: ReactNode }) {
 
 /** Fades lines in one after another: opacity only, no movement. */
 export function Reveal({ delay, children }: { delay: number; children: ReactNode }) {
-  const reduced = useReducedMotion()
-  return <Animated.View entering={reduced ? FadeIn.duration(1) : FadeIn.delay(delay).duration(400)}>{children}</Animated.View>
+  return (
+    <Fade delay={delay} duration={400}>
+      {children}
+    </Fade>
+  )
 }

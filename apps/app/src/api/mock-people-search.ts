@@ -14,15 +14,15 @@ const DAY = 24 * HOUR
 
 const SITES: { siteId: string; name: string; domain: string; searchable: boolean; manual: boolean }[] = [
   { siteId: 'spokeo', name: 'Spokeo', domain: 'spokeo.com', searchable: true, manual: false },
+  { siteId: 'mylife', name: 'MyLife', domain: 'mylife.com', searchable: true, manual: false },
   { siteId: 'searchpeoplefree', name: 'SearchPeopleFree', domain: 'searchpeoplefree.com', searchable: true, manual: false },
   { siteId: 'checkpeople', name: 'CheckPeople', domain: 'checkpeople.com', searchable: true, manual: false },
-  { siteId: 'advancedbackgroundchecks', name: 'AdvancedBackgroundChecks', domain: 'advancedbackgroundchecks.com', searchable: true, manual: false },
+  { siteId: 'advancedbackgroundchecks', name: 'AdvancedBackgroundChecks', domain: 'advancedbackgroundchecks.com', searchable: false, manual: false },
   { siteId: 'peoplesearchnow', name: 'PeopleSearchNow', domain: 'peoplesearchnow.com', searchable: true, manual: false },
   { siteId: 'usphonebook', name: 'US Phone Book', domain: 'usphonebook.com', searchable: true, manual: false },
   { siteId: '411', name: '411.com', domain: '411.com', searchable: true, manual: true },
   { siteId: 'whitepages', name: 'Whitepages', domain: 'whitepages.com', searchable: false, manual: true },
   { siteId: 'beenverified', name: 'BeenVerified', domain: 'beenverified.com', searchable: false, manual: false },
-  { siteId: 'mylife', name: 'MyLife', domain: 'mylife.com', searchable: false, manual: false },
 ]
 
 /** As in the catalog (packages/broker-data): MyLife's opt-out will not go through without a birth year. */

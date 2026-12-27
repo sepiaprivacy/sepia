@@ -12,7 +12,8 @@ export default function Goodbye() {
   return (
     <AuthShell
       shape="ring"
-      title={config.mode === 'self' ? 'Everything is erased.' : 'Your account is deleted.'}
+      title={config.mode === 'self' ? 'Everything' : 'Your account'}
+      quiet={config.mode === 'self' ? 'is erased.' : 'is deleted.'}
       lead={
         config.mode === 'self' ? (
           // No hosted mailbox and no backups of ours: only what the erase does on this machine.

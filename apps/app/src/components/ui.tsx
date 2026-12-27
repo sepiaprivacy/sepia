@@ -8,7 +8,7 @@ import { dayLabel, GROUPS, shortDate, time } from '../lib/format'
 import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
-import { fonts, radius, space, type } from '../theme/tokens'
+import { faceOf, fonts, radius, space, type } from '../theme/tokens'
 import { Text } from './Text'
 import { Input } from './Input'
 
@@ -430,7 +430,7 @@ export const Field = forwardRef<ComponentRef<typeof TextInput>, TextInputProps &
         style={[
           inputType,
           {
-            fontFamily: fonts.regular,
+            fontFamily: faceOf(fonts.regular, !NATIVE),
             fontWeight: 'normal',
             color: c.ink,
             backgroundColor: c.bg,

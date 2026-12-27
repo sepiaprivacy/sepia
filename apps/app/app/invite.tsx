@@ -10,6 +10,7 @@ import { memory } from '../src/auth/memory'
 import { useSession } from '../src/auth/session'
 import { Text } from '../src/components/Text'
 import { Button, Loading, Notice } from '../src/components/ui'
+import { OnPaper } from '../src/ink/Frame'
 import { familiesEnabled } from '../src/lib/config'
 import { haptics } from '../src/lib/haptics'
 import { useProfile } from '../src/profile/ProfileProvider'
@@ -47,11 +48,17 @@ export default function Invite() {
   })
 
   if (!familiesEnabled) return <Redirect href="/" />
-  if (session.status === 'loading') return <Loading />
+  if (session.status === 'loading') {
+    return (
+      <OnPaper>
+        <Loading />
+      </OnPaper>
+    )
+  }
 
   if (!valid) {
     return (
-      <AuthShell shape="ring" title="This invite link is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one." footer={<Button label="Open Sepia Privacy" size="lg" onPress={() => router.replace('/')} />} />
+      <AuthShell shape="torn" title="This invite link" quiet="is incomplete." lead="Open the link from the invite email again, or ask the person who invited you to send a new one." footer={<Button label="Open Sepia Privacy" size="lg" onPress={() => router.replace('/')} />} />
     )
   }
 
@@ -59,7 +66,8 @@ export default function Invite() {
   if (session.status === 'signedOut' && closed && mode === 'register') {
     return (
       <AuthShell
-        title="This invite has to wait."
+        title="This invite"
+        quiet="has to wait."
         lead="Sepia Privacy isn't open to new accounts yet, so this invite can't be accepted today. We plan to open in early 2027. Join the waitlist and we plan to email you once when sign-ups open; then ask for a fresh invite."
         footer={
           <>
@@ -91,7 +99,8 @@ export default function Invite() {
   const already = error instanceof ApiError && error.status === 409
   return (
     <AuthShell
-      title="Join the household?"
+      title="Join"
+      quiet="the household?"
       lead={`You're signed in as ${session.email}. Accept to join the household that invited you. Its plan then covers you.`}
       footer={
         <>

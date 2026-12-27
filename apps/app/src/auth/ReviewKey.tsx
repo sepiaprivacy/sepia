@@ -25,7 +25,8 @@ export function ReviewKey({ email, onBack }: { email: string; onBack: () => void
   }
   return (
     <AuthShell
-      title="Open the demo account."
+      title="Open"
+      quiet="the demo account."
       lead="This address belongs to a demo account with made-up data. It opens with a key instead of an emailed link."
       ink="low"
       folds

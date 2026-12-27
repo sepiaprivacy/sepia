@@ -44,7 +44,8 @@ export function LetterScreen({ ctl }: { ctl: OnboardingController }) {
     </Reveal>
   ) : null
   return (
-    <Step scene={{ kind: 'shape', shape: wide && l ? 'none' : 'page', words: 'legal' }} onInk={wide ? sheet : undefined} ink="low" footer={<Cta label="Looks good" disabled={!preview.data} onPress={ctl.next} />}>
+    // On a phone the letter is in the page, and on the ink stands the one company it goes to.
+    <Step scene={wide ? { kind: 'shape', shape: 'none', words: 'legal' } : { kind: 'companies', bright: l ? [brandName(l.broker)] : [], struck: [] }} onInk={wide ? sheet : undefined} ink="low" footer={<Cta label="Looks good" disabled={!preview.data} onPress={ctl.next} />}>
       <Opening>
         {/* The short name people know the company by; the letter itself uses the legal name. */}
         <Headline small text={l ? `Here's ${who.your} first letter,` : `${who.Your} first letter.`} quiet={l ? `to ${brandName(l.broker)}.` : undefined} />
@@ -91,6 +92,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
       ctl.next()
     },
   })
+  const [title, quiet] = approveTitle(first, who.dep ? who.first : null, q.data?.held === true)
   return (
     <Step
       scene={{ kind: 'companies', bright: batch.map((b) => brandName(b.name)), struck: [] }}
@@ -104,7 +106,7 @@ export function ApproveScreen({ ctl }: { ctl: OnboardingController }) {
         </>
       }
     >
-      <Headline small text={approveTitle(first, who.dep ? who.first : null, q.data?.held === true)} />
+      <Headline small text={title} quiet={quiet} />
       {q.data ? (
         <>
           <Facts>

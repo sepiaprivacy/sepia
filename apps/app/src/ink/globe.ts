@@ -1,7 +1,7 @@
 // The globe, one glyph at a time: the site's (apps/site/src/scripts/hero.ts), with a line that can open for a name and
 // companies that can be struck through. It says where each character stands; the caller draws it.
 
-import { companyLines, hash, LINES, NAME_LINE, ORBIT, plain, RECORDS, SEP } from './records'
+import { companyLines, hash, lineOf, LINES, NAME_LINE, orbitText, plain, RECORDS, SEP } from './records'
 import { globeRadius, latOf, lineFont, middle, PITCH, TILT, type Look, type Panel } from './scene'
 
 const [CT, ST] = [Math.cos(TILT), Math.sin(TILT)]
@@ -11,11 +11,13 @@ export interface Line {
   text: string
   /** For each character, the company it belongs to (its place in `bright`), or -1. */
   marks?: Int16Array
+  /** How many characters from its start face the reader, with their middle in front. */
+  lead: number
 }
 export interface Globe {
   lines: Line[]
-  /** Companies turn slowly, so that the bright ones stay in sight. */
-  slow: boolean
+  /** Companies only sway, so that the bright ones stay in sight for as long as somebody looks. */
+  sways: boolean
 }
 
 /** Sets each line round the globe: whole fields only, and what is left of the line goes between them. */
@@ -33,19 +35,19 @@ function lay(fields: readonly (readonly string[])[], p: Panel, bright?: readonly
     const air = n - own.join('').length
     const one = Math.floor(air / Math.max(1, own.length))
     const text = own.map((f, i) => f + '·'.padStart(Math.ceil((one + (i < air - one * own.length ? 1 : 0)) / 2), ' ').padEnd(one + (i < air - one * own.length ? 1 : 0), ' ')).join('').slice(0, n).padEnd(n, ' ')
-    if (!bright) return { n, text }
+    if (!bright) return { n, text, lead: 0 }
     const marks = new Int16Array(n).fill(-1)
     bright.forEach((name, i) => {
       // Only the line it was put on: a name can also be part of another one.
-      if (k !== 5 + Math.floor(i / 2) || !own.includes(name)) return
+      if (k !== lineOf(i) || !own.includes(name)) return
       const at = text.indexOf(name)
       if (at >= 0) marks.fill(i, at, at + name.length)
     })
-    return { n, text, marks }
+    return { n, text, marks, lead: marks.findLastIndex((m) => m >= 0) + 1 || 32 }
   })
 }
-export const recordGlobe = (p: Panel): Globe => ({ lines: lay(RECORDS, p), slow: false })
-export const companyGlobe = (p: Panel, bright: readonly string[]): Globe => ({ lines: lay(companyLines(bright), p, bright.map(plain)), slow: true })
+export const recordGlobe = (p: Panel): Globe => ({ lines: lay(RECORDS, p), sways: false })
+export const companyGlobe = (p: Panel, bright: readonly string[]): Globe => ({ lines: lay(companyLines(bright), p, bright.map(plain)), sways: true })
 
 export const PLAIN = 0
 export const BRIGHT = 1
@@ -63,10 +65,26 @@ export interface View extends Look {
   caret: boolean
   /** Characters the gap is wide when nothing is written into it by the picture itself. */
   hole?: number
+  /** Nothing but what is written: no record beside it. */
+  alone?: boolean
   /** By place in `bright`. */
   struck?: ReadonlySet<number>
+  /** Of those, the ones whose letter has only just gone: they stay bright for a moment. */
+  fresh?: ReadonlySet<number>
   /** Draw only this line, or every line but it. */
   only?: 'name' | 'others'
+}
+
+/** Under the read-out at the foot of a panel beside the page, the lines of a globe that is close fade out. */
+const veil = (p: Panel, zoom: number, y: number) => (p.wide && zoom > 1 ? 1 - Math.min(1, (zoom - 1) / 0.4) * Math.max(0, Math.min(1, (y - (p.h - 128)) / 72)) : 1)
+
+/** Between which characters the line opens: whole fields go, so that no word is cut in two, and a dot stays on either side. */
+function opening(text: string, half: number, from: number, to: number): [number, number] {
+  const n = text.length
+  const dot = (at: number) => text[((at % n) + n) % n] === '·'
+  while (from > -half && !dot(from)) from--
+  while (to < n - half && !dot(to)) to++
+  return [from, to]
 }
 
 export function drawGlobe(g: Globe, p: Panel, v: View, put: Put) {
@@ -75,14 +93,17 @@ export function drawGlobe(g: Globe, p: Panel, v: View, put: Put) {
   const cy = (p.h - p.foot) / 2 + v.low * globeRadius(p)
   const edge = 20 * v.zoom
   for (let k = 0; k < LINES; k++) {
-    const mine = !g.slow && k === NAME_LINE
-    if (v.only && (v.only === 'name') !== mine) continue
+    const mine = !g.sways && k === NAME_LINE
+    if ((v.only && (v.only === 'name') !== mine) || (v.alone && !mine)) continue
     const { n, text, marks } = g.lines[k]!
     const lat = latOf(k)
     const [cl, sl] = [Math.cos(lat), Math.sin(lat)]
-    const speed = g.slow ? 0.012 * (k % 2 ? 1 : -1) : 0.055 * (0.75 + 0.5 * Math.sin(k * 1.7)) * (k % 3 === 0 ? -0.6 : 1)
-    const turn = mine ? Math.sin(v.t * 0.22) * 0.025 : g.slow ? v.t * speed - (16 / n) * Math.PI * 2 : v.t * speed + k * 2.4
+    const speed = 0.055 * (0.75 + 0.5 * Math.sin(k * 1.7)) * (k % 3 === 0 ? -0.6 : 1)
+    const turn = mine ? Math.sin(v.t * 0.22) * 0.025 : g.sways ? Math.sin(v.t * 0.09) * (k % 2 ? 0.2 : -0.2) - (g.lines[k]!.lead / n) * Math.PI : v.t * speed + k * 2.4
     const half = Math.floor(n / 2)
+    const w = v.text.length || v.hole || 1
+    const start = -Math.floor(w / 2)
+    const [from, to] = mine && v.gap ? opening(text, half, start - 2, start + w + 1) : [0, 0]
     for (let j = 0; j < n; j++) {
       const at = mine ? ((j + half) % n) - half : j
       const th = turn + (at / n) * Math.PI * 2
@@ -97,12 +118,11 @@ export function drawGlobe(g: Globe, p: Panel, v: View, put: Put) {
       const order = hash(k * 613 + j * 7, 77)
       let ch = text[j]!
       let kind: Kind = PLAIN
-      a *= 1 - v.dim
+      a *= (1 - v.dim) * veil(p, v.zoom, y)
       if (mine && v.gap) {
-        const w = v.text.length || v.hole || 1
-        const rel = at + Math.floor(w / 2)
-        const pad = v.text || v.hole ? 2 : 6
-        if (rel >= -pad && rel < w + pad && v.gap >= order) {
+        const rel = at - start
+        if (v.alone && (rel < 0 || rel > w)) continue
+        if (at > from && at < to && v.gap >= order) {
           a = 1
           if (rel >= 0 && rel < v.text.length) {
             ch = v.text[rel]!
@@ -117,7 +137,7 @@ export function drawGlobe(g: Globe, p: Panel, v: View, put: Put) {
         const m = marks[j]!
         if (m < 0) a *= 0.5
         else if (v.struck?.has(m)) {
-          a *= 0.62
+          a = v.fresh?.has(m) ? Math.min(1, a + 0.25) : a * 0.62
           kind = STRUCK
         } else {
           a = Math.min(1, a + 0.25)
@@ -136,10 +156,12 @@ export function drawOrbit(p: Panel, v: Pick<View, 't' | 'zoom' | 'low'>, put: Pu
   const R = base * v.zoom
   const cx = middle(p)
   const cy = (p.h - p.foot) / 2 + v.low * globeRadius(p)
-  const n = Math.floor((2 * Math.PI * base) / (lineFont(p) * 0.66))
+  // The ring closes between two words: they are set a little closer or wider for it.
+  const words = orbitText((2 * Math.PI * base) / (lineFont(p) * 0.66))
+  const n = words.length
   const [ca, sa, cb, sb] = [Math.cos(1.18), Math.sin(1.18), Math.cos(0.32), Math.sin(0.32)]
   for (let j = 0; j < n; j++) {
-    const ch = ORBIT[j % ORBIT.length]!
+    const ch = words[j]!
     if (ch === ' ') continue
     const th = (j / n) * Math.PI * 2 - v.t * 0.09
     const [c, s] = [Math.cos(th), Math.sin(th)]

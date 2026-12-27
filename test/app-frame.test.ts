@@ -25,13 +25,31 @@ describe('one frame for sign-up and setup', () => {
 })
 
 describe('what stands on the ink is true', () => {
-  it('a page with made-up records says that they are', () => {
-    expect(read('ink/read.ts')).toContain("MADE_UP = 'Every record here is made up.'")
-    for (const [file, times] of [['auth/AuthForm.tsx', 1], ['onboarding/screens/Hook.tsx', 3], ['onboarding/screens/Plan.tsx', 1]] as const) expect(read(file).match(/label: [^}]*MADE_UP/g), file).toHaveLength(times)
-    expect(read('onboarding/screens/Setup.tsx')).toContain("label: 'Every other record is made up.'")
+  it('the frame itself says that records are made up, so that no page can forget to (ink.test.ts has the words)', () => {
+    const frame = read('ink/Frame.tsx')
+    expect(frame).toContain('label: read?.label ?? caption ?? undefined')
+    // On a phone under the ink, for the picture that is really shown: also while somebody types, and at large text.
+    expect(frame).toContain('const caption = tall ? captionOf(shown) : null')
+    expect(frame).toMatch(/\{caption \? \(\s*<Text [^>]*>\s*\{caption\}/)
+    // A label of a page's own takes its place only beside the person's own name, and says the same.
+    for (const f of screens) for (const label of read(f).match(/label: MADE\w+[^,}]*/g) ?? []) expect(label.trim(), f).toBe('label: MADE_UP_BUT_YOURS(who.dep)')
+    expect(read('ink/read.ts')).toContain('The other records are made up.`')
+  })
+  it('nothing that sets a measure of the page depends on how long the page is: it would never come to rest', () => {
+    const frame = read('ink/Frame.tsx')
+    for (const [use] of frame.matchAll(/\w+: \(?longer[^,}]*/g)) expect(use).toMatch(/^(borderTopColor|tabIndex): longer/)
+  })
+  it('is paper and ink also when the device asks for dark', () => {
+    expect(read('ink/Frame.tsx')).toMatch(/export function Frame\(props: FrameProps\) \{\s*return \(\s*<OnPaper>/)
+    expect(read('components/Input.tsx')).toContain('keyboardAppearance={c.scheme}')
+    // A component that draws the frame stands outside it. If it reads a colour, the paper has to be around it as well.
+    expect(read('onboarding/Flow.tsx')).toMatch(/return \(\s*\/\/[^\n]*\n\s*<OnPaper>/)
+    expect(read('auth/AuthForm.tsx')).toMatch(/export function AuthForm\(props: AuthFormProps\) \{\s*\/\/[^\n]*\n\s*return \(\s*<OnPaper>/)
+    for (const f of ['auth/callback', 'auth/open', 'email-confirmed', 'goodbye', 'invite', '+not-found', 'register', 'sign-in'].map((p) => `../app/${p}.tsx`)) expect(read(f), f).not.toContain('useTheme(')
+    for (const f of ['auth/AuthShell.tsx', 'auth/ReviewKey.tsx', 'components/UpdateApp.tsx']) expect(read(f), f).not.toContain('useTheme(')
   })
   it('its numbers come from the server or the data, never from the code', () => {
-    for (const f of screens) for (const value of read(f).match(/value: [^,}]+/g) ?? []) expect(value, f).toMatch(/^value: (searched$|String\()/)
-    expect(read('onboarding/screens/Finish.tsx')).toContain('String(LETTER_COMPANIES.length)')
+    for (const f of screens) for (const value of read(f).match(/value: [^,}]+/g) ?? []) expect(value, f).toMatch(/^value: (searched$|String\(|`\$\{String\(hits\)$)/)
+    expect(read('ink/read.ts')).toContain('String(LETTER_COUNTS[place])')
   })
 })

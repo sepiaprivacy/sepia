@@ -157,10 +157,11 @@ export function optOutNext(status: 'confirmed' | 'reappeared', s: Standing): str
   return status === 'confirmed' ? `${start}: opt-out is next` : `${start}: removing again`
 }
 
-/** The heading of the approval screen. While letters are held nothing is about to be sent. */
-export function approveTitle(first: string | null, dependent: string | null, held: boolean): string {
-  if (held) return dependent ? `Approve ${dependent}'s first letters?` : first ? `${first}, approve the first letters?` : 'Approve the first letters?'
-  return dependent ? `Ready to send ${dependent}'s first letters?` : `${first ? `${first}, ready` : 'Ready'} to send the first letters?`
+/** The heading of the approval screen, in its two lines. While letters are held nothing is about to be sent. */
+export function approveTitle(first: string | null, dependent: string | null, held: boolean): [title: string, quiet: string] {
+  if (dependent) return [held ? 'Approve' : 'Ready to send', `${dependent}'s first letters?`]
+  if (held) return first ? [`${first}, approve`, 'the first letters?'] : ['Approve', 'the first letters?']
+  return [first ? `${first}, ready` : 'Ready', 'to send the first letters?']
 }
 
 /** What the email about progress is, in Settings. An account that only has the audit gets one kind of it. */

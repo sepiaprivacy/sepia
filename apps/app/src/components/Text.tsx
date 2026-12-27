@@ -3,7 +3,7 @@ import { Dimensions, StyleSheet, Text as RNText, type TextProps, type TextStyle 
 import { NATIVE } from '../lib/platform'
 import { spoken } from '../lib/speak'
 import { useTheme } from '../theme/ThemeProvider'
-import { familyFor, KEEPS_WORDS, maxTextScale, MONO_VARIANTS, type, uncutLine, wordScale, type TypeVariant } from '../theme/tokens'
+import { faceOf, familyFor, KEEPS_WORDS, maxTextScale, MONO_VARIANTS, type, uncutLine, wordScale, type TypeVariant } from '../theme/tokens'
 
 export type Tone = 'ink' | 'muted' | 'faint' | 'accent' | 'brand' | 'danger' | 'warn' | 'inverse'
 
@@ -26,7 +26,7 @@ export function Text({ variant = 'body', tone = 'ink', color, center, mono, styl
   const isHeading = variant === 'display' || variant === 'title' || variant === 'headline'
   const flat = (StyleSheet.flatten(style) ?? {}) as TextStyle
   const weight = flat.fontWeight ?? type[variant].fontWeight
-  const fontFamily = familyFor(weight, mono ?? MONO_VARIANTS.has(variant))
+  const fontFamily = faceOf(familyFor(weight, mono ?? MONO_VARIANTS.has(variant)), !NATIVE)
   const uncut = !NATIVE ? null : { lineHeight: uncutLine(flat.fontSize ?? type[variant].fontSize, flat.lineHeight ?? type[variant].lineHeight) }
   // Drawn in capitals, spoken as words (lib/speak.ts).
   const label = NATIVE && variant === 'micro' && !rest.accessibilityLabel ? plain(rest.children) : null

@@ -28,7 +28,7 @@ describe('the screens and the stores’ rules', () => {
   it('removal is not offered in an app where it cannot be had', () => {
     const audit = read('src/onboarding/screens/Audit.tsx')
     expect(audit).toContain('const noOffer = billing.shut && billing.status?.removal === false')
-    expect(audit).toMatch(/\) : noOffer \? \(\s*<Cta label="Open my dashboard" onPress=\{onAuditOnly\} \/>\s*\) : \(\s*<>\s*<Cta label=\{hits \? 'Have Sepia remove them'/)
+    expect(audit).toMatch(/\) : noOffer \? \(\s*<Cta label="Open my dashboard" onPress=\{onAuditOnly\} \/>\s*\) : \(\s*<Pair>\s*<Cta label=\{hits \? 'Have Sepia remove them'/)
   })
 
   it('a phone’s table of plans has nothing in it that a plan bought there does not give', () => {

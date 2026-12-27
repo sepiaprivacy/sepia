@@ -6,7 +6,7 @@ import { api, ApiError, queryKeys } from '../api'
 import { useBack } from '../lib/back'
 import { familiesEnabled } from '../lib/config'
 import { Text } from '../components/Text'
-import { ProgressContext, type Progress } from '../ink/Frame'
+import { OnPaper, ProgressContext, type Progress } from '../ink/Frame'
 import { useProfile } from '../profile/ProfileProvider'
 import { space } from '../theme/tokens'
 import { placeOf } from './places'
@@ -128,14 +128,17 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
   const progress: Progress = { phases, phase: phaseOf(step), done: (index + 1) / ctl.steps.length, onBack: goBack, notice }
 
   return (
-    <SubjectContext.Provider value={subject}>
-      <ProgressContext.Provider value={progress}>
-        {/* Another step is another page: it starts at its top. */}
-        <View key={step} style={{ flex: 1 }}>
-          {screen}
-        </View>
-      </ProgressContext.Provider>
-    </SubjectContext.Provider>
+    // Around the steps and not only in their frame: they take colours of their own from the theme.
+    <OnPaper>
+      <SubjectContext.Provider value={subject}>
+        <ProgressContext.Provider value={progress}>
+          {/* Another step is another page: it starts at its top. */}
+          <View key={step} style={{ flex: 1 }}>
+            {screen}
+          </View>
+        </ProgressContext.Provider>
+      </SubjectContext.Provider>
+    </OnPaper>
   )
 }
 

@@ -12,8 +12,9 @@ import { haptics } from '../../lib/haptics'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 import { DetailsForm } from '../../profile/DetailsForm'
+import { inkName, MADE_UP_BUT_YOURS } from '../../ink/read'
 import { signatureLines } from '../../ink/scene'
-import { Cta, Headline, Lead, Opening, Reveal, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -58,7 +59,8 @@ export function EmailsScreen({ ctl }: { ctl: OnboardingController }) {
 export function DetailsScreen({ ctl, onDone }: { ctl: OnboardingController; onDone: () => void }) {
   const who = useWho(ctl.data.legalName)
   return (
-    <Step scene={{ kind: 'shape', shape: 'lens', words: { mine: ctl.data.legalName } }} ink="low">
+    // Their own line among the others: telling the two apart is what this step is for.
+    <Step scene={{ kind: 'line', text: inkName(ctl.data.legalName) }} read={{ label: MADE_UP_BUT_YOURS(who.dep) }} ink="low">
       <Opening>
         <Headline small text="Help us find" quiet={`the right ${who.dep ? who.first : 'you'}.`} />
         <Lead>{ctl.auditOnly ? 'Other people may share your name. Anything you add here helps tell your listings from theirs. It is all optional, and you can change it later.' : `Other people may share ${who.dep ? `${who.first}'s` : 'your'} name. Anything you add here helps us remove the right listings and ask you fewer questions. It's all optional, and you can change it later.`}</Lead>
@@ -94,12 +96,14 @@ export function AuthorizeScreen({ ctl }: { ctl: OnboardingController }) {
   })
   const signError = sign.error instanceof Error ? sign.error.message : null
   const { wide } = useLayout()
-  // What is typed on the line stands large on the ink, set in the words that are being signed.
-  const typed = signatureLines(signature.typed, wide)
+  // What is typed on the line stands large on the ink, set in the words that are being signed. A phone has no room for
+  // three lines of it: there the whole name stands on one, with nothing made up beside it.
+  const typed = wide ? signatureLines(signature.typed) : []
   const words = doc.data ? { text: doc.data.text } : 'legal'
+  const written = !wide && signature.typed.trim()
   return (
     <Step
-      scene={typed.length ? { kind: 'large', lines: typed, words, fine: true } : { kind: 'shape', shape: 'page', words }}
+      scene={written ? { kind: 'line', text: signature.typed.trim().replace(/\s+/g, ' ').slice(0, 60), alone: true } : typed.length ? { kind: 'large', lines: typed, words, fine: true } : { kind: 'shape', shape: 'page', words }}
       read={doc.data ? { label: typed.length ? 'Your name, in the words you are signing.' : 'The words you are signing.', quiet: true } : undefined}
       ink="low"
       footer={<Cta label={who.dep ? `Sign for ${who.first}` : 'Sign authorization'} disabled={!doc.data || !signer} loading={sign.isPending} onPress={() => signature.attempt(sign.mutate)} />}
@@ -171,15 +175,15 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
           blocked ? (
             <Cta label={blocked === 'authorize' ? 'Go to the authorization' : 'Go back to your details'} onPress={() => ctl.go(blocked)} />
           ) : slow ? (
-            <>
+            <Pair>
               <Cta label="Try again" onPress={() => void me.refetch()} />
               <SecondaryCta label="Go back" onPress={() => ctl.go(ctl.steps.includes('authorize') ? 'authorize' : 'details')} />
-            </>
+            </Pair>
           ) : undefined
         }
       >
         <View style={{ gap: space.lg }} role={blocked || slow ? undefined : 'progressbar'} accessibilityLabel={blocked || slow ? undefined : 'Creating the private mailbox'}>
-          {blocked ? <Headline small text="One step is still open." /> : slow ? <Headline small text="This is taking" quiet="longer than it should." /> : <Headline small text={`Creating ${who.your}`} quiet="private mailbox…" />}
+          {blocked ? <Headline small text="One step" quiet="is still open." /> : slow ? <Headline small text="This is taking" quiet="longer than it should." /> : <Headline small text={`Creating ${who.your}`} quiet="private mailbox…" />}
           {blocked || slow ? (
             <Lead>
               {blocked === 'authorize'
@@ -189,7 +193,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
                   : `${who.Your} mailbox is not ready yet. Nothing is lost. Try again, or go back a step.`}
             </Lead>
           ) : (
-            <View style={{ alignItems: 'center' }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'center' }}>
               <Busy label="This takes a few seconds" />
             </View>
           )}
@@ -199,7 +203,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
   }
   const selfMode = config.mode === 'self'
   return (
-    <Step scene={{ kind: 'line', text: mailbox }} read={{ label: 'Every other record is made up.' }} footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
+    <Step scene={{ kind: 'line', text: mailbox }} fills page="ready" footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
       {selfMode ? <Headline small text="Your letters go out" quiet="from this address." /> : <Headline small text={`${who.Your} private`} quiet="Sepia address." />}
       <Reveal delay={200}>
         <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line, paddingVertical: space.xl, alignItems: 'center' }} accessibilityLabel={`The privacy address is ${mailbox}`}>

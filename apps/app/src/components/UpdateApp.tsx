@@ -12,6 +12,6 @@ export function UpdateGate({ children }: { children: ReactNode }) {
   if (!outdated) return children
   const url = outdated.storeUrl
   return (
-    <AuthShell title="Update the app to go on." lead={`This version of Sepia is too old to work with our service. Your account and your requests are not affected.${url ? '' : ` Open ${STORE} and update Sepia Privacy.`}`} routed={false} footer={url ? <Button label={`Open ${STORE}`} size="lg" onPress={() => void Linking.openURL(url)} /> : undefined} />
+    <AuthShell title="Update the app" quiet="to go on." scene={{ kind: 'globe' }} lead={`This version of Sepia is too old to work with our service. Your account and your requests are not affected.${url ? '' : ` Open ${STORE} and update Sepia Privacy.`}`} routed={false} footer={url ? <Button label={`Open ${STORE}`} size="lg" onPress={() => void Linking.openURL(url)} /> : undefined} />
   )
 }

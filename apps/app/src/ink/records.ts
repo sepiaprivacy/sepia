@@ -70,24 +70,37 @@ export const RECORDS = linesOf(record, 260)
 export const RECORD_TEXT = RECORDS.map((l) => l.join(SEP) + SEP).join('')
 
 /** What the site's ring says, without its claims (how often, to how many): nothing here is counted. */
-export const ORBIT = 'NAME · ADDRESS · PHONE · RELATIVES · AGE · INCOME · BOUGHT · SOLD · MATCHED · SOLD AGAIN · '
+const ORBIT = ['NAME', 'ADDRESS', 'PHONE', 'RELATIVES', 'AGE', 'INCOME', 'BOUGHT', 'SOLD', 'MATCHED', 'SOLD AGAIN']
+/** The words of a ring with room for about `n` characters: whole ones only, so that it closes between two of them. */
+export function orbitText(n: number): string {
+  let best = ''
+  let text = ''
+  for (let i = 0; text.length < n; i++) {
+    text += ORBIT[i % ORBIT.length] + SEP
+    if (!best || Math.abs(text.length - n) < Math.abs(best.length - n)) best = text
+  }
+  return best
+}
 
 /** As a company is written in these pictures: capitals, and plain ones, because not every sign is in the outlines. */
 export const plain = (name: string) => name.normalize('NFKD').replace(/[^\x20-\x7e]/g, '').toUpperCase().trim()
 export const COMPANIES = LETTER_COMPANIES.map(plain)
-export const COMPANY_TEXT = COMPANIES.join(SEP) + SEP
 
 /** Words the law and the paperwork are made of (LEGAL in apps/site/src/scripts/glyphs.ts). */
 export const LEGAL_TEXT = 'DELETE · OPT OUT · § 1798.105 · § 1798.120 · DO NOT SELL · 45 DAYS · AUTHORIZED AGENT · ART. 17 GDPR · RIGHT TO ERASURE · CONFIRM IN WRITING · NO ID REQUIRED · REQ-1A2B3C4D · FINAL NOTICE · REMINDER · COMPLAINT PACKET · PIPEDA · UK GDPR · RE-SCAN · REMOVED · '
 
-/** A globe of companies: those written to first on the lines that face the reader, two to a line, the rest from the list. */
+/** The lines of a globe that face the reader, nearest the middle first: what matters most stands there. */
+export const FRONT = [8, 9, 7, 10, 6, 11, 5, 12, 13, 14] as const
+/** The line the company at this place in `bright` stands on, two to a line. */
+export const lineOf = (place: number) => FRONT[Math.floor(place / 2)]
+
+/** A globe of companies: those written to first on the lines that face the reader, the rest from the list. */
 export function companyLines(bright: readonly string[]): string[][] {
   const mine = bright.map(plain)
   const rest = COMPANIES.filter((n) => !mine.includes(n))
   let i = 0
   return linesOf(() => [rest[(i++ * 7) % rest.length]!], 240).map((fields, k) => {
-    const at = (k - 5) * 2
-    const own = k >= 5 && k < 15 ? mine.slice(at, at + 2) : []
+    const own = mine.filter((_, place) => lineOf(place) === k)
     return [...own, ...fields.slice(own.length)]
   })
 }

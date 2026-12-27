@@ -3,7 +3,7 @@ import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
 import { COVERAGE_LABEL } from '../../data/brokerFacts'
-import { inkName, MADE_UP, MADE_UP_BUT_YOURS } from '../../ink/read'
+import { inkName, MADE_UP_BUT_YOURS } from '../../ink/read'
 import { Aside, Cta, Headline, Lead, Opening, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
@@ -14,7 +14,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
   if (ctl.auditOnly) {
     return (
-      <Step scene={{ kind: 'gap' }} ink="tall" read={{ label: MADE_UP }} footer={<Cta label="Let's look" onPress={ctl.next} />}>
+      <Step scene={{ kind: 'gap' }} ink="tall" fills footer={<Cta label="Let's look" onPress={ctl.next} />}>
         <Opening>
           <Headline text="See where" quiet="you are listed." />
           <Lead>Your name, where you live, and a few optional details. Then Sepia searches people-search sites and shows you what it finds, with screenshots. It sends no letter and submits no form.</Lead>
@@ -24,7 +24,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
     )
   }
   return (
-    <Step scene={{ kind: 'gap' }} ink="tall" read={{ label: MADE_UP }} footer={<Cta label={who.dep ? `Set up ${who.first}` : "Let's begin"} onPress={ctl.next} />}>
+    <Step scene={{ kind: 'gap' }} ink="tall" fills footer={<Cta label={who.dep ? `Set up ${who.first}` : "Let's begin"} onPress={ctl.next} />}>
       <Opening>
         {who.dep ? (
           <>
@@ -53,7 +53,7 @@ export function WelcomeScreen({ ctl }: { ctl: OnboardingController }) {
 
 export function NameScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
-  const { phone, height, wide } = useLayout()
+  const { wide, height } = useLayout()
   const [touched, setTouched] = useState(false)
   const name = ctl.data.legalName
   const words = name.trim().split(/\s+/).filter(Boolean)
@@ -61,7 +61,7 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
   const error = touched && !valid ? (words.length === 1 ? 'Add the last name too. Brokers file people by full name.' : 'Enter the full legal name.') : null
   const submit = () => (valid ? ctl.next() : setTouched(true))
   return (
-    <Step scene={{ kind: 'line', text: inkName(name) }} read={{ label: name.trim() ? MADE_UP_BUT_YOURS(who.dep, wide) : MADE_UP }} folds footer={<Cta label="Continue" onPress={submit} />}>
+    <Step scene={{ kind: 'line', text: inkName(name) }} read={name.trim() ? { label: MADE_UP_BUT_YOURS(who.dep) } : undefined} folds fills footer={<Cta label="Continue" onPress={submit} />}>
       <Opening>
         <Headline small text={who.dep ? `What's ${who.first}'s full legal name?` : "What's your full legal name?"} quiet="Check the spelling." />
         <Lead>
@@ -80,8 +80,8 @@ export function NameScreen({ ctl }: { ctl: OnboardingController }) {
         autoCapitalize="words"
         autoCorrect={false}
         returnKeyType="next"
-        // On a small phone the keyboard would push the question itself off the screen.
-        autoFocus={!name && !(phone && height < 740)}
+        // On a small phone the keyboard, or a browser that scrolls to the field, would push the question itself off the screen.
+        autoFocus={!name && !(!wide && height < 740)}
         error={error}
         help="Include any middle name used on official documents."
       />

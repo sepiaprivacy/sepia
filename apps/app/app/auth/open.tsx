@@ -6,11 +6,12 @@ import { appSignInURL, exchangeSignInToken, webSignInURL, type OpenedLink, type 
 import { isSafePath, memory } from '../../src/auth/memory'
 import { useSession } from '../../src/auth/session'
 import { Button, Loading } from '../../src/components/ui'
+import { OnPaper } from '../../src/ink/Frame'
 
-const FAILED: Record<SignInFailure, { title: string; lead: string; again: boolean }> = {
-  expired: { title: 'You are not signed in yet.', lead: 'That sign-in link has expired or was already used.', again: false },
-  too_many: { title: 'Too many new accounts from this network today.', lead: 'Try again tomorrow, or on another network.', again: false },
-  offline: { title: 'You are not signed in yet.', lead: "Can't reach Sepia. Check your connection and try again. Your link still works.", again: true },
+const FAILED: Record<SignInFailure, { title: string; quiet: string; lead: string; again: boolean }> = {
+  expired: { title: 'You are not', quiet: 'signed in yet.', lead: 'That sign-in link has expired or was already used.', again: false },
+  too_many: { title: 'Too many new accounts', quiet: 'from this network today.', lead: 'Try again tomorrow, or on another network.', again: false },
+  offline: { title: 'You are not', quiet: 'signed in yet.', lead: "Can't reach Sepia. Check your connection and try again. Your link still works.", again: true },
 }
 
 /**
@@ -57,7 +58,8 @@ function InApp({ token, next, ask }: OpenedLink) {
   if (state === 'ask') {
     return (
       <AuthShell
-        title="Sign in on this phone?"
+        title="Sign in"
+        quiet="on this phone?"
         lead="This link signs you in to the account it was sent to. If you did not ask for it, cancel."
         footer={
           <>
@@ -68,12 +70,20 @@ function InApp({ token, next, ask }: OpenedLink) {
       />
     )
   }
-  if (state === 'reading' || state === 'busy' || signedIn) return <Loading label="Signing you in" />
+  if (state === 'reading' || state === 'busy' || signedIn) {
+    return (
+      <OnPaper>
+        <Loading label="Signing you in" />
+      </OnPaper>
+    )
+  }
   const failed = FAILED[state]
   return (
     <AuthShell
-      shape="ring"
+      scene={state === 'too_many' ? { kind: 'globe' } : undefined}
+      shape={state === 'offline' ? 'envelope' : 'torn'}
       title={failed.title}
+      quiet={failed.quiet}
       lead={failed.lead}
       footer={<Button label={failed.again ? 'Try again' : state === 'too_many' ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => (failed.again ? void go() : router.replace('/sign-in'))} />}
     />
@@ -88,12 +98,13 @@ function InBrowser(link: OpenedLink) {
   const here = () => globalThis.location?.assign(webSignInURL(token, next))
   if (!token) {
     return (
-      <AuthShell shape="ring" title={FAILED.expired.title} lead={FAILED.expired.lead} footer={<Button label="Send a new link" size="lg" onPress={() => router.replace('/sign-in')} />} />
+      <AuthShell shape="torn" title={FAILED.expired.title} quiet={FAILED.expired.quiet} lead={FAILED.expired.lead} footer={<Button label="Send a new link" size="lg" onPress={() => router.replace('/sign-in')} />} />
     )
   }
   return (
     <AuthShell
-      title="Finish signing in."
+      title="Finish"
+      quiet="signing in."
       lead={`You asked for this link in the Sepia app. ${app ? 'It' : iphone ? 'To sign in there, tap the link in the email on this phone: it opens the app. The link' : 'To sign in there, open the email on your phone. The link'} works once, there or here.`}
       footer={
         <>

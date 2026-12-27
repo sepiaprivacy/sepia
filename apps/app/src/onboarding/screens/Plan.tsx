@@ -9,7 +9,7 @@ import { AUDIT_SITES } from '../../data/fieldSites'
 import { NATIVE } from '../../lib/platform'
 import { useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
-import { inkName, MADE_UP, MADE_UP_BUT_YOURS } from '../../ink/read'
+import { inkName, lettersTo, MADE_UP_BUT_YOURS, searchedFor } from '../../ink/read'
 import { Beside, Cta, Fact, Facts, Headline, Lead, Opening, Option, Reveal, Step } from '../components'
 import { placeFor, placesFor } from '../places'
 import type { OnboardingController } from '../state'
@@ -25,7 +25,7 @@ const JOBS: { title: string; body: string }[] = [
 export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
   const who = useWho(ctl.data.legalName)
   return (
-    <Step scene={{ kind: 'shape', shape: 'page', words: 'legal' }} ink="low" footer={<Cta label="Set it up" onPress={ctl.next} />}>
+    <Step scene={{ kind: 'companies', bright: [], struck: [] }} read={lettersTo(ctl.data.jurisdiction)} footer={<Cta label="Set it up" onPress={ctl.next} />}>
       <Opening>
         <Headline small text="Removal is" quiet={`${who.your} agent's job.`} />
         <Lead>It runs on its own and asks you only when a person is needed. What it could not do is shown, not hidden.</Lead>
@@ -59,14 +59,12 @@ export function JurisdictionScreen({ ctl, onContinue, saving, error }: { ctl: On
   const place = placeFor(selected, ctl.data.region)
   const law = selected ? LAWS[selected] : null
   const open = choosing || !law
-  // What the audit searches for, word for word: the name, the city if there is one, and the state or the country.
   const name = ctl.data.legalName.trim().replace(/\s+/g, ' ')
-  const where = [ctl.data.city.trim(), place?.region ?? place?.label].filter(Boolean).join(', ')
-  const searched = [name, where].filter(Boolean).join(', ')
+  const searched = searchedFor({ ...ctl.data, region: place?.region ?? null })
   return (
     <Step
-      scene={open || !place ? { kind: 'line', text: inkName(name) } : { kind: 'map', place: place.key, mine: `${name} ${where}` }}
-      read={open ? { label: name ? MADE_UP_BUT_YOURS(who.dep, true) : MADE_UP, quiet: true } : { label: 'The audit searches for', value: searched, state: law.binding ? law.short : undefined, quiet: true }}
+      scene={open || !place ? { kind: 'line', text: inkName(name) } : { kind: 'map', place: place.key, mine: `${name} ${place.region ?? place.label}` }}
+      read={open ? (name ? { label: MADE_UP_BUT_YOURS(who.dep) } : undefined) : { label: 'The audit searches for', value: searched, state: law.binding ? law.short : undefined, quiet: true }}
       ink={open ? 'low' : 'mid'}
       page={open ? 'choose' : 'chosen'}
       footer={

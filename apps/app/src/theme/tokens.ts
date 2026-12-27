@@ -159,6 +159,11 @@ export function familyFor(weight: string | number | undefined, mono = false): st
   return fonts.regular
 }
 
+/** Behind each face, the system's own of the same kind: in a browser a name in a script Geist lacks fell back to a serif. */
+const BEHIND = { sans: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace' } as const
+/** The face for a style: a browser takes a list of them, a phone one name (and finds other scripts by itself). */
+export const faceOf = (family: string, web: boolean): string => (web ? `"${family}", ${family.startsWith('GeistMono') ? BEHIND.mono : BEHIND.sans}` : family)
+
 /** How far text follows the system's text size: past this a word no longer fits on a small phone. */
 export const maxTextScale = 2.2
 /** Words set by themselves: a name, a question, a label. A long word in a paragraph may break; in one of these it reads as a fault. */
