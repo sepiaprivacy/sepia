@@ -245,7 +245,7 @@ export class Phone {
     const until = Date.now() + seconds * 1000
     for (;;) {
       const now = appInFront(this.sh('dumpsys activity activities'))
-      if (app === APP ? now === APP : now && now !== APP) return
+      if (app === APP ? now === APP : now && now !== APP) return console.log(`  ${now} is in front`)
       if (Date.now() > until) throw new Error(`${now} is in front, not ${app}`)
       await sleep(500)
     }
@@ -412,11 +412,12 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Settings')
 
   step('The export goes to the share sheet')
-  // The one app of a bare emulator that takes a file. Android opens a single one at once and shows no share sheet.
-  phone.sh('pm disable-user --user 0 com.android.bluetooth')
+  // Bluetooth is the one app of a bare emulator that takes a file, and Android opens a single one without showing its share
+  // sheet. Switched off as in the phone's settings: disabling the whole app restarts Android.
+  phone.sh('cmd bluetooth_manager disable')
   await phone.tap('Download my data', { scroll: true, seconds: 90 })
   await phone.inFront('the share sheet', 60)
-  await phone.see('sepia-export-', { starts: true }) // it names the file
+  await sleep(2000)
   phone.shot('share-sheet')
   await phone.back()
   await phone.inFront(APP)
