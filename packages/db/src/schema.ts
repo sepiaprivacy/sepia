@@ -4,7 +4,7 @@
 
 import type { AgentTrigger } from '@sepia/contracts'
 import { sql } from 'drizzle-orm'
-import { bigint, boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from 'drizzle-orm/pg-core'
+import { bigint, bigserial, boolean, doublePrecision, index, integer, jsonb, pgTable, primaryKey, text, uniqueIndex } from 'drizzle-orm/pg-core'
 
 const ms = (name: string) => bigint(name, { mode: 'number' })
 
@@ -411,6 +411,34 @@ export const peopleSearchResults = pgTable('people_search_results', {
   costUsd: doublePrecision('cost_usd'),
   at: ms('at').notNull(),
 }, (t) => [index('people_search_results_user_site').on(t.userId, t.siteId, t.at)])
+
+/**
+ * Every search a scan ran on a site: each name and place, and each second try. What was asked, when, where the browser
+ * ended and what the page said, so that a result can be checked and not only believed. `people_search_results` holds
+ * the one outcome they came to. With a `listingId` the row is not a search: it is one look at that listing's own page
+ * after an opt-out, with the outcome `gone`, `listed` or `unreadable`.
+ */
+export const peopleSearchAttempts = pgTable('people_search_attempts', {
+  id: text('id').primaryKey(),
+  /** The order they ran in. */
+  seq: bigserial('seq', { mode: 'number' }).notNull(),
+  userId: text('user_id').notNull(),
+  scanId: text('scan_id').notNull(),
+  siteId: text('site_id').notNull(),
+  listingId: text('listing_id'),
+  outcome: text('outcome').notNull(),
+  /** Set when our side failed, not the site. */
+  reason: text('reason'),
+  /** Encrypted JSON (`AttemptDetails`): the proof the browser service sent, the notes, the sha256 of the screenshot. */
+  details: text('details').notNull(), // PII
+  /**
+   * Encrypted JSON (`AttemptPage`): what the page printed, its title and the sentence that decided the outcome. On a page
+   * that listed people it can be about a namesake: retention empties it with the screenshot.
+   */
+  page: text('page'), // PII
+  screenshotKey: text('screenshot_key'),
+  at: ms('at').notNull(),
+}, (t) => [index('people_search_attempts_user_site').on(t.userId, t.siteId, t.seq)])
 
 /** A listing that matched (match or possible), kept across scans. Unique per profile, site and listing URL. */
 export const peopleSearchListings = pgTable('people_search_listings', {

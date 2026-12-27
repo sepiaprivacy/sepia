@@ -7,6 +7,11 @@
 :8081 {
 	encode gzip
 	root * /srv/app
+	@immutable path /_expo/static/* /assets/*
+	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	# The page names the files of one release: a browser asks again each time, so an update shows at once.
+	@page not path /_expo/static/* /assets/*
+	header @page Cache-Control "no-cache"
 	try_files {path} {path}.html {path}/index.html /index.html
 	file_server
 }

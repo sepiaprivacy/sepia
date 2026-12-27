@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from . import config as _config  # noqa: F401  (sets Browser Use env vars before import)
@@ -100,14 +100,15 @@ async def challenge_present(browser_session: Any) -> bool:
 		return False
 
 
-async def challenge_cleared(browser_session: Any, seconds: float = 10.0) -> bool:
+async def challenge_cleared(browser_session: Any, seconds: float = 10.0, present: Callable[[Any], Awaitable[bool]] | None = None) -> bool:
 	"""Many sites show a short "Just a moment" page that goes away by itself. Wait for that, touching nothing. False
-	when a check is still there afterwards: that one wants a person."""
+	when a check is still there afterwards: that one wants a person. `present`: another way to tell than `challenge_present`."""
+	present = present or challenge_present
 	for _ in range(int(seconds * 2)):
-		if not await challenge_present(browser_session):
+		if not await present(browser_session):
 			return True
 		await asyncio.sleep(0.5)
-	return not await challenge_present(browser_session)
+	return not await present(browser_session)
 
 
 async def bring_to_front(browser_session: Any) -> None:

@@ -152,8 +152,9 @@ On plans that include removal, a daily check starts a scan of the sites whose tu
 | A listing came back | 30 days, for a year after the return |
 
 - **A search is not an answer.** Many sites turn an automated browser away ([ROADMAP.md](ROADMAP.md)). A site
-  that failed four times in a row for everybody is left out for up to a week at a time. A failed search is tried again on up to three of the next four
-  days, and then waits for its next turn.
+  that failed four times in a row for everybody is left out for up to a week at a time. A search whose page could not be read is tried again on up to three of the next four
+  days, and then waits for its next turn. A site that asked for a human check, or refused, is not tried again before that: not on the stronger
+  model, not under the person's other names, and not the next day. Its answer would be the same.
 - With the step estimate (`BROWSER_STEP_COST_USD`, used while a run reports no figure) a search can count for more, and a scan covers fewer
   sites.
 - **A scan the person asks for** reads the sites plain code can read, which uses no model, and any site whose turn has come. When you run Sepia for

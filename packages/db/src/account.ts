@@ -8,8 +8,9 @@ import type { UpdatePace } from '@sepia/contracts'
 import type { JurisdictionId } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
+import { toAttempt, type AttemptRecord } from './people-search.ts'
 import { account, session, user } from './auth-schema.ts'
-import { authorizationRecords, customers, customerUpdateKeys, customerUpdates, events, formRuns, householdMembers, messages, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, profileViewLinks, pushTokens, requests, tasks } from './schema.ts'
+import { authorizationRecords, customers, customerUpdateKeys, customerUpdates, events, formRuns, householdMembers, messages, peopleSearchAttempts, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, profileViewLinks, pushTokens, requests, tasks } from './schema.ts'
 
 export interface AuthorizationRecord {
   id: string
@@ -94,6 +95,8 @@ export interface AccountStore {
   listScanHistory(userId: string): Promise<{
     scans: { id: string; trigger: string; mode: string; status: string; sitesTotal: number; sitesSearched: number; startedAt: number; finishedAt: number | null }[]
     results: { id: string; scanId: string; siteId: string; outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshotKey: string | null; at: number }[]
+    /** Every search ever run on a site, oldest first. */
+    attempts: AttemptRecord[]
   }>
   // signed-in devices (Better Auth's session table)
   listSessions(userId: string): Promise<SessionRecord[]>
@@ -119,7 +122,7 @@ export interface AccountStore {
 }
 
 /** Every table keyed by a profile id whose rows mean nothing without the profile. */
-const ORPHAN_TABLES = [requests, messages, formRuns, tasks, events, pushTokens, peopleSearchProfiles, peopleSearchScans, peopleSearchResults, peopleSearchListings, peopleSearchOptOuts, authorizationRecords, profileViewLinks, customerUpdates, customerUpdateKeys] as const
+const ORPHAN_TABLES = [requests, messages, formRuns, tasks, events, pushTokens, peopleSearchProfiles, peopleSearchScans, peopleSearchAttempts, peopleSearchResults, peopleSearchListings, peopleSearchOptOuts, authorizationRecords, profileViewLinks, customerUpdates, customerUpdateKeys] as const
 
 const newId = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
 
@@ -239,13 +242,15 @@ export function createAccountStore(db: Db, cipher: Cipher, now: () => number): A
     },
 
     async listScanHistory(userId) {
-      const [scans, results] = await Promise.all([
+      const [scans, results, attempts] = await Promise.all([
         db.select().from(peopleSearchScans).where(eq(peopleSearchScans.userId, userId)).orderBy(asc(peopleSearchScans.startedAt)),
         db.select().from(peopleSearchResults).where(eq(peopleSearchResults.userId, userId)).orderBy(asc(peopleSearchResults.at)),
+        db.select().from(peopleSearchAttempts).where(eq(peopleSearchAttempts.userId, userId)).orderBy(asc(peopleSearchAttempts.seq)),
       ])
       return {
         scans: scans.map((r) => ({ id: r.id, trigger: r.trigger, mode: r.mode, status: r.status, sitesTotal: r.sitesTotal, sitesSearched: r.sitesSearched, startedAt: r.startedAt, finishedAt: r.finishedAt })),
         results: results.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), screenshotKey: r.screenshotKey, at: r.at })),
+        attempts: attempts.map((r) => toAttempt(r, cipher)),
       }
     },
 

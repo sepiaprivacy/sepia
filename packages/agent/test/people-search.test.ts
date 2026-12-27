@@ -38,7 +38,7 @@ describe('people-search helpers', () => {
   it('builds a search with only name, city and state (and age only when the site takes it)', () => {
     const site = { ...getSite('searchpeoplefree')! }
     const s = searchFor(site, { legalName: 'Jordan A Lee', city: 'Oakland', region: 'California' }, { birthYear: 1988 })
-    expect(s).toEqual({ url: 'https://www.searchpeoplefree.com/find/jordan-lee/ca/oakland', inputs: { fullName: 'Jordan A Lee', firstName: 'Jordan', lastName: 'Lee', city: 'Oakland', state: 'CA' } })
+    expect(s).toEqual({ url: 'https://www.searchpeoplefree.com/find/jordan-lee/ca/oakland', inputs: { fullName: 'Jordan Lee', firstName: 'Jordan', lastName: 'Lee', city: 'Oakland', state: 'CA' } })
     expect(searchFor(getSite('nuwber')!, { legalName: 'Jordan Lee' })).toBeNull() // cannot be searched
     // A site searched through its own form: the plain page, and only what its form takes.
     expect(searchFor(getSite('truthfinder')!, { legalName: 'Jordan Lee', city: 'Oakland', region: 'CA' })).toEqual({ url: 'https://www.truthfinder.com/', inputs: { fullName: 'Jordan Lee', firstName: 'Jordan', lastName: 'Lee', state: 'CA' } })
@@ -76,6 +76,21 @@ describe('people-search helpers', () => {
     expect(optOutValues({ legalName: 'John Smith Jr.', replyTo: 'j@mail.test' }, SPOKEO_LISTING)).toMatchObject({ firstName: 'John', lastName: 'Smith', fullName: 'John Smith Jr.' })
   })
 
+  it('searches by first and last name, never with the middle name, and keeps a surname whole', () => {
+    // mylife.com has one box for the name and took "Avery Sample" for the surname, 2026-12.
+    for (const id of ['mylife', 'nationalpublicdata', 'freepeopledirectory', 'spokeo', 'usphonebook']) {
+      const s = searchFor(getSite(id)!, { legalName: 'Jordan Avery Sample', city: 'Canton', region: 'OH' })!
+      expect(s.inputs).toMatchObject({ fullName: 'Jordan Sample', firstName: 'Jordan', lastName: 'Sample' })
+      expect(JSON.stringify(s).toLowerCase()).not.toContain('avery')
+    }
+    const typed = (legalName: string) => searchFor(getSite('mylife')!, { legalName })!.inputs.fullName
+    expect(typed('Jordan Avery Sample-Jones')).toBe('Jordan Sample-Jones')
+    expect(typed('Jordan Avery de la Cruz')).toBe('Jordan de la Cruz')
+    expect(typed('Garcia Lopez, Maria Elena')).toBe('Maria Garcia Lopez')
+    // The same search under two spellings of one name runs once.
+    expect(searchVariants(getSite('spokeo')!, { legalName: 'Jordan Avery Sample' }, { otherNames: ['Jordan Sample'] })).toHaveLength(1)
+  })
+
   it('searches the other names and past cities too, capped, and never the same search twice', () => {
     const person = { legalName: 'Mary Jones', city: 'Austin', region: 'TX' }
     const hints = { otherNames: ['Mary Quillfeather', 'Molly Jones'], pastCities: [{ city: 'Columbus', region: 'OH' }, { city: 'Dayton', region: 'OH' }] }
@@ -89,8 +104,18 @@ describe('people-search helpers', () => {
     expect(searchVariants(getSite('nuwber')!, person, hints)).toEqual([])
     // A surname that can be read two ways is searched both ways, the likelier one first.
     const twoWays = searchVariants(getSite('spokeo')!, { legalName: 'Minh Van Nguyen' }, {}, 3)
-    expect(twoWays.map((v) => [v.label, v.url])).toEqual([['Minh Van Nguyen', 'https://www.spokeo.com/Minh-Nguyen'], ['Minh Van Nguyen (surname Van Nguyen)', 'https://www.spokeo.com/Minh-Van%20Nguyen']])
+    expect(twoWays.map((v) => [v.label, v.url])).toEqual([['Minh Nguyen', 'https://www.spokeo.com/Minh-Nguyen'], ['Minh Van Nguyen (surname Van Nguyen)', 'https://www.spokeo.com/Minh-Van%20Nguyen']])
     expect(searchVariants(getSite('spokeo')!, { legalName: 'Minh Van Nguyen' }, {}, 0)).toHaveLength(1)
+  })
+
+  it('a double surname written with a space is searched both ways, a middle name is not', () => {
+    const names = (legalName: string, extra = 3) => searchVariants(getSite('spokeo')!, { legalName }, {}, extra).map((v) => v.inputs)
+    expect(names('Maria Garcia Lopez').map((i) => i.lastName)).toEqual(['Lopez', 'Garcia Lopez'])
+    expect(names('Juan Garcia y Lopez').map((i) => i.lastName)).toEqual(['Lopez', 'Garcia y Lopez'])
+    expect(names('Ana Maria Garcia Lopez')[1]).toMatchObject({ firstName: 'Ana', lastName: 'Garcia Lopez', fullName: 'Ana Garcia Lopez' })
+    // Within the cap, and never for a name that is a usual first name or an initial.
+    expect(names('Maria Garcia Lopez', 0)).toHaveLength(1)
+    for (const one of ['Jordan Avery Sample', 'Jordan Thomas Sample', 'Jordan G Sample', 'Maria Garcia-Lopez', 'Maria de la Cruz', 'Maria Garcia']) expect(names(one), one).toHaveLength(1)
   })
 
   it('finds links in text and html', () => {

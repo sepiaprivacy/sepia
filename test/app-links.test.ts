@@ -58,3 +58,14 @@ describe('links that open the installed app', () => {
     expect(listed.some((c) => matches(c, '/request/req-1a2b3c4d'))).toBe(true)
   })
 })
+
+// A browser that keeps the page keeps the whole old app, because the page names the files of one release.
+describe('a new release shows at once', () => {
+  for (const file of ['Caddyfile', 'Caddyfile.local']) {
+    it(`${file}: the page is checked on every visit, and only files named by their content are kept`, () => {
+      const text = readFileSync(join(APP, '../../deploy', file), 'utf8')
+      expect(text).toMatch(/@page not path \/_expo\/static\/\* \/assets\/\*\n\s*header @page Cache-Control "no-cache"/)
+      expect(text).toMatch(/@immutable path \/_expo\/static\/\* \/assets\/\*\n\s*header @immutable Cache-Control "public, max-age=31536000, immutable"/)
+    })
+  }
+})

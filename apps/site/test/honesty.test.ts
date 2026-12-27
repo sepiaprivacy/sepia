@@ -127,10 +127,13 @@ describe('numbers in the copy come from the data and the code', () => {
     // the repo's own record is 1 of 7 from the Docker browser (README, docs/ROADMAP.md "Find your listing"). So no
     // page says the audit "reads" them (the banned phrases below), and the pages that explain the audit say what
     // happens when a site refuses. Lift this only with a measured hosted read rate on file in docs/ROADMAP.md.
-    const hedge = 'A site that turns the search away is shown as could not be read.'
+    const hedge = 'A site that turns the search away, asks for a human check or cannot be read is shown as such.'
     for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/pricing.astro', 'apps/site/src/pages/how-it-works.astro', 'apps/site/src/lib/faq.ts', 'apps/app/app/pricing.tsx']) expect(read(path), path).toContain(hedge)
-    // The app shows that state under these words.
-    expect(read('apps/app/src/onboarding/screens/Audit.tsx')).toMatch(/error: \{ label: 'Could not be read'/)
+    // The app shows those states under these words.
+    const shown = read('apps/app/src/lib/search-proof.ts')
+    for (const words of ["none: 'No match shown'", "captcha_failed: 'Asked for a human check'", "blocked: 'Turned us away'", "failed: 'Could not be read'"]) expect(shown).toContain(words)
+    // What one page said on one day is never turned into this.
+    for (const path of ['apps/app/src/lib/search-proof.ts', 'apps/app/src/components/SiteProof.tsx']) expect(read(path), path).not.toMatch(/(you are|is) not listed/i)
     expect(read('docs/ROADMAP.md')).toMatch(/Find your listing/)
   })
 

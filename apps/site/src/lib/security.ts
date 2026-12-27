@@ -19,7 +19,7 @@ export const encrypted: { what: string; where: string }[] = [
   { what: 'The subject and text of every update we wrote to you about the work', where: 'packages/db/src/updates.ts (customer_updates)' },
   { what: 'Web-form attempts: the notes, the address the form started and ended on, and the confirmation text read from the page', where: 'packages/db/src/store.ts (form runs)' },
   { what: 'Complaint packets', where: 'packages/db/src/letters.ts (complaints)' },
-  { what: 'People-search listings: the details read from a listing, its address, the searches that were run, and scan and opt-out notes', where: 'packages/db/src/people-search.ts' },
+  { what: 'People-search listings: the details read from a listing, its address, the searches that were run, the record of each search (the name and place searched, the web address reached, what the page said) and of each check whether a listing is gone, and scan and opt-out notes', where: 'packages/db/src/people-search.ts' },
   { what: 'Files: our copy of each raw email, and every screenshot', where: 'packages/db/src/store.ts (files.put)' },
   { what: 'Your household’s name, and the address an invitation was sent to', where: 'packages/db/src/households.ts' },
   { what: `${WAITLIST ? 'Your waitlist email address' : 'The address you left to be told when Sepia opens, if you left one'}, and the IP address and browser recorded with your product-updates choice`, where: 'packages/db/src/waitlist.ts, packages/db/src/marketing.ts' },

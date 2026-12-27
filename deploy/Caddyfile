@@ -65,6 +65,9 @@
 		root * /srv/app
 		@immutable path /_expo/static/* /assets/*
 		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		# The page names the files of one release. Without this a browser may keep showing an old release after a new one.
+		@page not path /_expo/static/* /assets/*
+		header @page Cache-Control "no-cache"
 		try_files {path} {path}.html {path}/index.html /index.html
 		file_server
 	}

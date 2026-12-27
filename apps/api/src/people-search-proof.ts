@@ -6,7 +6,7 @@ import type { SearchCandidate } from '@sepia/contracts'
 import { nameReadings, nameStrength, normalizeText, parsePlace, surnameCore, type MatchProfile } from '@sepia/core'
 
 /** A page that turned the browser away or broke says nothing about the listing. Matched on normalized text. */
-const BLOCKED = /\b(access denied|forbidden|blocked|unable to access|request(ed url)? was rejected|support id|too many requests|rate limit|unusual traffic|verify you are (a )?human|are you a robot|captcha|just a moment|checking your browser|enable javascript|temporarily unavailable|service unavailable|bad gateway|gateway time ?out|internal server error|something went wrong|try again later|sign in to|log in to)\b/
+const BLOCKED = /\b(access denied|forbidden|blocked|unable to access|request(ed url)? was rejected|support id|too many requests|rate limit|unusual traffic|verify(ing)? (that )?you are (a )?human|security (check|verification)|connection is secure|are you a robot|captcha|just a moment|checking your browser|enable javascript|temporarily unavailable|service unavailable|bad gateway|gateway time ?out|internal server error|something went wrong|try again later|sign in to|log in to)\b/
 
 /**
  * How sites commonly say a record is not there any more. Each phrase names the page or the record: a bare "404" is
@@ -66,6 +66,19 @@ export function listingPageState(text: string, names: readonly string[], site: {
   const siteSays = (site.goneText ?? []).some((t) => normalizeText(t).length > 3 && page.includes(normalizeText(t)))
   if (siteSays) return 'gone'
   return !moved && page.length <= SHORT_PAGE && GONE.test(page) ? 'gone' : 'unreadable'
+}
+
+/** The line of the page that shows the verdict, to keep as proof. Null: none does. At most 200 characters. */
+export function listingPageLine(text: string, names: readonly string[], site: { goneText?: readonly string[] }, verdict: PageState): string | null {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean)
+  const phrases = (site.goneText ?? []).map(normalizeText).filter((t) => t.length > 3)
+  const says =
+    verdict === 'gone'
+      ? (l: string) => phrases.some((t) => l.includes(t)) || GONE.test(l)
+      : verdict === 'listed'
+        ? (l: string) => names.flatMap(nameReadings).some((p) => l.split(' ').includes(p.first) && surnameCore(p.last).every((part) => l.includes(part)))
+        : () => false
+  return lines.find((l) => says(normalizeText(l)))?.slice(0, 200) ?? null
 }
 
 /**

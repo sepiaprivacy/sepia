@@ -9,6 +9,20 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Added
 
+- **A record of every people-search search.** For each site, each name searched and each second try Sepia keeps the name and place it
+  asked for, when, the web address it reached, what the page said, and the sha256 of the screenshot. It is encrypted, comes with
+  `GET /api/people-search`, is in the export (`people-search.json`, `searches`) and goes with the account. The database gets
+  one table by itself. Searches made before the update have no such record.
+- **Proof behind "gone".** Every look at a listing's own page after an opt-out is kept the same way: the line that decided it, the address,
+  the time and the screenshot. The listing shows the last one, the export has them all (`listingChecks`).
+- **Each site in the audit and on the people-search page opens to its proof**: name and place searched, time, web address reached, what
+  the page said, the screenshot, which opens at full size and can be saved, and its sha256. A search that failed also says why, and whether the name
+  was sent at all. The result says what happened: no match shown, asked for a human check, turned us away or
+  could not be read, and the summary counts them. Before, the last three were all "could not be read" or "search failed". The browser
+  service says "no match" only when the page says so for the name searched, and a site is searched by first and last name, without
+  the middle name. Update the API and the browser service together to get all of it.
+- "Maria Garcia Lopez" is searched as Lopez and as Garcia Lopez, when the word before the last is a frequent surname.
+- A site that asks for a human check or refuses is no longer tried again the same day or the next days. It waits for its next turn.
 - **Email that shows the work**, for a service you host for others: the first letters, the first answer, the first deletion, a page
   that is gone, then a note, a week or a month at a time, each written from the database, in the person's own morning and never twice.
   They choose how often, or discreet emails that say only that there is something to read. Every message is kept in the app and in
@@ -153,6 +167,7 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Fixed
 
+- **An update shows at once.** Browsers could keep an old copy of the web app after an update, until a forced reload.
 - **An adult who accepted an invitation can finish setup.** Setup told them that removal needs a plan and asked for a code, although the
   household's plan covered them. It now says that removal is on for them.
 - **A button in an email leads to its page.** Opened where nobody had signed in before, it led to "Create your account", and after signing in

@@ -3,9 +3,9 @@ packages/contracts/src/index.ts exactly."""
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import AnyUrl, BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, SecretStr, field_validator, model_serializer
 
 # submitted: done, with evidence code checked (see agent.decide_outcome). unconfirmed: the run may have sent the form
 # but the evidence is missing; never reported as done. unavailable: our side failed (browser, model, queue), not the site.
@@ -124,8 +124,21 @@ class SearchInputs(BaseModel):
 	state: str | None = Field(default=None, max_length=40)
 	age: str | None = Field(default=None, max_length=10)
 
+	def names(self) -> tuple[str, str]:
+		"""First and last name as they are searched. Without them, the first and the last word of the full name."""
+		words = self.fullName.split()
+		return (self.firstName or (words[0] if words else '')).strip(), (self.lastName or (words[-1] if len(words) > 1 else '')).strip()
+
+	def search_name(self) -> str:
+		"""What goes into a box for the whole name: first and last name, never a middle name. A site splits the box by
+		itself and takes everything after the first word for the surname, and then finds nobody."""
+		if self.firstName and self.lastName:
+			return ' '.join(self.names())
+		return self.fullName.strip()
+
 	def as_values(self) -> dict[str, str | list[str]]:
-		return {k: v for k, v in self.model_dump().items() if isinstance(v, str) and v.strip()}
+		values = {**self.model_dump(), 'fullName': self.search_name()}
+		return {k: v for k, v in values.items() if isinstance(v, str) and v.strip()}
 
 
 class SearchRequest(BaseModel):
@@ -180,6 +193,35 @@ class ListingPage(BaseModel):
 	screenshot: str | None
 
 
+# Why a search gave no answer, or how a check or a refusal was recognised when no sentence on the page said so.
+# not_opened: no page was reached. timed_out / cut_off: it took too long. broke: our browser stopped with an error.
+# no_model: only a model could have read the page, and there was none. no_answer: the page was read and says nothing we
+# know as an answer. captcha_box: a CAPTCHA box is on it. no_link: people were listed, without a page of their own to
+# open. check_form / page_title / http_status: that, and no sentence, showed what the page is.
+Why = Literal['not_opened', 'timed_out', 'cut_off', 'broke', 'no_model', 'no_answer', 'captcha_box', 'no_link', 'check_form', 'page_title', 'http_status']
+
+
+class SearchProof(BaseModel):
+	"""What was searched, when, where the browser ended and what the page said: enough to check the outcome by hand."""
+
+	startUrl: str
+	finalUrl: str | None = None
+	"""The web address on screen at the end. None when no page was reached."""
+	pageTitle: str | None = None
+	searchedName: str
+	nameSent: bool
+	"""The name was typed into the site's form or stood in the address opened. False: the site was never asked."""
+	searchedPlace: str | None = None
+	"""Only as far as the site was asked for it: typed into its form, or in the start address."""
+	startedAt: int
+	finishedAt: int
+	"""Both epoch milliseconds."""
+	answer: str | None = None
+	"""The visible sentence that decided the outcome, word for word, or None when there was none."""
+	httpStatus: int | None = None
+	browser: str
+
+
 class SearchResult(BaseModel):
 	outcome: SearchOutcome
 	candidates: list[SearchCandidate]
@@ -196,3 +238,14 @@ class SearchResult(BaseModel):
 	costUsd: float | None = None
 	promptTokens: int = 0
 	completionTokens: int = 0
+	why: Why | None = None
+	proof: SearchProof | None = None
+
+	@model_serializer(mode='wrap')
+	def _without_empty_proof(self, handler: Any) -> dict[str, Any]:
+		"""`proof` and `why` are optional in the contract, not nullable: left out when there is none."""
+		out = handler(self)
+		for key in ('proof', 'why'):
+			if out.get(key) is None:
+				out.pop(key, None)
+		return out

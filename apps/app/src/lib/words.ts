@@ -202,7 +202,10 @@ export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now
   const gone = d.totals.removed ?? 0
   const goneToo = gone ? ` ${gone} listing${gone === 1 ? ' is' : 's are'} gone.` : ''
   const { found, possible, notFound } = d.totals
-  if (!found && !possible) return `No clear listing on the ${sites(notFound)} we could read.${goneToo} That does not prove ${name ? `${name} is` : 'you are'} not listed.${d.nextScanAt ? ' The sites are searched again later.' : ''}`
+  const lists = name ? `${name} is` : 'you are'
+  const answered = d.totals.answered ?? notFound
+  if (!found && !possible && !answered && (d.totals.answered === 0 || !gone)) return `No site gave an answer this time.${goneToo} That says nothing about whether ${lists} listed.`
+  if (!found && !possible) return `No clear listing on the ${sites(answered)} we could read.${goneToo} That does not prove ${lists} not listed.${d.nextScanAt ? ' The sites are searched again later.' : ''}`
   const where = found && possible ? `Found on ${sites(found)}, maybe on ${possible} more` : found ? `Found on ${sites(found)}` : `Maybe on ${sites(possible)}`
   return `${where}.${goneToo} Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt, now)}.`
 }
@@ -211,7 +214,7 @@ export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now
 export function searchedLine(d: Pick<PeopleSearchReport, 'scan' | 'totals' | 'sites'>, name: string | null): string | null {
   if (d.scan?.status !== 'done') return null
   const read = d.totals.found + d.totals.possible + d.totals.notFound
-  if (!read) return 'No site could be searched this time. The report says which ones turned us away.'
+  if (!read) return 'No site could be searched this time. The report says what each one did.'
   const pages = d.sites.flatMap((s) => s.listings).filter((l) => l.status === 'found').length
   const start = `${read} site${read === 1 ? '' : 's'} searched.`
   if (!pages) return `${start} No page is left that looks like ${name ?? 'you'}. That does not prove ${name ? `${name} is` : 'you are'} not listed.`

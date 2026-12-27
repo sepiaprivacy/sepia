@@ -12,7 +12,7 @@
 // The people most easily confused with the customer live in the same home: a parent or child with the same name, a
 // spouse, a twin. They share the city, the phone and the relatives, so those never make a sure match on their own.
 
-import { COMMON_NAME_AT, estimatedNamesakes } from './name-frequency.ts'
+import { COMMON_NAME_AT, estimatedNamesakes, mostlySurname } from './name-frequency.ts'
 import { nicknameOf } from './nicknames.ts'
 
 export interface MatchProfile {
@@ -106,7 +106,10 @@ export interface NameParts {
   last: string[]
   /** "Jr", "Sr", "II", "III", "IV", "V", or null. */
   suffix: string | null
-  /** The name as typed, without title or suffix, for search and opt-out forms: { first: "John", last: "Smith-Jones", full: "John A Smith-Jones" }. */
+  /**
+   * The name as typed, without title or suffix: { first: "John", last: "Smith-Jones", full: "John A Smith-Jones" }.
+   * Searches use `first` and `last`; `full` has the middle name in it, which a site's search box takes for surname.
+   */
   typed: { first: string; last: string; full: string }
   /** The other way to read the same words, when a lone "Van" or "Le" may be a middle name or the start of the surname. */
   alt?: Omit<NameParts, 'alt'>
@@ -187,6 +190,18 @@ export function nameParts(full: string): NameParts | null {
 export function nameReadings(full: string): Omit<NameParts, 'alt'>[] {
   const p = nameParts(full)
   return p ? (p.alt ? [p, p.alt] : [p]) : []
+}
+
+/**
+ * "Maria Garcia Lopez" and "Juan Garcia y Lopez": the double surname the words may be, when the word before the last is a
+ * frequent surname and no usual first name. Null for a middle name. For searching both ways: a site may file her under Garcia.
+ */
+export function doubleSurname(full: string): { first: string; last: string } | null {
+  const p = nameParts(full)
+  if (!p || full.includes(',') || p.last.length !== 1) return null
+  const words = p.typed.full.split(' ')
+  const from = words.length - (p.middle.at(-1) === 'y' ? 3 : 2)
+  return from >= 1 && mostlySurname(normalizeText(words[from]!)) ? { first: p.typed.first, last: words.slice(from).join(' ') } : null
 }
 
 /** The surname without its particles ("de la Cruz" -> ["cruz"]); a surname that is only a particle ("Le") stays. */

@@ -28,10 +28,21 @@ def test_already_searched_recognises_a_results_address():
 	assert not prefill.already_searched(search_request('https://people.example/'))
 
 
-def test_search_values_split_a_full_name():
+def test_search_values_never_hold_a_middle_name():
 	values = prefill.search_values(INPUTS)
-	assert values['firstName'] == 'Jane' and values['lastName'] == 'Public' and values['fullName'] == 'Jane Q Public'
+	assert values['firstName'] == 'Jane' and values['lastName'] == 'Public' and values['fullName'] == 'Jane Public'
 	assert values['city'] == 'Oakland' and values['state'] == 'CA'
+	# A surname of more than one word stays whole, in its own box and in the box for the full name.
+	for last in ('de la Cruz', 'Smith-Jones', 'Garcia Lopez'):
+		values = prefill.search_values(SearchInputs(fullName=f'Maria Elena {last}', firstName='Maria', lastName=last))
+		assert (values['firstName'], values['lastName'], values['fullName']) == ('Maria', last, f'Maria {last}')
+	# Without the two parts the name is typed as given: which words are the surname is not guessed here.
+	assert prefill.search_values(SearchInputs(fullName='Jane Q Public'))['fullName'] == 'Jane Q Public'
+
+
+def test_a_surname_with_spaces_is_recognised_in_a_results_address():
+	inputs = SearchInputs(fullName='Maria de la Cruz', firstName='Maria', lastName='de la Cruz')
+	assert prefill.already_searched(search_request('https://people.example/find/maria-de-la-cruz').model_copy(update={'inputs': inputs}))
 
 
 class FakeNavSession:
@@ -46,7 +57,7 @@ class FakeNavSession:
 
 
 async def test_prepare_search_page_keeps_the_agent_on_the_page_we_opened(monkeypatch):
-	async def fake_prefill(session, req):
+	async def fake_prefill(session, req, typed=None):
 		return True
 
 	monkeypatch.setattr(agent, 'prefill_search_form', fake_prefill)
@@ -57,7 +68,7 @@ async def test_prepare_search_page_keeps_the_agent_on_the_page_we_opened(monkeyp
 
 
 async def test_prepare_search_page_lets_the_agent_navigate_when_ours_fails(monkeypatch):
-	async def fake_prefill(session, req):
+	async def fake_prefill(session, req, typed=None):
 		raise AssertionError('must not be called')
 
 	monkeypatch.setattr(agent, 'prefill_search_form', fake_prefill)

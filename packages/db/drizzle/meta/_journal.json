@@ -106,6 +106,13 @@
       "when": 1798349164240,
       "tag": "0014_customer_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798393703008,
+      "tag": "0015_search_attempts",
+      "breakpoints": true
     }
   ]
 }
