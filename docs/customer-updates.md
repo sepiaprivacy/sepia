@@ -149,7 +149,7 @@ Nothing is lost by choosing less: every message is written all the same and kept
 - **Deleted**: every message goes with the account, and one goodbye is sent.
 - **The address bounces**: updates stop and the app says why. A spam report also counts as "stop these updates".
 - **The mail plan runs short** (`MAIL_PLAN_PER_MONTH`): updates wait from four fifths of it, letters to brokers from nine
-  tenths. The last tenth is for sign-in links, security and plans. The room is looked at before every single email, and when the
+  tenths. Letters alone: replies are read, forms and opt-outs go on. The last tenth is for sign-in links, security and plans. The room is looked at before every single email, and when the
   provider refuses to send, the run stops emailing. Both go on when there is room, and nothing is lost.
 
 ## Never twice
@@ -157,7 +157,8 @@ Nothing is lost by choosing less: every message is written all the same and kept
 `customer_updates` holds one row per message, `customer_update_keys` what each one used up: its name (`first-deletion`) and
 its slot (`regular:2027-02-09`). The keys are taken in one transaction before the email is sent, so a second run at the
 same moment, or after a restart, finds them taken. The row remembers what was told, by request and time, so the next message
-starts exactly where it ended.
+starts exactly where it ended. The weekly and the monthly message are the exception: their words are "this week", so they count the whole
+week, also what a note already told in it.
 
 - A send the provider refused, or that never got a connection, gives its keys back. It is tried again after 10 minutes, then 20, up
   to 4 hours, and written anew from what is true then.
@@ -177,7 +178,7 @@ names" and "to show somebody", and a browser saves either as a PDF. Settings has
 alert; the last step of setup asks how often too. The screens are in `apps/app/app/(tabs)/progress.tsx` and `apps/app/src/updates`.
 
 `GET /api/progress` is the whole progress page: the counts and the drawing, one entry per company, what is new since the
-page was last read, the newest proof (a letter, a reply with the sentence we rely on, a form, a page before it was gone),
+page was last read, proof with results first and letters last (a letter, a reply with the sentence we rely on, a form, a page before it was gone),
 the dates ahead, what did not work, and every message. `POST /api/progress/seen` marks it read.
 `GET /api/progress/updates/:id` is one message in full. `GET /api/progress/report/ninety_days` and `/year` are the reports:
 `message` alone is the copy to show somebody (numbers only); `confirmations` and `pages` add the company names for the
@@ -225,7 +226,10 @@ None of these sends to a customer or marks anything as told.
 
 ## Switching it on
 
-`CUSTOMER_UPDATES` is off in cloud until the operator turns it on. While it is off only "needs you" is written, as before.
+`CUSTOMER_UPDATES` is off in cloud until the operator turns it on. While it is off only "needs you" is written, as before. The app says
+so: `Me.notifications.updates` is false for whoever gets no updates, and then setup, Settings and the Progress page offer no pace and
+promise no email but that one. `UPDATES_ALLOW` turns both on for single addresses. Whoever has had the app open since is not told that their
+audit or first letters are "ready" half a day later or more.
 
 1. The app with the progress page and the choices is live, on the web at least. Every update links there, and `/progress` is
    not among the addresses an older app on a phone opens, so those people get it in their browser.
@@ -233,7 +237,8 @@ None of these sends to a customer or marks anything as told.
    is not enough ("How much mail"). Set `MAIL_PLAN_PER_MONTH` to what the plan includes.
 3. Make a transactional stream for updates at Postmark and set `POSTMARK_UPDATES_STREAM`, so a spam report about an update
    never blocks a sign-in link. Ask Postmark whether a weekly summary with our own one-click header belongs on it. Point the
-   bounce and complaint webhook of that stream at the same address as the others.
+   bounce and complaint webhook of that stream, or of `outbound` while there is none, at the same address as the others (docs/deploy.md
+   "Switch-over", step 4). Without it nobody hears of a spam report.
 4. Read every sample in Mailpit, then in Gmail, Apple Mail and Outlook, light and dark.
 5. `UPDATES_ALLOW=<your own address>` for a while, then `CUSTOMER_UPDATES=on`. The same switch turns it all off again
    without touching sign-in, security or plan email.

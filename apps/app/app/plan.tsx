@@ -134,7 +134,7 @@ export default function PlanScreen() {
               {/* A plan alone sends nothing: the letters still need a signature and an approval. */}
               {/* More places than people: the next thing to do is to name somebody. */}
               {s.people > 1 && setUp < s.people && me.data?.customer?.onboardingStep === 'done' ? <ArrowLink label={household ? 'Add the people it covers' : 'Set up the people it covers'} onPress={() => router.push('/people')} /> : null}
-              {s.removal && me.data?.customer && me.data.customer.onboardingStep !== 'done' ? <Button label="Set up removal" onPress={() => router.push('/onboarding')} style={{ alignSelf: 'flex-start' }} /> : null}
+              {s.removal && me.data?.customer && me.data.customer.onboardingStep !== 'done' ? <Button label="Go on with setup" onPress={() => router.push({ pathname: '/onboarding', params: { plan: 'seen' } })} style={{ alignSelf: 'flex-start' }} /> : null}
             </Section>
             {note && (note.people === undefined || note.people === s.people) ? <Notice tone={note.tone}>{note.text}</Notice> : null}
             {leftover ? <Notice tone="warn">{leftover}</Notice> : null}
@@ -145,7 +145,7 @@ export default function PlanScreen() {
                 <Text variant="callout" tone="muted">
                   A code turns on a plan, free, for a set time. It does not renew, and nothing is charged.{b.byCode && !paid ? ' For now we give codes to a limited number of people.' : ''}
                 </Text>
-                <CodeField onUsed={(next) => setNote({ tone: 'brand', text: next.people ? `${nameOf(next.people)} is on. ${codePlanLine(next)}` : 'Your code was used.' })} />
+                <CodeField onUsed={(next) => setNote({ tone: 'brand', text: next.people && next.plan !== 'free' ? 'Your code worked. The plan above is on.' : 'Your code was used.' })} />
               </Section>
             )}
             {/* On a plan from a code, with nothing for sale, there is nothing to change to. */}

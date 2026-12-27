@@ -33,7 +33,7 @@ import { memberFirstName, useProfile } from '../../src/profile/ProfileProvider'
 import { ViewingBanner } from '../../src/profile/ProfileSwitcher'
 import { useTheme, type SchemePref } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
-import { DiscreetChoice, MailTrouble, PaceChoices, useChoices } from '../../src/updates/Choices'
+import { DiscreetChoice, MailTrouble, NeedsOnly, PaceChoices, useChoices, useUpdatesOn } from '../../src/updates/Choices'
 
 export default function Settings() {
   const { c, pref, setPref } = useTheme()
@@ -55,6 +55,7 @@ export default function Settings() {
   // Before setup is done there is nothing at work: say so, and offer nothing to pause.
   const notSetUp = customer?.onboardingStep !== 'done' && !stopped && !revoked
   const standing = useStanding()
+  const updatesOn = useUpdatesOn()
   const sent = (dash.data?.totals.contacted ?? 0) > 0
   const agent = agentStanding({ ...standing, setUp: !notSetUp, stopped, revoked, paused, sent }, viewingName)
   const hosted = config.mode !== 'self'
@@ -207,9 +208,9 @@ export default function Settings() {
       ) : null}
 
       {hosted && !viewingName ? (
-        <Section title="Updates" note={standing.noPlan && !sent ? auditEmails : 'How often Sepia writes to you about the work. Every message is kept on the Progress page, whatever you choose.'}>
+        <Section title="Updates" note={!updatesOn ? undefined : standing.noPlan && !sent ? auditEmails : 'How often Sepia writes to you about the work. Every message is kept on the Progress page, whatever you choose.'}>
           <MailTrouble />
-          <PaceChoices />
+          {updatesOn ? <PaceChoices /> : <NeedsOnly />}
           <View style={{ borderTopWidth: 1, borderTopColor: c.line }}>
             <DiscreetChoice last />
           </View>
@@ -333,6 +334,8 @@ function PhoneAlerts() {
     onSettled: () => qc.invalidateQueries({ queryKey: ['push-status'] }),
   })
   const { now, set } = useChoices()
+  // A result is told with the update about it: while there are none, neither is there an alert.
+  const updatesOn = useUpdatesOn()
   const on = status.data === 'on'
   const blocked = status.data === 'blocked'
   const kinds = now?.push
@@ -347,7 +350,7 @@ function PhoneAlerts() {
       {on && kinds ? (
         <View style={{ gap: space.md }}>
           <Kind label="When something needs you" text="Something in your account needs you." on={kinds.needsYou} onChange={(needsYou) => set.mutate({ push: { needsYou } })} />
-          <Kind label="When there is a result" text="There is a result to see." on={kinds.results} onChange={(results) => set.mutate({ push: { results } })} />
+          {updatesOn ? <Kind label="When there is a result" text="There is a result to see." on={kinds.results} onChange={(results) => set.mutate({ push: { results } })} /> : null}
           {now?.discreet ? (
             <Text variant="caption" tone="muted">
               Discreet emails are on, so an alert says only: “You have an update.”

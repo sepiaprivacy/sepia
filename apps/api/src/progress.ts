@@ -57,14 +57,18 @@ async function proofOf(deps: Deps, profileId: string, own: boolean, f: Facts): P
     ...f.record.replies.filter((r) => r.kind !== 'auto_reply' && brokerOf.has(r.ref)).map((r) => ({ kind: 'reply' as const, id: r.id, at: r.receivedAt, ref: r.ref, who: who(r.ref), said: 'company' as const, text: r.kind === 'wants_id' && !idRefused.has(r.ref) ? 'They asked for ID. We never send it.' : (REPLY_TEXT[r.kind] ?? 'They wrote back.') })),
     ...f.record.forms.filter((r) => brokerOf.has(r.ref)).map((r) => ({ kind: 'form' as const, id: r.id, at: r.at, ref: r.ref, who: who(r.ref), said: 'checked' as const, text: 'Their web form went through, and the page confirmed it.', picture: `${base}/requests/${encodeURIComponent(r.ref)}/form-runs/${r.id}/screenshot` })),
     ...f.pages.filter((l) => l.status === 'removed' && l.removedAt != null).map((l) => ({ kind: 'page' as const, id: l.id, at: l.removedAt!, ref: null, who: getSite(l.siteId)?.name ?? l.siteId, said: 'checked' as const, text: `We opened the page again. ${own ? 'You are' : 'They are'} no longer on it.`, picture: l.screenshotKey ? `${base}/people-search/listings/${l.id}/screenshot` : null })),
-  ].sort((a, b) => b.at - a.at)
-  // Results first; letters fill what is left, newest first.
+  ]
+  // Results first (a deletion in writing, a page we saw gone), then every other answer, then letters. Newest first in each. By date
+  // alone the twenty letters of a day would stand above the one reply the person came to read.
+  const deletions = new Set(f.record.replies.filter((r) => r.kind === 'deleted').map((r) => r.id))
+  const rank = (i: ProofItem) => (i.kind === 'page' || (i.kind === 'reply' && deletions.has(i.id)) ? 0 : 1)
+  items.sort((a, b) => rank(a) - rank(b) || b.at - a.at)
   const top = items.slice(0, PROOF_ITEMS)
   if (top.length < PROOF_ITEMS) {
     const sent = (await deps.store.listMessages(profileId, { limit: 60, newestFirst: true })).filter((m) => m.direction === 'out' && m.ref && brokerOf.has(m.ref))
     top.push(...sent.slice(0, PROOF_ITEMS - top.length).map((m) => ({ kind: 'letter' as const, id: m.id, at: m.at, ref: m.ref, who: who(m.ref!), said: null, text: 'A letter that went out.' })))
   }
-  return Promise.all(top.map(async (i) => (i.kind === 'reply' ? { ...i, quote: (await deps.store.getMessage(profileId, i.id))?.quote || null } : i))).then((all) => all.sort((a, b) => b.at - a.at))
+  return Promise.all(top.map(async (i) => (i.kind === 'reply' ? { ...i, quote: (await deps.store.getMessage(profileId, i.id))?.quote || null } : i)))
 }
 
 export async function progressView(deps: Deps, userId: string, profileId: string, now = Date.now()): Promise<ProgressView> {
@@ -77,7 +81,7 @@ export async function progressView(deps: Deps, userId: string, profileId: string
     store.getCustomer(profileId),
     own ? store.listUpdates(userId) : [],
     store.getNoticeState(profileId),
-    deps.outbound.paused(),
+    deps.outbound.lettersWait(),
     nextFullScanAt(deps, profileId),
   ])
   const today = localTime(now, tz).day
@@ -112,7 +116,7 @@ export async function progressView(deps: Deps, userId: string, profileId: string
 }
 
 export async function progressReport(deps: Deps, userId: string, profileId: string, kind: ProgressReport['kind'], now = Date.now()): Promise<ProgressReport | null> {
-  const [tz, f, access, held, nextSearchAt] = await Promise.all([zone(deps, userId), read(deps, profileId, now), removalAccess(deps, profileId, now), deps.outbound.paused(), nextFullScanAt(deps, profileId)])
+  const [tz, f, access, held, nextSearchAt] = await Promise.all([zone(deps, userId), read(deps, profileId, now), removalAccess(deps, profileId, now), deps.outbound.lettersWait(), nextFullScanAt(deps, profileId)])
   if (f.firstAt == null || now < f.firstAt + (kind === 'year' ? 330 : 90) * DAY) return null
   const from = kind === 'year' ? Math.max(f.firstAt, now - 365 * DAY) : f.firstAt
   const scene: words.Scene = { now, today: localTime(now, tz).day, tz, facts: f, news: newsOf(f, [{ upTo: now }], now, now), dates: answerDates(f, now, tz), others: [], cards: null, held, removal: access.removal, nextSearchAt, before: true }

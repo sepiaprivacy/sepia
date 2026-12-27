@@ -340,7 +340,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.tap('Set it up')
   await phone.see('Sepia Privacy for 5 people is on.', { seconds: 60 })
   phone.shot('plan')
-  await phone.tap('Set up removal')
+  await phone.tap('Choose what letters say')
 
   step('Emails, details, signature')
   await phone.tap(`List ${email}`)
@@ -373,7 +373,9 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Keep emails discreet', { scroll: true })
   phone.shot('how-often')
   await phone.tap('Continue')
-  await phone.tap('Add the others') // what a code for several people leads to
+  await phone.see('Open my dashboard')
+  phone.shot('all-set')
+  await phone.tap('Add the others', { scroll: true }) // what a code for several people offers
   await phone.see('Household name', { field: true })
   phone.shot('people')
   await phone.hideKeyboard()

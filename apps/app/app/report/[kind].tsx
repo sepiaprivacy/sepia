@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Platform, View } from 'react-native'
-import { useLocalSearchParams } from 'expo-router'
+import { router, useLocalSearchParams } from 'expo-router'
 import { useMutation } from '@tanstack/react-query'
-import { useReport, type ProgressReport } from '../../src/api'
+import { ApiError, useReport, type ProgressReport } from '../../src/api'
 import { useAuthGate } from '../../src/auth/guard'
 import { LogoLockup } from '../../src/components/Logo'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { Actions, Button, ErrorState, Loading, Section, Segmented } from '../../src/components/ui'
+import { Actions, ArrowLink, Button, ErrorState, Loading, Section, Segmented } from '../../src/components/ui'
 import { deliverText } from '../../src/lib/files'
 import { brandName, longDate, nf, shortDate } from '../../src/lib/format'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
@@ -40,9 +40,16 @@ export default function ReportScreen() {
   if (gate) return gate
   if (q.isPending) return <Loading label="Counting" />
   const r = q.data
+  // Opened before its day, from an old link or a guess: nothing failed, and trying again cannot help.
+  const tooEarly = q.error instanceof ApiError && q.error.code === 'too_early' ? q.error.message : null
   return (
     <Screen width="reading" topInset={false}>
-      {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+      {tooEarly ? (
+        <Section title="Not yet">
+          <Text tone="muted">{tooEarly}</Text>
+          <ArrowLink label="Open your progress" onPress={() => router.replace('/progress')} />
+        </Section>
+      ) : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
       {r ? (
         <>
           <View role="banner" style={{ gap: space.lg }}>

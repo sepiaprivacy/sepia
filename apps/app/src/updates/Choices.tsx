@@ -3,11 +3,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { NotificationsInput, UpdatePace } from '@sepia/contracts'
 import { api, queryKeys, useMe, type Me } from '../api'
 import { Text } from '../components/Text'
-import { Notice, Row, Toggle } from '../components/ui'
+import { Button, Notice, Row, Toggle } from '../components/ui'
 import { haptics } from '../lib/haptics'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
-import { ALWAYS, DISCREET, NOT_HIDDEN, PACES } from './words'
+import { ALWAYS, DISCREET, NOT_HIDDEN, ONLY_NEEDS, PACES } from './words'
 
 /** The login's own choices, and a way to change them that shows at once and goes back when it was not saved. */
 export function useChoices() {
@@ -89,6 +89,27 @@ export function PaceChoices({ setup }: { setup?: boolean }) {
   )
 }
 
+/** Are updates about the work switched on for this login? An older API does not say, and there they are. */
+export const useUpdatesOn = (): boolean => useMe().data?.notifications?.updates !== false
+
+/** In place of the pace while updates are not switched on: the one kind of email there is, and a way to stop it. */
+export function NeedsOnly() {
+  const { now, set } = useChoices()
+  const on = now?.email !== false
+  return (
+    <Row label="Email when something needs you" detail={ONLY_NEEDS} trailing={<Toggle value={on} onChange={(email) => set.mutate({ email })} label={on ? 'Turn off email when something needs you' : 'Turn on email when something needs you'} />} last>
+      <Text variant="caption" tone="muted">
+        {ALWAYS}
+      </Text>
+      {set.error ? (
+        <Text variant="caption" tone="danger" role="alert">
+          {set.error instanceof Error ? set.error.message : 'That was not saved. Try again.'}
+        </Text>
+      ) : null}
+    </Row>
+  )
+}
+
 /** Email that says nothing to whoever else sees it. What it cannot hide stands right under the switch. */
 export function DiscreetChoice({ last }: { last?: boolean }) {
   const { now, set } = useChoices()
@@ -109,7 +130,16 @@ export function DiscreetChoice({ last }: { last?: boolean }) {
 
 /** Our email does not reach the sign-in address: say so where the choice is, since nothing chosen here can work then. */
 export function MailTrouble() {
-  const trouble = useMe().data?.notifications?.trouble
+  const { now, set } = useChoices()
+  const trouble = now?.trouble
+  const updates = useUpdatesOn()
   if (!trouble) return null
+  // Without a pace to choose again, trying once more is a button of its own.
+  if (!updates)
+    return (
+      <Notice tone="warn" action={<Button label="Try my address again" size="sm" variant="secondary" loading={set.isPending} onPress={() => set.mutate({ email: true })} style={{ alignSelf: 'flex-start' }} />}>
+        {trouble.why === 'bounced' ? 'Our email to your sign-in address came back, so nothing is emailed. What needs you is on Home.' : 'One of our emails was marked as spam, so we stopped writing. What needs you is on Home.'}
+      </Notice>
+    )
   return <Notice tone="warn">{trouble.why === 'bounced' ? 'Our email to your sign-in address came back, so updates are not emailed. Everything is on the Progress page. Choose again below to try once more.' : 'One of our emails was marked as spam, so we stopped the updates. Choose below to get them again.'}</Notice>
 }

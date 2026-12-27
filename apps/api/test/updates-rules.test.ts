@@ -355,7 +355,7 @@ describe('every message there is', () => {
       expect(message.subject.length, name).toBeLessThanOrEqual(48)
       // The subject, the headline and the first sentence stand on a locked phone: no company, no place, nothing listed.
       expect([message.subject, ...message.headline, message.intro].join(' '), name).not.toMatch(/listed|relative|address\b|phone|broker/i)
-      expect(message.button?.path, name).toMatch(/^\/(progress|people-search|home|onboarding)(\?report=(ninety_days|year))?$/)
+      expect(message.button?.path, name).toMatch(/^\/((progress|people-search|home|onboarding|mailbox)(\?report=(ninety_days|year))?|message\/[\w-]+)$/)
       const { html } = renderUpdate(message, { appUrl: 'https://app.example.com', stopUrl: 'https://api.example.com/stop' })
       expect(Buffer.byteLength(html), name).toBeLessThan(90_000)
     }

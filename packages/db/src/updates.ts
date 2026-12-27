@@ -40,8 +40,8 @@ export interface StoredUpdate extends LedgerRow {
 
 export interface ProgressRecord {
   requests: { ref: string; brokerId: string; state: RequestState; channel: string; sentAt: number | null; dueAt: number | null; closedAt: number | null; stuckReason: StuckReason | null; updatedAt: number }[]
-  /** Every letter that went out, oldest first. `letter: 'request'` is the first one. */
-  letters: { ref: string; at: number; letter: LetterKind }[]
+  /** Every letter that went out, oldest first. `letter: 'request'` is the first one. `id`: the message itself, for the letters after the first. */
+  letters: { ref: string; at: number; letter: LetterKind; id?: string }[]
   /** Letters the company's mail server took: delivered, not read. */
   delivered: { ref: string; at: number }[]
   /** Replies that passed the sender check and were read. `at`: when it was read, so none falls between two messages. */
@@ -211,10 +211,24 @@ export function createUpdatesStore(db: Db, cipher: Cipher, now: () => number): U
         return r ? Number(r.at) : null
       }
       const of = (kind: string) => marks.filter((m) => m.kind === kind)
+      // The first letter's event carries no kind of its own (agent tools.ts); every later one does.
+      const letters: ProgressRecord['letters'] = of('letter_sent').flatMap((m) => (m.ref ? [{ ref: m.ref, at: m.at, letter: (open(m.data).letter as LetterKind | undefined) ?? 'request' }] : []))
+      const later = letters.filter((l) => l.letter !== 'request')
+      if (later.length) {
+        const out = await db
+          .select({ id: messages.id, ref: messages.ref, at: messages.at })
+          .from(messages)
+          .where(and(eq(messages.userId, profileId), eq(messages.direction, 'out'), inArray(messages.ref, [...new Set(later.map((l) => l.ref))])))
+          .orderBy(desc(messages.at))
+        // The message is stored right before its event.
+        for (const l of later) {
+          const id = out.find((m) => m.ref === l.ref && m.at <= l.at)?.id
+          if (id) l.id = id
+        }
+      }
       return {
         requests: reqs.map((r) => ({ ...r, state: r.state as RequestState, stuckReason: r.stuckReason as StuckReason | null })),
-        // The first letter's event carries no kind of its own (agent tools.ts); every later one does.
-        letters: of('letter_sent').flatMap((m) => (m.ref ? [{ ref: m.ref, at: m.at, letter: ((open(m.data).letter as LetterKind | undefined) ?? 'request') }] : [])),
+        letters,
         delivered: of('letter_delivered').flatMap((m) => (m.ref ? [{ ref: m.ref, at: m.at }] : [])),
         checkedGone: of('ps_listing_removed').map((m) => ({ listingId: String(open(m.data).listingId ?? ''), at: m.at })),
         back: of('ps_listing_reappeared').map((m) => ({ id: m.id, listingId: String(open(m.data).listingId ?? ''), at: m.at })),

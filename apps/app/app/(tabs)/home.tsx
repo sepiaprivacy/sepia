@@ -72,7 +72,8 @@ export default function Home() {
     </View>
   ) : null
   const groups = counted
-    ? GROUPS.filter((g) => counts[g.id] || g.id === 'needs_you').map((g) => (
+    ? // The questions have a heading of their own with their number: a row that counts companies, at 0, would seem to deny them.
+      GROUPS.filter((g) => counts[g.id] || (g.id === 'needs_you' && !d.tasks.length)).map((g) => (
         <Standing
           key={g.id}
           group={g.id}
@@ -84,8 +85,8 @@ export default function Home() {
         />
       ))
     : null
-  // The first weeks on a phone: letters are out and nobody has answered yet. What was done is the letters, not a large 0.
-  const started = !!(phone && t && !t.confirmedDeleted && t.contacted)
+  // The first weeks: letters are out and nobody has confirmed yet. What was done is the letters, not a large 0.
+  const started = !!(t && !t.confirmedDeleted && t.contacted)
   const stand = counted ? `Where the ${nf(d.requests.length)} companies stand` : ''
 
   const needsYou =

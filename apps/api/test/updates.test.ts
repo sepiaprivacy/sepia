@@ -13,6 +13,7 @@ import { dueNow, explain, noticeMailEvent, preview, sendUpdates, situationOf, st
 import { setOutboundPaused } from '../src/ops.ts'
 import { PUSH_TEXT } from '../src/push.ts'
 import { StubMailDriver } from '../src/stubs.ts'
+import { buildDashboard, buildMe } from '../src/views.ts'
 import { createDeps } from '../src/wiring.ts'
 import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.ts'
 
@@ -373,6 +374,49 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(inbox(p).at(-1)!.text).toContain('That makes 2 of 20 so far.')
   })
 
+  it('"this week" is the whole week, also when a note went out the day before', async () => {
+    const p = await started()
+    // Told one by one as they came, and the last of them in a note on the morning before the weekly message.
+    for (const [i, n] of [8, 9, 10, 11, 12].entries()) {
+      await reply(p, p.refs[i]!, noon(n), 'deleted', 'deleted')
+      await day(p, n)
+    }
+    await run(p, morning(13))
+    await reply(p, p.refs[5]!, noon(13), 'deleted', 'deleted')
+    expect(await run(p, morning(14))).toEqual(['6 down this week'])
+    expect(inbox(p).at(-1)!.text).toMatch(/6\s+companies say they deleted you|6\s+say they deleted you/)
+    // The week after counts from where this one ended: nothing twice.
+    expect(await run(p, morning(21))).toEqual(['Nothing moved this week'])
+  })
+
+  it('a button that promises one letter opens that letter', async () => {
+    const p = await started()
+    const first = await reply(p, p.refs[0]!, noon(1), 'acknowledged', 'acknowledged')
+    expect(await run(p, noon(1) + 600_000)).toEqual(['The first answer is in'])
+    expect(inbox(p).at(-1)!.text).toContain(`/message/${first}`)
+    const deletion = await reply(p, p.refs[1]!, noon(2), 'deleted', 'deleted')
+    expect(await run(p, noon(2) + 600_000)).toEqual(['One down'])
+    expect(inbox(p).at(-1)!.text).toContain(`/message/${deletion}`)
+    // The demand for an ID, refused in writing: the refusal itself, by the message's own id.
+    await reply(p, p.refs[2]!, noon(5), 'wants_id', 'answered')
+    await letter(p, p.refs[2]!, noon(5) + 1000, 'refuse_id')
+    expect(await run(p, morning(6))).toEqual(['They asked for your ID. We said no.'])
+    const refusal = (await past.listMessages(p.id, { ref: p.refs[2]! })).filter((m) => m.direction === 'out').sort((a, b) => b.at - a.at)[0]!
+    expect(inbox(p).at(-1)!.text).toContain(`/message/${refusal.id}`)
+    expect((await h.callAs(p.token, 'GET', `/api/messages/${refusal.id}`)).status).toBe(200)
+  })
+
+  it('what they have long seen in the app is not announced when updates are switched on later', async () => {
+    const p = await person()
+    for (const ref of p.refs.slice(0, 20)) await letter(p, ref, DAY_ONE)
+    // The app was open the next day, and only then is the switch turned.
+    await h.deps.db.$client`update session set updated_at = ${new Date(noon(1)).toISOString()} where user_id = ${p.id}`
+    expect(await run(p, noon(1) + HOUR)).toEqual([])
+    const q = await person()
+    for (const ref of q.refs.slice(0, 20)) await letter(q, ref, DAY_ONE)
+    expect(await run(q, noon(1) + HOUR)).toEqual(['Your first letters are out'])
+  })
+
   // ───────────── their choice ─────────────
 
   it('only what needs me: nothing else is emailed, and all of it is kept in the app', async () => {
@@ -712,14 +756,17 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     const tight = plan(Math.floor(n / 0.85)) // 85% used
     try {
       expect(await sendUpdates(tight, morning(1), p.id)).toMatchObject({ sent: 0, waiting: 1 })
-      expect(await tight.outbound.paused()).toBe(false)
+      expect(await tight.outbound.lettersWait()).toBe(false)
       await tight.mail.send(letterTo)
     } finally {
       await tight.close()
     }
     const full = plan(Math.floor(n / 0.95)) // 95% used
     try {
-      await expect(full.mail.send(letterTo)).rejects.toMatchObject({ held: true })
+      // Letters alone: this is no hold, so replies are read, and web forms and opt-outs go on (packages/agent letters-wait.test.ts).
+      await expect(full.mail.send(letterTo)).rejects.toMatchObject({ lettersWait: true })
+      expect([await full.outbound.paused(), await full.outbound.lettersWait()]).toEqual([false, true])
+      expect((await buildDashboard(full, p.id)).agent).toMatchObject({ held: true, lettersOnly: true })
       const app = createApp(full)
       const asked = await app.request('/api/auth/sign-in/magic-link', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'http://localhost:8081' }, body: JSON.stringify({ email: p.email, callbackURL: 'http://localhost:8081/' }) })
       expect(asked.status).toBe(200)
@@ -793,8 +840,11 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     await past.addTask(p.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })
     expect(await sendUpdates(off, morning(1), p.id)).toMatchObject({ sent: 1 })
     expect(inbox(p).at(-1)!.subject).toBe('One thing needs you')
+    // The app is told, so it offers no pace that would change nothing.
+    expect((await buildMe(off, p.id)).notifications).toMatchObject({ updates: false, email: true })
     await answered(p)
     off.env.updates.allow = [p.email]
+    expect((await buildMe(off, p.id)).notifications!.updates).toBe(true)
     expect(await sendUpdates(off, morning(6), p.id)).toMatchObject({ sent: 1 })
     expect(inbox(p).at(-1)!.subject).toBe('All 30 written to')
   })
@@ -872,6 +922,13 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(v.proof[1]).toMatchObject({ kind: 'reply', id: replyId, said: 'company', text: 'They say they deleted the data.', quote: 'We have removed Robin Vale.' })
     expect(v.proof.some((x) => x.kind === 'letter')).toBe(true)
     expect(v.next.letters).toMatchObject({ left: 10, perDay: 20 })
+    // A day of newer letters, and a company that only says it has the request, do not push the results down.
+    await reply(p, p.refs[1]!, noon(3), 'acknowledged', 'acknowledged')
+    for (const ref of p.refs.slice(20)) await letter(p, ref, noon(3) + HOUR)
+    for (const ref of p.refs.slice(2, 18)) await letter(p, ref, noon(4), 'reminder')
+    const later = (await h.callAs<ProgressView>(p.token, 'GET', '/api/progress')).json.proof
+    expect(later.slice(0, 2).map((x) => x.id)).toEqual([page, replyId])
+    expect(later.slice(2, 4)).toMatchObject([{ kind: 'reply', text: expect.stringContaining('have the request') }, { kind: 'letter' }])
     const one = (await h.callAs<UpdateDetail>(p.token, 'GET', `/api/progress/updates/${v.updates[0]!.id}`)).json
     expect(one.message.subject).toBe('We looked again. It is gone.')
 

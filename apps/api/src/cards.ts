@@ -225,8 +225,10 @@ export function cardRoutes(app: Hono<Vars>, deps: Deps) {
   })
 
   app.get('/api/messages/:id', async (c: Context<Vars>) => {
-    const profileId = c.get('profileId')
-    const m = await store.getMessage(profileId, c.req.param('id')!)
+    // A button in an email opens a message of the login's own, also while the app shows somebody they manage.
+    let profileId = c.get('profileId')
+    let m = await store.getMessage(profileId, c.req.param('id')!)
+    if (!m && c.get('userId') !== profileId) m = await store.getMessage((profileId = c.get('userId')), c.req.param('id')!)
     if (!m) return c.json({ error: 'not_found' }, 404)
     const detail: MessageDetail = { ...toRow(await requestsOf(profileId), m), text: m.text, links: linksIn({ text: m.text }).slice(0, 20) }
     return c.json(detail)

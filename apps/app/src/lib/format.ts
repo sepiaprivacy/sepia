@@ -90,3 +90,10 @@ export function noLettersEmailWarning(customer: { lettersEmails: number; knownEm
   if (customer.knownEmails.some((e) => !e.verifiedAt && e.letters !== false)) return `No email address is listed in ${whose} letters yet. An address counts once its confirmation link is clicked. Until then: ${get.charAt(0).toLowerCase()}${get.slice(1)}`
   return `No email address is listed in ${whose} letters. ${get} Put in an address brokers are likely to hold.`
 }
+
+/** What a setup page keeps free on each side of a phone, and the width of a letter of the mono face for its size. */
+const ADDRESS_MARGIN = 24
+const MONO_ADVANCE = 0.6
+/** The largest type in which the whole address stands on one line of a narrow screen, and never too small to read. */
+export const addressSize = (address: string, width: number, wide: boolean): number =>
+  Math.max(12, Math.min(wide ? 22 : 18, Math.floor((width - 2 * ADDRESS_MARGIN) / (address.length * MONO_ADVANCE))))

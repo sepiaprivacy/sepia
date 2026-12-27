@@ -1,7 +1,7 @@
 import { useCallback, useState, type ReactNode } from 'react'
 import { View } from 'react-native'
 import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router'
-import { api, useDashboard, useMe, useProgress, type ProgressView, type ProofItem } from '../../src/api'
+import { api, useDashboard, useMe, usePeopleSearch, useProgress, type ProgressView, type ProofItem } from '../../src/api'
 import { ActivityRow, AgentStatus, TaskRow } from '../../src/components/dashboard'
 import { Empty } from '../../src/components/Empty'
 import { ProofPicture } from '../../src/updates/ProofPicture'
@@ -10,13 +10,15 @@ import { Text } from '../../src/components/Text'
 import { ArrowLink, ErrorState, Loading, Row, Rows, Section } from '../../src/components/ui'
 import { config } from '../../src/lib/config'
 import { brandName, dayLabel, nf, shortDate, time } from '../../src/lib/format'
+import { searchedLine } from '../../src/lib/words'
 import { useDependentName } from '../../src/profile/ProfileProvider'
 import { ViewingBanner } from '../../src/profile/ProfileSwitcher'
 import { useLayout, useTheme } from '../../src/theme/ThemeProvider'
 import { radius, space } from '../../src/theme/tokens'
 import { Lines, TwoTone } from '../../src/updates/blocks'
 import { ListPanel } from '../../src/updates/ListPanel'
-import { dayBars, dayText } from '../../src/updates/words'
+import { useUpdatesOn } from '../../src/updates/Choices'
+import { dayBars, dayText, ONLY_NEEDS } from '../../src/updates/words'
 
 const FEW = 4
 
@@ -30,6 +32,7 @@ export default function Progress() {
   const dash = useDashboard()
   const setUp = useMe().data?.customer?.onboardingStep === 'done'
   const dependent = useDependentName()
+  const search = usePeopleSearch().data
   const { wide } = useLayout()
   const v = q.data
 
@@ -47,6 +50,8 @@ export default function Progress() {
   const tasks = dash.data?.tasks ?? []
   const steps = [...(dash.data?.activity ?? [])].sort((a, b) => b.at - a.at)
   const nothing = v && !v.standing.list && !v.standing.pages
+  // The free audit: a search that is done is something to show, also when no page is certain.
+  const searched = nothing && search ? searchedLine(search, dependent) : null
 
   return (
     <Screen title="Progress" top={<ViewingBanner />} onRefresh={() => Promise.all([q.refetch(), dash.refetch()])} right={dash.data && setUp ? <AgentStatus agent={dash.data.agent} /> : undefined}>
@@ -63,7 +68,12 @@ export default function Progress() {
         </Section>
       ) : null}
 
-      {nothing ? (
+      {searched ? (
+        <Section title="The search is done">
+          <Text tone="muted">{searched}</Text>
+          <ArrowLink label="Open the report" onPress={() => router.push('/people-search')} />
+        </Section>
+      ) : nothing ? (
         <Empty pose="sleeping">Nothing to show yet. When the search is done or the first letter is out, it is all here.</Empty>
       ) : v ? (
         <>
@@ -291,10 +301,11 @@ function Unable({ v }: { v: ProgressView }) {
 /** Every message, kept in full. What makes "only what needs me" and discreet emails complete. */
 function Messages({ v }: { v: ProgressView }) {
   const [all, setAll] = useState(false)
+  const updatesOn = useUpdatesOn()
   const shown = all ? v.updates : v.updates.slice(0, FEW + 1)
-  const side: ReactNode = <ArrowLink label="How often" accessibilityLabel="Change how often Sepia writes" onPress={() => router.push('/settings')} />
+  const side: ReactNode = <ArrowLink label={updatesOn ? 'How often' : 'Settings'} accessibilityLabel={updatesOn ? 'Change how often Sepia writes' : 'Change whether Sepia emails you'} onPress={() => router.push('/settings')} />
   return (
-    <Section title="Every message to you" note={config.mode === 'self' ? 'You run Sepia yourself, so it emails you nothing. Its messages are here.' : 'Kept in full, also the ones that were not emailed.'} right={config.mode === 'self' ? undefined : side}>
+    <Section title="Every message to you" note={config.mode === 'self' ? 'You run Sepia yourself, so it emails you nothing. Its messages are here.' : updatesOn ? 'Kept in full, also the ones that were not emailed.' : undefined} right={config.mode === 'self' ? undefined : side}>
       {shown.length ? (
         <Rows>
           {shown.map((u, i) => (
@@ -302,7 +313,7 @@ function Messages({ v }: { v: ProgressView }) {
           ))}
         </Rows>
       ) : (
-        <Text tone="muted">None yet. The first one comes when there is something to say.</Text>
+        <Text tone="muted">{updatesOn ? 'None yet. The first one comes when there is something to say.' : ONLY_NEEDS.replace('your Progress page', 'this page')}</Text>
       )}
       {v.updates.length > FEW + 1 ? <More open={all} n={v.updates.length - FEW - 1} onPress={() => setAll(!all)} /> : null}
     </Section>

@@ -390,7 +390,7 @@ final class PurchaseTests: XCTestCase {
     XCTAssertFalse(namesACode, "the iPhone app names a code")
     shot("setup-plans")
     buy("Choose Sepia Privacy")
-    let next = app.buttons["Set up removal"].firstMatch
+    let next = app.buttons["Choose what letters say"].firstMatch
     XCTAssertTrue(next.waitForExistence(timeout: 90) || text("letters").exists)
     XCTAssertTrue(get("\(store)/log").contains("webhook INITIAL_PURCHASE"))
     Thread.sleep(forTimeInterval: 3)

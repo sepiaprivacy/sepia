@@ -26,7 +26,7 @@ import type { Customer, LedgerRow, NoticeState, ToldOfProfile, UpdateLogin, Upda
 import { readConfig } from '@sepia/agent'
 import { entitlementOf, isEntitled, removalAccess } from './billing.ts'
 import { describeDevice } from './device.ts'
-import { listed } from './env.ts'
+import { updatesOnFor } from './env.ts'
 import { mailRefused, mailRoom, mayHaveLeft, refusalOf } from './mail-watch.ts'
 import { changedMail, downloadedMail, endsMail, newSignInMail, renewsMail, type AccountChange } from './account-words.ts'
 import { accountMail, discreetText, DISCREET, renderUpdate, senderOf, type AccountMail } from './notice-email.ts'
@@ -171,7 +171,7 @@ export async function situationOf(deps: UpdateDeps, login: UpdateLogin, now: num
     store.getNoticeState(userId),
     store.updateLedger(userId),
     store.updateKeys(userId),
-    deps.outbound.paused(),
+    deps.outbound.lettersWait(),
     store.getOpsState(OUTBOUND_PAUSED_KEY),
     removalAccess(deps, userId, now),
     env.mode === 'self' ? null : entitlementOf(deps, userId, now),
@@ -371,6 +371,12 @@ function needsYouMessage(s: Situation, stage: number): UpdateMessage {
 
 const firstAudit = (s: Situation) => s.own.facts.record.scans.find((x) => x.status === 'done' && x.finishedAt != null)
 
+/**
+ * It happened hours ago and the app was open since: they have seen it, so "is ready" is no news. This is what somebody meets
+ * for whom updates are switched on later. Within half a day it is said all the same: there the app was open because of it.
+ */
+const seenLater = (s: Situation, at: number): boolean => at < s.now - 12 * HOUR && (s.seenAt ?? 0) > at
+
 /** What the person's own first steps call for, at once in waking hours: the search, the first letters, or that they wait. */
 function beginning(s: Situation): Due | null {
   const { facts } = s.own
@@ -379,7 +385,7 @@ function beginning(s: Situation): Due | null {
   if (!scan) {
     const running = facts.record.scans.find((x) => x.status === 'queued' || x.status === 'running')
     if (running && !s.keys.has('welcome') && facts.record.scans.length === 1 && running.startedAt <= s.now - 15 * MINUTE && running.startedAt > s.now - DAY) return { message: words.welcome(running.sitesTotal), keys: ['welcome'], told: {} }
-  } else if (!s.keys.has('audit-ready') && scan.finishedAt! > s.now - FRESH_MS) {
+  } else if (!s.keys.has('audit-ready') && scan.finishedAt! > s.now - FRESH_MS && !seenLater(s, scan.finishedAt!)) {
     const seen = sitesSeen(facts, (r) => r.scanId === scan.id)
     const pages = facts.pages.filter((l) => l.status !== 'removed')
     const all = [...pages, ...facts.possible]
@@ -390,7 +396,7 @@ function beginning(s: Situation): Due | null {
   }
   if (facts.firstAt != null && facts.record.letters.length && !s.keys.has('day-one')) {
     // The batch is out when no letter has gone for five minutes.
-    if (facts.firstAt > s.now - FRESH_MS && facts.record.letters.at(-1)!.at <= s.now - 5 * MINUTE && s.own.removal) {
+    if (facts.firstAt > s.now - FRESH_MS && facts.record.letters.at(-1)!.at <= s.now - 5 * MINUTE && s.own.removal && !seenLater(s, facts.firstAt)) {
       const sent = new Set(facts.record.letters.filter((l) => l.letter === 'request').map((l) => l.ref))
       const accepted = new Set(facts.record.delivered.filter((d) => sent.has(d.ref)).map((d) => d.ref)).size
       const byLetter = facts.record.requests.filter((r) => STATES[r.state]?.standing === 'queued' && r.channel === 'email').length
@@ -465,19 +471,48 @@ function single(s: Situation, morning: Regular | null): Due | null {
   return null
 }
 
-const weekForm = (s: Situation): words.WeekForm => {
+const weekForm = (s: Situation, news: News): words.WeekForm => {
   const had = (v: string) => s.told.some((r) => r.told.variant === v)
-  if (s.own.news.finalNotices.length && !had('notices')) return 'notices'
-  if (s.own.news.reminders.length && !had('dates')) return 'dates'
+  if (news.finalNotices.length && !had('notices')) return 'notices'
+  if (news.reminders.length && !had('dates')) return 'dates'
   return 'news'
+}
+
+/**
+ * From when a weekly or monthly message counts: the whole week or month, also when a note went out in between, since its
+ * words are "this week". From where the last one of its kind ended, when that was a week or a month ago, so that nothing is
+ * counted twice or left out. Further back when nothing at all was written since.
+ */
+export function spanStart(s: Pick<Situation, 'to' | 'told'>, which: 'week' | 'month'): number {
+  const upTo = (r: LedgerRow | undefined) => Math.max(0, ...Object.values(r?.told.profiles ?? {}).map((p) => p.upTo ?? 0))
+  const [whole, slack] = which === 'week' ? [s.to - 7 * DAY, 12 * HOUR] : [s.to - 30 * DAY, 8 * DAY]
+  const same = upTo(s.told.find((r) => r.kind === which && upTo(r)))
+  if (same && Math.abs(same - whole) <= slack) return same
+  const last = Math.max(0, ...s.told.map(upTo))
+  return last ? Math.min(whole, last) : whole
+}
+
+/** The scene of a weekly or monthly message: "this week" is seven days, whatever a note said in between. What is new since then is in it. */
+function wholeScene(s: Situation, which: 'week' | 'month'): { scene: words.Scene; from: number } {
+  const from = spanStart(s, which)
+  // Results from before the week that were told on their own then are not of this week. `digestAt`: nor is what the summaries before this ledger said.
+  const before = (tokens: readonly string[] | undefined) => (tokens ?? []).filter((t) => timeOf(t) <= s.to - (which === 'week' ? 7 : 30) * DAY)
+  const whole = (w: Work): News => {
+    const told = w.told.map((t) => ({ deleted: before(t.deleted), gone: before(t.gone), back: before(t.back), optedOut: before(t.optedOut), noRecord: before(t.noRecord), answered: before(t.answered) }))
+    return newsOf(w.facts, [{ upTo: from }, ...told], Math.max(from, s.state.digestAt ?? 0), s.to)
+  }
+  const scene = sceneOf(s, true)
+  if (s.own.active) scene.news = whole(s.own)
+  scene.others = scene.others.map((o) => ({ ...o, news: whole(s.others.find((x) => x.profileId === o.profileId)!) }))
+  return { scene, from }
 }
 
 /** The day's regular message, with the open cards at its head when they are due. */
 function regularMessage(s: Situation, which: Regular, cards: ReturnType<typeof cardsDue>, key = `regular:${s.local.day}`): Due | null {
-  const scene = sceneOf(s, true)
   const first = Math.min(...working(s).map((w) => w.facts.firstAt!))
-  const since = Math.max(first, ...regular(s).slice(0, 1).map((r) => r.at))
-  const form = weekForm(s)
+  const { scene, from } = which === 'week' || which === 'month' ? wholeScene(s, which) : { scene: sceneOf(s, true), from: 0 }
+  const since = Math.max(first, from)
+  const form = weekForm(s, scene.news)
   let message = which === 'note' ? words.note(scene) : which === 'week' ? words.week(scene, form) : which === 'month' ? words.month(scene, since, first) : words.ninetyDays(scene, paceOf(s) === 'right')
   if (!message) return null
   const told: UpdateTold = { ...toldFold(s), ...(which === 'week' && form !== 'news' ? { variant: form } : {}) }
@@ -599,9 +634,6 @@ async function countNotice(deps: Pick<Deps, 'store'>, loginId: string, kind: 'se
   await deps.store.setNoticeState(loginId, { sentMonth: month, ...count, [kind]: count[kind] + 1 })
 }
 
-/** Is this switched on for them? Questions only the person can answer go out either way, as they always have. */
-const switchedOn = (deps: Pick<Deps, 'env'>, email: string | null) => deps.env.updates.on || (!!email && listed(email, deps.env.updates.allow))
-
 /** By email, or for the app only: their choice, no email in self mode, and an address that takes none. */
 function byEmail(deps: Pick<Deps, 'env'>, s: Situation, kind: UpdateMessage['kind']): boolean {
   if (deps.env.mode === 'self' || !s.email || s.state.emailOff || s.state.trouble) return false
@@ -709,7 +741,7 @@ export async function sendUpdates(deps: UpdateDeps, at = Date.now(), only?: stri
       await noticePlanDate(deps, s)
       const ledger = await deps.store.updateLedger(login.userId)
       if (ledger.some((r) => r.status === 'claimed' && r.at > now - CLAIM_MS) || waitAfterFailures(ledger, now)) continue
-      const due = switchedOn(deps, s.email) ? dueNow(s) : questionsOnly(s)
+      const due = updatesOnFor(deps.env, s.email) ? dueNow(s) : questionsOnly(s)
       if (!due) continue
       let emailed = true
       if (byEmail(deps, s, due.message.kind)) {
@@ -884,7 +916,7 @@ export async function preview(deps: UpdateDeps, loginId: string, now = Date.now(
   const login = (await deps.store.updateLogins()).find((l) => l.userId === loginId)
   const s = login && (await situationOf(deps, login, now))
   if (!s) return null
-  const on = switchedOn(deps, s.email)
+  const on = updatesOnFor(deps.env, s.email)
   const due = isReviewProfile(loginId) ? null : on ? dueNow(s) : questionsOnly(s)
   const scene = sceneOf(s, true)
   const { facts } = s.own
@@ -895,6 +927,8 @@ export async function preview(deps: UpdateDeps, loginId: string, now = Date.now(
   const seen = scan && sitesSeen(facts, (r) => r.scanId === scan.id)
   const pages = facts.pages.filter((l) => l.status !== 'removed').length
   const sent = new Set(facts.record.letters.filter((l) => l.letter === 'request').map((l) => l.ref)).size
+  const week = first != null ? wholeScene(s, 'week').scene : null
+  const month = first != null ? wholeScene(s, 'month') : null
   const all: [string, UpdateMessage | null | undefined][] = [
     ['audit-ready', seen && words.auditReady({ ...seen, pages, possible: facts.possible.length, pictures: false, nothingSent: first == null })],
     ['day-one', sent ? words.dayOne(scene, { sent, accepted: new Set(facts.record.delivered.map((d) => d.ref)).size, perDay: s.perDay, byLetter: facts.record.requests.filter((r) => r.state === 'draft' && r.channel === 'email').length, signedAt: s.customer.authorization?.signedAt ?? null }) : null],
@@ -903,8 +937,8 @@ export async function preview(deps: UpdateDeps, loginId: string, now = Date.now(
     ['first-deletion', facts.inWriting.size ? words.firstDeletion(scene, [...facts.inWriting][0]) : null],
     ['page-gone', page && words.pageGone(scene, { checkedAt: page.removedAt!, last: facts.standing.pagesUp === 0, picture: page.screenshotKey != null, seenAt: page.firstSeenAt, asked: facts.record.optOuts.some((o) => o.listingId === page.id && o.at <= page.removedAt!) })],
     ['needs-you', s.cards.length ? needsYouMessage(s, 0) : null],
-    ['week', first != null ? words.week(scene, weekForm(s)) : null],
-    ['month', first != null ? words.month(scene, regular(s)[0]?.at ?? first, first) : null],
+    ['week', week && words.week(week, weekForm(s, week.news))],
+    ['month', month && words.month(month.scene, Math.max(first!, month.from), first!)],
     ['ninety-days', first != null ? words.ninetyDays(scene) : null],
     ['year', first != null && s.plan ? words.year(scene, s.plan, first) : null],
   ]

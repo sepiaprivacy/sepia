@@ -6,6 +6,7 @@ import { law, type Request, type RequestState, type StuckReason } from '@sepia/c
 import type { Customer } from '@sepia/db'
 import { requestAnswers } from './answers.ts'
 import { cardContext, presentTask } from './cards.ts'
+import { updatesOnFor } from './env.ts'
 import { REVIEW_BROKERS } from './review-fixtures.ts'
 import { zoneOf } from './time-zone.ts'
 import type { Deps } from './wiring.ts'
@@ -118,6 +119,7 @@ export async function buildMe(deps: Deps, userId: string, profileId: string = us
     user: u,
     notifications: {
       email: !notices.emailOff,
+      updates: updatesOnFor(deps.env, u?.email ?? null),
       pace: notices.pace ?? 'right',
       discreet: !!notices.discreet,
       // Discreet mode turns alerts off unless one was turned on by hand.
@@ -174,12 +176,13 @@ export const askedRefs = (tasks: { ref: string | null }[]): Set<string> => new S
 
 export async function buildDashboard(deps: Deps, userId: string): Promise<Dashboard> {
   const now = Date.now()
-  const [ctx, open, activity, customer, working, held] = await Promise.all([
+  const [ctx, open, activity, customer, working, held, everythingHeld] = await Promise.all([
     cardContext(deps, userId),
     deps.store.listTasks(userId, 'open'),
     deps.store.listEvents(userId, { limit: 80 }),
     deps.store.getCustomer(userId),
     deps.jobs.isWorking(userId),
+    deps.outbound.lettersWait(),
     deps.outbound.paused(),
   ])
   const asked = askedRefs(open)
@@ -196,6 +199,7 @@ export async function buildDashboard(deps: Deps, userId: string): Promise<Dashbo
       nextRunAt: customer?.nextAgentRunAt ?? null,
       status: customer?.status === 'paused' || customer?.status === 'deleting' ? 'paused' : working ? 'working' : 'idle',
       held,
+      ...(held && !everythingHeld ? { lettersOnly: true } : {}),
     },
   }
 }

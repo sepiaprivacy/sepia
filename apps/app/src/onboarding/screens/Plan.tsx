@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react'
 import { Pressable, View } from 'react-native'
 import { COUNSEL_REVIEWED, PACE } from '@sepia/brand'
 import { LAWS } from '@sepia/core'
+import { planOn } from '../../billing/offer'
+import { useBilling } from '../../billing/useBilling'
 import { Disclosure } from '../../components/Disclosure'
 import { Field } from '../../components/ui'
 import { Text } from '../../components/Text'
@@ -22,10 +24,18 @@ const JOBS: { title: string; body: string }[] = [
   { title: 'Follow-up', body: 'Keeps track of when each answer is due and sends a reminder and a final notice. If a broker bound by a law still refuses or stays silent, it prepares a complaint packet for you to file with the regulator yourself.' },
 ]
 
-export function AgentScreen({ ctl }: { ctl: OnboardingController }) {
+/** `planSeen`: they come from the plan page. A plan that is on already is not shown to them a second time. */
+export function AgentScreen({ ctl, planSeen }: { ctl: OnboardingController; planSeen?: boolean }) {
   const who = useWho(ctl.data.legalName)
+  const { status } = useBilling()
+  const on = planSeen && status ? planOn(status) : null
+  const go = () => {
+    if (!on) return ctl.next()
+    ctl.update({ plan: 'sepia', people: on === 'theirs' ? 1 : status!.people })
+    ctl.go(ctl.steps[ctl.steps.indexOf('plan') + 1]!)
+  }
   return (
-    <Step scene={{ kind: 'companies', bright: [], struck: [] }} read={lettersTo(ctl.data.jurisdiction)} footer={<Cta label="Set it up" onPress={ctl.next} />}>
+    <Step scene={{ kind: 'companies', bright: [], struck: [] }} read={lettersTo(ctl.data.jurisdiction)} footer={<Cta label="Set it up" onPress={go} />}>
       <Opening>
         <Headline small text="Removal is" quiet={`${who.your} agent's job.`} />
         <Lead>It runs on its own and asks you only when a person is needed. What it could not do is shown, not hidden.</Lead>

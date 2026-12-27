@@ -14,11 +14,12 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   They choose how often, or discreet emails that say only that there is something to read. Every message is kept in the app and in
   the export (`updates.json`), also when you run Sepia yourself, where nothing is emailed. The plan: [docs/customer-updates.md](docs/customer-updates.md).
   **It is off on a hosted service until you set `CUSTOMER_UPDATES=on`** (`UPDATES_ALLOW` turns it on for single addresses first);
-  until then only "something needs you" is written, and the old weekly summary is gone. `pnpm --filter @sepia/api updates preview <email>`
+  until then only "something needs you" is written, the app says so and offers no pace, and the old weekly summary is gone. `pnpm --filter @sepia/api updates preview <email>`
   shows what an account would get. A plan that renews is announced
   30 days before, whatever that switch says. New optional setting: `POSTMARK_UPDATES_STREAM`. The database gets two tables and one column by itself.
 - **Room for sign-in links in the email plan.** With `MAIL_PLAN_PER_MONTH` set, progress email waits from four fifths of the plan and
-  letters to brokers are held from nine tenths, looked at before every email. Both go on by themselves next month, or when the number is raised.
+  letters to brokers from nine tenths, looked at before every email. Only letters: replies are read, forms and opt-outs go on. Both
+  go out by themselves next month, or when the number is raised.
 - **A Progress page in the app**, in the place of Activity: the list as a drawing that empties, what is new since the last visit, proof that
   can be opened, the dates ahead, what did not work, every message, and reports after 90 days and a year to keep as a PDF. In Settings
   and at the end of setup people choose how often you write. Also when you run Sepia yourself. The log of every step is at `/activity`.
@@ -102,6 +103,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **Going back to the last release works by hand.** `deploy.sh <older-sha>` goes on without the registry when all images of that release
+  are on the server, and the images of the release before the running one are never cleaned up. The steps for a release and for a
+  rollback: [docs/deploy.md](docs/deploy.md#releasing-and-going-back).
 - **Sign-up and setup look like the site**: paper beside ink, a short centred question, and pictures made of type instead of the
   cartoon. The steps, their order, what you sign and what is sent are the same. The name you type is drawn into the picture
   on your own device; every other record in it is made up, and the page says so. These pages are paper and ink in dark mode too.

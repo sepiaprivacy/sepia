@@ -115,8 +115,10 @@ export const lettersHeld = (sent: boolean): string =>
 export interface Standing {
   /** Plans are enforced and this profile has none: nothing new is sent. */
   noPlan: boolean
-  /** The operator holds every letter: what is due is queued. */
+  /** No letter goes out right now: what is due is queued. */
   held: boolean
+  /** Of `held`: letters alone wait. Replies, forms and opt-outs go on. */
+  lettersOnly?: boolean
 }
 
 /** The agent's line in Settings: what it is, and what that means. Only what is true for this profile now. */
@@ -126,6 +128,7 @@ export function agentStanding(s: Standing & { setUp: boolean; stopped: boolean; 
   if (s.setUp && s.paused) return { label: 'Paused', detail: 'No letters, replies or forms until you resume. Brokers may still answer what was sent.' }
   if (s.noPlan) return { label: 'No plan', detail: s.sent ? 'Nothing new is sent. What brokers answer is still filed.' : 'Nothing is sent. The free audit searches and shows what it finds.' }
   if (!s.setUp) return { label: 'Not set up yet', detail: `Starts when you finish setup and approve ${name ? 'the' : 'your'} first letters.` }
+  if (s.held && s.lettersOnly) return { label: 'Working', detail: 'New letters wait their turn. Replies, forms and opt-outs go on.' }
   if (s.held) return s.sent ? { label: 'On hold', detail: 'Letters are on hold. The rest goes out by itself.' } : { label: 'Ready', detail: 'Letters have not started yet. They start by themselves.' }
   return { label: 'Working', detail: 'Sends letters, reads replies and follows up.' }
 }
@@ -147,7 +150,7 @@ export function listingsNote(s: Standing, name: string | null): string {
   const start = `You say which listings are ${name ?? 'you'}.`
   const agent = name ? 'the agent' : 'your agent'
   if (s.noPlan) return `${start} With a plan, ${agent} asks the site to remove each one and keeps proof.`
-  if (s.held) return `${start} Once letters start, ${agent} asks the site to remove each one and keeps proof.`
+  if (s.held && !s.lettersOnly) return `${start} Once letters start, ${agent} asks the site to remove each one and keeps proof.`
   return `${start} ${agent.replace(/^./, (c) => c.toUpperCase())} then asks the site to remove each one and keeps proof.`
 }
 
@@ -155,7 +158,7 @@ export function listingsNote(s: Standing, name: string | null): string {
 export function optOutNext(status: 'confirmed' | 'reappeared', s: Standing): string {
   const start = status === 'confirmed' ? 'You said it is you' : 'Back after it was removed'
   if (s.noPlan) return `${start}. The opt-out waits for a plan`
-  if (s.held) return `${start}. The opt-out waits until letters start`
+  if (s.held && !s.lettersOnly) return `${start}. The opt-out waits until letters start`
   return status === 'confirmed' ? `${start}: opt-out is next` : `${start}: removing again`
 }
 
@@ -202,6 +205,17 @@ export function peopleSearchLine(d: PeopleSearchReport, name: string | null, now
   if (!found && !possible) return `No clear listing on the ${sites(notFound)} we could read.${goneToo} That does not prove ${name ? `${name} is` : 'you are'} not listed.${d.nextScanAt ? ' The sites are searched again later.' : ''}`
   const where = found && possible ? `Found on ${sites(found)}, maybe on ${possible} more` : found ? `Found on ${sites(found)}` : `Maybe on ${sites(possible)}`
   return `${where}.${goneToo} Last scan ${relative(d.scan.finishedAt ?? d.scan.startedAt, now)}.`
+}
+
+/** On the Progress page of somebody nothing was sent for yet: what the finished search found, and what to do about it. null: none has finished. */
+export function searchedLine(d: Pick<PeopleSearchReport, 'scan' | 'totals' | 'sites'>, name: string | null): string | null {
+  if (d.scan?.status !== 'done') return null
+  const read = d.totals.found + d.totals.possible + d.totals.notFound
+  if (!read) return 'No site could be searched this time. The report says which ones turned us away.'
+  const pages = d.sites.flatMap((s) => s.listings).filter((l) => l.status === 'found').length
+  const start = `${read} site${read === 1 ? '' : 's'} searched.`
+  if (!pages) return `${start} No page is left that looks like ${name ?? 'you'}. That does not prove ${name ? `${name} is` : 'you are'} not listed.`
+  return `${start} ${pages} page${pages === 1 ? '' : 's'} might be ${name ?? 'you'}. Tell us which ${pages === 1 ? 'is' : 'are'} ${name ? `${name}'s` : 'yours'}.`
 }
 
 /**

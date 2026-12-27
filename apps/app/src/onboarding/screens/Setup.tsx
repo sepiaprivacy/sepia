@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, queryKeys, useAuthorization } from '../../api'
 import { SignSheet, useSignature } from '../../components/Signature'
@@ -7,7 +7,7 @@ import { Busy, Button, Notice } from '../../components/ui'
 import { EmailList } from '../../profile/EmailList'
 import { Text } from '../../components/Text'
 import { config } from '../../lib/config'
-import { noLettersEmailWarning } from '../../lib/format'
+import { addressSize, noLettersEmailWarning } from '../../lib/format'
 import { haptics } from '../../lib/haptics'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
@@ -157,7 +157,7 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
   const me = useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), refetchInterval: (q) => (q.state.data?.customer?.mailbox ? false : 1500) })
   const mailbox = me.data?.customer?.mailbox
   const step = me.data?.customer?.onboardingStep
-  const { wide } = useLayout()
+  const { wide, width } = useLayout()
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     if (mailbox) return haptics.success()
@@ -206,8 +206,9 @@ export function MailboxScreen({ ctl }: { ctl: OnboardingController }) {
     <Step scene={{ kind: 'line', text: mailbox }} fills page="ready" footer={<Cta label="Show me the first letter" onPress={ctl.next} />}>
       {selfMode ? <Headline small text="Your letters go out" quiet="from this address." /> : <Headline small text={`${who.Your} private`} quiet="Sepia address." />}
       <Reveal delay={200}>
-        <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line, paddingVertical: space.xl, alignItems: 'center' }} accessibilityLabel={`The privacy address is ${mailbox}`}>
-          <Text mono selectable center style={{ fontSize: wide ? 22 : 18, lineHeight: 28, letterSpacing: -0.4 }}>
+        <View style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line, paddingVertical: space.xl }} accessibilityLabel={`The privacy address is ${mailbox}`}>
+          {/* An address on the hosted domain has 39 characters: it gets smaller before it breaks, and is never cut off. */}
+          <Text mono selectable center style={{ width: '100%', fontSize: addressSize(mailbox, width, wide), lineHeight: 28, letterSpacing: -0.4, ...(Platform.OS === 'web' ? ({ overflowWrap: 'anywhere' } as object) : {}) }}>
             {mailbox}
           </Text>
         </View>

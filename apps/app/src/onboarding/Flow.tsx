@@ -24,7 +24,7 @@ import { SubjectContext, type Subject } from './subject'
  * the phases in its bar. The words of a step fade in; the picture on the ink carries on from the step before. Runs for
  * the active profile: yours, or a dependent's (same flow, their copy, the guardian signs).
  */
-export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, profileId, subject }: { initial: Partial<OnboardingData>; auditOnly?: boolean; userId: string; profileId: string | null; subject: Subject }) {
+export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, planSeen = false, userId, profileId, subject }: { initial: Partial<OnboardingData>; auditOnly?: boolean; planSeen?: boolean; userId: string; profileId: string | null; subject: Subject }) {
   const ctl = useOnboardingState(initial, userId, profileId, subject.kind, onlyAudit)
   const qc = useQueryClient()
   const { household, switchTo } = useProfile()
@@ -82,13 +82,17 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
     if (ctl.auditOnly) router.push('/people-search')
   }, [ctl, qc])
 
-  const finish = useCallback(() => {
-    ctl.update({ completed: true, auditOnly: false })
-    void qc.invalidateQueries()
-    // A plan for more than one person: add the others next.
-    if (!dependent && ctl.data.plan === 'sepia' && (ctl.data.people ?? 1) > 1 && familiesEnabled && !household) router.replace({ pathname: '/people', params: { create: '1' } })
-    else router.replace('/')
-  }, [ctl, qc, dependent, household])
+  const finish = useCallback(
+    (addOthers = false) => {
+      ctl.update({ completed: true, auditOnly: false })
+      void qc.invalidateQueries()
+      if (addOthers) router.replace({ pathname: '/people', params: { create: '1' } })
+      else router.replace('/')
+    },
+    [ctl, qc],
+  )
+  // A plan for more than one person: adding the others is offered at the end.
+  const others = !dependent && ctl.data.plan === 'sepia' && (ctl.data.people ?? 1) > 1 && familiesEnabled && !household
 
   const screen = (() => {
     switch (step) {
@@ -101,7 +105,7 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
       case 'audit':
         return <AuditScreen ctl={ctl} onAuditOnly={auditOnly} scanError={scanError} />
       case 'agent':
-        return <AgentScreen ctl={ctl} />
+        return <AgentScreen ctl={ctl} planSeen={planSeen} />
       case 'plan':
         return <PlanScreen ctl={ctl} onAuditOnly={auditOnly} />
       case 'emails':
@@ -119,7 +123,7 @@ export function OnboardingFlow({ initial, auditOnly: onlyAudit = false, userId, 
       case 'notifications':
         return <NotificationsScreen ctl={ctl} />
       case 'launch':
-        return <LaunchScreen ctl={ctl} onFinish={finish} />
+        return <LaunchScreen ctl={ctl} onFinish={() => finish()} {...(others ? { onOthers: () => finish(true) } : {})} />
     }
   })()
 

@@ -6,7 +6,7 @@ import { LISTING_ANSWERS, type PeopleSearchReport, type RequestRow } from '@sepi
 import { disclosureLine, LAWS } from '@sepia/core'
 import { peopleSearchSites, stateCode } from '../../../packages/broker-data/src/people-search.ts'
 import { isSafePath, signInAt, worthReturningTo } from '../src/auth/memory'
-import { brandName, dueDate } from '../src/lib/format'
+import { addressSize, brandName, dueDate } from '../src/lib/format'
 import { AUDIT_ONLY_NOTE, auditConfirmedNote, byInterest, foldListings, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks, tooManyMaybes } from '../src/lib/words'
 import { disclosureFor } from '../src/privacy/fields'
 import { mayKeepProfile } from '../src/profile/keep'
@@ -17,6 +17,21 @@ const row = (ref: string, group: RequestRow['group'], over: Partial<RequestRow> 
 
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
+
+describe('the private address in setup', () => {
+  it('stands on one line of a phone, whole, at a size that can be read', () => {
+    const hosted = 'me0d583b82f.x7af@mail.sepiaprivacy.com' // as long as the real ones
+    for (const width of [360, 375, 390, 412]) {
+      const size = addressSize(hosted, width, false)
+      expect(size * 0.6 * hosted.length, String(width)).toBeLessThanOrEqual(width - 48)
+      expect(size, String(width)).toBeGreaterThanOrEqual(13)
+    }
+    expect(addressSize('box1@mail.localhost', 390, false)).toBe(18)
+    expect(addressSize(hosted, 1280, true)).toBe(22)
+    // Longer than any we make: it breaks over two lines before it gets too small to read.
+    expect(addressSize(`${'x'.repeat(80)}@mail.example.com`, 360, false)).toBe(12)
+  })
+})
 
 describe('"Needs you" on the dashboard', () => {
   it('says why the number of cards and the companies in the bar differ', () => {

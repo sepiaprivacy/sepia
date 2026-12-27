@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Redirect } from 'expo-router'
+import { Redirect, useLocalSearchParams } from 'expo-router'
 import { useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { memory } from '../src/auth/memory'
@@ -22,6 +22,8 @@ export default function OnboardingRoute() {
   const gate = useAuthGate()
   const session = useSession()
   const { activeId, viewing, meMember, household } = useProfile()
+  // They come from the plan page: what is on, and until when, was just read there.
+  const planSeen = useLocalSearchParams<{ plan?: string }>().plan === 'seen'
   const canAsk = session.status === 'signedIn' || session.status === 'none'
   const me = useMe(canAsk)
   const [initial, setInitial] = useState<{ for: string | null; data: Partial<OnboardingData>; done: boolean } | null>(null)
@@ -72,5 +74,5 @@ export default function OnboardingRoute() {
     )
   }
   if (initial.done) return <Redirect href="/home" />
-  return <OnboardingFlow key={`${userId}:${activeId ?? 'self'}`} initial={initial.data} auditOnly={auditOnly} userId={userId} profileId={activeId} subject={subject} />
+  return <OnboardingFlow key={`${userId}:${activeId ?? 'self'}`} initial={initial.data} auditOnly={auditOnly} planSeen={planSeen} userId={userId} profileId={activeId} subject={subject} />
 }

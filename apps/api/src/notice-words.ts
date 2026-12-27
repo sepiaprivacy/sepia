@@ -236,7 +236,33 @@ const BUTTON: Record<Lead['about'], [one: string, many: string]> = {
 const buttonOf = (s: Scene, l: Lead) => {
   const n = s.news
   const count = { down: downOf(n), back: n.back.length, id: n.idRefused, pushed: n.pushedBack, answers: n.answeredCompanies, forms: n.forms, chase: n.reminders.length + n.finalNotices.length, letters: n.letters, closed: n.noRecord.length + n.optedOut.length, filed: 1 }[l.about]
-  return { label: BUTTON[l.about][count === 1 ? 0 : 1], path: PROGRESS_PATH }
+  return { label: BUTTON[l.about][count === 1 ? 0 : 1], path: opens(s, l.about, count) }
+}
+
+/** Where a reply is read: the letter itself, not a page on which it has to be found. */
+function replyPath(s: Scene, ref: string | undefined, which: (r: Facts['record']['replies'][number]) => boolean): string {
+  const reply = ref ? s.facts.record.replies.find((r) => r.ref === ref && which(r)) : undefined
+  return reply ? `/message/${reply.id}` : PROGRESS_PATH
+}
+
+/** Every letter and every reply, newest first. */
+const MAILBOX_PATH = '/mailbox'
+/** The newest letter of that kind, by the message's own id: a request number never stands in an email. */
+const letterPath = (s: Scene, kind: Facts['record']['letters'][number]['letter']): string => {
+  const id = [...s.facts.record.letters].reverse().find((l) => l.letter === kind)?.id
+  return id ? `/message/${id}` : MAILBOX_PATH
+}
+/** What a button that promises one thing to read opens: that thing. Several letters: the mailbox. Anything else: the progress page. */
+function opens(s: Scene, about: Lead['about'], count: number): string {
+  const { replies } = s.facts.record
+  if (about === 'id' || about === 'pushed') return letterPath(s, about === 'id' ? 'refuse_id' : 'refusal_response')
+  if (about === 'answers' && count === 1) {
+    const [ref, at] = (s.news.answered.at(-1) ?? '').split('@')
+    const reply = replies.find((r) => r.ref === ref && r.at === Number(at))
+    return reply ? `/message/${reply.id}` : PROGRESS_PATH
+  }
+  if (about === 'chase' && count === 1) return letterPath(s, s.news.reminders.length ? 'reminder' : 'final_notice')
+  return about === 'chase' || about === 'letters' ? MAILBOX_PATH : PROGRESS_PATH
 }
 
 /** What happened, without a section whose only line is the headline once more. */
@@ -354,7 +380,7 @@ export function firstAnswer(s: Scene, did: string, ref?: string): UpdateMessage 
   return message('first_answer', 'The first answer is in', ['The first answer is in.', 'You can read it.'], 'A company on your list has written back to your private mailbox.', {
     paragraphs: [`We read it and ${did}.`, ...(others > 0 ? [`${plural(others, 'other')} still ${others === 1 ? 'has' : 'have'} time.${s.dates[0] ? ` Their answers are due from ${dayName(s.dates[0].day, s.today)}.` : ''}`] : [])],
     sections: [...(when ? section('Letter and answer', [labeled(when.letter, 'Our letter went out.'), labeled(when.reply, 'They wrote back.')], 'change') : []), ...section('Also since we last wrote', newsLines(s.news, 'you')), ...othersSections(s.others, s)],
-    button: { label: 'Read the answer', path: PROGRESS_PATH },
+    button: { label: 'Read the answer', path: replyPath(s, ref, (r) => r.kind !== 'auto_reply') },
     marks: s.facts.marks,
   })
 }
@@ -376,7 +402,7 @@ export function firstDeletion(s: Scene, ref?: string): UpdateMessage {
       ...section('Also since we last wrote', newsLines(s.news, 'you')),
       ...othersSections(s.others, s),
     ],
-    button: { label: 'Read their reply', path: PROGRESS_PATH },
+    button: { label: 'Read their reply', path: replyPath(s, ref, (r) => r.kind === 'deleted') },
     marks: s.facts.marks,
   })
 }
@@ -457,7 +483,7 @@ export function week(s: Scene, form: WeekForm): UpdateMessage | null {
     return message('week', `Time is up for ${n}`, [`Time is up for ${n}.`, 'We have written again.'], intro, {
       paragraphs: [`Each reminder gives a new date.${st.passed > st.reminded + st.noticed && next ? ` ${st.passed - st.reminded - st.noticed} more let the date pass and get theirs next.` : ''}`, ...answered, ...paragraphs],
       sections: [...section('Reminders', [{ n, text: n === 1 ? 'reminder sent' : 'reminders sent' }], 'figure'), ...nextDate(s), ...section('This week', lines), ...cardsSection(s), ...section('What did not work', unableLines(st)), ...othersSections(s.others, s)],
-      button: { label: n === 1 ? 'Read the reminder' : 'Read the reminders', path: PROGRESS_PATH },
+      button: { label: n === 1 ? 'Read the reminder' : 'Read the reminders', path: n === 1 ? letterPath(s, 'reminder') : MAILBOX_PATH },
     })
   }
   if (form === 'notices' && s.news.finalNotices.length) {
@@ -468,7 +494,7 @@ export function week(s: Scene, form: WeekForm): UpdateMessage | null {
     return message('week', n === 1 ? 'Our final notice is out' : 'Our final notices are out', [wrote ? `${n} had two chances.` : `${n} ignored us twice.`, n === 1 ? 'It has our final notice.' : 'They have our final notice.'], intro, {
       paragraphs: ['Where a privacy law covers them and they still do not act, we prepare a complaint for you to file.', ...answered, ...paragraphs],
       sections: [...section('Final notices', [{ n, text: n === 1 ? 'final notice sent' : 'final notices sent' }], 'figure'), ...section('This week', lines), ...cardsSection(s), ...nextDate(s), ...section('What did not work', unableLines(st)), ...othersSections(s.others, s)],
-      button: { label: n === 1 ? 'Read the notice' : 'Read the notices', path: PROGRESS_PATH },
+      button: { label: n === 1 ? 'Read the notice' : 'Read the notices', path: n === 1 ? letterPath(s, 'final_notice') : MAILBOX_PATH },
     })
   }
 

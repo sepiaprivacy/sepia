@@ -10,6 +10,8 @@ export const PACES: { id: UpdatePace; label: string; detail: string }[] = [
 ]
 export const paceLabel = (id: UpdatePace | undefined): string => PACES.find((p) => p.id === (id ?? 'right'))!.label
 
+/** While updates about the work are not switched on for this login (NotificationChoices.updates): all that is written, and where the rest is. */
+export const ONLY_NEEDS = 'For now Sepia emails you only when something needs you. The rest is on your Progress page.'
 export const ALWAYS = 'Email about signing in, security and your plan always comes.'
 /** What discreet mode does, and right after it what it cannot do. */
 export const DISCREET = 'For anybody who shares a phone, a screen or an inbox. The sender is "Account updates", and the text says only that there is something to read. No logo, no numbers, no link, and alerts are off.'

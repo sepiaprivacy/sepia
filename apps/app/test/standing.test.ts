@@ -3,13 +3,14 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../src/api/types'
-import { agentLine, agentStanding, approveTitle, auditEmails, listingsNote, optOutNext, queuedLine } from '../src/lib/words'
+import { agentLine, agentStanding, approveTitle, auditEmails, listingsNote, optOutNext, queuedLine, searchedLine } from '../src/lib/words'
 
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
 
 const on = { noPlan: false, held: false }
 const held = { noPlan: false, held: true }
+const lettersOnly = { noPlan: false, held: true, lettersOnly: true }
 const none = { noPlan: true, held: false }
 const agent = { setUp: true, stopped: false, revoked: false, paused: false, sent: false }
 
@@ -19,6 +20,10 @@ describe('the agent in Settings', () => {
     expect(agentStanding({ ...agent, ...held }, null)).toEqual({ label: 'Ready', detail: 'Letters have not started yet. They start by themselves.' })
     expect(agentStanding({ ...agent, ...held, sent: true }, null)).toEqual({ label: 'On hold', detail: 'Letters are on hold. The rest goes out by itself.' })
     expect(agentStanding({ ...agent, ...none, sent: true }, null)).toEqual({ label: 'No plan', detail: 'Nothing new is sent. What brokers answer is still filed.' })
+    // The month's email plan is used up: letters wait, and the rest really goes on.
+    expect(agentStanding({ ...agent, ...lettersOnly, sent: true }, null)).toEqual({ label: 'Working', detail: 'New letters wait their turn. Replies, forms and opt-outs go on.' })
+    expect(optOutNext('confirmed', lettersOnly)).toBe(optOutNext('confirmed', on))
+    expect(listingsNote(lettersOnly, null)).toBe(listingsNote(on, null))
     // Without a plan setup is not what is missing.
     expect(agentStanding({ ...agent, ...none, setUp: false }, null).label).toBe('No plan')
   })
@@ -51,6 +56,17 @@ describe('sentences about what comes next', () => {
     expect(approveTitle('Casey', null, false)).toEqual(['Casey, ready', 'to send the first letters?'])
     expect(approveTitle('Casey', null, true)).toEqual(['Casey, approve', 'the first letters?'])
     expect(approveTitle('Casey', 'Rosa', true)).toEqual(['Approve', "Rosa's first letters?"])
+  })
+  it('a finished search is something to show, also when no page is certain', () => {
+    const scan = { id: 's', status: 'done' as const, trigger: 'audit' as const, startedAt: 1, finishedAt: 2, sitesSearched: 7, sitesTotal: 7 }
+    const totals = { sites: 7, found: 0, possible: 5, notFound: 2, optedOut: 0 }
+    const sites = (n: number) => [{ listings: Array.from({ length: n }, () => ({ status: 'found' })) }] as never
+    expect(searchedLine({ scan, totals, sites: sites(5) }, null)).toBe('7 sites searched. 5 pages might be you. Tell us which are yours.')
+    expect(searchedLine({ scan, totals, sites: sites(1) }, 'Rosa')).toBe("7 sites searched. 1 page might be Rosa. Tell us which is Rosa's.")
+    expect(searchedLine({ scan, totals, sites: sites(0) }, null)).toMatch(/^7 sites searched\. No page is left that looks like you\. That does not prove/)
+    expect(searchedLine({ scan, totals: { ...totals, possible: 0, notFound: 0 }, sites: sites(0) }, null)).toMatch(/^No site could be searched/)
+    expect(searchedLine({ scan: { ...scan, status: 'running', finishedAt: null }, totals, sites: [] }, null)).toBeNull()
+    expect(searchedLine({ scan: null, totals, sites: [] }, null)).toBeNull()
   })
   it('the free audit is told which email it really gets', () => {
     expect(auditEmails).toMatch(/at most one email in 30 days/)

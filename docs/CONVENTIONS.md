@@ -36,8 +36,8 @@ that need it.
 | `POSTMARK_UPDATES_STREAM` | mail (cloud) | Optional transactional stream for progress email (NOTIFY_DOMAIN), apart from sign-in links. Empty: the notify stream. Never the letters stream. docs/customer-updates.md |
 | `POSTMARK_WEBHOOK_SECRET` | api, mail (cloud) | Basic auth password Postmark sends to `POST /api/mail/postmark` (24+ characters; required in cloud with Postmark) |
 | `MAIL_REDIRECT_TO` | mail, api | Staging safety: every outbound email goes here instead. With `MODE=cloud` sign-in links never do, and the API refuses to start with it and `WAITLIST_MODE=off`: sign-in links of new people would go to one address. To open sign-ups with no letter going out, use `OUTBOUND_PAUSED` |
-| `MAIL_PLAN_PER_MONTH` | api | Emails the provider's plan includes per calendar month (UTC). From four fifths of it the health check warns the operator and progress email waits; from nine tenths letters to brokers are held, as by the hold switch. The last tenth is for sign-in links, security and plan email. Empty: no early warning and no room kept. A provider that refuses to send is always reported (`apps/api/src/mail-watch.ts`) |
-| `CUSTOMER_UPDATES`, `UPDATES_ALLOW` | api | Progress email to customers, `on` or `off` (docs/customer-updates.md). Off: only what needs the person is written. Default on in dev and self, off in cloud. `UPDATES_ALLOW`: addresses or domains that get it while it is off |
+| `MAIL_PLAN_PER_MONTH` | api | Emails the provider's plan includes per calendar month (UTC). From four fifths of it the health check warns the operator and progress email waits; from nine tenths letters to brokers wait, and letters alone: replies are read, forms and opt-outs go on. The last tenth is for sign-in links, security and plan email. Empty: no early warning and no room kept. A provider that refuses to send is always reported (`apps/api/src/mail-watch.ts`) |
+| `CUSTOMER_UPDATES`, `UPDATES_ALLOW` | api | Progress email to customers, `on` or `off` (docs/customer-updates.md). Off: only what needs the person is written, and the app says so and offers no pace (`Me.notifications.updates`). Default on in dev and self, off in cloud. `UPDATES_ALLOW`: addresses or domains that get it while it is off |
 | `POSTMARK_BROADCAST_STREAM` | api, mail (cloud) | Postmark Broadcast stream for opt-in marketing email: `product-updates`. Must differ from the letters and notify streams. docs/marketing.md |
 | `MARKETING_DOMAIN`, `MARKETING_FROM` | api, mail | Marketing sending domain and From: `news.sepiaprivacy.com`, `Sepia Privacy <updates@news.sepiaprivacy.com>`. Must differ from `MAIL_DOMAIN` and `NOTIFY_DOMAIN` |
 | `COMPANY_POSTAL_ADDRESS` | api | Legal name and postal address in every marketing email (CAN-SPAM). Empty: marketing email refuses to send, and the hosted service cannot open sign-ups |
@@ -131,11 +131,11 @@ that need it.
 - `@sepia/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
 - `@sepia/agent`: `export function applyTransition(ctx, transition)` (sends a transition's letters first and saves the
   request only when they have gone)
-- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean>; plan?: (profileId: string) => Promise<{ removal: boolean; period: 'monthly' | 'yearly' | null }>; held?: () => Promise<boolean>; log?: { error(msg: string, fields?: Record<string, unknown>): void } }): AgentRunner`
+- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean>; plan?: (profileId: string) => Promise<{ removal: boolean; period: 'monthly' | 'yearly' | null }>; held?: () => Promise<boolean>; lettersWait?: () => Promise<boolean>; log?: { error(msg: string, fields?: Record<string, unknown>): void } }): AgentRunner`
   (`removal`: the API's billing check; without a plan every tool that sends refuses and replies are only filed.
   `plan`: the same with how the plan is paid; it wins when both are given. Only yearly plans are sold. A monthly
   period that arrives anyway works at a slower pace: docs/billing.md "Monthly plans are not sold"
-  `held`: the operator's hold on outgoing work, asked before every step.
+  `held`: the operator's hold on outgoing work, asked before every step. `lettersWait`: letters alone wait (the email plan).
   `log`: where an error that must not stop a turn is reported, such as a spend-ledger write that failed.)
   and `export function checkBudget(store, caps, profileId, now)` (the spend caps, docs/costs.md) and
   `checkScanBudget(...)` (the same for a search, with the scans' share of each cap, and what `removalWaitingUsd` sets aside when

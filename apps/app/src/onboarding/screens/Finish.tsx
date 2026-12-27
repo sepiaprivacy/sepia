@@ -24,7 +24,8 @@ import { radius, space } from '../../theme/tokens'
 import { lettersGone, lettersTo } from '../../ink/read'
 import type { Scene } from '../../ink/scene'
 import { Aside, ChoiceMark, Cta, Fact, Facts, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
-import { DiscreetChoice, PaceChoices } from '../../updates/Choices'
+import { DiscreetChoice, PaceChoices, useUpdatesOn } from '../../updates/Choices'
+import { ONLY_NEEDS } from '../../updates/words'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -81,6 +82,8 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
     }
   }
   const selfMode = config.mode === 'self'
+  // Nothing is offered here that would not come: without updates there is no pace to choose.
+  const updatesOn = useUpdatesOn()
   const { scene } = useCompanies(true)
   return (
     <Step
@@ -109,7 +112,9 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
         <Lead>
           {selfMode
             ? 'You run Sepia yourself, so it does not email you. Open the dashboard to see what needs you.'
-            : emailOnly
+            : !updatesOn
+              ? `${ONLY_NEEDS}${emailOnly ? '' : ' This phone can also show a short alert.'} You can change this in Settings at any time.`
+              : emailOnly
               ? 'Sepia emails you what was done, what came of it and what needs you. Choose how often. You can change it in Settings at any time.'
               : 'Sepia emails you what was done, what came of it and what needs you. This phone can also show a short alert. You can change both in Settings at any time.'}
         </Lead>
@@ -122,7 +127,7 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
           </Text>
         </View>
       )}
-      {selfMode ? null : <PaceChoices setup />}
+      {selfMode || !updatesOn ? null : <PaceChoices setup />}
       {selfMode ? null : <DiscreetChoice last />}
       {failed ? (
         <Notice tone="warn">
@@ -189,7 +194,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
         page="on"
         footer={
           <Cta
-            label="Set up removal"
+            label="Choose what letters say"
             onPress={() => {
               ctl.update({ plan: 'sepia', people: theirs ? 1 : status.people })
               ctl.next()
@@ -201,7 +206,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           <Headline small text={theirs ? 'Removal' : nameOf(status.people)} quiet={theirs ? 'is on for you.' : 'is on.'} />
           <Lead>{theirs ? "You have a place on your household's plan. There is nothing to pay or to choose here." : status.source === 'code' ? codePlanLine(status, rules.codes) : 'Removal is part of your plan.'}</Lead>
         </Opening>
-        <Aside>Next you choose what the letters say and sign that Sepia may send them. Nothing goes out until you approve it.</Aside>
+        <Aside>After that you sign that Sepia may send them. Nothing goes out until you approve it.</Aside>
       </Step>
     )
   }
@@ -398,13 +403,13 @@ function PlansAhead() {
   )
 }
 
-export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onFinish: () => void }) {
+/** `onOthers`: there are places for more people, and this leads to naming them. It can wait: Home is the main way on. */
+export function LaunchScreen({ ctl, onFinish, onOthers }: { ctl: OnboardingController; onFinish: () => void; onOthers?: () => void }) {
   const who = useWho(ctl.data.legalName)
   useEffect(() => {
     haptics.success()
   }, [])
   const first = firstName(ctl.data.legalName) || 'friend'
-  const others = !who.dep && ctl.data.plan === 'sepia' && (ctl.data.people ?? 1) > 1
   // With billing live and no plan (yet), only the free audit runs: say so instead of promising letters.
   const auditOnly = useBilling().status?.removal === false
   // What the server will really send on day one (the letters still queued, capped at the daily number).
@@ -419,7 +424,16 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
       ink="tall"
       // Not before it is known how much this page says.
       fills={auditOnly || !letters.isPending}
-      footer={<Cta label={others ? 'Add the others' : who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} onPress={onFinish} />}
+      footer={
+        onOthers ? (
+          <Pair>
+            <Cta label="Open my dashboard" onPress={onFinish} />
+            <SecondaryCta label="Add the others" onPress={onOthers} />
+          </Pair>
+        ) : (
+          <Cta label={who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} onPress={onFinish} />
+        )
+      }
     >
       <Opening>
         <Headline text={who.dep ? `${who.first} is set up.` : `You're all set, ${first}.`} quiet={working ? "Now it's Sepia's job." : undefined} />
@@ -434,6 +448,7 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
         </Lead>
       </Opening>
       {sending ? <Aside>{sending === 1 ? '1 letter goes out today.' : `${sending} letters go out today.`}</Aside> : null}
+      {onOthers ? <Aside>Your plan has places for more people. You can also add them later, from Home.</Aside> : null}
     </Step>
   )
 }

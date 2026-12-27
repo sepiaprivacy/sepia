@@ -122,6 +122,9 @@ export const listed = (email: string, allow: readonly string[]): boolean => {
   return allow.some((a) => (a.includes('@') ? a === e : e.endsWith(`@${a}`)))
 }
 
+/** Are updates about the work switched on for this login? Questions only the person can answer go out either way. */
+export const updatesOnFor = (env: Pick<Env, 'updates'>, email: string | null): boolean => env.updates.on || (!!email && listed(email, env.updates.allow))
+
 const DEV_SECRET ='sepia-dev-only-secret-change-me-0000000000'
 
 export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {

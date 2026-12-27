@@ -189,8 +189,10 @@ export interface Dashboard {
     lastRunAt: number | null
     nextRunAt: number | null
     status: 'idle' | 'working' | 'paused'
-    /** The operator holds all outgoing letters, forms and opt-outs. They are queued and go out when the hold ends. */
+    /** No letter goes out right now, for anybody. They are queued and go out by themselves. */
     held: boolean
+    /** Set while `held` is about letters alone (the month's email plan). Otherwise the operator holds forms and opt-outs too. */
+    lettersOnly?: boolean
   }
 }
 
@@ -882,6 +884,11 @@ export type UpdatePace = (typeof UPDATE_PACES)[number]
 export interface NotificationChoices {
   /** false: no email about the work at all. Every message is still kept in the app. */
   email: boolean
+  /**
+   * false: updates about the work are not switched on for this login yet (CUSTOMER_UPDATES). Then only what needs the
+   * person is written, whatever pace is chosen, so an app offers no pace. Left out by an older API: they are on.
+   */
+  updates?: boolean
   pace?: UpdatePace
   /** Emails say only that there is something to read: neutral subject and sender, no logo, no numbers. Alerts are off. */
   discreet?: boolean

@@ -124,8 +124,10 @@ postmark_return_path_domains = ["mail.sepiaprivacy.com", "notify.sepiaprivacy.co
    Return-Path in Postmark until both are green.
 4. **Webhook secret:** `openssl rand -hex 24`. In Postmark, on the `broker-letters` stream → Webhooks → Add webhook:
    URL `https://api.sepiaprivacy.com/api/mail/postmark`, HTTP Auth username `postmark`, password the secret; events
-   **Bounce**, **Spam Complaint** and **Delivery** (leave Open and Click off). A webhook on `outbound` is optional: the
-   API acknowledges events it cannot match to a letter and changes nothing for them.
+   **Bounce**, **Spam Complaint** and **Delivery** (leave Open and Click off). Add a second webhook on `outbound` with the same
+   URL and password, for **Bounce** and **Spam Complaint**: only then does progress email stop for an address that bounces or
+   reports it as spam, and only then does the app say so. A stream made for updates (`POSTMARK_UPDATES_STREAM`) needs the same one.
+   An event that matches neither a letter nor a customer is acknowledged and changes nothing.
 5. **Server `.env`** (`/opt/sepia/.env`; never in the repo or OpenTofu). Keep `MAIL_DRIVER=ses` and the SES lines,
    and add:
    ```sh
@@ -167,16 +169,60 @@ dc ps                              # status and health
 dc logs -f --tail 100 api          # logs (rotated: 10 MB × 5 per container)
 dc exec -T api pnpm -s --filter @sepia/api ops status   # health check and the hold switch ("When something is wrong")
 ./deploy.sh                        # re-deploy the current release (e.g. after editing .env)
-./deploy.sh <older-commit-sha>     # roll back
+./deploy.sh <older-commit-sha>     # go back to an earlier release ("Releasing, and going back")
 dc exec postgres psql -U sepia # database shell
 docker stats --no-stream           # memory per container
 ```
 
-`./deploy.sh` pulls from GHCR. Packages are private by default: either make them public (GitHub → Packages →
-package settings) or `docker login ghcr.io` on the server with a personal access token that has `read:packages`
-before running it by hand.
+`./deploy.sh` pulls from GHCR. Packages are private by default, and the workflow logs the server out after each deploy, so by hand
+nothing can be pulled. For a release whose images are all on the server that does not matter: the script says so and goes on with
+those. The running release and the one before it are always there. For an older one `docker login ghcr.io` first, with a personal
+access token that has `read:packages`, or make the packages public (GitHub → Packages → package settings).
 
-Images are tagged with the commit SHA and `latest`; `release.env` on the server records which SHA is running.
+Images are tagged with the commit SHA and `latest`. `release.env` on the server records which SHA is running, and `previous.env`
+which ran before it: its images are never cleaned up, however old they are.
+
+## Releasing, and going back
+
+A push to `main` deploys by itself, so everything that must be true before a release has to be true before the merge.
+
+**Before the merge**
+
+1. Every workflow is green on the exact commit that is merged. `deploy.yml` runs `ci.yml` alone: what `checks`, `mobile`, `infra-check`
+   and `self-host-smoke` would have said is not asked again.
+2. Compare the server's `.env` with `deploy/production.env.example` of the new release. A line in `.env` wins over a new default in the
+   code. Change the file now and restart nothing: the deploy reads it. Keep a copy of the old one on the server.
+3. Repository variables that go into the site. When the terms or the privacy policy changed in substance, `PUBLIC_LEGAL_EFFECTIVE` is the
+   day of the release, and people who have an account are told first.
+4. The email plan has room: `ops status` prints how many went out this month.
+5. Take a backup and see it finish: `dc run --rm backup now`.
+6. For a release that changes letters or forms, hold them so that none is cut in half: `ops hold-letters on "release"`, and wait two
+   minutes. The hold is in the database and lasts through the deploy.
+7. Pick a time after the daily jobs (they run between 03:00 and 16:30 UTC). Merge with a merge commit, not a squash: one revert undoes it.
+
+**During it** Postgres keeps running. The site and the app are away for seconds, the API while the old one stops (up to 60 seconds) and the
+new one migrates and starts. Mail that arrives in between is delivered again. A release that is not healthy within 180 seconds is taken
+back by the script.
+
+**Right after it**: the workflow is green, `https://api.<domain>/api/health` says `"ok":true` and `"email":"ok"`, `dc ps` shows every
+container healthy, `ops status` has no new alert, `dc logs --since 15m api` has no errors. A browser that was signed in still is, and a
+new sign-in link arrives. Then `ops hold-letters off`: the turns that waited are queued again.
+
+**Go back**, when something is wrong that a setting cannot fix:
+
+```sh
+dc exec -T api pnpm -s --filter @sepia/api ops hold-letters on "rollback"
+cat previous.env                        # the release that ran before
+./deploy.sh <that sha>
+```
+
+If its images are gone, run that commit's deploy again on GitHub: `gh run rerun <run id>`, possible for 30 days. It tests, builds and
+deploys the old commit, the site and the compose file too. **The database stays as it is.** Migrations only add, and the older release runs
+on them. Never restore a backup for a rollback: it would lose letters and replies. Put back the lines of `.env` and the repository
+variables that belong to the old release, look as above, and let letters go.
+
+Then make `main` match what runs: `git revert -m 1 <merge commit>` in a pull request. Until that is merged, the next push to `main`
+brings the new release back. To release it later, revert the revert.
 
 ## Waitlist
 
@@ -260,7 +306,7 @@ workflow, so the site shows the waitlist again. To stop the codes too: `codes di
 **Progress email** to customers is off until you turn it on: docs/customer-updates.md "Switching it on".
 
 What the operator hears: the health check emails `OPERATOR_EMAIL` when four fifths of `MAIL_PLAN_PER_MONTH` are used (from
-there progress email waits, and from nine tenths letters to brokers do, so that sign-in links keep room) and
+there progress email waits, and from nine tenths letters to brokers do, and only letters, so that sign-in links keep room) and
 when the provider refuses to send. In the second case that email may not arrive either (an account that is not approved
 yet can write to your own domains and to nobody else, and that does not clear the alert): `/api/health` then says
 `"email":"refused"`, so have your outside monitor alert when the answer does not contain `"email":"ok"`. A phone that is
@@ -442,6 +488,11 @@ sent or as failed: the request goes back to where it was. Every turn that was sk
 with what woke it (new mail, a timer, an answer). `ops hold-letters off` queues those turns again and wakes every
 active customer. If the API cannot be reached, set `OUTBOUND_PAUSED=1` in `.env` and run `./deploy.sh`; when you
 take the line out again and redeploy, the health check queues the remembered turns within 10 minutes.
+
+**Letters also wait when the email plan is nearly used up** (nine tenths of `MAIL_PLAN_PER_MONTH`). That is not this switch: replies
+are still read, and web forms, opt-outs and confirmation links go on. `ops status` says WAITING, the health check says why, and the
+letters go out with the first daily run of the next month, or after you have raised the plan and the number (`./deploy.sh`). To send them at once after
+that, run `ops hold-letters off`: it wakes every active customer.
 
 What the switch cannot stop: a letter already handed to the mail provider, and a web form the browser was
 already filling when the switch was thrown (one form, a few minutes at most). Nothing new starts after it.
