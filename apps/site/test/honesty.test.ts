@@ -572,6 +572,7 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     expect(settings).toContain(`$${caps.addedYearUsd} and $${caps.addedMonthUsd} more for each person added`)
     // The self-host page names both caps, with the defaults the code uses.
     expect(read('apps/site/src/pages/self-host.astro')).toContain(`$${caps.monthUsd} of model calls in any 30 days and $${caps.yearUsd} in any 365 days`)
+    expect(read('apps/site/src/pages/pricing.astro')).toContain(`$${caps.monthUsd} of model calls in any 30 days`)
   })
 
   it('names a law without saying what it gives, until a lawyer has reviewed the law table', () => {
