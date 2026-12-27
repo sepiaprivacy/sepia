@@ -190,6 +190,26 @@ describe('postmark driver: sending', () => {
     expect(n).toBe(3)
   })
 
+  it('an update is never handed over twice: no second try after one that may have gone out, but one after no connection', async () => {
+    const plain = { ...letter, from: 'Sepia Privacy <no-reply@notify.example.com>', stream: 'updates' as const }
+    const failing = (error: Error) => {
+      const f = Object.assign((async () => (f.n++, Promise.reject(error))) as unknown as typeof globalThis.fetch & { n: number }, { n: 0 })
+      return f
+    }
+    const lost = failing(new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ECONNRESET' }) }))
+    await expect(driver(lost).send(plain)).rejects.toMatchObject({ code: 'unavailable', maybeSent: true })
+    expect(lost.n).toBe(1)
+    const down = mockFetch([err(503, 100, 'Maintenance'), ok()])
+    await expect(driver(down.fetch).send(plain)).rejects.toMatchObject({ code: 'unavailable', maybeSent: true })
+    expect(down.calls).toHaveLength(1)
+    const refused = failing(new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ECONNREFUSED' }) }))
+    await expect(driver(refused).send(plain)).rejects.toMatchObject({ code: 'unavailable', maybeSent: false })
+    expect(refused.n).toBe(3)
+    // Asked to slow down is a clear answer: nothing was taken.
+    const slow = mockFetch([err(429, 0, 'slow down'), ok()])
+    await expect(driver(slow.fetch).send(plain)).resolves.toHaveProperty('messageId')
+  })
+
   it('says when the refusal is about our account and not about the message: used-up plan, not approved, wrong token', async () => {
     const m = mockFetch([err(401, 10, 'Bad or missing Server API token.')])
     await expect(driver(m.fetch).send(letter)).rejects.toMatchObject({ code: 'account_blocked', status: 401, providerCode: 10, deadRecipient: false })

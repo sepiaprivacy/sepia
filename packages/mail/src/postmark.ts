@@ -61,18 +61,21 @@ export type MailSendErrorCode = 'recipient_inactive' | 'invalid_address' | 'rate
 /**
  * A send the provider refused. `deadRecipient`: the recipient address will never take our mail, so the request moves
  * on as if the letter had bounced (the agent checks this field, not the class, since it does not depend on this
- * package). `retryable`: trying again later may work (rate limit, provider outage).
+ * package). `retryable`: trying again later may work (rate limit, provider outage). `maybeSent`: nobody can know whether
+ * the message went out (the line broke after the request had left, or the provider answered with a 5xx). Whoever must
+ * not send twice treats it as sent.
  */
 export class MailSendError extends Error {
   readonly deadRecipient: boolean
   readonly retryable: boolean
   readonly status: number | undefined
   readonly providerCode: number | undefined
+  readonly maybeSent: boolean
   constructor(
     message: string,
     readonly code: MailSendErrorCode,
     readonly recipient: string,
-    opts: { deadRecipient?: boolean; retryable?: boolean; status?: number; providerCode?: number } = {},
+    opts: { deadRecipient?: boolean; retryable?: boolean; status?: number; providerCode?: number; maybeSent?: boolean } = {},
   ) {
     super(message)
     this.name = 'MailSendError'
@@ -80,7 +83,18 @@ export class MailSendError extends Error {
     this.retryable = opts.retryable ?? false
     this.status = opts.status
     this.providerCode = opts.providerCode
+    this.maybeSent = opts.maybeSent ?? code === 'unavailable'
   }
+}
+
+const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EHOSTDOWN', 'ENETDOWN', 'UND_ERR_CONNECT_TIMEOUT'])
+/** Did the connection never come about? Then nothing was handed over, and sending again is safe. */
+export function neverConnected(err: unknown): boolean {
+  for (let e = err as { code?: unknown; cause?: unknown; errors?: unknown[] } | null | undefined, depth = 0; e && depth < 4; e = e.cause as typeof e, depth++) {
+    if (NO_CONNECTION.has(String(e.code))) return true
+    if (Array.isArray(e.errors) && e.errors.length && e.errors.every((x) => NO_CONNECTION.has(String((x as { code?: unknown }).code)))) return true
+  }
+  return false
 }
 
 interface PostmarkResponse {
@@ -126,6 +140,7 @@ function retryAfterMs(res: Response, attempt: number): number {
 /**
  * POST one message to Postmark's /email with retries on 429, 5xx and network errors; refusals become MailSendError.
  * Returns Postmark's MessageID. Shared by the letters/notify sender and the marketing sender (marketing.ts).
+ * `once`: never repeated when the first try may have gone out, so that nobody gets the same message twice.
  */
 export function createPostmarkPoster(cfg: { apiUrl?: string | undefined; attempts?: number | undefined; redirectTo?: string | undefined }, deps: DriverDeps = {}) {
   const fetchFn = deps.fetch ?? fetch
@@ -133,9 +148,10 @@ export function createPostmarkPoster(cfg: { apiUrl?: string | undefined; attempt
   const url = `${(cfg.apiUrl ?? POSTMARK_API_URL).replace(/\/$/, '')}/email`
   const attempts = Math.max(1, cfg.attempts ?? 3)
 
-  return async function post(token: string, body: { To: string } & Record<string, unknown>): Promise<string | null> {
+  return async function post(token: string, body: { To: string } & Record<string, unknown>, once = false): Promise<string | null> {
     const recipient = addressOf(body.To)
     const redirected = !!cfg.redirectTo?.trim()
+    let maybeSent = false
     for (let attempt = 0; ; attempt++) {
       const last = attempt + 1 >= attempts
       let res: Response
@@ -147,13 +163,17 @@ export function createPostmarkPoster(cfg: { apiUrl?: string | undefined; attempt
           redirect: 'error',
         })
       } catch (err) {
-        if (!last) {
+        const unsent = neverConnected(err)
+        if (!last && (!once || unsent)) {
+          maybeSent ||= !unsent
           await sleep(1000 * 2 ** attempt)
           continue
         }
-        throw new MailSendError(`mail: Postmark unreachable: ${err instanceof Error ? err.message : String(err)}`, 'unavailable', recipient, { retryable: true })
+        // An earlier try of this message may have gone out, whatever happened to the last one.
+        throw new MailSendError(`mail: Postmark unreachable: ${err instanceof Error ? err.message : String(err)}`, 'unavailable', recipient, { retryable: true, maybeSent: maybeSent || !unsent })
       }
-      if ((res.status === 429 || res.status >= 500) && !last) {
+      if ((res.status === 429 || (res.status >= 500 && !once)) && !last) {
+        maybeSent ||= res.status >= 500
         await sleep(retryAfterMs(res, attempt))
         continue
       }
@@ -190,7 +210,7 @@ export function createPostmarkSender(cfg: PostmarkConfig, limiter: Limiter, deps
       const target = domainOf(mail.from) === domain ? cfg.letters : mail.stream === 'updates' ? (cfg.updates ?? cfg.notify) : cfg.notify
       const messageId = newMessageId(domainOf(mail.from))
       const body = postmarkBody(mail, { messageId, stream: target.stream, redirectTo: cfg.redirectTo })
-      await limiter.run(() => post(target.token, body))
+      await limiter.run(() => post(target.token, body, mail.stream === 'updates'))
       return { messageId }
     },
   }

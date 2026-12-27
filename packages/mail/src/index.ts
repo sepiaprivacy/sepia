@@ -133,7 +133,7 @@ function createInboundDriver(env: NodeJS.ProcessEnv, limiter: Limiter, deps: Dri
 }
 
 export type { DriverDeps, PollStateStore, ImapPollState, MailEvent, MailEventSource } from './types.ts'
-export { MailSendError, postmarkWebhookAuthorized, type MailSendErrorCode } from './postmark.ts'
+export { MailSendError, neverConnected, postmarkWebhookAuthorized, type MailSendErrorCode } from './postmark.ts'
 export { WebhookError } from './sns.ts'
 export { parseInbound } from './parse.ts'
 export { parseBounce, type BounceReport } from './bounce.ts'
