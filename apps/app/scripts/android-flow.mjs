@@ -80,6 +80,9 @@ export const appInFront = (dump) => dump.match(/(?:topResumedActivity|mResumedAc
 
 // ── the phone ──
 
+/** Android's three buttons are 48 dp high: a twentieth of this phone's screen. */
+const ABOVE_BUTTONS = 0.94
+
 export class Phone {
   constructor(shots) {
     this.shots = shots
@@ -159,7 +162,7 @@ export class Phone {
    * the keyboard, where a tap would type a letter. Then the keyboard is closed first, or with `aboveKeyboard`, for a
    * button that must never be covered, it is an error.
    */
-  async tap(words, { aboveKeyboard = false, ...how } = {}) {
+  async tap(words, { aboveKeyboard = false, clears = 0, ...how } = {}) {
     let v = await this.look(words, how)
     for (let i = 0; i < 8; i++) {
       await sleep(250)
@@ -173,6 +176,11 @@ export class Phone {
       if (aboveKeyboard) throw new Error(`The keyboard covers "${words}" (the keyboard starts at ${top}, it is at ${v.top} to ${v.bottom})`)
       await this.hideKeyboard()
       return this.tap(words, how)
+    }
+    // The page goes on behind Android's own buttons, and uiautomator lists what is there: a tap would leave the app. Scroll it clear.
+    if (how.scroll && clears < 3 && top === Infinity && (v.top + v.bottom) / 2 > this.size().h * ABOVE_BUTTONS) {
+      await this.scroll()
+      return this.tap(words, { ...how, clears: clears + 1 })
     }
     this.sh(`input tap ${(v.left + v.right) >> 1} ${(v.top + v.bottom) >> 1}`)
     console.log(`  taps "${words}"`)
@@ -373,7 +381,7 @@ export async function walk(phone, { code, mail, email = `casey-${Date.now()}@exa
   await phone.see('Keep emails discreet', { scroll: true })
   phone.shot('how-often')
   await phone.tap('Continue')
-  await phone.see('Open my dashboard')
+  await phone.see('Open my dashboard', { scroll: true })
   phone.shot('all-set')
   await phone.tap('Add the others', { scroll: true }) // what a code for several people offers
   await phone.see('Household name', { field: true })

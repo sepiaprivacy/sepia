@@ -97,6 +97,18 @@ esac
     expect(said().indexOf('KEYCODE_BACK')).toBeLessThan(said().indexOf('input tap 540 1950'))
   })
 
+  it("scrolls a button out from behind Android's own before it presses it", async () => {
+    writeFileSync(keyboard, 'false')
+    at(2300)
+    await phone.tap('Continue', { scroll: true })
+    expect(said().match(/input swipe/g)).toHaveLength(3) // it does not move here: the end of the page, and then it is pressed
+    expect(said().lastIndexOf('input swipe')).toBeLessThan(said().indexOf('input tap 540 2350'))
+    rmSync(log)
+    at(2100) // the tabs stand above them
+    await phone.tap('Continue', { scroll: true })
+    expect(said()).not.toContain('input swipe')
+  })
+
   it('proves nothing about the keyboard while it is closed', async () => {
     writeFileSync(keyboard, 'false')
     at(1300)
