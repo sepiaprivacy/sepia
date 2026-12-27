@@ -162,13 +162,14 @@ export const cleanCode = (v: unknown): string => (typeof v === 'string' ? v.repl
 export const worthReturningTo = (path: string | null | undefined): path is string => !!path && !['/', '/home', '/goodbye', '/delete-account'].includes(path)
 
 /**
- * Where a signed-out person goes who opened `path`, and the page to bring them to afterwards. Every page of the app itself is
+ * Where a signed-out person goes who opened `path`, and the page to bring them to afterwards (Home needs no saying). Every page of the app itself is
  * reached from a link in one of our emails or a bookmark, so whoever opens one has an account, also in a browser that has
  * never seen them. `next` travels in the sign-in link, so it also works when that opens in another browser.
  */
 export function signInAt(path: string, hasAccount: boolean): { pathname: '/sign-in' | '/register'; next: string | null } {
   const next = worthReturningTo(path) && isSafePath(path) ? path : null
-  return { pathname: hasAccount || next ? '/sign-in' : '/register', next }
+  const inApp = isSafePath(path) && path !== '/' && path !== '/goodbye'
+  return { pathname: hasAccount || inApp ? '/sign-in' : '/register', next }
 }
 
 /** A same-app path: starts with one slash, no scheme, no protocol-relative "//". */

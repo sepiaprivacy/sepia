@@ -144,7 +144,8 @@ describe('after signing in', () => {
     // A button in an email, opened where nobody has signed in before: sign in, not "create your account", and on to that page.
     expect(signInAt('/progress', false)).toEqual({ pathname: '/sign-in', next: '/progress' })
     expect(signInAt('/', false)).toEqual({ pathname: '/register', next: null })
-    expect(signInAt('/home', true)).toEqual({ pathname: '/sign-in', next: null })
+    expect(signInAt('/', true)).toEqual({ pathname: '/sign-in', next: null })
+    expect(signInAt('/home', false)).toEqual({ pathname: '/sign-in', next: null }) // "3 things need you" leads there
     expect(signInAt('//example.com', false)).toEqual({ pathname: '/register', next: null })
     expect(isSafePath('/request/req-1')).toBe(true)
   })
