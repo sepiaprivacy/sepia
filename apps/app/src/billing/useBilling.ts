@@ -5,8 +5,8 @@ import type { BillingSource, BillingStatus } from '@sepia/contracts'
 import { api, queryKeys, useMe } from '../api'
 import { useSession } from '../auth/session'
 import { config } from '../lib/config'
-import { billing, bindBilling, storeAvailable, useBillingKind, useStoreState, type PaidPlan, type Plan } from './index'
-import { billedBy, manageAt, sourceOn } from './offer'
+import { billing, bindBilling, storeAvailable, useBillingKind, useStoreState, type SizePrice } from './index'
+import { billedBy, manageAt, sizeRows, sourceOn } from './offer'
 import { openPurchase } from './openPurchase'
 import { buyPlan, restorePlan, type Outcome, type Shop } from './purchase'
 import { rules } from './rules'
@@ -26,7 +26,7 @@ export { SOURCE_NAME, sourceAt } from './offer'
 
 /**
  * The signed-in account's plan (from the API, which enforces it) and what can be done about it in this app. With
- * `store`, for a screen that sells: also the store's plans and prices (from RevenueCat). Only such a screen contacts a
+ * `store`, for a screen that sells: also the store's prices, one for each number of people (from RevenueCat). Only such a screen contacts a
  * store: somebody on the free audit who never looks at the plans is not made known to one.
  */
 export function useBilling({ store = false }: { store?: boolean } = {}) {
@@ -51,7 +51,7 @@ export function useBilling({ store = false }: { store?: boolean } = {}) {
   const kind = useBillingKind()
   const connection = useStoreState()
   const offerings = useQuery({ queryKey: billingKeys.offerings(kind), queryFn: () => billing.offerings(), staleTime: 5 * 60_000 })
-  const plans: Plan[] = offerings.data ?? []
+  const sizes: SizePrice[] = offerings.data ?? []
 
   /** After a purchase or restore: ask the API to re-read RevenueCat now, then show what it says. */
   const sync = useCallback(async (): Promise<BillingStatus> => {
@@ -64,12 +64,12 @@ export function useBilling({ store = false }: { store?: boolean } = {}) {
   const shop = (): Shop => ({
     here: sourceHere(),
     sync,
-    purchase: (id) => billing.purchase(id),
+    purchase: (people) => billing.purchase(people),
     restore: () => billing.restore(),
     open: (on) => openPurchase.set(on ? userId : null),
     wait: (ms) => new Promise((r) => setTimeout(r, ms)),
   })
-  const buy = (id: PaidPlan): Promise<Outcome | null> => buyPlan(shop(), id)
+  const buy = (people: number): Promise<Outcome | null> => buyPlan(shop(), people)
   const restore = (): Promise<Outcome> => restorePlan(shop())
 
   /** Where this account's subscription is changed or canceled: a button, or words when it belongs to another store. */
@@ -99,9 +99,12 @@ export function useBilling({ store = false }: { store?: boolean } = {}) {
     /** In this app a plan can neither be bought nor unlocked: nothing may look as if it could. */
     shut: enforced && !sellsHere && !rules.codes,
     /** This app sells plans, and the store did not answer or has no price: say so, and offer to try again. */
-    unreachable: store && sellsHere && (connection === 'failed' || (connection === 'ready' && !offerings.isFetching && !plans.some((p) => p.yearly))),
+    unreachable: store && sellsHere && (connection === 'failed' || (connection === 'ready' && !offerings.isFetching && !sizes.length)),
     kind,
-    plans,
+    /** What the store sells: one entry for each number of people. */
+    sizes,
+    /** The prices this app may show, one for each number of people: the store's, else the published ones where those may stand. */
+    prices: sizeRows(live ? sizes : [], rules.publishedPrices),
     loading: offerings.isLoading || (signedIn && status.isLoading) || (store && sellsHere && (connection === 'off' || connection === 'connecting')),
     sync,
     buy,

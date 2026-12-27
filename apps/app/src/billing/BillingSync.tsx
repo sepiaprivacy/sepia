@@ -3,7 +3,7 @@ import { AppState, Platform } from 'react-native'
 import { useQueryClient } from '@tanstack/react-query'
 import { useMe } from '../api'
 import { useSession } from '../auth/session'
-import { PLAN_RANK, watchStore, type PaidPlan } from './index'
+import { watchStore } from './index'
 import { openPurchase } from './openPurchase'
 import { billingKeys, useBilling } from './useBilling'
 
@@ -38,16 +38,16 @@ export function BillingSync() {
   useEffect(() => {
     if (!signedIn || !userId) return
     let asked = ''
-    watchStore((plan: 'free' | PaidPlan) => {
+    watchStore((people) => {
       const s = latest.current.status
-      if (!s || s.source === 'code' ? plan === 'free' : PLAN_RANK[plan] <= PLAN_RANK[s.plan]) return
+      if (!s || s.source === 'code' ? people === 0 : people <= s.people) return
       // Once per news: a test purchase that is no plan here would otherwise be asked about again and again.
-      const news = `${userId}:${plan}`
+      const news = `${userId}:${people}`
       if (asked === news) return
       asked = news
       void latest.current
         .sync()
-        .then((now) => (PLAN_RANK[now.plan] >= PLAN_RANK[plan] && now.source !== 'code' ? openPurchase.set(null) : undefined))
+        .then((now) => (now.people >= people && now.source !== 'code' ? openPurchase.set(null) : undefined))
         .catch(() => {
           asked = ''
         })

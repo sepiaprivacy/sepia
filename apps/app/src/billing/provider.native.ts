@@ -4,17 +4,18 @@
 
 import { Platform } from 'react-native'
 import type { CustomerInfo, PurchasesPackage } from 'react-native-purchases'
-import { ENTITLEMENTS, productPlan } from '@sepia/contracts'
+import { entitledPeople, productPlan } from '@sepia/contracts'
 import { config } from '../lib/config'
 import { purchaseProblem } from './problems'
-import { PLAN_RANK, plansFromPackages, yearlyPlan, type BillingProvider, type PaidPlan } from './types'
+import { sizesFromPackages, yearlySize, type BillingProvider } from './types'
 
 const API_KEY = Platform.OS === 'ios' ? process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY : Platform.OS === 'android' ? process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY : undefined
 
 /** Where people manage store subscriptions when RevenueCat has no URL for them yet. */
 const STORE_MANAGE_URL = Platform.OS === 'ios' ? 'https://apps.apple.com/account/subscriptions' : 'https://play.google.com/store/account/subscriptions?package=com.sepiaprivacy.app'
 
-const storePlan = (info: CustomerInfo): 'free' | PaidPlan => (info.entitlements.active[ENTITLEMENTS.family] ? 'family' : info.entitlements.active[ENTITLEMENTS.sepia] ? 'sepia' : 'free')
+/** How many people the plan the store knows is for. 0: no plan. */
+const storePeople = (info: CustomerInfo): number => entitledPeople(Object.keys(info.entitlements.active)) ?? 0
 
 export function createStoreProvider(): BillingProvider | null {
   if (!API_KEY) return null
@@ -23,9 +24,9 @@ export function createStoreProvider(): BillingProvider | null {
   let sdk: Promise<typeof import('react-native-purchases')> | null = null
   const load = () => (sdk ??= import('react-native-purchases'))
   let configuredFor: string | null = null
-  let listener: ((plan: 'free' | PaidPlan) => void) | null = null
-  /** The yearly package of each plan: the only ones the app buys. */
-  const packages = new Map<PaidPlan, PurchasesPackage>()
+  let listener: ((people: number) => void) | null = null
+  /** The yearly package for each number of people: the only ones the app buys. */
+  const packages = new Map<number, PurchasesPackage>()
 
   const provider: BillingProvider = {
     kind: 'revenuecat',
@@ -48,7 +49,7 @@ export function createStoreProvider(): BillingProvider | null {
         if (config.storeProxy) await Purchases.setProxyURL(config.storeProxy)
         // An account id and the purchase are all RevenueCat gets: no advertising or device ids, no diagnostics.
         Purchases.configure({ apiKey, appUserID: userId, automaticDeviceIdentifierCollectionEnabled: false, diagnosticsEnabled: false })
-        Purchases.addCustomerInfoUpdateListener((info) => listener?.(storePlan(info)))
+        Purchases.addCustomerInfoUpdateListener((info) => listener?.(storePeople(info)))
       }
       configuredFor = userId
     },
@@ -58,16 +59,15 @@ export function createStoreProvider(): BillingProvider | null {
       const offerings = await Purchases.getOfferings()
       packages.clear()
       const list = (offerings.current?.availablePackages ?? []).map((p) => {
-        const pkg = { identifier: p.identifier, productId: p.product.identifier, price: p.product.priceString }
-        const plan = yearlyPlan(pkg)
-        if (plan) packages.set(plan, p)
+        const pkg = { identifier: p.identifier, productId: p.product.identifier, price: p.product.priceString, amount: p.product.price ?? null, currency: p.product.currencyCode ?? null }
+        const people = yearlySize(pkg)
+        if (people) packages.set(people, p)
         return pkg
       })
-      return plansFromPackages(list)
+      return sizesFromPackages(list)
     },
 
-    async purchase(planId) {
-      if (planId === 'free') return { ok: true }
+    async purchase(people) {
       const mod = await load()
       const Purchases = mod.default
       try {
@@ -76,9 +76,9 @@ export function createStoreProvider(): BillingProvider | null {
         return { ok: false, cancelled: false, message: 'The store could not be reached. Nothing was charged. Try again in a few minutes.' }
       }
       try {
-        const pkg = packages.get(planId)
+        const pkg = packages.get(people)
         if (!pkg) return purchaseProblem(mod.PURCHASES_ERROR_CODE.PRODUCT_NOT_AVAILABLE_FOR_PURCHASE_ERROR, Platform.OS)
-        // Google Play keeps two subscriptions side by side unless told to replace one. (On iOS, Sepia and Family sit in
+        // Google Play keeps two subscriptions side by side unless told to replace one. (On iOS all sizes sit in
         // one subscription group, so StoreKit replaces the old one itself.)
         let change: { oldProductIdentifier: string; replacementMode: (typeof mod.STORE_REPLACEMENT_MODE)[keyof typeof mod.STORE_REPLACEMENT_MODE] } | null = null
         if (Platform.OS === 'android') {
@@ -87,8 +87,8 @@ export function createStoreProvider(): BillingProvider | null {
           const info = await Purchases.getCustomerInfo()
           const old = Object.values(info.subscriptionsByProductIdentifier).find((s) => s.isActive && s.store === 'PLAY_STORE' && productPlan(s.productIdentifier))
           if (old) {
-            const up = PLAN_RANK[planId] > PLAN_RANK[productPlan(old.productIdentifier)!.plan]
-            // An upgrade starts now and charges the difference; a downgrade or period change waits for the renewal.
+            const up = people > productPlan(old.productIdentifier)!.people
+            // More people: now, for the difference. Fewer, or another period: at the renewal.
             // https://developer.android.com/google/play/billing/subscriptions#replacement-recommendations
             change = { oldProductIdentifier: old.productIdentifier.split(':')[0]!, replacementMode: up ? mod.STORE_REPLACEMENT_MODE.CHARGE_PRORATED_PRICE : mod.STORE_REPLACEMENT_MODE.DEFERRED }
           }
@@ -104,7 +104,7 @@ export function createStoreProvider(): BillingProvider | null {
     async restore() {
       try {
         const { default: Purchases } = await load()
-        return { ok: true, active: storePlan(await Purchases.restorePurchases()) !== 'free' }
+        return { ok: true, active: storePeople(await Purchases.restorePurchases()) > 0 }
       } catch (e) {
         const p = purchaseProblem((e as { code?: string }).code, Platform.OS)
         // Closing Apple's sign-in sheet is not a failure to explain, but the button did nothing: say so.

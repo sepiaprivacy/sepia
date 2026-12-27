@@ -19,7 +19,7 @@ const GROUPS: { title: string; note: string; ids: PersonalFieldId[] }[] = [
   { title: 'What helps find your listings', note: 'Typed into people-search sites’ own search, like your name and city, to find listings under an old name or address.', ids: ['otherNames', 'pastCities'] },
   { title: 'What helps recognize your listings', note: 'Compared with people-search listings on our side. Never sent to a broker or a site.', ids: ['phones', 'relatives'] },
   { title: 'Birth details', note: 'Optional. Sent only to a site that won’t remove you without them, and to the AI model that fills its form.', ids: ['birthYear', 'birthDate'] },
-  { title: 'Family', note: 'Only when you invite someone to your household.', ids: ['inviteEmail'] },
+  { title: 'People you add', note: 'Only when you invite someone to your household.', ids: ['inviteEmail'] },
   { title: 'Email from Sepia', note: 'Optional, and off unless you turn it on.', ids: ['productUpdates'] },
   { title: 'Waitlist', note: 'Only if you join the waitlist before Sepia opens.', ids: ['waitlistEmail'] },
 ]

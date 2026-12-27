@@ -3,13 +3,13 @@ import { Linking, Platform, View } from 'react-native'
 import { router } from 'expo-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MARKETING_CONSENT_WORDING } from '@sepia/contracts'
-import { LAWS } from '@sepia/core'
+import { LAWS, MAX_PEOPLE } from '@sepia/core'
 import { useExportData } from '../../src/account/useExportData'
 import { api, queryKeys, useDashboard, useMarketingConsent, useMe } from '../../src/api'
 import { mockAuth } from '../../src/api/mock'
 import { setActiveProfile } from '../../src/api/profile'
 import { useSession } from '../../src/auth/session'
-import { boughtLine, paymentFailed } from '../../src/billing/offer'
+import { boughtLine, nameOf, paymentFailed } from '../../src/billing/offer'
 import { rules } from '../../src/billing/rules'
 import { sourceAt, useBilling } from '../../src/billing/useBilling'
 import { useStanding } from '../../src/billing/useStanding'
@@ -156,12 +156,12 @@ export default function Settings() {
       </Section>
 
       {familiesEnabled ? (
-        <Section title="Family">
+        <Section title="People">
           <Rows>
             {household ? (
-              <Row label={household.name} detail={`${householdLine(household.members)}${household.removed?.length ? ` · ${household.removed.length} removed, data still held` : ''}`} value="Manage" onPress={() => router.push('/family')} last />
+              <Row label={household.name} detail={`${householdLine(household.members)}${household.removed?.length ? ` · ${household.removed.length} removed, data still held` : ''}`} value="Manage" onPress={() => router.push('/people')} last />
             ) : (
-              <Row label="Create a household" detail="Sepia Family covers up to 4 people: invite the adults you live with and add your children." onPress={() => router.push('/family')} last />
+              <Row label="Add people to your plan" detail={`One plan covers up to ${MAX_PEOPLE} people: invite the adults you live with and add your children.`} onPress={() => router.push('/people')} last />
             )}
           </Rows>
         </Section>
@@ -171,7 +171,7 @@ export default function Settings() {
         <Section title="Plan">
           <Rows>
             <Row
-              label={!plan ? 'Loading…' : plan.mode === 'beta' ? 'Free during the beta' : plan.plan === 'free' ? (plan.coveredBy === 'household' ? 'Covered by your household' : 'Free audit: no plan') : plan.plan === 'family' ? 'Sepia Family' : 'Sepia Privacy'}
+              label={!plan ? 'Loading…' : plan.mode === 'beta' ? 'Free during the beta' : plan.plan === 'free' ? (plan.coveredBy === 'household' ? 'Covered by your household' : 'Free audit: no plan') : nameOf(plan.people)}
               detail={
                 !plan
                   ? undefined

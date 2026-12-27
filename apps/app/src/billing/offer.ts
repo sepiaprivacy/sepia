@@ -1,11 +1,65 @@
 // What a person can do about a plan right now, and the words beside it. Decided apart from how it is drawn: the plan
 // page, the plan step of setup and Pricing agree, a button is offered only when it does something, and it is testable.
+//
+// There is one plan. What is chosen is how many people it covers, so a "step" is about a number of people.
 
-import type { BillingSource, BillingStatus, PaidPlan } from '@sepia/contracts'
+import { MAX_PEOPLE, PLAN_NUMBERS } from '@sepia/core'
+import { SIZES } from '@sepia/brand'
+import { planName, type BillingSource, type BillingStatus } from '@sepia/contracts'
 import { longDate } from '../lib/format'
-import { PLAN_RANK } from './types'
+import type { SizePrice } from './types'
 
-export const PLAN_NAME: Record<'free' | PaidPlan, string> = { free: 'Free audit', sepia: 'Sepia Privacy', family: 'Sepia Family' }
+/** "Sepia Privacy for 3 people", or "Free audit" for nobody. */
+export const nameOf = (people: number): string => (people ? planName(people) : 'Free audit')
+
+// ───────────── what it costs ─────────────
+
+/** The plan for one number of people, as it may be shown: the price of a year, and what the added people are of that. */
+export interface SizeRow {
+  people: number
+  /** The store's own price of a year, or the published one. */
+  total: string
+  /** What the added people cost together. null for one person, and when the store gave no number to work it out from. */
+  added: string | null
+  /** What each of them costs, when all cost the same. */
+  each: string | null
+  /** What this person costs on top of the size before it. */
+  step: string | null
+}
+
+/** An amount in the store's own way of writing a price: "$109.00" and 40 give "$40". */
+function money(amount: number, like: string, currency: string | null): string | null {
+  if (!currency) return null
+  try {
+    const cents = Math.round(amount * 100) % 100 !== 0
+    // A dollar sign alone is what the store writes for the dollars of the country the account is in: write it the same way.
+    const text = new Intl.NumberFormat(undefined, { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 }).format(amount)
+    const symbol = (s: string) => s.replace(/[\d.,\s\u00a0\u202f'’]/g, '')
+    return symbol(text) === symbol(like) ? text : text.replace(symbol(text), symbol(like))
+  } catch {
+    return null
+  }
+}
+
+/** "$69.00" is shown as "$69", as on the site. A price with real cents stays as the store wrote it. */
+export const shortPrice = (price: string) => price.replace(/[.,]00(?=\D*$)/, '')
+
+/** The prices a screen may show: the store's, or where this app may (`published`) and no store sells, the published ones. */
+export function sizeRows(store: readonly SizePrice[], published: boolean): SizeRow[] {
+  if (!store.length) return published ? SIZES.map((s) => ({ people: s.people, total: `$${s.usd}`, added: s.people > 1 ? `$${s.usd - PLAN_NUMBERS.firstUsd}` : null, each: s.people > 1 ? `$${PLAN_NUMBERS.addedUsd}` : null, step: s.people > 1 ? `$${PLAN_NUMBERS.addedUsd}` : null })) : []
+  const first = store.find((s) => s.people === 1)
+  return store.map((s, i) => {
+    const before = store[i - 1]
+    const row = { people: s.people, total: shortPrice(s.price), added: null, each: null, step: null }
+    if (s.people === 1 || s.amount === null || !first?.amount || !before?.amount) return row
+    const added = s.amount - first.amount
+    const each = added / (s.people - 1)
+    const even = store.every((x) => x.people > s.people || x.people === 1 || x.amount === null || Math.abs(x.amount - first.amount! - each * (x.people - 1)) < 0.005)
+    return { ...row, added: money(added, s.price, s.currency), each: even ? money(each, s.price, s.currency) : null, step: before.people === s.people - 1 ? money(s.amount - before.amount, s.price, s.currency) : null }
+  })
+}
+
+// ───────────── what can be done ─────────────
 
 export const SOURCE_NAME: Record<BillingSource, string> = { app_store: 'the App Store', play_store: 'Google Play', web: 'the Sepia Privacy website', promotional: 'Sepia', code: 'Sepia', other: 'the store you bought it in' }
 /** "in the App Store", "on the Sepia Privacy website": where a plan is changed or canceled. */
@@ -24,12 +78,12 @@ export function billedBy(s: Pick<BillingStatus, 'source' | 'managementUrl' | 'bo
   return s.managementUrl.startsWith('https://apps.apple.com/') ? 'app_store' : s.managementUrl.startsWith('https://play.google.com/') ? 'play_store' : 'web'
 }
 
-/** The plan this account pays for: not one a code gives, and also when it stands behind a bigger one from a code. */
-export const paidPlan = (s: Pick<BillingStatus, 'plan' | 'source' | 'bought'>): BillingStatus['plan'] => s.bought?.plan ?? (s.source === 'code' ? 'free' : s.plan)
+/** How many people the plan this account pays for covers (0: it pays for none): not one a code gives, and also when it stands behind a bigger one from a code. */
+export const paidPeople = (s: Pick<BillingStatus, 'people' | 'source' | 'bought'>): number => s.bought?.people ?? (s.source === 'code' ? 0 : s.people)
 
 /** The subscription behind a bigger plan from a code, in words: it is billed all the same. */
 export function boughtLine(b: NonNullable<BillingStatus['bought']>): string {
-  const name = PLAN_NAME[b.plan]
+  const name = nameOf(b.people)
   const start = b.source === 'app_store' || b.source === 'play_store' || b.source === 'web' ? `You also bought ${name} ${sourceAt(b.source)}.` : `You also have ${name}.`
   if (b.status === 'billing_issue') return `${start} A payment for it failed.`
   if (!b.expiresAt) return start
@@ -45,43 +99,49 @@ export type PlanStep =
   | 'pending'
   /** Changed only in the store it was bought in: a second store would charge twice. */
   | 'elsewhere'
+  /** Bought on the web and changed there on the billing page: another purchase would be a second subscription. */
+  | 'portal'
   /** This store has no price for it. */
   | 'unavailable'
   | 'buy'
-  | 'upgrade'
-  | 'downgrade'
+  /** More people: they are added now. */
+  | 'more'
+  /** Fewer people: from the next renewal. */
+  | 'fewer'
   /** The same plan by the month (an old purchase): the yearly one replaces it. */
   | 'yearly'
 
-export type Standing = Pick<BillingStatus, 'plan' | 'period' | 'source' | 'pending' | 'coveredBy' | 'bought'>
+export type Standing = Pick<BillingStatus, 'people' | 'period' | 'source' | 'pending' | 'coveredBy' | 'bought'>
 
-export function planStep(id: PaidPlan, status: Standing, at: { here: BillingSource; sellable: boolean }): PlanStep {
+export function planStep(people: number, status: Standing, at: { here: BillingSource; sellable: boolean }): PlanStep {
   if (status.coveredBy === 'household') return 'covered'
   // What can be bought depends on the subscription, also while a bigger plan from a code stands in front of it.
   const s = { ...status, ...status.bought }
   // Given and not bought: nothing is replaced in a store, and buying takes over at once.
   const given = s.source === 'code' || s.source === 'promotional'
-  if (s.plan === id && s.period === 'yearly') return 'mine'
-  if (s.pending?.plan === id) return 'pending'
-  if (s.plan !== 'free' && !given && s.source && s.source !== at.here) return 'elsewhere'
+  // Only a period known to be monthly is another plan: a store's own id (Stripe) can leave it unsaid.
+  if (!given && s.people === people && s.period !== 'monthly') return 'mine'
+  if (s.pending?.people === people) return 'pending'
+  if (s.people && !given && s.source && s.source !== at.here) return 'elsewhere'
+  if (s.people && !given && at.here === 'web') return 'portal'
   if (!at.sellable) return 'unavailable'
-  if (s.plan === 'free' || given) return 'buy'
-  if (s.plan === id) return 'yearly'
-  return PLAN_RANK[id] > PLAN_RANK[s.plan] ? 'upgrade' : 'downgrade'
+  if (!s.people || given) return 'buy'
+  if (s.people === people) return 'yearly'
+  return people > s.people ? 'more' : 'fewer'
 }
 
 /** The steps that lead to the store's own payment sheet. Every other step has words and no button. */
-export const buys = (step: PlanStep): boolean => step === 'buy' || step === 'upgrade' || step === 'downgrade' || step === 'yearly'
+export const buys = (step: PlanStep): boolean => step === 'buy' || step === 'more' || step === 'fewer' || step === 'yearly'
 
-export function stepLabel(step: PlanStep, id: PaidPlan): string {
-  const name = PLAN_NAME[id]
+/** `now`: how many people the plan covers today, to say how many are added. */
+export function stepLabel(step: PlanStep, people: number, now = 0): string {
   switch (step) {
     case 'buy':
-      return `Choose ${name}`
-    case 'upgrade':
-      return `Upgrade to ${name}`
-    case 'downgrade':
-      return `Switch to ${name}`
+      return `Choose ${nameOf(people)}`
+    case 'more':
+      return people - now === 1 ? 'Add a person' : `Add ${people - now} people`
+    case 'fewer':
+      return people === 1 ? 'Change to one person' : `Change to ${people} people`
     case 'yearly':
       return 'Switch to yearly'
     case 'mine':
@@ -92,32 +152,48 @@ export function stepLabel(step: PlanStep, id: PaidPlan): string {
       return 'Starts at your next renewal'
     case 'elsewhere':
       return 'Change it where you bought it'
+    case 'portal':
+      return 'Change it on your billing page'
     case 'unavailable':
       return 'Not available here yet'
   }
 }
 
 /**
- * When a change starts and what it costs, said before the button is pressed. App Store: an upgrade starts now and Apple
- * refunds the unused part, a downgrade waits (https://developer.apple.com/app-store/subscriptions/#ranking). Google Play:
- * the same by the replacement modes in provider.native.ts.
+ * Who stays when a plan covers fewer people than are set up (apps/api/src/billing.ts `coveredOf`): the owner, then the
+ * others in the order they were added. null when everybody fits.
  */
-export function changeNote(step: PlanStep, s: Pick<BillingStatus, 'plan' | 'expiresAt' | 'source'>, os: string): string | null {
-  // A plan from a code is on, and buying one does not wait for its end.
-  const free = buys(step) && s.source === 'code' && s.plan !== 'free' && s.expiresAt ? `You have ${PLAN_NAME[s.plan]} free until ${longDate(s.expiresAt)}. If you buy a plan now, you are charged today.` : null
-  const change = changeWords(step, s, os)
-  return free && change ? `${free} ${change}` : (free ?? change)
+export function leftOut(people: number, setUp: number): string | null {
+  if (setUp <= people) return null
+  const stays = people === 1 ? 'only you' : `you and the ${people === 2 ? 'person' : `${people - 1} people`} you added first`
+  return `${setUp} people are set up. A plan for ${people === 1 ? 'one person' : people} covers ${stays}. For the others nothing new is sent until there is a place again, and nothing of theirs is deleted. To choose who stays, remove somebody from your household first.`
 }
 
-function changeWords(step: PlanStep, s: Pick<BillingStatus, 'plan' | 'expiresAt'>, os: string): string | null {
-  if (step === 'upgrade') {
+/**
+ * When a change starts and what it costs, said before the button is pressed. App Store: more people start now and Apple
+ * refunds the unused part, fewer wait (https://developer.apple.com/app-store/subscriptions/#ranking). Google Play:
+ * the same by the replacement modes in provider.native.ts.
+ */
+export function changeNote(step: PlanStep, people: number, s: Pick<BillingStatus, 'people' | 'expiresAt' | 'source'>, os: string, /** How many people are set up now. */ setUp = 1): string | null {
+  // A plan from a code is on, and buying one does not wait for its end.
+  const free =
+    buys(step) && s.source === 'code' && s.people && s.expiresAt
+      ? `You have ${nameOf(s.people)} free until ${longDate(s.expiresAt)}. If you buy a plan now, you are charged today.${people < s.people ? ` After ${longDate(s.expiresAt)} the plan you buy covers ${people === 1 ? 'one person' : `${people} people`}.` : ''}`
+      : null
+  const change = changeWords(step, s, os)
+  const out = step === 'fewer' || (step === 'portal' && people < s.people) || (free && people < s.people) ? leftOut(people, setUp) : null
+  return [free, change, out].filter(Boolean).join(' ') || null
+}
+
+function changeWords(step: PlanStep, s: Pick<BillingStatus, 'people' | 'expiresAt'>, os: string): string | null {
+  if (step === 'more') {
     if (os === 'ios') return 'It starts at once and lasts a year from then. Apple refunds the unused part of your current plan.'
     if (os === 'android') return 'It starts at once. Google Play charges the difference for the rest of your year, and your renewal date stays the same.'
     return 'It starts at once.'
   }
-  if (step !== 'downgrade') return null
-  const family = s.plan === 'family' ? ' The other people in your household are not covered after that.' : ''
-  return `It starts when your plan renews${s.expiresAt && s.expiresAt > Date.now() ? ` on ${longDate(s.expiresAt)}` : ''}. Until then ${PLAN_NAME[s.plan]} stays on.${family}`
+  if (step === 'portal') return 'You bought this plan here on the web. The billing page changes the number of people, and shows what it costs before you confirm.'
+  if (step !== 'fewer') return null
+  return `It starts when your plan renews${s.expiresAt && s.expiresAt > Date.now() ? ` on ${longDate(s.expiresAt)}` : ''}. Until then ${nameOf(s.people)} stays on.`
 }
 
 /**
@@ -127,10 +203,13 @@ function changeWords(step: PlanStep, s: Pick<BillingStatus, 'plan' | 'expiresAt'
  * Google: https://support.google.com/googleplay/android-developer/answer/9900533
  */
 export function saleTerms(os: string): string {
-  if (os === 'ios') return 'Each plan lasts one year and renews every year at the price shown until you cancel. Apple charges your Apple Account when you confirm, and again within 24 hours before each renewal. Cancel at least 24 hours before the year ends: in Settings, tap your name, then Subscriptions. The free audit needs no plan.'
-  if (os === 'android') return 'Each plan lasts one year and renews every year at the price shown until you cancel. Google Play charges you when you confirm, and at each renewal. Cancel at any time in the Play Store app, under Payments and subscriptions. The free audit needs no plan.'
-  return 'Each plan lasts one year and renews every year at the price shown until you cancel. You can cancel here at any time. The free audit needs no plan.'
+  if (os === 'ios') return 'The plan lasts one year and renews every year at the price shown until you cancel. Apple charges your Apple Account when you confirm, and again within 24 hours before each renewal. Cancel at least 24 hours before the year ends: in Settings, tap your name, then Subscriptions. The free audit needs no plan.'
+  if (os === 'android') return 'The plan lasts one year and renews every year at the price shown until you cancel. Google Play charges you when you confirm, and at each renewal. Cancel at any time in the Play Store app, under Payments and subscriptions. The free audit needs no plan.'
+  return 'The plan lasts one year and renews every year at the price shown until you cancel. You can cancel here at any time. The free audit needs no plan.'
 }
+
+/** The most people one plan covers, said where nobody can be added any more. */
+export const MOST_PEOPLE = `${MAX_PEOPLE} people is the most one plan covers.`
 
 /** The shortest true version, for the place right at the button. The whole of it (`saleTerms`) is on the same page. */
 export const renewsAt = (price: string): string => `${price} a year. Renews every year until you cancel.`

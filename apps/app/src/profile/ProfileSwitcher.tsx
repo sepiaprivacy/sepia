@@ -12,7 +12,7 @@ import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { radius, space } from '../theme/tokens'
 import { memberFirstName, useProfile } from './ProfileProvider'
 
-const label = (m: HouseholdMember) => (m.isMe ? 'You' : (m.name ?? 'Family member'))
+const label = (m: HouseholdMember) => (m.isMe ? 'You' : (m.name ?? 'Household member'))
 
 /**
  * "Viewing Maya": a compact switcher for people who manage dependents. Choosing a profile sets the active profile
@@ -27,7 +27,7 @@ export function ProfileSwitcher() {
   const [open, setOpen] = useState(false)
   if (manageable.filter((m) => !m.isMe).length === 0) return null
   const current = viewing && activeId ? viewing : manageable.find((m) => m.isMe)
-  const currentName = current?.isMe ? 'You' : memberFirstName(current, 'Family member')
+  const currentName = current?.isMe ? 'You' : memberFirstName(current, 'Household member')
   const choose = async (m: HouseholdMember) => {
     haptics.select()
     setOpen(false)
@@ -97,10 +97,10 @@ export function ProfileSwitcher() {
           })}
         </View>
         <ArrowLink
-          label="Manage family"
+          label="Manage people"
           onPress={() => {
             setOpen(false)
-            router.push('/family')
+            router.push('/people')
           }}
         />
       </BottomSheet>
@@ -113,7 +113,7 @@ export function ViewingBanner() {
   const { c } = useTheme()
   const { viewing, activeId, switchTo } = useProfile()
   if (!activeId || !viewing) return null
-  const first = memberFirstName(viewing, 'a family member')
+  const first = memberFirstName(viewing, 'someone you manage')
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md, paddingLeft: space.lg, borderRadius: radius.sm, backgroundColor: c.sunken }} accessibilityLiveRegion="polite">
       <Text variant="callout" style={{ flex: 1 }}>

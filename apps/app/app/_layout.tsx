@@ -32,7 +32,7 @@ void SplashScreen.preventAutoHideAsync().catch(() => {})
 clearExports()
 
 /** Pages that belong to the signed-in app: on wide screens they share the navigation rail. */
-const IN_APP = new Set(['(tabs)', 'request', 'people-search', 'your-information', 'task', 'mailbox', 'message', 'authorization', 'edit-profile', 'plan', 'help', 'family', 'delete-account'])
+const IN_APP = new Set(['(tabs)', 'request', 'people-search', 'your-information', 'task', 'mailbox', 'message', 'authorization', 'edit-profile', 'plan', 'help', 'people', 'delete-account'])
 /** Pages opened from another one: a way back over them. */
 const backTo = (title: string) => ({ headerShown: true, title, header: (p: { options: { title?: string; headerShadowVisible?: boolean } }) => <BackBar title={p.options.title} past={p.options.headerShadowVisible === true} /> })
 
@@ -68,7 +68,7 @@ function Navigator() {
             <Stack.Screen name="invite" options={{ animation: 'fade', title: 'Invite' }} />
             <Stack.Screen name="onboarding" options={{ animation: 'fade', gestureEnabled: false }} />
             <Stack.Screen name="pricing" options={{ animation: 'fade', title: 'Pricing' }} />
-            <Stack.Screen name="family" options={back('Family', 'slide_from_right')} />
+            <Stack.Screen name="people" options={back('People', 'slide_from_right')} />
             <Stack.Screen name="delete-account" options={back('Delete', 'slide_from_bottom')} />
             <Stack.Screen name="goodbye" options={{ animation: 'fade', gestureEnabled: false }} />
             <Stack.Screen name="auth/callback" options={{ animation: 'fade' }} />

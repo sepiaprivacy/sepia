@@ -8,8 +8,8 @@
 // - other adults in the household are visible only as progress totals.
 
 import { Platform } from 'react-native'
-import { LAWS, letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type Task, type Totals } from '@sepia/contracts'
+import { LAWS, letter, MAX_PEOPLE, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, productId, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
@@ -21,7 +21,7 @@ import { ApiError, type Api, type Customer } from './types'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-const KEY = 'sepia.mock.v2'
+const KEY = 'sepia.mock.v3'
 export { MOCK_SCREENSHOT }
 /** The signed-in user's own profile id. */
 export const MOCK_ME = 'prf_5e1f0000000000000000000000000001'
@@ -75,7 +75,7 @@ interface MockState {
   /** Export times per profile, for the same 3-per-hour limit the API enforces. */
   exports?: Record<string, number[]>
   /** The account's plan, for the fake store (EXPO_PUBLIC_MOCK_BILLING=live). */
-  billing?: { plan: 'free' | 'sepia' | 'family'; since: number; code?: boolean }
+  billing?: { people: number; since: number; code?: boolean }
   /** Product updates: the account's consent records, newest last (append-only, like the API). */
   marketing?: { optedIn: boolean; source: 'signup' | 'settings'; at: number; wordingVersion: string | null }[]
   /** Email about progress and things that need you (on unless turned off). */
@@ -134,7 +134,7 @@ function initialState(): MockState {
       household: {
         id: 'hh_demo',
         name: 'The Rivera family',
-        plan: 'family',
+        plan: 'sepia',
         seats: 4,
         members: [
           { profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null },
@@ -651,6 +651,9 @@ function householdView(): Household | null {
   if (!h) return null
   const me = myMember()
   const admin = canAdmin(me)
+  // As the API has it: the owner, then the others in the order they were added, until the places are taken.
+  const active = h.members.filter((m) => !m.removedAt && m.status === 'active')
+  const noPlace = new Set(h.plan === 'free' ? [] : active.slice(h.seats).map((m) => m.profileId))
   const members: HouseholdMember[] = h.members
     .filter((m) => !m.removedAt)
     .map((m) => {
@@ -672,6 +675,7 @@ function householdView(): Household | null {
         onboardingStep: m.status === 'invited' ? null : isMe || dependent ? (own?.customer.onboardingStep ?? 'profile') : (m.onboardingStep ?? null),
         totals: m.status === 'invited' ? null : canManage ? totalsFor(m.profileId) : admin ? (m.totals ?? null) : null,
         ...(canManage && dependent ? { relationship: m.relationship ?? null } : {}),
+        ...((isMe || admin) && noPlace.has(m.profileId) ? { covered: false as const } : {}),
       }
     })
   const removed = h.members.filter((m) => m.removedAt).map((m) => ({ profileId: m.profileId, name: state.profiles[m.profileId]?.customer.legalName ?? m.name, removedAt: m.removedAt!, deleteAt: m.removedAt! + REMOVED_DEPENDENT_DAYS * DAY }))
@@ -709,30 +713,31 @@ function nameFromEmail(email: string): string {
 // ───────────────────────────── billing ─────────────────────────────
 
 function mockBillingState(): NonNullable<MockState['billing']> {
-  return state.billing ?? (config.mockStart === 'dashboard' && config.mockBilling !== 'code' ? { plan: 'family', since: Date.now() - 38 * DAY } : { plan: 'free', since: 0 })
+  return state.billing ?? (config.mockStart === 'dashboard' && config.mockBilling !== 'code' ? { people: 4, since: Date.now() - 38 * DAY } : { people: 0, since: 0 })
 }
 
-/** The fake store's purchase, always yearly: the plan starts now (an upgrade or downgrade replaces the old one at once). */
-export async function mockBillingPurchase(plan: 'sepia' | 'family', code = false) {
+/** The fake store's purchase, always yearly: the plan starts now (a bigger or a smaller one replaces the old one at once). */
+export async function mockBillingPurchase(people: number, code = false) {
   await load()
-  state.billing = { plan, since: Date.now(), code }
-  if (state.household && myMember()?.role === 'owner') Object.assign(state.household, plan === 'family' ? { plan: 'family', seats: 4 } : { plan, seats: 1 })
+  state.billing = { people, since: Date.now(), code }
+  if (state.household && myMember()?.role === 'owner') Object.assign(state.household, { plan: 'sepia', seats: people })
   await save()
 }
 
 function mockBillingStatus(): BillingStatus {
   const b = mockBillingState()
-  const paid = b.plan !== 'free'
+  const paid = b.people > 0
   const live = config.mockBilling !== 'beta'
   const code = paid && b.code
   const source: BillingStatus['source'] = code ? 'code' : Platform.OS === 'web' ? 'web' : Platform.OS === 'ios' ? 'app_store' : 'play_store'
   return {
     mode: live ? 'live' : 'beta',
-    plan: paid ? b.plan : 'free',
+    plan: paid ? 'sepia' : 'free',
+    people: b.people,
     period: paid && !code ? 'yearly' : null,
     status: paid ? 'active' : 'none',
     source: paid ? source : null,
-    productId: paid && !code ? `${b.plan}_yearly` : null,
+    productId: paid && !code ? productId(b.people) : null,
     pending: null,
     expiresAt: paid ? b.since + (code ? 90 : 365) * DAY : null,
     graceExpiresAt: null,
@@ -1160,7 +1165,7 @@ export const mockApi: Api = {
     if (!needsSignIn) throw new ApiError(404, 'Not available in self mode', 'not_available_in_self_mode')
     if (state.household) throw new ApiError(409, 'Already in a household', 'already_in_household')
     ensureOwnProfile(state.signedInEmail)
-    state.household = { id: newId('hh'), name: input.name.trim(), plan: 'family', seats: 4, members: [{ profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null }] }
+    state.household = { id: newId('hh'), name: input.name.trim(), plan: 'sepia', seats: config.mockBilling === 'beta' ? MAX_PEOPLE : Math.max(1, mockBillingState().people), members: [{ profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null }] }
     await save()
     return householdView()!
   },
@@ -1206,7 +1211,7 @@ export const mockApi: Api = {
     state.household = {
       id: newId('hh'),
       name: 'The Okafor household',
-      plan: 'family',
+      plan: 'sepia',
       seats: 4,
       members: [
         { profileId: 'prf_0ca10000000000000000000000000001', name: 'Dana Okafor', role: 'owner', kind: 'adult', status: 'active', inviteEmail: null, totals: { contacted: 340, removed: 251, waiting: 83, needsYou: 0 }, onboardingStep: 'done' },
@@ -1465,7 +1470,7 @@ export const mockApi: Api = {
     await wait(500)
     const word = code.toUpperCase().replace(/[^A-Z0-9]/g, '')
     if (!word || word.startsWith('NO')) throw new ApiError(400, 'That code does not work. Check the spelling, or ask whoever gave it to you.', 'invalid_code')
-    await mockBillingPurchase(word.includes('FAMILY') ? 'family' : 'sepia', true)
+    await mockBillingPurchase(Number(word.match(/[2-5]/)?.[0] ?? 1), true)
     return mockBillingStatus()
   },
 

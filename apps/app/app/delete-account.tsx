@@ -15,6 +15,7 @@ import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
 import { Button, Checkbox, Dashes, Field, Notice, Section } from '../src/components/ui'
 import { config, familiesEnabled } from '../src/lib/config'
+import { nameOf } from '../src/billing/offer'
 import { longDate } from '../src/lib/format'
 import { haptics } from '../src/lib/haptics'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
@@ -105,7 +106,7 @@ function DeleteOwnAccount() {
         <Section title="Your subscription">
           <Notice tone="warn" action={b.managing.button ? <Button label="Manage subscription" variant="secondary" size="sm" onPress={() => void b.manage()} style={{ alignSelf: 'flex-start' }} /> : undefined}>
             {sub && sub.plan !== 'free'
-              ? `Your ${sub.plan === 'family' ? 'Sepia Family' : 'Sepia Privacy'} plan${sub.expiresAt ? ` renews on ${longDate(sub.expiresAt)}` : ' is set to renew'}, billed through ${SOURCE_NAME[sub.source ?? 'other']}. `
+              ? `Your plan, ${nameOf(sub.people)},${sub.expiresAt ? ` renews on ${longDate(sub.expiresAt)}` : ' is set to renew'}, billed through ${SOURCE_NAME[sub.source ?? 'other']}. `
               : 'Your plan is set to renew. '}
             Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.{b.managing.text ? ` ${b.managing.text}` : ''}
           </Notice>
@@ -118,7 +119,7 @@ function DeleteOwnAccount() {
       {familiesEnabled && household && meMember ? (
         <Section title="Your household">
           {mustRemoveOthers ? (
-            <Notice tone="warn" action={<Button label="Manage family" variant="secondary" size="sm" onPress={() => router.push('/family')} style={{ alignSelf: 'flex-start' }} />}>
+            <Notice tone="warn" action={<Button label="Manage people" variant="secondary" size="sm" onPress={() => router.push('/people')} style={{ alignSelf: 'flex-start' }} />}>
               {serverBlock?.code === 'owner_must_transfer_or_remove'
                 ? serverBlock.message
                 : `You own ${household.name}, and other adults${adultsOrInvites.some((m) => m.status === 'invited') ? ' or pending invites' : ''} are in it. Remove them (they keep their own accounts and data) or revoke the invites first. Transferring ownership isn't available yet.`}
@@ -184,7 +185,7 @@ function DeleteDependent({ m }: { m: HouseholdMember }) {
       await clearOnboarding(me.data?.user?.id ?? 'local', m.profileId)
       qc.setQueryData(queryKeys.household, next)
       void qc.invalidateQueries({ queryKey: queryKeys.household })
-      router.replace({ pathname: '/family', params: { purged: first } })
+      router.replace({ pathname: '/people', params: { purged: first } })
     },
   })
 

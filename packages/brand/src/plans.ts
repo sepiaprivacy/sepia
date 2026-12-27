@@ -1,4 +1,6 @@
-// Sepia Privacy's plans and what each includes: the one source for the pricing page, the paywall and docs/PRICING.md.
+// Sepia Privacy's plan and what it includes: the one source for the pricing page, the paywall and docs/PRICING.md. There
+// is one plan. It covers one person, and people are added to it. The numbers (prices, how many people) are proposed, not
+// approved, and live in one place: packages/core/src/plan.ts.
 //
 // The honesty rule: a row says only what the code does today. A row for something not built is marked `soon`. A row
 // for something built but not yet proven on real sites says "in testing" in its cells. To add a feature, add a row
@@ -7,18 +9,21 @@
 // Numbers that come from data (how many brokers, how many people-search sites the audit reads) are never typed here:
 // the site and the app compute them from packages/broker-data and say them next to these rows.
 
-export type PlanId = 'free' | 'sepia' | 'family' | 'self'
+import { MAX_PEOPLE, PLAN_NUMBERS, PLAN_SIZES, planPriceUsd } from '@sepia/core'
+
+export type PlanId = 'free' | 'sepia' | 'self'
 
 export interface PlanInfo {
   id: PlanId
   name: string
+  /** For the plan that is sold: what the first person costs. `SIZES` has the whole of it. */
   price: string
   /** Shown under the price, e.g. "billed yearly". */
   priceNote: string
   tagline: string
   people: string
   cta: string
-  /** Drawn with more weight: the plan that includes removal for one person. */
+  /** Drawn with more weight: the plan that includes removal. */
   highlight?: boolean
 }
 
@@ -27,10 +32,19 @@ export const HIGHLIGHT_LABEL = 'Removal included'
 
 export const PLANS: PlanInfo[] = [
   { id: 'free', name: 'Free audit', price: '$0', priceNote: 'no card', tagline: 'Search for listings about you on the people-search sites Sepia can search with plain code.', people: 'You', cta: 'Run my free audit' },
-  { id: 'sepia', name: 'Sepia Privacy', price: '$69/year', priceNote: 'billed yearly', tagline: 'Sepia writes to the brokers on its list and follows up on each request.', people: 'You', cta: 'Start removal', highlight: true },
-  { id: 'family', name: 'Sepia Family', price: '$149/year', priceNote: 'billed yearly', tagline: 'Everything in Sepia Privacy, for your household.', people: 'Up to 4 people', cta: 'Cover my family' },
+  { id: 'sepia', name: 'Sepia Privacy', price: `$${PLAN_NUMBERS.firstUsd}/year`, priceNote: 'billed yearly', tagline: 'Sepia writes to the brokers on its list and follows up on each request.', people: `1 to ${MAX_PEOPLE} people`, cta: 'Start removal', highlight: true },
   { id: 'self', name: 'Self-hosted', price: 'Free', priceNote: 'open source', tagline: 'Run the whole thing yourself. Your machine, your keys.', people: 'You', cta: 'View the source' },
 ]
+
+/** What one plan costs a year for each number of people it can cover. */
+export const SIZES: readonly { people: number; usd: number; price: string }[] = PLAN_SIZES.map((people) => ({ people, usd: planPriceUsd(people), price: `$${planPriceUsd(people)}/year` }))
+/** What each person added costs: "$40/year". */
+export const ADDED_PRICE = `$${PLAN_NUMBERS.addedUsd}/year`
+
+/** The whole price in one sentence, everywhere the same. */
+export const PRICE_LINE = `$${PLAN_NUMBERS.firstUsd} a year for one person, and $${PLAN_NUMBERS.addedUsd} a year for each person you add, up to ${MAX_PEOPLE} people in total.`
+/** What is never charged. Each part is checked in apps/site/test/honesty.test.ts. */
+export const NO_EXTRAS = 'You are never charged per removal. Letters, follow-ups and a new opt-out when a listing comes back are all in the plan. It renews each year at the same price until you cancel.'
 
 /**
  * How fast the first letters and web forms go out on a plan, per person per day. These mirror the agent's defaults
@@ -70,8 +84,8 @@ export const phoneAppsLine = (s: PhoneApps = PHONE_APPS): string => ({ none: 'Se
 /** What the plans say under their limits. Null once there are apps. */
 export const phoneAppsLimit = (s: PhoneApps = PHONE_APPS): string | null => ({ none: 'There are no iPhone or Android apps yet. The web app works in a phone browser.', review: 'The iPhone and Android apps are in review and not in the stores yet. The web app works in a phone browser.', out: null })[s]
 
-const all = (v: Cell): Record<PlanId, Cell> => ({ free: v, sepia: v, family: v, self: v })
-const paid = (v: Cell = true): Record<PlanId, Cell> => ({ free: false, sepia: v, family: v, self: v })
+const all = (v: Cell): Record<PlanId, Cell> => ({ free: v, sepia: v, self: v })
+const paid = (v: Cell = true): Record<PlanId, Cell> => ({ free: false, sepia: v, self: v })
 
 export const FEATURES: Feature[] = [
   { group: 'See it', label: 'Audit of the people-search sites Sepia can search with plain code', plans: all(true) },
@@ -85,7 +99,7 @@ export const FEATURES: Feature[] = [
   { group: 'Remove it', label: 'A deletion letter to every broker on Sepia’s list that takes email', plans: paid() },
   { group: 'Remove it', label: 'Reads replies and answers ID demands, “can’t find you” and refusals', plans: paid() },
   { group: 'Remove it', label: 'Never asks for an ID document, and never sends one', plans: all(true) },
-  { group: 'Remove it', label: 'A private Sepia mailbox for broker replies', plans: { free: false, sepia: true, family: true, self: 'your own mailbox' } },
+  { group: 'Remove it', label: 'A private Sepia mailbox for broker replies', plans: { free: false, sepia: true, self: 'your own mailbox' } },
   { group: 'Remove it', label: 'Web forms for brokers that take no email', plans: paid(TESTING) },
   // On the hosted service PEOPLE_SEARCH_MODE defaults to `approve`: the person confirms a listing, then Sepia submits
   // the site's opt-out. Run yourself, the default is dry_run until you change it (docs/self-host.md).
@@ -105,8 +119,8 @@ export const FEATURES: Feature[] = [
   { group: 'Proof and control', label: 'A log of what your agent did', plans: paid() },
   { group: 'Proof and control', label: 'Pause, data export and account deletion', plans: all(true) },
   { group: 'Proof and control', label: 'Web app', plans: all(true) },
-  { group: 'Proof and control', label: 'iPhone and Android apps', plans: PHONE_APPS === 'review' ? { free: 'in review', sepia: 'in review', family: 'in review', self: false } : { free: true, sepia: true, family: true, self: false }, ...(PHONE_APPS === 'none' ? { soon: true } : {}) },
-  { group: 'Proof and control', label: 'People covered', plans: { free: '1', sepia: '1', family: 'Up to 4', self: '1 per install' } },
+  { group: 'Proof and control', label: 'iPhone and Android apps', plans: PHONE_APPS === 'review' ? { free: 'in review', sepia: 'in review', self: false } : { free: true, sepia: true, self: false }, ...(PHONE_APPS === 'none' ? { soon: true } : {}) },
+  { group: 'Proof and control', label: 'People covered', plans: { free: '1', sepia: `1 to ${MAX_PEOPLE}`, self: '1 per install' } },
 ]
 
 /** Is the row matching this label still marked `soon`? Copy elsewhere asks the table instead of repeating its state. */
@@ -128,7 +142,7 @@ export const LIMITS: string[] = [
   'It cannot promise to get through a site’s human check (CAPTCHA). When a check stops a form, the attempt is recorded and tried again later.',
   'It does not file regulator complaints. You file them yourself.',
   'It does not ask a broker again once that broker has answered. Only people-search sites are searched again, in turns: a full round takes about two months or longer, and some sites turn every search away. When the year’s part of the AI limit for scans is used up, only the few sites plain code can read are searched until there is room.',
-  'It works within a limit on AI use per person. On Sepia Family the household also shares one limit, so with three or four people there can be less AI work for each than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.',
+  'It works within a limit on AI use per person. The people on one plan also share a limit, which grows with each person added, so there can be less AI work for each of them than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.',
   optOutsSoon()
     ? 'It does not send people-search opt-outs yet. It finds the listings and shows them to you. It will not be able to finish an opt-out that needs a phone call, a text message or an account on the site.'
     : 'It cannot finish an opt-out that needs a phone call, a text message or an account on the site.',
@@ -175,13 +189,11 @@ const firstHand = (c: Competitor) => /^https:\/\/\S+$/.test(c.source ?? '') && /
 export function comparison(brokers: string, rows: readonly Competitor[] = COMPETITORS): Competitor[] {
   const checked = rows.filter(firstHand)
   if (!checked.length) return []
-  const single = PLANS.find((p) => p.id === 'sepia')!
-  const family = PLANS.find((p) => p.id === 'family')!
   const sepia: Competitor = {
     name: 'Sepia Privacy',
-    price: single.price.replace('/year', ''),
+    price: `$${PLAN_NUMBERS.firstUsd}`,
     coverage: `Letters to ${brokers} companies; people-search opt-outs ${optOutsSoon() ? 'coming soon' : TESTING}`,
-    family: `${family.price.replace('/year', '')} for 4`,
+    family: `$${PLAN_NUMBERS.addedUsd} for each added person, up to ${MAX_PEOPLE} in total`,
     openSource: true,
     rescans: 'In turns, about two months or longer a round; people-search sites only',
   }

@@ -126,7 +126,7 @@ export function Rail() {
 /**
  * The bar over a page that was opened from another: the way back, and nothing else (the page carries its own title).
  * On the web a page can be opened directly, from an email, a bookmark or a reload. There is then nothing to go back to,
- * so the link leads to the dashboard. The same after setup, which ends on the family page, and after an alert.
+ * so the link leads to the dashboard. The same after setup, which can end on the page about the people on the plan, and after an alert.
  *
  * On a phone the bar takes over the title once the page's own has scrolled away (`past`), with a line under it.
  */

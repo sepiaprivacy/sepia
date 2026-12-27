@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { Image, Pressable, View } from 'react-native'
 import { router } from 'expo-router'
-import { FEATURES } from '@sepia/brand'
+import { ADDED_PRICE, FEATURES, NO_EXTRAS, PLANS } from '@sepia/brand'
+import { MAX_PEOPLE } from '@sepia/core'
 import { useFirstLetters } from '../../api'
 import { Text } from '../../components/Text'
 import { ArrowLink, Button, Notice } from '../../components/ui'
-import { billablePlans, shortPrice, type BillablePlanId } from '../../billing'
 import { CodeField } from '../../billing/CodeField'
-import { PLAN_NAME, renewsAt } from '../../billing/offer'
+import { nameOf, renewsAt } from '../../billing/offer'
 import type { Outcome } from '../../billing/purchase'
+import { PeoplePicker } from '../../billing/PeoplePicker'
 import { rules } from '../../billing/rules'
 import { SaleTerms } from '../../billing/SaleTerms'
 import { sourceHere, SOURCE_NAME, useBilling } from '../../billing/useBilling'
@@ -123,25 +124,28 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
   )
 }
 
-/** What each plan adds, from the shared feature table. */
-function highlights(id: BillablePlanId, beta: boolean): string[] {
-  // During the beta this plan includes removal too, so it does not say that nothing is sent.
+const FREE = PLANS.find((p) => p.id === 'free')!
+const PLAN = PLANS.find((p) => p.id === 'sepia')!
+
+/** What each of the two adds, from the shared feature table. */
+function highlights(id: 'free' | 'sepia', beta: boolean): string[] {
+  // During the beta the free audit includes removal too, so it does not say that nothing is sent.
   if (id === 'free') return ['Search of the people-search sites Sepia can search with plain code', 'A screenshot of up to 3 listings per site', ...(beta ? [] : ['No letters or opt-outs are sent'])]
-  if (id === 'family') return ['Up to 4 people, each with their own agent', 'Children and adults you care for']
   return FEATURES.filter((f) => f.group === 'Remove it' && f.plans.sepia === true && f.plans.free === false)
     .slice(0, 3)
     .map((f) => f.label)
 }
 
 /**
- * The plans, presented properly, from @sepia/brand. During the beta every plan is free; with billing live the paid
- * plans are bought here through the store (`billing`: RevenueCat on every platform), at the store's yearly price.
- * Choosing Sepia Family leads into creating the household after onboarding.
+ * The free audit or the plan, from @sepia/brand, and for the plan how many people it covers, with the total for a year
+ * before anything is bought. During the beta everything is free; with billing live the plan is bought here through the
+ * store (`billing`: RevenueCat on every platform), at the store's price. A plan for more than one person leads into
+ * adding the others after onboarding.
  */
 export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; onAuditOnly: () => void }) {
   const { c } = useTheme()
   const { large, scale } = useLayout()
-  const { plans, status, live, byCode, shut, unreachable, loading, retry, buy, restore } = useBilling({ store: true })
+  const { prices, sizes, status, live, byCode, shut, unreachable, loading, retry, buy, restore } = useBilling({ store: true })
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Pick<Outcome, 'tone' | 'text'> | null>(null)
   const [restoring, setRestoring] = useState(false)
@@ -149,21 +153,24 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
   const [codeTyped, setCodeTyped] = useState(false)
   // What the server enforces decides the wording, not whether this build happens to have a store key.
   const beta = status?.mode !== 'live'
-  /** The server enforces plans, but this device has no store to buy one from. */
-  const cannotBuy = !beta && !live
+  const people = prices.find((r) => r.people === ctl.data.people)?.people ?? prices[0]?.people ?? 1
+  const sold = live ? sizes.find((x) => x.people === people) : undefined
+  /** The server enforces plans, and there is no store here to buy one from, or it has no price for it. */
+  const cannotBuy = !beta && !sold
   const chosen = cannotBuy ? 'free' : (ctl.data.plan ?? 'sepia')
-  const plan = plans.find((p) => p.id === chosen)
-  const offered = plans.filter((p) => p.id === 'free' || beta || (live && (rules.publishedPrices || p.yearly)))
+  /** The plan can be chosen only where it can be had: in the beta, or where the store has a price for it. */
+  const offered = [FREE, ...(cannotBuy ? [] : [PLAN])]
+  const plan = offered.find((p) => p.id === chosen)
   // A plan is on already: a code used at sign-up or right here, or a plan bought before. Nothing is left to choose.
   if (status && !beta && status.plan !== 'free') {
-    const name = PLAN_NAME[status.plan]
+    const name = nameOf(status.people)
     return (
       <Step
         footer={
           <Cta
             label="Set up removal"
             onPress={() => {
-              ctl.update({ plan: status.plan })
+              ctl.update({ plan: 'sepia', people: status.people })
               ctl.next()
             }}
           />
@@ -181,27 +188,27 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
     )
   }
   const about =
-    chosen === 'family'
-      ? "Next, you'll name your household and invite the people you live with."
-      : chosen !== 'free'
-        ? null
-        : beta
-          ? 'During the beta every plan includes removal, this one too. You can change plans in Settings.'
-          : byCode || shut
-            ? null
-            : 'The free audit searches and reports. The search types your name and place into those sites. No letter and no opt-out request is sent. You can start removal later from Settings or your dashboard.'
+    chosen !== 'free'
+      ? people > 1
+        ? 'After your own setup you add the others: adults join with their own login, and you manage children and adults you care for.'
+        : null
+      : beta
+        ? 'During the beta every plan includes removal, this one too. You can change plans in Settings.'
+        : byCode || shut
+          ? null
+          : 'The free audit searches and reports. The search types your name and place into those sites. No letter and no opt-out request is sent. You can start removal later from Settings or your dashboard.'
   return (
     <Step
       footer={
         <>
           {/* Beside the button and never a scroll away: what is charged, and that it renews. */}
-          {!beta && live && plan?.yearly ? (
+          {!beta && plan?.id === 'sepia' && sold ? (
             <Text variant="caption" tone="muted" center>
-              {renewsAt(plan.yearly.price)}
+              {renewsAt(sold.price)}
             </Text>
           ) : null}
           <Cta
-            label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : beta ? `Continue with ${plan.name}` : `Choose ${plan.name}`}
+            label={!plan ? 'Continue' : chosen === 'free' && !beta ? 'Keep the free audit' : beta ? `Continue with ${plan.name}` : `Choose ${nameOf(people)}`}
             variant={byCode && codeTyped ? 'ghost' : 'primary'}
             loading={busy}
             disabled={!plan}
@@ -216,9 +223,9 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                   return onAuditOnly()
                 }
                 // In the beta nothing is bought. A plan that is not on yet (waiting for an approval) stays on this page.
-                const out = beta || plan.id === 'free' ? { on: true as const } : await buy(plan.id)
+                const out = beta || plan.id === 'free' ? { on: true as const } : await buy(people)
                 if (out?.on) {
-                  ctl.update({ plan: plan.id })
+                  ctl.update({ plan: plan.id === 'free' ? 'free' : 'sepia', people })
                   ctl.next()
                 } else setNote(out)
               } catch (e) {
@@ -232,8 +239,8 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
       }
     >
       <View style={{ gap: space.md }}>
-        <Headline text={byCode || shut ? 'Removal needs a plan.' : 'Choose your plan.'} />
-        <Lead>{beta ? "Every plan is free while we're in beta. When paid plans start, we'll ask first, and nothing already done is undone." : byCode ? `${NOT_FOR_SALE} The audit stays free.` : shut ? 'Plans are not in this app yet. The audit stays free.' : 'Removal needs a plan. The audit stays free. You can change or cancel a plan at any time in Settings.'}</Lead>
+        <Headline text={byCode || shut ? 'Removal needs a plan.' : 'One plan, for as many as you add.'} />
+        <Lead>{beta ? `Everything is free while we're in beta, for up to ${MAX_PEOPLE} people. When paid plans start, we'll ask first, and nothing already done is undone.` : byCode ? `${NOT_FOR_SALE} The audit stays free.` : shut ? 'Plans are not in this app yet. The audit stays free.' : `Removal needs a plan. The audit stays free. ${NO_EXTRAS}`}</Lead>
       </View>
       {byCode ? (
         <CodeField onTyped={setCodeTyped} />
@@ -252,7 +259,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
         <View role="radiogroup" accessibilityLabel="Plans" style={{ borderWidth: 1, borderColor: c.lineStrong, borderRadius: radius.lg, overflow: 'hidden' }}>
           {offered.map((p, i) => {
             const on = p.id === chosen
-            const price = !beta && p.yearly ? `${shortPrice(p.yearly.price)}/year` : rules.publishedPrices || p.id === 'free' ? p.price : ''
+            const price = p.id === 'free' ? p.price : prices[0] ? `${prices[0].total}/year` : ''
             const was = beta && p.id !== 'free'
             return (
               <Pressable
@@ -260,10 +267,10 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                 role="radio"
                 aria-checked={on}
                 accessibilityState={{ selected: on }}
-                accessibilityLabel={`${p.name}, ${price ? `${price}, ` : ''}${p.priceNow ?? ''}. ${p.tagline}`}
+                accessibilityLabel={`${p.name}, ${price ? `${price}, ` : ''}${was ? 'free during the beta' : ''}. ${p.tagline}`}
                 onPress={() => {
                   haptics.select()
-                  ctl.update({ plan: p.id })
+                  ctl.update({ plan: p.id === 'free' ? 'free' : 'sepia' })
                 }}
                 style={{
                   borderTopWidth: i ? 1 : 0,
@@ -282,7 +289,7 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                   <Text variant="headline" role={undefined} style={large ? undefined : { flex: 1 }}>
                     {p.name}
                   </Text>
-                  <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was && price ? `Normally ${price}` : (p.priceNow ?? price)}>
+                  <Text variant="headline" role={undefined} tone={was ? 'faint' : 'ink'} style={was ? { textDecorationLine: 'line-through', fontWeight: '400' } : undefined} accessibilityLabel={was && price ? `Normally ${price}` : price}>
                     {price}
                   </Text>
                   </View>
@@ -290,14 +297,14 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
                 <View style={{ paddingLeft: large ? 0 : 20 + space.md, gap: space.sm }}>
                   <Text variant="micro" tone="muted">
                     {beta && p.id !== 'free' ? 'Free in beta · ' : ''}
-                    {forWhom(p)}
+                    {p.id === 'free' ? forWhom(p) : `For the first person. Up to ${MAX_PEOPLE} in all`}
                   </Text>
                   <Text variant="callout" tone={on ? 'ink' : 'muted'}>
                     {p.tagline}
                   </Text>
                   {on ? (
                     <View style={{ gap: space.xs, paddingTop: space.xs }}>
-                      {highlights(p.id, beta).map((f) => (
+                      {highlights(p.id === 'free' ? 'free' : 'sepia', beta).map((f) => (
                         <View key={f} style={{ flexDirection: 'row', gap: 9 }}>
                           <View style={{ width: 7, height: 1, marginTop: 11, backgroundColor: c.muted }} />
                           <Text variant="callout" tone="muted" style={{ flex: 1 }}>
@@ -313,6 +320,13 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           })}
         </View>
       )}
+      {/* Below the choice and not in it: buttons inside a radio button cannot be reached by a screen reader. */}
+      {!byCode && !shut && chosen === 'sepia' && prices.length > 1 ? (
+        <View style={{ gap: space.md }}>
+          <Text variant="headline">How many people?</Text>
+          <PeoplePicker rows={prices} people={people} onChange={(n) => ctl.update({ people: n })} disabled={busy} />
+        </View>
+      ) : null}
       {about ? (
         <Text variant="callout" tone="muted">
           {about}
@@ -340,26 +354,21 @@ export function PlanScreen({ ctl, onAuditOnly }: { ctl: OnboardingController; on
           />
         </>
       ) : null}
-      {shut ? null : <ArrowLink label="Compare every feature" onPress={() => router.push('/pricing')} />}
+      {shut ? null : <ArrowLink label="Everything in the plan" onPress={() => router.push('/pricing')} />}
     </Step>
   )
 }
 
-/** What a plan does and what it will cost, as facts: nothing here can be picked, because nothing is for sale. */
+/** What the plan does and what it will cost, as facts: nothing here can be picked, because nothing is for sale. */
 function PlansAhead() {
   return (
     <Facts>
-      {(['sepia', 'family'] as const).map((id) => {
-        const p = billablePlans.find((x) => x.id === id)!
-        return (
-          <Fact key={id} k={p.name}>
-            <Text variant="callout">{p.tagline}</Text>
-            <Text variant="callout" tone="muted">
-              {rules.publishedPrices ? `${p.price.replace('/year', ' per year')}. ` : ''}{forWhom(p)}.
-            </Text>
-          </Fact>
-        )
-      })}
+      <Fact k={PLAN.name}>
+        <Text variant="callout">{PLAN.tagline}</Text>
+        <Text variant="callout" tone="muted">
+          {rules.publishedPrices ? `${PLAN.price.replace('/year', ' per year')} for one person. ${ADDED_PRICE.replace('/year', ' per year')} for each person you add, up to ${MAX_PEOPLE} in total.` : `For ${PLAN.people}.`}
+        </Text>
+      </Fact>
     </Facts>
   )
 }
@@ -371,7 +380,7 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
     haptics.success()
   }, [])
   const first = firstName(ctl.data.legalName) || 'friend'
-  const family = !who.dep && ctl.data.plan === 'family'
+  const others = !who.dep && ctl.data.plan === 'sepia' && (ctl.data.people ?? 1) > 1
   // With billing live and no plan (yet), only the free audit runs: say so instead of promising letters.
   const auditOnly = useBilling().status?.removal === false
   // What the server will really send on day one (the letters still queued, capped at the daily number).
@@ -379,7 +388,7 @@ export function LaunchScreen({ ctl, onFinish }: { ctl: OnboardingController; onF
   const held = letters.data?.held === true
   const sending = letters.data && !held ? Math.min(letters.data.perDay, letters.data.first.length || letters.data.perDay) : 0
   return (
-    <Step footer={<Cta label={family ? 'Set up my family' : who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} onPress={onFinish} />}>
+    <Step footer={<Cta label={others ? 'Add the others' : who.dep ? `Open ${who.first}'s dashboard` : 'Open my dashboard'} onPress={onFinish} />}>
       <Guide pose="celebrating" />
       <View style={{ gap: space.md }}>
         <Headline size="display" text={who.dep ? `${who.first} is set up.` : `You're all set, ${first}.`} />

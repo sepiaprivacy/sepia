@@ -76,12 +76,14 @@ export interface OnboardingData {
   notifications: 'granted' | 'denied' | 'skipped' | null
   /** The plan chosen on the plan step (free during beta, through the billing seam). */
   plan: Exclude<PlanId, 'self'> | null
+  /** For how many people. null: not chosen yet, which is one. */
+  people: number | null
   /** Chose to keep the free audit and not set up removal (for now). The dashboard offers to carry on. */
   auditOnly: boolean
   completed: boolean
 }
 
-export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', jurisdiction: null, region: null, city: '', notifications: null, plan: null, auditOnly: false, completed: false }
+export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', jurisdiction: null, region: null, city: '', notifications: null, plan: null, people: null, auditOnly: false, completed: false }
 
 /**
  * Progress is kept per account and per profile: a guardian can set up a child halfway and come back to their own,
@@ -100,7 +102,9 @@ async function remember(key: string) {
 export async function loadOnboarding(userId: string, profileId: string | null): Promise<OnboardingData | null> {
   const saved = await kv.get<OnboardingData>(keyFor(userId, profileId))
   if (!saved) return null
-  return { ...EMPTY, ...saved, step: (ALL_STEPS as readonly string[]).includes(saved.step) ? saved.step : 'welcome' }
+  // Saved when there was a Family plan: the same wish now is one plan and somebody added to it.
+  const old = (saved.plan as string) === 'family' ? { plan: 'sepia' as const, people: 2 } : null
+  return { ...EMPTY, ...saved, ...old, step: (ALL_STEPS as readonly string[]).includes(saved.step) ? saved.step : 'welcome' }
 }
 
 export async function clearOnboarding(userId: string, profileId: string | null = null) {

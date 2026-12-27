@@ -167,7 +167,8 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   invalid_invite: 'This invite link is not valid. Ask the person who invited you to send a new one.',
   not_available_in_self_mode: 'Families are not available when you run Sepia yourself.',
   already_in_household: "You're already in a household. Leave it first to join another.",
-  seats_full: 'Every seat on your plan is taken. Remove someone or revoke a pending invite first.',
+  // The server's words fit both who adds somebody and who takes up an invitation.
+  seats_full: '',
   already_invited: 'That person already has an invite or is already a member.',
   owner_cannot_leave: "As the owner you can leave once everyone else has been removed and pending invites are revoked.",
   invite_expired: 'This invite has expired. Ask the person who invited you to send a new one.',

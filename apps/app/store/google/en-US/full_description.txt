@@ -12,8 +12,8 @@ Every letter, every reply and every date is in the app. A company that says it d
 THE QUESTIONS ONLY YOU CAN ANSWER
 Is this listing you? What does this odd reply mean? Your agent asks, you tap an answer, and it goes on.
 
-YOUR FAMILY
-With Sepia Family you add your children and adults you are allowed to act for, up to 4 people. Other adults keep their own account, and you see only their totals.
+PEOPLE YOU ADD
+One plan covers you and the people you add, up to 5 in total: your children, and adults you are allowed to act for. Other adults keep their own account, and you see only their totals.
 
 BUILT TO KNOW LITTLE
 - No ads, no trackers and no analytics in the app
@@ -27,7 +27,7 @@ WHAT IT CANNOT DO
 Sepia cannot promise that a company complies, and it cannot find every listing. Web forms and people-search opt-outs do not work on every site. A site can block it, and then it is tried again. A listing can come back, so with a plan Sepia searches the sites again in turns. A full round takes about two months or longer. It is not a law firm and gives no legal advice.
 
 PLANS
-The audit is free. Removal needs a yearly plan: Sepia Privacy for one person, or Sepia Family for up to 4. A plan is charged to your Google Play account when you confirm it and renews each year until you cancel. Manage or cancel it in Google Play, under Subscriptions.
+The audit is free. Removal needs a yearly plan, for one person or for up to 5. You choose how many before you buy, and nothing is charged per removal. The plan is charged to your Google Play account when you confirm it and renews each year until you cancel. Manage or cancel it in Google Play, under Subscriptions.
 
 Terms: https://sepiaprivacy.com/terms
 Privacy policy: https://sepiaprivacy.com/privacy

@@ -11,6 +11,9 @@
   "scripts": {
     "mascot": "python3 scripts/generate-mascot-agy.py"
   },
+  "dependencies": {
+    "@sepia/core": "workspace:*"
+  },
   "devDependencies": {
     "@fal-ai/client": "1.11.0"
   }

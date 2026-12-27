@@ -171,14 +171,18 @@ final class PurchaseTests: XCTestCase {
 
   // ── the tests ──
 
-  /// Before: price, terms and links beside the button, and no word about a code. Then a purchase, an upgrade that
-  /// starts at once, and a downgrade that waits.
-  func testBuyUpgradeDowngrade() throws {
+  /// Before: price, terms and links beside the button, and no word about a code. Then a purchase, a person
+  /// added at once, and fewer people from the renewal.
+  func testBuyAddAPersonAndTakeOneOff() throws {
     signUp("buyer")
     plan()
-    see("Choose a plan")
+    see("Choose how many people")
+    see("First person")
     see("$69")
-    see("$149")
+    // The total for two before anything is bought, and back to one.
+    press("Add a person, $40 a year")
+    see("$109")
+    press("One less")
     see("renews every year at the price shown until you cancel")
     see("Terms")
     see("Privacy Policy")
@@ -191,13 +195,15 @@ final class PurchaseTests: XCTestCase {
     see("Billed through the App Store")
     shot("2-sepia")
 
+    press("Add a person, $40 a year")
     see("Apple refunds the unused part")
-    buy("Upgrade to Sepia Family")
-    see("Sepia Family is on.", 120)
-    shot("3-family")
+    buy("Add a person")
+    see("Sepia Privacy for 2 people is on.", 120)
+    shot("3-two-people")
 
-    see("The other people in your household are not covered after that")
-    buy("Switch to Sepia Privacy")
+    press("One less")
+    see("Until then Sepia Privacy for 2 people stays on")
+    buy("Change to one person")
     see("Sepia Privacy starts when your plan renews", 60)
     see("Starts at your next renewal")
     shot("4-downgrade-waits")
@@ -344,22 +350,23 @@ final class PurchaseTests: XCTestCase {
     _ = get("\(api)/api/auth/sign-in/magic-link", post: "{\"email\":\"\(signedUp)\",\"callbackURL\":\"http://localhost:8081/auth/callback\"}", headers: web)
     Thread.sleep(forTimeInterval: 4)
     _ = get("\(api)/api/auth/magic-link/verify?\(link(to: signedUp) ?? "none")")
-    XCTAssertTrue(get("\(api)/api/billing/code", post: "{\"code\":\"\(code)\"}", headers: web).contains("\"plan\":\"family\""))
+    XCTAssertTrue(get("\(api)/api/billing/code", post: "{\"code\":\"\(code)\"}", headers: web).contains("\"people\":"))
   }
 
-  /// What the reviewers' demo account and everybody with a Family code can do: buy the smaller plan while Family is free. The
+  /// What the reviewers' demo account and everybody with a code for several people can do: buy a smaller plan while the bigger one is free. The
   /// purchase must be seen, must not be offered again, and nothing may say that nothing is charged.
-  func testBuyBehindAFreeFamilyPlan() throws {
-    let code = try XCTUnwrap(env["FAMILY_CODE"].flatMap { $0.isEmpty ? nil : $0 }, "ios-store-test.sh passes a Family code: --family CODE")
+  func testBuyBehindABiggerFreePlan() throws {
+    let code = try XCTUnwrap(env["PEOPLE_CODE"].flatMap { $0.isEmpty ? nil : $0 }, "ios-store-test.sh passes a code for 5 people: --people CODE")
     signUp("coded")
     useCodeOnTheWeb(code)
     plan()
     back(until: "Free until")
-    see("Sepia Family")
+    see("Sepia Privacy for 5 people")
+    for _ in 1...4 { press("One less") }
     see("If you buy a plan now, you are charged today")
     shot("code-before")
     buy("Choose Sepia Privacy")
-    see("You bought Sepia Privacy. Sepia Family stays on, free, until", 120)
+    see("You bought Sepia Privacy. Sepia Privacy for 5 people stays on, free, until", 120)
     see("You also bought Sepia Privacy in the App Store. It renews on")
     shot("code-bought")
     for again in [false, true] {
@@ -375,7 +382,7 @@ final class PurchaseTests: XCTestCase {
   func testBuyDuringSetup() throws {
     signUp("starter")
     setUpToThePlans()
-    see("Choose your plan.")
+    see("One plan, for as many as you add.")
     see("$69/year")
     see("$69.00 a year. Renews every year until you cancel.")
     see("renews every year at the price shown until you cancel")
@@ -402,7 +409,7 @@ final class PurchaseTests: XCTestCase {
     shot("today-setup")
     let nothing = { (page: String) in
       XCTAssertFalse(self.namesACode, "\(page) names a code")
-      for word in ["$69", "$149", "website", "See plans", "Restore purchases", "Choose Sepia"] { XCTAssertFalse(self.text(word).exists, "\(page) says \(word)") }
+      for word in ["$69", "$40", "website", "See plans", "Restore purchases", "Choose Sepia"] { XCTAssertFalse(self.text(word).exists, "\(page) says \(word)") }
     }
     nothing("setup")
     press("Open my dashboard")
@@ -414,14 +421,14 @@ final class PurchaseTests: XCTestCase {
     shot("today-plan")
     nothing("Your plan")
     open("/pricing")
-    see("What each plan includes")
+    see("What the plan includes")
     shot("today-pricing")
     XCTAssertFalse(text("$69").exists || text("There are no iPhone or Android apps yet").exists)
 
     useCodeOnTheWeb(code)
     plan()
     back(until: "Free until")
-    see("Sepia Family")
+    see("Sepia Privacy for 5 people")
     XCTAssertFalse(namesACode, "the iPhone app names a code")
     shot("today-with-a-plan")
   }

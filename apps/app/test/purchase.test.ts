@@ -15,12 +15,12 @@ import { buyPlan, CONFIRMING, PENDING, restorePlan, TEST_ONLY, type Shop } from 
 import type { PurchaseResult, RestoreResult } from '../src/billing/types'
 
 const DAY = 86_400_000
-const status = (over: Partial<BillingStatus> = {}): BillingStatus => ({ mode: 'live', plan: 'free', period: null, status: 'none', source: null, productId: null, pending: null, expiresAt: null, graceExpiresAt: null, willRenew: false, managementUrl: null, sandbox: false, removal: false, coveredBy: null, forSale: true, ...over })
-const bought = (plan: 'sepia' | 'family', over: Partial<BillingStatus> = {}) => status({ plan, period: 'yearly', status: 'active', source: 'app_store', expiresAt: Date.now() + 365 * DAY, willRenew: true, removal: true, coveredBy: 'own', ...over })
+const status = (over: Partial<BillingStatus> = {}): BillingStatus => ({ mode: 'live', plan: 'free', people: 0, period: null, status: 'none', source: null, productId: null, pending: null, expiresAt: null, graceExpiresAt: null, willRenew: false, managementUrl: null, sandbox: false, removal: false, coveredBy: null, forSale: true, ...over })
+const bought = (people: number, over: Partial<BillingStatus> = {}) => status({ plan: 'sepia', people, period: 'yearly', status: 'active', source: 'app_store', expiresAt: Date.now() + 365 * DAY, willRenew: true, removal: true, coveredBy: 'own', ...over })
 
 /** `api`: its answers in order; the last one repeats. */
 function shop(api: (BillingStatus | Error)[], result: PurchaseResult = { ok: true }, restored: RestoreResult = { ok: true, active: false }) {
-  const log = { bought: [] as string[], open: [] as boolean[], waited: 0, syncs: 0 }
+  const log = { bought: [] as number[], open: [] as boolean[], waited: 0, syncs: 0 }
   const s: Shop = {
     here: 'app_store',
     sync: async () => {
@@ -38,91 +38,96 @@ function shop(api: (BillingStatus | Error)[], result: PurchaseResult = { ok: tru
 
 describe('buying a plan', () => {
   it('is on when the API says so, also when RevenueCat needs a moment', async () => {
-    const { s, log } = shop([status(), status(), status(), bought('sepia')])
-    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: 'Sepia Privacy is on.', on: true, plan: 'sepia' })
-    expect(log.bought).toEqual(['sepia'])
+    const { s, log } = shop([status(), status(), status(), bought(1)])
+    expect(await buyPlan(s, 1)).toEqual({ tone: 'brand', text: 'Sepia Privacy is on.', on: true, people: 1 })
+    expect(log.bought).toEqual([1])
     expect(log.open).toEqual([true, false])
     expect(log.waited).toBeGreaterThan(0)
   })
 
   it('never says a plan is on because the store said so: it stops waiting, and looks again at the next start', async () => {
     const { s, log } = shop([status()])
-    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: CONFIRMING, on: false, plan: 'free' })
+    expect(await buyPlan(s, 1)).toEqual({ tone: 'brand', text: CONFIRMING, on: false, people: 0 })
     expect(log.open).toEqual([true])
     // The same when the API cannot be reached after the purchase.
     const down = shop([status(), new Error('offline')])
-    expect(await buyPlan(down.s, 'sepia')).toMatchObject({ text: CONFIRMING, on: false })
+    expect(await buyPlan(down.s, 1)).toMatchObject({ text: CONFIRMING, on: false })
   })
 
   it('asks the API before any money moves, and buys nothing that would charge twice', async () => {
-    for (const [before, on] of [[bought('sepia'), true], [bought('sepia', { source: 'web' }), true], [status({ removal: true, coveredBy: 'household' }), true], [bought('family', { pending: { plan: 'sepia', period: 'yearly' } }), false]] as const) {
+    for (const [before, on] of [[bought(1), true], [bought(1, { source: 'web' }), true], [status({ removal: true, coveredBy: 'household' }), true], [bought(3, { pending: { plan: 'sepia', people: 1, period: 'yearly' } }), false]] as const) {
       const { s, log } = shop([before])
-      const out = await buyPlan(s, 'sepia')
+      const out = await buyPlan(s, 1)
       expect(out).toMatchObject({ on })
       expect(log.bought, out!.text).toEqual([])
       expect(log.open).toEqual([])
     }
-    const elsewhere = shop([bought('sepia', { source: 'play_store' })])
-    expect((await buyPlan(elsewhere.s, 'family'))!.text).toMatch(/not charged twice/)
+    const elsewhere = shop([bought(1, { source: 'play_store' })])
+    expect((await buyPlan(elsewhere.s, 3))!.text).toMatch(/not charged twice/)
     expect(elsewhere.log.bought).toEqual([])
+    // Bought on the web, and asked for more people there: a second purchase would be a second subscription.
+    const web = shop([bought(1, { source: 'web' })])
+    web.s.here = 'web'
+    expect((await buyPlan(web.s, 2))!.text).toMatch(/Choose Manage subscription.*not charged twice/)
+    expect(web.log.bought).toEqual([])
     // The API is not there: nothing is bought blindly.
     const down = shop([new Error('Can’t reach Sepia.')])
-    await expect(buyPlan(down.s, 'sepia')).rejects.toThrow('Can’t reach Sepia.')
+    await expect(buyPlan(down.s, 1)).rejects.toThrow('Can’t reach Sepia.')
     expect(down.log.bought).toEqual([])
   })
 
-  it('an upgrade waits for Family; a downgrade says when it starts and what stays until then', async () => {
-    expect(await buyPlan(shop([bought('sepia'), bought('sepia'), bought('family')]).s, 'family')).toMatchObject({ text: 'Sepia Family is on.', on: true })
+  it('adding people waits until they are on; fewer says when it starts and what stays until then', async () => {
+    expect(await buyPlan(shop([bought(1), bought(1), bought(3)]).s, 3)).toMatchObject({ text: 'Sepia Privacy for 3 people is on.', on: true })
     const end = Date.UTC(2027, 5, 1, 12)
-    const family = bought('family', { expiresAt: end })
-    const { s, log } = shop([family, family, { ...family, pending: { plan: 'sepia', period: 'yearly' } }])
-    expect((await buyPlan(s, 'sepia'))!.text).toBe('Sepia Privacy starts when your plan renews on June 1, 2027. Until then Sepia Family stays on.')
+    const three = bought(3, { expiresAt: end })
+    const { s, log } = shop([three, three, { ...three, pending: { plan: 'sepia', people: 1, period: 'yearly' } }])
+    expect((await buyPlan(s, 1))!.text).toBe('Sepia Privacy starts when your plan renews on June 1, 2027. Until then Sepia Privacy for 3 people stays on.')
     // It waited for the news of the change, which comes by webhook, and no longer.
     expect(log.syncs).toBe(3)
   })
 
   it('names the plan that is on, when the store account had a bigger one from another Sepia account', async () => {
-    const out = (await buyPlan(shop([status(), bought('family')]).s, 'sepia'))!
-    expect(out).toMatchObject({ on: true, plan: 'family' })
-    expect(out.text).toMatch(/^Sepia Family is on\. The store says you had it already/)
+    const out = (await buyPlan(shop([status(), bought(3)]).s, 1))!
+    expect(out).toMatchObject({ on: true, people: 3 })
+    expect(out.text).toMatch(/^Sepia Privacy for 3 people is on\. The store says you had it already/)
   })
 
   it('a plan from a code is not mistaken for the one just bought', async () => {
-    const code = status({ plan: 'sepia', status: 'active', source: 'code', expiresAt: Date.now() + DAY, coveredBy: 'own' })
-    const { s, log } = shop([code, code, bought('sepia')])
-    expect(await buyPlan(s, 'sepia')).toMatchObject({ on: true })
+    const code = status({ plan: 'sepia', people: 1, status: 'active', source: 'code', expiresAt: Date.now() + DAY, coveredBy: 'own' })
+    const { s, log } = shop([code, code, bought(1)])
+    expect(await buyPlan(s, 1)).toMatchObject({ on: true })
     expect(log.syncs).toBe(3)
   })
 
   it('bought behind a bigger plan from a code: it waits for the purchase itself, then says both', async () => {
-    const code = status({ plan: 'family', status: 'active', source: 'code', expiresAt: Date.UTC(2099, 2, 25, 12), coveredBy: 'own' })
-    const both = { ...code, bought: { plan: 'sepia' as const, period: 'yearly' as const, status: 'active' as const, source: 'app_store' as const, expiresAt: Date.now() + 365 * DAY, willRenew: true } }
+    const code = status({ plan: 'sepia', people: 3, status: 'active', source: 'code', expiresAt: Date.UTC(2099, 2, 25, 12), coveredBy: 'own' })
+    const both = { ...code, bought: { plan: 'sepia' as const, people: 1, period: 'yearly' as const, status: 'active' as const, source: 'app_store' as const, expiresAt: Date.now() + 365 * DAY, willRenew: true } }
     const { s, log } = shop([code, code, both])
-    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: 'You bought Sepia Privacy. Sepia Family stays on, free, until March 25, 2099.', on: true, plan: 'family' })
+    expect(await buyPlan(s, 1)).toEqual({ tone: 'brand', text: 'You bought Sepia Privacy. Sepia Privacy for 3 people stays on, free, until March 25, 2099.', on: true, people: 3 })
     expect(log.syncs).toBe(3)
     // Pressed once more, on a page that is hours old: nothing is bought twice.
     const again = shop([both])
-    expect(await buyPlan(again.s, 'sepia')).toMatchObject({ on: true })
+    expect(await buyPlan(again.s, 1)).toMatchObject({ on: true })
     expect(again.log.bought).toEqual([])
     expect((await restorePlan(shop([both], { ok: true }, { ok: true, active: true }).s)).text).toBe('Restored: Sepia Privacy.')
   })
 
   it('closed sheet: nothing happened, nothing is said, nothing is remembered', async () => {
     const { s, log } = shop([status()], { ok: false, cancelled: true })
-    expect(await buyPlan(s, 'sepia')).toBeNull()
+    expect(await buyPlan(s, 1)).toBeNull()
     expect(log.open).toEqual([true, false])
   })
 
   it('waiting for an approval: said, and remembered for the next start', async () => {
     const { s, log } = shop([status()], purchaseProblem('20', 'ios'))
-    expect(await buyPlan(s, 'sepia')).toEqual({ tone: 'brand', text: PENDING, on: false, plan: 'free' })
+    expect(await buyPlan(s, 1)).toEqual({ tone: 'brand', text: PENDING, on: false, people: 0 })
     expect(log.open).toEqual([true])
   })
 
   it('a connection lost in between: found if the API has it, otherwise no promise and no second purchase', async () => {
-    expect(await buyPlan(shop([status(), bought('sepia')], purchaseProblem('10', 'ios')).s, 'sepia')).toMatchObject({ on: true })
+    expect(await buyPlan(shop([status(), bought(1)], purchaseProblem('10', 'ios')).s, 1)).toMatchObject({ on: true })
     const { s, log } = shop([status()], purchaseProblem('10', 'ios'))
-    const out = (await buyPlan(s, 'sepia'))!
+    const out = (await buyPlan(s, 1))!
     expect(out).toMatchObject({ tone: 'warn', on: false })
     expect(out.text).toMatch(/If you were charged, the plan starts by itself/)
     expect(log.open).toEqual([true])
@@ -130,7 +135,7 @@ describe('buying a plan', () => {
 
   it('a tester is told that nobody was charged and nothing is on', async () => {
     const test = status({ sandbox: true, status: 'expired', source: 'app_store', expiresAt: Date.now() + DAY })
-    expect(await buyPlan(shop([status(), test]).s, 'sepia')).toEqual({ tone: 'warn', text: TEST_ONLY, on: false, plan: 'free' })
+    expect(await buyPlan(shop([status(), test]).s, 1)).toEqual({ tone: 'warn', text: TEST_ONLY, on: false, people: 0 })
   })
 })
 
@@ -153,7 +158,7 @@ describe('what went wrong, in words', () => {
 
 describe('restoring', () => {
   it('says what the API found, not what the phone believes', async () => {
-    expect(await restorePlan(shop([bought('family')], { ok: true }, { ok: true, active: true }).s)).toEqual({ tone: 'brand', text: 'Restored: Sepia Family.', on: true, plan: 'family' })
+    expect(await restorePlan(shop([bought(3)], { ok: true }, { ok: true, active: true }).s)).toEqual({ tone: 'brand', text: 'Restored: Sepia Privacy for 3 people.', on: true, people: 3 })
     expect((await restorePlan(shop([status()]).s)).text).toBe('No purchase was found for this account.')
     expect((await restorePlan(shop([status()], { ok: true }, { ok: true, active: true }).s)).text).toBe(CONFIRMING)
     expect((await restorePlan(shop([status()], { ok: true }, { ok: false, message: 'Nothing was restored.' }).s)).tone).toBe('danger')
@@ -182,7 +187,7 @@ describe('the phone’s store provider', () => {
   let listener: (info: unknown) => void = () => {}
   const note = (name: string) => async (...a: unknown[]) => void calls.push([name, ...a])
   const info = () => ({ entitlements: { active: state.active }, subscriptionsByProductIdentifier: state.subs, managementURL: null })
-  const pkg = (id: string) => ({ identifier: id, product: { identifier: phone.os === 'android' ? id.replace('_', ':') : id, priceString: '$69.00' } })
+  const pkg = (id: string) => ({ identifier: id, product: { identifier: phone.os === 'android' ? id.replace(/_yearly$/, ':yearly') : id, priceString: '$69.00', price: 69, currencyCode: 'USD' } })
 
   const provider = async (os = 'ios') => {
     phone.os = os
@@ -200,7 +205,7 @@ describe('the phone’s store provider', () => {
         invalidateCustomerInfoCache: note('invalidate'),
         addCustomerInfoUpdateListener: (l: typeof listener) => (listener = l),
         getCustomerInfo: async () => info(),
-        getOfferings: async () => ({ current: { availablePackages: [pkg('sepia_yearly'), pkg('family_yearly')] } }),
+        getOfferings: async () => ({ current: { availablePackages: [pkg('sepia_yearly'), pkg('sepia_3_yearly')] } }),
         purchasePackage: async (p: { identifier: string }, _u: unknown, change: unknown) => {
           calls.push(['purchase', p.identifier, change])
           if (state.fail) throw state.fail
@@ -234,30 +239,32 @@ describe('the phone’s store provider', () => {
 
   it('reports what the store knows, whenever it changes', async () => {
     const p = await provider()
-    const heard: string[] = []
-    p.watch!((plan) => heard.push(plan))
+    const heard: number[] = []
+    p.watch!((people) => heard.push(people))
     await p.configure('user-a')
     state.active = { sepia: {} }
     listener(info())
-    state.active = { sepia: {}, family: {} }
+    state.active = { sepia: {}, sepia_3: {} }
     listener(info())
-    expect(heard).toEqual(['sepia', 'family'])
+    state.active = {}
+    listener(info())
+    expect(heard).toEqual([1, 3, 0])
   })
 
-  it('Google Play: an upgrade replaces the old plan now, a downgrade at the renewal, and only its own plans are replaced', async () => {
+  it('Google Play: more people replace the old plan now, fewer at the renewal, and only its own plans are replaced', async () => {
     const p = await provider('android')
     await p.configure('user-a')
     const sub = (id: string, store = 'PLAY_STORE') => ({ [id]: { productIdentifier: id, isActive: true, store } })
     state.subs = sub('sepia')
-    await p.purchase('family')
-    state.subs = sub('family:yearly')
-    await p.purchase('sepia')
+    await p.purchase(3)
+    state.subs = sub('sepia_3:yearly')
+    await p.purchase(1)
     state.subs = sub('sepia_yearly', 'APP_STORE')
-    await p.purchase('family')
+    await p.purchase(3)
     expect(calls.filter((c) => c[0] === 'purchase')).toEqual([
-      ['purchase', 'family_yearly', { oldProductIdentifier: 'sepia', replacementMode: 'prorated' }],
-      ['purchase', 'sepia_yearly', { oldProductIdentifier: 'family', replacementMode: 'deferred' }],
-      ['purchase', 'family_yearly', null],
+      ['purchase', 'sepia_3_yearly', { oldProductIdentifier: 'sepia', replacementMode: 'prorated' }],
+      ['purchase', 'sepia_yearly', { oldProductIdentifier: 'sepia_3', replacementMode: 'deferred' }],
+      ['purchase', 'sepia_3_yearly', null],
     ])
   })
 
@@ -265,8 +272,8 @@ describe('the phone’s store provider', () => {
     const p = await provider()
     await p.configure('user-a')
     state.fail = { userCancelled: true, code: '1' }
-    expect(await p.purchase('sepia')).toEqual({ ok: false, cancelled: true })
+    expect(await p.purchase(1)).toEqual({ ok: false, cancelled: true })
     state.fail = { code: '20' }
-    expect(await p.purchase('sepia')).toMatchObject({ pending: true })
+    expect(await p.purchase(1)).toMatchObject({ pending: true })
   })
 })

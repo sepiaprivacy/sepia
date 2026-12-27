@@ -42,7 +42,7 @@ export default function Invite() {
       await memory.setReturnTo(null)
       await switchTo(null)
       qc.setQueryData(queryKeys.household, h)
-      router.replace({ pathname: '/family', params: { joined: '1' } })
+      router.replace({ pathname: '/people', params: { joined: '1' } })
     },
   })
 
@@ -75,7 +75,7 @@ export default function Invite() {
     return (
       <AuthForm
         mode={mode}
-        title="Join your family on Sepia Privacy."
+        title="Join a household on Sepia Privacy."
         lead={mode === 'register' ? 'Create your account to accept. You get your own agent and your own private dashboard.' : 'Sign in to accept the invite.'}
         aside={<Privacy />}
         next={path}
@@ -87,14 +87,14 @@ export default function Invite() {
   const error = accept.error
   const already = error instanceof ApiError && error.status === 409
   return (
-    <AuthShell title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the family plan that invited you.`} aside="facts">
+    <AuthShell title="Join the household?" lead={`You're signed in as ${session.email}. Accept to join the household that invited you. Its plan then covers you.`} aside="facts">
       <View style={{ gap: space.md }}>
         <Text variant="bodyStrong">What the household can see</Text>
         <Text tone="muted">The owner and admins see your name and your progress totals: how many companies were written to, how many requests are closed, and how many things need you.</Text>
         <Text tone="muted">They never see your letters, replies, emails, mailbox or tasks. You sign your own authorization, and you can leave at any time.</Text>
       </View>
       {error ? (
-        <Notice tone="danger" icon="alert-circle-outline" action={already && household ? <Button label="Open my household" size="sm" variant="secondary" onPress={() => router.replace('/family')} /> : undefined}>
+        <Notice tone="danger" icon="alert-circle-outline" action={already && household ? <Button label="Open my household" size="sm" variant="secondary" onPress={() => router.replace('/people')} /> : undefined}>
           {error instanceof Error ? error.message : 'Could not accept the invite.'}
         </Notice>
       ) : null}

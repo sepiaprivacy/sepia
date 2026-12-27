@@ -126,7 +126,7 @@
             {
               "scheme": "https",
               "host": "app.sepiaprivacy.com",
-              "pathPrefix": "/family"
+              "pathPrefix": "/people"
             },
             {
               "scheme": "https",
