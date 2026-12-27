@@ -6,9 +6,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { comparison, COUNSEL_REVIEWED, FEATURES, LIMITS, optOutsSoon, PLANS, SEARCHED_AGAIN, TESTING } from '@sepia/brand'
+import { ADDED_PRICE, AI_LIMIT_LINE, ANYBODY, comparison, COUNSEL_REVIEWED, FEATURES, LIMITS, optOutsSoon, PLANS, SEARCHED_AGAIN, TESTING } from '@sepia/brand'
 import { ProfileInput, SearchInputs } from '../../../packages/contracts/src/index.ts'
-import { DAY, LAWS, letter, type LetterKind, type Profile, type Request } from '@sepia/core'
+import { DAY, LAWS, letter, MAX_PEOPLE, PLAN_SIZES, planPriceUsd, sharedLimitUsd, type LetterKind, type Profile, type Request } from '@sepia/core'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { EXPORT_COVERAGE } from '../../api/src/account.ts'
 import { auditSites as apiAuditSites, RESCAN_INTERVAL_MS, scanSites } from '../../api/src/people-search.ts'
@@ -258,14 +258,19 @@ describe('claims the product cannot keep are not made anywhere', () => {
     const days = (sites / perScan) * (RESCAN_INTERVAL_MS / DAY)
     expect(days).toBeGreaterThan(40)
     expect(days).toBeLessThan(70) // "about two months", for one person
-    // "Or longer": four people share one scan budget, and the year's part is used up before the year is over.
-    expect(((4 * sites) / ((caps.householdMonthUsd / caps.monthUsd) * perScan)) * 30).toBeGreaterThan(70)
+    // "Or longer": the people on one plan share a scan budget. With each person added a round takes longer for them on
+    // average, and the year's part is used up before the year is over.
+    const round = PLAN_SIZES.map((n) => ((n * sites) / ((sharedLimitUsd(caps.monthUsd, caps.addedMonthUsd, n) / caps.monthUsd) * perScan)) * 30)
+    expect(round).toHaveLength(MAX_PEOPLE)
+    expect(round[0]).toBeCloseTo((sites * 30) / perScan, 6)
+    for (const [i, days] of round.entries()) if (i) expect(days, `${i + 1} people`).toBeGreaterThan(round[i - 1]!)
+    for (const days of round) expect(days).toBeGreaterThan(50)
     expect(caps.yearUsd / caps.monthUsd).toBeLessThan(12)
     expect(SEARCHED_AGAIN).toBe('People-search sites are searched again in turns. A full round takes about two months or longer, and some sites turn the search away.')
     // Told beside the plans, in the table, in the limits and on the pages, and marked as in testing.
     const row = FEATURES.find((f) => /searched again/.test(f.label))!
     expect(row.label).toMatch(/in turns, a full round in about two months or longer/)
-    expect(row.plans).toEqual({ free: false, sepia: TESTING, family: TESTING, self: TESTING })
+    expect(row.plans).toEqual({ free: false, sepia: TESTING, self: TESTING })
     expect(LIMITS.some((l) => /in turns: a full round takes about two months or longer, and some sites turn every search away/.test(l))).toBe(true)
     for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/how-it-works.astro']) expect(read(path), path).toContain('{SEARCHED_AGAIN}')
     for (const path of ['README.md', 'docs/ROADMAP.md', 'docs/ARCHITECTURE.md', 'apps/site/src/pages/pricing.astro', 'apps/app/store/apple.json', 'apps/app/store/google/en-US/full_description.txt', 'apps/api/marketing/2026-12-what-your-agent-does.md', 'apps/api/marketing/lifecycle/audit-found-listings.md']) expect(read(path).replace(/\s+/g, ' '), path).toMatch(/full round.{0,60} takes about two months or longer/)
@@ -273,6 +278,15 @@ describe('claims the product cannot keep are not made anywhere', () => {
     // The numbers the docs give with it.
     expect(read('docs/ROADMAP.md')).toContain('lets it search only some of the sites')
     expect(read('docs/costs.md')).toContain(`only the ${plain} sites plain code can read`)
+  })
+
+  it('says one thing about who can be added: anybody, wherever they live', () => {
+    // The code asks for no address and compares none (apps/api/src/household.ts).
+    expect(read('apps/api/src/household.ts')).not.toMatch(/\.(city|region|postalCode|street)\b/)
+    for (const path of ['apps/site/src/pages/pricing.astro', 'apps/site/src/lib/faq.ts', 'apps/app/app/(tabs)/settings.tsx']) expect(read(path), path).toMatch(/\$?\{ANYBODY\}/)
+    expect(ANYBODY).toBe('They do not have to live with you or be related to you.')
+    expect(read('apps/site/src/pages/terms.astro')).toContain('They do not have to live together or be related.')
+    for (const path of COPY) expect(read(path), path).not.toMatch(/adults you live with|people in one household|a family member/i)
   })
 
   it('mentions a local model only while the code can use one, and then calls it experimental', () => {
@@ -340,7 +354,11 @@ describe('claims the product cannot keep are not made anywhere', () => {
       const { site, questions } = await load(open)
       expect(site.BY_CODE).toBe(true)
       expect(questions.find((f) => f.q === 'How do I get removal today?')!.a).toMatch(/Plans cannot be bought yet, so for now we give codes to a limited number of people\./)
-      expect(PLANS.map((p) => site.availability(p).split('/').pop())).toEqual(['InStock', 'OutOfStock', 'OutOfStock', 'InStock'])
+      expect(PLANS.map((p) => site.availability(p).split('/').pop())).toEqual(['InStock', 'OutOfStock', 'InStock'])
+      // The plan is an offer for each number of people, at its own price, and none of them can be had yet.
+      const offers = PLANS.filter((p) => p.id === 'sepia').flatMap((p) => site.offersOf(p, 'https://example.com/pricing'))
+      expect(offers.map((o) => Number(o.price))).toEqual(PLAN_SIZES.map(planPriceUsd))
+      expect(new Set(offers.map((o) => o.availability))).toEqual(new Set(['https://schema.org/OutOfStock']))
       // Once there is a store the question is gone, and so it is while the waitlist is on.
       const sale = await load({ ...open, PUBLIC_PLANS_FOR_SALE: 'true' })
       expect(sale.questions.some((f) => /access code/i.test(f.a))).toBe(false)
@@ -535,23 +553,29 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     const line = LIMITS.find((l) => /limit on AI use per person/.test(l))
     expect(!!line).toBe(capped)
     if (!capped) return
-    expect(line).toBe('It works within a limit on AI use per person. On Sepia Family the household also shares one limit, so with three or four people there can be less AI work for each than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.')
+    expect(line).toBe('It works within a limit on AI use per person. The people on one plan also share a limit, which grows with each person added, so there can be less AI work for each of them than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.')
     // What the line promises is what the code does: the activity line exists, and letters still go out over the cap.
     expect(read('packages/agent/src/budget.ts')).toMatch(/Your agent paused the work that uses AI: reading replies, web forms and scans\./)
     expect(read('apps/site/src/pages/terms.astro')).toMatch(/AI work has a limit per person/)
-    // The household's limit, for as long as there is one: said before anybody buys Family, on the plans and in the terms.
-    // "With three or four people there can be less for each" is arithmetic: two never reach it, three do.
-    expect(caps.householdMonthUsd > 0 && caps.householdYearUsd > 0).toBe(true)
-    for (const [each, together] of [[caps.monthUsd, caps.householdMonthUsd], [caps.yearUsd, caps.householdYearUsd]] as const) {
-      expect(2 * each).toBeLessThanOrEqual(together)
-      expect(3 * each).toBeGreaterThan(together)
+    // The limit the people on a plan share: said before anybody buys, on the plans, beside the button and in the terms.
+    // "It grows with each person added" and "there can be less for each" are arithmetic, for every size.
+    expect(caps.addedMonthUsd > 0 && caps.addedYearUsd > 0).toBe(true)
+    for (const [first, added] of [[caps.monthUsd, caps.addedMonthUsd], [caps.yearUsd, caps.addedYearUsd]] as const) {
+      for (const n of PLAN_SIZES.slice(1)) {
+        expect(sharedLimitUsd(first, added, n)).toBeGreaterThan(sharedLimitUsd(first, added, n - 1))
+        expect(n * first).toBeGreaterThan(sharedLimitUsd(first, added, n))
+      }
     }
-    expect(read('apps/site/src/pages/terms.astro')).toContain('On Sepia Family the people in the household also share one limit, so with three or four people there can be less AI work for each than on a plan for one.')
+    expect(read('apps/site/src/pages/terms.astro')).toContain('The people on one plan also share a limit, which grows with each person added, so there can be less AI work for each of them than on a plan for one.')
+    expect(AI_LIMIT_LINE).toBe('There is a limit on AI work, which the people on a plan share. At the limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue.')
+    // On the two screens where the plan is bought it stands with the button: in one caption with the price that renews.
+    for (const path of ['apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx']) expect(read(path), path).toMatch(/\{renewsAt\([^\n]*\)\} \{AI_LIMIT_LINE\}/)
+    expect(read('apps/app/app/pricing.tsx')).toContain('{AI_LIMIT_LINE}')
     expect(read('packages/agent/src/budget.ts')).toMatch(/Your household shares one limit on AI work/)
     for (const path of ['docs/PRICING.md', 'docs/costs.md', 'docs/ROADMAP.md']) {
       const doc = read(path).replace(/\s+/g, ' ')
-      expect(doc, path).toContain(`$${caps.householdYearUsd}`)
-      expect(doc, path).toContain(`$${caps.householdMonthUsd.toFixed(2)}`)
+      expect(doc, path).toContain(`$${caps.addedYearUsd}`)
+      expect(doc, path).toContain(`$${caps.addedMonthUsd.toFixed(2)}`)
     }
     // The self-host page names both caps, with the defaults the code uses.
     expect(read('apps/site/src/pages/self-host.astro')).toContain(`$${caps.monthUsd} of model calls in any 30 days and $${caps.yearUsd} in any 365 days`)
@@ -773,7 +797,7 @@ describe('docs/PRICING.md', () => {
     const cell = (v: boolean | string) => (v === true ? '✓' : v === false ? '—' : v)
     const want = FEATURES.map((f) => `| ${f.label}${f.soon ? ' *(soon)*' : ''} | ${PLANS.map((p) => cell(f.plans[p.id])).join(' | ')} |`)
     const doc = read('docs/PRICING.md').split('\n')
-    const start = doc.indexOf('| Feature | Free | Sepia | Family | Self-hosted |')
+    const start = doc.indexOf('| Feature | Free | Sepia | Self-hosted |')
     expect(start).toBeGreaterThan(0)
     expect(doc.slice(start + 2, start + 2 + want.length)).toEqual(want)
     expect(doc[start + 2 + want.length]).toBe('')
@@ -781,6 +805,7 @@ describe('docs/PRICING.md', () => {
 
   it('carries the owner’s prices', () => {
     const doc = read('docs/PRICING.md')
-    for (const p of PLANS.filter((x) => x.id === 'sepia' || x.id === 'family')) expect(doc).toContain(`**${p.price}** ${p.priceNote}`)
+    const plan = PLANS.find((p) => p.id === 'sepia')!
+    expect(doc).toContain(`**${plan.price}** ${plan.priceNote}, and ${ADDED_PRICE} for each person added`)
   })
 })

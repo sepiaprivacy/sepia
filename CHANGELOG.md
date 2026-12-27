@@ -14,7 +14,8 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   renewal, and then the owner stays covered first and the others in the order they were added. Nobody is removed and nothing is
   deleted. `codes create` takes `--people N`; **codes and plans made for `family` go on working and cover four people**, and
   `--plan sepia|family` still works. The database gets a few empty columns by itself at the next start (`people`, `seats_before`,
-  `seats_before_at`); no data is changed. The prices are proposed and in one file, `packages/core/src/plan.ts`. The plans
+  `seats_before_at`, `seats_smaller_at`, `placed_at`); no data is changed. A plan covers its people and one replacement in 12 months, and
+  somebody who moves up into a free place on a smaller plan is that replacement. The prices are proposed and in one file, `packages/core/src/plan.ts`. The plans
   are in [docs/PRICING.md](docs/PRICING.md). Store products
   and entitlements have new names: [docs/billing.md](docs/billing.md#sizes-products-and-entitlements). `FAMILY_BETA` now gives 5 seats,
   and `PEOPLE_SEARCH_NAMES_PER_YEAR` is 7 unless you set it.
@@ -23,8 +24,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   Stripe's own product ids are read from the new setting `STRIPE_PRODUCTS`. With the new `STRIPE_CHECK_KEY`, a restricted key that
   can only read subscriptions, the API sees whether Stripe really sold each web subscription; one that it did not closes the web's
   checkout and alerts you (`ops web-sales`). **The hosted service sells nothing on the web without that key.** The number of people on
-  a web plan is changed on Stripe's page and never by a second purchase. A refund that left the subscription running is
-  reported to you. A web build refuses a Stripe sandbox key unless `EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX=1`.
+  a web plan is changed on Stripe's page and never by a second purchase. A subscription that gives no plan and can still
+  be charged (a refund without a cancellation, a renewal the store is still trying) is kept on record beside the plan (new column
+  `entitlements.still_billed`): the app sells nothing next to it, and the refund is reported to you. A web build refuses a Stripe sandbox key unless `EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX=1`.
 - **One limit on AI work for everybody on a plan**, for a service you host for others. It is a person's own caps ($25 in 12 months, $3
   in 30 days) and $15 and $1.80 more for each person added, shared, and a part is kept for each of them. New settings:
   `SPEND_CAP_ADDED_YEAR_USD`, `SPEND_CAP_ADDED_MONTH_USD`. New column `spend.payer_key` (added by itself at the next start; no
@@ -59,7 +61,7 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   in React Native. The app has a small native fix for it (`apps/app/modules/caret`).
 - **The phone app is at home on a phone.** Home answers first what was done and what needs you. An answer can be taken back for
   five seconds. Text at the largest accessibility sizes fits, VoiceOver reads words instead of capitals, and a tap on an alert
-  about a family member opens their profile. The web app is unchanged.
+  about someone you manage opens their profile. The web app is unchanged.
 - **Access codes: a plan free for a set time, with no store.** `pnpm --filter @sepia/api codes create | list | disable |
   revoke`. A person enters the code at sign-up (or opens its link), in setup, on Pricing or on Your plan. Only for a
   service you host for others (`BILLING_MODE=live`); there are no plans when you run Sepia for yourself. New settings:

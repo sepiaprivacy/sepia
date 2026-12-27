@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_PEOPLE, planPriceUsd } from '@sepia/core'
-import { ADDED_PRICE, comparison, COMPETITORS, FEATURES, HIGHLIGHT_LABEL, isSoon, LIMITS, NO_EXTRAS, optOutsSoon, PHONE_APPS, phoneAppsLimit, phoneAppsLine, PLANS, PRICE_LINE, SIZES, TESTING, type Competitor } from '../src/index.ts'
+import { ADDED_PRICE, AI_LIMIT_LINE, comparison, COMPETITORS, FEATURES, HIGHLIGHT_LABEL, isSoon, LIMITS, NO_EXTRAS, noExtras, optOutsSoon, PHONE_APPS, phoneAppsLimit, phoneAppsLine, PLANS, PRICE_LINE, SIZES, SOME_SITES, TESTING, type Competitor } from '../src/index.ts'
 
 const copy = [...FEATURES.map((f) => f.label), ...PLANS.flatMap((p) => [p.tagline, p.cta]), ...LIMITS, NO_EXTRAS, HIGHLIGHT_LABEL]
 
@@ -29,6 +29,19 @@ describe('the plan table says only what the product does', () => {
     for (let n = 2; n <= MAX_PEOPLE; n++) expect(`$${planPriceUsd(n) - planPriceUsd(n - 1)}/year`).toBe(ADDED_PRICE)
     expect(PRICE_LINE).toBe('$69 a year for one person, and $40 a year for each person you add, up to 5 people in total.')
     expect(NO_EXTRAS).toMatch(/never charged per removal.*same price until you cancel/)
+    // What it calls included is what the table has, and what the table calls "in testing" it calls the same.
+    const row = (label: RegExp) => FEATURES.find((f) => label.test(f.label))!.plans.sepia
+    expect(row(/deletion letter to every broker/)).toBe(true)
+    expect(row(/reminder and a final notice/)).toBe(true)
+    const again = [row(/opt-outs, after you confirm/), row(/comes back after an opt-out/)]
+    expect(new Set(again).size).toBe(1)
+    expect(again[0] === true ? !NO_EXTRAS.includes(TESTING) : NO_EXTRAS.includes(`a new opt-out when a people-search listing comes back (${again[0]}, and within a limit on AI work)`)).toBe(true)
+    // The phone apps say the same with their own word, and never "testing".
+    expect(noExtras(SOME_SITES)).toContain(`comes back (${SOME_SITES}, and within a limit on AI work)`)
+    expect(noExtras(SOME_SITES) + AI_LIMIT_LINE).not.toMatch(/testing/i)
+    // The limit it names is the one in the list of limits.
+    expect(LIMITS.find((l) => /limit on AI use/.test(l))).toMatch(/reading replies, web forms and scans wait until there is room\. Letters and deadlines continue/)
+    expect(AI_LIMIT_LINE).toMatch(/reading replies, web forms and scans wait until there is room\. Letters and deadlines continue/)
     // There is no second plan, under no name.
     expect(JSON.stringify([PLANS, FEATURES, LIMITS])).not.toMatch(/family/i)
     // No plan is priced by the month, in any field.

@@ -115,6 +115,7 @@ export const PLAIN_PERSONAL: Record<string, RegExp> = {
   'entitlements.productId': /your plan/,
   'entitlements.pendingProductId': /your plan/,
   'entitlements.managementUrl': /your plan/,
+  'entitlements.stillBilled': /your plan/,
   'access_grants.plan': /your plan and whether a code gave it/,
   'billing_events.type': /your plan/,
   'households.plan': /your plan/,

@@ -11,6 +11,14 @@
 
 import { MAX_PEOPLE, PLAN_NUMBERS, PLAN_SIZES, planPriceUsd } from '@sepia/core'
 
+/** Built and running, but not proven on enough real sites to promise a result. */
+export const TESTING = 'in testing'
+/**
+ * The same limit as the phone apps say it. A store takes finished apps only, and "testing" reads as an unfinished one, so
+ * there the limit itself stands in the cell. It claims no more than `TESTING` does.
+ */
+export const SOME_SITES = 'some sites'
+
 export type PlanId = 'free' | 'sepia' | 'self'
 
 export interface PlanInfo {
@@ -43,8 +51,16 @@ export const ADDED_PRICE = `$${PLAN_NUMBERS.addedUsd}/year`
 
 /** The whole price in one sentence, everywhere the same. */
 export const PRICE_LINE = `$${PLAN_NUMBERS.firstUsd} a year for one person, and $${PLAN_NUMBERS.addedUsd} a year for each person you add, up to ${MAX_PEOPLE} people in total.`
-/** What is never charged. Each part is checked in apps/site/test/honesty.test.ts. */
-export const NO_EXTRAS = 'You are never charged per removal. Letters, follow-ups and a new opt-out when a listing comes back are all in the plan. It renews each year at the same price until you cancel.'
+/**
+ * What is never charged, with what limits it in the same sentence. `mark`: how the feature table marks the new opt-outs, and a
+ * phone app has its own word for that (`SOME_SITES`). packages/brand/test/plans.test.ts holds it to those rows.
+ */
+export const noExtras = (mark: string = TESTING): string => `You are never charged per removal. Letters and follow-ups are in the plan, and so is a new opt-out when a people-search listing comes back (${mark}, and within a limit on AI work). It renews each year at the same price until you cancel.`
+export const NO_EXTRAS = noExtras()
+/** Beside every button that sells the plan: what the limit on AI work does. The whole of it is in `LIMITS`. */
+export const AI_LIMIT_LINE = 'There is a limit on AI work, which the people on a plan share. At the limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue.'
+/** Who can be added, everywhere the same. The code asks for no address and no relation. */
+export const ANYBODY = 'They do not have to live with you or be related to you.'
 
 /**
  * How fast the first letters and web forms go out on a plan, per person per day. These mirror the agent's defaults
@@ -63,13 +79,6 @@ export interface Feature {
   soon?: boolean
 }
 
-/** Built and running, but not proven on enough real sites to promise a result. */
-export const TESTING = 'in testing'
-/**
- * The same limit as the phone apps say it. A store takes finished apps only, and "testing" reads as an unfinished one, so
- * there the limit itself stands in the cell. It claims no more than `TESTING` does.
- */
-export const SOME_SITES = 'some sites'
 export const SOME_SITES_NOTE = 'It does not work on every site. A site can block it, and then it is tried again.'
 
 /**

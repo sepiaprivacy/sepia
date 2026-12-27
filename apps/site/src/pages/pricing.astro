@@ -1,5 +1,5 @@
 ---
-import { ADDED_PRICE, brand, comparison, FEATURES, LIMITS, NO_EXTRAS, PLANS, PRICE_LINE, TESTING, type Feature, type PlanId } from '@sepia/brand'
+import { ADDED_PRICE, ANYBODY, brand, comparison, FEATURES, LIMITS, NO_EXTRAS, PLANS, PRICE_LINE, TESTING, type Feature, type PlanId } from '@sepia/brand'
 import { MAX_PEOPLE } from '@sepia/core'
 import Base from '../layouts/Base.astro'
 import PageHead from '../components/PageHead.astro'
@@ -43,11 +43,11 @@ const jsonLd = [{
       <div class="notes">
         <div>
           <h3>Billed yearly</h3>
-          <p>{PRICE_LINE} {NO_EXTRAS.replace(/ It renews .*$/, '')} The plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and a full round of searching the people-search sites again takes about two months or longer. It renews each year at the same price until you cancel. A plan bought here can be refunded in full within 14 days.</p>
+          <p>{PRICE_LINE} {NO_EXTRAS.replace(/ It renews .*$/, '')} The plan is paid once a year because this is slow work: the first letters alone take about {weeksToWriteAll} weeks, a broker may take 45 days or more to answer, and a full round of searching the people-search sites again takes about two months or longer. It renews each year at the same price until you cancel. A plan bought here can be refunded in full within 14 days, and so can the price of somebody you add later.</p>
         </div>
         <div>
           <h3>Adding people</h3>
-          <p>One plan covers up to {MAX_PEOPLE} people in one household. Add somebody at any time, or have fewer from the next renewal. Everyone gets their own profile, letters and private mailbox, so no letter names another member of the household. The household’s owner and admins see each member’s progress totals.</p>
+          <p>One plan covers up to {MAX_PEOPLE} people. {ANYBODY} Add somebody at any time, or have fewer from the next renewal. Everyone gets their own profile, letters and private mailbox, so no letter names another person on the plan. In the app the people on one plan are called a household. Its owner and admins see each person’s progress totals.</p>
         </div>
         <div>
           <h3>Self-hosted is free</h3>

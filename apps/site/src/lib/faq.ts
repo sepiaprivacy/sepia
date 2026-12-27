@@ -4,7 +4,7 @@
 // here states what a law requires as a fact: until counsel signs the law table (lib/legal.ts COUNSEL_REVIEWED) the
 // answers say what the letters ask for and that the citations are unreviewed.
 import { LAWS, NOTICE_GRACE_DAYS, REMINDER_GRACE_DAYS } from '@sepia/core'
-import { LIMITS, optOutsSoon, packetSoon, PRICE_LINE } from '@sepia/brand'
+import { ANYBODY, LIMITS, optOutsSoon, packetSoon, PRICE_LINE } from '@sepia/brand'
 import { audit, AUDIT_MAY_USE_AI, LETTERS_PER_DAY, LISTING_SHOTS, SIGN_IN_EMAIL_IN_LETTERS, weeksToWriteAll } from './audit'
 import { COUNSEL_REVIEWED } from './legal'
 import { coverage } from './registry'
@@ -40,7 +40,7 @@ export const faq = [
   },
   {
     q: 'Can one plan cover more than me?',
-    a: `Yes. ${PRICE_LINE} Each person has their own profile, letters and private mailbox. Every adult signs their own authorization. A parent or guardian signs for a child.`,
+    a: `Yes. ${PRICE_LINE} ${ANYBODY} Each person has their own profile, letters and private mailbox. Every adult signs their own authorization. A parent or guardian signs for a child.`,
   },
   {
     q: 'How long does it take?',

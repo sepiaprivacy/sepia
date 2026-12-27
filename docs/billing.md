@@ -50,16 +50,17 @@ The prices and what the plan includes:
 Apple and Google sell a subscription once: there is no quantity. So each number of people is a product of its own, all in one
 group.
 
-| People | App Store product and RevenueCat package | Google Play | Entitlements it grants | App Store level |
-|---|---|---|---|---|
-| 1 | `sepia_yearly` | `sepia:yearly` | `sepia` | 5 |
-| 2 | `sepia_2_yearly` | `sepia_2:yearly` | `sepia`, `sepia_2` | 4 |
-| 3 | `sepia_3_yearly` | `sepia_3:yearly` | `sepia`, `sepia_3` | 3 |
-| 4 | `sepia_4_yearly` | `sepia_4:yearly` | `sepia`, `sepia_4` | 2 |
-| 5 | `sepia_5_yearly` | `sepia_5:yearly` | `sepia`, `sepia_5` | 1 |
+| People | App Store product and RevenueCat package | Google Play | Stripe | Entitlements it grants | App Store level |
+|---|---|---|---|---|---|
+| 1 | `sepia_yearly` | `sepia:yearly` | `sepia_yearly_web` | `sepia` | 5 |
+| 2 | `sepia_2_yearly` | `sepia_2:yearly` | `sepia_2_yearly_web` | `sepia`, `sepia_2` | 4 |
+| 3 | `sepia_3_yearly` | `sepia_3:yearly` | `sepia_3_yearly_web` | `sepia`, `sepia_3` | 3 |
+| 4 | `sepia_4_yearly` | `sepia_4:yearly` | `sepia_4_yearly_web` | `sepia`, `sepia_4` | 2 |
+| 5 | `sepia_5_yearly` | `sepia_5:yearly` | `sepia_5_yearly_web` | `sepia`, `sepia_5` | 1 |
 
-In Stripe: five products, each in the package of its size. Made through Stripe's API they can have the App Store's ids. With ids
-of Stripe's own, [STRIPE_PRODUCTS](#names) says which is which.
+**Never give a Stripe product the App Store's id.** RevenueCat lists what a person has by product id. With one id in both
+stores, somebody who has both looks as if they had one, and a refund of the one would read as the end of the other. With ids of
+Stripe's own (`prod_…`), [STRIPE_PRODUCTS](#names) says which is which. `store-check` finds an id that is used twice.
 
 - `sepia` means "removal is on". `sepia_<people>` says how many, also where the product id cannot. When the two disagree the
   bigger number counts. Code: `packages/contracts` `productPlan`, `entitledPeople`, `entitlementsFor`; `apps/api/src/billing.ts`
@@ -76,7 +77,7 @@ of Stripe's own, [STRIPE_PRODUCTS](#names) says which is which.
 | Add a person, on a phone | The next bigger product replaces the old one at once. Apple refunds the unused part, Google charges the difference |
 | Fewer people, on a phone | The smaller product starts at the renewal. Until then everybody stays covered |
 | Either, for a plan bought on the web | On the billing page, Stripe's customer portal. **The app never starts a purchase for it** ([why](#changing-a-web-plan)) |
-| More people are set up than the plan covers | The owner has a place, then the others in the order they were added. **Nobody is removed and nothing is deleted.** Whoever has no place is on hold like at the end of a plan. The People page and the owner's feed say who; an adult who lost their place is emailed. When somebody ahead leaves, or people are added to the plan, the next one is covered at once and their agent works again with the next daily check |
+| More people are set up than the plan covers | The owner has a place, then the others in the order they were added. **Nobody is removed and nothing is deleted.** Whoever has no place is on hold like at the end of a plan. The People page and the owner's feed say who; an adult who lost their place is emailed. When somebody ahead leaves, or people are added to the plan, the next one is covered at once and their agent works again with the next daily check. Moving up after somebody left is the [one replacement](#places-on-a-plan) of the year |
 | An adult in the household has a plan of their own | They need no place, so the next person gets it |
 | An invitation is accepted after the plan was made smaller | Refused when no place is left (`seats_full`) |
 | Somebody leaves or is removed | Their place is free, within the [limit on replacements](#places-on-a-plan) |
@@ -102,11 +103,11 @@ without RevenueCat. Nothing was tried through RevenueCat, and nothing with real 
 RevenueCat gives a product [the id it has in Stripe](https://www.revenuecat.com/docs/web/integrations/stripe/multi-price-migration):
 the product's (`prod_…`), or the price's (`price_…`) in a setup that goes by price. Neither says anything about a plan.
 
-- **Better: ids of ours.** Stripe's API takes an id of your own for a product, and sold products called `sepia_yearly` to
-  `sepia_5_yearly` as Managed Payments (tried). A price's id cannot be chosen, and which of the two RevenueCat then reports is **not
-  tried**: `store-check` shows it.
+- **Better: ids of ours,** `sepia_yearly_web` to `sepia_5_yearly_web`. Stripe's API takes an id of your own for a product, and sold
+  products with such ids as Managed Payments (tried with the names without `_web`). A price's id cannot be chosen, and which of the
+  two RevenueCat then reports is **not tried**: `store-check` shows it.
 - **Else `STRIPE_PRODUCTS`** on the API: `prod_abc=1,prod_def=2,…`, product or price ids, each with its number of people. All are
-  yearly. The API turns them into our own ids as an event or a read comes in (`apps/api/src/stripe.ts` `ourEvent`,
+  yearly. The API turns them into the same ids of ours as an event or a read comes in (`apps/api/src/stripe.ts` `ourEvent`,
   `ourSubscriber`), so nothing behind it knows Stripe's. A malformed list stops the start.
 - For an id nobody named, the size still comes from the [entitlements](#sizes-products-and-entitlements) and the period from how long
   was paid for. That is a guess: people added with a month of the year left are paid for by the month that is left, and that
@@ -152,8 +153,8 @@ for more people would charge for both plans. So:
   login link, which RevenueCat gives as the management address. The person types the email address they used at the checkout, and
   Stripe [sends a link there](https://docs.stripe.com/no-code/customer-portal). We do not know that address, so the page says it.
 - **Three things stand in the way of a second subscription**: `offer.ts` gives the step `portal` and no buying button; `purchase.ts` asks
-  the API first and stops; `provider.web.ts` asks RevenueCat and refuses while a web subscription runs, or was refunded and
-  still renews. `apps/app/test/billing.test.ts` goes through every change from every size and fails if one reaches the checkout.
+  the API first and stops; `provider.web.ts` asks RevenueCat and refuses while a web subscription runs or
+  [can still be charged](#a-subscription-that-can-still-be-charged). `apps/app/test/billing.test.ts` goes through every change from every size and fails if one reaches the checkout.
 - **More people**: charged at once for the rest of the year, on the same subscription. **Fewer**: from the renewal (both tried, with the
   portal's API and the settings of step 4).
 - Not used: RevenueCat's own way of changing a plan from the web app (`productChangeInfo`). It is a beta whose API "may change in any release",
@@ -161,6 +162,25 @@ for more people would charge for both plans. So:
   regular purchase".
 - RevenueCat can take up to two hours to see a change. When the person comes back from the billing page the app has the API read again.
   A smaller plan that waits for the renewal is not shown: RevenueCat has it only in its REST API v2.
+
+### A subscription that can still be charged
+
+A subscription can give no plan any more and still charge the card. A new purchase beside it would then be paid for twice. There are two kinds,
+and the API keeps them apart from the plan the person has now (`entitlements.still_billed`), so that a plan bought in another store does
+not hide them. `GET /api/billing/me` has them in `stillBilled`.
+
+| | `unpaid` | `refunded` |
+|---|---|---|
+| What happened | The year is over, the renewal was not paid, nobody canceled it. The store goes on trying: up to [two months](https://docs.stripe.com/billing/revenue-recovery/smart-retries) at Stripe, [60 days](https://developer.apple.com/documentation/storekit/reducing-involuntary-subscriber-churn) at Apple | Refunded in Stripe and [not canceled](#refunds): it would be charged at the next renewal |
+| The plan | Off a day after the end on the web, 6 hours after it on a phone, or when the store's grace period ends. On again by itself when it is paid | Off |
+| Buying in the app | Not offered in any app. The page says to update the card, or to cancel there. An iPhone may buy again when the old plan is Apple's own: all sizes are in one group, and the App Store runs one of them at a time | Not offered on the web. The page says that the old subscription has to be canceled, or to write to us. A phone may buy |
+| The operator | Nothing to do | The alert "A refunded web plan still renews", also when the person has another plan by now |
+| It is over | When it is paid or canceled, when something else is bought in the same store, or 62 days after the end | When it is canceled |
+
+Read again every day while there is one. The notice before and after an account is deleted names each of them. Code:
+`apps/api/src/billing.ts` `openOf`, `openAfterEvent`, `openNow`; `apps/app/src/billing/open.ts` asks the store itself right before a
+checkout. Tests: `apps/api/test/stripe.test.ts`, `apps/app/test/billing.test.ts`. **Not tried with a real renewal:** RevenueCat does
+not follow Stripe's test clocks.
 
 ### Canceling a web plan
 
@@ -181,13 +201,32 @@ payment by itself:
 2. If people were added since the purchase there are two payments. Refund the other one under Payments.
 
 What follows by itself: the plan ends when RevenueCat reports the refund, and the person is told. A plan that was refunded and still
-renews is remembered (`status: refunded`, `willRenew: true`), read again every day, and after three hours the operator gets the alert "A
-refunded web plan still renews". A cancellation that comes after a refund does not switch the plan on again.
+renews is [remembered](#a-subscription-that-can-still-be-charged), and after three hours the operator gets the alert "A
+refunded web plan still renews". A cancellation that comes after a refund does not switch the plan on again. A plan from a phone's store
+that the person has beside it stays on.
 
 - The buyer gets the sales tax back too. The card fee stays with Stripe (tried).
 - **Link can refund on its own**, within 60 days "in certain cases". Requests are approved without asking us unless Managed Payments →
   Settings says otherwise, and an email to us that gets no answer in 48 hours may be decided without us. Read the support inbox.
-- A partial refund ends the plan here as well: the API cannot tell it from a full one.
+- **Any refund ends the whole plan, for everybody on it.** What RevenueCat says about a refund has no amount, so the API cannot tell a
+  part from the whole. Never refund one of two payments by itself while the plan should go on.
+
+#### Money back for one added person
+
+"I added my mother last week, take her off and refund that part." The terms promise it for 14 days from the day she was added.
+Ask first whether a smaller plan from the next renewal is enough: that the person does on the billing page, and nothing is
+refunded. If they want the money back:
+
+1. In Stripe cancel the subscription *immediately*, and refund only the payment for the person who was added. The first payment stays.
+2. The plan ends for everybody when RevenueCat reports it, and the emails about that go out. Tell the buyer before you start.
+3. Give them a code for the people who stay, for as many days as were left of the year they paid for:
+   `pnpm --filter @sepia/api codes create --people 1 --uses 1 --days 300 --label refund`. It works only after step 2, because a code that
+   gives no more than the plan that is on is refused.
+4. The code's plan does not renew. The buyer chooses a plan again when it ends, at the price of that day.
+
+The API's part of this is tested (`apps/api/test/plan-people.test.ts`). **The Stripe part was not tried**: do it once in the sandbox
+([step 8](#8-try-it-with-test-accounts)) before the first sale. Changing the subscription to the smaller size in Stripe with a credit instead is the
+shorter way for somebody who takes the credit at the next renewal; it was not tried either.
 
 ## What each app may show
 
@@ -298,6 +337,7 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
 - **Limits.** Total uses (taken in one transaction with the code's row locked, so two people cannot take the last one),
   a last day, one use per account, and never twice for the same person: a new account with the same sign-in address, or
   another spelling of it, is refused. A person can use a second, different code when it gives more: more people, or a later end.
+  Somebody covered by another person's plan can use one for more people than that plan has, and then has a plan of their own.
   One that gives nothing more is refused and not used up.
 - **Guessing.** 10 tries a day per account and 50 per network address (`RATE_LIMIT_CODES_PER_LOGIN`,
   `RATE_LIMIT_CODES_PER_IP`). A wrong, used-up, disabled and expired code get the same answer. Codes are in no log.
@@ -345,7 +385,8 @@ setup share them.
 | Ask to Buy, a slow card | "Waiting for approval". The phone remembers that a purchase is open, for this account, and asks the store at every start until it has ended |
 | Connection lost after the money | "If you were charged, the plan starts by itself." Never "nothing was charged", never "try again". Same memory as above |
 | Refused, not allowed, not available | One sentence, and the button is back |
-| A plan from another store | No button to buy. Where it is changed, in words |
+| A plan from another store | No button to buy or to add people. Where it was bought, in words |
+| A renewal that is not paid yet (account hold on Google Play) | No button to buy: [both would be charged](#a-subscription-that-can-still-be-charged). "Update your card" where that is in this app |
 | Covered by a household | No button to buy: a plan of their own would charge twice |
 | Store not reachable | "The prices could not be read", and Try again |
 | Another person signs in on the phone | RevenueCat is switched to their id. The plan stays with the account that bought it, until somebody presses Restore |
@@ -439,13 +480,18 @@ A plan covers **its people plus one replacement in any 12 months**. A plan for 4
 - The record holds keyed hashes of profile ids, never the ids or names. It survives a member's deletion and names
   no one. It goes when the owner's account is deleted.
 - An invited adult is counted when they accept. Over the limit the answer is `seat_year_limit` (409).
+- **Moving up counts too.** After a plan was made smaller, people can be waiting for a place. When somebody with a place leaves, the
+  next one gets it, and that is the replacement, counted from the change of size (`seat_log.placed_at`). After it a free place stays free
+  until a year after somebody left; the People page says so. Without this a plan for two could serve five people in turn. A plan that
+  was made bigger again has as many places as it is for, and one replacement.
 
 Why: each member gets the full service, and seats used to count only current members. An owner could add a person,
 let their letters go out or their scan run, remove them and add the next, with no limit on how many people one plan
 served in a year. A scan in progress asks again before every search whether a plan still covers the person, so a
 member removed mid-scan costs no further search.
 
-Code: `packages/db/src/households.ts` (`SEAT_REPLACEMENTS`, `SEAT_ADD_WINDOW_MS`, `seatWorked`, `logSeat`, `endSeat`).
+Code: `packages/db/src/households.ts` (`SEAT_REPLACEMENTS`, `SEAT_ADD_WINDOW_MS`, `seatWorked`, `logSeat`, `endSeat`, `placesGiven`), and
+`apps/api/src/billing.ts` `placesOf`.
 
 Not solved: the same person removed and added again as a new profile counts twice. A person is recognised by their
 profile, because Sepia collects no identity documents.
@@ -503,7 +549,7 @@ expires before the plan is back is lost. Say so to anyone who asks, and see step
 | Restore with another Sepia account | `TRANSFER` | The plan ends for the one and starts for the other; the first is told why. Both are re-read from RevenueCat |
 | Store paused (Google Play) | `SUBSCRIPTION_PAUSED` | On until the period ends |
 | RevenueCat cannot reach the store | `TEMPORARY_ENTITLEMENT_GRANT` (names no product) | Re-read from RevenueCat, which has it for a day |
-| The renewal is late | nothing yet | A plan set to renew stays on 6 hours past its end ([RevenueCat's own advice](https://www.revenuecat.com/docs/customers/google-play-renewal-extensions)), one from the web 24 hours: there the event waits until the invoice is paid, and RevenueCat [asks to read the account before ending it](https://www.revenuecat.com/docs/web/integrations/stripe#renewal-webhooks-and-access-on-your-backend), which the daily run does |
+| The renewal is late | nothing yet | A plan set to renew stays on 6 hours past its end ([RevenueCat's own advice](https://www.revenuecat.com/docs/customers/google-play-renewal-extensions)), one from the web 24 hours: there the event waits until the invoice is paid, and RevenueCat [asks to read the account before ending it](https://www.revenuecat.com/docs/web/integrations/stripe#renewal-webhooks-and-access-on-your-backend), which the daily run does. After that it is [still being tried](#a-subscription-that-can-still-be-charged) |
 
 Delivery is **idempotent** (event ids are recorded; a redelivery is acknowledged and skipped) and **ordered** (an event
 older than the last one applied is skipped). Events of one account are handled one after the other, because RevenueCat sends
@@ -609,8 +655,8 @@ the same list again in the **live** account. Nothing is copied from one to the o
 
    ```sh
    # STRIPE_KEY: a restricted key with "Products: Write" and "Prices: Write". Type it in, and delete it in Stripe afterwards.
-   for p in 'sepia_yearly|Sepia Privacy|6900' 'sepia_2_yearly|Sepia Privacy for 2 people|10900' 'sepia_3_yearly|Sepia Privacy for 3 people|14900' \
-            'sepia_4_yearly|Sepia Privacy for 4 people|18900' 'sepia_5_yearly|Sepia Privacy for 5 people|22900'; do
+   for p in 'sepia_yearly_web|Sepia Privacy|6900' 'sepia_2_yearly_web|Sepia Privacy for 2 people|10900' 'sepia_3_yearly_web|Sepia Privacy for 3 people|14900' \
+            'sepia_4_yearly_web|Sepia Privacy for 4 people|18900' 'sepia_5_yearly_web|Sepia Privacy for 5 people|22900'; do
      IFS='|' read -r id name cents <<< "$p"
      curl -fsS https://api.stripe.com/v1/products -u "$STRIPE_KEY:" -d id="$id" --data-urlencode name="$name" -d tax_code=txcd_10103000
      curl -fsS https://api.stripe.com/v1/prices -u "$STRIPE_KEY:" -d product="$id" -d currency=usd -d unit_amount="$cents" \
@@ -631,7 +677,10 @@ the same list again in the **live** account. Nothing is copied from one to the o
    | Cancel subscription | On, **at the end of the billing period** | The terms say so |
    | Default redirect link | `https://app.sepiaprivacy.com/plan` | The way back |
 
-6. Settings → Billing → Subscriptions and emails: **Upcoming renewals** on. Stripe sends one before each yearly renewal anyway.
+6. Settings → Billing → Subscriptions and emails: **Upcoming renewals** on. Stripe sends one before each yearly renewal anyway. Under
+   failed payments: Smart Retries for at most two months, and **when all retries fail, cancel the subscription**. The other choices
+   ("mark as unpaid", "leave past-due") [go on making invoices](https://docs.stripe.com/billing/revenue-recovery/smart-retries), and the app lets
+   people buy again 62 days after the end.
 7. Developers → API keys: a **restricted key** with **Subscriptions: Read** and nothing else. It is `STRIPE_CHECK_KEY`.
 
 ### 5. RevenueCat
@@ -716,7 +765,7 @@ Then make one product ineligible (a tax code for a physical good), buy it, and s
 | Take them off | "Change to one person" | the same | in the portal | It stays, "Changes to Sepia Privacy at the next renewal" (not shown for the web), then it does |
 | Cancel | Manage or cancel subscription | the same | the same, and once at link.com | "Canceled. It stays on until …" (web: within two hours) |
 | Fail a renewal | Allow Purchases & Renewals off, after buying | switch the card to "always declines" | `4000 0000 0000 0341` | "A payment failed", an email, the plan on through the grace period, then "has ended" |
-| Refund | not in the sandbox: with the real purchase of step 9 | Play Console → Orders | Stripe, [as described](#refunds). Once also without canceling | Off, "Your plan was refunded". Without canceling: the alert after three hours |
+| Refund | not in the sandbox: with the real purchase of step 9 | Play Console → Orders | Stripe, [as described](#refunds). Once also without canceling, and once [for one added person](#money-back-for-one-added-person) | Off, "Your plan was refunded". Without canceling: the alert after three hours, and the web offers no plan until it is canceled |
 | Two accounts, one phone | sign out, sign in as another, Restore | the same | | The plan moves, the first account gets the email |
 | Reinstall | delete, install, sign in | the same | | The plan is there without Restore |
 
@@ -778,7 +827,7 @@ When the account has a subscription that is still renewing, `DELETE /api/account
 - sends one last email to the login's address saying the subscription is not cancelled and where to cancel it (on the web: link.com,
   with the address used at the checkout, or the billing page).
 
-A web plan that was refunded and still renews counts as one that renews.
+It names every subscription that [can still be charged](#a-subscription-that-can-still-be-charged), not only the plan that is on.
 
 The deletion itself is not held back by this. Before the delete screen, the app can read the same facts from
 `GET /api/billing/me` (`willRenew`, `source`, `managementUrl`) and warn first.
