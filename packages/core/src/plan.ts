@@ -14,10 +14,15 @@ export const PLAN_NUMBERS = {
   addedUsd: 49,
   /** The most people one plan covers, the first one included. */
   maxPeople: 5,
-  /** Model dollars the first person's part of the plan may use in any 12 months (SPEND_CAP_YEAR_USD). */
-  aiFirstYearUsd: 40,
+  /**
+   * The limits on AI work below are DEFAULTS for anybody who runs Sepia with their own AI key. They are settings, not what a
+   * hosted service gives a plan: a host sets its own in its environment (docs/spend-limits.md "Caps").
+   *
+   * Model dollars one person may use in any 12 months (SPEND_CAP_YEAR_USD).
+   */
+  aiFirstYearUsd: 60,
   /** What each added person adds to the limit everybody on the plan shares (SPEND_CAP_ADDED_YEAR_USD). */
-  aiAddedYearUsd: 35,
+  aiAddedYearUsd: 50,
   /**
    * The same in any 30 days, for the first person and for each added one (SPEND_CAP_MONTH_USD, SPEND_CAP_ADDED_MONTH_USD).
    *
@@ -25,8 +30,8 @@ export const PLAN_NUMBERS = {
    * still a brake: the year holds more than three such windows, so a loop or a bad run cannot empty it in under 90 days, and
    * each run has a ceiling of its own (AGENT_MAX_COST_USD, BROWSER_MAX_COST_USD).
    */
-  aiFirstMonthUsd: 11,
-  aiAddedMonthUsd: 11,
+  aiFirstMonthUsd: 15,
+  aiAddedMonthUsd: 15,
   /**
    * The most of each limit that searching people-search sites may use (SPEND_CAP_SCAN_SHARE). The rest is only ever for
    * removal.

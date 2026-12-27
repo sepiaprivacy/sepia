@@ -106,7 +106,7 @@ describe('the spend ledger', () => {
 
 describe('spend caps', () => {
   it('defaults: the plan\'s own numbers, and a stop for the whole service per day', () => {
-    expect(readConfig({}).caps).toEqual({ monthUsd: 11, yearUsd: 40, addedMonthUsd: 11, addedYearUsd: 35, globalDayUsd: 20, scanShare: 0.3 })
+    expect(readConfig({}).caps).toEqual({ monthUsd: 15, yearUsd: 60, addedMonthUsd: 15, addedYearUsd: 50, globalDayUsd: 20, scanShare: 0.3 })
     expect(readConfig({}).caps).toMatchObject({ monthUsd: PLAN_NUMBERS.aiFirstMonthUsd, yearUsd: PLAN_NUMBERS.aiFirstYearUsd, addedMonthUsd: PLAN_NUMBERS.aiAddedMonthUsd, addedYearUsd: PLAN_NUMBERS.aiAddedYearUsd, scanShare: PLAN_NUMBERS.aiScanShare })
     expect(readConfig({ SPEND_CAP_MONTH_USD: '5', SPEND_CAP_YEAR_USD: '30', SPEND_CAP_GLOBAL_DAY_USD: '100', SPEND_CAP_SCAN_SHARE: '0.25' }).caps).toMatchObject({ monthUsd: 5, yearUsd: 30, globalDayUsd: 100, scanShare: 0.25 })
     expect(readConfig({ SPEND_CAP_ADDED_MONTH_USD: '2', SPEND_CAP_ADDED_YEAR_USD: '20' }).caps).toMatchObject({ addedMonthUsd: 2, addedYearUsd: 20 })
@@ -134,19 +134,19 @@ describe('spend caps', () => {
 
   it('removal comes first: a site is searched again only with money that waiting removal does not need', async () => {
     const s = setup()
-    const caps = readConfig({}).caps // $11 in 30 days, $40 in a year
+    const caps = readConfig({}).caps // $15 in 30 days, $60 in a year
     const again = (ownUsd: number) => checkScanBudget(s.store, caps, USER, s.now(), null, { ownUsd, planUsd: ownUsd })
     expect(await again(0)).toMatchObject({ share: null, forRemoval: false })
-    // Forty-five web forms are due. With $1 spent there is room for them and for a search, with $2 there is not.
+    // Forty-five web forms are due. With $5 spent there is room for them and for a search, with $6 there is not.
     const forms = 45 * REMOVAL_WORK_USD.form
-    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 1 })
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 5 })
     expect((await again(forms)).share).toBeNull()
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 1 })
     expect(await again(forms)).toMatchObject({ stop: null, share: 'month', forRemoval: true })
     // A site that was never searched is part of the cleanup: nothing can be removed before it is found.
     expect(await checkScanBudget(s.store, caps, USER, s.now())).toMatchObject({ share: null })
     // Nothing is waiting, and the last part of the limit is still kept for what comes tomorrow.
-    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 8.4 })
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 8.2 })
     expect((await again(0)).share).toBeNull()
     await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 0.1 })
     expect(await again(0)).toMatchObject({ stop: null, share: 'month', forRemoval: true })

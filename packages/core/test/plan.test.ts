@@ -11,11 +11,11 @@ describe('the plan', () => {
     expect(PLAN_SIZES.map(planPriceUsd)).toEqual([69, 118, 167, 216, 265])
   })
 
-  it('carries $40 of AI work for the first person and $35 for each added one, in a year no 90 days can empty', () => {
+  it('has a default limit on AI work that grows with each person, in a year no 90 days can empty', () => {
     const n = PLAN_NUMBERS
     const year = (people: number) => sharedLimitUsd(n.aiFirstYearUsd, n.aiAddedYearUsd, people)
     const month = (people: number) => sharedLimitUsd(n.aiFirstMonthUsd, n.aiAddedMonthUsd, people)
-    expect(PLAN_SIZES.map(year)).toEqual([40, 75, 110, 145, 180])
+    expect(PLAN_SIZES.map(year)).toEqual([60, 110, 160, 210, 260])
     for (const people of PLAN_SIZES) {
       // Three 30-day windows full to the top still leave something of the year: the fourth starts after day 90.
       expect(3 * month(people)).toBeLessThan(year(people))

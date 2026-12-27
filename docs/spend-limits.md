@@ -32,12 +32,14 @@ the ledger only.
 
 `packages/agent/src/budget.ts`, checked before every agent turn, web form, scan, listing research and opt-out.
 
+The numbers are the defaults for somebody who runs Sepia with their own AI key. Whoever runs it as a service sets their own.
+
 | Setting | Default | What it does |
 |---|---|---|
-| `SPEND_CAP_MONTH_USD` | 11 | Model dollars per profile in any 30 days |
-| `SPEND_CAP_YEAR_USD` | 40 | Model dollars per profile in any 365 days |
-| `SPEND_CAP_ADDED_MONTH_USD` | 11 | What each person added to a plan adds, in any 30 days, to the limit its people share |
-| `SPEND_CAP_ADDED_YEAR_USD` | 35 | The same in any 365 days |
+| `SPEND_CAP_MONTH_USD` | 15 | Model dollars per profile in any 30 days |
+| `SPEND_CAP_YEAR_USD` | 60 | Model dollars per profile in any 365 days |
+| `SPEND_CAP_ADDED_MONTH_USD` | 15 | What each person added to a plan adds, in any 30 days, to the limit its people share |
+| `SPEND_CAP_ADDED_YEAR_USD` | 50 | The same in any 365 days |
 | `SPEND_CAP_GLOBAL_DAY_USD` | 20 | Model dollars for every profile together in one UTC day |
 | `SPEND_CAP_SCAN_SHARE` | 0.3 | The most of every cap, also of the day's, that people-search scans may use (0 to 1) |
 | `BROWSER_STEP_COST_USD` | 0.01 | Dollars counted per model step, for a browser run that reports no figure |
@@ -75,14 +77,14 @@ A turn that is cut short (model error, step limit, spend limit) is retried after
 ### People on one plan share one limit
 
 Only on a service you host for others. The people one plan covers share one limit on top of their own caps. It grows with the plan: the first
-person's $40 in any 12 months and $11 in any 30 days, and **$35 and $11 more for each person added**, with the default settings:
+person's $60 in any 12 months and $15 in any 30 days, and **$50 and $15 more for each person added**, with the default settings:
 
 | People | 12 months | 30 days | Kept for each person, 12 months and 30 days |
 |---|---|---|---|
-| 2 | $75 | $22 | $18.75, $5.50 |
-| 3 | $110 | $33 | $18.33, $5.50 |
-| 4 | $145 | $44 | $18.13, $5.50 |
-| 5 | $180 | $55 | $18.00, $5.50 |
+| 2 | $110 | $30 | $27.50, $7.50 |
+| 3 | $160 | $45 | $26.67, $7.50 |
+| 4 | $210 | $60 | $26.25, $7.50 |
+| 5 | $260 | $75 | $26.00, $7.50 |
 
 - **Who shares it:** the person who has the plan, and every dependent and adult with a place on it. A plan from an access code
   counts like a bought one. A member with a plan of their own is not in it: that plan pays for them. Nor is somebody the plan

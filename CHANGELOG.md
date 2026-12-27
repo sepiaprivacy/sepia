@@ -45,8 +45,8 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   a web plan is changed on Stripe's page and never by a second purchase. A subscription that gives no plan and can still
   be charged (a refund without a cancellation, a renewal the store is still trying) is kept on record beside the plan (new column
   `entitlements.still_billed`): the app sells nothing next to it, and the refund is reported to you. A web build refuses a Stripe sandbox key unless `EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX=1`.
-- **One limit on AI work for everybody on a plan**, for a service you host for others. It is a person's own caps ($40 in 12 months, $11
-  in 30 days) and $35 and $11 more for each person added, shared, and a part is kept for each of them. New settings:
+- **One limit on AI work for everybody on a plan**, for a service you host for others. It is a person's own caps ($60 in 12 months, $15
+  in 30 days, by default) and $50 and $15 more for each person added, shared, and a part is kept for each of them. New settings:
   `SPEND_CAP_ADDED_YEAR_USD`, `SPEND_CAP_ADDED_MONTH_USD`. New column `spend.payer_key` (added by itself at the next start; no
   data is changed). Spending from before this release counts for the person, and for the household only where it was the
   payer's. Nothing changes for a plan for one person or when you run Sepia for yourself. See
@@ -108,7 +108,7 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 - **Sign-up and setup look like the site**: paper beside ink, a short centred question, and pictures made of type instead of the
   cartoon. The steps, their order, what you sign and what is sent are the same. The name you type is drawn into the picture
   on your own device; every other record in it is made up, and the page says so. These pages are paper and ink in dark mode too.
-- **The spend caps are higher: $11 in 30 days and $40 in 12 months** (before: $3 and $25). **Your `.env` wins:** one that names
+- **The spend caps are higher: $15 in 30 days and $60 in 12 months** (before: $3 and $25). **Your `.env` wins:** one that names
   `SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD` or `SPEND_CAP_SCAN_SHARE` keeps the old numbers until you change them there. A limit you set at OpenRouter still holds.
 - **Removal goes before searching.** Scans may use at most 30 percent of each cap (before: half), also of the daily stop. A people-search
   site that was searched before is searched again about every three months (before: a scan every 30 days), and after 30 days where
