@@ -15,7 +15,10 @@ export const ONLY_NEEDS = 'For now Sepia emails you only when something needs yo
 export const ALWAYS = 'Email about signing in, security and your plan always comes.'
 /** What discreet mode does, and right after it what it cannot do. */
 export const DISCREET = 'For anybody who shares a phone, a screen or an inbox. The sender is "Account updates", and the text says only that there is something to read. No logo, no numbers, no link, and alerts are off.'
-export const NOT_HIDDEN = 'The sending address still contains our name, and so does the app on a phone. If somebody reads your email, choose "Only what needs me", or use an address only you can open.'
+const SHOWN = 'The sending address still contains our name, and so does the app on a phone. If somebody reads your email, '
+export const NOT_HIDDEN = `${SHOWN}choose "Only what needs me", or use an address only you can open.`
+/** The same where no pace is offered (NotificationChoices.updates). */
+export const NOT_HIDDEN_ONLY_NEEDS = `${SHOWN}use an address only you can open.`
 
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`)
 /** "March 20", and the year when it is not this one. `iso` is a day where the person lives, so no zone may move it. */

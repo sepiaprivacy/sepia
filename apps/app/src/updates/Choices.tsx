@@ -7,7 +7,7 @@ import { Button, Notice, Row, Toggle } from '../components/ui'
 import { haptics } from '../lib/haptics'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
-import { ALWAYS, DISCREET, NOT_HIDDEN, ONLY_NEEDS, PACES } from './words'
+import { ALWAYS, DISCREET, NOT_HIDDEN, NOT_HIDDEN_ONLY_NEEDS, ONLY_NEEDS, PACES } from './words'
 
 /** The login's own choices, and a way to change them that shows at once and goes back when it was not saved. */
 export function useChoices() {
@@ -114,10 +114,11 @@ export function NeedsOnly() {
 export function DiscreetChoice({ last }: { last?: boolean }) {
   const { now, set } = useChoices()
   const on = now?.discreet === true
+  const updatesOn = useUpdatesOn()
   return (
     <Row label="Keep emails discreet" detail={DISCREET} trailing={<Toggle value={on} onChange={(v) => set.mutate({ discreet: v })} label={on ? 'Turn off discreet emails' : 'Turn on discreet emails'} />} last={last}>
       <Text variant="caption" tone="muted">
-        {NOT_HIDDEN}
+        {updatesOn ? NOT_HIDDEN : NOT_HIDDEN_ONLY_NEEDS}
       </Text>
       {set.error ? (
         <Text variant="caption" tone="danger" role="alert">
