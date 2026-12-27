@@ -86,7 +86,7 @@ export function accountSamples(appUrl: string): { name: string; mail: AccountMai
     { name: '25-downloaded', mail: account.downloadedMail({ dependent: false, when, appUrl }) },
     { name: '25-name-changed', mail: account.changedMail({ what: 'name_changed', own: true, when, appUrl }) },
     { name: '25-stopped-by-person', mail: account.changedMail({ what: 'stopped_by_person', own: false, when, appUrl }) },
-    { name: '26-goodbye', mail: account.goodbyeMail({ backupDays: 35, subscription: null }) },
-    { name: '26-goodbye-subscription', mail: account.goodbyeMail({ backupDays: 35, subscription: { message: 'Your subscription is not canceled by this. Cancel it in the App Store, or it will renew.', url: 'https://apps.apple.com/account/subscriptions' } }) },
+    { name: '26-goodbye', mail: account.goodbyeMail({ backupDays: 30, subscription: null }) },
+    { name: '26-goodbye-subscription', mail: account.goodbyeMail({ backupDays: 30, subscription: { message: 'Your subscription is not canceled by this. Cancel it in the App Store, or it will renew.', url: 'https://apps.apple.com/account/subscriptions' } }) },
   ]
 }

@@ -151,6 +151,10 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Fixed
 
+- **An adult who accepted an invitation can finish setup.** Setup told them that removal needs a plan and asked for a code, although the
+  household's plan covered them. It now says that removal is on for them.
+- **A button in an email leads to its page.** Opened where nobody had signed in before, it led to "Create your account", and after signing in
+  to Home. It now asks to sign in and goes on to the page.
 - **People-search works without a browser model.** With `MODEL_BASE_URL` set and no `BROWSER_MODEL`, every site failed
   before a browser opened. Plain code now reads a site first, and only the model step is left out. The API no longer
   asks for model searches then, so a scan no longer spends minutes on sites nothing here can read.

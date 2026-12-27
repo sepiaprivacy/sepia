@@ -197,7 +197,7 @@ export const goodbyeMail = (o: { backupDays: number; subscription: { message: st
   headline: ['You are gone from here too.', 'As it should be.'],
   intro: 'Your account and everything in it is deleted.',
   paragraphs: [
-    `Backups that still hold a copy are overwritten within ${o.backupDays} days.`,
+    `Backups that still hold a copy expire within ${o.backupDays} days.`,
     'Companies that were written to may still act on those letters. We can no longer see their answers.',
     ...(o.subscription ? [o.subscription.message, 'We no longer hold your details, so we cannot cancel it for you.'] : []),
   ],

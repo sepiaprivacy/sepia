@@ -277,7 +277,7 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     expect(h.mail.outbox.length).toBe(sent + 1)
     const last = h.mail.lastTo('cancelled@example.com')!
     expect(last.subject).toBe('Your account is deleted')
-    expect(last.text).toMatch(/Backups that still hold a copy are overwritten within \d+ days/)
+    expect(last.text).toMatch(/Backups that still hold a copy expire within \d+ days/)
     expect(last.text).not.toMatch(/subscription|cancel/i)
   })
 

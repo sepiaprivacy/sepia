@@ -227,7 +227,7 @@ function WhatGoes({ who, dependent }: { who: string; dependent?: boolean }) {
           `${Your} profile: legal name, location, phone and every known email address`,
           'The signed authorization',
           'The privacy mailbox closes. Mail sent to it afterwards is dropped unread, and the address is never given to anyone else',
-          'Every request with its history, every letter and broker reply, form runs and their screenshots, tasks and the activity feed',
+          'Every request with its history, every letter and broker reply, form runs and their screenshots, tasks, the activity feed and every update we wrote to you',
           `${Your} agent stops and no new work starts. A web form or search that is running at this very moment may still finish; anything it writes is erased within about two hours`,
           ...(!dependent && config.mode !== 'self' ? ['Your sign-in, and every session on every device; notifications stop'] : []),
         ]}
