@@ -64,7 +64,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 export function marksText(m: PageMarks): string {
   const parts = [
     ...(m.open ? [`${m.open} still to write to`] : []),
-    ...(m.struck ? [`${m.struck} written to`] : []),
+    ...(m.struck ? [`${m.struck} written to and still open`] : []),
     ...(m.gone ? [`${m.gone} ${m.gone === 1 ? 'says it' : 'say they'} deleted you`] : []),
     ...(m.faint ? [`${m.faint} ended another way or stuck`] : []),
     ...(m.pagesUp + m.pagesGone ? [`${m.pagesGone} of ${count(m.pagesUp + m.pagesGone, 'page', 'pages')} gone`] : []),
@@ -80,7 +80,7 @@ function key(m: PageMarks): string {
   const all = m.pagesUp + m.pagesGone
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0;">${[
     m.open ? row('NAME', `${m.open}`, 'not written to yet') : '',
-    m.struck ? row(`<s style="color:${C.sepiaOnInk};">NAME</s>`, `${m.struck}`, 'written to') : '',
+    m.struck ? row(`<s style="color:${C.sepiaOnInk};">NAME</s>`, `${m.struck}`, 'written to, still open') : '',
     m.gone ? row('&nbsp;', `${m.gone}`, m.gone === 1 ? 'says it deleted you' : 'say they deleted you') : '',
     m.faint ? row('<span style="color:#6B645D;">NAME</span>', `${m.faint}`, 'ended another way, or stuck') : '',
     all ? row('. . .', `${m.pagesGone} of ${all}`, all === 1 ? 'people-search page gone' : 'people-search pages gone') : '',

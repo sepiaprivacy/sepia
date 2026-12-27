@@ -5,9 +5,11 @@ owner, who decides what it should say, and for contributors, who change it.
 
 ## The idea: your page
 
-Every customer has one page with one line for each company on their list. A line is struck through when we write, and
-disappears when the company says it deleted them. Every message is that page as it stands today, plus one proof they can
-open and the next date somebody has to answer by. On day one it is full. Month by month it empties.
+Every customer has a drawing of their own: the globe from the front of the site, with one word on it for each company on
+their list. A word is struck through when we write, and disappears when the company says it deleted them. A ring around it
+has one stretch for each people-search page that shows them, and loses it when we opened the page again and they are gone.
+Every message is that drawing as it stands today, plus one proof they can open and the next date somebody has to answer by.
+On day one it is full. Month by month it empties.
 
 The page, the email and the report are the same thing: one set of functions counts and writes for all three.
 
@@ -15,7 +17,7 @@ The page, the email and the report are the same thing: one set of functions coun
 
 - **Only what the data shows.** "Sent" is not "removed". "No record found" is not a deletion. A page we opened again and
   found empty ("we checked") is told apart from a company saying so ("they say"). In the drawing, only a company's own word
-  that it deleted the person empties a line.
+  that it deleted the person empties a place.
 - **Bad news has its line on the best day.** A page that came back or a request we could not finish is never left out.
 - **When nothing moved, the dates are the message**: who still has time, and until when. With no change, no date ahead and
   no search planned, nothing is sent.
@@ -32,7 +34,8 @@ Some customers hide from somebody. So:
   invisible run of blanks after them ends the preview there.
 - No email or alert holds a name, a place, a phone number, a birth year, a company, a site, a request number or anything a
   listing showed. The one exception is an invitation: it names who asks, in the body.
-- Nothing loads from a server. The logo is inside the message and the drawing is text. There is no open tracking and no
+- Nothing loads from a server. The logo and the drawing are inside the message. The words on the drawing are kinds of data
+  brokers trade ("ADDRESS", "VOTER"), the same for everybody and nobody's own. There is no open tracking and no
   link tracking, and we do not know who opened what.
 - Every link opens the app after sign-in, and is the same for everybody. The one exception is the link that stops updates:
   all it can do is stop them, and its page names nobody.
@@ -98,7 +101,9 @@ live. Account email is counted apart and is never held back.
 | 27 | Discreet | An update is ready, Something needs an answer, About your account | In place of every message above but the sign-in link |
 | 28 | Alerts | "Something in your account needs you.", "There is a result to see." | 9:00 to 20:00, one a day of each kind |
 
-To read them all with made-up numbers: `pnpm --filter @sepia/api updates samples <folder>`, then open `index.html`.
+To read them all, account email and discreet mode included, with made-up numbers and people:
+`pnpm --filter @sepia/api updates samples <folder>`, then open `index.html`. Each is there at the width of a desk and of a phone; switch
+the computer to dark mode to see the other half.
 
 ## What the person chooses
 
@@ -142,6 +147,12 @@ starts exactly where it ended.
 
 ## In the app
 
+**Progress** is a tab, in the place of Activity: what needs the person, the drawing with its key (each number opens the companies it
+counted), what is new since they were last there, proof, the dates ahead, what did not work, the reports and every message in
+full. The log of every step is one tap further (`/activity`). `/report/ninety_days` and `/report/year` have two copies, "mine, with
+names" and "to show somebody", and a browser saves either as a PDF. Settings has the pace, discreet emails and the two kinds of
+alert; the last step of setup asks how often too. The screens are in `apps/app/app/(tabs)/progress.tsx` and `apps/app/src/updates`.
+
 `GET /api/progress` is the whole progress page: the counts and the drawing, one entry per company, what is new since the
 page was last read, the newest proof (a letter, a reply with the sentence we rely on, a form, a page before it was gone),
 the dates ahead, what did not work, and every message. `POST /api/progress/seen` marks it read.
@@ -162,13 +173,16 @@ country is used.
 | `notices.ts` | Decides what is due, for whom and when; sends it once; alerts; security email; the dry run |
 | `notice-facts.ts` | Counts. Pure functions over one profile's record (`packages/db/src/updates.ts` reads it) |
 | `notice-words.ts` | Every sentence |
-| `notice-email.ts` | The layout, the drawing, the text part, discreet mode, account email |
-| `notice-samples.ts` | Every message with made-up numbers |
+| `notice-email.ts` | The layout and its blocks, the text part, discreet mode, account email |
+| `notice-picture.ts` | The pictures inside an email, the drawing among them |
+| `account-words.ts` | Every sentence of account email: signing in, invitations, security, plans, goodbye |
+| `notice-samples.ts` | Every email with made-up numbers and people |
 | `progress.ts` | The page, the reports, the stop link |
 | `time-zone.ts` | Whose morning it is |
 | `push.ts` | The fixed sentences of the alerts, and Expo |
 
-The job is `updates-tick`, every ten minutes. Tests: `updates-rules.test.ts` (no database) and `updates.test.ts`.
+The job is `updates-tick`, every ten minutes. Tests: `updates-rules.test.ts` and `updates-email.test.ts` (no
+database), `updates.test.ts`, `packages/brand/test/list-globe.test.ts` and `apps/app/test/updates.test.ts`.
 
 To add a message: count it in `notice-facts.ts` from something that really exists, write it in `notice-words.ts`, decide its
 moment and its key in `notices.ts` `dueNow`, add a sample, and test when it comes, that it comes once, and that it stays
@@ -189,7 +203,8 @@ None of these sends to a customer or marks anything as told.
 
 `CUSTOMER_UPDATES` is off in cloud until the operator turns it on. While it is off only "needs you" is written, as before.
 
-1. The progress page and the choices are in the app, and its words about email match this page. Every update links there.
+1. The app with the progress page and the choices is live, on the web at least. Every update links there, and `/progress` is
+   not among the addresses an older app on a phone opens, so those people get it in their browser.
 2. The mail plan fits. Nearly all mail in a customer's first month is letters, and a provider's free plan is not
    enough. Set `MAIL_PLAN_PER_MONTH` to what the plan includes.
 3. Make a transactional stream for updates at Postmark and set `POSTMARK_UPDATES_STREAM`, so a spam report about an update
@@ -219,9 +234,44 @@ No opens and no clicks are measured, so none of this uses them.
 - Spam reports on the updates stream below 1 in 1,000.
 - Ask five people after two weeks what Sepia has done for them so far. They should know without opening the app.
 
+## How it looks
+
+The site, in one column of 600 pixels (`docs/CONVENTIONS.md` "The look of customer email"):
+
+- Paper: the line logo, a large centered headline in ink and grey, one sentence. Then the paper runs into ink, as between the
+  scenes of the site.
+- On ink, what the message is about: the drawing with its key, or the number (the audit), or the dates (a quiet week). A
+  message that is about none of these has no ink but the foot.
+- Paper again: the facts, and one button. The foot says why it came and how to change it.
+
+The blocks, chosen with `UpdateSection.look` and `UpdateLine` (packages/contracts), and drawn by the email, the app and the
+printed report alike:
+
+| Block | For | How |
+|---|---|---|
+| A line that fills up | "550 of 682 written to" | `of`. It is full only when all of it is done |
+| Day one beside today | The 90 days | `was` |
+| A receipt | What went out, when, accepted by whom, answer by when | `look: 'receipt'` |
+| Before and after | Our letter and their reply; the page then and now | `look: 'change'`: two dated moments |
+| Dates to wait for | The next answers | `look: 'dates'` |
+| One large number | What the audit found | `look: 'figure'` |
+
+**The drawing** is made when the message is sent (`packages/brand/src/list-globe.ts`, `notice-picture.ts`), from the person's own
+counts: one mark for each, all of them on the side that can be seen. It counts what it drew, and an email whose drawing does not
+match its numbers goes without one. A place that emptied stays empty, so month three is day one with holes in it. A picture is
+70 to 140 KB. If drawing fails, the words are complete: the key under it says the same.
+
+**Dark mode**: the page turns to ink and what was ink on paper is paper on ink (Apple Mail and others that read it). Gmail changes
+colors in its own way, which has to be looked at in Gmail itself. **Pictures off, or Outlook on Windows**: tables, solid
+colors and words are enough. **Discreet** has none of this.
+
+The pictures that never change come from `apps/api/scripts/email-pictures.ts` (the logo twice and the edge); the outlines of
+the letters on the drawing from `packages/brand/scripts/build-glyphs.mjs`.
+
 ## Not built yet
 
-- The page itself, the choices in Settings and at the end of setup, the second Android channel, and saving a report as PDF.
-- "Renewed": the store's own receipt says it. A line about an accepted invitation. A card whose link runs out the same day.
+- A line in the inviter's next message that an invitation was accepted. A card whose link runs out the same day.
+- "Renewed": the store's own receipt says it.
+- A phone saves a report as text. The PDF is made by a browser.
 - Whether the renewal date must be announced earlier or differently in some US states has to be checked before launch.
 - A sending domain without our name in it, for discreet mode, if customers ask for it.

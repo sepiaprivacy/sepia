@@ -9,13 +9,14 @@
 
 import { Platform } from 'react-native'
 import { LAWS, letter, MAX_PEOPLE, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, productId, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type StillBilled, type Task, type Totals } from '@sepia/contracts'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, productId, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type NotificationChoices, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type StillBilled, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
 import { signedDate } from '../lib/format'
 import { kv } from '../lib/storage'
 import { getActiveProfile } from './profile'
+import { mockProgress, mockReport, mockUpdate, type MockWork } from './mock-progress'
 import { MOCK_SCREENSHOT, mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
 import { ApiError, type Api, type Customer } from './types'
 
@@ -79,8 +80,11 @@ interface MockState {
   billing?: { people: number; since: number; code?: boolean; owed?: StillBilled['why'] }
   /** Product updates: the account's consent records, newest last (append-only, like the API). */
   marketing?: { optedIn: boolean; source: 'signup' | 'settings'; at: number; wordingVersion: string | null }[]
-  /** Email about progress and things that need you (on unless turned off). */
+  /** Email about progress and things that need you (on unless turned off), and how often. */
   emailOff?: boolean
+  choices?: Pick<NotificationChoices, 'pace' | 'discreet' | 'push'>
+  /** When the progress page was last looked at, by profile. */
+  progressSeen?: Record<string, number>
   /** Other devices were signed out from this one. */
   otherSessionsEnded?: boolean
   /** A managed adult's private link: who it is for and whether they pressed stop. */
@@ -531,7 +535,7 @@ function meOf(): Me {
     mode: config.mode,
     user: needsSignIn && state.signedInEmail ? { id: 'u_demo', email: state.signedInEmail, name: own?.legalName ?? null } : null,
     customer: { ...p.customer, knownEmails: p.customer.knownEmails.map((e) => ({ ...e })), lettersEmails: p.customer.knownEmails.filter((e) => e.verifiedAt && e.letters !== false).length },
-    notifications: { email: !state.emailOff },
+    notifications: { pace: 'right', discreet: false, push: { needsYou: true, results: false }, timeZone: { name: 'America/Los_Angeles', known: true }, trouble: null, ...state.choices, email: !state.emailOff },
   }
 }
 
@@ -1128,12 +1132,39 @@ export const mockApi: Api = {
   async removePushToken() {
     await wait(100)
   },
-  async setNotifications(email) {
+  async setNotifications({ email, pace, discreet, push }) {
     await load()
     await wait(200)
-    state.emailOff = !email
+    // As the API: choosing how often is also choosing to get them.
+    const on = email ?? (pace !== undefined ? true : undefined)
+    if (on !== undefined) state.emailOff = !on
+    state.choices = { ...state.choices, ...(pace ? { pace } : {}), ...(discreet !== undefined ? { discreet } : {}), ...(push ? { push: { needsYou: true, results: false, ...state.choices?.push, ...push } } : {}) }
     await save()
     return meOf()
+  },
+  async progress() {
+    await load()
+    await wait(250)
+    return mockProgress(await workOf())
+  },
+  async progressSeen() {
+    await load()
+    state.progressSeen = { ...state.progressSeen, [current().id]: Date.now() }
+    await save()
+  },
+  async update(id) {
+    await load()
+    await wait(150)
+    const u = mockUpdate({ ...(await workOf()), own: true }, id)
+    if (!u) throw new ApiError(404, 'No such message', 'not_found')
+    return u
+  },
+  async report(kind) {
+    await load()
+    await wait(250)
+    const w = await workOf()
+    if (w.approvedAt === null || w.now - w.approvedAt < (kind === 'year' ? 330 : 90) * DAY) throw new ApiError(409, kind === 'year' ? 'This report opens about eleven months after your first letter.' : 'This report opens 90 days after your first letter.', 'too_early')
+    return mockReport(w, kind)
   },
   async sessions() {
     await load()
@@ -1512,6 +1543,16 @@ function leave(h: MockHousehold) {
 }
 
 /** The active profile's mailbox, built from the same fixture the request pages use. Demo mail only. */
+/** What the progress page is counted from. */
+async function workOf(): Promise<MockWork> {
+  const { id, p } = current()
+  const c = p.customer
+  const rows = (await mockApi.dashboard()).requests
+  const quote: Partial<Record<RequestState, string>> = { deleted: 'We have deleted the personal information associated with this request.', no_record: 'We were unable to locate any record matching the details you provided.', opted_out: 'You have been opted out of the sale of your information.' }
+  const replyIds = new Map(rows.filter((r) => r.sentAt).flatMap((r) => requestOf(r.ref).messages.filter((m) => m.direction === 'in').map((m) => [r.ref, { id: m.id, at: m.at, quote: quote[r.state] ?? null }] as const)))
+  return { now: Date.now(), approvedAt: config.mockHeld ? null : c.firstLettersApprovedAt, rows, search: mockPeopleSearchReport(c.legalName, c.city, c.region), seenAt: state.progressSeen?.[id] ?? null, own: id === MOCK_ME, replyIds }
+}
+
 async function mailboxOf(): Promise<MessageDetail[]> {
   const { p } = current()
   const c = p.customer

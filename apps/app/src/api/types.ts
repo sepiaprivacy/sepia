@@ -1,8 +1,8 @@
-import type { AccountDeleted, AuthorizationView, ComplaintPacket, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, FirstLetters, Household, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, SessionRow, SharedView, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizationView, ComplaintPacket, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, ProgressReport, ProgressView, FirstLetters, Household, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, NotificationsInput, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, SessionRow, SharedView, Task, UpdateDetail } from '@sepia/contracts'
 import type { z } from 'zod'
 
 export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
-export type { AccountDeleted, ActivityItem, AuthorizationView, BillingStatus, FirstLetters, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, LetterPreview, Me, MessageDetail, MessageRow, OnboardingStep, RequestDetail, RequestRow, SessionRow, SharedView, Task, Totals } from '@sepia/contracts'
+export type { AccountDeleted, ActivityItem, AuthorizationView, BillingStatus, FirstLetters, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, LetterPreview, Me, MessageDetail, MessageRow, OnboardingStep, ProgressReport, ProgressView, ProofItem, RequestDetail, RequestRow, SessionRow, SharedView, Task, Totals, UpdateRow } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
 
@@ -56,7 +56,16 @@ export interface Api {
   /** One card with the message it is about, a page to open and what each answer does. */
   /** `profile`: look in this one (null: one's own) instead of the open one. */
   task(id: string, profile?: string | null): Promise<Task>
-  setNotifications(email: boolean): Promise<Me>
+  /** Only what is given is changed. */
+  setNotifications(input: NotificationsInput): Promise<Me>
+
+  // What was done, what came of it, and what the person was told about it.
+  progress(): Promise<ProgressView>
+  /** "Since you were last here" starts again from now. */
+  progressSeen(): Promise<void>
+  /** One message, as it was written. The login's own, whatever profile is open. */
+  update(id: string): Promise<UpdateDetail>
+  report(kind: ProgressReport['kind']): Promise<ProgressReport>
   sessions(): Promise<SessionRow[]>
   signOutEverywhere(): Promise<{ ok: true; ended: number }>
 

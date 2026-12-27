@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
-import type { Dashboard } from '@sepia/contracts'
+import type { Dashboard, ProgressReport } from '@sepia/contracts'
 import { config, familiesEnabled } from '../lib/config'
 import { NATIVE } from '../lib/platform'
 import { useOutbox } from '../lib/undo'
@@ -24,6 +24,10 @@ export const queryKeys = {
   task: (id: string) => ['task', id] as const,
   /** The login's own devices: per user. */
   sessions: ['sessions'] as const,
+  progress: ['progress'] as const,
+  report: (kind: string) => ['report', kind] as const,
+  /** One message to the login: per user. */
+  update: (id: string) => ['update', id] as const,
 }
 
 /** Product updates (opt-in email). Signed-in cloud/dev only; never per profile. */
@@ -32,7 +36,7 @@ export function useMarketingConsent(enabled = true) {
 }
 
 /** Query keys that belong to the active profile (cleared when you switch profiles). */
-export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'letter-preview', 'request', 'people-search', 'people-search-hints', 'billing', 'authorization', 'first-letters', 'messages', 'message', 'task'])
+export const PROFILE_SCOPED = new Set(['me', 'dashboard', 'letter-preview', 'request', 'people-search', 'people-search-hints', 'billing', 'authorization', 'first-letters', 'messages', 'message', 'task', 'progress', 'report'])
 
 export function useMe(enabled = true) {
   return useQuery({ queryKey: queryKeys.me, queryFn: () => api.me(), enabled })
@@ -94,6 +98,17 @@ export function useMessages() {
 
 export function useMessage(id: string) {
   return useQuery({ queryKey: queryKeys.message(id), queryFn: () => api.message(id), enabled: !!id })
+}
+
+/** The progress page: counted by the server at this moment, by the functions the emails are written with. */
+export function useProgress(enabled = true) {
+  return useQuery({ queryKey: queryKeys.progress, queryFn: () => api.progress(), enabled, refetchInterval: config.refreshMs, refetchIntervalInBackground: false })
+}
+export function useUpdate(id: string) {
+  return useQuery({ queryKey: queryKeys.update(id), queryFn: () => api.update(id), enabled: !!id, staleTime: Infinity })
+}
+export function useReport(kind: ProgressReport['kind'], enabled = true) {
+  return useQuery({ queryKey: queryKeys.report(kind), queryFn: () => api.report(kind), enabled, retry: false })
 }
 
 /** On a phone a card opens at once with what the dashboard already holds of it, which is all of it, and is then checked. */

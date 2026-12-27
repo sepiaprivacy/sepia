@@ -10,7 +10,7 @@
 // Not until the session runs out: a session lasts a week without use, and the card a customer must answer ("Is this
 // you?", a broker's reply) often comes weeks after they last opened the app. This is the only way they hear of it.
 
-import { PUSH_CHANNEL } from '@sepia/contracts'
+import { PUSH_CHANNEL, PUSH_RESULT_TEXT } from '@sepia/contracts'
 import type { AppStore } from '@sepia/db'
 import type { Logger } from './log.ts'
 
@@ -22,7 +22,7 @@ export const PUSH_TEXT = {
   title: 'Sepia Privacy',
   own: 'Something in your account needs you.',
   other: 'Something needs you for someone you manage.',
-  result: 'There is a result to see.',
+  result: PUSH_RESULT_TEXT,
   /** Discreet mode, for people who turned alerts on all the same. */
   discreet: 'You have an update.',
   operator: 'Sepia cannot send email. Look at the server.',

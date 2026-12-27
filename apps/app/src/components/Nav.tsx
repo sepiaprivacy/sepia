@@ -18,7 +18,7 @@ import { Text } from './Text'
 const TABS = [
   { href: '/home', label: 'Home' },
   { href: '/requests', label: 'Requests' },
-  { href: '/activity', label: 'Activity' },
+  { href: '/progress', label: 'Progress' },
   { href: '/settings', label: 'Settings' },
 ] as const
 type Href = (typeof TABS)[number]['href']
@@ -26,7 +26,7 @@ type Href = (typeof TABS)[number]['href']
 /** Which tab a page belongs to: its own, or the one that leads to it. */
 export function tabFor(path: string): Href {
   if (path.startsWith('/request')) return '/requests'
-  if (path.startsWith('/activity')) return '/activity'
+  if (/^\/(progress|activity|update|report)/.test(path)) return '/progress'
   if (/^\/(home|task|people-search|mailbox|message)/.test(path)) return '/home'
   return '/settings'
 }

@@ -163,9 +163,8 @@ export function approveTitle(first: string | null, dependent: string | null, hel
   return dependent ? `Ready to send ${dependent}'s first letters?` : `${first ? `${first}, ready` : 'Ready'} to send the first letters?`
 }
 
-/** What the email about progress is, in Settings. An account that only has the audit gets one kind of it. */
-export const progressEmails = (auditOnly: boolean): string =>
-  `${auditOnly ? 'When your audit has a question for you, at most once in 30 days.' : 'When something needs you (at most one a day), when the first broker confirms a deletion, and a weekly summary if anything changed. Counts only, never a broker’s reply or a listing.'} Email about the security of your account (a new sign-in, a download of your data) cannot be turned off.`
+/** What the updates are for an account that only has the audit, in Settings. */
+export const auditEmails = 'With the free audit you get the result, and after that at most one email in 30 days, when it has a question for you. The rest starts with the first letter.'
 
 /** On Home, when the code from sign-up gave nothing. `why`: the server's words, which already say what to do. */
 export const codeFailed = (why: string): string => why.replace(/^That code does not work\./, 'Your code did not work.')

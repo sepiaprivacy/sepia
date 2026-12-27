@@ -1598,6 +1598,8 @@ export const APP_ROUTES = {
 export const PUSH_CHANNEL = 'default'
 /** Android: results (a first deletion, a page gone). Used only for people who turned these on, in an app that made the channel. */
 export const PUSH_RESULTS_CHANNEL = 'results'
+/** The one sentence a result alert shows. It carries nothing else, so the app knows by it that a tap leads to the progress page. */
+export const PUSH_RESULT_TEXT = 'There is a result to see.'
 
 /**
  * Pages a phone opens in the installed app when their web address is tapped (universal links, App Links). The rest stay
@@ -1605,4 +1607,4 @@ export const PUSH_RESULTS_CHANNEL = 'results'
  * opened by somebody without the app. deploy/Caddyfile and apps/app/app.json repeat this list
  * (test/app-links.test.ts).
  */
-export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/people', '/authorization'] as const
+export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/progress', '/update/', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/people', '/authorization'] as const

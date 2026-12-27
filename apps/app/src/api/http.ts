@@ -1,6 +1,6 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, ROUTES, type AccountDeleted, type AuthorizationView, type ComplaintPacket, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type MessageDetail, type MessageRow, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type SessionRow, type SharedView, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, PROGRESS_ROUTES, ROUTES, type AccountDeleted, type AuthorizationView, type ComplaintPacket, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type MessageDetail, type MessageRow, type PeopleSearchReport, type ProgressReport, type ProgressView, type RequestDetail, type SearchHintsInput, type SessionRow, type SharedView, type Task, type UpdateDetail } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
 import { appHeaders, setOutdated } from '../lib/version'
@@ -10,7 +10,7 @@ import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '..
 import { getActiveProfile } from './profile'
 import { ApiError, type Api, type ExportResult } from './types'
 
-const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES, ...PROFILE_ROUTES } as const
+const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES, ...PROFILE_ROUTES, ...PROGRESS_ROUTES } as const
 type RouteName = keyof typeof ALL_ROUTES
 /** Routes that act on the signed-in user, not the active profile: they never carry X-Sepia-Profile. */
 const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), ...Object.keys(MARKETING_ROUTES), 'deleteAccount', 'purgeDependent', 'restoreDependent', 'shareView', 'sharedView', 'sharedStop', 'sharedStart', 'notifications', 'sessions', 'signOutEverywhere', 'pushToken', 'removePushToken'])
@@ -192,7 +192,11 @@ export const httpApi: Api = {
   messages: () => call<MessageRow[]>('messages'),
   message: (id) => call<MessageDetail>('message', { params: { id } }),
   task: (id, profile) => call<Task>('task', { params: { id }, profile }),
-  setNotifications: (email) => call<Me>('notifications', { body: { email } }),
+  setNotifications: (input) => call<Me>('notifications', { body: input }),
+  progress: () => call<ProgressView>('progress'),
+  progressSeen: () => call<void>('progressSeen'),
+  update: (id) => call<UpdateDetail>('update', { params: { id } }),
+  report: (kind) => call<ProgressReport>('report', { params: { kind } }),
   sessions: () => call<SessionRow[]>('sessions'),
   signOutEverywhere: () => call<{ ok: true; ended: number }>('signOutEverywhere'),
 

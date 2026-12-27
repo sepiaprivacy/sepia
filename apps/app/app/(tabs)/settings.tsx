@@ -24,7 +24,7 @@ import { haptics } from '../../src/lib/haptics'
 import { NATIVE } from '../../src/lib/platform'
 import { disablePush, enablePush, pushAvailable, pushStatus } from '../../src/lib/push'
 import { kv } from '../../src/lib/storage'
-import { agentStanding, AUDIT_ONLY_NOTE, householdLine, progressEmails } from '../../src/lib/words'
+import { agentStanding, AUDIT_ONLY_NOTE, auditEmails, householdLine } from '../../src/lib/words'
 import { placeFor } from '../../src/onboarding/places'
 import { clearAllOnboarding } from '../../src/onboarding/state'
 import { DetailsForm } from '../../src/profile/DetailsForm'
@@ -33,6 +33,7 @@ import { memberFirstName, useProfile } from '../../src/profile/ProfileProvider'
 import { ViewingBanner } from '../../src/profile/ProfileSwitcher'
 import { useTheme, type SchemePref } from '../../src/theme/ThemeProvider'
 import { space } from '../../src/theme/tokens'
+import { DiscreetChoice, MailTrouble, PaceChoices, useChoices } from '../../src/updates/Choices'
 
 export default function Settings() {
   const { c, pref, setPref } = useTheme()
@@ -205,16 +206,21 @@ export default function Settings() {
         </Section>
       ) : null}
 
-      <Section title="Email and alerts">
+      {hosted && !viewingName ? (
+        <Section title="Updates" note={standing.noPlan && !sent ? auditEmails : 'How often Sepia writes to you about the work. Every message is kept on the Progress page, whatever you choose.'}>
+          <MailTrouble />
+          <PaceChoices />
+          <View style={{ borderTopWidth: 1, borderTopColor: c.line }}>
+            <DiscreetChoice last />
+          </View>
+        </Section>
+      ) : null}
+
+      <Section title={hosted && !viewingName ? 'Alerts and news' : 'Email and alerts'}>
         <Rows>
-          {hosted && !viewingName ? (
-            <>
-              <EmailNotices />
-              <ProductUpdates />
-            </>
-          ) : null}
-          {hosted && viewingName ? <Row label="Email" detail={`What needs you for ${viewingName} is emailed to you, with your own. Change it on your own profile.`} last={!alerts} /> : null}
-          {!hosted ? <Row label="No email from Sepia" detail="You run Sepia yourself, so it sends you nothing. What needs you appears on the dashboard." last={!alerts} /> : null}
+          {hosted && !viewingName ? <ProductUpdates /> : null}
+          {hosted && viewingName ? <Row label="Email" detail={`What happens for ${viewingName} is part of your own updates. Change how often on your own profile.`} last={!alerts} /> : null}
+          {!hosted ? <Row label="No email from Sepia" detail="You run Sepia yourself, so it sends you nothing. What needs you appears on the dashboard, and every message is on the Progress page." last={!alerts} /> : null}
           {alerts ? <PhoneAlerts /> : null}
         </Rows>
       </Section>
@@ -326,43 +332,46 @@ function PhoneAlerts() {
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ['push-status'] }),
   })
+  const { now, set } = useChoices()
   const on = status.data === 'on'
   const blocked = status.data === 'blocked'
+  const kinds = now?.push
   return (
     <Row
       label="Alerts on this phone"
-      detail={blocked ? 'Blocked in your phone’s settings. Email still reaches you.' : 'A short alert when something needs you. It never shows names, brokers or listings.'}
+      detail={blocked ? 'Blocked in your phone’s settings. Email still reaches you.' : 'Between 9:00 and 20:00, at most one a day of each kind. An alert never shows names, brokers or listings.'}
       trailing={blocked ? undefined : <Toggle value={on} disabled={status.isPending || change.isPending} onChange={(v) => change.mutate(v)} label={on ? 'Turn off alerts on this phone' : 'Turn on alerts on this phone'} />}
       last
     >
       {blocked ? <Button label="Open phone settings" size="sm" variant="secondary" onPress={() => void Linking.openSettings()} style={{ alignSelf: 'flex-start' }} /> : null}
+      {on && kinds ? (
+        <View style={{ gap: space.md }}>
+          <Kind label="When something needs you" text="Something in your account needs you." on={kinds.needsYou} onChange={(needsYou) => set.mutate({ push: { needsYou } })} />
+          <Kind label="When there is a result" text="There is a result to see." on={kinds.results} onChange={(results) => set.mutate({ push: { results } })} />
+          {now?.discreet ? (
+            <Text variant="caption" tone="muted">
+              Discreet emails are on, so an alert says only: “You have an update.”
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
       {failed ? <Notice tone="warn">Alerts are allowed, but this phone could not be registered. Try again later. Email still reaches you.</Notice> : null}
     </Row>
   )
 }
 
-/** Email about your own account: what needs you, the first deletion, a weekly summary. On unless turned off. */
-function EmailNotices() {
-  const qc = useQueryClient()
-  const me = useMe()
-  const dash = useDashboard()
-  const { noPlan } = useStanding()
-  const set = useMutation({
-    mutationFn: (on: boolean) => api.setNotifications(on),
-    onSuccess: (next) => {
-      qc.setQueryData(queryKeys.me, next)
-      haptics.success()
-    },
-  })
-  const on = set.isPending ? !!set.variables : (me.data?.notifications?.email ?? true)
+/** One kind of alert, with the exact words it shows. The choice is the login's, for every phone it is on. */
+function Kind({ label, text, on, onChange }: { label: string; text: string; on: boolean; onChange: (v: boolean) => void }) {
   return (
-    <Row
-      label="Email about your progress"
-      detail={progressEmails(noPlan && !dash.data?.totals.contacted)}
-      trailing={<Toggle value={on} disabled={set.isPending} onChange={(v) => set.mutate(v)} label={on ? 'Turn off email about your progress' : 'Turn on email about your progress'} />}
-    >
-      {set.error ? <Failed error={set.error} /> : null}
-    </Row>
+    <View style={{ flexDirection: 'row', gap: space.lg, alignItems: 'flex-start' }}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text variant="callout">{label}</Text>
+        <Text variant="caption" tone="muted">
+          “{text}”
+        </Text>
+      </View>
+      <Toggle value={on} onChange={onChange} label={`${label}: ${on ? 'on' : 'off'}`} />
+    </View>
   )
 }
 

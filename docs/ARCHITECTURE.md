@@ -139,8 +139,8 @@ works best per broker is not chosen from this data yet.
    broker. Volume: one renewed request per broker per period, counted against `LETTERS_PER_DAY`, plus up to two
    chasers for each one that stays unanswered. For a customer with 680 emailed brokers that is 680 letters a year
    if every broker answers and about 2,000 in the worst case (none does).
-6. **Dashboard:** progress, every request with its timeline and evidence, the agent's activity feed, and the rare
-   "Needs you" card.
+6. **Dashboard:** every request with its timeline and evidence, a progress page with proof, dates and every message to the person,
+   the log of every step, and the rare "Needs you" card.
 
 ### 4a. How a request ends
 

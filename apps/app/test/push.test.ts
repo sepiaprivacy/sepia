@@ -48,7 +48,7 @@ vi.mock('../src/lib/config', () => ({ config: { mock: false } }))
 // The token is remembered on the device so sign-out can remove it; the device's storage is replaced too.
 vi.mock('../src/lib/storage', () => ({ kv: { get: async (k: string) => state.kept.get(k) ?? null, set: async (k: string, v: unknown) => void state.kept.set(k, v), remove: async (k: string) => void state.kept.delete(k) } }))
 
-import { PUSH_CHANNEL } from '@sepia/contracts'
+import { PUSH_CHANNEL, PUSH_RESULTS_CHANNEL } from '@sepia/contracts'
 import { alertPath, disablePush, enablePush, pushAvailable, pushStatus, registerPushIfGranted } from '../src/lib/push'
 
 beforeEach(() => {
@@ -122,12 +122,12 @@ describe('alerts on Android', () => {
   it('have their channel before the question is asked, and again at every registration', async () => {
     state.permission = 'denied'
     await enablePush()
-    expect(state.channels).toEqual([PUSH_CHANNEL])
+    expect(state.channels).toEqual([PUSH_CHANNEL, PUSH_RESULTS_CHANNEL])
     state.permission = 'granted'
     await enablePush()
     state.channels = []
     await registerPushIfGranted()
-    expect(state.channels).toEqual([PUSH_CHANNEL])
+    expect(state.channels).toEqual([PUSH_CHANNEL, PUSH_RESULTS_CHANNEL])
   })
 })
 
@@ -159,6 +159,8 @@ describe('the page an alert opens', () => {
   it('is the card, else the request, else the start', () => {
     expect(alertPath({ taskId: 'a1b2-c3', ref: 'req-1a2b3c4d' })).toBe('/task/a1b2-c3')
     expect(alertPath({ taskId: null, ref: 'req-1a2b3c4d' })).toBe('/request/req-1a2b3c4d')
+    expect(alertPath(undefined, 'There is a result to see.')).toBe('/progress')
+    expect(alertPath({}, 'Something in your account needs you.')).toBe('/')
     expect(alertPath(undefined)).toBe('/')
   })
 

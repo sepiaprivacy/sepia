@@ -166,10 +166,10 @@ that need it.
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser
 - `apps/api`: `pnpm --filter @sepia/api updates preview <email|id> [--at TIME] | render <email|id> <folder> | samples <folder>|--mailpit | status`
   (operator only, a dry run: what one account would get now and why not, every message its numbers can fill, every
-  message with made-up numbers; docs/customer-updates.md)
+  email there is with made-up numbers and people; docs/customer-updates.md)
 - `apps/api`: email to customers. Updates about the work (`src/notices.ts` decides, `notice-facts.ts` counts,
-  `notice-words.ts` writes, `notice-email.ts` lays out; job `updates-tick`, every 10 minutes) and account email (signing in,
-  security, plans: `accountMail` in `notice-email.ts`) go from `NOTIFY_DOMAIN` through the same `MailDriver`. Only these may
+  `notice-words.ts` writes, `notice-email.ts` lays out, `notice-picture.ts` draws; job `updates-tick`, every 10 minutes) and account email (signing in,
+  security, plans: words in `account-words.ts`, `accountMail` in `notice-email.ts`) go from `NOTIFY_DOMAIN` through the same `MailDriver`. Only these may
   carry HTML: a letter to a broker is plain text, and the drivers refuse anything else. The daily `account-tick` job
   deletes dependents removed 30 days ago and sweeps rows left under deleted profiles
 - `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @sepia/app web` / `ios` / `android`; `expo export -p web` builds the static web app

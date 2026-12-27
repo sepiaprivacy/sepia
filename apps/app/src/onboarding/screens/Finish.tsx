@@ -21,6 +21,7 @@ import { enablePush, pushAvailable } from '../../lib/push'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { radius, space } from '../../theme/tokens'
 import { ChoiceMark, Cta, Fact, Facts, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
+import { DiscreetChoice, PaceChoices } from '../../updates/Choices'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -103,8 +104,8 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
           {selfMode
             ? 'You run Sepia yourself, so it does not email you. Open the dashboard to see what needs you.'
             : emailOnly
-              ? 'I email you when something needs you, when the first broker confirms a deletion, and once a week if anything changed. You can turn that off in Settings.'
-              : 'I email you when something needs you and once a week if anything changed. This phone can also show a short alert. You can turn either off in Settings.'}
+              ? 'I email you what was done, what came of it and what needs you. Choose how often. You can change it in Settings at any time.'
+              : 'I email you what was done, what came of it and what needs you. This phone can also show a short alert. You can change both in Settings at any time.'}
         </Lead>
       </View>
       {emailOnly ? null : (
@@ -115,6 +116,8 @@ export function NotificationsScreen({ ctl }: { ctl: OnboardingController }) {
           </Text>
         </View>
       )}
+      {selfMode ? null : <PaceChoices setup />}
+      {selfMode ? null : <DiscreetChoice last />}
       {failed ? (
         <Notice tone="warn">
           Notifications are allowed, but this phone could not be registered. Try again, or carry on: email still reaches you.

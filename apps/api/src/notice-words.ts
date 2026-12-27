@@ -438,7 +438,7 @@ export function ninetyDays(s: Scene, monthly = false): UpdateMessage {
   const none = !span.deleted && !st.pagesGone
   const next = s.dates[0]
   const day = (text: string, n: number, was = 0): UpdateLine => ({ n, was, text })
-  return message('ninety_days', 'Your first 90 days', ['90 days.', none ? 'No deletion confirmed yet.' : 'Here is all of it.'], none ? 'That is not what we want to write.' : 'Every number below opens the letters and replies behind it.', {
+  return message('ninety_days', 'Your first 90 days', ['90 days.', none ? 'No deletion confirmed yet.' : 'Here is all of it.'], none ? 'That is not what we want to write.' : 'Every number has the letters and replies behind it in your account.', {
     paragraphs: [
       ...(none ? [`${st.written} were asked, ${st.answered} answered.${next ? ` The next ${plural(next.count, 'answer')} ${next.count === 1 ? 'is' : 'are'} due by ${dayName(next.day, s.today)}.` : ''}`] : []),
       ...(st.waiting && last ? [`${plural(st.waiting, 'answer')} ${st.waiting === 1 ? 'is' : 'are'} still due, the last by ${dayName(last.day, s.today)}.`] : []),

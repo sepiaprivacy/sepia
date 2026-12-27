@@ -792,7 +792,7 @@ describe('an access code and held letters, in the app', () => {
   })
 
   it('explains on Home, and nowhere else, that letters have not started', () => {
-    const says = ['apps/app/app/(tabs)/home.tsx', 'apps/app/app/(tabs)/requests.tsx', 'apps/app/app/(tabs)/activity.tsx', 'apps/app/app/(tabs)/settings.tsx', 'apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/onboarding/screens/FirstLetters.tsx'].filter((path) => /lettersHeld\(/.test(read(path)))
+    const says = ['apps/app/app/(tabs)/home.tsx', 'apps/app/app/(tabs)/requests.tsx', 'apps/app/app/(tabs)/progress.tsx', 'apps/app/app/activity.tsx', 'apps/app/app/(tabs)/settings.tsx', 'apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/onboarding/screens/FirstLetters.tsx'].filter((path) => /lettersHeld\(/.test(read(path)))
     expect(says).toEqual(['apps/app/app/(tabs)/home.tsx'])
   })
 })

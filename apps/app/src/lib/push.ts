@@ -2,7 +2,7 @@ import { Platform } from 'react-native'
 import * as Device from 'expo-device'
 import * as Notifications from 'expo-notifications'
 import Constants from 'expo-constants'
-import { PUSH_CHANNEL } from '@sepia/contracts'
+import { PUSH_CHANNEL, PUSH_RESULT_TEXT, PUSH_RESULTS_CHANNEL } from '@sepia/contracts'
 import { api } from '../api/client'
 import { config } from './config'
 import { kv } from './storage'
@@ -64,12 +64,13 @@ export async function enablePush(): Promise<PushResult> {
 }
 
 /**
- * Android files every alert under a channel, which people find by its name in the phone's settings. The API names this one
+ * Android files every alert under a channel, which people find by its name in the phone's settings. The API names one of these
  * (apps/api/src/push.ts); without it an alert lands under "Miscellaneous". Making it again changes nothing.
  */
 async function makeChannel(): Promise<void> {
   if (Platform.OS !== 'android') return
   await Notifications.setNotificationChannelAsync(PUSH_CHANNEL, { name: 'Something needs you', importance: Notifications.AndroidImportance.DEFAULT })
+  await Notifications.setNotificationChannelAsync(PUSH_RESULTS_CHANNEL, { name: 'Results', importance: Notifications.AndroidImportance.DEFAULT })
 }
 
 /** Get this phone's token and hand it to the API, for whoever is signed in now. Returns false when either step fails. */
@@ -113,11 +114,12 @@ export async function forgetPush(): Promise<void> {
 }
 
 /** The page an alert is about. Its data came through three companies' servers, so only an id of the usual form is used. */
-export function alertPath(data: Record<string, unknown> | null | undefined): string {
+export function alertPath(data: Record<string, unknown> | null | undefined, body?: string | null): string {
   const id = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}$/.test(v)
   if (id(data?.taskId)) return `/task/${data!.taskId}`
   if (id(data?.ref)) return `/request/${data!.ref}`
-  return '/'
+  // A result is told in one fixed sentence and carries nothing: what there is to see is on the progress page.
+  return body === PUSH_RESULT_TEXT ? '/progress' : '/'
 }
 
 /** Show "Needs you" alerts while the app is open, too. */

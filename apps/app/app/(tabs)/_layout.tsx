@@ -13,7 +13,7 @@ export default function TabsLayout() {
     <Tabs tabBar={(p) => (wide ? null : <TabBar state={p.state} emitter={p.emitter} navigateToTab={p.navigateToTab} />)} screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: c.bg } }}>
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
       <Tabs.Screen name="requests" options={{ title: 'Requests' }} />
-      <Tabs.Screen name="activity" options={{ title: 'Activity' }} />
+      <Tabs.Screen name="progress" options={{ title: 'Progress' }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings' }} />
     </Tabs>
   )

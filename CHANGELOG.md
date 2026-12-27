@@ -18,7 +18,12 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   shows what an account would get. New optional setting: `POSTMARK_UPDATES_STREAM`. The database gets two tables and one column by itself.
 - **Room for sign-in links in the email plan.** With `MAIL_PLAN_PER_MONTH` set, progress email waits from four fifths of the plan and
   letters to brokers are held from nine tenths. Both go on by themselves next month, or when the number is raised.
-- Every email to a customer has one look now, sign-in links and plan notices included, with new and more discreet subjects. An alert on
+- **A Progress page in the app**, in the place of Activity: the list as a drawing that empties, what is new since the last visit, proof that
+  can be opened, the dates ahead, what did not work, every message, and reports after 90 days and a year to keep as a PDF. In Settings
+  and at the end of setup people choose how often you write. Also when you run Sepia yourself. The log of every step is at `/activity`.
+- Every email to a customer has one look now, the site's, sign-in links and plan notices included: light and dark, with the person's own list
+  drawn inside the message and nothing loaded from anywhere. The API has a new dependency for that, `sharp`; it comes with the
+  image. New and more discreet subjects. An alert on
   the phone waits ten minutes for more cards to join it, comes between 9:00 and 20:00, and at most once a day. A deleted account
   gets one last email.
 - **One plan, and people added to it**, for a service you host for others. There is no separate Family plan any more: the plan covers 1

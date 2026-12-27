@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../src/api/types'
-import { agentLine, agentStanding, approveTitle, listingsNote, optOutNext, progressEmails, queuedLine } from '../src/lib/words'
+import { agentLine, agentStanding, approveTitle, auditEmails, listingsNote, optOutNext, queuedLine } from '../src/lib/words'
 
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
@@ -53,9 +53,8 @@ describe('sentences about what comes next', () => {
     expect(approveTitle('Casey', 'Rosa', true)).toBe('Approve Rosa\'s first letters?')
   })
   it('the free audit is told which email it really gets', () => {
-    expect(progressEmails(true)).toMatch(/^When your audit has a question for you, at most once in 30 days\./)
-    expect(progressEmails(true)).not.toMatch(/weekly/)
-    expect(progressEmails(false)).toMatch(/at most one a day.*weekly summary/)
+    expect(auditEmails).toMatch(/at most one email in 30 days/)
+    expect(auditEmails).not.toMatch(/week|day two|every/)
   })
 })
 

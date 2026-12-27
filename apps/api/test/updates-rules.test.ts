@@ -296,7 +296,7 @@ describe('how it leaves', () => {
     // A line that is empty stays empty as more go.
     const later = drawing({ ...marks, struck: 200, gone: 91 })
     expect(d.rows.every((x, i) => x !== 'gone' || later.rows[i] === 'gone')).toBe(true)
-    expect(marksText(marks)).toBe('300 still to write to, 250 written to, 41 say they deleted you, 91 ended another way or stuck, 2 of 5 pages gone')
+    expect(marksText(marks)).toBe('300 still to write to, 250 written to and still open, 41 say they deleted you, 91 ended another way or stuck, 2 of 5 pages gone')
     // The largest list there is still fits: Gmail cuts a message at about 102 KB.
     expect(Buffer.byteLength(renderUpdate({ ...m, marks: { ...marks, struck: 700 }, before: { ...marks, open: 1100 } }, o).html)).toBeLessThan(90_000)
   })
