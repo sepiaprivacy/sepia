@@ -2,12 +2,14 @@ import { useEffect } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 import type { Group } from '@sepia/contracts'
 import { usePeopleSearch, type PeopleSearchSiteRow } from '../../api'
+import { useBilling } from '../../billing/useBilling'
 import { Text } from '../../components/Text'
-import { Dot, Notice } from '../../components/ui'
+import { Dot, Notice, PulseDot } from '../../components/ui'
 import { haptics } from '../../lib/haptics'
-import { useTheme } from '../../theme/ThemeProvider'
+import { NATIVE } from '../../lib/platform'
+import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
-import { Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -27,6 +29,10 @@ const STATUS: Record<PeopleSearchSiteRow['status'], { label: string; group: Grou
  */
 export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingController; onAuditOnly: () => void; scanError: string | null }) {
   const { c } = useTheme()
+  const { large } = useLayout()
+  const billing = useBilling()
+  // This app can neither sell a plan nor take a code, and there is none yet: removal cannot be had here, so it is not offered.
+  const noOffer = billing.shut && billing.status?.removal === false
   const who = useWho(ctl.data.legalName)
   const q = usePeopleSearch()
   const d = q.data
@@ -38,34 +44,46 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
     if (done) haptics.success()
   }, [done])
 
-  const text = !d?.scan
-    ? `Searching for ${who.dep ? who.first : 'you'}.`
+  const [text, quiet] = !d?.scan
+    ? ['Searching', `for ${who.dep ? who.first : 'you'}.`]
     : running
-      ? `Searching ${d.scan.sitesTotal} sites.`
+      ? ['Searching', `${d.scan.sitesTotal} people-search sites.`]
       : hits
-        ? `${who.dep ? who.first : 'You'} may be listed on ${hits} people-search ${hits === 1 ? 'site' : 'sites'}.`
-        : 'No clear listing on the sites we could read.'
+        ? [`${who.dep ? who.first : 'You'} may be listed`, `on ${hits} people-search ${hits === 1 ? 'site' : 'sites'}.`]
+        : ['No clear listing', 'on the sites we could read.']
+  const words = { mine: ctl.data.legalName }
 
   return (
     <Step
+      // While it searches, a lens; then the number of sites that came out of it. Both are made of the name that was searched.
+      scene={done && hits ? { kind: 'large', lines: [String(hits)], words } : { kind: 'shape', shape: 'lens', words }}
+      // Beside the big number, what that number is.
+      read={
+        !d?.scan
+          ? undefined
+          : done && hits
+            ? { label: `Sites that may list ${who.dep ? who.first : 'you'}`, value: `${String(hits)} of ${String(searched.length)}`, state: 'Audit done', quiet: true }
+            : { label: 'Sites in this search', value: String(d.scan.sitesTotal), state: running ? 'Searching' : 'Audit done' }
+      }
       footer={
         ctl.auditOnly ? (
           <Cta label="Open the full report" onPress={onAuditOnly} />
+        ) : noOffer ? (
+          <Cta label="Open my dashboard" onPress={onAuditOnly} />
         ) : (
-          <>
+          <Pair>
             <Cta label={hits ? 'Have Sepia remove them' : 'Set up removal'} onPress={ctl.next} />
             <SecondaryCta label="Keep the free audit for now" onPress={onAuditOnly} />
-          </>
+          </Pair>
         )
       }
     >
-      <Guide pose={done ? (hits ? 'shocked' : 'neutral') : 'thinking'} />
-      <View style={{ gap: space.md }}>
-        <Headline text={text} />
+      <Opening>
+        <Headline small text={text!} quiet={quiet} />
         <Lead>
           These are sites that publish people’s names, addresses and relatives. The free audit searches the ones Sepia can search with plain code{d?.scan ? ` (${d.scan.sitesTotal} today)` : ''}. It is not every such site, and not being found does not prove {who.dep ? `${who.first} is` : 'you are'} not listed.
         </Lead>
-      </View>
+      </Opening>
 
       {scanError ? <Notice tone="warn">{scanError}</Notice> : null}
       {q.error && !d ? <Notice tone="warn">The results could not be loaded. You can carry on and look at them on your dashboard.</Notice> : null}
@@ -73,7 +91,7 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
       <View accessibilityLiveRegion="polite" aria-live="polite" style={searched.length ? { borderBottomWidth: 1, borderBottomColor: c.line } : undefined}>
         {!d?.scan ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }} role="progressbar" accessibilityLabel="Starting the search">
-            <ActivityIndicator color={c.brand} />
+            {NATIVE ? <PulseDot /> : <ActivityIndicator color={c.brand} />}
             <Text tone="muted">Starting the search…</Text>
           </View>
         ) : null}
@@ -82,8 +100,9 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
           return (
             <Reveal key={s.siteId} delay={0}>
               <View style={{ paddingVertical: space.md, borderTopWidth: 1, borderTopColor: c.line, gap: 2 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md }}>
-                  <Text style={{ flexShrink: 1, fontWeight: '500' }}>{s.name}</Text>
+                <View style={large ? { gap: 2 } : { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md }}>
+                  {/* A site's name is often one long word. At the largest text it takes a line of its own, and shrinks before it breaks. */}
+                  <Text style={{ flexShrink: 1, fontWeight: '500' }} {...(large ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.5 } : null)}>{s.name}</Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
                     {st.group ? <Dot group={st.group} size={6} /> : null}
                     <Text variant="micro" tone={s.status === 'found' || s.status === 'possible' ? 'ink' : 'muted'}>
@@ -108,7 +127,9 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
         {ctl.auditOnly
           ? 'You do not have to wait: results keep arriving in the report. Nothing is sent to these sites but the search itself.'
           : done
-            ? 'Your dashboard has a screenshot of up to 3 listings per site. Removal also writes to the data brokers on the official registries, which do not show up in a search like this.'
+            ? noOffer
+              ? 'Your dashboard has a screenshot of up to 3 listings per site.'
+              : 'Your dashboard has a screenshot of up to 3 listings per site. Removal also writes to the data brokers on the official registries, which do not show up in a search like this.'
             : 'You do not have to wait: results keep arriving on your dashboard.'}
       </Text>
     </Step>

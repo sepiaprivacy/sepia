@@ -23,7 +23,7 @@ variable "mail_domain" {
 # ── Lightsail ─────────────────────────────────────────────────────────────────────────────────────
 
 variable "instance_bundle_id" {
-  description = "Lightsail plan. small_3_0 = 2 GB RAM, 2 vCPU, 60 GB SSD, 3 TB transfer, public IPv4. Upgrade: medium_3_0 (4 GB). List: aws lightsail get-bundles."
+  description = "Lightsail plan. small_3_0 = 2 GB RAM, 2 vCPU, 60 GB SSD, 3 TB transfer, public IPv4. Upgrade: medium_3_0 (4 GB). List, with AWS's prices: aws lightsail get-bundles."
   type        = string
   default     = "small_3_0"
 }

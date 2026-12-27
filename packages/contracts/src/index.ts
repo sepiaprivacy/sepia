@@ -3,7 +3,7 @@
 // packages depend on them.
 
 import { z } from 'zod'
-import { validBirthDate, type Channel, type JurisdictionId, type Profile, type ReplyKind, type Request, type RequestState } from '@sepia/core'
+import { FAMILY_PEOPLE, MAX_PEOPLE, validBirthDate, type Channel, type JurisdictionId, type Profile, type ReplyKind, type Request, type RequestState } from '@sepia/core'
 
 // ───────────────────────────── Runtime modes ─────────────────────────────
 
@@ -75,7 +75,7 @@ export interface Me {
     stoppedByPersonAt?: number | null
   } | null
   /** The signed-in login's own choice (never a dependent's): email about things that need them and progress. */
-  notifications?: { email: boolean }
+  notifications?: NotificationChoices
 }
 
 /**
@@ -189,8 +189,10 @@ export interface Dashboard {
     lastRunAt: number | null
     nextRunAt: number | null
     status: 'idle' | 'working' | 'paused'
-    /** The operator holds all outgoing letters, forms and opt-outs. They are queued and go out when the hold ends. */
+    /** No letter goes out right now, for anybody. They are queued and go out by themselves. */
     held: boolean
+    /** Set while `held` is about letters alone (the month's email plan). Otherwise the operator holds forms and opt-outs too. */
+    lettersOnly?: boolean
   }
 }
 
@@ -309,6 +311,25 @@ export interface OutboundMail {
   text: string
   inReplyTo?: string
   references?: string[]
+  /**
+   * Email to our own customers only (no-reply@NOTIFY_DOMAIN). A letter to a broker is plain text: a driver refuses to
+   * send one that carries `html`, `inline`, `unsubscribeUrl` or `stream`.
+   */
+  html?: string
+  /** Pictures inside the message, shown with `cid:<contentId>`. Never loaded from a server, so opening reports nothing. */
+  inline?: InlineImage[]
+  /** Our one-click address (RFC 8058). The driver puts it in the List-Unsubscribe headers. */
+  unsubscribeUrl?: string
+  /** `updates`: progress email, kept on a stream of its own so a complaint about one never blocks a sign-in link. */
+  stream?: 'updates'
+}
+
+export interface InlineImage {
+  contentId: string
+  filename: string
+  contentType: 'image/png'
+  /** Base64. */
+  content: string
 }
 
 export interface InboundMail {
@@ -597,7 +618,7 @@ export interface AgentRunner {
 //
 // Registration comes first: in cloud/dev every customer route needs a signed-in user. A *profile* is one person
 // whose data we remove (legal name, emails, mailbox, requests). A *user* is a login. Every user owns one profile (their
-// own). A *household* groups profiles under one plan (Sepia Family: up to 4).
+// own). A *household* groups profiles under one plan, which covers as many people as it was bought for.
 //
 // Tenancy rules, enforced by the API on every request and covered by tests:
 // - A request acts on exactly one profile: the caller's own, or the one named in the `X-Sepia-Profile` header.
@@ -627,14 +648,26 @@ export interface HouseholdMember {
   totals: Pick<Totals, 'contacted' | 'removed' | 'waiting' | 'needsYou'> | null
   /** A dependent's relationship to the person who manages them (shown only to those who manage them). */
   relationship?: 'child' | 'managed_adult' | null
+  /**
+   * false: the owner's plan is on and covers fewer people than are set up, and this person is not one of them, so
+   * nothing new is sent for them. Told only to the person and to those who manage the household. Absent: covered, or
+   * there is no plan that could cover anybody.
+   */
+  covered?: false
 }
 
 export interface Household {
   id: string
   name: string
-  plan: 'free' | 'sepia' | 'family'
+  plan: 'free' | PaidPlan
+  /** How many people the owner's plan covers, the owner included. There can be more members than that after the plan was made smaller. */
   seats: number
   members: HouseholdMember[]
+  /**
+   * A place is free and somebody waits for one, but the plan has had its people and one replacement in the last 12 months
+   * already (`seat_year_limit`). The place opens to them a year after somebody left.
+   */
+  placeHeld?: true
   /**
    * Dependents removed from the household whose data is still held (owner and admins only). Each can be restored or
    * deleted for good; one left alone is deleted automatically at `deleteAt`.
@@ -837,7 +870,236 @@ export interface MessageDetail extends MessageRow {
   links: string[]
 }
 
-export const NotificationsInput = z.object({ email: z.boolean() })
+/**
+ * How often Sepia writes about the work (docs/customer-updates.md):
+ * `right`: mornings in the first two weeks when there is news, then weekly, then monthly after 90 days.
+ * `everything`: as it happens, at most three a day. `daily`: weekday mornings when there is news. `weekly`: always, on the
+ * same day. `needs_me`: only questions the person alone can answer.
+ * Email about signing in, security and the plan is not part of this and always comes.
+ */
+export const UPDATE_PACES = ['right', 'everything', 'daily', 'weekly', 'needs_me'] as const
+export type UpdatePace = (typeof UPDATE_PACES)[number]
+
+/** The login's own choices about being written to (never a dependent's: they have no login). */
+export interface NotificationChoices {
+  /** false: no email about the work at all. Every message is still kept in the app. */
+  email: boolean
+  /**
+   * false: updates about the work are not switched on for this login yet (CUSTOMER_UPDATES). Then only what needs the
+   * person is written, whatever pace is chosen, so an app offers no pace. Left out by an older API: they are on.
+   */
+  updates?: boolean
+  pace?: UpdatePace
+  /** Emails say only that there is something to read: neutral subject and sender, no logo, no numbers. Alerts are off. */
+  discreet?: boolean
+  /** Alerts on the phone, by kind. Whether this phone gets any is the phone's own registration. */
+  push?: { needsYou: boolean; results: boolean }
+  /** The IANA name in use, and whether the app reported it (`false`: worked out from the state or country). */
+  timeZone?: { name: string; known: boolean }
+  /** Our email does not reach the sign-in address any more. */
+  trouble?: { at: number; why: 'bounced' | 'complaint' } | null
+}
+
+/** Every field is optional: only what is sent is changed. `{ email }` alone is what older apps send. */
+export const NotificationsInput = z
+  .object({
+    email: z.boolean().optional(),
+    pace: z.enum(UPDATE_PACES).optional(),
+    discreet: z.boolean().optional(),
+    push: z.object({ needsYou: z.boolean().optional(), results: z.boolean().optional() }).optional(),
+    timeZone: z.string().max(64).optional(),
+  })
+  .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Nothing to change' })
+export type NotificationsInput = z.infer<typeof NotificationsInput>
+
+// ───────────────────────────── Progress: what was done, and what the person was told ─────────────────────────────
+//
+// GET /api/progress is the whole progress page of one profile: your own, or a dependent you manage. Every number is
+// counted from the database at that moment, by the same functions that write the emails, so the page and an email never
+// say two different things. `said`: who a result rests on. "company": they wrote it. "checked": Sepia read the page itself.
+
+export type UpdateKind =
+  | 'welcome' | 'half_way' | 'audit_ready' | 'day_one' | 'not_yet' | 'note' | 'first_answer' | 'first_deletion' | 'first_gone' | 'last_gone'
+  | 'needs_you' | 'week' | 'month' | 'ninety_days' | 'year' | 'ours' | 'late_answer'
+
+/** One counted line. `n` null: a sentence without a number in front. */
+export interface UpdateLine {
+  n: number | null
+  text: string
+  /** What `n` is part of: drawn as a line that fills up. */
+  of?: number
+  /** The same count on day one, beside `n` today. */
+  was?: number
+  /** A day, or what the line of a receipt is about. Stands in front of the text. */
+  label?: string
+}
+
+export interface UpdateSection {
+  title: string
+  lines: UpdateLine[]
+  /**
+   * How it is set, when it is more than a list. `receipt`: what went out, line by line with labels. `change`: two dated
+   * moments, before and after. `dates`: days somebody has to answer by. `figure`: the first line's number, set large.
+   */
+  look?: 'receipt' | 'change' | 'dates' | 'figure'
+}
+
+/**
+ * The page as a drawing: one mark for each company on the list. `open`: not written to yet. `struck`: written to, still
+ * waiting. `gone`: the company says it deleted the person. `faint`: ended or stuck in any other way; never drawn as gone.
+ * `pagesUp`, `pagesGone`: people-search pages that showed the person; gone only when Sepia read the page again itself.
+ */
+export interface PageMarks {
+  open: number
+  struck: number
+  /** Of `struck`: companies that said they deleted the person in an earlier round, and were asked again since. */
+  again?: number
+  gone: number
+  faint: number
+  pagesUp: number
+  pagesGone: number
+}
+
+/** A message as it was written. The email is this, laid out; discreet mode sends a neutral one instead. */
+export interface UpdateMessage {
+  kind: UpdateKind
+  subject: string
+  /** Two tones: ink, then grey. */
+  headline: [string, string]
+  /** The first sentence. With the subject and the headline it is all a locked phone shows, so it says nothing about the person. */
+  intro: string
+  sections: UpdateSection[]
+  paragraphs: string[]
+  /** `path`: a page of the app, opened after sign-in. */
+  button: { label: string; path: string } | null
+  /** Small print after the button. */
+  after?: string[]
+  /** It leads with questions only the person can answer: discreet mode says that much, and nothing else about it. */
+  asks?: true
+  /** Drawn from the numbers of that moment. null: this message has no drawing. */
+  marks: PageMarks | null
+  /** For the reports: the drawing on day one, beside `marks`. */
+  before?: PageMarks | null
+}
+
+export interface UpdateRow {
+  id: string
+  at: number
+  kind: UpdateKind
+  subject: string
+  headline: [string, string]
+  /** false: kept here only, because of the person's choice or because no email reaches them. */
+  emailed: boolean
+}
+
+export interface UpdateDetail extends UpdateRow {
+  message: UpdateMessage
+}
+
+/** One real thing behind a number, newest first. */
+export interface ProofItem {
+  /** `letter`, `reply`: open GET /api/messages/:id. `form`: the request page. `page`: a people-search listing. */
+  kind: 'letter' | 'reply' | 'form' | 'page'
+  id: string
+  at: number
+  ref: string | null
+  /** The company or site. */
+  who: string
+  said: 'company' | 'checked' | null
+  /** What it shows, in one plain line. */
+  text: string
+  /** A reply only: the company's own words the result rests on. */
+  quote?: string | null
+  /** The picture from when the page still showed the person, or a form's confirmation. null: none was kept. */
+  picture?: string | null
+}
+
+export interface ProgressStanding {
+  /** Companies on the list (skipped ones are not on it). */
+  list: number
+  written: number
+  answered: number
+  /** They say they deleted the person's data. */
+  deleted: number
+  optedOut: number
+  noRecord: number
+  /** Written to, and the date they were asked to answer by has not passed. */
+  waiting: number
+  /** Written to, and that date has passed. */
+  overdue: number
+  /**
+   * Of `waiting` and `overdue` together: companies that let the first date pass without a final answer. How many of them
+   * have a reminder, and how many the final notice after it. The rest get theirs next.
+   */
+  passed: number
+  reminded: number
+  noticed: number
+  /** Sepia's own next step: a form, a confirmation link. */
+  withSepia: number
+  /** We could not reach the company or finish the request. */
+  unable: number
+  /** Of these: companies that want something we do not hand over, such as an ID. No fix is coming for them. */
+  unableForGood: number
+  /** Refused, or silent through every letter. */
+  refused: number
+  /** Still to be written to. */
+  toWrite: number
+  /** People-search pages that are the person's: confirmed, or a sure match. */
+  pages: number
+  pagesGone: number
+  pagesUp: number
+}
+
+export interface ProgressView {
+  generatedAt: number
+  timeZone: string
+  /** Written from today's numbers, never a message's headline: "this week" would be true for one day only. null: nothing to count yet. */
+  headline: [string, string] | null
+  standing: ProgressStanding
+  marks: PageMarks
+  /** One per company on the list, for the drawing and for the plain list beside it. */
+  companies: { ref: string; name: string; mark: 'open' | 'struck' | 'gone' | 'faint'; label: string }[]
+  /** Counted since `since`: the last time this page was marked as seen, or the last 7 days the first time. */
+  recent: { since: number; lines: UpdateLine[] }
+  proof: ProofItem[]
+  next: {
+    /** Days on which companies have been asked to answer by, soonest first. */
+    dates: { day: string; count: number }[]
+    lastSearch: { at: number; sites: number } | null
+    nextSearchAt: number | null
+    /** First letters still to go, and about when the last one goes at today's pace. null: nothing is going out. */
+    letters: { left: number; perDay: number; lastDay: string } | null
+  }
+  /** What did not work, said plainly. */
+  unable: { ref: string; name: string; label: string }[]
+  /** Every message to this login, newest first. Empty while a dependent's profile is open: messages belong to the login. */
+  updates: UpdateRow[]
+  /** Reports that can be opened now. */
+  reports: ('ninety_days' | 'year')[]
+}
+
+/** The 90-day and the yearly report, counted now from the record itself (letters, replies, pages), not from today's states alone. */
+export interface ProgressReport {
+  kind: 'ninety_days' | 'year'
+  from: number
+  to: number
+  message: UpdateMessage
+  /** With names, for the person's own copy. The app leaves these out of the copy "to show somebody". */
+  confirmations: { ref: string; company: string; at: number; quote: string | null }[]
+  pages: { id: string; site: string; goneAt: number }[]
+  months: { month: string; letters: number; answered: number; deleted: number; pagesGone: number }[]
+}
+
+export const PROGRESS_ROUTES = {
+  progress: 'GET /api/progress', // -> ProgressView
+  progressSeen: 'POST /api/progress/seen', // -> { ok: true } (moves `recent.since` to now)
+  update: 'GET /api/progress/updates/:id', // -> UpdateDetail (the login's own messages only)
+  report: 'GET /api/progress/report/:kind', // -> ProgressReport (409 `too_early` before its day)
+  stopUpdates: 'GET|POST /api/updates/stop?token=', // public: a page with one button; POST turns updates off (RFC 8058)
+} as const
+
+/** The page every update opens. The same address for everybody, so it says nothing about who followed a link. */
+export const PROGRESS_PATH = '/progress'
 
 /** A signed-in device, from Better Auth's sessions. */
 export interface SessionRow {
@@ -985,7 +1247,7 @@ export interface PeopleSearchSiteRow {
 export interface PeopleSearchReport {
   mode: PeopleSearchMode
   scan: { id: string; status: 'running' | 'done' | 'failed'; trigger: ScanTrigger; startedAt: number; finishedAt: number | null; sitesSearched: number; sitesTotal: number } | null
-  /** When the next scheduled scan is due (first scan, then monthly). */
+  /** When the next scheduled scan is due: the first site's turn (docs/spend-limits.md). It can start later, because removal goes first. */
   nextScanAt: number | null
   /**
    * `removed`: listings proven gone (their own page was read and no longer shows the person). `checking`: opt-outs sent
@@ -1040,39 +1302,74 @@ export const PEOPLE_SEARCH_ROUTES = {
 // reconcile) and enforces it: without a paid plan an account gets the audit (people-search scan and report) but no
 // removal (letters, forms, opt-outs). BILLING_MODE=beta (the default) treats every account as paid.
 
-/** RevenueCat entitlement identifiers. Family products grant both, so anything that checks `sepia` passes for Family. */
-export const ENTITLEMENTS = { sepia: 'sepia', family: 'family' } as const
+/** There is one plan. It is sold for 1 to `MAX_PEOPLE` people, and `people` says which size an account has. */
+export type PaidPlan = 'sepia'
+
+/** The plan as people read it: "Sepia Privacy", "Sepia Privacy for 3 people". */
+export const planName = (people: number): string => (people > 1 ? `Sepia Privacy for ${people} people` : 'Sepia Privacy')
+
+/** The marker in a product id, a package id and an entitlement that says how many people: none for one person. */
+const size = (people: number) => (people === 1 ? 'sepia' : `sepia_${people}`)
 
 /**
- * Store product ids: the ones Sepia sells, yearly plans only. Google Play shows them as `<subscription>:<base plan>`,
- * e.g. `sepia:yearly` (docs/billing.md).
+ * What RevenueCat calls a plan. Every product grants `sepia` ("removal is on"), and one for more than one person grants
+ * `sepia_<people>` too. That second one is how the size is known for a product whose id says nothing, such as Stripe's
+ * `prod_…` ids. `family` was the plan for four people: never sold, still read.
  */
-export const PRODUCTS = {
-  sepia: { yearly: 'sepia_yearly' },
-  family: { yearly: 'family_yearly' },
-} as const
+export const ENTITLEMENTS = { sepia: 'sepia', family: 'family' } as const
+export const entitlementsFor = (people: number): string[] => (people === 1 ? [ENTITLEMENTS.sepia] : [ENTITLEMENTS.sepia, size(people)])
+
+/**
+ * The store product (and RevenueCat package) for a plan of this size. Apple and Google sell a subscription once, with no
+ * quantity, so each size is a product of its own in one group: `sepia_yearly`, `sepia_2_yearly` … `sepia_5_yearly`.
+ */
+export const productId = (people: number): string => `${size(people)}_yearly`
+/** The same on Google Play: a subscription for each size, each with the base plan `yearly`. */
+export const playProductId = (people: number): string => `${size(people)}:yearly`
+/**
+ * The same in Stripe, for the web. Never the App Store's id: RevenueCat keys a customer's subscriptions by product id, so
+ * somebody with both would have one hide the other. Stripe's own ids (`prod_…`) are turned into these (apps/api/src/stripe.ts).
+ */
+export const webProductId = (people: number): string => `${productId(people)}_web`
 
 export type BillingMode = 'beta' | 'live'
-export type PaidPlan = 'sepia' | 'family'
 /**
  * How a plan is paid. Only `yearly` is sold. `monthly` stays so that a monthly purchase that arrives anyway (an old
  * product, a mistake in a store) is recognised and works at the slower pace (docs/billing.md, "Pacing").
  */
 export type BillingPeriod = 'monthly' | 'yearly'
 
+export interface ProductPlan {
+  plan: PaidPlan
+  people: number
+  period: BillingPeriod | null
+}
+
+/** "sepia_3", "sepia-3:yearly", "com.sepiaprivacy.sepia_3.yearly" -> 3. Never more than a plan can cover. */
+function sizeIn(id: string): number {
+  const n = Number(id.match(/(?:^|[^a-z0-9])sepia[_-](\d+)(?![a-z0-9])/)?.[1])
+  return n >= 1 ? Math.min(MAX_PEOPLE, n) : 1
+}
+
 /**
- * The plan and period of a store product (or RevenueCat package) id. Accepts the ids in docs/billing.md on every
- * store: `sepia_yearly` (App Store, Web Billing), `sepia:yearly` (Google Play subscription + base plan), and close
- * variants (`sepia_annual`, `com.sepiaprivacy.family.yearly`). A monthly id (`family-monthly`) is read too, though no
- * such product is sold.
+ * The size and period of a store product (or RevenueCat package) id. Accepts the ids in docs/billing.md on every
+ * store: `sepia_2_yearly` (App Store, web), `sepia_2:yearly` (Google Play subscription + base plan), and close variants
+ * (`sepia_annual`). A `family` id is four people. A monthly id (`sepia-monthly`) is read too, though no such product is
+ * sold. null: the id says nothing about our plan (Stripe's `prod_…`; the API knows those from STRIPE_PRODUCTS).
  */
-export function productPlan(productId: string | null | undefined): { plan: PaidPlan; period: BillingPeriod | null } | null {
+export function productPlan(productId: string | null | undefined): ProductPlan | null {
   if (!productId) return null
   const id = productId.toLowerCase()
-  const plan: PaidPlan | null = /family/.test(id) ? 'family' : /sepia|privacy/.test(id) ? 'sepia' : null
-  if (!plan) return null
+  const people = /family/.test(id) ? FAMILY_PEOPLE : /sepia|privacy/.test(id) ? sizeIn(id) : null
+  if (!people) return null
   const period: BillingPeriod | null = /year|annual|p1y|12m/.test(id) ? 'yearly' : /month|p1m/.test(id) ? 'monthly' : null
-  return { plan, period }
+  return { plan: 'sepia', people, period }
+}
+
+/** How many people the entitlements an account has are for: the biggest of them. null: none of them is ours. */
+export function entitledPeople(ids: readonly string[] | null | undefined): number | null {
+  const sizes = (ids ?? []).flatMap((id) => (id === ENTITLEMENTS.family ? [FAMILY_PEOPLE] : /^sepia(_\d+)?$/.test(id) ? [sizeIn(id)] : []))
+  return sizes.length ? Math.max(...sizes) : null
 }
 /**
  * active: renews. cancelled: will not renew, in effect until it expires. billing_issue: a payment failed; in effect
@@ -1082,17 +1379,35 @@ export type EntitlementStatus = 'none' | 'active' | 'cancelled' | 'billing_issue
 /** `code`: given free by an access code, for a set time. It never renews and never charges (docs/billing.md). */
 export type BillingSource = 'app_store' | 'play_store' | 'web' | 'promotional' | 'other' | 'code'
 
+/**
+ * A subscription that gives no plan now and can still charge the card. `unpaid`: its renewal was not paid, and the store
+ * goes on trying. `refunded`: the money went back and the subscription was never canceled, so it renews (Stripe only).
+ */
+export interface StillBilled {
+  why: 'unpaid' | 'refunded'
+  source: BillingSource
+}
+
+/**
+ * The longest a store goes on trying to charge for a renewal: two months at Stripe, 60 days at Apple and Google. After
+ * that a subscription nobody canceled is over.
+ * https://docs.stripe.com/billing/revenue-recovery/smart-retries, https://developer.apple.com/documentation/storekit/reducing-involuntary-subscriber-churn
+ */
+export const STORE_RETRY_MS = 62 * 86_400_000
+
 export interface BillingStatus {
   mode: BillingMode
   /** The account's own plan in effect now ('free' when none, or when it ended). */
   plan: 'free' | PaidPlan
+  /** How many people that plan covers, this account included. 0 without a plan. */
+  people: number
   period: BillingPeriod | null
   status: EntitlementStatus
   /** Where it was bought: manage or cancel it there (managementUrl). */
   source: BillingSource | null
   productId: string | null
-  /** A downgrade or period change that starts at the next renewal. */
-  pending: { plan: PaidPlan; period: BillingPeriod | null } | null
+  /** A plan for fewer people, or another period, that starts at the next renewal. */
+  pending: ProductPlan | null
   expiresAt: number | null
   /** While a payment is failing, the plan stays on until this time. */
   graceExpiresAt: number | null
@@ -1102,16 +1417,25 @@ export interface BillingStatus {
   sandbox: boolean
   /** Removal (letters, forms, opt-outs) is on for the profile this request acts on. */
   removal: boolean
-  /** Why removal is on: beta, self-hosted, the account's own plan, or the household owner's Family plan. */
+  /** What covers the signed-in person themselves, whichever profile is open: beta, self-hosted, their own plan, or the household owner's. */
   coveredBy: 'beta' | 'self' | 'own' | 'household' | null
+  /**
+   * Set only while a bigger plan from a code is on: the subscription behind it. It is billed whatever the code gives, so an
+   * app must show it and must not say that nothing is charged. Absent from an older API.
+   */
+  bought?: { plan: PaidPlan; people: number; period: BillingPeriod | null; status: EntitlementStatus; source: BillingSource | null; expiresAt: number | null; willRenew: boolean }
   /** Plans can be bought at all. false: there is no store behind this service yet, and only a code gives a plan. */
   forSale: boolean
+  /** Set while the web may not start a purchase (docs/billing.md "Who sold it"). The phones' own stores are not concerned. */
+  webClosed?: true
+  /** Subscriptions beside the plan above that can still charge the card. A second purchase next to one would be charged too. Absent: none. */
+  stillBilled?: StillBilled[]
 }
 
 /**
  * An access code, as typed or from a link. Case, spaces and dashes do not matter. Errors: `invalid_code` (400: wrong,
  * used up or expired, all with the same words), `code_already_used` (409: by this person), `plan_already_on` (409),
- * `rate_limited` (429).
+ * `rate_limited` (429), `code_not_in_app` (403: from the iPhone app, where Apple does not allow one).
  */
 export const RedeemCodeInput = z.object({ code: z.string().trim().min(1).max(80) })
 export type RedeemCodeInput = z.infer<typeof RedeemCodeInput>
@@ -1128,6 +1452,9 @@ export const RevenueCatEvent = z
     aliases: z.array(z.string()).nullish(),
     product_id: z.string().nullish(),
     new_product_id: z.string().nullish(),
+    // Stripe, when RevenueCat goes by price: the price bought, and on a PRODUCT_CHANGE the one changed to.
+    price_id: z.string().nullish(),
+    new_price_id: z.string().nullish(),
     entitlement_ids: z.array(z.string()).nullish(),
     period_type: z.string().nullish(),
     purchased_at_ms: z.number().nullish(),
@@ -1147,8 +1474,9 @@ export type RevenueCatEvent = z.infer<typeof RevenueCatEvent>
 /** The webhook body: `{ api_version, event }`. */
 export const RevenueCatWebhook = z.object({ api_version: z.string().optional(), event: RevenueCatEvent }).passthrough()
 
+/** `product_plan_identifier`: Google Play only, the base plan. There the product is `sepia` and the plan `yearly`. */
 export const RevenueCatEntitlementInfo = z
-  .object({ expires_date: z.string().nullish(), grace_period_expires_date: z.string().nullish(), product_identifier: z.string().nullish(), purchase_date: z.string().nullish() })
+  .object({ expires_date: z.string().nullish(), grace_period_expires_date: z.string().nullish(), product_identifier: z.string().nullish(), product_plan_identifier: z.string().nullish(), purchase_date: z.string().nullish() })
   .passthrough()
 export type RevenueCatEntitlementInfo = z.infer<typeof RevenueCatEntitlementInfo>
 
@@ -1161,9 +1489,13 @@ export const RevenueCatSubscription = z
     unsubscribe_detected_at: z.string().nullish(),
     billing_issues_detected_at: z.string().nullish(),
     refunded_at: z.string().nullish(),
+    purchase_date: z.string().nullish(),
     period_type: z.string().nullish(),
+    product_plan_identifier: z.string().nullish(),
+    management_url: z.string().nullish(),
   })
   .passthrough()
+export type RevenueCatSubscription = z.infer<typeof RevenueCatSubscription>
 
 /** GET https://api.revenuecat.com/v1/subscribers/{app_user_id} */
 export const RevenueCatSubscriber = z
@@ -1264,3 +1596,37 @@ export const WAITLIST_ROUTES = {
   waitlistStatus: 'GET /api/waitlist/status', // -> WaitlistStatus (public)
   joinWaitlist: 'POST /api/waitlist', // WaitlistInput -> WaitlistJoined (public; CORS: SITE_ORIGIN and the app)
 } as const
+
+// ───────────────────────────── The phone apps ─────────────────────────────
+
+/**
+ * What the iPhone and Android apps send with every call: `ios/1.2.0+34` (platform, version, build). The web app never
+ * sends it: a browser always gets the current one.
+ */
+export const APP_HEADER = 'x-sepia-app'
+
+export interface AppStatus {
+  /** false: this version is older than the API still answers. The app asks the person to update it. */
+  supported: boolean
+  /** The app's page in its store, when there is one. */
+  storeUrl: string | null
+}
+
+export const APP_ROUTES = {
+  appStatus: 'GET /api/app/status', // APP_HEADER -> AppStatus (public)
+} as const
+
+/** Android: the channel every alert is filed under. The API names it in a push, the app makes it on the phone. */
+export const PUSH_CHANNEL = 'default'
+/** Android: results (a first deletion, a page gone). Used only for people who turned these on, in an app that made the channel. */
+export const PUSH_RESULTS_CHANNEL = 'results'
+/** The one sentence a result alert shows. It carries nothing else, so the app knows by it that a tap leads to the progress page. */
+export const PUSH_RESULT_TEXT = 'There is a result to see.'
+
+/**
+ * Pages a phone opens in the installed app when their web address is tapped (universal links, App Links). The rest stay
+ * in the browser: `/auth/callback` finishes a sign-in that began there, and `/email-confirmed` and `/shared` are often
+ * opened by somebody without the app. deploy/Caddyfile and apps/app/app.json repeat this list
+ * (test/app-links.test.ts).
+ */
+export const APP_LINK_PATHS = ['/auth/open', '/register', '/invite', '/home', '/request', '/progress', '/update/', '/activity', '/settings', '/task/', '/people-search', '/mailbox', '/message/', '/plan', '/people', '/authorization'] as const

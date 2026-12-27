@@ -1,15 +1,14 @@
 ---
-// The plans, on ink: the free audit, Sepia Privacy (printed on paper) and Sepia Family side by side, and self-hosting
-// as one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
-import { FEATURES, PLANS, type PlanId, type PlanInfo } from '@sepia/brand'
-import { BY_CODE, cta, LETTERS_HELD, LETTERS_HELD_LINE, links, planCta } from '../lib/site'
+// The free audit and the one plan, on ink: the plan is printed on paper, with what each number of people costs a year.
+// Self-hosting is one slim row underneath, since it's a different kind of choice. Everything comes from @sepia/brand.
+import { ADDED_PRICE, FEATURES, NO_EXTRAS, PLANS, SIZES, type PlanId, type PlanInfo } from '@sepia/brand'
+import { BY_CODE, cta, FOR_SALE, LETTERS_HELD, LETTERS_HELD_LINE, links, planCta } from '../lib/site'
 import GitHubMark from './GitHubMark.astro'
 
 const by = (id: PlanId) => {
   const groups: Record<PlanId, string[]> = {
     free: ['See it'],
     sepia: ['Remove it', 'Follow through'],
-    family: ['Proof and control'],
     self: ['Remove it'],
   }
   return FEATURES.filter((f) => groups[id].includes(f.group) && !f.soon && f.plans[id] !== false).slice(0, 4)
@@ -18,8 +17,9 @@ const split = (price: string) => {
   const m = price.match(/^(\$[\d.]+)(.*)$/)
   return m ? { amount: m[1]!, unit: m[2]!.replace('/', 'per ') } : { amount: price, unit: '' }
 }
-/** Who the plan is for. The price says the rest: a yearly plan is "$69 per year". */
-const people = (p: PlanInfo) => (p.people === 'You' ? 'For one person' : p.people)
+/** Whom the big price is for. What each added person costs stands under it. */
+const people = (p: PlanInfo) => (p.id === 'sepia' ? 'For the first person' : 'For one person')
+const added = split(ADDED_PRICE)
 const tiers = PLANS.filter((p) => p.id !== 'self')
 const self = PLANS.find((p) => p.id === 'self')!
 ---
@@ -35,9 +35,22 @@ const self = PLANS.find((p) => p.id === 'self')!
           <p class="plan__price"><span class="num">{amount}</span>{unit && <span class="label">{unit}</span>}</p>
           <p class="label plan__note">{people(p)}</p>
           <p class="plan__tag">{p.tagline}</p>
-          <ul class="plan__list">
-            {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' && f.label !== 'People covered' ? `${f.label} (${f.plans[p.id]})` : f.label === 'People covered' ? `${f.plans[p.id]} people` : f.label}</li>)}
-          </ul>
+          <div class="plan__body">
+            <ul class="plan__list">
+              {rows.map((f) => <li>{typeof f.plans[p.id] === 'string' ? `${f.label} (${f.plans[p.id]})` : f.label}</li>)}
+            </ul>
+            {p.id === 'sepia' && (
+              <div class="sizes">
+                <p class="sizes__add"><strong>Add a person</strong><span><strong>{added.amount}</strong> <span class="label">{added.unit}</span></span></p>
+                <table>
+                  <caption class="sr-only">What the plan costs a year in total</caption>
+                  <thead><tr><th scope="col" class="label">People</th><th scope="col" class="label">Total a year</th></tr></thead>
+                  <tbody>{SIZES.map((s) => <tr><th scope="row">{s.people === 1 ? '1 person' : `${s.people} people`}</th><td>${s.usd}</td></tr>)}</tbody>
+                </table>
+              </div>
+            )}
+          </div>
+          {p.id === 'sepia' && <p class="plan__fine">{NO_EXTRAS}{FOR_SALE && ' Sales tax is added where it applies.'}</p>}
           <a class:list={['btn', p.highlight ? 'btn--ink' : 'btn--ghost', 'plan__cta']} {...cta('site-pricing', p.id)}>{planCta(p)}</a>
         </article>
       )
@@ -67,6 +80,18 @@ const self = PLANS.find((p) => p.id === 'self')!
   .plan__list li { padding-left: 16px; position: relative; }
   .plan__list li::before { content: ''; position: absolute; left: 0; top: 0.62em; width: 7px; height: 1px; background: currentColor; }
   .plan__cta { margin-top: 28px; width: 100%; }
+  .plan__body { flex: 1; display: grid; gap: 24px; align-content: start; }
+  .plan__fine { margin-top: 20px; font-size: 0.875rem; color: var(--muted); text-wrap: pretty; }
+
+  /* What each number of people costs: a small bill beside the list, under it on a phone. */
+  .sizes { margin-top: 16px; font-size: 0.9375rem; }
+  .sizes__add { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 10px; }
+  .sizes strong { font-weight: 500; }
+  .sizes .label { color: var(--muted); }
+  .sizes table { width: 100%; border-collapse: collapse; }
+  .sizes th, .sizes td { padding: 7px 0; border-top: 1px solid var(--line); font-weight: 400; text-align: left; }
+  .sizes tr > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .sizes tbody th { color: var(--muted); }
 
   .plan--hi { background: var(--paper); color: var(--ink); }
   .plan--hi .plan__price .label { color: var(--muted); }
@@ -86,7 +111,8 @@ const self = PLANS.find((p) => p.id === 'self')!
   .self:hover .self__cta { background: rgb(241 238 231 / 0.18); }
 
   @media (min-width: 900px) {
-    .plans__grid { grid-template-columns: 1fr 1.25fr 1fr; }
+    .plans__grid { grid-template-columns: 1fr 2fr; }
+    .plan--hi .plan__body { grid-template-columns: 1.15fr 1fr; gap: 40px; }
     .plan { padding: 28px 26px 26px; min-height: 500px; }
     .self { grid-template-columns: auto auto 1fr auto; gap: 24px; padding: 12px 12px 12px 26px; }
     .self { align-items: center; }

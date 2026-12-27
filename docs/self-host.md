@@ -128,13 +128,14 @@ fixed templates; a model never writes legal text.
 **OpenRouter (recommended).** Create a key at <https://openrouter.ai/keys>, add a little credit and put the key in
 `OPENROUTER_API_KEY`. Leave `AGENT_MODEL`, `AGENT_MODEL_STRONG` and `BROWSER_MODEL` empty to use the defaults.
 
-What it costs is **not measured yet** for a real person from start to finish, so there is no honest number to give
-you ([costs.md](costs.md)). What limits it: the agent stops asking the model after `AGENT_MAX_COST_USD` per turn
+We cannot tell you ahead what your own run will spend: it depends on how brokers answer. What limits it
+([spend-limits.md](spend-limits.md)): the agent stops asking the model after `AGENT_MAX_COST_USD` per turn
 (default $0.25), sends at most `LETTERS_PER_DAY` first letters (20) and tries at most `FORMS_PER_DAY` web forms (5) a
-day. By default it also stops all work that uses a model at $3 of model calls in any 30 days and $25 in any 12
+day. By default it also stops all work that uses a model at $15 of model calls in any 30 days and $60 in any 12
 months; letters and deadlines go on. Raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` to let it spend more (0
-turns a cap off). People-search scans may use half of each (`SPEND_CAP_SCAN_SHARE`), so a scan cannot use up what
-reading replies and filling forms need; a scan that stops there searches the sites it left out first next time. Set
+turns a cap off). People-search scans may use at most 30 percent of each (`SPEND_CAP_SCAN_SHARE`), and searching a site
+again waits while replies and forms need the money. The daily check searches a site again about every three months; a scan you
+start yourself searches all of them. Set
 a spending limit on the key itself at OpenRouter as well.
 
 **A local model.** Set `MODEL_BASE_URL` to any server that speaks the OpenAI chat-completions API: Ollama, LM Studio,
@@ -451,4 +452,4 @@ again later. Delete the mailbox at your mail provider last, once replies have st
 | A people-search scan finds almost nothing | Expected with the Docker browser. Use `--own-browser`. |
 | The report lists dozens of people who are not you | Many people share your name. Add your birth year (it rules out other ages), past cities, relatives and phone numbers under "Add details". The listings are judged again at once. |
 | "This install is an audit only" | You started it with plain `scripts/dev.sh`, which is for developing. Use `--audit`, or `--self` for everything. |
-| The feed says the agent "paused the work that uses AI" | A spend cap was reached: by default $3 of model calls in any 30 days and $25 in any 12 months, so a mistake cannot run up your OpenRouter bill. Letters and deadlines continue. To let it spend more, raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` in `.env` (0 turns a cap off) and start Sepia again. What a real run costs is not measured yet: [costs.md](costs.md). |
+| The feed says the agent "paused the work that uses AI" | A spend cap was reached: by default $15 of model calls in any 30 days and $60 in any 12 months, so a mistake cannot run up your OpenRouter bill. Letters and deadlines continue. To let it spend more, raise `SPEND_CAP_MONTH_USD` and `SPEND_CAP_YEAR_USD` in `.env` (0 turns a cap off) and start Sepia again. How the caps work: [spend-limits.md](spend-limits.md). |

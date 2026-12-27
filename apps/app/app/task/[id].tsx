@@ -10,9 +10,11 @@ import { Linked, LinkRow } from '../../src/components/Linked'
 import { MessageBody } from '../../src/components/MessageBody'
 import { Screen } from '../../src/components/Screen'
 import { Text } from '../../src/components/Text'
-import { ArrowLink, Button, ErrorState, Loading, Notice, Row, Rows, Section } from '../../src/components/ui'
+import { Actions, ArrowLink, Button, ErrorState, Loading, Notice, Row, Rows, Section } from '../../src/components/ui'
 import { haptics } from '../../src/lib/haptics'
 import { relative } from '../../src/lib/format'
+import { NATIVE } from '../../src/lib/platform'
+import { outbox, Undone, useOutbox } from '../../src/lib/undo'
 import { optionLabel } from '../../src/lib/words'
 import { useDependentName } from '../../src/profile/ProfileProvider'
 import { space } from '../../src/theme/tokens'
@@ -33,13 +35,16 @@ export default function TaskScreen() {
         <Loading label="Loading" />
       ) : (
         <Screen width="reading" topInset={false} onRefresh={() => q.refetch()}>
-          {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
           {q.data ? <Detail task={q.data} /> : null}
         </Screen>
       )}
     </>
   )
 }
+
+/** Where they came from when that is the dashboard: a replaced page would be a second copy of it on a phone. */
+const goHome = () => (NATIVE ? router.dismissTo('/home') : router.replace('/home'))
 
 function Detail({ task }: { task: Task }) {
   const qc = useQueryClient()
@@ -48,12 +53,15 @@ function Detail({ task }: { task: Task }) {
   const [picked, setPicked] = useState<string | null>(null)
   const [done, setDone] = useState<{ answer: string | null; next: string | null } | null>(null)
   const resolve = useMutation({
-    mutationFn: (answer: string | undefined) => api.resolveTask(task.id, answer),
+    mutationFn: (answer: string | undefined) => outbox.hold(task.id, answer ?? '', () => api.resolveTask(task.id, answer)),
     onMutate: (answer) => setPicked(answer ?? ''),
     onSuccess: (_t, answer) => {
       haptics.success()
       setDone({ answer: answer ?? null, next: answer ? (task.outcomes?.[answer] ?? null) : null })
       void qc.invalidateQueries({ queryKey: queryKeys.dashboard })
+      // The household's own lines count the same questions.
+      void qc.invalidateQueries({ queryKey: queryKeys.household })
+      void qc.invalidateQueries({ queryKey: queryKeys.progress })
       void qc.invalidateQueries({ queryKey: queryKeys.peopleSearch })
       void qc.invalidateQueries({ queryKey: queryKeys.task(task.id) })
       if (task.ref) void qc.invalidateQueries({ queryKey: queryKeys.request(task.ref) })
@@ -63,7 +71,11 @@ function Detail({ task }: { task: Task }) {
   // The complaint card: the packet is a file to read and file with the regulator. Sepia never files it.
   const packet = useMutation({ mutationFn: () => api.complaintPacket(task.id) })
   const { noPlan } = useStanding()
-  const open = task.status === 'open' && !done
+  // On a phone the answer waits a few seconds, and can be taken back until then (lib/undo.ts).
+  const box = useOutbox()
+  const held = NATIVE && !done ? box.answers.get(task.id) : undefined
+  const open = task.status === 'open' && !done && held === undefined
+  const failed = resolve.error ? (resolve.error instanceof Undone ? null : resolve.error) : box.failed.has(task.id) && open ? new Error('Your answer was not sent. Try again.') : null
   const addDetail = task.kind === 'add_detail' ? (/date of birth/.test(task.title) ? 'birthDate' : 'birthYear') : null
   const options = task.options.length ? task.options : [undefined]
   // What a reply meant is for the person to say: with several readings on offer, none is put forward.
@@ -121,10 +133,21 @@ function Detail({ task }: { task: Task }) {
               )
             })}
           </Rows>
-          {resolve.error ? <Notice tone="danger">{resolve.error instanceof Error ? resolve.error.message : 'Could not send your answer. Try again.'}</Notice> : null}
+          {failed ? <Notice tone="danger">{failed instanceof Error ? failed.message : 'Could not send your answer. Try again.'}</Notice> : null}
         </Section>
+      ) : held !== undefined ? (
+        <Notice
+          action={
+            <Actions>
+              {box.undoable.has(task.id) ? <Button label="Undo" size="sm" variant="secondary" hint="Your answer is sent in a few seconds" onPress={() => outbox.undo(task.id)} /> : null}
+              <Button label="Back to the dashboard" size="sm" variant="secondary" onPress={goHome} />
+            </Actions>
+          }
+        >
+          {held ? `You answered: ${optionLabel(held, dependent)}. ${task.outcomes?.[held] ?? 'Your agent takes it from here.'}` : 'Done.'}
+        </Notice>
       ) : (
-        <Notice action={<Button label="Back to the dashboard" size="sm" variant="secondary" onPress={() => router.replace('/home')} style={{ alignSelf: 'flex-start' }} />}>
+        <Notice action={<Button label="Back to the dashboard" size="sm" variant="secondary" onPress={goHome} style={{ alignSelf: 'flex-start' }} />}>
           {done?.answer ? `You answered: ${optionLabel(done.answer, dependent)}. ${done.next ?? 'Your agent takes it from here.'}` : 'This was answered already. Nothing more is needed here.'}
         </Notice>
       )}

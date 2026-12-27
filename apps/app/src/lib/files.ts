@@ -23,9 +23,27 @@ export function downloadBlob(blob: Blob, filename: string): void {
   }
 }
 
-/** Native: a fresh folder for exports in the cache (the OS may clear it; the share sheet is where people keep it). */
+const exports = () => new Directory(Paths.cache, 'exports')
+
+/**
+ * Native: exports hold everything Sepia knows about a person, so none stays on the phone behind the copy they made. Gone
+ * when the share sheet closes on iOS; on Android, where another app may still be reading it then, before the next one,
+ * at the next start and on sign-out.
+ */
+export function clearExports(): void {
+  if (Platform.OS === 'web') return
+  try {
+    const dir = exports()
+    if (dir.exists) dir.delete()
+  } catch {
+    // tried again at the next start
+  }
+}
+
+/** Native: an empty folder for one export, in the cache. */
 export function exportsDir(): Directory {
-  const dir = new Directory(Paths.cache, 'exports')
+  clearExports()
+  const dir = exports()
   dir.create({ idempotent: true, intermediates: true })
   return dir
 }
@@ -33,7 +51,11 @@ export function exportsDir(): Directory {
 /** Native: open the share sheet for a saved file. Returns false when sharing is not available on this device. */
 export async function shareFile(file: File, mimeType: string, title: string): Promise<boolean> {
   if (!(await Sharing.isAvailableAsync())) return false
-  await Sharing.shareAsync(file.uri, { mimeType, dialogTitle: title, UTI: mimeType === 'application/zip' ? 'public.zip-archive' : mimeType === 'text/plain' ? 'public.plain-text' : 'public.json' })
+  try {
+    await Sharing.shareAsync(file.uri, { mimeType, dialogTitle: title, UTI: mimeType === 'application/zip' ? 'public.zip-archive' : mimeType === 'text/plain' ? 'public.plain-text' : 'public.json' })
+  } finally {
+    if (Platform.OS === 'ios') clearExports()
+  }
   return true
 }
 
@@ -48,6 +70,15 @@ export async function deliverText(text: string, filename: string, mimeType: stri
   file.create()
   file.write(text)
   return (await shareFile(file, mimeType, filename)) ? 'share' : 'saved'
+}
+
+/** Bytes as an address an <Image> can show without asking anybody for them. In parts: a call takes only so many arguments. */
+export function dataAddress(type: string, bytes: Uint8Array): string {
+  // A multiple of three, so that the parts can be put together without padding in between.
+  const part = 3 * 4096
+  let out = ''
+  for (let i = 0; i < bytes.length; i += part) out += btoa(String.fromCharCode(...bytes.subarray(i, i + part)))
+  return `data:${type.split(';')[0]};base64,${out}`
 }
 
 /** `attachment; filename="sepia-export-….zip"` (or RFC 5987 filename*) -> the name, safe for a file system. */

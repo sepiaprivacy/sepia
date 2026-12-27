@@ -43,6 +43,8 @@ export interface LetterInput {
 }
 
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+/** The day of a signature, as the signed text has it (apps/api/src/authorization.ts): both name the zone. */
+const signedDay = (ms: number) => `${isoDay(ms)} (UTC)`
 
 export function subjectBase(l: Law, profile: Profile, ref: string) {
   return `${l.short === 'request' ? 'Personal data' : l.short} deletion and opt-out request: ${profile.legalName} [${ref}]`
@@ -94,9 +96,9 @@ function agentLine(p: Profile): string | null {
   const a = p.agent
   if (!a) return null
   const g = a.guardian
-  if (!g) return `This request is sent for me by ${AGENT_NAME}, my authorized agent, from a mailbox it hosts for me. I signed the authorization on ${isoDay(a.signedAt)} and ${a.text ? 'will send you a copy' : 'will give you its details'} if you ask.`
+  if (!g) return `This request is sent for me by ${AGENT_NAME}, my authorized agent, from a mailbox it hosts for me. I signed the authorization on ${signedDay(a.signedAt)} and ${a.text ? 'will send you a copy' : 'will give you its details'} if you ask.`
   const standing = g.relationship === 'child' ? `the parent or legal guardian of ${p.legalName}` : `legally authorized to act for ${p.legalName}`
-  return `I am ${g.name}, ${standing}, and I make this request for ${p.legalName}. It is sent through ${AGENT_NAME}, the authorized agent I appointed on ${isoDay(a.signedAt)}, from a mailbox it hosts. I will ${a.text ? 'send you a copy of the authorization' : 'give you the details of the authorization'} if you ask.`
+  return `I am ${g.name}, ${standing}, and I make this request for ${p.legalName}. It is sent through ${AGENT_NAME}, the authorized agent I appointed on ${signedDay(a.signedAt)}, from a mailbox it hosts. I will ${a.text ? 'send you a copy of the authorization' : 'give you the details of the authorization'} if you ask.`
 }
 
 function deadlinePhrase(l: Law) {
@@ -288,8 +290,8 @@ function authorizationLetter(p: Profile, b: Broker, r: Request): string {
       ...tail,
     ].join('\n')
   const appointed = a.guardian
-    ? `On ${isoDay(a.signedAt)} I, ${a.guardian.name}, signed an authorization on behalf of ${p.legalName} that appoints ${AGENT_NAME} as ${v.my} authorized agent`
-    : `On ${isoDay(a.signedAt)} I signed an authorization that appoints ${AGENT_NAME} as my authorized agent`
+    ? `On ${signedDay(a.signedAt)} I, ${a.guardian.name}, signed an authorization on behalf of ${p.legalName} that appoints ${AGENT_NAME} as ${v.my} authorized agent`
+    : `On ${signedDay(a.signedAt)} I signed an authorization that appoints ${AGENT_NAME} as my authorized agent`
   return [
     ...head,
     `You asked for proof that ${AGENT_NAME} may act for ${v.me} on request ${r.ref}.`,

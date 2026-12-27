@@ -1,19 +1,35 @@
 import { Platform } from 'react-native'
 import { File } from 'expo-file-system'
-import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, ROUTES, type AccountDeleted, type AuthorizationView, type ComplaintPacket, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type MessageDetail, type MessageRow, type PeopleSearchReport, type RequestDetail, type SearchHintsInput, type SessionRow, type SharedView, type Task } from '@sepia/contracts'
+import { ACCOUNT_ROUTES, BILLING_ROUTES, HOUSEHOLD_ROUTES, MARKETING_ROUTES, PEOPLE_SEARCH_ROUTES, PROFILE_HEADER, PROFILE_ROUTES, PROGRESS_ROUTES, ROUTES, type AccountDeleted, type AuthorizationView, type ComplaintPacket, type BillingStatus, type FirstLetters, type MarketingConsent, type Dashboard, type Household, type LetterPreview, type Me, type MessageDetail, type MessageRow, type PeopleSearchReport, type ProgressReport, type ProgressView, type RequestDetail, type SearchHintsInput, type SessionRow, type SharedView, type Task, type UpdateDetail } from '@sepia/contracts'
 import { authCookieHeader } from '../auth/client'
 import { config } from '../lib/config'
+import { appHeaders, setOutdated } from '../lib/version'
+import { NATIVE } from '../lib/platform'
+import { fetchWithin, READ_MS, TooSlow, WRITE_MS } from '../lib/timeout'
 import { downloadBlob, exportsDir, filenameFromDisposition, shareFile } from '../lib/files'
 import { getActiveProfile } from './profile'
 import { ApiError, type Api, type ExportResult } from './types'
 
-const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES, ...PROFILE_ROUTES } as const
+const ALL_ROUTES = { ...ROUTES, ...HOUSEHOLD_ROUTES, ...ACCOUNT_ROUTES, ...PEOPLE_SEARCH_ROUTES, ...BILLING_ROUTES, ...MARKETING_ROUTES, ...PROFILE_ROUTES, ...PROGRESS_ROUTES } as const
 type RouteName = keyof typeof ALL_ROUTES
 /** Routes that act on the signed-in user, not the active profile: they never carry X-Sepia-Profile. */
 const HOUSEHOLD_ROUTE_NAMES = new Set<string>([...Object.keys(HOUSEHOLD_ROUTES), ...Object.keys(MARKETING_ROUTES), 'deleteAccount', 'purgeDependent', 'restoreDependent', 'shareView', 'sharedView', 'sharedStop', 'sharedStart', 'notifications', 'sessions', 'signOutEverywhere', 'pushToken', 'removePushToken'])
 
 /** What a person sees when the API cannot be reached. A self-hoster is told where it was looked for. */
 const OFFLINE = config.mode === 'cloud' ? "Can't reach Sepia. Check your connection and try again." : `Can't reach your Sepia API at ${config.apiUrl}. Check that it is running.`
+
+/** On phones the session is the cookie from SecureStore above, and only that: never a copy the system kept. */
+const CREDENTIALS = Platform.OS === 'web' ? 'include' : 'omit'
+
+/** The device's time zone, when it knows one. */
+function timeZone(): Record<string, string> {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return tz ? { tz } : {}
+  } catch {
+    return {}
+  }
+}
 
 /** Split a contracts route ("POST /api/tasks/:id/resolve") and fill its params. */
 function route(name: RouteName, params: Record<string, string> = {}): { method: string; path: string } {
@@ -26,26 +42,27 @@ function route(name: RouteName, params: Record<string, string> = {}): { method: 
  * The one place requests are made. Customer routes carry `X-Sepia-Profile` when you are viewing someone else's
  * profile (a dependent you manage); household routes act on the user and never carry it.
  */
-async function call<T>(name: RouteName, opts: { params?: Record<string, string>; body?: unknown } = {}): Promise<T> {
-  const { method, path } = route(name, opts.params)
-  const headers: Record<string, string> = { accept: 'application/json', ...selfAuth() }
+async function call<T>(name: RouteName, opts: { params?: Record<string, string>; query?: Record<string, string>; body?: unknown; /** Ask for this profile (null: one's own) instead of the open one. */ profile?: string | null } = {}): Promise<T> {
+  const { method, path: bare } = route(name, opts.params)
+  const query = Object.entries(opts.query ?? {}).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')
+  const path = query ? `${bare}?${query}` : bare
+  const headers: Record<string, string> = { accept: 'application/json', ...appHeaders, ...selfAuth() }
   if (opts.body !== undefined) headers['content-type'] = 'application/json'
   const cookie = await authCookieHeader()
   if (cookie) headers.cookie = cookie
-  const profile = getActiveProfile()
+  const profile = opts.profile === undefined ? getActiveProfile() : opts.profile
   if (profile && !HOUSEHOLD_ROUTE_NAMES.has(name)) headers[PROFILE_HEADER] = profile
+  const init: RequestInit = { method, headers, credentials: CREDENTIALS, body: opts.body === undefined ? (method === 'POST' ? '{}' : undefined) : JSON.stringify(opts.body) }
+  const started = Date.now()
+  const limit = method === 'GET' ? READ_MS : WRITE_MS
   let res: Response
+  let text: string
   try {
-    res = await fetch(config.apiUrl + path, {
-      method,
-      headers,
-      credentials: 'include',
-      body: opts.body === undefined ? (method === 'POST' ? '{}' : undefined) : JSON.stringify(opts.body),
-    })
-  } catch {
-    throw new ApiError(0, OFFLINE)
+    res = await (NATIVE ? fetchWithin(limit, config.apiUrl + path, init) : fetch(config.apiUrl + path, init))
+    text = await res.text()
+  } catch (e) {
+    throw new ApiError(0, OFFLINE, e instanceof TooSlow || (NATIVE && Date.now() - started >= limit) ? 'too_slow' : null)
   }
-  const text = await res.text()
   const data = text ? safeJson(text) : null
   if (!res.ok) throw errorFrom(res, data)
   return data as T
@@ -55,6 +72,7 @@ async function call<T>(name: RouteName, opts: { params?: Record<string, string>;
 function errorFrom(res: Response, data: unknown): ApiError {
   const fromBody = data && typeof data === 'object' ? (data as { error?: unknown; message?: unknown }) : null
   const code = typeof fromBody?.error === 'string' && /^[a-z_]+$/.test(fromBody.error) ? fromBody.error : null
+  if (code === 'app_outdated') setOutdated({ storeUrl: typeof (data as { storeUrl?: unknown }).storeUrl === 'string' ? (data as { storeUrl: string }).storeUrl : null })
   const detail = typeof fromBody?.message === 'string' ? fromBody.message : typeof fromBody?.error === 'string' && !code ? fromBody.error : null
   const message = detail || res.statusText || `Request failed (${res.status})`
   return new ApiError(res.status, message, code, fromBody as Record<string, unknown> | null)
@@ -86,7 +104,7 @@ async function complaintDocument(packetId: string): Promise<ExportResult> {
 
 async function download(path: string, mime: string, fallbackName: string): Promise<ExportResult> {
   const url = config.apiUrl + path
-  const headers: Record<string, string> = { accept: mime, ...selfAuth() }
+  const headers: Record<string, string> = { accept: mime, ...appHeaders, ...selfAuth() }
   const profile = getActiveProfile()
   if (profile) headers[PROFILE_HEADER] = profile
 
@@ -125,10 +143,10 @@ async function download(path: string, mime: string, fallbackName: string): Promi
 
 /**
  * Headers for a non-JSON API resource (form-run screenshots), which also need the session and, for a dependent, the
- * profile header. Native: pass to <Image source={{ uri, headers }}>. Web: fetch with them (credentials: include).
+ * profile header. For `fetch` only: an <Image> that asks for the address itself leaves the picture in the system's cache.
  */
 export async function resourceHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = { ...selfAuth() }
+  const headers: Record<string, string> = { ...appHeaders, ...selfAuth() }
   const cookie = await authCookieHeader()
   if (cookie) headers.cookie = cookie
   const profile = getActiveProfile()
@@ -145,7 +163,8 @@ function safeJson(text: string): unknown {
 }
 
 export const httpApi: Api = {
-  me: () => call<Me>('me'),
+  // With this device's time zone, so that email comes in the person's own morning.
+  me: () => call<Me>('me', { query: timeZone() }),
   saveProfile: (input) => call<Me>('profile', { body: input }),
   addEmail: (address) => call<Me>('addEmail', { body: { address } }),
   setEmailLetters: (address, letters) => call<Me>('emailLetters', { body: { address, letters } }),
@@ -172,8 +191,12 @@ export const httpApi: Api = {
   firstLetters: () => call<FirstLetters>('firstLetters'),
   messages: () => call<MessageRow[]>('messages'),
   message: (id) => call<MessageDetail>('message', { params: { id } }),
-  task: (id) => call<Task>('task', { params: { id } }),
-  setNotifications: (email) => call<Me>('notifications', { body: { email } }),
+  task: (id, profile) => call<Task>('task', { params: { id }, profile }),
+  setNotifications: (input) => call<Me>('notifications', { body: input }),
+  progress: () => call<ProgressView>('progress'),
+  progressSeen: () => call<void>('progressSeen'),
+  update: (id) => call<UpdateDetail>('update', { params: { id } }),
+  report: (kind) => call<ProgressReport>('report', { params: { kind } }),
   sessions: () => call<SessionRow[]>('sessions'),
   signOutEverywhere: () => call<{ ok: true; ended: number }>('signOutEverywhere'),
 

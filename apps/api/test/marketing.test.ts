@@ -149,7 +149,7 @@ describe.skipIf(!DATABASE_URL)('marketing email', () => {
     expect(await ids('free_not_upgraded')).toEqual([ann.id, eve.id].sort())
     h.deps.env.marketing.betaFreeSegment = false
     h.deps.env.billingMode = 'live'
-    await h.deps.store.saveEntitlement(eve.id, { plan: 'sepia', period: 'yearly', status: 'active', source: 'web', productId: 'sepia_yearly', pendingProductId: null, expiresAt: Date.now() + 300 * DAY, graceExpiresAt: null, willRenew: true, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null })
+    await h.deps.store.saveEntitlement(eve.id, { plan: 'sepia', people: 1, period: 'yearly', status: 'active', source: 'web', productId: 'sepia_yearly', pendingProductId: null, expiresAt: Date.now() + 300 * DAY, graceExpiresAt: null, willRenew: true, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null })
     expect(await ids('free_not_upgraded')).toEqual([ann.id])
   })
 
@@ -303,7 +303,7 @@ describe.skipIf(!DATABASE_URL)('the lifecycle email', () => {
         await h.deps.store.upsertListing(id, { siteId: 'spokeo', listingUrl: `https://www.spokeo.com/p/${email}/${i}`, verdict: 'match', details: { name: 'X', age: null, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId, now: finishedAt - 1000 })
       }
     }
-    if (opts.paid) await h.deps.store.saveEntitlement(id, { plan: 'sepia', period: 'yearly', status: 'active', source: 'web', productId: 'sepia_yearly', pendingProductId: null, expiresAt: NOW + 300 * DAY, graceExpiresAt: null, willRenew: true, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null })
+    if (opts.paid) await h.deps.store.saveEntitlement(id, { plan: 'sepia', people: 1, period: 'yearly', status: 'active', source: 'web', productId: 'sepia_yearly', pendingProductId: null, expiresAt: NOW + 300 * DAY, graceExpiresAt: null, willRenew: true, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null })
     return id
   }
 
@@ -319,7 +319,7 @@ describe.skipIf(!DATABASE_URL)('the lifecycle email', () => {
     expect(first).toMatchObject({ due: 1, sent: 1, failed: 0 })
     expect(pm.sent.map((m) => m.to)).toEqual(['due@example.com'])
     const mail = pm.sent[0]!
-    expect(mail.subject).toBe('Your audit found 3 listings')
+    expect(mail.subject).toBe('After your audit')
     expect(mail.text).toContain('See the plans')
     expect(mail.text).not.toMatch(/\bpay\b/i)
     expect(mail.html).toContain(POSTAL)
@@ -329,7 +329,7 @@ describe.skipIf(!DATABASE_URL)('the lifecycle email', () => {
     expect(await runAuditLifecycle(h.deps, NOW + 3_600_000)).toMatchObject({ due: 0, sent: 0 })
     expect(await runAuditLifecycle(h.deps, NOW + 2 * DAY)).toMatchObject({ sent: 1 }) // "early" is now due
     expect(pm.sent.map((m) => m.to)).toEqual(['due@example.com', 'early@example.com'])
-    expect(pm.sent[1]!.subject).toBe('Your audit found 2 listings')
+    expect(pm.sent[1]!.subject).toBe('After your audit')
   })
 
   it('does nothing while MARKETING_AUTOMATIONS is off', async () => {
@@ -339,7 +339,7 @@ describe.skipIf(!DATABASE_URL)('the lifecycle email', () => {
     h.deps.env.marketing.automations = true
     const r = await runAuditLifecycle(h.deps, NOW)
     expect(r.sent).toBe(1)
-    expect(pm.sent.at(-1)!.subject).toBe('Your audit found 1 listing')
+    expect(pm.sent.at(-1)!.subject).toBe('After your audit')
   })
 
   it('reads its copy from apps/api/marketing/lifecycle', () => {

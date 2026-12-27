@@ -6,7 +6,7 @@ const disk = new Map<string, unknown>()
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
 vi.mock('../src/lib/storage', () => ({ kv: { get: async (k: string) => disk.get(k) ?? null, set: async (k: string, v: unknown) => void disk.set(k, v), remove: async (k: string) => void disk.delete(k) } }))
 
-import { cleanCode, memory, ownerMark } from '../src/auth/memory'
+import { cleanCode, memory, ownerMark, parseIntent, parsePeople } from '../src/auth/memory'
 import { codeCta, codeFailed, codePlanLine, lettersHeld, NOT_FOR_SALE } from '../src/lib/words'
 
 describe('a code waiting on this device', () => {
@@ -93,15 +93,22 @@ describe('a code belongs to the person who typed it', () => {
   })
 })
 
+describe('why somebody came', () => {
+  it('knows the links and devices from when there was a Family plan', async () => {
+    expect(['audit', 'protect', 'people', 'family', 'x', null].map(parseIntent)).toEqual(['audit', 'protect', 'people', 'people', null, null])
+    expect([1, '3', 5, 6, 0, 2.5, 'x', undefined].map(parsePeople)).toEqual([1, 3, 5, null, null, null, null, null])
+  })
+})
+
 describe('what the app says', () => {
   it('a plan’s button asks for a code only where one would give something', () => {
-    const on = (plan: 'free' | 'sepia' | 'family', coveredBy: 'own' | 'household' | null = plan === 'free' ? null : 'own') => (['sepia', 'family'] as const).map((id) => codeCta(id, { plan, coveredBy })?.label ?? null)
-    expect((['sepia', 'family'] as const).map((id) => codeCta(id, null)?.label)).toEqual(['I have a code', 'I have a code'])
-    expect(on('free')).toEqual(['I have a code', 'I have a code'])
-    expect(on('sepia')).toEqual([null, 'I have a code'])
-    expect(on('family')).toEqual(['Included', null])
-    expect(on('free', 'household')).toEqual(['Included', 'Included'])
-    expect(codeCta('sepia', { plan: 'family', coveredBy: 'own' })?.disabled).toBe(true)
+    const on = (now: number, coveredBy: 'own' | 'household' | null = now ? 'own' : null) => [1, 3].map((people) => codeCta(people, { people: now, coveredBy })?.label ?? null)
+    expect([1, 3].map((people) => codeCta(people, null)?.label)).toEqual(['I have a code', 'I have a code'])
+    expect(on(0)).toEqual(['I have a code', 'I have a code'])
+    expect(on(1)).toEqual([null, 'I have a code'])
+    expect(on(4)).toEqual([null, null])
+    expect(on(0, 'household')).toEqual(['Included', 'Included'])
+    expect(codeCta(1, { people: 0, coveredBy: 'household' })?.disabled).toBe(true)
   })
 
   it('Home says that the code from sign-up did not work', () => {

@@ -12,6 +12,8 @@ import type { Customer } from '@sepia/db'
 import { AUDIT_ONLY_REFUSAL } from './audit-only.ts'
 import { removalAccess } from './billing.ts'
 import { awaitsApproval, scanMayUseAi, startScan, wakeAgentIfDue } from './people-search.ts'
+import { confirmMail } from './account-words.ts'
+import { accountMail } from './notice-email.ts'
 import { BROKERS, brokerSite, onboardingStep } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -115,7 +117,7 @@ export async function approveFirstLetters(deps: Deps, userId: string): Promise<v
   for (const t of await deps.store.listTasks(userId, 'open')) {
     if (t.kind === 'approve_first_letters') await deps.store.resolveTask(userId, t.id, 'Approve')
   }
-  await deps.store.addEvent(userId, { actor: 'user', kind: 'approved', ref: null, summary: `You approved the first letters.${(await deps.outbound.paused()) ? '' : ' Your agent is starting.'}` })
+  await deps.store.addEvent(userId, { actor: 'user', kind: 'approved', ref: null, summary: `You approved the first letters.${(await deps.outbound.lettersWait()) ? '' : ' Your agent is starting.'}` })
   await deps.jobs.enqueueTurn(userId, { type: 'tick' })
   // The audit ran when the profile was saved (profile.ts). A plan that searches more sites gets its full scan now,
   // not at the next daily tick; a profile never scanned gets its first.
@@ -139,11 +141,10 @@ export async function sendEmailConfirmation(deps: Deps, userId: string, address:
   const link = `${deps.env.publicUrl}/api/emails/confirm?token=${encodeURIComponent(token)}`
   try {
     await deps.mail.send({
+      ...accountMail(deps, confirmMail(link)),
       // self: the person's own mailbox is the only address the driver may send from (there is no notify domain).
-      from: self ? `Sepia Privacy <${self}>` : `Sepia Privacy <no-reply@${deps.env.notifyDomain}>`,
+      ...(self ? { from: `Sepia Privacy <${self}>` } : {}),
       to: address,
-      subject: 'Confirm this address for Sepia Privacy',
-      text: `Confirm that brokers may know you by this address, so your agent can ask them to delete it:\n\n${link}\n\nIf you did not ask for this, ignore this email.`,
     })
   } catch (err) {
     if (!self) throw err

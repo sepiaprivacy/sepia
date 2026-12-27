@@ -79,6 +79,18 @@ export function threadingOf(mail: Pick<OutboundMail, 'inReplyTo' | 'references'>
   return { inReplyTo, references }
 }
 
+/**
+ * A letter to a broker is plain text, always: no HTML, no picture, no unsubscribe header. Only email to our own
+ * customers may carry them, and that comes from no-reply@ on our own domain (no customer mailbox is called that).
+ */
+export function assertPlainLetter(mail: OutboundMail): void {
+  if (/^no-reply@/.test(addressOf(mail.from))) return
+  if (mail.html !== undefined || mail.inline?.length || mail.unsubscribeUrl || mail.stream) throw new Error('mail: a letter is plain text; html, pictures, unsubscribe links and the updates stream are for email to customers')
+}
+
+/** RFC 8058: the mail program shows its own unsubscribe button and POSTs to the address when it is pressed. */
+export const unsubscribeHeaders = (url: string): Record<string, string> => ({ 'List-Unsubscribe': `<${url}>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' })
+
 export interface ComposedMail {
   messageId: string
   /** Where SMTP actually delivers it (the redirect address on staging). */
@@ -90,23 +102,28 @@ export interface ComposedMail {
 const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'crlf' })
 
 /**
- * Builds the RFC 822 letter: plain text only (no HTML, no tracking), our own Message-ID, threading headers, and the
+ * Builds the RFC 822 message: our own Message-ID, threading headers, no tracking. A letter is plain text only; email to
+ * our own customers may add an HTML part with its pictures inside (`assertPlainLetter`). And the
  * staging redirect (`redirectTo`): the letter then goes to that address only, and the intended recipient is kept in
  * `X-Original-To`.
  */
 export async function compose(mail: OutboundMail, opts: { messageIdDomain: string; redirectTo?: string | undefined; date?: Date }): Promise<ComposedMail> {
+  assertPlainLetter(mail)
   const messageId = newMessageId(opts.messageIdDomain)
   const { inReplyTo, references } = threadingOf(mail)
   const redirect = opts.redirectTo?.trim()
   const to = redirect ? redirect : mail.to
   const headers: Record<string, string> = {}
   if (redirect) headers['X-Original-To'] = mail.to
+  if (mail.unsubscribeUrl) Object.assign(headers, unsubscribeHeaders(mail.unsubscribeUrl))
   const info = await composer.sendMail({
     from: mail.from,
     to,
     subject: mail.subject,
     text: mail.text,
     textEncoding: 'quoted-printable',
+    ...(mail.html !== undefined ? { html: mail.html } : {}),
+    ...(mail.inline?.length ? { attachments: mail.inline.map((a) => ({ filename: a.filename, content: Buffer.from(a.content, 'base64'), contentType: a.contentType, cid: a.contentId, contentDisposition: 'inline' as const })) } : {}),
     messageId,
     date: opts.date ?? new Date(),
     ...(inReplyTo ? { inReplyTo } : {}),

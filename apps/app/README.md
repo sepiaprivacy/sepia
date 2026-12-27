@@ -25,13 +25,73 @@ EXPO_PUBLIC_API_MOCK=1 EXPO_PUBLIC_MODE=self pnpm --filter @sepia/app web
 # Against the real API (apps/api on :8787)
 EXPO_PUBLIC_API_URL=http://localhost:8787 EXPO_PUBLIC_MODE=cloud pnpm --filter @sepia/app web
 
-# iOS simulator / Android emulator (Expo Go or a dev build; press i / a in the terminal)
-EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app ios
-EXPO_PUBLIC_API_MOCK=1 pnpm --filter @sepia/app android
-
 # Static web build -> apps/app/dist
 pnpm --filter @sepia/app export:web
 pnpm --filter @sepia/app exec tsc --noEmit
+```
+
+### The iPhone app on a simulator
+
+The app has native modules (purchases, the keychain, alerts), so Expo Go cannot run it. One command builds the real app
+and starts it. It needs Xcode with a simulator runtime and CocoaPods, and no Apple account or signing identity:
+
+```sh
+apps/app/scripts/ios-sim.sh                                  # as shipped: Release, JS inside, no dev server
+apps/app/scripts/ios-sim.sh --debug --metro 8094             # development build, then Metro in this terminal
+apps/app/scripts/ios-sim.sh --mock                           # no API: the fixtures
+apps/app/scripts/ios-sim.sh --name sepia-me --api http://localhost:8797   # your own simulator, another API
+apps/app/scripts/ios-sim.sh --clean                          # after changing app.json or a native module
+apps/app/scripts/ios-sim.sh --name sepia-me --delete         # remove that simulator and the build output
+```
+
+The first build takes about three minutes and 5 GB, later ones half a minute. `ios/` and `android/` are generated from
+`app.json` (`expo prebuild`) and never committed: change `app.json`, `app.config.js` or a config plugin, never the
+generated project.
+
+Expo SDK 58 asks for [Xcode 26.4 or newer](https://docs.expo.dev/versions/v58.0.0/). With 26.2 or 26.3 the script rewrites
+one line of `expo-modules-jsi` in `node_modules`, says so, and the result is for this simulator only.
+
+### The Android app on an emulator
+
+`.github/workflows/mobile.yml` does this on every pull request that touches the app, on GitHub's runners: it builds the
+release APK, looks into it, and lets a made-up person use it on an Android 16 emulator, against the API of the same
+checkout. Its artifact has a screenshot of every step. To do the same on a computer with Java 17 and an Android SDK:
+
+```sh
+apps/app/scripts/android-apk.sh --abi arm64-v8a --out /tmp/apk --check    # release build, signed with a throwaway key
+adb install /tmp/apk/sepia.apk && adb reverse tcp:8797 tcp:8797           # "localhost" on the phone is this computer
+node apps/app/scripts/android-flow.mjs --code SEPIA-… --shots /tmp/shots  # the code local-stack printed (below)
+```
+
+- **What the app may do** is in `scripts/android-permissions.json`, each permission with its reason. Everything else that
+  libraries ask for is blocked in `app.json` (`blockedPermissions`). `scripts/check-apk.mjs` compares the built app with the
+  list, so an update that adds one stops the pull request. It also stops at a target or billing version Google Play no
+  longer takes: look at its `PLAY` line each summer, when Google raises them.
+- **`plugins/android.js`** sets what `app.json` has no setting for: no copy of the app's data in a backup or on the next phone,
+  no unencrypted call (except to an API on this computer, which a store build refuses), no contact with Firebase before alerts
+  are turned on, and our accent for the text cursor.
+- **Versions:** Android 7 (API 24) and newer. Target API 36 and Play Billing 9 come with Expo SDK 58 and `react-native-purchases`.
+
+### A throwaway API
+
+For a simulator or an emulator: the real API with its own database, email in Mailpit (`http://localhost:8025`) and a stand-in
+for the browser service, so that nothing reaches a broker, a people-search site or a model:
+
+```sh
+export DATABASE_URL=postgres://…@127.0.0.1:55432/postgres    # any Postgres on this computer
+pnpm --filter @sepia/api local-stack --port 8797             # prints an access code; keeps its data between runs
+pnpm --filter @sepia/api local-stack --port 8797 --set APP_MIN_VERSION_IOS=9.0.0    # try one more setting
+pnpm --filter @sepia/api local-stack --port 8797 --drop      # remove its database and files
+```
+
+Buying a plan on it, without any store account: [storekit/README.md](storekit/README.md).
+
+Useful with a running simulator (`xcrun simctl list devices booted` names it):
+
+```sh
+xcrun simctl openurl booted "sepiaprivacy:///auth/open?token=…&ask=…"   # everything after the ? of the emailed link: what tapping it does
+xcrun simctl ui booted appearance dark
+xcrun simctl push booted com.sepiaprivacy.app alert.json          # {"aps":{"alert":{…}},"body":{"ref":"req-…"}}
 ```
 
 Put the variables in `apps/app/.env` instead if you prefer (see `.env.example`). Expo inlines `EXPO_PUBLIC_*` at
@@ -62,37 +122,53 @@ Cloud mode only. `src/auth/client.ts` creates the Better Auth client at `${EXPO_
 - **Web:** `signIn.magicLink({ email, callbackURL: <origin>/auth/callback })`; the link verifies on the API, which
   sets its cookie and redirects back. The API must allow the app's origin (CORS with credentials, `trustedOrigins`)
   and use `SameSite=None; Secure` cookies if the app and API are on different sites.
-- **iOS/Android:** `callbackURL` is `sepiaprivacy://auth/callback`. The API needs Better Auth's `expo()` server plugin
-  and `sepiaprivacy://` in `trustedOrigins`; the plugin appends the session cookie to the deep link, and
-  `app/auth/callback.tsx` stores it.
-- **Google:** "Continue with Google" (`signIn.social`) shows when `EXPO_PUBLIC_AUTH_GOOGLE=1` (always in mock mode);
+- **iOS/Android:** the app asks with its own scheme as `callbackURL`, so the API puts a page of the web app into the email:
+  `https://<app host>/auth/open?token=…` (`signInLink` in `apps/api/src/auth.ts`).
+  - The installed app opens that address by itself once the domain names it (docs/deploy.md "The phone apps"), exchanges
+    the one-time token for a session and keeps the cookie in the keychain. A session is never part of an address.
+  - The token never goes into a `sepiaprivacy:` address on a web page: any app can claim that scheme, and the token is worth the
+    account. A browser on Android offers "Open the app" with an `intent:` address that names our package. A browser on an iPhone has no such way:
+    there the page says to tap the link in the email, and offers to sign in in the browser, as on a computer. So the iPhone app needs
+    `APPLE_TEAM_ID` on the server before anybody can sign in to it. Nothing is used up until somebody presses a button.
+  - The app puts a random value into its request (`ask`), keeps it in the keychain, and finds it in the link. Only that link signs in by
+    itself, for 15 minutes. Any other asks first, also right after a request: it may be somebody else's (`src/auth/memory.ts`).
+- **What stays on a phone:** the session and a few small settings in the keychain, for this device only. What the API answers is not
+  kept: iOS would write it to a plain file with the session cookie, so every answer says `no-store` (`apps/api/src/app.ts`), and screenshots are
+  shown from memory (`src/components/ApiImage.tsx`). A new install
+  starts empty, also on iOS, which keeps an app's keychain when the app is deleted (`src/lib/secure.ts`).
+- **Google:** on the web only. "Continue with Google" (`signIn.social`) shows when `EXPO_PUBLIC_AUTH_GOOGLE=1` (always in mock mode), and a store
+  build with it is refused: Better Auth's way back to an app has the session in the address;
   the API has no route that lists configured providers.
+- **Store reviewers:** the address in the API's `REVIEW_EMAIL` asks for a key instead of sending a link (`src/auth/ReviewKey.tsx`,
+  `apps/api/src/review.ts`). Nobody else ever sees that page.
 - **Self mode:** no sign-in at all; every request is the one local user. No families UI.
 
 **Registration comes first.** In cloud/dev, every app route is behind `useAuthGate()` (`src/auth/guard.tsx`): signed-out
-visitors go to `/register`, or `/sign-in` if this device has signed in before. Routes:
+visitors go to `/register`, or `/sign-in` if this device has signed in before or they opened a page of the app itself (a button in
+an email, a bookmark); after signing in they are on that page (`signInAt`). Routes:
 
-- `/register?intent=audit|protect|family` — "Create your account" (magic link, Google), copy tailored by `intent`; the
-  intent also preselects the plan in onboarding. The marketing site links here.
+- `/register?intent=audit|protect|people`: "Create your account" (magic link, Google), copy tailored by `intent`; the
+  intent also preselects the plan in onboarding, and `&people=3` for how many. `family`, from older links, reads as `people`. The marketing site links here.
 - `/sign-in` — returning customers. Both take `?next=<in-app path>` to continue after the link.
 - `/invite?token=…` — from an invite email. Signed out: register or sign in, then return here (the path rides on the
   magic link's `callbackURL` as `?next=` and is also kept on the device). Signed in: an explicit "Accept and join"
-  (it explains that the household sees totals only), then `/family`.
+  (it explains that the household sees totals only), then `/people`.
 - `/auth/callback` — where links land; continues to `?next=` or the gate.
 
-## Families and profiles
+## People on a plan, and profiles
 
 - **Active profile** (`src/api/profile.ts`, `src/profile/ProfileProvider.tsx`): null = your own profile, else a
   dependent's `profileId`. `src/api/http.ts` adds `X-Sepia-Profile` to every customer call when set, and never to
   household routes; `resourceHeaders()` gives the same headers to `ApiImage` for form-run screenshots (web fetches a
   blob, native passes `headers`). Persisted per device; cleared on sign-out; reset to you if the household no longer
   lists that profile as `canManage`. Switching cancels in-flight profile queries and resets them.
-- **`/family`**: create a household; members with role/kind/status badges, your and your dependents' progress, other
+- **`/people`** (`/family` leads there): create a household; members with role/kind/status badges, your and your dependents' progress, other
   adults' totals only; "Open"/"Set up" a dependent (switches profile); invite an adult (member/admin) and revoke
-  pending invites; add a dependent (legal name, child / adult I care for, legal attestation); remove; leave. Actions
+  pending invites; add a dependent (legal name, child / adult I care for, legal attestation); remove; leave. Who has no place
+  on a plan for fewer people is marked (`covered: false`). When every place is taken the page leads to the plan. Actions
   follow `role` and `canManage`; the owner sees why they can't leave while others remain (`owner_cannot_leave`).
 - **Switcher**: "Viewing: Maya ▾" at the top of Home when you manage dependents; other screens show a "viewing Maya"
-  banner with "Back to me". Home shows the household card; Settings has a Family section.
+  banner with "Back to me". Home shows the household card; Settings has a People section.
 - **Dependent onboarding**: the same flow with their copy ("What's Maya's full legal name?"), without notifications
   and plan; the guardian signs the authorization on their behalf with the guardian's own saved legal name. A child
   needs no email address.
@@ -103,7 +179,7 @@ visitors go to `/register`, or `/sign-in` if this device has signed in before. R
 ## Screens
 
 Onboarding (`src/onboarding`, one route, after registration; 14 screens in cloud mode, 12 in self mode, 12 for a
-dependent), in phases shown on the progress bar. Progress is saved on the device per account and per profile, cleared
+dependent), in phases shown in the bar. Progress is saved on the device per account and per profile, cleared
 on sign-out, and trusted only as far as the server agrees with it (`reconcile` in `state.ts`):
 
 1. **Welcome**
@@ -114,7 +190,7 @@ on sign-out, and trusted only as far as the server agrees with it (`reconcile` i
    the dashboard here; the rest of the flow sets up removal
 5. **What your agent does**: letters, replies, forms, follow-up
 6. **Plan** (hosted only, never for a dependent): from `@sepia/brand` through `src/billing`. With plans enforced,
-   choosing the free audit ends setup here
+   choosing the free audit ends setup here. Somebody whose plan is on already, their own or the household's they joined, is told so and chooses nothing
 7. **Emails in your letters**: every address is a choice, the sign-in email too (one tap, no link); others get a
    confirmation link; any can be removed; none is required (`src/profile/EmailList.tsx`, also used in Settings)
 8. **Details** (optional): what tells you apart from people with your name
@@ -122,25 +198,28 @@ on sign-out, and trusted only as far as the server agrees with it (`reconcile` i
 10. **Mailbox**: waits for the server to create it, and says so (with a way back) if a step before it is open
 11. **First letter**: the real letter from `core.letter()` to the first company `GET /api/onboarding/first-letters` names
 12. **Approve**: the companies and the number the server really sends on day one, and the emails each letter lists
-13. **Notifications**: what Sepia emails; on a phone, alerts (their text is fixed and names nothing)
+13. **How you hear from Sepia**: how often it writes, and discreet emails (`src/updates/Choices.tsx`, also used in Settings); on a
+    phone, alerts (their text is fixed and names nothing). In self mode nothing is emailed, and it says so
 14. **Launch**
 
 App (tabs; a left rail on wide screens): **Home** (confirmed deletions, with "no data held" and opt-outs listed
 apart; waiting / with Sepia / needs you / stuck; "Needs you" cards; the audit; the mailbox; states for no plan,
 unfinished setup, a withdrawn authorization and a paused agent), **Requests** (search, status filters, list →
 **request detail** with what happens next, open cards, letters and replies with tappable links, form attempts with
-screenshots, a timeline, and where to complain yourself), **Activity**, **Settings** (edit name or place, family,
-pause, authorization, mailbox, emails, details, plan, email notices and phone alerts, signed-in devices, appearance,
+screenshots, a timeline, and where to complain yourself), **Progress** (what was done and what came of it, the proof, the dates
+ahead, every message: [docs/customer-updates.md](../../docs/customer-updates.md#in-the-app)), **Settings** (edit name or place, people,
+pause, authorization, mailbox, emails, details, plan, how often Sepia writes and phone alerts, signed-in devices, appearance,
 your data, help, sign out).
 
 Other screens: `/task/[id]` (one card: the message it is about, each choice and what follows), `/mailbox` and
 `/message/[id]` (everything sent and received, in full), `/authorization` (the text as signed, withdraw, sign again),
-`/edit-profile` (place; a name change with a new signature), `/plan` (buy, change, restore, cancel; self-hosted: no
-plans), `/people-search` (the audit with listing, results-page and opt-out screenshots), `/help`,
+`/activity` (every step), `/update/[id]` (one message in full), `/report/[kind]` (90 days, the year),
+`/edit-profile` (place; a name change with a new signature), `/plan` (buy, change, restore, cancel, on the web and Android
+an access code; self-hosted: no plans), `/people-search` (the audit with listing, results-page and opt-out screenshots), `/help`,
 `/email-confirmed` (where a confirmation link lands), `/shared?token=` (no sign-in: what an adult who is managed sees,
 with a stop button), `/your-information`.
 
-Also `/register`, `/sign-in`, `/invite`, `/family`, `/pricing`, `/delete-account`, `/goodbye` and `/auth/callback`.
+Also `/register`, `/sign-in`, `/invite`, `/people`, `/pricing`, `/delete-account`, `/goodbye` and `/auth/callback`.
 
 ## Your data (export and deletion)
 
@@ -150,8 +229,8 @@ Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
   the `X-Sepia-Profile` header, then saved through an object-URL link with the name from `Content-Disposition`.
   iOS/Android: `expo-file-system` downloads it into the cache with the cookie and profile headers, then `expo-sharing`
   opens the share sheet (`src/lib/files.ts`). The server allows 3 exports per profile per hour (`export_rate_limited`).
-- **Delete my account** → `/delete-account`: what is deleted, what deletion can't reach (requests already sent,
-  brokers' own records, backups expiring within 30 days, an anonymous deletion count), the household consequences
+- **Delete my account** → `/delete-account`: what is deleted, what stays (one list with the public page: `KEPT` in
+  `packages/brand/src/deletion.ts`), the household consequences
   (an owner with other adults or invites must remove them first, `owner_must_transfer_or_remove`; an owner whose
   household holds only dependents ticks a box to delete their data too, `deleteDependents: true`; a member is just
   removed), "Download my data first", and DELETE typed before the button works. `DELETE /api/account` never carries
@@ -161,11 +240,88 @@ Settings → **Your data** (`ACCOUNT_ROUTES` in `@sepia/contracts`):
   outside the auth gate.
 - **Viewing a dependent** (guardian): "Download Maya's data" and "Delete Maya's data permanently" →
   `/delete-account?profile=<id>` → `DELETE /api/household/members/:id?purge=1`, then back to your own profile and
-  `/family` with a notice. Plain "Remove" in Family detaches a dependent and keeps their data for 30 days; the same
+  `/people` with a notice. Plain "Remove" there detaches a dependent and keeps their data for 30 days; the same
   delete screen works for someone removed earlier.
 
 Mock mode implements the same rules against the fixtures, including the 3-per-hour limit and both 409s. The mock has
 no ZIP writer, so its export is a JSON file named `sepia-export-<name>-<date>.json`, not a fake `.zip`.
+
+## On a phone
+
+- **Keyboard:** `KeyboardSafe` keeps a page and the button at its foot above the keyboard, and `keyboardScroll` lets a drag
+  put it away. `Screen`, `AuthShell` and the setup steps have both. React Native's `KeyboardAvoidingView` measures from the
+  parent and leaves the button covered under a header.
+- **Android's back** button and gesture do what the page's own way back does. A page with something else to say uses `useBack`
+  (`src/lib/back.ts`), never `BackHandler`: a page under another one must not answer.
+- **Android's three buttons** lie over the app and have no colour of their own, so the app says how they are drawn
+  (`src/lib/bars.ts`). Where our tab bar is not behind them, `UnderButtons` covers what scrolls there. The frame of
+  sign-up and setup does that itself, in its own paper (`isFramed`).
+- **Text fields:** use `Input` (or `Field`, `SignatureLine`), never `TextInput`. See the comment there. On an iPhone the native half
+  of it is `modules/caret`, the app's only native code of its own. Read `Caret.m` when React Native changes.
+- **Scrolling pages:** `Screen` or `PageScroll` inside a `KeyboardSafe`. They give the field somebody types in room for its help
+  line, put the title into the bar once it has scrolled away, and go back to the top when the open tab is pressed again.
+- **Things that fade in:** give `entering` and `exiting` through `useMotion` (`src/lib/motion.ts`), so that nothing animates for somebody who
+  turned animations off. Reanimated's own way of skipping them left parts of a page invisible.
+- **Dialogs:** use `useConfirm`, `Overlay` or `BottomSheet`: a pressable around a dialog hides its buttons from VoiceOver.
+- **Links:** our own pages open over the app, with `?app=1` so that they come without the site's menu and buttons; anybody else's in the phone's browser, after saying where they lead.
+- **Without a connection** a page says so and offers to try again. A server that takes the connection and never answers is given up after
+  15 seconds and asked once more (the session at the start after 8, and the one in the keychain takes over); what changes something gets a minute and is not repeated (`src/lib/timeout.ts`). It loads by itself when the connection or the app is back.
+- **An old version:** the app sends `x-sepia-app: ios/1.0.0+12` with every call. Below `APP_MIN_VERSION_IOS` or `_ANDROID` the
+  API answers 426 and the app shows "Update the app to go on." (`apps/api/src/app-version.ts`, `src/lib/version.ts`).
+- **Home** answers two questions on the first screen: what was done, then what needs you, one line per question. Each opens its
+  own page, with every choice and what follows. The counts come after. The web keeps its own order (`phone` in `useLayout`).
+- **Answers wait five seconds** (`src/lib/undo.ts`), and "Undo" takes one back before anybody is told. Leaving the app, opening
+  another profile or signing out sends them at once. One that could not be sent opens the question again and says so.
+- **Text size:** text follows the system up to 2.2 times (titles 1.8). From 1.5 (`large` in `useLayout`) labels and values stand
+  one above the other. The pages to look at first, because they
+  are where somebody starts or buys: "Check your inbox.", the audit's results, the plan step of setup, Your plan, Pricing. Look at new pages with
+  `xcrun simctl ui booted content_size accessibility-extra-extra-extra-large`, on the smallest phone too (`--device "iPhone SE (3rd generation)"`).
+- **VoiceOver** reads words, not what is drawn: `<Text variant="micro">` turns "DUE IN 7D →" into "due in 7 days"
+  (`src/lib/speak.ts`). Give a line that is pressed as a whole one label.
+- **Haptics** for a changed value and for something sent, never for a plain press (`src/lib/haptics.ts`). Android plays its own
+  touch feedback, which the person can turn off for the whole phone.
+- **Reduce Motion:** pages fade instead of sliding.
+- **What was typed** and not saved stays while the app is open (`src/lib/drafts.ts`), in memory only.
+- **An alert about somebody you manage** opens their profile first (`src/lib/alert-target.ts`).
+- **Only for phones:** `NATIVE` (`src/lib/platform.ts`) keeps what a phone needs out of the web app, which must not change with it.
+- **Alerts** are asked for in two places only, the end of setup and Settings, each after saying what they are. On Android they
+  also need Firebase's settings in the build ("Store builds"), and stay off until the person turns them on, also before
+  Android 13, where the system allows them from the start.
+- **Exports** are deleted from the phone when the share sheet closes.
+
+## Store builds
+
+`eas.json` has three profiles. No account, team or project id is in the repo:
+
+| Profile | For | What it is |
+|---|---|---|
+| `development` | working on the app | Debug, simulator (iOS) or APK, loads its JS from Metro, calls `http://localhost:8787` |
+| `preview` | the team's phones | Release, installed from a link, calls the hosted API |
+| `production` | App Store, Google Play | Release, calls the hosted API; Google Play gets it as a draft on the internal track |
+
+- **Values from EAS** (expo.dev → project → Environment variables, or `eas env:create`), in the environment of the same name:
+
+  | Name | Needed for |
+  |---|---|
+  | `EAS_PROJECT_ID` | every EAS build, and alerts. `eas init` prints it. Also `export` it in the shell that runs `eas` |
+  | `EXPO_PUBLIC_REVENUECAT_IOS_KEY`, `EXPO_PUBLIC_REVENUECAT_ANDROID_KEY` | buying a plan. Without a key nothing is for sale in that app |
+
+  These are readable in the app, so "plain text" is right for them. Never put a secret here.
+- **Alerts on Android** go through Firebase. Make a Firebase project with an Android app `com.sepiaprivacy.app` (no Analytics),
+  give its `google-services.json` to EAS as a **file** variable named `GOOGLE_SERVICES_JSON`, and its service account key to
+  Expo with `eas credentials` ([how](https://docs.expo.dev/push-notifications/fcm-credentials/)). Never in the repo. Without
+  them the Android app is complete and offers no alerts.
+- `app.config.js` stops a `preview` or `production` build that would call anything but an `https` API, run on fixtures or offer Google
+  sign-in, and a `production` build for the iPhone that has no store key.
+- **Version:** `version` in `app.json` is what people see (`1.0.0`). Raise it by hand for each store release, and it is what
+  `APP_MIN_VERSION_*` compares. **Build numbers** are counted by EAS (`appVersionSource: remote`, `autoIncrement`): never put
+  `buildNumber` or `versionCode` in `app.json`. https://docs.expo.dev/build-reference/app-versions/
+- **First time:** `npx eas-cli@latest init`, then set the values above, then `eas build --profile preview --platform ios`. EAS
+  picks an image with an Xcode that fits SDK 58, creates the signing keys and keeps them.
+
+The listing, the privacy answers, the pictures and the reviewers' notes are in [store/](store/README.md). The way from here to both
+stores, step by step: [docs/mobile-release.md](../../docs/mobile-release.md). The stores' rules, one by one:
+[docs/store-review.md](../../docs/store-review.md).
 
 ## Design
 
@@ -173,13 +329,30 @@ The app follows sepiaprivacy.com. Theme tokens (`src/theme/tokens.ts`) come from
 site's CSS: paper (`#F1EEE7`) and ink (`#1F1B18`) in light mode (the default), the site's ink panels in dark mode, one
 muted sepia accent (`brand`) for dots, labels and links. The primary action (`accent`) is an ink button on paper, or a
 paper button on ink; green and red appear only as status colours. Flat surfaces, hairline borders, 4 to 8 px radii, no
-gradients, and no motion beyond short fades. Every text/background pair is AA in both schemes.
+gradients, and no motion beyond short fades and the type pictures below. Every text/background pair is AA in both schemes.
+Sign-up, sign-in and setup keep paper beside ink in both, as the site does.
 
 Geist (text and headlines) and Geist Mono (labels, buttons, data) are bundled in `assets/fonts` (SIL OFL) and loaded
 by `expo-font`: no runtime network fetch. `<Text>` maps a weight to the matching font file; the `micro` and `mono`
 variants use Geist Mono. The logo (`src/components/Logo.tsx`) is drawn from `@sepia/brand`'s geometry. The cartoon
-mascot (`src/guide/Sepia.tsx`) is a small static illustration for onboarding and empty states only, never on the auth
-screens. Confirmations use an in-app dialog (`src/components/Confirm.tsx`), not `window.confirm`.
+mascot (`src/guide/Sepia.tsx`) is a small static illustration for empty states only, never in sign-up, sign-in or setup.
+Confirmations use an in-app dialog (`src/components/Confirm.tsx`), not `window.confirm`.
+
+**Sign-up and setup are one frame** (`src/ink/Frame.tsx`), the site's: an ink bar with the line logo and the phases, then paper
+with the words beside ink with a picture made of type. On a phone the ink is the top of the page and breaks into it
+(`edge.ts`); on a short page it takes the room that is left, and on a small phone, at large text and while somebody types it
+is a strip. A screen gives the frame a `scene`, a read-out and its buttons, and draws no layout of its own.
+
+- **Scenes** (`src/ink/scene.ts`): the site's globe of made-up records, a line of it with the name that is typed, the place on a
+  map, a shape or a number made of words, a globe of the companies that are written to. Only three things may be shown: what
+  the person typed on this device, what the server said, and records that are plainly made up. The frame itself puts "Every
+  record here is made up." beside every picture that has any. A company is struck through only when the server says its
+  letter was sent.
+- **Browser** (`stage.ts`): one canvas, 20 to 30 frames a second, none when it is out of sight, and none some 40 seconds after
+  the last change. **Phone** (`still.ts`): still pictures with a fade between them, drawn as outlines and lines of text after
+  the page itself, so a key press never waits for them. With reduced motion both stand still. Screen readers skip them.
+- **Data:** `node apps/app/scripts/gen-ink.mjs` writes the glyph outlines from the bundled fonts, and with two public map files the
+  map. `gen:brokers` writes the company names, and how many there are for each place (`src/data/letterCompanies.ts`).
 
 `node apps/app/scripts/build-brand-assets.mjs` regenerates the fonts (from the site's `@fontsource` packages), the
 icon, adaptive icon, splash and favicon PNGs (from `packages/brand/assets/logo-tile.svg`, with the site's `sharp`), and
@@ -187,11 +360,11 @@ icon, adaptive icon, splash and favicon PNGs (from `packages/brand/assets/logo-t
 
 ## What is stubbed
 
-- **Paywall:** free during beta (`src/billing/index.ts` documents where RevenueCat and Stripe plug in).
+- **Purchases:** built, and tried only against Apple's local StoreKit environment ([storekit/README.md](storekit/README.md)). Without a
+  store key an app sells nothing. What each platform may show: docs/billing.md "What each app may show".
 - **Web push:** not implemented (needs a service worker and VAPID keys). Web users get email (apps/api notices.ts).
-- **iPhone and Android builds:** not shippable yet. There is no `eas.json`, no Expo project id and no build numbers,
-  so push tokens cannot be issued on a device and nothing has run on one. The app says nothing that needs them:
-  the feature table marks the store apps "coming soon".
+- **Store builds:** set up, never made: they need the Apple, Google and Expo accounts ("Store builds" above). Alerts need the
+  Expo project too. Until then no screen offers them.
 - **Mock export:** a JSON file, not the API's ZIP.
 
 ## What the app still needs from elsewhere

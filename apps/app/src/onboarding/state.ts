@@ -59,12 +59,11 @@ export const PHASES: { label: string; steps: StepId[] }[] = [
   { label: 'Finish', steps: ['notifications', 'launch'] },
 ]
 export const phaseOf = (s: StepId) => PHASES.find((p) => p.steps.includes(s))?.label ?? ''
+/** The phases somebody goes through, in their order, for the bar. */
+export const phasesOf = (steps: readonly StepId[]) => [...new Set(steps.map(phaseOf))]
 
 /** Steps that would undo server work if you went back past them. */
 export const NO_BACK: ReadonlySet<StepId> = new Set(['welcome', 'mailbox', 'notifications', 'launch'])
-
-/** Screens drawn on ink, whatever the system scheme, like the steps on the site's home page. */
-export const NIGHT: ReadonlySet<StepId> = new Set(['agent'])
 
 export interface OnboardingData {
   step: StepId
@@ -76,12 +75,14 @@ export interface OnboardingData {
   notifications: 'granted' | 'denied' | 'skipped' | null
   /** The plan chosen on the plan step (free during beta, through the billing seam). */
   plan: Exclude<PlanId, 'self'> | null
+  /** For how many people. null: not chosen yet, which is one. */
+  people: number | null
   /** Chose to keep the free audit and not set up removal (for now). The dashboard offers to carry on. */
   auditOnly: boolean
   completed: boolean
 }
 
-export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', jurisdiction: null, region: null, city: '', notifications: null, plan: null, auditOnly: false, completed: false }
+export const EMPTY: OnboardingData = { step: 'welcome', legalName: '', jurisdiction: null, region: null, city: '', notifications: null, plan: null, people: null, auditOnly: false, completed: false }
 
 /**
  * Progress is kept per account and per profile: a guardian can set up a child halfway and come back to their own,
@@ -100,7 +101,9 @@ async function remember(key: string) {
 export async function loadOnboarding(userId: string, profileId: string | null): Promise<OnboardingData | null> {
   const saved = await kv.get<OnboardingData>(keyFor(userId, profileId))
   if (!saved) return null
-  return { ...EMPTY, ...saved, step: (ALL_STEPS as readonly string[]).includes(saved.step) ? saved.step : 'welcome' }
+  // Saved when there was a Family plan: the same wish now is one plan and somebody added to it.
+  const old = (saved.plan as string) === 'family' ? { plan: 'sepia' as const, people: 2 } : null
+  return { ...EMPTY, ...saved, ...old, step: (ALL_STEPS as readonly string[]).includes(saved.step) ? saved.step : 'welcome' }
 }
 
 export async function clearOnboarding(userId: string, profileId: string | null = null) {
@@ -177,7 +180,6 @@ export function useOnboardingState(initial: Partial<OnboardingData>, userId: str
     const d = { ...EMPTY, ...initial }
     return steps.includes(d.step) ? d : { ...d, step: 'welcome' }
   })
-  const [direction, setDirection] = useState<1 | -1>(1)
   const first = useRef(true)
   useEffect(() => {
     if (first.current) {
@@ -189,25 +191,20 @@ export function useOnboardingState(initial: Partial<OnboardingData>, userId: str
     void remember(key)
   }, [data, userId, profileId])
   const update = useCallback((patch: Partial<OnboardingData>) => setData((d) => ({ ...d, ...patch })), [])
-  const go = useCallback((step: StepId, dir: 1 | -1 = 1) => {
-    setDirection(dir)
-    setData((d) => ({ ...d, step }))
-  }, [])
+  const go = useCallback((step: StepId) => setData((d) => ({ ...d, step })), [])
   const next = useCallback(() => {
-    setDirection(1)
     setData((d) => {
       const i = steps.indexOf(d.step)
       return { ...d, step: steps[Math.min(steps.length - 1, i + 1)]! }
     })
   }, [steps])
   const back = useCallback(() => {
-    setDirection(-1)
     setData((d) => {
       const i = steps.indexOf(d.step)
       return { ...d, step: steps[Math.max(0, i - 1)]! }
     })
   }, [steps])
-  return { data, update, go, next, back, direction, steps, auditOnly }
+  return { data, update, go, next, back, steps, auditOnly }
 }
 
 export type OnboardingController = ReturnType<typeof useOnboardingState>

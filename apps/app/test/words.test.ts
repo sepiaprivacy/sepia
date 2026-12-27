@@ -5,8 +5,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { LISTING_ANSWERS, type PeopleSearchReport, type RequestRow } from '@sepia/contracts'
 import { disclosureLine, LAWS } from '@sepia/core'
 import { peopleSearchSites, stateCode } from '../../../packages/broker-data/src/people-search.ts'
-import { isSafePath, worthReturningTo } from '../src/auth/memory'
-import { brandName, dueDate } from '../src/lib/format'
+import { isSafePath, signInAt, worthReturningTo } from '../src/auth/memory'
+import { addressSize, brandName, dueDate } from '../src/lib/format'
 import { AUDIT_ONLY_NOTE, auditConfirmedNote, byInterest, foldListings, hasDetails, householdLine, listingBadge, needsYouNote, optionLabel, peopleSearchLine, requestsLine, shortPhones, siteGone, splitLinks, tooManyMaybes } from '../src/lib/words'
 import { disclosureFor } from '../src/privacy/fields'
 import { mayKeepProfile } from '../src/profile/keep'
@@ -17,6 +17,21 @@ const row = (ref: string, group: RequestRow['group'], over: Partial<RequestRow> 
 
 vi.mock('../src/lib/storage', () => ({ kv: {} }))
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
+
+describe('the private address in setup', () => {
+  it('stands on one line of a phone, whole, at a size that can be read', () => {
+    const hosted = 'me0d583b82f.x7af@mail.sepiaprivacy.com' // as long as the real ones
+    for (const width of [360, 375, 390, 412]) {
+      const size = addressSize(hosted, width, false)
+      expect(size * 0.6 * hosted.length, String(width)).toBeLessThanOrEqual(width - 48)
+      expect(size, String(width)).toBeGreaterThanOrEqual(13)
+    }
+    expect(addressSize('box1@mail.localhost', 390, false)).toBe(18)
+    expect(addressSize(hosted, 1280, true)).toBe(22)
+    // Longer than any we make: it breaks over two lines before it gets too small to read.
+    expect(addressSize(`${'x'.repeat(80)}@mail.example.com`, 360, false)).toBe(12)
+  })
+})
 
 describe('"Needs you" on the dashboard', () => {
   it('says why the number of cards and the companies in the bar differ', () => {
@@ -81,12 +96,15 @@ describe('listings', () => {
   })
 })
 
-describe('family', () => {
-  it('counts only people who are set up as protected', () => {
+describe('the people on a plan', () => {
+  it('counts only people who are set up as covered', () => {
     const m = (status: 'active' | 'invited', onboardingStep: string | null) => ({ status, onboardingStep }) as never
-    expect(householdLine([m('active', 'done'), m('active', 'done'), m('active', 'authorize'), m('invited', null)])).toBe('2 protected · 1 setting up · 1 invite pending')
+    expect(householdLine([m('active', 'done'), m('active', 'done'), m('active', 'authorize'), m('invited', null)])).toBe('2 covered · 1 setting up · 1 invite pending')
     // What a plain member gets: their own step, and nothing about how far the others are.
     expect(householdLine([m('active', 'done'), m('active', null), m('active', null), m('invited', null)])).toBe('3 members · 1 invite pending')
+    // A smaller plan than there are people: whoever has no place is not called covered.
+    const out = { status: 'active', onboardingStep: 'done', covered: false } as never
+    expect(householdLine([m('active', 'done'), m('active', 'done'), out])).toBe('2 covered · 1 without a place')
   })
 })
 
@@ -138,6 +156,12 @@ describe('after signing in', () => {
     expect(worthReturningTo('/goodbye')).toBe(false)
     expect(worthReturningTo('/home')).toBe(false)
     expect(worthReturningTo('/request/req-1')).toBe(true)
+    // A button in an email, opened where nobody has signed in before: sign in, not "create your account", and on to that page.
+    expect(signInAt('/progress', false)).toEqual({ pathname: '/sign-in', next: '/progress' })
+    expect(signInAt('/', false)).toEqual({ pathname: '/register', next: null })
+    expect(signInAt('/', true)).toEqual({ pathname: '/sign-in', next: null })
+    expect(signInAt('/home', false)).toEqual({ pathname: '/sign-in', next: null }) // "3 things need you" leads there
+    expect(signInAt('//example.com', false)).toEqual({ pathname: '/register', next: null })
     expect(isSafePath('/request/req-1')).toBe(true)
   })
 })

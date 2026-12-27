@@ -1,4 +1,5 @@
 import { Linking, Platform } from 'react-native'
+import { isOwnPage, openOwnPage } from '../lib/links'
 import { splitLinks } from '../lib/words'
 import { useTheme } from '../theme/ThemeProvider'
 import type { TypeVariant } from '../theme/tokens'
@@ -19,6 +20,8 @@ export function useOpenLink() {
   const confirm = useConfirm()
   return async (url: string, opts: { caution?: boolean } = {}) => {
     if (!/^https:\/\//i.test(url)) return
+    // Our own pages open over the app, where the way back is: nothing to warn about.
+    if (Platform.OS !== 'web' && !opts.caution && isOwnPage(url)) return openOwnPage(url)
     const ok = await confirm({
       title: opts.caution ? 'This link is not verified' : 'Open this page?',
       message: opts.caution

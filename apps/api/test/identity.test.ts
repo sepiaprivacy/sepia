@@ -173,8 +173,8 @@ describe.skipIf(!DATABASE_URL)('identity: whose name may be searched and removed
   })
 
   it('one account cannot have name after name searched: dependents count on the adult who vouched for them', async () => {
-    expect(namesPerYear({})).toBe(6)
-    expect(namesPerYear({ PEOPLE_SEARCH_NAMES_PER_YEAR: 'lots' })).toBe(6)
+    expect(namesPerYear({})).toBe(7)
+    expect(namesPerYear({ PEOPLE_SEARCH_NAMES_PER_YEAR: 'lots' })).toBe(7)
     await h.deps.db.$client`delete from people_search_names`
     // Own name: counted once however often it is searched.
     expect((await allowSearch(h.deps, me)).ok).toBe(true)

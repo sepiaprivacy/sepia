@@ -6,9 +6,19 @@ import { law, type Request, type RequestState, type StuckReason } from '@sepia/c
 import type { Customer } from '@sepia/db'
 import { requestAnswers } from './answers.ts'
 import { cardContext, presentTask } from './cards.ts'
+import { updatesOnFor } from './env.ts'
+import { REVIEW_BROKERS } from './review-fixtures.ts'
+import { zoneOf } from './time-zone.ts'
 import type { Deps } from './wiring.ts'
 
-export const BROKERS: ReadonlyMap<string, BrokerRecord> = new Map(brokers.map((b) => [b.id, b]))
+/** The registry by id. The made-up companies of the store reviewers' demo account are found by id too, and never listed or counted. */
+class Registry extends Map<string, BrokerRecord> {
+  private readonly made = new Map(REVIEW_BROKERS.map((b) => [b.id, b]))
+  override get(id: string) {
+    return super.get(id) ?? this.made?.get(id)
+  }
+}
+export const BROKERS: ReadonlyMap<string, BrokerRecord> = new Registry(brokers.map((b) => [b.id, b]))
 
 export const STATES: Record<RequestState, { group: Group; label: string; standing: RequestStanding }> = {
   draft: { group: 'queued', label: 'Queued', standing: 'queued' },
@@ -102,11 +112,21 @@ export function onboardingStep(c: Customer, mode: Mode): OnboardingStep {
 /** `user` is the signed-in login; `customer` is the profile the request acts on (their own, or a dependent's). */
 export async function buildMe(deps: Deps, userId: string, profileId: string = userId): Promise<Me> {
   const [u, c, notices] = await Promise.all([deps.store.getUser(userId), deps.store.getCustomer(profileId), deps.store.getNoticeState(userId)])
+  const login = profileId === userId ? c : await deps.store.getCustomer(userId)
   return {
     mode: deps.env.mode,
     ...(deps.env.auditOnly ? { auditOnly: true } : {}),
     user: u,
-    notifications: { email: !notices.emailOff },
+    notifications: {
+      email: !notices.emailOff,
+      updates: updatesOnFor(deps.env, u?.email ?? null),
+      pace: notices.pace ?? 'right',
+      discreet: !!notices.discreet,
+      // Discreet mode turns alerts off unless one was turned on by hand.
+      push: { needsYou: notices.pushNeedsYou ?? !notices.discreet, results: !!notices.pushResults },
+      ...(login ? { timeZone: zoneOf(login) } : {}),
+      trouble: notices.trouble ?? null,
+    },
     customer: c && {
       legalName: c.legalName,
       jurisdiction: c.jurisdiction,
@@ -156,12 +176,13 @@ export const askedRefs = (tasks: { ref: string | null }[]): Set<string> => new S
 
 export async function buildDashboard(deps: Deps, userId: string): Promise<Dashboard> {
   const now = Date.now()
-  const [ctx, open, activity, customer, working, held] = await Promise.all([
+  const [ctx, open, activity, customer, working, held, everythingHeld] = await Promise.all([
     cardContext(deps, userId),
     deps.store.listTasks(userId, 'open'),
     deps.store.listEvents(userId, { limit: 80 }),
     deps.store.getCustomer(userId),
     deps.jobs.isWorking(userId),
+    deps.outbound.lettersWait(),
     deps.outbound.paused(),
   ])
   const asked = askedRefs(open)
@@ -178,6 +199,7 @@ export async function buildDashboard(deps: Deps, userId: string): Promise<Dashbo
       nextRunAt: customer?.nextAgentRunAt ?? null,
       status: customer?.status === 'paused' || customer?.status === 'deleting' ? 'paused' : working ? 'working' : 'idle',
       held,
+      ...(held && !everythingHeld ? { lettersOnly: true } : {}),
     },
   }
 }

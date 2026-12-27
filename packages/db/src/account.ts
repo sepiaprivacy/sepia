@@ -4,11 +4,12 @@
 
 import { and, asc, desc, eq, getTableName, isNotNull, lt, ne, sql } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
+import type { UpdatePace } from '@sepia/contracts'
 import type { JurisdictionId } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { account, session, user } from './auth-schema.ts'
-import { authorizationRecords, customers, events, formRuns, householdMembers, messages, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, profileViewLinks, pushTokens, requests, tasks } from './schema.ts'
+import { authorizationRecords, customers, customerUpdateKeys, customerUpdates, events, formRuns, householdMembers, messages, peopleSearchListings, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, profileViewLinks, pushTokens, requests, tasks } from './schema.ts'
 
 export interface AuthorizationRecord {
   id: string
@@ -38,6 +39,18 @@ export interface NoticeState {
   sentMonth?: string
   sentCount?: number
   securityCount?: number
+  /** How often to write (contracts UPDATE_PACES). Absent: the right pace. `emailOff` wins over it. */
+  pace?: UpdatePace
+  /** Neutral subject, no logo, no numbers, no alerts. */
+  discreet?: boolean
+  /** Alerts on the phone about results: only when the person asked for them. */
+  pushResults?: boolean
+  /** Alerts on the phone when something needs the person. Absent: on. */
+  pushNeedsYou?: boolean
+  /** On a profile's own row: when its progress page was last marked as read. */
+  progressSeenAt?: number
+  /** Our email does not reach the sign-in address any more, and why. Cleared when the person changes a choice here. null: it does. */
+  trouble?: { at: number; why: 'bounced' | 'complaint' } | null
 }
 
 export interface SessionRecord {
@@ -106,7 +119,7 @@ export interface AccountStore {
 }
 
 /** Every table keyed by a profile id whose rows mean nothing without the profile. */
-const ORPHAN_TABLES = [requests, messages, formRuns, tasks, events, pushTokens, peopleSearchProfiles, peopleSearchScans, peopleSearchResults, peopleSearchListings, peopleSearchOptOuts, authorizationRecords, profileViewLinks] as const
+const ORPHAN_TABLES = [requests, messages, formRuns, tasks, events, pushTokens, peopleSearchProfiles, peopleSearchScans, peopleSearchResults, peopleSearchListings, peopleSearchOptOuts, authorizationRecords, profileViewLinks, customerUpdates, customerUpdateKeys] as const
 
 const newId = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
 

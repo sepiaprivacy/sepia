@@ -8,20 +8,23 @@
 // - other adults in the household are visible only as progress totals.
 
 import { Platform } from 'react-native'
-import { LAWS, letter, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
-import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type Task, type Totals } from '@sepia/contracts'
+import { LAWS, letter, MAX_PEOPLE, newRequest, type Broker, type JurisdictionId, type Profile, type RequestState } from '@sepia/core'
+import { AcceptInviteInput, EXPORTS_PER_HOUR, MARKETING_CONSENT_WORDING, productId, REMOVED_DEPENDENT_DAYS, VIEW_LINK_DAYS, type AuthorizationView, type MarketingConsent, type NotificationChoices, type ActivityItem, type BillingStatus, type Dashboard, type Group, type Household, type HouseholdMember, type HouseholdRole, type LetterPreview, type Me, type MessageDetail, type MessageRow, type RequestDetail, type RequestRow, type RequestStanding, type SharedView, type StillBilled, type Task, type Totals } from '@sepia/contracts'
 import { FAMOUS_BROKERS, MORE_BROKERS, REGISTRY, type BrokerFact } from '../data/brokerFacts'
+import { LETTER_COUNTS } from '../data/letterCompanies'
 import { config, needsAuthorization, needsSignIn } from '../lib/config'
 import { deliverText } from '../lib/files'
+import { signedDate } from '../lib/format'
 import { kv } from '../lib/storage'
 import { getActiveProfile } from './profile'
-import { mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
+import { mockProgress, mockReport, mockUpdate, type MockWork } from './mock-progress'
+import { MOCK_SCREENSHOT, mockAnswerListing, mockHints, mockPeopleSearchReport, mockPeopleSearchTasks, mockRescan, mockResolvePeopleSearchTask, mockSaveHints } from './mock-people-search'
 import { ApiError, type Api, type Customer } from './types'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
-const KEY = 'sepia.mock.v2'
-export const MOCK_SCREENSHOT = 'mock-asset://form-confirmation'
+const KEY = 'sepia.mock.v3'
+export { MOCK_SCREENSHOT }
 /** The signed-in user's own profile id. */
 export const MOCK_ME = 'prf_5e1f0000000000000000000000000001'
 /** Open /invite?token=<this> to try accepting an invite in mock mode. */
@@ -74,11 +77,15 @@ interface MockState {
   /** Export times per profile, for the same 3-per-hour limit the API enforces. */
   exports?: Record<string, number[]>
   /** The account's plan, for the fake store (EXPO_PUBLIC_MOCK_BILLING=live). */
-  billing?: { plan: 'free' | 'sepia' | 'family'; since: number; code?: boolean }
+  /** `owed`: they have none now, and the one they had can still be charged. */
+  billing?: { people: number; since: number; code?: boolean; owed?: StillBilled['why'] }
   /** Product updates: the account's consent records, newest last (append-only, like the API). */
   marketing?: { optedIn: boolean; source: 'signup' | 'settings'; at: number; wordingVersion: string | null }[]
-  /** Email about progress and things that need you (on unless turned off). */
+  /** Email about progress and things that need you (on unless turned off), and how often. */
   emailOff?: boolean
+  choices?: Pick<NotificationChoices, 'pace' | 'discreet' | 'push'>
+  /** When the progress page was last looked at, by profile. */
+  progressSeen?: Record<string, number>
   /** Other devices were signed out from this one. */
   otherSessionsEnded?: boolean
   /** A managed adult's private link: who it is for and whether they pressed stop. */
@@ -132,8 +139,8 @@ function initialState(): MockState {
       },
       household: {
         id: 'hh_demo',
-        name: 'The Rivera family',
-        plan: 'family',
+        name: 'The Rivera household',
+        plan: 'sepia',
         seats: 4,
         members: [
           { profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null },
@@ -505,9 +512,9 @@ function myMember(): MockMember | null {
 const canAdmin = (m: MockMember | null) => !!m && (m.role === 'owner' || m.role === 'admin')
 
 /** The profile this request acts on: yours, or the X-Sepia-Profile one if you may act on it. */
-function current(): { id: string; p: ProfileState } {
+function current(asked?: string | null): { id: string; p: ProfileState } {
   requireUser()
-  const header = getActiveProfile()
+  const header = asked === undefined ? getActiveProfile() : asked
   if (!header || header === MOCK_ME) return { id: MOCK_ME, p: ensureOwnProfile(state.signedInEmail) }
   if (!needsSignIn) throw new ApiError(404, 'Not available in self mode', 'not_available_in_self_mode')
   const target = state.household?.members.find((m) => m.profileId === header)
@@ -529,7 +536,7 @@ function meOf(): Me {
     mode: config.mode,
     user: needsSignIn && state.signedInEmail ? { id: 'u_demo', email: state.signedInEmail, name: own?.legalName ?? null } : null,
     customer: { ...p.customer, knownEmails: p.customer.knownEmails.map((e) => ({ ...e })), lettersEmails: p.customer.knownEmails.filter((e) => e.verifiedAt && e.letters !== false).length },
-    notifications: { email: !state.emailOff },
+    notifications: { pace: 'right', discreet: false, push: { needsYou: true, results: false }, timeZone: { name: 'America/Los_Angeles', known: true }, trouble: null, ...state.choices, email: !state.emailOff },
   }
 }
 
@@ -553,7 +560,7 @@ function mockAuthorizationText(legalName: string, jurisdiction: JurisdictionId |
     ? `I, ${g.name}, ${g.relationship === 'managed_adult' ? `am authorized by ${person} to act for them` : `am the parent or legal guardian of ${person}`}, and on ${person}'s behalf I authorize Sepia Privacy to act ${role}, ${purpose}.`
     : `I, ${person}, authorize Sepia Privacy to act ${role}, ${purpose}.`
   const whose = g ? `${person}'s` : 'my'
-  const date = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+  const date = signedDate(Date.now())
   return [
     'AUTHORIZATION',
     '',
@@ -650,6 +657,9 @@ function householdView(): Household | null {
   if (!h) return null
   const me = myMember()
   const admin = canAdmin(me)
+  // As the API has it: the owner, then the others in the order they were added, until the places are taken.
+  const active = h.members.filter((m) => !m.removedAt && m.status === 'active')
+  const noPlace = new Set(h.plan === 'free' ? [] : active.slice(h.seats).map((m) => m.profileId))
   const members: HouseholdMember[] = h.members
     .filter((m) => !m.removedAt)
     .map((m) => {
@@ -671,6 +681,7 @@ function householdView(): Household | null {
         onboardingStep: m.status === 'invited' ? null : isMe || dependent ? (own?.customer.onboardingStep ?? 'profile') : (m.onboardingStep ?? null),
         totals: m.status === 'invited' ? null : canManage ? totalsFor(m.profileId) : admin ? (m.totals ?? null) : null,
         ...(canManage && dependent ? { relationship: m.relationship ?? null } : {}),
+        ...((isMe || admin) && noPlace.has(m.profileId) ? { covered: false as const } : {}),
       }
     })
   const removed = h.members.filter((m) => m.removedAt).map((m) => ({ profileId: m.profileId, name: state.profiles[m.profileId]?.customer.legalName ?? m.name, removedAt: m.removedAt!, deleteAt: m.removedAt! + REMOVED_DEPENDENT_DAYS * DAY }))
@@ -708,30 +719,31 @@ function nameFromEmail(email: string): string {
 // ───────────────────────────── billing ─────────────────────────────
 
 function mockBillingState(): NonNullable<MockState['billing']> {
-  return state.billing ?? (config.mockStart === 'dashboard' && config.mockBilling !== 'code' ? { plan: 'family', since: Date.now() - 38 * DAY } : { plan: 'free', since: 0 })
+  return state.billing ?? (config.mockStart === 'dashboard' && config.mockBilling !== 'code' ? { people: 4, since: Date.now() - 38 * DAY } : { people: 0, since: 0 })
 }
 
-/** The fake store's purchase, always yearly: the plan starts now (an upgrade or downgrade replaces the old one at once). */
-export async function mockBillingPurchase(plan: 'sepia' | 'family', code = false) {
+/** The fake store's purchase, always yearly: the plan starts now (a bigger or a smaller one replaces the old one at once). */
+export async function mockBillingPurchase(people: number, code = false) {
   await load()
-  state.billing = { plan, since: Date.now(), code }
-  if (state.household && myMember()?.role === 'owner') Object.assign(state.household, plan === 'family' ? { plan: 'family', seats: 4 } : { plan, seats: 1 })
+  state.billing = { people, since: Date.now(), code }
+  if (state.household && myMember()?.role === 'owner') Object.assign(state.household, { plan: 'sepia', seats: people })
   await save()
 }
 
 function mockBillingStatus(): BillingStatus {
   const b = mockBillingState()
-  const paid = b.plan !== 'free'
+  const paid = b.people > 0
   const live = config.mockBilling !== 'beta'
   const code = paid && b.code
   const source: BillingStatus['source'] = code ? 'code' : Platform.OS === 'web' ? 'web' : Platform.OS === 'ios' ? 'app_store' : 'play_store'
   return {
     mode: live ? 'live' : 'beta',
-    plan: paid ? b.plan : 'free',
+    plan: paid ? 'sepia' : 'free',
+    people: b.people,
     period: paid && !code ? 'yearly' : null,
-    status: paid ? 'active' : 'none',
-    source: paid ? source : null,
-    productId: paid && !code ? `${b.plan}_yearly` : null,
+    status: paid ? 'active' : b.owed === 'unpaid' ? 'expired' : b.owed ? 'refunded' : 'none',
+    source: paid ? source : b.owed ? 'web' : null,
+    productId: paid && !code ? productId(b.people) : null,
     pending: null,
     expiresAt: paid ? b.since + (code ? 90 : 365) * DAY : null,
     graceExpiresAt: null,
@@ -741,6 +753,7 @@ function mockBillingStatus(): BillingStatus {
     removal: !live || paid,
     coveredBy: !live ? 'beta' : paid ? 'own' : null,
     forSale: config.mockBilling === 'live',
+    ...(b.owed && !paid ? { stillBilled: [{ why: b.owed, source: 'web' as const }] } : {}),
   }
 }
 
@@ -979,8 +992,8 @@ export const mockApi: Api = {
     return {
       first: facts.slice(0, 20).map((b) => ({ brokerId: b.id, name: b.display, site: b.site, email: b.email })),
       perDay: 20,
-      total: 721,
-      byEmail: 682,
+      total: LETTER_COUNTS[c.jurisdiction ?? 'us-ca'] + 39,
+      byEmail: LETTER_COUNTS[c.jurisdiction ?? 'us-ca'],
       byForm: 39,
       emails: c.knownEmails.filter((e) => e.verifiedAt).map((e) => e.address),
       unconfirmed: c.knownEmails.filter((e) => !e.verifiedAt).map((e) => e.address),
@@ -1069,10 +1082,10 @@ export const mockApi: Api = {
     await save()
     return requestOf(ref)
   },
-  async task(id) {
+  async task(id, profile) {
     await load()
     await wait(150)
-    const { p } = current()
+    const { p } = current(profile)
     const c = p.customer
     const all = [...(c.firstLettersApprovedAt ? fixture(c).tasks : []), ...mockPeopleSearchTasks(c.firstLettersApprovedAt)]
     const t = all.find((x) => x.id === id)
@@ -1120,12 +1133,39 @@ export const mockApi: Api = {
   async removePushToken() {
     await wait(100)
   },
-  async setNotifications(email) {
+  async setNotifications({ email, pace, discreet, push }) {
     await load()
     await wait(200)
-    state.emailOff = !email
+    // As the API: choosing how often is also choosing to get them.
+    const on = email ?? (pace !== undefined ? true : undefined)
+    if (on !== undefined) state.emailOff = !on
+    state.choices = { ...state.choices, ...(pace ? { pace } : {}), ...(discreet !== undefined ? { discreet } : {}), ...(push ? { push: { needsYou: true, results: false, ...state.choices?.push, ...push } } : {}) }
     await save()
     return meOf()
+  },
+  async progress() {
+    await load()
+    await wait(250)
+    return mockProgress(await workOf())
+  },
+  async progressSeen() {
+    await load()
+    state.progressSeen = { ...state.progressSeen, [current().id]: Date.now() }
+    await save()
+  },
+  async update(id) {
+    await load()
+    await wait(150)
+    const u = mockUpdate({ ...(await workOf()), own: true }, id)
+    if (!u) throw new ApiError(404, 'No such message', 'not_found')
+    return u
+  },
+  async report(kind) {
+    await load()
+    await wait(250)
+    const w = await workOf()
+    if (w.approvedAt === null || w.now - w.approvedAt < (kind === 'year' ? 330 : 90) * DAY) throw new ApiError(409, kind === 'year' ? 'This report opens about eleven months after your first letter.' : 'This report opens 90 days after your first letter.', 'too_early')
+    return mockReport(w, kind)
   },
   async sessions() {
     await load()
@@ -1159,7 +1199,7 @@ export const mockApi: Api = {
     if (!needsSignIn) throw new ApiError(404, 'Not available in self mode', 'not_available_in_self_mode')
     if (state.household) throw new ApiError(409, 'Already in a household', 'already_in_household')
     ensureOwnProfile(state.signedInEmail)
-    state.household = { id: newId('hh'), name: input.name.trim(), plan: 'family', seats: 4, members: [{ profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null }] }
+    state.household = { id: newId('hh'), name: input.name.trim(), plan: 'sepia', seats: config.mockBilling === 'beta' ? MAX_PEOPLE : Math.max(1, mockBillingState().people), members: [{ profileId: MOCK_ME, name: null, role: 'owner', kind: 'adult', status: 'active', inviteEmail: null }] }
     await save()
     return householdView()!
   },
@@ -1205,7 +1245,7 @@ export const mockApi: Api = {
     state.household = {
       id: newId('hh'),
       name: 'The Okafor household',
-      plan: 'family',
+      plan: 'sepia',
       seats: 4,
       members: [
         { profileId: 'prf_0ca10000000000000000000000000001', name: 'Dana Okafor', role: 'owner', kind: 'adult', status: 'active', inviteEmail: null, totals: { contacted: 340, removed: 251, waiting: 83, needsYou: 0 }, onboardingStep: 'done' },
@@ -1464,7 +1504,7 @@ export const mockApi: Api = {
     await wait(500)
     const word = code.toUpperCase().replace(/[^A-Z0-9]/g, '')
     if (!word || word.startsWith('NO')) throw new ApiError(400, 'That code does not work. Check the spelling, or ask whoever gave it to you.', 'invalid_code')
-    await mockBillingPurchase(word.includes('FAMILY') ? 'family' : 'sepia', true)
+    await mockBillingPurchase(Number(word.match(/[2-5]/)?.[0] ?? 1), true)
     return mockBillingStatus()
   },
 
@@ -1504,6 +1544,16 @@ function leave(h: MockHousehold) {
 }
 
 /** The active profile's mailbox, built from the same fixture the request pages use. Demo mail only. */
+/** What the progress page is counted from. */
+async function workOf(): Promise<MockWork> {
+  const { id, p } = current()
+  const c = p.customer
+  const rows = (await mockApi.dashboard()).requests
+  const quote: Partial<Record<RequestState, string>> = { deleted: 'We have deleted the personal information associated with this request.', no_record: 'We were unable to locate any record matching the details you provided.', opted_out: 'You have been opted out of the sale of your information.' }
+  const replyIds = new Map(rows.filter((r) => r.sentAt).flatMap((r) => requestOf(r.ref).messages.filter((m) => m.direction === 'in').map((m) => [r.ref, { id: m.id, at: m.at, quote: quote[r.state] ?? null }] as const)))
+  return { now: Date.now(), approvedAt: config.mockHeld ? null : c.firstLettersApprovedAt, rows, search: mockPeopleSearchReport(c.legalName, c.city, c.region), seenAt: state.progressSeen?.[id] ?? null, own: id === MOCK_ME, replyIds }
+}
+
 async function mailboxOf(): Promise<MessageDetail[]> {
   const { p } = current()
   const c = p.customer

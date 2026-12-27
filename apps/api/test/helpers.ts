@@ -8,6 +8,7 @@ import { createApp } from '../src/app.ts'
 import { createLogger } from '../src/log.ts'
 import { startRuntime } from '../src/runtime.ts'
 import { StubAgentRunner, StubMailDriver } from '../src/stubs.ts'
+import { localTime } from '../src/time-zone.ts'
 import { createDeps } from '../src/wiring.ts'
 
 export const DATABASE_URL = process.env.DATABASE_URL
@@ -114,6 +115,15 @@ export async function setup(mode: Mode, opts: { env?: Record<string, string>; fe
 }
 
 export type Harness = Awaited<ReturnType<typeof setup>>
+
+/** The first moment at least `days` days from now when it is `hour`:10 in that time zone: when the updates job would run. */
+export function whenIts(hour: number, days = 0, tz = 'America/Los_Angeles', from = Date.now()): number {
+  const start = Math.ceil((from + days * 86_400_000) / 600_000) * 600_000
+  for (let at = start; at < start + 26 * 3_600_000; at += 600_000) {
+    if (new Date(at).getUTCMinutes() === 10 && localTime(at, tz).hour === hour) return at
+  }
+  throw new Error('no such hour')
+}
 
 /**
  * A profile's events of one kind, oldest first, as the app reads them. An event's summary and data are encrypted at

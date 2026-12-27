@@ -99,6 +99,36 @@ describe('postmark driver: sending', () => {
     expect(m.calls[1]!.headers['x-postmark-server-token']).toBe(NOTIFY_TOKEN)
   })
 
+  it('customer email may carry HTML, a picture inside it and one-click unsubscribe, on the updates stream when there is one', async () => {
+    const update = {
+      from: 'Sepia Privacy <no-reply@notify.example.com>',
+      to: 'jordan@example.org',
+      subject: 'One down',
+      text: 'One down.',
+      html: '<p>One down.</p><img src="cid:logo">',
+      inline: [{ contentId: 'logo', filename: 'logo.png', contentType: 'image/png' as const, content: 'iVBORw0=' }],
+      unsubscribeUrl: 'https://api.example.com/api/updates/stop?token=t',
+      stream: 'updates' as const,
+    }
+    const m = mockFetch([ok(), ok()])
+    await driver(m.fetch, { POSTMARK_UPDATES_STREAM: 'updates' }).send(update)
+    expect(m.calls[0]!.body).toMatchObject({ MessageStream: 'updates', HtmlBody: update.html, TextBody: 'One down.', TrackOpens: false, TrackLinks: 'None', Attachments: [{ Name: 'logo.png', Content: 'iVBORw0=', ContentType: 'image/png', ContentID: 'cid:logo' }] })
+    expect(m.calls[0]!.body.Headers).toContainEqual({ Name: 'List-Unsubscribe', Value: '<https://api.example.com/api/updates/stop?token=t>' })
+    expect(m.calls[0]!.body.Headers).toContainEqual({ Name: 'List-Unsubscribe-Post', Value: 'List-Unsubscribe=One-Click' })
+    // Without a stream of its own it shares the one for sign-in links.
+    await driver(m.fetch).send(update)
+    expect(m.calls[1]!.body.MessageStream).toBe('outbound')
+    expect(() => driver(m.fetch, { POSTMARK_UPDATES_STREAM: 'broker-letters' })).toThrow(/must not be the letters stream/)
+  })
+
+  it('a letter to a broker is plain text: anything else is refused before it leaves', async () => {
+    const m = mockFetch([])
+    for (const extra of [{ html: '<p>x</p>' }, { unsubscribeUrl: 'https://example.com/u' }, { stream: 'updates' as const }, { inline: [{ contentId: 'a', filename: 'a.png', contentType: 'image/png' as const, content: '' }] }]) {
+      await expect(driver(m.fetch).send({ ...letter, ...extra })).rejects.toThrow(/a letter is plain text/)
+    }
+    expect(m.calls).toHaveLength(0)
+  })
+
   it('refuses to send as anyone but our own domains, without calling Postmark', async () => {
     const m = mockFetch([])
     await expect(driver(m.fetch).send({ ...letter, from: 'someone@gmail.com' })).rejects.toThrow(/refusing to send from someone@gmail\.com/)
@@ -158,6 +188,26 @@ describe('postmark driver: sending', () => {
     }) as unknown as typeof globalThis.fetch
     await expect(driver(failing).send(letter)).rejects.toMatchObject({ code: 'unavailable', retryable: true })
     expect(n).toBe(3)
+  })
+
+  it('an update is never handed over twice: no second try after one that may have gone out, but one after no connection', async () => {
+    const plain = { ...letter, from: 'Sepia Privacy <no-reply@notify.example.com>', stream: 'updates' as const }
+    const failing = (error: Error) => {
+      const f = Object.assign((async () => (f.n++, Promise.reject(error))) as unknown as typeof globalThis.fetch & { n: number }, { n: 0 })
+      return f
+    }
+    const lost = failing(new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ECONNRESET' }) }))
+    await expect(driver(lost).send(plain)).rejects.toMatchObject({ code: 'unavailable', maybeSent: true })
+    expect(lost.n).toBe(1)
+    const down = mockFetch([err(503, 100, 'Maintenance'), ok()])
+    await expect(driver(down.fetch).send(plain)).rejects.toMatchObject({ code: 'unavailable', maybeSent: true })
+    expect(down.calls).toHaveLength(1)
+    const refused = failing(new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ECONNREFUSED' }) }))
+    await expect(driver(refused).send(plain)).rejects.toMatchObject({ code: 'unavailable', maybeSent: false })
+    expect(refused.n).toBe(3)
+    // Asked to slow down is a clear answer: nothing was taken.
+    const slow = mockFetch([err(429, 0, 'slow down'), ok()])
+    await expect(driver(slow.fetch).send(plain)).resolves.toHaveProperty('messageId')
   })
 
   it('says when the refusal is about our account and not about the message: used-up plan, not approved, wrong token', async () => {

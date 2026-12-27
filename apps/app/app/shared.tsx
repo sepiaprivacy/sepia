@@ -9,7 +9,7 @@ import { Screen } from '../src/components/Screen'
 import { DocumentText, Sheet } from '../src/components/Sheet'
 import { Text } from '../src/components/Text'
 import { Button, Loading, SectionTitle } from '../src/components/ui'
-import { longDate, shortDate } from '../src/lib/format'
+import { longDate, shortDate, signedDate } from '../src/lib/format'
 import { SUPPORT_EMAIL } from '../src/lib/links'
 import { useTheme } from '../src/theme/ThemeProvider'
 import { space } from '../src/theme/tokens'
@@ -28,15 +28,13 @@ export default function Shared() {
   const q = useQuery({ queryKey: key, queryFn: () => api.sharedView(token ?? ''), enabled: !!token, retry: false })
   const stop = useMutation({ mutationFn: () => api.sharedStop(token ?? ''), onSuccess: (v) => qc.setQueryData(key, v) })
   const start = useMutation({ mutationFn: () => api.sharedStart(token ?? ''), onSuccess: (v) => qc.setQueryData(key, v) })
-  if (!token) return <AuthShell shape="ring" title="This link is incomplete." lead="This page opens from the private link in the email you were sent. The link is missing here." />
+  if (!token) return <AuthShell shape="torn" title="This link" quiet="is incomplete." lead="This page opens from the private link in the email you were sent. The link is missing here." />
   if (q.isPending) return <Loading label="Loading" />
   const d = q.data
   if (!d) {
     const gone = q.error instanceof ApiError && q.error.status === 404
     return (
-      <AuthShell shape="ring" title={gone ? 'This link does not work.' : "This page didn't load."} lead={q.error instanceof Error ? q.error.message : 'Something went wrong.'}>
-        {gone ? null : <Button label="Try again" size="lg" onPress={() => void q.refetch()} style={{ alignSelf: 'flex-start' }} />}
-      </AuthShell>
+      <AuthShell shape={gone ? 'torn' : 'ring'} title={gone ? 'This link' : 'This page'} quiet={gone ? 'does not work.' : "didn't load."} lead={q.error instanceof Error ? q.error.message : 'Something went wrong.'} footer={gone ? undefined : <Button label="Try again" size="lg" onPress={() => void q.refetch()} />} />
     )
   }
   const failed = d.stoppedAt ? start.error : stop.error
@@ -109,7 +107,7 @@ export default function Shared() {
 
       {d.authorization ? (
         <View>
-          <SectionTitle title="The authorization signed for you" note={`Signed by ${d.authorization.signedBy} on ${longDate(d.authorization.signedAt)}.`} />
+          <SectionTitle title="The authorization signed for you" note={`Signed by ${d.authorization.signedBy} on ${signedDate(d.authorization.signedAt)}.`} />
           <Sheet style={{ padding: space.xl }}>
             <DocumentText text={d.authorization.text ?? 'The text of this authorization was not stored when it was signed.'} />
           </Sheet>

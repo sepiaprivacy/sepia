@@ -1,17 +1,23 @@
 // Small per-device memories around sign-in: whether this device has signed in before (send returning visitors to
 // /sign-in instead of /register), where to go after the magic-link round trip, and why they came (?intent=).
 
+import { MAX_PEOPLE } from '@sepia/core'
 import { kv } from '../lib/storage'
 
 const HAS_ACCOUNT = 'sepia.hasAccount'
 const RETURN_TO = 'sepia.returnTo'
 const INTENT = 'sepia.intent'
+const PEOPLE = 'sepia.people'
 const SIGNUP_CONSENT = 'sepia.signupProductUpdates'
 const CODE = 'sepia.accessCode'
+const LINK_ASKED = 'sepia.linkAsked'
+/** As long as a sign-in link works (apps/api/src/auth.ts). */
+const LINK_WORKS_MS = 15 * 60_000
 /** A code nobody came back to use is forgotten: it does not belong on a shared computer for ever. */
 const CODE_KEPT_MS = 7 * 86_400_000
 
-export type Intent = 'audit' | 'protect' | 'family'
+/** `people`: more than one person. Links and devices from before say `family` for it. */
+export type Intent = 'audit' | 'protect' | 'people'
 
 /** An access code on its way through sign-in. It stays on this device: never in a link we send, a log or an address. */
 export interface PendingCode {
@@ -53,6 +59,7 @@ export const memory = {
   async forgetAccount() {
     await kv.remove(HAS_ACCOUNT)
     await kv.remove(INTENT)
+    await kv.remove(PEOPLE)
     await kv.remove(RETURN_TO)
   },
   /** Only in-app paths ("/invite?token=…"), never full URLs. */
@@ -69,8 +76,33 @@ export const memory = {
     const path = await kv.get<string>(RETURN_TO)
     return path && isSafePath(path) ? path : null
   },
+  /**
+   * A phone asks for a sign-in link: a random value that travels in the link and back, so that the link of this request is
+   * known when it opens (app/auth/open.tsx). Asked again while the first still works, it is the same value: either email
+   * will do. `make`: lib/random.ts.
+   */
+  async askForLink(make: () => string): Promise<string> {
+    const ask = (await freshAsk()) ?? make()
+    await kv.set(LINK_ASKED, { ask, at: Date.now() })
+    return ask
+  },
+  /** Is this the link that this phone asked for in the last quarter of an hour? */
+  async isOwnLink(ask: string | null | undefined): Promise<boolean> {
+    return !!ask && ask === (await freshAsk())
+  },
+  async forgetLink() {
+    await kv.remove(LINK_ASKED)
+  },
   async setIntent(intent: Intent | null) {
     if (intent) await kv.set(INTENT, intent)
+  },
+  /** For how many people a plan was looked at before signing up, so that the plan step starts there. */
+  async setPeople(people: number | null) {
+    if (people) await kv.set(PEOPLE, people)
+    else await kv.remove(PEOPLE)
+  },
+  async people(): Promise<number | null> {
+    return parsePeople(await kv.get<number>(PEOPLE))
   },
   /**
    * The "product updates" box on /register, kept across the magic-link round trip (the account does not exist until
@@ -114,9 +146,13 @@ export const memory = {
     return { code: v.code, use: v.use === true, ...(typeof v.error === 'string' ? { error: v.error } : {}) }
   },
   async intent(): Promise<Intent | null> {
-    const v = await kv.get<string>(INTENT)
-    return v === 'audit' || v === 'protect' || v === 'family' ? v : null
+    return parseIntent(await kv.get<string>(INTENT))
   },
+}
+
+async function freshAsk(): Promise<string | null> {
+  const v = await kv.get<{ ask?: unknown; at?: unknown }>(LINK_ASKED)
+  return typeof v?.ask === 'string' && typeof v.at === 'number' && Date.now() - v.at < LINK_WORKS_MS ? v.ask : null
 }
 
 /** A code as typed or from a link: one line, no longer than the API takes. */
@@ -125,11 +161,28 @@ export const cleanCode = (v: unknown): string => (typeof v === 'string' ? v.repl
 /** Where to go back to after signing in. Not the pages a signed-out person passes on the way ("your account is deleted"). */
 export const worthReturningTo = (path: string | null | undefined): path is string => !!path && !['/', '/home', '/goodbye', '/delete-account'].includes(path)
 
+/**
+ * Where a signed-out person goes who opened `path`, and the page to bring them to afterwards (Home needs no saying). Every page of the app itself is
+ * reached from a link in one of our emails or a bookmark, so whoever opens one has an account, also in a browser that has
+ * never seen them. `next` travels in the sign-in link, so it also works when that opens in another browser.
+ */
+export function signInAt(path: string, hasAccount: boolean): { pathname: '/sign-in' | '/register'; next: string | null } {
+  const next = worthReturningTo(path) && isSafePath(path) ? path : null
+  const inApp = isSafePath(path) && path !== '/' && path !== '/goodbye'
+  return { pathname: hasAccount || inApp ? '/sign-in' : '/register', next }
+}
+
 /** A same-app path: starts with one slash, no scheme, no protocol-relative "//". */
 export function isSafePath(path: string): boolean {
   return path.startsWith('/') && !path.startsWith('//') && !path.includes('://') && !path.includes('\\')
 }
 
 export function parseIntent(v: unknown): Intent | null {
-  return v === 'audit' || v === 'protect' || v === 'family' ? v : null
+  return v === 'audit' || v === 'protect' || v === 'people' ? v : v === 'family' ? 'people' : null
+}
+
+/** A number of people one plan can cover, from an address or this device. */
+export function parsePeople(v: unknown): number | null {
+  const n = Number(v)
+  return Number.isInteger(n) && n >= 1 && n <= MAX_PEOPLE ? n : null
 }

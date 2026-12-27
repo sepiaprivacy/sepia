@@ -5,8 +5,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Me, PeopleSearchReport, SearchCandidate } from '@sepia/contracts'
 import { call, createFakeBrowser, scriptedModel, type FakeBrowser } from '@sepia/agent/testing'
-import { checkBudget, readConfig } from '@sepia/agent'
-import { MAX_RETRY_SCANS, NOT_SEARCHABLE, POSTPONED, RESCAN_INTERVAL_MS, rescanOnVisit, scanOrder, scanSites, scheduleScans, startScan } from '../src/people-search.ts'
+import { checkBudget, createBrokerDirectory, readConfig } from '@sepia/agent'
+import { newRef, newRequest } from '@sepia/core'
+import { auditSites, MAX_RETRY_SCANS, NOT_SEARCHABLE, POSTPONED, FRESH_AUDIT_MS, rescanOnVisit, scanOrder, scanSites, searchAgainAt, scheduleScans, startScan } from '../src/people-search.ts'
 import { DATABASE_URL, setup, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
@@ -14,6 +15,36 @@ const HOUR = 3_600_000
 const BAD = 'searchpeoplefree'
 const onBad = (url: string) => url.startsWith('https://www.searchpeoplefree.com/')
 const cand = (slug: string, over: Partial<SearchCandidate>): SearchCandidate => ({ listingUrl: `https://www.searchpeoplefree.com/find/${slug}`, name: 'Jordan Testperson', age: null, locations: [], relatives: [], phones: [], screenshot: null, ...over })
+
+describe('when a site is searched again', () => {
+  const T = Date.UTC(2027, 0, 4)
+  const l = (over: Partial<Parameters<typeof searchAgainAt>[1][number]>) => ({ status: 'opted_out' as const, name: 'Jordan Testperson', submittedAt: null, approvedAt: null, removedAt: null, returnedAt: null, ...over })
+  const days = (tried: number, ...listings: Parameters<typeof searchAgainAt>[1]) => (searchAgainAt(T + tried * DAY, listings) - T) / DAY
+
+  it('about every three months, also where a listing is somebody else\'s or waits for an answer', () => {
+    expect(days(0)).toBe(90)
+    expect(days(0, l({ status: 'rejected' }), l({ status: 'found' }), l({ status: 'confirmed' }))).toBe(90)
+  })
+
+  it('30 days after an opt-out was sent, three times, then as usual', () => {
+    const sent = l({ status: 'submitted', submittedAt: T + 5 * DAY })
+    expect([days(0, sent), days(35, sent), days(65, sent), days(95, sent)]).toEqual([35, 65, 95, 185])
+  })
+
+  it('30 days after a listing was removed, once, then as usual', () => {
+    const gone = l({ status: 'removed', removedAt: T })
+    expect([days(0, gone), days(30, gone)]).toEqual([30, 120])
+  })
+
+  it('every 30 days for a year where a listing came back, whatever became of it since', () => {
+    for (const status of ['confirmed', 'removed', 'failed'] as const) expect(days(10, l({ status, removedAt: T - 100 * DAY, returnedAt: T })), status).toBe(40)
+    expect(days(366, l({ status: 'removed', removedAt: T, returnedAt: T }))).toBe(456)
+  })
+
+  it('soon after a "Not me" was taken back: its details were deleted and have to be read again', () => {
+    expect(days(0, l({ status: 'found', name: '' }))).toBe(30)
+  })
+})
 
 describe('the order a scan searches sites in', () => {
   it('searches the sites with an open or opted-out listing first, then the ones not searched for longest', () => {
@@ -128,7 +159,7 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
 
   it('a scan stops at the scans\' share of the cap, and the rest of the cap stays for reading replies and web forms', async () => {
     const browser = paidSearches()
-    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '1' }) // the default share: half
+    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '1', SPEND_CAP_SCAN_SHARE: '0.5' })
     const scanId = (await startScan(h.deps, me, 'manual'))!
     await drain()
     // 9 of these searches reach the scans' half of the dollar, and a whole scan is many more.
@@ -157,7 +188,7 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
 
   it('capped scans take turns: a site left out of one scan is searched in the next, and none is left out for ever', async () => {
     const browser = paidSearches()
-    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '1' })
+    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '1', SPEND_CAP_SCAN_SHARE: '0.5' })
     const first = (await startScan(h.deps, me, 'manual'))!
     await drain()
     const firstSites = await scanTargets(first)
@@ -184,21 +215,139 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
     expect(waited.filter((id) => !everPaid.has(id))).toEqual([])
   })
 
+  /** The sites searched by a model since a time, from the ledger. */
+  const paidSince = async (t: number) => (await h.deps.db.$client<{ target: string }[]>`select target from spend where user_id = ${me} and kind = 'scan' and at >= ${t}`).map((r) => r.target.replace('ps:', ''))
+  /** So many days pass: what was spent, searched and seen is that much older. */
+  const later = async (days: number) => {
+    const ms = days * DAY
+    await h.deps.db.$client`update spend set at = at - ${ms} where user_id = ${me}`
+    await h.deps.db.$client`update people_search_results set at = at - ${ms} where user_id = ${me}`
+    await h.deps.db.$client`update people_search_scans set started_at = started_at - ${ms}, finished_at = finished_at - ${ms} where user_id = ${me}`
+    await h.deps.db.$client`update people_search_listings set submitted_at = submitted_at - ${ms}, approved_at = approved_at - ${ms}, removed_at = removed_at - ${ms}, returned_at = returned_at - ${ms}, last_seen_at = last_seen_at - ${ms} where user_id = ${me}`
+  }
+
+  it('at the default limits the first scan reaches every site, and the next one comes three months later', async () => {
+    const browser = paidSearches()
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    expect(await scheduleScans(h.deps)).toBe(1)
+    await drain()
+    expect((await paidSince(0)).length).toBe(scanSites().length)
+    expect((await h.deps.store.latestSiteResults(me)).filter((r) => r.outcome === POSTPONED)).toEqual([])
+    await later(30)
+    expect(await scheduleScans(h.deps)).toBe(0)
+    await later(50)
+    expect(await scheduleScans(h.deps)).toBe(0)
+    await later(10)
+    const t = Date.now()
+    expect(await scheduleScans(h.deps)).toBe(1)
+    expect((await drain()).trigger).toBe('scheduled')
+    expect((await paidSince(t)).length).toBe(scanSites().length)
+  })
+
+  it('a site where a listing was just removed is searched again after 30 days, once, and the others are left alone', async () => {
+    const browser = paidSearches()
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    const { listing } = await h.deps.store.upsertListing(me, { siteId: BAD, listingUrl: cand('one', {}).listingUrl, verdict: 'match', details: { name: 'Jordan Testperson', age: null, locations: [], relatives: [], phones: [], reasons: [] }, screenshot: null, scanId: 'x', now: Date.now() })
+    await h.deps.store.approveListing(me, listing.id, true)
+    await h.deps.store.setListingStatus(me, listing.id, 'removed')
+    await later(20)
+    expect(await scheduleScans(h.deps)).toBe(0)
+    await later(10)
+    const t = Date.now()
+    expect(await scheduleScans(h.deps)).toBe(1)
+    await drain()
+    expect(await paidSince(t)).toEqual([BAD])
+    // Looked at once more, it goes back to its usual turn.
+    await later(30)
+    expect(await scheduleScans(h.deps)).toBe(0)
+  })
+
+  it('while web forms wait for the money, no site is searched again; the forms come first and the search follows', async () => {
+    const browser = paidSearches()
+    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '5', SPEND_CAP_SCAN_SHARE: '0.6' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    await later(91)
+    // Thirty forms are due: more is set aside for them than the 30 days hold.
+    const brokers = createBrokerDirectory().emailable('us-ca').filter((b) => b.website || b.privacyUrl).slice(0, 30)
+    for (const b of brokers) await h.deps.store.saveRequest(me, { ...newRequest(newRef(), b.id, 'us-ca', 'form'), state: 'form_needed' })
+    const t = Date.now()
+    // Only what plain code reads is searched. Nothing is paid for, and the person is not told of a scan that waits every day.
+    expect(await scheduleScans(h.deps)).toBe(1)
+    expect((await drain()).trigger).toBe('audit')
+    expect(await paidSince(t)).toEqual([])
+    await later(8)
+    expect(await scheduleScans(h.deps)).toBe(0)
+    // The forms are done: the sites get their turn.
+    await h.deps.db.$client`update requests set state = 'sent' where user_id = ${me}`
+    expect(await scheduleScans(h.deps)).toBe(1)
+    await drain()
+    expect((await paidSince(t)).length).toBe(scanSites().length - auditSites().length)
+  })
+
+  it('on the hosted service, asking for a scan early reads what plain code can and pays for no site before its turn', async () => {
+    const browser = paidSearches()
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    await later(2)
+    h.deps.env = { ...h.deps.env, mode: 'cloud' }
+    const t = Date.now()
+    browser.searches.length = 0
+    expect(await startScan(h.deps, me, 'manual')).not.toBeNull()
+    const done = await drain()
+    expect(done.sitesTotal).toBe(auditSites().length)
+    expect(await paidSince(t)).toEqual([])
+    expect(browser.searches.every((s) => s.useAi === false)).toBe(true)
+    expect((await h.deps.store.listEvents(me, { limit: 20 })).find((e) => e.kind === 'ps_scan_queued')!.summary).toBe(`You started a people-search scan. ${scanSites().length - auditSites().length} other sites are searched when their turn comes.`)
+  })
+
+  it('a site plain code could not read before its turn keeps its last result, is not retried with a model and has its turn as before', async () => {
+    const browser = paidSearches()
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    await later(60)
+    h.deps.env = { ...h.deps.env, mode: 'cloud' }
+    browser.searchScript = (req) => (req.useAi === false ? { outcome: 'failed', model: '', steps: 0 } : { outcome: 'none', costUsd: 0.06, model: 'vision', steps: 9 })
+    const t = Date.now()
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    expect((await h.deps.store.latestSiteResults(me)).every((r) => r.outcome === 'none')).toBe(true)
+    expect(await scheduleScans(h.deps, Date.now() + DAY)).toBe(0)
+    await later(30)
+    expect(await scheduleScans(h.deps)).toBe(1)
+    await drain()
+    expect((await paidSince(t)).length).toBe(scanSites().length)
+  })
+
+  it('a changed name starts every site again', async () => {
+    const browser = paidSearches()
+    await start(browser, { PEOPLE_SEARCH_AI: 'on' })
+    await startScan(h.deps, me, 'manual')
+    await drain()
+    await later(1)
+    await h.call('POST', '/api/onboarding/profile', { legalName: 'Jordan Newname', jurisdiction: 'us-ca', city: 'Oakland', region: 'CA' })
+    expect((await drain()).sitesTotal).toBe(scanSites().length)
+  })
+
   it('a site that waited for room is searched when there is room, however long after the scan', async () => {
     const browser = paidSearches()
-    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '1' })
+    await start(browser, { PEOPLE_SEARCH_AI: 'on', SPEND_CAP_MONTH_USD: '1', SPEND_CAP_SCAN_SHARE: '0.5' })
     await startScan(h.deps, me, 'manual')
     await drain()
     const waited = (await h.deps.store.latestSiteResults(me)).filter((r) => r.outcome === POSTPONED).map((r) => r.siteId)
-    // Ten days on, far outside the few days in which a failed search is retried, the cap has room (say it was raised).
+    // Six days on, outside the few days in which a failed search is retried, the cap has room (say it was raised).
     await h.deps.db.$client`delete from spend where user_id = ${me}`
-    expect(await scheduleScans(h.deps, Date.now() + 10 * DAY)).toBe(1)
+    expect(await scheduleScans(h.deps, Date.now() + 6 * DAY)).toBe(1)
     expect((await drain()).trigger).toBe('retry')
     const after = await h.deps.store.latestSiteResults(me)
     expect(after.filter((r) => waited.includes(r.siteId) && r.outcome !== POSTPONED)).toHaveLength(9)
     // Still bounded: a few retry scans per full scan, as for failed sites.
     let retries = 1
-    for (const days of [11, 12, 13, 14]) {
+    for (const days of [6.2, 6.4, 6.6, 6.8]) {
       await h.deps.db.$client`delete from spend where user_id = ${me}`
       await h.deps.db.$client`update people_search_results set at = at - ${DAY} where user_id = ${me}`
       const queued = await scheduleScans(h.deps, Date.now() + days * DAY)
@@ -206,6 +355,10 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
       if (queued) await drain()
     }
     expect(retries).toBe(MAX_RETRY_SCANS)
+    // A week after the scan the sites still waiting get a scan of their own.
+    await h.deps.db.$client`delete from spend where user_id = ${me}`
+    expect(await scheduleScans(h.deps, Date.now() + 7 * DAY)).toBe(1)
+    expect((await drain()).trigger).toBe('scheduled')
   })
 
   it('the free audit never calls a model, even when listings are unclear', async () => {
@@ -283,7 +436,7 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
     await start(browser, { BILLING_MODE: 'live', REVENUECAT_WEBHOOK_AUTH: 'Bearer x' })
     await startScan(h.deps, me, 'manual')
     expect((await drain()).trigger).toBe('audit')
-    const later = Date.now() + RESCAN_INTERVAL_MS + HOUR
+    const later = Date.now() + FRESH_AUDIT_MS + HOUR
     expect(await scheduleScans(h.deps, later)).toBe(0)
     // Back within the month: nothing. Back after it: one fresh audit, and only one.
     expect(await rescanOnVisit(h.deps, me, Date.now() + 29 * DAY)).toBe(false)
@@ -292,12 +445,14 @@ describe.skipIf(!DATABASE_URL)('what scans cost', { timeout: 30_000 }, () => {
     expect((await drain()).trigger).toBe('audit')
   })
 
-  it('a plan that includes removal keeps its monthly re-scan', async () => {
+  it('a plan that includes removal gets its next scan three months after the last', async () => {
     const browser = createFakeBrowser(undefined, () => ({ outcome: 'none' }))
     await start(browser) // beta: everyone has removal
     await startScan(h.deps, me, 'manual')
     await drain()
-    const later = Date.now() + RESCAN_INTERVAL_MS + HOUR
+    expect((await report()).nextScanAt! - Date.now()).toBeGreaterThan(88 * DAY)
+    expect(await scheduleScans(h.deps, Date.now() + 80 * DAY)).toBe(0)
+    const later = Date.now() + 90 * DAY + HOUR
     expect(await rescanOnVisit(h.deps, me, later)).toBe(false) // the daily tick does it
     expect(await scheduleScans(h.deps, later)).toBe(1)
   })

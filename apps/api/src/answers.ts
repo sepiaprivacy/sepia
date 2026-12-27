@@ -30,6 +30,7 @@ import { mayAct } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { applyComplaintAnswer } from './complaints.ts'
 import { withApproved } from './inbound.ts'
+import { DEMO_REFUSAL, isReviewProfile } from './review-ids.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
 
@@ -90,7 +91,7 @@ export async function answerStartsWork(deps: Deps, userId: string, task: Pick<Ta
 }
 
 export interface WorkRefusal {
-  error: 'authorization_required' | 'paused' | 'no_plan' | 'audit_only' | 'letters_held'
+  error: 'authorization_required' | 'paused' | 'no_plan' | 'audit_only' | 'letters_held' | 'demo_account'
   message: string
 }
 
@@ -104,6 +105,7 @@ export const LETTERS_HELD: WorkRefusal = { error: 'letters_held', message: 'Lett
  */
 export async function workRefusal(deps: Deps, profileId: string): Promise<WorkRefusal | null> {
   if (deps.env.auditOnly) return AUDIT_ONLY_REFUSAL
+  if (isReviewProfile(profileId)) return DEMO_REFUSAL
   const customer = await deps.store.getCustomer(profileId)
   if (!customer || !mayAct(deps, customer)) {
     const message = customer?.authorizationRevokedAt != null ? 'The authorization was withdrawn, so nothing is sent in your name. Sign a new one in Settings, then answer again.' : 'Nothing is sent in your name before the authorization is signed. Sign it, then answer again.'
@@ -112,7 +114,7 @@ export async function workRefusal(deps: Deps, profileId: string): Promise<WorkRe
   if (customer.status === 'paused') return { error: 'paused', message: 'The agent is paused, so nothing is sent. Resume it in Settings, then answer again.' }
   if (!(await removalAccess(deps, profileId)).removal) return { error: 'no_plan', message: 'This answer makes Sepia write to the company, and removal needs a plan. You can still close or skip the request.' }
   // The operator's hold (ops.ts), last: it is the only one that ends by itself. Refused before the card is closed, so the answer is not lost.
-  if (await deps.outbound.paused()) return LETTERS_HELD
+  if (await deps.outbound.lettersWait()) return LETTERS_HELD
   return null
 }
 

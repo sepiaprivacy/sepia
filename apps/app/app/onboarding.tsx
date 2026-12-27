@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Redirect } from 'expo-router'
+import { Redirect, useLocalSearchParams } from 'expo-router'
 import { useMe } from '../src/api'
 import { useAuthGate } from '../src/auth/guard'
 import { memory } from '../src/auth/memory'
 import { useSession } from '../src/auth/session'
 import { Loading } from '../src/components/ui'
+import { OnPaper } from '../src/ink/Frame'
 import { OnboardingFlow } from '../src/onboarding/Flow'
 import { isFinishing, loadOnboarding, reconcile, stepForServer, type OnboardingData } from '../src/onboarding/state'
 import type { Subject } from '../src/onboarding/subject'
@@ -21,6 +22,8 @@ export default function OnboardingRoute() {
   const gate = useAuthGate()
   const session = useSession()
   const { activeId, viewing, meMember, household } = useProfile()
+  // They come from the plan page: what is on, and until when, was just read there.
+  const planSeen = useLocalSearchParams<{ plan?: string }>().plan === 'seen'
   const canAsk = session.status === 'signedIn' || session.status === 'none'
   const me = useMe(canAsk)
   const [initial, setInitial] = useState<{ for: string | null; data: Partial<OnboardingData>; done: boolean } | null>(null)
@@ -40,7 +43,7 @@ export default function OnboardingRoute() {
   useEffect(() => {
     if (!ready || initial?.for === activeId) return
     const kind = dependent ? 'dependent' : 'self'
-    void Promise.all([loadOnboarding(userId, activeId), memory.intent()]).then(([saved, intent]) => {
+    void Promise.all([loadOnboarding(userId, activeId), memory.intent(), memory.people()]).then(([saved, intent, people]) => {
       const customer = me.data?.customer
       const server = customer?.onboardingStep ?? null
       const local = reconcile(saved, server, kind, auditOnly)
@@ -56,13 +59,20 @@ export default function OnboardingRoute() {
       if (customer?.legalName) start.legalName = customer.legalName
       else if (!start.legalName) start.legalName = (dependent ? viewing?.name : null) ?? ''
       if (customer?.jurisdiction) Object.assign(start, { jurisdiction: customer.jurisdiction, region: customer.region })
-      if (!start.plan && intent) start.plan = intent === 'audit' ? 'free' : intent === 'family' ? 'family' : 'sepia'
+      if (!start.plan && intent) start.plan = intent === 'audit' ? 'free' : 'sepia'
+      if (!start.people) start.people = people ?? (intent === 'people' ? 2 : null)
       setInitial({ for: activeId, data: start, done })
     })
   }, [ready, initial, activeId, dependent, viewing, me.data, userId, auditOnly])
 
   if (gate) return gate
-  if (!initial || initial.for !== activeId) return <Loading />
+  if (!initial || initial.for !== activeId) {
+    return (
+      <OnPaper>
+        <Loading />
+      </OnPaper>
+    )
+  }
   if (initial.done) return <Redirect href="/home" />
-  return <OnboardingFlow key={`${userId}:${activeId ?? 'self'}`} initial={initial.data} auditOnly={auditOnly} userId={userId} profileId={activeId} subject={subject} />
+  return <OnboardingFlow key={`${userId}:${activeId ?? 'self'}`} initial={initial.data} auditOnly={auditOnly} planSeen={planSeen} userId={userId} profileId={activeId} subject={subject} />
 }

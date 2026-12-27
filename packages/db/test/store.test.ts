@@ -251,11 +251,12 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(await store.spentSince(who, 0)).toBeCloseTo(3.5, 6)
     expect(await store.spentSince(who, Date.now() + 1000)).toBe(0)
     expect(await store.spentSince('user_spend_nobody', 0)).toBe(0)
-    const before = (await store.removalHealth({ monthUsd: 1000, yearUsd: 1000 })).overCap
-    expect((await store.removalHealth({ monthUsd: 3, yearUsd: 1000 })).overCap).toBe((before ?? 0) + 1)
+    const noShared = { addedMonthUsd: 0, addedYearUsd: 0 }
+    const before = (await store.removalHealth({ ...noShared, monthUsd: 1000, yearUsd: 1000 })).overCap
+    expect((await store.removalHealth({ ...noShared, monthUsd: 3, yearUsd: 1000 })).overCap).toBe((before ?? 0) + 1)
     // Asked for without caps, nobody is counted; a cap of 0 is switched off.
     expect((await store.removalHealth()).overCap).toBeUndefined()
-    expect((await store.removalHealth({ monthUsd: 0, yearUsd: 0 })).overCap).toBe(0)
+    expect((await store.removalHealth({ ...noShared, monthUsd: 0, yearUsd: 0 })).overCap).toBe(0)
     // A long outage is on the report too.
     await store.addEvent(who, { actor: 'system', kind: 'browser_outage', ref: null, summary: 'x' })
     expect((await store.removalHealth()).outageAlerts).toBeGreaterThanOrEqual(1)
@@ -365,11 +366,11 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
   })
 
   it('households: one check decides cross-profile access; seats hold under concurrency; a profile joins one household', async () => {
-    const hh = await store.createHousehold({ name: 'The Lees', plan: 'family', seats: 3, ownerProfileId: 'u_owner' })
+    const hh = await store.createHousehold({ name: 'The Lees', plan: 'sepia', seats: 3, ownerProfileId: 'u_owner' })
     const [raw] = await db.$client`select name from households where id = ${hh.id}`
     expect(isEncrypted(raw!.name)).toBe(true)
     expect((await store.getHousehold(hh.id))?.name).toBe('The Lees')
-    await expect(store.createHousehold({ name: 'x', plan: 'family', seats: 4, ownerProfileId: 'u_owner' })).rejects.toThrow(/already_in_household/)
+    await expect(store.createHousehold({ name: 'x', plan: 'sepia', seats: 4, ownerProfileId: 'u_owner' })).rejects.toThrow(/already_in_household/)
 
     const kid = newProfileId()
     await store.addDependent({ householdId: hh.id, profileId: kid, relationship: 'child', createdBy: 'u_owner' })
@@ -386,7 +387,7 @@ describe.skipIf(!DATABASE_URL)('store (Postgres)', () => {
     expect(String((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason)).toMatch(/seats_full/)
 
     // A member (not admin) never manages the dependent; a removed dependent is unreachable for everyone.
-    const other = await store.createHousehold({ name: 'Other', plan: 'family', seats: 4, ownerProfileId: 'u_other' })
+    const other = await store.createHousehold({ name: 'Other', plan: 'sepia', seats: 4, ownerProfileId: 'u_other' })
     const tok = 'f'.repeat(64)
     await store.addInvite({ householdId: other.id, email: 'm@example.com', role: 'member', tokenHash: tok, expiresAt: Date.now() + 1e6, invitedBy: 'u_other' })
     expect(await store.acceptInvite(tok, 'u_member')).toBe(other.id)

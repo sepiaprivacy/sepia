@@ -1,13 +1,18 @@
 // .env.example is the one place a person looks up a setting. This compares it with what the code actually reads.
 
 import { describe, expect, it } from 'vitest'
-import { envExample, envReads } from './env-scan.ts'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { readConfig } from '../packages/agent/src/config.ts'
+import { envExample, envReads, ROOT } from './env-scan.ts'
 
 /** Read by the code, but set by the tools that run it, not by a person. */
 const AMBIENT = new Set([
   'DEV', // Astro: true in `astro dev`
   'INIT_CWD', // pnpm: the folder a command was started from
   'NODE_ENV',
+  'EAS_BUILD_PROFILE', // the build service, on its own computers
+  'EAS_BUILD_PLATFORM', // the same
   'CI',
   'DISPLAY', // Linux desktops: whether there is a screen to show a browser window on
   'WAYLAND_DISPLAY', // the same under Wayland
@@ -17,6 +22,8 @@ const AMBIENT = new Set([
 const READ_ELSEWHERE = new Set([
   'COMPOSE_PROFILES', // docker compose itself
   'AWS_SECRET_ACCESS_KEY', // the AWS SDK
+  'APPLE_TEAM_ID', // the web server (deploy/Caddyfile)
+  'ANDROID_CERT_SHA256', // the same
 ])
 
 describe('.env.example', () => {
@@ -38,6 +45,20 @@ describe('.env.example', () => {
   it('explains every variable in a comment right above it', () => {
     const bare = [...example].filter(([, explained]) => !explained).map(([name]) => name)
     expect(bare, 'these have no comment above them in .env.example').toEqual([])
+  })
+
+  it('gives the spend caps the values the code uses without them, in every file that names one', () => {
+    const caps = readConfig({}).caps
+    const defaults: Record<string, number> = { MONTH_USD: caps.monthUsd, YEAR_USD: caps.yearUsd, ADDED_MONTH_USD: caps.addedMonthUsd, ADDED_YEAR_USD: caps.addedYearUsd, GLOBAL_DAY_USD: caps.globalDayUsd, SCAN_SHARE: caps.scanShare }
+    for (const [name, value] of Object.entries(defaults)) {
+      for (const file of ['.env.example', 'deploy/production.env.example', 'docker-compose.prod.yml']) {
+        const text = readFileSync(join(ROOT, file), 'utf8')
+        const given = [...text.matchAll(new RegExp(`^\\s*SPEND_CAP_${name}(?:=|: \\$\\{SPEND_CAP_${name}:-)([\\d.]+)`, 'gm'))].map((m) => Number(m[1]))
+        // Compose hands the whole .env to the API; it spells out the two for an added person, with their defaults.
+        if (file.endsWith('.example') || name.startsWith('ADDED')) expect(given.length, `${file}: SPEND_CAP_${name}`).toBeGreaterThan(0)
+        for (const n of given) expect(n, `${file}: SPEND_CAP_${name}`).toBe(value)
+      }
+    }
   })
 
   it('lists nothing the code no longer reads', () => {

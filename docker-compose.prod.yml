@@ -31,6 +31,9 @@ services:
       API_HOST: ${API_HOST:?set API_HOST in .env, e.g. api.example.com}
       APP_HOST: ${APP_HOST:?set APP_HOST in .env, e.g. app.example.com}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env}
+      # Which apps may open this site's links (deploy/Caddyfile). Empty: those two files are 404.
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+      ANDROID_CERT_SHA256: ${ANDROID_CERT_SHA256:-}
     ports:
       - "80:80"
       - "443:443"
@@ -60,6 +63,10 @@ services:
       APP_URL: https://${APP_HOST}
       HOST: 0.0.0.0
       PORT: "8787"
+      # What each person added to a plan adds to the limit on AI work its people share, in model dollars: any 30 days, any
+      # 365 days (docs/spend-limits.md "People on one plan share one limit"). The other caps are read from .env as they are.
+      SPEND_CAP_ADDED_MONTH_USD: ${SPEND_CAP_ADDED_MONTH_USD:-15}
+      SPEND_CAP_ADDED_YEAR_USD: ${SPEND_CAP_ADDED_YEAR_USD:-50}
       # The API reads most of .env, but never the backup job's secrets: blanked here, so a break-in through the API
       # cannot read or decrypt a database dump.
       BACKUP_PASSPHRASE: ""
@@ -100,7 +107,7 @@ services:
       BROWSER_QUEUE_WAIT_SECONDS: ${BROWSER_QUEUE_WAIT_SECONDS:-120}
       BROWSER_MAX_COST_USD: ${BROWSER_MAX_COST_USD:-0.5}
       BROWSER_MAX_TOKENS: ${BROWSER_MAX_TOKENS:-1000000}
-      # Only for a browser worker on its own server, reached by its private address (docs/costs.md).
+      # Only for a browser worker on its own server, reached by its private address (docs/deploy.md "Growing past one server").
       BROWSER_ALLOWED_HOSTS: ${BROWSER_ALLOWED_HOSTS:-}
       BROWSER_PROVIDER: ${BROWSER_PROVIDER:-local}
       BROWSER_SEARCH_FALLBACKS: ${BROWSER_SEARCH_FALLBACKS:-}

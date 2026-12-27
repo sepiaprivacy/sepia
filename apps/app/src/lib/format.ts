@@ -22,7 +22,7 @@ export function relative(at: number | null | undefined, now = Date.now()): strin
   if (!at) return '—'
   const diff = at - now
   const abs = Math.abs(diff)
-  const unit = abs < MIN ? null : abs < HOUR ? `${Math.round(abs / MIN)}m` : abs < DAY ? `${Math.round(abs / HOUR)}h` : `${Math.round(abs / DAY)}d`
+  const unit = abs < MIN ? null : abs < 59.5 * MIN ? `${Math.round(abs / MIN)}m` : abs < 23.5 * HOUR ? `${Math.round(abs / HOUR)}h` : `${Math.round(abs / DAY)}d`
   if (!unit) return 'just now'
   return diff > 0 ? `in ${unit}` : `${unit} ago`
 }
@@ -40,6 +40,9 @@ export function dueDate(at: number | null | undefined): string {
   if (!at) return '—'
   return new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
+
+/** The day a paper was signed, as the paper itself writes it: in UTC, and saying so (apps/api/src/authorization.ts). */
+export const signedDate = (at: number): string => `${new Date(at).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })} (UTC)`
 
 export function longDate(at: number | null | undefined): string {
   if (!at) return '—'
@@ -87,3 +90,10 @@ export function noLettersEmailWarning(customer: { lettersEmails: number; knownEm
   if (customer.knownEmails.some((e) => !e.verifiedAt && e.letters !== false)) return `No email address is listed in ${whose} letters yet. An address counts once its confirmation link is clicked. Until then: ${get.charAt(0).toLowerCase()}${get.slice(1)}`
   return `No email address is listed in ${whose} letters. ${get} Put in an address brokers are likely to hold.`
 }
+
+/** What a setup page keeps free on each side of a phone, and the width of a letter of the mono face for its size. */
+const ADDRESS_MARGIN = 24
+const MONO_ADVANCE = 0.6
+/** The largest type in which the whole address stands on one line of a narrow screen, and never too small to read. */
+export const addressSize = (address: string, width: number, wide: boolean): number =>
+  Math.max(12, Math.min(wide ? 22 : 18, Math.floor((width - 2 * ADDRESS_MARGIN) / (address.length * MONO_ADVANCE))))

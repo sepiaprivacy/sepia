@@ -8,7 +8,7 @@ import { call, createFakeBrowser, scriptedModel } from '@sepia/agent/testing'
 import { PEOPLE_SEARCH_TURN_NOTE } from '@sepia/agent'
 import { getSite } from '@sepia/broker-data/people-search'
 import { handleInbound } from '../src/inbound.ts'
-import { auditSites, requeueFailedListings, runScan, scanSites, scheduleScans, RESCAN_INTERVAL_MS } from '../src/people-search.ts'
+import { auditSites, requeueFailedListings, runScan, scanSites, scheduleScans } from '../src/people-search.ts'
 import { DATABASE_URL, eventsOf, setup, signed, type Harness } from './helpers.ts'
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex').toString('base64')
@@ -108,6 +108,9 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     const shot = await h.app.request(new URL(site.listings[0]!.screenshotUrl!).pathname, { headers: { authorization: `Bearer ${token}` } })
     expect(shot.status).toBe(200)
     expect(shot.headers.get('content-type')).toBe('image/png')
+    // A browser keeps it for an hour. A phone app keeps nothing: its cache outlives signing out.
+    expect(shot.headers.get('cache-control')).toBe('private, max-age=3600')
+    expect((await h.app.request(new URL(site.listings[0]!.screenshotUrl!).pathname, { headers: { authorization: `Bearer ${token}`, 'x-sepia-app': 'ios/1.0.0+1' } })).headers.get('cache-control')).toBe('private, no-store')
     // Someone else's listing is not theirs to see.
     expect((await h.app.request(new URL(site.listings[0]!.screenshotUrl!).pathname, { headers: { authorization: `Bearer ${otherToken}` } })).status).toBe(404)
     expect((await h.callAs(otherToken, 'POST', `/api/people-search/listings/${site.listings[0]!.id}/confirm`, { isMe: true })).status).toBe(404)
@@ -270,7 +273,7 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     expect(feed.at(-1)!.summary).toMatch(/back after it was removed/)
   })
 
-  it('schedules scans per customer: first scan, nothing while fresh, then monthly; retries failed sites daily', async () => {
+  it('schedules scans per customer: first scan, nothing while fresh, then when a turn comes; retries failed sites daily', async () => {
     const now = Date.now()
     expect(await scheduleScans(h.deps, now)).toBe(0) // jordan scanned just now; bob has no legal name
     await h.callAs(otherToken, 'POST', '/api/onboarding/profile', { legalName: 'Bob Example', jurisdiction: 'us-ca' })
@@ -278,8 +281,8 @@ describe.skipIf(!DATABASE_URL)('people-search', () => {
     expect(await scheduleScans(h.deps, now)).toBe(1) // bob's first scan
     expect((await h.deps.store.latestScan(other))?.trigger).toBe('scheduled')
     await h.deps.store.updateScan(other, (await h.deps.store.latestScan(other))!.id, { status: 'done', finishedAt: now })
-    const later = now + RESCAN_INTERVAL_MS + 60_000
-    expect(await scheduleScans(h.deps, later)).toBe(2) // both are due a month later
+    const later = now + 90 * 86_400_000 + 60_000
+    expect(await scheduleScans(h.deps, later)).toBe(2) // both are due three months later
   })
 
   it('records site stats and keeps the catalog honest about what it searched', async () => {

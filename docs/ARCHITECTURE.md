@@ -14,7 +14,7 @@ Design goals: **agent-first**, **small** (one server), **runs the same locally a
 ## 1. The picture
 
 ```
-                        ONE SERVER (AWS Lightsail, 2 GB) — same docker-compose as your laptop
+                        ONE SERVER (AWS Lightsail, 2 GB), same docker-compose as your laptop
  ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
  │  app (Node/TypeScript)                                   browser (Python)                        │
  │  ┌────────────────────────────────────────────────┐     ┌──────────────────────────────────┐    │
@@ -51,8 +51,8 @@ local disk in place of S3.
 | **Email** | One mailbox per customer on your mail domain, behind a `MAIL_DRIVER` setting | Mailpit | AWS SES (send and receive) |
 | **Files** | Raw emails, confirmation screenshots, signed authorizations | Local volume | S3 |
 
-**Spending:**
-every model call and browser run is written to a spend ledger and capped per customer. [costs.md](costs.md).
+**Spending:** every model call and browser run is written to a spend ledger and capped per customer:
+[spend-limits.md](spend-limits.md).
 
 ---
 
@@ -100,7 +100,8 @@ that cannot be delivered, the request goes back to waiting with its deadline int
 the broker), so it still ends at the complaint. An outage on our side (`unavailable`) is never counted against the
 broker. It is tried again after 15 minutes, an hour, four hours and then once a day, no other browser job starts
 for that customer meanwhile, and after eight in a row the operator's report says so. A profile over its spend cap
-(`SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD`) gets no browser jobs until it is back under it. A form speaks in the
+(`SPEND_CAP_MONTH_USD`, `SPEND_CAP_YEAR_USD`), or whose plan is at the limit its people share
+(`SPEND_CAP_ADDED_…`), gets no browser jobs until there is room again. A form speaks in the
 same voice as the letters for that reference (`core.formVoice`). A form has no
 letter to thread a reply on, so mail that answers one is matched by the reference typed into the form, or by the
 sender's own domain plus a form this customer sent that broker (`packages/agent/src/form-mail.ts`). The model that
@@ -138,8 +139,8 @@ works best per broker is not chosen from this data yet.
    broker. Volume: one renewed request per broker per period, counted against `LETTERS_PER_DAY`, plus up to two
    chasers for each one that stays unanswered. For a customer with 680 emailed brokers that is 680 letters a year
    if every broker answers and about 2,000 in the worst case (none does).
-6. **Dashboard:** progress, every request with its timeline and evidence, the agent's activity feed, and the rare
-   "Needs you" card.
+6. **Dashboard:** every request with its timeline and evidence, a progress page with proof, dates and every message to the person,
+   the log of every step, and the rare "Needs you" card.
 
 ### 4a. How a request ends
 
@@ -274,7 +275,6 @@ dependents, suppressed or deleted accounts, and an operator CLI. [marketing.md](
 | Email | Mailpit (fake) | **Their own mailbox over SMTP and IMAP.** Ideally a new address made just for this (Gmail, Fastmail or iCloud with an app password). Failure notices in that mailbox are read as bounces. | SES mailbox on our mail domain |
 | AI | Our OpenRouter key | **Their** OpenRouter key, or any OpenAI-compatible server through `MODEL_BASE_URL` (Ollama and the like; experimental) | Our OpenRouter key |
 | Browser | Local Chromium | Local Chromium on their home connection | Chromium on the server |
-| Runs on | Your laptop | Their own computer | One server |
 
 The agent, the tools, `core` and the dashboard are identical in all three modes. Only the adapters for login, email
 and keys change.
@@ -295,7 +295,8 @@ and keys change.
   *dependent* (a child, or an adult managed with their consent) is a profile with no login, managed by a household
   owner or admin. Domain tables are keyed by the profile id.
 - **Households:** they group up to `seats` profiles under one plan. `plan` and `seats` follow the owner's entitlement
-  (Sepia Family: 4 seats); every active member and dependent is covered by the owner's Family plan (docs/billing.md).
+  (1 to 5 people, by the product that was bought); the owner and then the members in the order they were added are
+  covered, as far as the seats go (docs/billing.md).
   Adults join only by invite and keep their own data private: owners see only their progress totals.
 - **The single check:** `apps/api/src/tenancy.ts` resolves the profile each request acts on, from the session plus an
   optional `X-Sepia-Profile` header. It allows only your own profile or a dependent you manage; anything else gets
@@ -325,7 +326,8 @@ alerts, plan, notice choices; not in a dependent's export), `profile.json`, `ema
 text exactly as signed, and every signature, replacement and withdrawal), `requests.json`,
 `requests/<ref>_<broker>.json` (timeline, messages, form runs per request), `messages/*.eml` (replies byte for byte
 as received; letters rebuilt from the stored text, since no raw copy of outgoing mail is kept) with
-`messages/index.txt` and `index.json`, `form-runs/` (index and screenshots), `tasks.json`, `people-search.json`
+`messages/index.txt` and `index.json`, `form-runs/` (index and screenshots), `tasks.json`, `updates.json` (every
+message Sepia wrote about the work), `people-search.json`
 (listings with the phone numbers on them, opt-outs, every scan and site result) with `people-search/` (listing,
 results-page and opt-out screenshots), `activity.json` (with the detail stored per entry), `household.json` (your
 membership only) and `marketing.json`. `EXPORT_COVERAGE` in account.ts maps every table that holds a person's rows to
@@ -405,7 +407,8 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
   inbound mail is still received and stored. A refused letter is not recorded as failed: the request goes back, and
   the turns that were skipped are queued again when the hold is cleared. A form already being filled still
   finishes. [deploy.md](deploy.md).
-- **Push notifications** carry the same fixed words for every task and no personal data. A device is notified until
+- **Email about the work and phone alerts** are decided by one job that writes from the record alone, in each person's own
+  morning, and never twice: [customer-updates.md](customer-updates.md). Alerts carry a few fixed sentences and no personal data. A device is notified until
   its sign-in signs out, someone else signs in on the same phone, or the account is deleted. A session that only ran
   out does not end them: the card a customer must answer often comes weeks after they last opened the app, and the
   notification is the only way they hear of it. The app registers the device again on every launch and sign-in.
@@ -420,7 +423,8 @@ Every retention period, and what is and is not encrypted, is in [retention.md](r
 
 People-search sites (Spokeo, Whitepages, FastPeopleSearch, ...) publish a page per person, and most opt-outs need that
 page's URL. So Sepia searches first, matches, then submits each site's own opt-out, then clicks the emailed
-confirmation, and re-checks monthly.
+confirmation, and searches the sites again about every three months, sooner after a removal or a return, with the
+money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-site-is-searched-again)).
 
 - **Catalog:** `packages/broker-data/data/people-search.json` (loader `@sepia/broker-data/people-search`): 47 sites with
   their search URL template, opt-out URL, whether the opt-out takes the listing URL, how it is confirmed (email link,
@@ -456,10 +460,11 @@ confirmation, and re-checks monthly.
   retries a failed search once on `BROWSER_MODEL_STRONG`, opens a `possible` listing's own page to compare more detail (a "deep check", never in the
   free audit; its spend is capped per scan and stored on the scan), stores results (`people_search_*` tables, PII
   encrypted, screenshots under `screenshots/<profile>/ps/`), records `broker_stats` per site (`ps:<site>`).
-- **Schedule:** a daily `people-search-tick` queues each customer's first scan, the monthly re-scan, and a daily retry
-  of sites whose search failed in the last four days. It also settles opt-outs whose confirmation email never came
+- **Schedule:** a daily `people-search-tick` queues each customer's first scan, then a scan of the sites whose turn has come (at most one a
+  week; `searchAgainAt`: 90 days after a site's last search, 30 where an opt-out was sent, a listing was just removed or one came
+  back within a year), and a daily retry of sites whose search failed in the last four days. It also settles opt-outs whose confirmation email never came
   (two days: sent again once, then marked failed) and deletes "possibly you" listings nobody answered and no scan
-  has found for 35 days.
+  has seen for 35 days.
   The first scan also starts when first letters are approved.
 - **Modes** (`PEOPLE_SEARCH_MODE`, per-profile override by the operator only: `pnpm --filter @sepia/api people-search
   mode <email> approve`):

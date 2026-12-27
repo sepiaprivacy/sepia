@@ -28,11 +28,14 @@ import { isHidden, type DeletionCounts, type StoredMessage } from '@sepia/db'
 import type { Context, Hono } from 'hono'
 import { subscriptionNotice } from './billing.ts'
 import type { Vars } from './tenancy.ts'
-import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { billingStatus } from './billing.ts'
 import { marketingExport } from './marketing.ts'
+import { goodbyeMail } from './account-words.ts'
+import { accountMail } from './notice-email.ts'
 import { noticeExport } from './notices.ts'
+import { isReviewProfile } from './review-ids.ts'
 import { describeDevice } from './device.ts'
+import { sitesOf } from './sites.ts'
 import { BROKERS, toRow } from './views.ts'
 import type { Deps } from './wiring.ts'
 import { zipStream, type ZipEntry } from './zip.ts'
@@ -161,6 +164,7 @@ activity.json       The full activity feed: everything the agent, the system, br
                     with the detail stored for each entry.
 household.json      Your household membership, if any: household name, plan, your role. Other members' data is
                     never included.
+updates.json        Every message Sepia wrote to you about the work, in full, and whether it was emailed.
 marketing.json      Product updates: whether they are on, every time you turned them on or off (when, where, the
                     wording you saw, your IP address and browser), and which product emails were sent to you.
 
@@ -211,6 +215,8 @@ export const EXPORT_COVERAGE: Record<string, string> = {
   billing_events: 'not exported: ids of payment notices already processed, kept only to ignore repeats',
   spend: 'not exported: what the AI work for this profile cost Sepia (amounts, times, which request or site), kept for the spend caps',
   held_turns: 'not exported: which agent runs the operator\'s hold put aside, to queue them again; nothing the person gave',
+  customer_updates: 'updates.json',
+  customer_update_keys: 'not exported: which updates were already written, so none is sent twice; what they said is in updates.json',
   profile_view_links: 'not exported: only a hash of the private link sent to a managed adult, which cannot be read back',
 }
 
@@ -245,12 +251,15 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
         createdAt: iso(login?.createdAt),
         signedInDevices: sessions.map((x) => ({ since: iso(x.createdAt), device: describeDevice(x.userAgent), userAgent: x.userAgent, ip: x.ip })),
         notificationDevices: phones.map((x) => ({ platform: x.platform, token: x.token })),
-        plan: { plan: billing.plan, period: billing.period, status: billing.status, boughtFrom: billing.source === 'code' ? null : billing.source, freeFromCode: billing.source === 'code', expiresAt: iso(billing.expiresAt), willRenew: billing.willRenew, removalIncluded: billing.removal, coveredBy: billing.coveredBy },
-        accessCodesUsed: codes.map((g) => ({ plan: g.plan, usedAt: iso(g.startsAt), freeUntil: iso(g.expiresAt), endedEarlyAt: iso(g.revokedAt) })),
-        notifications: { emailAboutProgress: !notices.emailOff, lastWeeklySummaryAt: iso(notices.digestAt), lastNeedsYouEmailAt: iso(notices.needsYouAt) },
+        plan: { plan: billing.plan, people: billing.people, period: billing.period, status: billing.status, boughtFrom: billing.source === 'code' ? null : billing.source, freeFromCode: billing.source === 'code', expiresAt: iso(billing.expiresAt), willRenew: billing.willRenew, removalIncluded: billing.removal, coveredBy: billing.coveredBy },
+        accessCodesUsed: codes.map((g) => ({ plan: g.plan, people: g.people, usedAt: iso(g.startsAt), freeUntil: iso(g.expiresAt), endedEarlyAt: iso(g.revokedAt) })),
+        notifications: { emailAboutProgress: !notices.emailOff, howOften: notices.pace ?? 'right', discreet: !!notices.discreet, alertsAboutResults: !!notices.pushResults, timeZone: customer?.timeZone ?? null, emailTrouble: notices.trouble ? { why: notices.trouble.why, since: iso(notices.trouble.at) } : null },
       }),
     )
   }
+
+  // What Sepia wrote to them about the work, in full.
+  if (!dependent) yield entry('updates.json', json((await store.listUpdates(userId, 10_000)).map((u) => ({ at: iso(u.at), kind: u.kind, emailed: u.status === 'sent', discreet: u.discreet, message: u.message }))))
 
   yield entry(
     'profile.json',
@@ -391,7 +400,7 @@ export async function* exportEntries(deps: Deps, profileId: string, dependent: b
   yield entry('tasks.json', json(tasks.map((t) => ({ ...t, createdAt: iso(t.createdAt) }))))
   for (const c of await store.listComplaints(profileId)) yield entry(`complaints/${new Date(c.createdAt).toISOString().slice(0, 10)}_${c.status}_${c.id.slice(4, 12)}.txt`, c.document, new Date(c.updatedAt))
   const [listings, optOuts, hints, scanHistory] = await Promise.all([store.listListings(profileId), store.listOptOutRuns(profileId), store.getSearchHints(profileId), store.listScanHistory(profileId)])
-  const siteName = new Map(peopleSearchSites.map((x) => [x.id, x.name]))
+  const siteName = new Map(sitesOf(profileId).map((x) => [x.id, x.name]))
   // The screenshots first, so the JSON can name the file that exists for each.
   const shot = async function* (key: string | null, name: string, when: number): AsyncGenerator<ZipEntry, string | null> {
     const png = key ? await store.readFile(key) : null
@@ -538,7 +547,9 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
       return c.json(
         {
           error: 'subscription_active',
-          message: 'Your plan is set to renew. Deleting your account does not cancel it: cancel it where you bought it first, or confirm you want to delete anyway.',
+          message: subscription.renews
+            ? 'Your plan is set to renew. Deleting your account does not cancel it: cancel it where you bought it first, or confirm you want to delete anyway.'
+            : 'A plan you bought is not canceled, and your card can still be charged for it. Deleting your account does not cancel it: cancel it where you bought it first, or confirm you want to delete anyway.',
           managementUrl: subscription.managementUrl,
           source: subscription.store,
           expiresAt: entitlement?.expiresAt ?? null,
@@ -546,7 +557,8 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
         409,
       )
     }
-    const login = subscription ? await store.getUser(userId) : null
+    const login = env.mode === 'self' ? null : await store.getUser(userId)
+    const discreet = !!(await store.getNoticeState(userId)).discreet
 
     for (const d of dependents) await deleteProfileEverywhere(deps, d, { login: false, kind: 'dependent' })
     if (householdToDelete) await store.deleteHousehold(householdToDelete)
@@ -554,19 +566,18 @@ export function accountRoutes(app: Hono<Vars>, deps: Deps, input: Input, hooks: 
     await deleteProfileEverywhere(deps, userId, { login: true, kind: 'account' })
     if (env.mode === 'self') hooks.onLocalUserDeleted()
 
-    if (subscription && login?.email) {
-      // The last email this address gets from us. The address was only held in memory for this.
+    if (login?.email && !isReviewProfile(userId)) {
+      // The last email this address gets from us. The address was only held in memory for this. A subscription that can
+      // still be charged is said even in discreet mode: nobody should find out from a card statement.
       await deps.mail
         .send({
-          from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
           to: login.email,
-          subject: 'Your Sepia Privacy account is deleted. Your subscription still needs canceling',
-          text: `Your Sepia Privacy account and its data are deleted.\n\n${subscription.message}\n\nWe no longer hold your details, so we cannot cancel it for you and will not write to you again.`,
+          ...accountMail(deps, goodbyeMail({ backupDays: backupRetentionDays(deps), subscription: subscription ? { message: subscription.message, url: subscription.managementUrl ?? null } : null }), discreet && !subscription),
         })
-        .catch((err) => deps.log.warn('subscription notice not sent', { err }))
+        .catch((err) => deps.log.warn('goodbye email not sent', { err }))
     }
 
-    const out: AccountDeleted = { deleted: true, profiles: 1 + dependents.length, at: Date.now(), backupRetentionDays: backupRetentionDays(deps), ...(subscription ? { subscription } : {}) }
+    const out: AccountDeleted = { deleted: true, profiles: 1 + dependents.length, at: Date.now(), backupRetentionDays: backupRetentionDays(deps), ...(subscription ? { subscription: { store: subscription.store, managementUrl: subscription.managementUrl, message: subscription.message } } : {}) }
     return c.json(out)
   })
 }

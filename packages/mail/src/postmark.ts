@@ -9,8 +9,8 @@
 // own server is one extra variable (POSTMARK_NOTIFY_SERVER_TOKEN). See docs/deploy.md "Switching outbound to Postmark".
 //
 // What the SES driver guarantees, kept: our own Message-ID (sent as a custom header, plus X-PM-KeepID so Postmark
-// does not replace it; the live test checks the message as Postmark sent it), In-Reply-To / References, plain text
-// only, no open or link tracking, the same sender check and MAIL_REDIRECT_TO.
+// does not replace it; the live test checks the message as Postmark sent it), In-Reply-To / References, letters in plain
+// text only, no open or link tracking, the same sender check and MAIL_REDIRECT_TO.
 //
 // Errors become MailSendError. 406 (inactive recipient: it bounced hard or complained before) and an invalid To
 // address set `deadRecipient`, which the agent treats exactly like a hard bounce. HTTP 429 and 5xx are retried with
@@ -23,7 +23,7 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { OutboundMail } from '@sepia/contracts'
-import { addressOf, assertOwnSender, domainOf, newMessageId, threadingOf } from './common.ts'
+import { addressOf, assertOwnSender, assertPlainLetter, domainOf, newMessageId, threadingOf, unsubscribeHeaders } from './common.ts'
 import { WebhookError } from './sns.ts'
 import type { DriverDeps, Limiter, MailEvent, MailEventSource } from './types.ts'
 
@@ -44,6 +44,8 @@ export interface PostmarkConfig {
   notifyDomain?: string | undefined
   letters: PostmarkStream
   notify: PostmarkStream
+  /** Progress email from NOTIFY_DOMAIN (`stream: 'updates'`). Unset: the notify stream. */
+  updates?: PostmarkStream | undefined
   redirectTo?: string | undefined
   apiUrl?: string | undefined
   /** Attempts on HTTP 429 / 5xx / network errors, first one included (default 3). */
@@ -59,18 +61,21 @@ export type MailSendErrorCode = 'recipient_inactive' | 'invalid_address' | 'rate
 /**
  * A send the provider refused. `deadRecipient`: the recipient address will never take our mail, so the request moves
  * on as if the letter had bounced (the agent checks this field, not the class, since it does not depend on this
- * package). `retryable`: trying again later may work (rate limit, provider outage).
+ * package). `retryable`: trying again later may work (rate limit, provider outage). `maybeSent`: nobody can know whether
+ * the message went out (the line broke after the request had left, or the provider answered with a 5xx). Whoever must
+ * not send twice treats it as sent.
  */
 export class MailSendError extends Error {
   readonly deadRecipient: boolean
   readonly retryable: boolean
   readonly status: number | undefined
   readonly providerCode: number | undefined
+  readonly maybeSent: boolean
   constructor(
     message: string,
     readonly code: MailSendErrorCode,
     readonly recipient: string,
-    opts: { deadRecipient?: boolean; retryable?: boolean; status?: number; providerCode?: number } = {},
+    opts: { deadRecipient?: boolean; retryable?: boolean; status?: number; providerCode?: number; maybeSent?: boolean } = {},
   ) {
     super(message)
     this.name = 'MailSendError'
@@ -78,7 +83,18 @@ export class MailSendError extends Error {
     this.retryable = opts.retryable ?? false
     this.status = opts.status
     this.providerCode = opts.providerCode
+    this.maybeSent = opts.maybeSent ?? code === 'unavailable'
   }
+}
+
+const NO_CONNECTION = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EHOSTDOWN', 'ENETDOWN', 'UND_ERR_CONNECT_TIMEOUT'])
+/** Did the connection never come about? Then nothing was handed over, and sending again is safe. */
+export function neverConnected(err: unknown): boolean {
+  for (let e = err as { code?: unknown; cause?: unknown; errors?: unknown[] } | null | undefined, depth = 0; e && depth < 4; e = e.cause as typeof e, depth++) {
+    if (NO_CONNECTION.has(String(e.code))) return true
+    if (Array.isArray(e.errors) && e.errors.length && e.errors.every((x) => NO_CONNECTION.has(String((x as { code?: unknown }).code)))) return true
+  }
+  return false
 }
 
 interface PostmarkResponse {
@@ -87,8 +103,9 @@ interface PostmarkResponse {
   MessageID?: string
 }
 
-/** The JSON body of POST /email for one plain-text letter. Exported for tests. */
+/** The JSON body of POST /email for one message: a plain-text letter, or email to a customer. Exported for tests. */
 export function postmarkBody(mail: OutboundMail, opts: { messageId: string; stream: string; redirectTo?: string | undefined }) {
+  assertPlainLetter(mail)
   const { inReplyTo, references } = threadingOf(mail)
   const redirect = opts.redirectTo?.trim()
   const headers: { Name: string; Value: string }[] = [
@@ -98,11 +115,14 @@ export function postmarkBody(mail: OutboundMail, opts: { messageId: string; stre
   if (inReplyTo) headers.push({ Name: 'In-Reply-To', Value: inReplyTo })
   if (references.length) headers.push({ Name: 'References', Value: references.join(' ') })
   if (redirect) headers.push({ Name: 'X-Original-To', Value: mail.to })
+  if (mail.unsubscribeUrl) for (const [Name, Value] of Object.entries(unsubscribeHeaders(mail.unsubscribeUrl))) headers.push({ Name, Value })
   return {
     From: mail.from,
     To: redirect || mail.to,
     Subject: mail.subject,
     TextBody: mail.text,
+    ...(mail.html !== undefined ? { HtmlBody: mail.html } : {}),
+    ...(mail.inline?.length ? { Attachments: mail.inline.map((a) => ({ Name: a.filename, Content: a.content, ContentType: a.contentType, ContentID: `cid:${a.contentId}` })) } : {}),
     MessageStream: opts.stream,
     TrackOpens: false,
     TrackLinks: 'None',
@@ -120,6 +140,7 @@ function retryAfterMs(res: Response, attempt: number): number {
 /**
  * POST one message to Postmark's /email with retries on 429, 5xx and network errors; refusals become MailSendError.
  * Returns Postmark's MessageID. Shared by the letters/notify sender and the marketing sender (marketing.ts).
+ * `once`: never repeated when the first try may have gone out, so that nobody gets the same message twice.
  */
 export function createPostmarkPoster(cfg: { apiUrl?: string | undefined; attempts?: number | undefined; redirectTo?: string | undefined }, deps: DriverDeps = {}) {
   const fetchFn = deps.fetch ?? fetch
@@ -127,9 +148,10 @@ export function createPostmarkPoster(cfg: { apiUrl?: string | undefined; attempt
   const url = `${(cfg.apiUrl ?? POSTMARK_API_URL).replace(/\/$/, '')}/email`
   const attempts = Math.max(1, cfg.attempts ?? 3)
 
-  return async function post(token: string, body: { To: string } & Record<string, unknown>): Promise<string | null> {
+  return async function post(token: string, body: { To: string } & Record<string, unknown>, once = false): Promise<string | null> {
     const recipient = addressOf(body.To)
     const redirected = !!cfg.redirectTo?.trim()
+    let maybeSent = false
     for (let attempt = 0; ; attempt++) {
       const last = attempt + 1 >= attempts
       let res: Response
@@ -141,13 +163,17 @@ export function createPostmarkPoster(cfg: { apiUrl?: string | undefined; attempt
           redirect: 'error',
         })
       } catch (err) {
-        if (!last) {
+        const unsent = neverConnected(err)
+        if (!last && (!once || unsent)) {
+          maybeSent ||= !unsent
           await sleep(1000 * 2 ** attempt)
           continue
         }
-        throw new MailSendError(`mail: Postmark unreachable: ${err instanceof Error ? err.message : String(err)}`, 'unavailable', recipient, { retryable: true })
+        // An earlier try of this message may have gone out, whatever happened to the last one.
+        throw new MailSendError(`mail: Postmark unreachable: ${err instanceof Error ? err.message : String(err)}`, 'unavailable', recipient, { retryable: true, maybeSent: maybeSent || !unsent })
       }
-      if ((res.status === 429 || res.status >= 500) && !last) {
+      if ((res.status === 429 || (res.status >= 500 && !once)) && !last) {
+        maybeSent ||= res.status >= 500
         await sleep(retryAfterMs(res, attempt))
         continue
       }
@@ -181,10 +207,10 @@ export function createPostmarkSender(cfg: PostmarkConfig, limiter: Limiter, deps
     kind: 'postmark' as const,
     async send(mail: OutboundMail): Promise<{ messageId: string }> {
       assertOwnSender(mail.from, canSendAs)
-      const target = domainOf(mail.from) === domain ? cfg.letters : cfg.notify
+      const target = domainOf(mail.from) === domain ? cfg.letters : mail.stream === 'updates' ? (cfg.updates ?? cfg.notify) : cfg.notify
       const messageId = newMessageId(domainOf(mail.from))
       const body = postmarkBody(mail, { messageId, stream: target.stream, redirectTo: cfg.redirectTo })
-      await limiter.run(() => post(target.token, body))
+      await limiter.run(() => post(target.token, body, mail.stream === 'updates'))
       return { messageId }
     },
   }

@@ -1,8 +1,8 @@
-import type { AccountDeleted, AuthorizationView, ComplaintPacket, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, FirstLetters, Household, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, SessionRow, SharedView, Task } from '@sepia/contracts'
+import type { AccountDeleted, AuthorizationView, ComplaintPacket, AuthorizeInput, BillingStatus, ChangeNameInput, CreateHouseholdInput, Dashboard, DeleteAccountInput, DependentInput, EditProfileInput, ProgressReport, ProgressView, FirstLetters, Household, InviteInput, LetterPreview, MarketingConsent, MarketingConsentInput, Me, MessageDetail, MessageRow, NotificationsInput, PeopleSearchReport, ProfileInput, PushTokenInput, RequestDetail, SearchHintsInput, SessionRow, SharedView, Task, UpdateDetail } from '@sepia/contracts'
 import type { z } from 'zod'
 
 export type { PeopleSearchListing, PeopleSearchReport, PeopleSearchSiteRow } from '@sepia/contracts'
-export type { AccountDeleted, ActivityItem, AuthorizationView, BillingStatus, FirstLetters, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, LetterPreview, Me, MessageDetail, MessageRow, OnboardingStep, RequestDetail, RequestRow, SessionRow, SharedView, Task, Totals } from '@sepia/contracts'
+export type { AccountDeleted, ActivityItem, AuthorizationView, BillingStatus, FirstLetters, MarketingConsent, Dashboard, Group, Household, HouseholdMember, HouseholdRole, KnownEmail, LetterPreview, Me, MessageDetail, MessageRow, OnboardingStep, ProgressReport, ProgressView, ProofItem, RequestDetail, RequestRow, SessionRow, SharedView, Task, Totals, UpdateRow } from '@sepia/contracts'
 
 export type Customer = NonNullable<Me['customer']>
 
@@ -54,8 +54,18 @@ export interface Api {
   messages(): Promise<MessageRow[]>
   message(id: string): Promise<MessageDetail>
   /** One card with the message it is about, a page to open and what each answer does. */
-  task(id: string): Promise<Task>
-  setNotifications(email: boolean): Promise<Me>
+  /** `profile`: look in this one (null: one's own) instead of the open one. */
+  task(id: string, profile?: string | null): Promise<Task>
+  /** Only what is given is changed. */
+  setNotifications(input: NotificationsInput): Promise<Me>
+
+  // What was done, what came of it, and what the person was told about it.
+  progress(): Promise<ProgressView>
+  /** "Since you were last here" starts again from now. */
+  progressSeen(): Promise<void>
+  /** One message, as it was written. The login's own, whatever profile is open. */
+  update(id: string): Promise<UpdateDetail>
+  report(kind: ProgressReport['kind']): Promise<ProgressReport>
   sessions(): Promise<SessionRow[]>
   signOutEverywhere(): Promise<{ ok: true; ended: number }>
 
@@ -153,6 +163,8 @@ export type ApiErrorCode =
   | 'code_not_needed'
   | 'plan_already_on'
   | 'letters_held'
+  /** Ours, not the API's: no answer within the limit (lib/timeout.ts). */
+  | 'too_slow'
 
 /** What we tell people for each code; the server's own message is the fallback (and wins when the copy is empty). */
 const FRIENDLY: Record<ApiErrorCode, string> = {
@@ -162,9 +174,10 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   no_household: "You're not in a household yet.",
   not_found: "We couldn't find that. It may have been removed.",
   invalid_invite: 'This invite link is not valid. Ask the person who invited you to send a new one.',
-  not_available_in_self_mode: 'Families are not available when you run Sepia yourself.',
+  not_available_in_self_mode: 'Adding people is not available when you run Sepia yourself.',
   already_in_household: "You're already in a household. Leave it first to join another.",
-  seats_full: 'Every seat on your plan is taken. Remove someone or revoke a pending invite first.',
+  // The server's words fit both who adds somebody and who takes up an invitation.
+  seats_full: '',
   already_invited: 'That person already has an invite or is already a member.',
   owner_cannot_leave: "As the owner you can leave once everyone else has been removed and pending invites are revoked.",
   invite_expired: 'This invite has expired. Ask the person who invited you to send a new one.',
@@ -197,6 +210,7 @@ const FRIENDLY: Record<ApiErrorCode, string> = {
   code_not_needed: '',
   plan_already_on: '',
   letters_held: '',
+  too_slow: '',
 }
 
 export class ApiError extends Error {

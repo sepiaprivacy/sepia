@@ -1,13 +1,15 @@
 // The daily account tick: what has to happen for customers without anyone pressing anything.
 //
-// 1. Progress email: the first confirmed deletion (once) and the weekly summary (notices.ts).
-// 2. A dependent removed from a household more than REMOVED_DEPENDENT_DAYS ago is deleted for good. The removal
+// 1. A dependent removed from a household more than REMOVED_DEPENDENT_DAYS ago is deleted for good. The removal
 //    dialog says so, and the household's owner and admins are told when it happens.
+// 2. The store reviewers' demo account, when it was left behind (review.ts).
 // 3. The orphan sweep: rows and files left under profiles that no longer exist (account.ts).
+//
+// Progress email has a job of its own, every ten minutes: it goes out in each person's own morning (notices.ts).
 
 import { REMOVED_DEPENDENT_DAYS } from '@sepia/contracts'
 import { deleteProfileEverywhere, sweepOrphans } from './account.ts'
-import { sendProgressNotices } from './notices.ts'
+import { tidyReview } from './review.ts'
 import type { Deps } from './wiring.ts'
 
 const DAY = 86_400_000
@@ -31,8 +33,8 @@ export async function deleteExpiredDependents(deps: Deps, now = Date.now()): Pro
 }
 
 export async function runAccountTick(deps: Deps, now = Date.now()): Promise<Record<string, number>> {
-  const notices = await sendProgressNotices(deps, now)
   const dependents = await deleteExpiredDependents(deps, now)
+  await tidyReview(deps)
   const orphans = await sweepOrphans(deps)
-  return { ...notices, dependentsDeleted: dependents, orphanRows: orphans.rows, orphanFiles: orphans.files }
+  return { dependentsDeleted: dependents, orphanRows: orphans.rows, orphanFiles: orphans.files }
 }

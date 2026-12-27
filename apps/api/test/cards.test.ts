@@ -3,15 +3,15 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ATTESTATION_VERSION } from '@sepia/contracts'
-import { PROFILE_HEADER, type Dashboard, type Household, type Me, type MessageDetail, type MessageRow, type RequestDetail, type SessionRow, type Task } from '@sepia/contracts'
+import { PROFILE_HEADER, PUSH_CHANNEL, type Dashboard, type Household, type Me, type MessageDetail, type MessageRow, type RequestDetail, type SessionRow, type Task } from '@sepia/contracts'
 import { newRequest, transition, type Request } from '@sepia/core'
 import { MAILBOX_PAGE } from '../src/cards.ts'
 import { refreshComplaints } from '../src/complaints.ts'
-import { noticeTaskCreated, sendProgressNotices } from '../src/notices.ts'
+import { sendUpdates } from '../src/notices.ts'
 import { describeDevice, ipHint } from '../src/device.ts'
 import { PUSH_TEXT } from '../src/push.ts'
 import { StubBrowserClient } from '../src/stubs.ts'
-import { DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, setup, whenIts, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
 
@@ -246,98 +246,77 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
     expect(feed).toMatch(/you read their reply/)
   })
 
+  /** No card is open but the ones made next, and the job has not written or alerted today. */
+  const cleanSlate = async (...profiles: string[]) => {
+    for (const p of profiles) for (const t of await h.deps.store.listTasks(p, 'open')) await h.deps.store.resolveTask(p, t.id, null, 'dismissed')
+    await h.deps.db.$client`delete from customer_updates`
+    await h.deps.db.$client`delete from customer_update_keys`
+    // What the audit, the letters and the replies of the tests above call for was written already: this is about cards.
+    await h.deps.store.claimKeys(jordan, ['welcome', 'audit-ready', 'day-one', 'first-answer', 'first-deletion'])
+    pushes.length = 0
+  }
+  const addCard = async (profile: string, at: number, kind: Task['kind'] = 'question', title = 'q') => {
+    const id = await h.deps.store.addTask(profile, { ref: null, kind, title, body: 'b', options: [] })
+    await h.deps.db.$client`update tasks set created_at = ${at} where id = ${id}`
+    return id
+  }
+
   it('a push says nothing about the person, the broker or the listing; a guardian’s phone hears about a dependent', async () => {
     await h.call('POST', '/api/push-token', { token: 'ExponentPushToken[jordan-phone]', platform: 'ios' })
-    pushes.length = 0
-    await h.deps.store.addTask(jordan, { ref: null, kind: 'confirm_listing', title: 'Is this you on Spokeo?', body: 'Spokeo lists Jordan Lee, 38 (Oakland, CA). Lists a relative you named (Riley Lee).', options: ["Yes, that's me", 'Not me'] })
-    await new Promise((r) => setTimeout(r, 80))
-    expect(pushes).toEqual([{ to: 'ExponentPushToken[jordan-phone]', title: PUSH_TEXT.title, body: PUSH_TEXT.own, sound: 'default', data: expect.objectContaining({ kind: 'confirm_listing' }) }])
+    await cleanSlate(jordan)
+    const ten = whenIts(10, 1)
+    const taskId = await addCard(jordan, ten - 30 * 60_000, 'confirm_listing', 'Is this you on Spokeo? Jordan Lee, 38 (Oakland, CA), Riley Lee')
+    // A card a minute old waits for others to join it. In the evening and at night no phone makes a sound.
+    expect((await sendUpdates(h.deps, ten - 29 * 60_000, jordan)).alerts).toBe(0)
+    expect((await sendUpdates(h.deps, whenIts(20, 1), jordan)).alerts).toBe(0)
+    expect((await sendUpdates(h.deps, ten, jordan)).alerts).toBe(1)
+    expect(pushes).toEqual([{ to: 'ExponentPushToken[jordan-phone]', title: PUSH_TEXT.title, body: PUSH_TEXT.own, sound: 'default', channelId: PUSH_CHANNEL, data: { taskId } }])
     expect(JSON.stringify(pushes)).not.toMatch(/Spokeo|Jordan|Oakland|Riley/)
+    // Once: not the same card again, and not a second alert the same day.
+    await addCard(jordan, ten)
+    expect((await sendUpdates(h.deps, ten + 3_600_000, jordan)).alerts).toBe(0)
 
     await h.call('POST', '/api/household', { name: 'Home' })
     const hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Maya Lee', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
     const maya = hh.members.find((m) => m.kind === 'dependent')!.profileId
-    pushes.length = 0
-    await h.deps.store.addTask(maya, { ref: null, kind: 'question', title: 'About Maya Lee', body: 'Maya Lee detail', options: [] })
-    await new Promise((r) => setTimeout(r, 80))
-    expect(pushes).toHaveLength(1)
-    expect(pushes[0]).toMatchObject({ to: 'ExponentPushToken[jordan-phone]', body: PUSH_TEXT.other })
-    expect(JSON.stringify(pushes)).not.toMatch(/Maya/)
+    await cleanSlate(jordan, maya)
+    // Two cards are one alert, and it opens no single one of them.
+    for (const title of ['About Maya Lee', 'More about Maya Lee']) await addCard(maya, whenIts(10, 2) - 3_600_000, 'question', title)
+    expect((await sendUpdates(h.deps, whenIts(10, 2), jordan)).alerts).toBe(1)
+    expect(pushes).toEqual([{ to: 'ExponentPushToken[jordan-phone]', title: PUSH_TEXT.title, body: PUSH_TEXT.other, sound: 'default', channelId: PUSH_CHANNEL }])
+    await cleanSlate(jordan, maya)
 
     // Signing out takes the phone off.
     expect((await h.call('POST', '/api/push-token/remove', { token: 'ExponentPushToken[jordan-phone]' })).json).toEqual({ ok: true })
     expect(await h.deps.store.listPushTokens(jordan)).toEqual([])
   })
 
-  it('email: one "needs you" a day, never with details, and not at all once turned off', async () => {
-    const needsYou = () => mailTo('jordan@example.com', /needs you/)
-    await h.deps.store.setNoticeState(jordan, { needsYouAt: 0 })
+  it('email: what needs you, in the morning, never with details, and not at all once turned off', async () => {
+    const needsYou = () => mailTo('jordan@example.com', /needs you|need you/)
     const before = needsYou().length
-    const now = Date.now()
-    expect(await noticeTaskCreated(h.deps, jordan, { kind: 'question' }, now)).toBe(1)
-    // More cards the same day: still one email.
-    expect(await noticeTaskCreated(h.deps, jordan, { kind: 'confirm_listing' }, now + 3_600_000)).toBe(0)
+    const eight = whenIts(8, 1)
+    for (const kind of ['question', 'confirm_listing'] as const) await addCard(jordan, eight - 3_600_000, kind)
+    expect(await sendUpdates(h.deps, eight, jordan)).toMatchObject({ sent: 1 })
+    expect(await sendUpdates(h.deps, eight + 3_600_000, jordan)).toMatchObject({ sent: 0 })
     expect(needsYou().length).toBe(before + 1)
     const mail = needsYou().at(-1)!
-    expect(mail.from).toContain('no-reply@')
+    expect(mail).toMatchObject({ subject: '2 things need you', stream: 'updates', from: expect.stringContaining('no-reply@') })
     expect(mail.text).toContain('http://localhost:8081/home')
-    expect(mail.text).toContain('turn these emails off in Settings')
+    expect(mail.text).toContain('stop these updates')
     expect(mail.text).not.toMatch(/Jordan|Lee|Spokeo|broker\.example/)
-    // The next day there may be another; the setup card never mails.
-    expect(await noticeTaskCreated(h.deps, jordan, { kind: 'approve_first_letters' }, now + 2 * DAY)).toBe(0)
-    expect(await noticeTaskCreated(h.deps, jordan, { kind: 'question' }, now + 2 * DAY)).toBe(1)
+    // Asking for the approval of the first letters is part of setup and never mails.
+    await cleanSlate(jordan)
+    await addCard(jordan, eight, 'approve_first_letters')
+    await sendUpdates(h.deps, whenIts(8, 2), jordan)
+    expect(needsYou().length).toBe(before + 1)
 
-    // Opting out is respected, for own cards and for a dependent's.
+    // Opting out is respected.
     const off = (await h.call<Me>('POST', '/api/notifications', { email: false })).json
-    expect(off.notifications).toEqual({ email: false })
-    expect(await noticeTaskCreated(h.deps, jordan, { kind: 'question' }, now + 9 * DAY)).toBe(0)
-    expect((await h.call<Me>('POST', '/api/notifications', { email: true })).json.notifications).toEqual({ email: true })
-  })
-
-  it('email: the first confirmed deletion once, and a weekly summary that keeps "no data held" apart', async () => {
-    const digest = () => mailTo('jordan@example.com', /progress with Sepia Privacy this week/)
-    const milestone = () => mailTo('jordan@example.com', /confirmed it deleted/)
-    const now = Date.now()
-    // A child with requests of their own is part of the guardian's summary, without their name.
-    const maya = (await h.call<Household>('GET', '/api/household')).json.members.find((m) => m.kind === 'dependent')!.profileId
-    await h.deps.store.seedRequests(maya, [newRequest('req-00maya01', (await h.deps.store.listRequests(jordan))[0]!.brokerId, 'us-ca')])
-    const first = await sendProgressNotices(h.deps, now)
-    expect(first).toEqual({ milestones: 1, digests: 1 })
-    expect(milestone()).toHaveLength(1)
-    const text = digest().at(-1)!.text
-    expect(text).toContain('For you:')
-    expect(text).toContain('For a family member:')
-    expect(text).not.toMatch(/Maya/)
-    expect(text).toMatch(/Say they deleted your data: 1/)
-    expect(text).toMatch(/Said they found no record \(not counted as a removal\): 2/)
-    // The two refused requests ended in a complaint the person filed: they are listed as ended, not as removed.
-    expect(text).toMatch(/Ended without a removal: 2/)
-    expect(text).toMatch(/Needs you: \d+ thing/)
-    // The summary names no broker and quotes no reply.
-    expect(text).not.toMatch(/broker\.example|Ticket 4471|We decline/)
-
-    // Nothing twice: not the same day, and not the next week if nothing changed and nothing waits on the person.
-    expect(await sendProgressNotices(h.deps, now + 3_600_000)).toEqual({ milestones: 0, digests: 0 })
-    for (const t of await h.deps.store.listTasks(jordan, 'open')) await h.deps.store.resolveTask(jordan, t.id, null, 'dismissed')
-    for (const id of (await h.call<Household>('GET', '/api/household')).json.members.filter((m) => m.kind === 'dependent').map((m) => m.profileId)) {
-      for (const t of await h.deps.store.listTasks(id, 'open')) await h.deps.store.resolveTask(id, t.id, null, 'dismissed')
-    }
-    expect((await sendProgressNotices(h.deps, now + 8 * DAY)).digests).toBe(0)
-    // While something waits on the person, the weekly summary keeps coming even if no count moved.
-    const waiting = await h.deps.store.addTask(jordan, { ref: null, kind: 'question', title: 'q', body: 'b', options: [] })
-    expect((await sendProgressNotices(h.deps, now + 9 * DAY)).digests).toBe(1)
-    await h.deps.store.resolveTask(jordan, waiting, null, 'dismissed')
-    expect((await sendProgressNotices(h.deps, now + 17 * DAY)).digests).toBe(0)
-    // A change brings the next one.
-    const draft = (await h.deps.store.listRequests(jordan)).find((r) => r.state === 'draft')!
-    await h.deps.store.saveRequest(jordan, { ...draft, state: 'deleted', sentAt: now, closedAt: now })
-    expect(await sendProgressNotices(h.deps, now + 24 * DAY)).toEqual({ milestones: 0, digests: 1 })
-    expect(digest().at(-1)!.text).toMatch(/Say they deleted your data: 2/)
-    // Turned off: none.
-    await h.call('POST', '/api/notifications', { email: false })
-    await h.deps.store.saveRequest(jordan, { ...draft, state: 'no_record', sentAt: now, closedAt: now })
-    expect(await sendProgressNotices(h.deps, now + 40 * DAY)).toEqual({ milestones: 0, digests: 0 })
-    await h.call('POST', '/api/notifications', { email: true })
+    expect(off.notifications).toMatchObject({ email: false, pace: 'right', discreet: false })
+    await addCard(jordan, whenIts(8, 3) - 3_600_000)
+    expect(await sendUpdates(h.deps, whenIts(8, 3), jordan)).toMatchObject({ sent: 0 })
+    expect((await h.call<Me>('POST', '/api/notifications', { email: true })).json.notifications).toMatchObject({ email: true })
+    await cleanSlate(jordan)
   })
 
   it('a sign-in from a device not seen before is mailed to the account; so is a download of the export', async () => {
@@ -398,13 +377,13 @@ describe.skipIf(!DATABASE_URL)('cards, mailbox and notices', () => {
   it('a dependent’s cards are told to the adults who manage them, never to the dependent', async () => {
     const hh = (await h.call<Household>('GET', '/api/household')).json
     const maya = hh.members.find((m) => m.kind === 'dependent')!.profileId
-    await h.deps.store.setNoticeState(jordan, { needsYouAt: 0 })
-    const before = mailTo('jordan@example.com', /needs you/).length
-    expect(await noticeTaskCreated(h.deps, maya, { kind: 'question' })).toBe(1)
-    const mail = mailTo('jordan@example.com', /needs you/)
-    expect(mail.length).toBe(before + 1)
-    expect(mail.at(-1)!.text).toContain('a family member')
-    expect(mail.at(-1)!.text).not.toMatch(/Maya/)
+    await cleanSlate(jordan, maya)
+    await addCard(maya, whenIts(8, 1) - 3_600_000, 'question', 'About Maya Lee')
+    expect(await sendUpdates(h.deps, whenIts(8, 1))).toMatchObject({ sent: 1 })
+    const mail = h.mail.outbox.at(-1)!
+    expect(mail).toMatchObject({ to: 'jordan@example.com', subject: 'Something needs an answer' })
+    expect(mail.text).toContain('It is about someone you manage.')
+    expect(mail.text).not.toMatch(/Maya/)
     expect((await h.call<Dashboard>('GET', '/api/dashboard', undefined, { [PROFILE_HEADER]: maya })).status).toBe(200)
   })
 })

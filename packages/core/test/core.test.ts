@@ -387,11 +387,11 @@ describe('what the letters say', () => {
 
   it('says once who sends the letter, and produces the signed authorization when asked', () => {
     const first = letter({ kind: 'request', profile: hosted, broker, request: sentIn('us-ca'), now: T0 }).body
-    expect(first).toContain('This request is sent for me by Sepia Privacy, my authorized agent, from a mailbox it hosts for me. I signed the authorization on 2026-01-04 and will send you a copy if you ask.')
+    expect(first).toContain('This request is sent for me by Sepia Privacy, my authorized agent, from a mailbox it hosts for me. I signed the authorization on 2026-01-04 (UTC) and will send you a copy if you ask.')
     for (const kind of ['reminder', 'final_notice', 'refuse_id', 'more_info', 'refusal_response', 'deletion_followup'] as const)
       expect(letter({ kind, profile: hosted, broker, request: sentIn('us-ca'), now: T0 + 50 * DAY }).body, kind).not.toContain('authorized agent')
     const proof = letter({ kind: 'authorization', profile: hosted, broker, request: sentIn('us-ca'), now: T0 + DAY }).body
-    expect(proof).toContain('On 2026-01-04 I signed an authorization that appoints Sepia Privacy as my authorized agent')
+    expect(proof).toContain('On 2026-01-04 (UTC) I signed an authorization that appoints Sepia Privacy as my authorized agent')
     expect(proof).toContain('----- Authorization as signed -----\n\nAUTHORIZATION OF AN AUTHORIZED AGENT')
     // Without the stored text no letter offers a copy or claims to enclose one: only what can be given.
     const untexted: Profile = { ...hosted, agent: { signedAt: T0 - DAY, signedBy: 'Jordan Lee' } }
@@ -399,7 +399,7 @@ describe('what the letters say', () => {
     expect(bare).not.toMatch(/copied in full|as signed/)
     for (const kind of ['request', 'rerequest'] as const) {
       const body = letter({ kind, profile: untexted, broker, request: sentIn('us-ca'), now: T0 }).body
-      expect(body, kind).toContain('I signed the authorization on 2026-01-04 and will give you its details if you ask.')
+      expect(body, kind).toContain('I signed the authorization on 2026-01-04 (UTC) and will give you its details if you ask.')
       expect(body, kind).not.toMatch(/\bcopy\b/)
     }
     const guardianOnly: Profile = { ...untexted, legalName: 'Sam Lee', agent: { signedAt: T0 - DAY, signedBy: 'Jordan Lee', guardian: { name: 'Jordan Lee', relationship: 'child' } } }

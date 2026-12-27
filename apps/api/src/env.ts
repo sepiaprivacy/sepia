@@ -4,6 +4,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { Mode, PORTS } from '@sepia/contracts'
+import { weakKey } from './review-key.ts'
+import { parseStripeProducts, type StripeProducts } from './stripe.ts'
 
 export interface Env {
   mode: Mode
@@ -38,18 +40,22 @@ export interface Env {
   googleClientId: string | null
   googleClientSecret: string | null
   sesTopicArn: string | null
-  /** Households get the Family plan (4 seats) without billing. FAMILY_BETA=1; on by default in dev, off elsewhere. */
+  /** Households get as many seats as a plan can have, without billing. FAMILY_BETA=1; on by default in dev, off elsewhere. */
   familyBeta: boolean
   /** Billing (docs/billing.md). beta (default): every account is treated as paid. live: the API enforces plans. */
   billingMode: 'beta' | 'live'
   revenuecatSecretKey: string | null
   revenuecatWebhookAuth: string | null
+  /** STRIPE_PRODUCTS: Stripe's own product or price ids, and for how many people each is (stripe.ts). */
+  stripeProducts: StripeProducts
+  /** STRIPE_CHECK_KEY: a restricted Stripe key that can read subscriptions, to see who sold each of them (stripe.ts). */
+  stripeCheckKey: string | null
   /**
    * BILLING_SANDBOX: do test purchases (a store's sandbox, Stripe test mode) count as a plan? `off` in cloud unless
    * set (a test purchase never unlocks the production service), `on` elsewhere.
    */
   billingSandbox: boolean
-  /** BILLING_SANDBOX_ALLOW: emails or domains whose test purchases count even when it is off (the App Review account, the team). */
+  /** BILLING_SANDBOX_ALLOW: emails or domains whose test purchases count even when it is off (the team, testers). */
   billingSandboxAllow: string[]
   /** Opt-in product email (docs/marketing.md). */
   marketing: {
@@ -73,6 +79,13 @@ export interface Env {
   siteOrigins: string[]
   /** OPERATOR_EMAIL: where the health check sends alerts (ops.ts). Unset: alerts only reach the log. */
   operatorEmail: string | null
+  /** MAIL_PLAN_PER_MONTH: emails the provider's plan includes a month. 0: not set, so nothing is held back for it (mail-watch.ts). */
+  mailPlanPerMonth: number
+  /**
+   * CUSTOMER_UPDATES: progress email (notices.ts). On outside cloud; in cloud off until the operator turns it on, and
+   * then only what needs the person is written. UPDATES_ALLOW: addresses or domains that get it before that.
+   */
+  updates: { on: boolean; allow: string[] }
   /** OUTBOUND_PAUSED=1: hold every outgoing letter and form while inbound mail keeps arriving (ops.ts). */
   outboundPaused: boolean
   /** Retention periods in days (retention.ts, docs/retention.md). */
@@ -82,6 +95,15 @@ export interface Env {
     /** RETENTION_RESULTS_SCREENSHOT_DAYS: screenshots of search results pages (they show other people too). */
     resultsScreenshotDays: number
   }
+  /**
+   * REVIEW_EMAIL and REVIEW_KEY: the store reviewers' demo account can be signed in to with this address and key
+   * (review.ts). Null, the default: it cannot, and there is none.
+   */
+  review: { email: string; key: string } | null
+  /** The oldest iPhone and Android app the API still answers (app-version.ts). Null: every version. */
+  appMinVersion: { ios: string | null; android: string | null }
+  /** The app's page in each store, for "update the app". APP_STORE_URL, PLAY_STORE_URL. */
+  appStoreUrl: { ios: string | null; android: string | null }
   /** The whole environment, handed to other packages' factories (createMailDriver(env) etc). */
   raw: NodeJS.ProcessEnv
 }
@@ -99,6 +121,9 @@ export const listed = (email: string, allow: readonly string[]): boolean => {
   const e = email.trim().toLowerCase()
   return allow.some((a) => (a.includes('@') ? a === e : e.endsWith(`@${a}`)))
 }
+
+/** Are updates about the work switched on for this login? Questions only the person can answer go out either way. */
+export const updatesOnFor = (env: Pick<Env, 'updates'>, email: string | null): boolean => env.updates.on || (!!email && listed(email, env.updates.allow))
 
 const DEV_SECRET ='sepia-dev-only-secret-change-me-0000000000'
 
@@ -144,6 +169,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     need('REVENUECAT_SECRET_KEY')
     need('REVENUECAT_WEBHOOK_AUTH')
   }
+  if (raw.CUSTOMER_UPDATES?.trim() && !/^(on|1|true|yes|off|0|false|no)$/i.test(raw.CUSTOMER_UPDATES.trim())) throw new Error(`CUSTOMER_UPDATES must be on or off (got ${raw.CUSTOMER_UPDATES})`)
   const postalAddress = (raw.COMPANY_POSTAL_ADDRESS ?? '').trim()
   const automations = /^(on|1|true|yes)$/i.test(raw.MARKETING_AUTOMATIONS?.trim() ?? '')
   if (automations && mode === 'self') throw new Error('MARKETING_AUTOMATIONS is for the hosted service only (there is no marketing email in self mode)')
@@ -159,6 +185,13 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
   }
   const billingSandbox = raw.BILLING_SANDBOX?.trim().toLowerCase() || (mode === 'cloud' ? 'off' : 'on')
   if (billingSandbox !== 'on' && billingSandbox !== 'off') throw new Error(`BILLING_SANDBOX must be on or off (got ${raw.BILLING_SANDBOX})`)
+  const stripeProducts = parseStripeProducts(raw.STRIPE_PRODUCTS)
+  const stripeCheckKey = raw.STRIPE_CHECK_KEY?.trim() || null
+  // A full key could refund, charge and read every customer, and this one lies on a server for one question. The error
+  // never repeats the key. https://docs.stripe.com/keys/restricted-api-keys
+  if (stripeCheckKey && !/^rk_(live|test)_/.test(stripeCheckKey)) throw new Error('STRIPE_CHECK_KEY must be a restricted Stripe key (rk_...) with only "Subscriptions: Read"')
+  // A sandbox's key sees no real sale, so the check would always say that all is well.
+  if (stripeCheckKey?.startsWith('rk_test_') && mode === 'cloud' && billingSandbox === 'off') throw new Error('STRIPE_CHECK_KEY is the key of a Stripe sandbox, and test purchases do not count here (BILLING_SANDBOX=off). Use the live key')
   // This switch, not the site's PUBLIC_WAITLIST, is what really lets people create accounts. The site build refuses to
   // open without a named company (apps/site/src/lib/legal.ts); the API holds the same line, so nobody can sign up
   // under terms that name no company because only one of the two switches was flipped.
@@ -175,6 +208,22 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     blocked.push('PEOPLE_SEARCH_AI=on lets free accounts spend model money. Set it to paid (the default) or off before opening sign-ups.')
   }
   if (blocked.length) throw new Error(blocked.join(' '))
+  // A typo would either lock out every phone or none, so it is refused.
+  const minVersion = (name: string, value: string | undefined) => {
+    const v = value?.trim()
+    if (v && !/^\d+\.\d+\.\d+$/.test(v)) throw new Error(`${name} must be a version like 1.2.0 (got ${v})`)
+    return v || null
+  }
+  // One without the other, a key somebody made up, or an address that may be a person's own account is a mistake.
+  const reviewEmail = raw.REVIEW_EMAIL?.trim().toLowerCase() ?? ''
+  const reviewKey = raw.REVIEW_KEY?.trim() ?? ''
+  if (reviewEmail || reviewKey) {
+    if (mode === 'self') throw new Error('REVIEW_EMAIL and REVIEW_KEY are for the hosted service only')
+    if (!reviewEmail || !reviewKey) throw new Error('Set both REVIEW_EMAIL and REVIEW_KEY, or neither')
+    if (!/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(reviewEmail)) throw new Error('REVIEW_EMAIL must be one email address')
+    const weak = weakKey(reviewKey)
+    if (weak) throw new Error(weak)
+  }
   const siteOrigins = (raw.SITE_ORIGIN?.trim() || 'https://sepiaprivacy.com').split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean)
   if (mode !== 'cloud') siteOrigins.push('http://localhost:4321', 'http://127.0.0.1:4321')
   if (!betterAuthSecret) betterAuthSecret = DEV_SECRET
@@ -205,6 +254,8 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     billingMode: billingMode as Env['billingMode'],
     revenuecatSecretKey: raw.REVENUECAT_SECRET_KEY?.trim() || null,
     revenuecatWebhookAuth: raw.REVENUECAT_WEBHOOK_AUTH?.trim() || null,
+    stripeProducts,
+    stripeCheckKey,
     billingSandbox: billingSandbox === 'on',
     billingSandboxAllow: list(raw.BILLING_SANDBOX_ALLOW),
     marketing: {
@@ -217,8 +268,13 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): Env {
     waitlistAllow: list(raw.WAITLIST_ALLOW),
     siteOrigins,
     operatorEmail: raw.OPERATOR_EMAIL?.trim() || null,
+    mailPlanPerMonth: Math.max(0, Math.floor(Number(raw.MAIL_PLAN_PER_MONTH?.trim()) || 0)),
+    updates: { on: raw.CUSTOMER_UPDATES?.trim() ? on(raw.CUSTOMER_UPDATES) : mode !== 'cloud', allow: list(raw.UPDATES_ALLOW) },
     outboundPaused: /^(on|1|true|yes)$/i.test(raw.OUTBOUND_PAUSED?.trim() ?? ''),
     retention: { rejectedListingDays: days(raw.RETENTION_REJECTED_LISTING_DAYS, 7), resultsScreenshotDays: days(raw.RETENTION_RESULTS_SCREENSHOT_DAYS, 30) },
+    review: reviewEmail ? { email: reviewEmail, key: reviewKey } : null,
+    appMinVersion: { ios: minVersion('APP_MIN_VERSION_IOS', raw.APP_MIN_VERSION_IOS), android: minVersion('APP_MIN_VERSION_ANDROID', raw.APP_MIN_VERSION_ANDROID) },
+    appStoreUrl: { ios: raw.APP_STORE_URL?.trim() || null, android: raw.PLAY_STORE_URL?.trim() || null },
     raw,
   }
 }

@@ -153,3 +153,8 @@ html.lenis, html.lenis body { height: auto; }
 .lenis:not(.lenis-autoToggle).lenis-stopped { overflow: clip; }
 .lenis [data-lenis-prevent] { overscroll-behavior: contain; }
 .lenis.lenis-smooth iframe { pointer-events: none; }
+
+/* Opened from the phone app with ?app=1 (layouts/Base.astro): the page alone, with nothing that leads to a checkout. */
+html.in-app :is(.nav, .ftr, .cta, .edge, .ph__panel) { display: none; }
+html.in-app .ph { min-height: 0; }
+html.in-app .ph__copy { padding-top: 40px; }

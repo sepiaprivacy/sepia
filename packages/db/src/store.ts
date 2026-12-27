@@ -6,7 +6,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { ActivityItem, AgentTrigger, FillResult, InboundMail, OutboundMail, PeopleSearchMode, Store, Task } from '@sepia/contracts'
 import { createPeopleSearchStore, type PeopleSearchStore } from './people-search.ts'
-import { oneFullStop, type JurisdictionId, type Profile, type ReplyKind, type Request, type StuckReason } from '@sepia/core'
+import { limitAfterChange, oneFullStop, sharedLimitUsd, type JurisdictionId, type Profile, type ReplyKind, type Request, type StuckReason } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, user, verification } from './auth-schema.ts'
@@ -20,6 +20,7 @@ import { accessGrants, billingEvents, brokerStats, complaints, customers, deleti
 import { createSpendStore, DELETED_PROFILE, type SpendStore } from './spend.ts'
 import { createHealthStore, type HealthStore } from './health.ts'
 import { createWaitlistStore, type WaitlistStore } from './waitlist.ts'
+import { createUpdatesStore, type UpdatesStore } from './updates.ts'
 import { createOpsStore, type OpsStore } from './ops.ts'
 import { createRetentionStore, type RetentionStore } from './retention.ts'
 import { createBackfillStore, type BackfillStore } from './backfill.ts'
@@ -51,6 +52,11 @@ export interface StoreOptions {
   peopleSearchMode?: PeopleSearchMode
   /** BROWSER_STEP_COST_USD: dollars per model step, for a browser run that reports no cost of its own. Default 0.01. */
   browserStepUsd?: number
+  /**
+   * The profile whose plan for several people pays for this one's AI work now, or null. Written on each spend row, so a household's
+   * shared limit can be added up. Without it nobody shares one.
+   */
+  payerOf?: (profileId: string) => Promise<string | null>
 }
 
 /**
@@ -104,10 +110,12 @@ export interface Customer {
   firstLettersApprovedAt: number | null
   lastAgentRunAt: number | null
   nextAgentRunAt: number | null
+  /** The login's time zone as its app reported it; null when it never did. */
+  timeZone: string | null
   createdAt: number
 }
 
-export type CustomerPatch = Partial<Omit<Customer, 'userId' | 'createdAt' | 'knownEmails'>>
+export type CustomerPatch = Partial<Omit<Customer, 'userId' | 'createdAt' | 'knownEmails' | 'timeZone'>>
 
 export interface StoredMessage {
   id: string
@@ -161,12 +169,17 @@ export interface RemovalHealth {
   outageAlerts?: number
   /** Profiles over their spend cap right now (asked for with `caps`, counted from the spend ledger): their AI work waits. */
   overCap?: number
+  /** The same for plans for several people, at the limit those people share. */
+  householdsOverCap?: number
 }
 
-/** The spend caps the agent enforces (SPEND_CAP_MONTH_USD, SPEND_CAP_YEAR_USD), so the report can count who is over. */
+/** The spend caps the agent enforces (SPEND_CAP_…), so the report can count who is over. */
 export interface SpendCaps {
   monthUsd: number
   yearUsd: number
+  /** What each person added to a plan adds to the limit its people share. */
+  addedMonthUsd: number
+  addedYearUsd: number
 }
 
 export interface StoredFormRun {
@@ -201,7 +214,7 @@ export interface StuckRequest {
 }
 
 /** Every method taking `userId` takes a *profile id* (a login's own id, or a dependent's `prf_…` id). */
-export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore {
+export interface AppStore extends Store, HouseholdStore, PeopleSearchStore, BillingStore, AccessCodeStore, MarketingStore, WaitlistStore, OpsStore, RetentionStore, BackfillStore, LettersStore, SpendStore, HealthStore, AccountStore, UpdatesStore {
   readonly db: Db
   // users and customers
   /** Create the user, or give an existing one this email (self mode: the mailbox may be added later). */
@@ -356,6 +369,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     firstLettersApprovedAt: row.firstLettersApprovedAt,
     lastAgentRunAt: row.lastAgentRunAt,
     nextAgentRunAt: row.nextAgentRunAt,
+    timeZone: row.timeZone,
     createdAt: row.createdAt,
   })
 
@@ -538,18 +552,22 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
   }
 
   const peopleSearch = createPeopleSearchStore(db, cipher, { put: putFile, delete: deleteFile, deletePrefix: async (prefix) => (options.files ? options.files.deletePrefix(prefix) : 0) }, now, options.peopleSearchMode ?? 'dry_run', alive)
+  const householdStore = createHouseholdStore(db, cipher, now)
   const spendStore = createSpendStore(db, now, {
     stepUsd: options.browserStepUsd ?? 0.01,
     owner: (userId) => alive(userId).then(() => userId, () => DELETED_PROFILE),
+    payerOf: options.payerOf ?? (async () => null),
+    digest: (value) => cipher.digest(value),
   })
   const marketing = createMarketingStore(db, cipher, now)
   const waitlistStore = createWaitlistStore(db, cipher, now)
   const letters = createLettersStore(db, cipher, now)
   const account = createAccountStore(db, cipher, now)
+  const updates = createUpdatesStore(db, cipher, now)
 
   const store: AppStore = {
     db,
-    ...createHouseholdStore(db, cipher, now),
+    ...householdStore,
     ...createBillingStore(db, now),
     ...createAccessCodeStore(db, cipher, now),
     ...marketing,
@@ -562,6 +580,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
     ...spendStore,
     ...createHealthStore(db, now),
     ...account,
+    ...updates,
 
     // ───────────── contracts Store ─────────────
 
@@ -1019,6 +1038,13 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
               from spend where user_id <> ${DELETED_PROFILE} group by user_id)
             select count(*)::int as n from totals where (${caps.monthUsd}::float8 > 0 and m >= ${caps.monthUsd}::float8) or (${caps.yearUsd}::float8 > 0 and y >= ${caps.yearUsd}::float8)`)
         : [undefined]
+      const payers = caps && (caps.monthUsd > 0 || caps.yearUsd > 0) ? await householdStore.sharedPayers() : []
+      const atLimit = async (firstUsd: number, addedUsd: number, days: number) => {
+        if (firstUsd <= 0) return []
+        const [spent, before] = await Promise.all([spendStore.sharedTotals(payers.map((p) => p.payerId), now() - days * day), spendStore.sharedBeforeChange(payers, days * day)])
+        return payers.filter((p, i) => spent[i]!.usd >= limitAfterChange((people) => sharedLimitUsd(firstUsd, addedUsd, people), p, days * day, now(), before[i]!)).map((p) => p.payerId)
+      }
+      const householdsOver = caps && payers.length ? new Set([...(await atLimit(caps.monthUsd, caps.addedMonthUsd, 30)), ...(await atLimit(caps.yearUsd, caps.addedYearUsd, 365))]).size : 0
       const [states, forms, mail, sites, unverified, stuck] = await Promise.all([
         db.select({ brokerId: requests.brokerId, key: requests.state, n }).from(requests).groupBy(requests.brokerId, requests.state),
         db.select({ brokerId: requests.brokerId, key: formRuns.outcome, n, lastAt: sql<number>`max(${formRuns.at})`.mapWith(Number), cost: sql<number>`coalesce(sum(${formRuns.costUsd}), 0)`.mapWith(Number) }).from(formRuns)
@@ -1062,6 +1088,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         sites: sites.filter((s) => s.brokerId.startsWith('ps:')).map((s) => ({ siteId: s.brokerId.slice(3), submitted: s.formSubmitted, failed: s.formFailed, captcha: s.captchaFailed })),
         ...(alerts?.n ? { outageAlerts: alerts.n } : {}),
         ...(over ? { overCap: over.n } : {}),
+        ...(householdsOver ? { householdsOverCap: householdsOver } : {}),
       }
     },
 
@@ -1190,7 +1217,10 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         const personKey = cipher.digest(userId)
         await tx.update(seatLog).set({ endedAt: at, worked: await seatWorked(tx, userId) }).where(and(eq(seatLog.personKey, personKey), isNull(seatLog.endedAt)))
         await tx.delete(seatLog).where(eq(seatLog.ownerKey, personKey))
-        // What the work cost stays as totals, under no one's id.
+        // What a plan of this profile paid for others: the key made from this id goes with it, like the seat record.
+        await tx.update(spend).set({ payerKey: null }).where(eq(spend.payerKey, personKey))
+        // What the work cost stays as totals, under no one's id. The key of whoever paid for it stays: the household's
+        // shared limit still counts it.
         counts.spendKept = (await tx.update(spend).set({ userId: DELETED_PROFILE, ref: null }).where(eq(spend.userId, userId)).returning({ k: spend.id })).length
 
         counts.requests = (await tx.delete(requests).where(eq(requests.userId, userId)).returning({ k: requests.ref })).length
@@ -1213,6 +1243,7 @@ export function createStore(db: Db, options: StoreOptions): AppStore {
         // Marketing consent history, suppression and sends go with the account (docs/marketing.md).
         Object.assign(counts, await marketing.deleteMarketing(tx, userId))
         Object.assign(counts, await account.deleteAccountRows(tx, userId))
+        Object.assign(counts, await updates.deleteUpdates(tx, userId))
         counts.customers = (await tx.delete(customers).where(eq(customers.userId, userId)).returning({ k: customers.userId })).length
         if (opts.login) {
           counts.sessions = (await tx.delete(session).where(eq(session.userId, userId)).returning({ k: session.id })).length

@@ -159,6 +159,29 @@ export function familyFor(weight: string | number | undefined, mono = false): st
   return fonts.regular
 }
 
+/** Behind each face, the system's own of the same kind: in a browser a name in a script Geist lacks fell back to a serif. */
+const BEHIND = { sans: 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', mono: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace' } as const
+/** The face for a style: a browser takes a list of them, a phone one name (and finds other scripts by itself). */
+export const faceOf = (family: string, web: boolean): string => (web ? `"${family}", ${family.startsWith('GeistMono') ? BEHIND.mono : BEHIND.sans}` : family)
+
+/** How far text follows the system's text size: past this a word no longer fits on a small phone. */
+export const maxTextScale = 2.2
+/** Words set by themselves: a name, a question, a label. A long word in a paragraph may break; in one of these it reads as a fault. */
+export const KEEPS_WORDS: ReadonlySet<TypeVariant> = new Set(['title', 'headline', 'bodyStrong', 'micro'])
+/**
+ * How far such a text may follow the system's size, so that its longest word still fits on a line of a phone this wide: a
+ * site called "menstoppingviolence.org" does not at twice the size. Never below 22 points: somebody who needs large text can
+ * read a broken word, and not a small one.
+ */
+export function wordScale(text: string, fontSize: number, cap: number, width: number, mono = false): number {
+  const longest = Math.max(1, ...text.split(/\s+/).map((w) => w.length))
+  // The page's margins and an arrow beside it; and the width of a letter, as a share of its size, in the two typefaces.
+  const least = Math.min(cap, Math.max(1, 22 / fontSize))
+  return Math.max(least, Math.min(cap, (width - 80) / (longest * fontSize * (mono ? 0.62 : 0.56))))
+}
+/** From here on (iOS "AX1" is 1.6, Android's largest 2) labels and values no longer share a line. */
+export const LARGE_TEXT = 1.5
+
 /** Breakpoints for web and tablets. */
 export const breakpoints = { wide: 900, xwide: 1200 } as const
 export const maxContentWidth = 1120
@@ -167,3 +190,10 @@ export const maxColumnWidth = 560
 export const maxSectionWidth = 920
 /** One column of text: a letter, a question. */
 export const maxReadingWidth = 680
+
+/**
+ * The line height a phone needs so that it cuts nothing off. iOS and Android draw only inside a line, and set Geist's
+ * baseline 0.295 of the type size above its foot: a line as high as the type is large takes the top off a capital or a
+ * figure (0.71 of the size, a little more when round). Browsers draw past the line, so the web keeps the tight one.
+ */
+export const uncutLine = (fontSize: number, lineHeight: number): number => Math.max(lineHeight, Math.ceil(fontSize * 1.06))

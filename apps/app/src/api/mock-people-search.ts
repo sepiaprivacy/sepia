@@ -6,22 +6,23 @@ import type { ListingStatus, PeopleSearchListing, PeopleSearchReport, PeopleSear
 import { missingBirthDetail, type BirthDetail } from '@sepia/core'
 import { FIELDS } from '../privacy/fields'
 import { config } from '../lib/config'
-import { MOCK_SCREENSHOT } from './mock'
+
+export const MOCK_SCREENSHOT = 'mock-asset://form-confirmation'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 
 const SITES: { siteId: string; name: string; domain: string; searchable: boolean; manual: boolean }[] = [
   { siteId: 'spokeo', name: 'Spokeo', domain: 'spokeo.com', searchable: true, manual: false },
+  { siteId: 'mylife', name: 'MyLife', domain: 'mylife.com', searchable: true, manual: false },
   { siteId: 'searchpeoplefree', name: 'SearchPeopleFree', domain: 'searchpeoplefree.com', searchable: true, manual: false },
   { siteId: 'checkpeople', name: 'CheckPeople', domain: 'checkpeople.com', searchable: true, manual: false },
-  { siteId: 'advancedbackgroundchecks', name: 'AdvancedBackgroundChecks', domain: 'advancedbackgroundchecks.com', searchable: true, manual: false },
+  { siteId: 'advancedbackgroundchecks', name: 'AdvancedBackgroundChecks', domain: 'advancedbackgroundchecks.com', searchable: false, manual: false },
   { siteId: 'peoplesearchnow', name: 'PeopleSearchNow', domain: 'peoplesearchnow.com', searchable: true, manual: false },
   { siteId: 'usphonebook', name: 'US Phone Book', domain: 'usphonebook.com', searchable: true, manual: false },
   { siteId: '411', name: '411.com', domain: '411.com', searchable: true, manual: true },
   { siteId: 'whitepages', name: 'Whitepages', domain: 'whitepages.com', searchable: false, manual: true },
   { siteId: 'beenverified', name: 'BeenVerified', domain: 'beenverified.com', searchable: false, manual: false },
-  { siteId: 'mylife', name: 'MyLife', domain: 'mylife.com', searchable: false, manual: false },
 ]
 
 /** As in the catalog (packages/broker-data): MyLife's opt-out will not go through without a birth year. */
@@ -112,7 +113,7 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
   const listings = sites.flatMap((x) => x.listings)
   return {
     mode: 'approve',
-    nextScanAt: state.scannedAt == null ? null : state.scannedAt + 30 * DAY,
+    nextScanAt: state.scannedAt == null ? null : state.scannedAt + 90 * DAY,
     scan: state.scannedAt == null ? null : { id: 'mock-scan', status: running ? 'running' : 'done', trigger: 'audit', startedAt: state.scannedAt, finishedAt: running ? null : state.scannedAt + SCAN_MS, sitesSearched: searched, sitesTotal: searchable },
     totals: {
       sites: sites.filter((s) => s.status !== 'skipped').length,

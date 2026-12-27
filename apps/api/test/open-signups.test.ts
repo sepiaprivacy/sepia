@@ -14,16 +14,16 @@ import { workRefusal } from '../src/answers.ts'
 import { createLimits, networkOf, whenAgain } from '../src/limits.ts'
 import { createLogger } from '../src/log.ts'
 import { isOurs } from '../src/mail-watch.ts'
-import { FREE_NEEDS_YOU_EVERY_MS, NOTICES_PER_MONTH, noticeExport, noticeSignIn, noticeTaskCreated, sendProgressNotices } from '../src/notices.ts'
+import { FREE_NEEDS_YOU_EVERY_MS, NOTICES_PER_MONTH, noticeExport, noticeSignIn, sendUpdates } from '../src/notices.ts'
 import { checkOps, releaseHeldTurns, runOpsCheck, setOutboundPaused, OutboundPausedError, type OpsProbes } from '../src/ops.ts'
 import { runAgentTurn } from '../src/runtime.ts'
 import { createDeps } from '../src/wiring.ts'
-import { DATABASE_URL, eventsOf, setup, type Harness } from './helpers.ts'
+import { DATABASE_URL, eventsOf, setup, whenIts, type Harness } from './helpers.ts'
 
 const DAY = 86_400_000
 const HOUR = 3_600_000
 const cloud = { BETTER_AUTH_SECRET: 'x'.repeat(40), ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'), COMPANY_POSTAL_ADDRESS: 'Example Labs LLC, 1 Example Street, Springfield, OH 45501' }
-const LAUNCH = { ...cloud, WAITLIST_MODE: 'off', BILLING_MODE: 'live', OPENROUTER_API_KEY: 'x', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', PEOPLE_SEARCH_CONCURRENCY: '4', OPERATOR_EMAIL: 'ops@example.net' }
+const LAUNCH = { ...cloud, WAITLIST_MODE: 'off', BILLING_MODE: 'live', OPENROUTER_API_KEY: 'x', PEOPLE_SEARCH_RETRY_DELAY_MS: '0', PEOPLE_SEARCH_CONCURRENCY: '4', OPERATOR_EMAIL: 'ops@example.net', CUSTOMER_UPDATES: 'on' }
 const healthy: OpsProbes = { diskPercent: async () => 40, fetch: (async () => new Response('ok')) as typeof fetch, errors: () => ({}) }
 
 describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_000 }, () => {
@@ -123,18 +123,19 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
     const dee = await signUp('dee')
     await audit(dee, 'dee')
     expect((await h.deps.store.listTasks(dee.id, 'open')).length).toBeGreaterThan(0)
-    await vi.waitFor(() => expect(inbox(dee.email).map((m) => m.subject)).toContain('Your Sepia Privacy audit has a question for you'))
-    const now = Date.now()
-    // Thirty days of the daily pass, with a new card on every one of them.
+    const day = (d: number) => whenIts(8, d)
+    // Thirty days of the job, with a new card on every one of them.
     for (let d = 0; d < 30; d++) {
-      await noticeTaskCreated(h.deps, dee.id, { kind: 'confirm_listing' }, now + d * DAY)
-      await sendProgressNotices(h.deps, now + d * DAY)
+      const id = await h.deps.store.addTask(dee.id, { ref: null, kind: 'confirm_listing', title: 't', body: 'b', options: [] })
+      await h.deps.db.$client`update tasks set created_at = ${day(d) - HOUR} where id = ${id}`
+      for (const hour of [0, 1, 2, 9]) await sendUpdates(h.deps, day(d) + hour * HOUR, dee.id)
     }
-    // The sign-in link and the one question. No weekly summary of removals nobody is making.
-    expect(inbox(dee.email).map((m) => m.subject)).toEqual(['Your Sepia Privacy sign-in link', 'Your Sepia Privacy audit has a question for you'])
-    // Day 31 may ask again: the third email, if the first month is counted generously.
-    await noticeTaskCreated(h.deps, dee.id, { kind: 'confirm_listing' }, now + FREE_NEEDS_YOU_EVERY_MS + HOUR)
+    // The sign-in link and the result of the audit, which asks its questions too. Nothing about removals nobody is making.
+    expect(inbox(dee.email).map((m) => m.subject)).toEqual(['Your sign-in link', 'Your audit is ready'])
+    // A month later its questions may be asked again: the third email, if the first month is counted generously.
+    await sendUpdates(h.deps, day(FREE_NEEDS_YOU_EVERY_MS / DAY + 1), dee.id)
     expect(inbox(dee.email)).toHaveLength(3)
+    expect(inbox(dee.email)[2]!.text).toContain('You get this email at most once in 30 days.')
   })
 
   it('and it can never cause more than the ceilings, however it is used', async () => {
@@ -240,11 +241,13 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
   it('a month full of progress email never costs somebody a security email', async () => {
     const kit = await signUp('kit')
     await h.deps.store.ensureCustomer(kit.id)
-    await h.deps.store.setNoticeState(kit.id, { sentMonth: new Date().toISOString().slice(0, 7), sentCount: NOTICES_PER_MONTH })
-    expect(await noticeTaskCreated(h.deps, kit.id, { kind: 'confirm_listing' })).toBe(0)
+    await h.deps.store.setNoticeState(kit.id, { sentMonth: new Date(whenIts(8, 0, 'America/New_York')).toISOString().slice(0, 7), sentCount: NOTICES_PER_MONTH })
+    await h.deps.store.addTask(kit.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })
+    // Nor does it cost them a question only they can answer.
+    expect(await sendUpdates(h.deps, whenIts(8, 0, 'America/New_York'), kit.id)).toMatchObject({ sent: 1, kept: 0 })
     expect(await noticeExport(h.deps, kit.id, false)).toBe(true)
     expect(await noticeSignIn(h.deps, { id: 's-new', userId: kit.id, userAgent: 'Other browser', ipAddress: null })).toBe(true)
-    expect(inbox(kit.email).map((m) => m.subject)).toEqual(['Your Sepia Privacy sign-in link', 'Your data was downloaded from Sepia Privacy', 'New sign-in to your Sepia Privacy account'])
+    expect(inbox(kit.email).map((m) => m.subject)).toEqual(['Your sign-in link', 'One thing needs you', 'Your data was downloaded', 'New sign-in to your account'])
   })
 
   it('without a plan, "that is me" promises removal with a plan, not with a signature', async () => {
@@ -265,32 +268,40 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
     const moe = await signUp('moe')
     await h.callAs(moe.token, 'POST', '/api/onboarding/profile', { legalName: 'Moe Testperson', jurisdiction: 'us-ca' })
     const code = randomCode()
-    const { id: codeId } = await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', days: 90, maxUses: 1, redeemUntil: Date.now() + DAY })
+    const { id: codeId } = await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', people: 1, days: 90, maxUses: 1, redeemUntil: Date.now() + DAY })
     await h.callAs(moe.token, 'POST', '/api/billing/code', { code })
     expect((await h.authorize('Moe Testperson', moe.token)).status).toBe(200)
     expect((await h.callAs(moe.token, 'POST', '/api/onboarding/approve')).status).toBe(200)
-    const now = Date.now()
-    const NEEDS = 'Sepia Privacy needs you for a moment'
     const last = () => inbox(moe.email).at(-1)!
+    /** A new card this morning, and the job that looks for one. */
+    const card = async (days: number) => {
+      const id = await h.deps.store.addTask(moe.id, { ref: null, kind: 'unclear_reply', title: 't', body: 'b', options: [] })
+      await h.deps.db.$client`update tasks set status = 'done' where user_id = ${moe.id} and id <> ${id}`
+      await h.deps.db.$client`update tasks set created_at = ${whenIts(8, days) - HOUR} where id = ${id}`
+      return sendUpdates(h.deps, whenIts(8, days), moe.id)
+    }
 
-    // With a plan while letters are held: nothing keeps running, so the email does not say so.
-    expect(await noticeTaskCreated(h.deps, moe.id, { kind: 'unclear_reply' }, now)).toBe(1)
-    expect(last().subject).toBe(NEEDS)
-    expect(last().text).not.toMatch(/keeps running/)
+    await h.deps.store.claimKeys(moe.id, ['not-yet'])
+    // With a plan while letters are held: nothing carries on, so the email does not say so.
+    expect(await card(1)).toMatchObject({ sent: 1 })
+    expect(last().subject).toBe('One thing needs you')
+    expect(last().text).not.toMatch(/carries on/)
     await setOutboundPaused(h.deps, false)
     try {
-      expect(await noticeTaskCreated(h.deps, moe.id, { kind: 'unclear_reply' }, now + 21 * HOUR)).toBe(1)
-      expect(last().text).toMatch(/Everything else keeps running while you decide/)
+      const request = (await h.deps.store.listRequests(moe.id))[0]!
+      await h.deps.store.saveRequest(moe.id, { ...request, state: 'sent', sentAt: Date.now(), dueAt: Date.now() + 40 * DAY })
+      await h.deps.store.addEvent(moe.id, { actor: 'agent', kind: 'letter_sent', ref: request.ref, summary: 'Sent.' })
+      await h.deps.store.claimKeys(moe.id, ['day-one'])
+      expect(await card(2)).toMatchObject({ sent: 1 })
+      expect(last().text).toMatch(/Everything else carries on while you decide/)
 
       // The plan ends with one request out: a broker's answer is not "a question of your free audit", and it does not
       // wait for 30 days.
-      const request = (await h.deps.store.listRequests(moe.id))[0]!
-      await h.deps.store.saveRequest(moe.id, { ...request, state: 'sent', sentAt: now, dueAt: now + 40 * DAY })
       expect(await revokeCode(h.deps, codeId)).toBe(1)
-      for (const at of [now + 42 * HOUR, now + 63 * HOUR]) {
-        expect(await noticeTaskCreated(h.deps, moe.id, { kind: 'unclear_reply' }, at)).toBe(1)
-        expect(last().subject).toBe(NEEDS)
-        expect(last().text).not.toMatch(/keeps running|free audit/)
+      for (const day of [3, 4]) {
+        expect(await card(day)).toMatchObject({ sent: 1 })
+        expect(last().subject).toBe('One thing needs you')
+        expect(last().text).not.toMatch(/carries on|at most once in 30 days/)
       }
     } finally {
       await setOutboundPaused(h.deps, true)
@@ -301,7 +312,7 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
     const gil = await signUp('gil')
     await audit(gil, 'gil')
     const code = randomCode()
-    await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', days: 90, maxUses: 1, redeemUntil: Date.now() + DAY })
+    await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', people: 1, days: 90, maxUses: 1, redeemUntil: Date.now() + DAY })
     expect((await h.callAs(gil.token, 'POST', '/api/billing/code', { code })).status).toBe(200)
     // The sites the free audit left out are part of the plan now, and the report says so.
     const notes = (await h.callAs<PeopleSearchReport>(gil.token, 'GET', '/api/people-search')).json.sites.map((s) => s.note)
@@ -354,7 +365,7 @@ describe.skipIf(!DATABASE_URL)('the hosted service as it opens', { timeout: 60_0
     const hal = await signUp('hal')
     await h.callAs(hal.token, 'POST', '/api/onboarding/profile', { legalName: 'Hal Testperson', jurisdiction: 'us-ca' })
     const code = randomCode()
-    await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', days: 90, maxUses: 1, redeemUntil: Date.now() + DAY })
+    await h.deps.store.createAccessCode({ code, label: null, plan: 'sepia', people: 1, days: 90, maxUses: 1, redeemUntil: Date.now() + DAY })
     await h.callAs(hal.token, 'POST', '/api/billing/code', { code })
     await h.authorize('Hal Testperson', hal.token)
     await h.callAs(hal.token, 'POST', '/api/onboarding/approve')
@@ -420,7 +431,7 @@ describe.skipIf(!DATABASE_URL)('when email itself fails', () => {
     const now = Date.now()
     expect(await runOpsCheck(h.deps, now, healthy)).toMatchObject({ emailed: false })
     expect(await runOpsCheck(h.deps, now + 10 * 60_000, healthy)).toMatchObject({ emailed: false })
-    expect(pushes).toEqual([{ to: 'ExponentPushToken[ops-phone]', title: 'Sepia Privacy', body: 'Sepia cannot send email. Look at the server.', sound: 'default' }])
+    expect(pushes).toEqual([{ to: 'ExponentPushToken[ops-phone]', title: 'Sepia Privacy', body: 'Sepia cannot send email. Look at the server.', sound: 'default', channelId: 'default' }])
 
     // Email works again: the alert is emailed at the next check if it still stands, and clears with the first email.
     refuse = null
@@ -512,7 +523,7 @@ describe.skipIf(!DATABASE_URL)('the staging redirect and sign-in links', () => {
     try {
       const res = await createApp(deps).request('/api/auth/sign-in/magic-link', { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://app.example.com' }, body: JSON.stringify({ email: 'tester@example.com', callbackURL: 'https://app.example.com/' }) })
       expect(res.status).toBe(200)
-      expect(posted).toMatchObject([{ To: 'tester@example.com', Subject: 'Your Sepia Privacy sign-in link' }])
+      expect(posted).toMatchObject([{ To: 'tester@example.com', Subject: 'Your sign-in link' }])
       await deps.mail.send({ from: 'm1@mail.example.com', to: 'privacy@broker.example', subject: 'Deletion request', text: 'x' })
       expect(posted[1]).toMatchObject({ To: 'me@example.net' })
     } finally {

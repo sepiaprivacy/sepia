@@ -6,12 +6,12 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { comparison, COUNSEL_REVIEWED, FEATURES, LIMITS, optOutsSoon, PLANS } from '@sepia/brand'
+import { ADDED_PRICE, AI_LIMIT_LINE, ANYBODY, comparison, COUNSEL_REVIEWED, FEATURES, LIMITS, optOutsSoon, PLANS, SEARCHED_AGAIN, TESTING } from '@sepia/brand'
 import { ProfileInput, SearchInputs } from '../../../packages/contracts/src/index.ts'
-import { DAY, LAWS, letter, type LetterKind, type Profile, type Request } from '@sepia/core'
+import { DAY, LAWS, letter, MAX_PEOPLE, PLAN_SIZES, planPriceUsd, sharedLimitUsd, type LetterKind, type Profile, type Request } from '@sepia/core'
 import { peopleSearchSites } from '@sepia/broker-data/people-search'
 import { EXPORT_COVERAGE } from '../../api/src/account.ts'
-import { auditSites as apiAuditSites } from '../../api/src/people-search.ts'
+import { auditSites as apiAuditSites, searchAgainAt } from '../../api/src/people-search.ts'
 import { PUSH_TEXT } from '../../api/src/push.ts'
 import { readConfig } from '../../../packages/agent/src/config.ts'
 import { envPeopleSearchMode, searchFor } from '../../../packages/agent/src/people-search.ts'
@@ -47,7 +47,7 @@ const COPY = [
   ...files('apps/api/marketing', /\.md$/),
   'docs/PRICING.md',
   'docs/marketing.md',
-  'docs/costs.md',
+  'docs/spend-limits.md',
   // The card a new customer approves is written by the API.
   'apps/api/src/onboarding.ts',
 ]
@@ -135,7 +135,7 @@ describe('numbers in the copy come from the data and the code', () => {
   })
 
   it('says how many listings get a screenshot wherever the app mentions listing screenshots', () => {
-    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/auth/AuthShell.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
   })
 
   it('says which sites the free audit covers the way the code picks them: plain code, not "no account"', () => {
@@ -176,14 +176,14 @@ describe('claims the product cannot keep are not made anywhere', () => {
     [/\breads? (\$?\{[\w.]+\}|\d+) (people-search )?sites|sites (it|Sepia) can read\b|sites read, \d/i, 'no measured hosted read rate is on file: the audit searches a site, and the site may turn it away'],
     [/(read|searched) without an account/i, 'the free audit covers the sites marked for plain code, not every site with a no-account search'],
     [/every listing|each listing found|Each listing, with/i, 'a scan screenshots at most 3 listings per site'],
-    [/takes a minute|Nothing is sent to anyone until you approve/i, 'the audit sends the name and place to the sites before any approval, and its time is not measured'],
+    [/takes a minute|Nothing is sent to anyone/i, 'the audit sends the name and place to the sites before any approval, and its time is not measured'],
     [/Before the audit runs/i, 'the audit runs before the authorization is signed'],
     [/first part of the card|can see each other.s names|see each other.s totals|within about 90 days|we keep those too/i, 'the privacy policy says what the code does: fixed push text, names for owner and admins only, a "not me" listing emptied at once, inbound originals deleted on handling'],
     [/sessions with IP address and browser|its IP address and its browser|does not yet include people-search screenshots/i, 'sessions keep a device label and the network part of the address; the export holds screenshots, devices and the plan'],
     [/a right to (have personal data deleted|deletion)|is the strongest for this|makes registered brokers publish/i, 'no unreviewed statement of what a law gives or requires'],
     [/kept failing\. Open|Remove your \$\{[\w.]+\} listing yourself|over several hours/i, 'a failed opt-out goes to the operator, not to the customer as a chore'],
-    // The owner's decision: yearly plans only. A cap "in a month", what somebody else sells by the month and the monthly
-    // re-check are not offers, and stay.
+    // The owner's decision: yearly plans only. A cap "in a month" and what somebody else sells by the month are not
+    // offers, and stay.
     [/\/\s?month\b|\bor \$\d[\d.,]* (a|per) month\b/i, NO_MONTHLY],
     [/\b(billed|bills?|billing|charged|paid|pay|renew(s|ing)?) (monthly|by the month|each month|every month|month to month)\b|\bmonth-to-month\b/i, NO_MONTHLY],
     [/\bmonthly (plan|price|pricing|billing|subscription|payment|option|rate)s?\b/i, NO_MONTHLY],
@@ -206,7 +206,79 @@ describe('claims the product cannot keep are not made anywhere', () => {
   it('catches the words of a monthly offer, and leaves honest uses of the word alone', () => {
     const hit = (text: string) => banned.some(([pattern, why]) => why === NO_MONTHLY && pattern.test(text))
     for (const offer of ['or $8/month', '$15/month', '$8.00 /month', '${price}/month', 'or $8 a month', 'billed monthly', 'A plan paid by the month sends 3 a day', "{ id: 'monthly', label: 'Monthly' }", 'Yearly or monthly', 'for the same period, monthly or yearly', 'a day on a monthly plan']) expect(hit(offer), offer).toBe(true)
-    for (const honest of ['Monthly re-check of people-search sites', "rescans: 'Monthly, people-search sites only'", 'Only people-search sites are re-checked each month.', '$3 of model calls in any 30 days', 'Starter is $19 a month', 'Raise the daily stop, also when nobody is at the monthly cap', 'We have not measured a typical month yet', "s.period === 'monthly' ? 'Monthly' : 'Yearly'", '$69/year', 'billed yearly']) expect(hit(honest), honest).toBe(false)
+    for (const honest of ['$11 of model calls in any 30 days', 'Starter is $19 a month', 'Raise the daily stop, also when nobody is at the monthly cap', 'We have not measured a typical month yet', "s.period === 'monthly' ? 'Monthly' : 'Yearly'", '$69/year', 'billed yearly']) expect(hit(honest), honest).toBe(false)
+  })
+
+  /**
+   * "Monthly" and searching or checking in one sentence, in either order. Line breaks and dashes count as spaces. That a
+   * site is looked at 30 days after a removal is true and may be said; that the sites are searched every month is not.
+   */
+  const MONTHLY_SEARCH = [
+    /\b(monthly|(every|each|once a|per) (calendar )?month)\b[^.|!?;:]{0,60}\b(re ?check|re ?scan|scan|check|search)/i,
+    /\b(re ?check|re ?scan|scan|check|search)(s|ed|es|ing|ning)?\b[^.|!?;:]{0,70}\b(monthly|(every|each|once a|per) (calendar )?month)\b/i,
+  ]
+  const claimsMonthly = (text: string) => {
+    const flat = text.replace(/\n\s*(\/\/|\*)/g, ' ').replace(/[-‑\s]+/g, ' ')
+    return MONTHLY_SEARCH.map((p) => flat.match(p)?.[0]).find(Boolean) ?? null
+  }
+
+  it('never says that people-search sites are searched every month: the limits do not allow it', () => {
+    const told = [
+      ...COPY,
+      'README.md',
+      'docs/ROADMAP.md',
+      'docs/ARCHITECTURE.md',
+      'docs/billing.md',
+      'docs/self-host.md',
+      ...files('apps/app/store', /\.(json|txt|md)$/),
+      // What the cards, the feed and the report say.
+      'apps/api/src/cards.ts',
+      'apps/api/src/people-search.ts',
+      'packages/agent/src/people-search.ts',
+      'packages/agent/src/tools.ts',
+    ]
+    const hits = told.flatMap((path) => (claimsMonthly(read(path)) ? [`${path}: "${claimsMonthly(read(path))}"`] : []))
+    // One file says it is not so.
+    expect(hits.filter((h) => !/^packages\/brand\/src\/plans\.ts: .*(no copy says|searched every month)/.test(h))).toEqual([])
+    expect(read('packages/brand/src/plans.ts')).toContain('So no copy says that the sites are searched every month.')
+  })
+
+  it('catches the old wording wherever it comes back, and leaves a month that is about something else alone', () => {
+    for (const lie of ['Monthly re-check of people-search sites', "rescans: 'Monthly, people-search scans only'", 'Only people-search sites are re-checked each month.', 'checks people-search sites again every month', 'The people-search sites are checked again\n  every month.', 'so with a plan Sepia searches again each month', ' A new scan runs every month.', 'We check that it is gone at the next monthly scan.', 'Monthly check: 7 people-search sites searched', 'and re-checks monthly', '| Monthly re-scan and re-removal | built |', 'Every month your agent searches the sites again']) expect(claimsMonthly(lie), lie).not.toBeNull()
+    for (const fine of [SEARCHED_AGAIN, 'Starter is $19 a month', '$11 of model calls in any 30 days', 'We have not measured a typical month yet', 'The $11 limit is for 30 days. Scans have 30 percent of it.', 'A site is searched again about every three months', 'A free account that comes back a month later gets one fresh audit']) expect(claimsMonthly(fine), fine).toBeNull()
+  })
+
+  it('says how often a site is searched again as the scheduler and the limits make it', () => {
+    const T = Date.UTC(2027, 0, 4)
+    const gone = { status: 'removed' as const, name: 'x', submittedAt: null, approvedAt: null, removedAt: T, returnedAt: null }
+    // "About every three months, and sooner where a listing was just removed or came back."
+    expect((searchAgainAt(T, []) - T) / DAY).toBe(90)
+    expect((searchAgainAt(T, [gone]) - T) / DAY).toBe(30)
+    expect((searchAgainAt(T, [{ ...gone, status: 'opted_out', removedAt: null, returnedAt: T }]) - T) / DAY).toBe(30)
+    expect(SEARCHED_AGAIN).toBe('People-search sites are searched again about every three months, and sooner where a listing was just removed or came back. Removal work goes first, and some sites turn the search away.')
+    // "Removal work goes first": for a site searched before, what waiting removal costs is asked before each search.
+    expect(read('apps/api/src/people-search.ts')).toMatch(/opts\.again \? await removalFirst\(/)
+    // Told beside the plans, in the table, in the limits and on the pages, and marked as in testing.
+    const row = FEATURES.find((f) => /searched again/.test(f.label))!
+    expect(row.label).toMatch(/about every three months, sooner after a removal or a return/)
+    expect(row.plans).toEqual({ free: false, sepia: TESTING, self: TESTING })
+    expect(LIMITS.some((l) => /about every three months, sooner where a listing was just removed or came back, and some sites turn every search away\. Removal goes first, so searching again waits/.test(l))).toBe(true)
+    for (const path of ['apps/site/src/pages/index.astro', 'apps/site/src/pages/how-it-works.astro']) expect(read(path), path).toContain('{SEARCHED_AGAIN}')
+    const pages = ['README.md', 'docs/ROADMAP.md', 'docs/ARCHITECTURE.md', 'docs/self-host.md', 'apps/site/src/pages/pricing.astro', 'apps/app/store/apple.json', 'apps/app/store/google/en-US/full_description.txt', 'apps/api/marketing/2026-12-what-your-agent-does.md', 'apps/api/marketing/lifecycle/audit-found-listings.md']
+    for (const path of pages) {
+      const text = read(path).replace(/\s+/g, ' ')
+      expect(text, path).toMatch(/again,?(\*\*)? about every three months/)
+      expect(text, path).not.toMatch(/two months or longer|again,? in turns/)
+    }
+  })
+
+  it('says one thing about who can be added: anybody, wherever they live', () => {
+    // The code asks for no address and compares none (apps/api/src/household.ts).
+    expect(read('apps/api/src/household.ts')).not.toMatch(/\.(city|region|postalCode|street)\b/)
+    for (const path of ['apps/site/src/pages/pricing.astro', 'apps/site/src/lib/faq.ts', 'apps/app/app/(tabs)/settings.tsx']) expect(read(path), path).toMatch(/\$?\{ANYBODY\}/)
+    expect(ANYBODY).toBe('They do not have to live with you or be related to you.')
+    expect(read('apps/site/src/pages/terms.astro')).toContain('They do not have to live together or be related.')
+    for (const path of COPY) expect(read(path), path).not.toMatch(/adults you live with|people in one household|a family member/i)
   })
 
   it('mentions a local model only while the code can use one, and then calls it experimental', () => {
@@ -223,8 +295,10 @@ describe('claims the product cannot keep are not made anywhere', () => {
   })
 
   it('says "we email you when something needs you" only while that email is really sent', () => {
+    // Also while the rest of the updates are switched off (CUSTOMER_UPDATES), and from the job that really runs.
     const notices = read('apps/api/src/notices.ts')
-    const sent = /export async function noticeTaskCreated/.test(notices) && /onTaskCreated[\s\S]{0,400}noticeTaskCreated\(/.test(read('apps/api/src/wiring.ts'))
+    const sent = /updatesOnFor\(deps\.env, s\.email\) \? dueNow\(s\) : questionsOnly\(s\)/.test(notices) && /updatesTick: async \(\) => \{\s+const report = await sendUpdates\(deps\)/.test(read('apps/api/src/runtime.ts'))
+    expect(sent).toBe(true)
     if (sent) return
     for (const path of COPY) expect(read(path), path).not.toMatch(/we.ll email you when something needs you|we email you when something needs you/i)
   })
@@ -274,7 +348,11 @@ describe('claims the product cannot keep are not made anywhere', () => {
       const { site, questions } = await load(open)
       expect(site.BY_CODE).toBe(true)
       expect(questions.find((f) => f.q === 'How do I get removal today?')!.a).toMatch(/Plans cannot be bought yet, so for now we give codes to a limited number of people\./)
-      expect(PLANS.map((p) => site.availability(p).split('/').pop())).toEqual(['InStock', 'OutOfStock', 'OutOfStock', 'InStock'])
+      expect(PLANS.map((p) => site.availability(p).split('/').pop())).toEqual(['InStock', 'OutOfStock', 'InStock'])
+      // The plan is an offer for each number of people, at its own price, and none of them can be had yet.
+      const offers = PLANS.filter((p) => p.id === 'sepia').flatMap((p) => site.offersOf(p, 'https://example.com/pricing'))
+      expect(offers.map((o) => Number(o.price))).toEqual(PLAN_SIZES.map(planPriceUsd))
+      expect(new Set(offers.map((o) => o.availability))).toEqual(new Set(['https://schema.org/OutOfStock']))
       // Once there is a store the question is gone, and so it is while the waitlist is on.
       const sale = await load({ ...open, PUBLIC_PLANS_FOR_SALE: 'true' })
       expect(sale.questions.some((f) => /access code/i.test(f.a))).toBe(false)
@@ -308,7 +386,7 @@ describe('claims the product cannot keep are not made anywhere', () => {
     })
 
     it('an old waitlist link in the app ends on our own page, not on a list of routes', () => {
-      expect(read('apps/app/app/+not-found.tsx')).toContain("This page isn't here.")
+      expect(read('apps/app/app/+not-found.tsx')).toContain('title="This page" quiet="isn\'t here."')
       const { plugins } = JSON.parse(read('apps/app/app.json')).expo as { plugins: (string | [string, Record<string, unknown>])[] }
       expect(plugins.find((p) => p[0] === 'expo-router')).toEqual(['expo-router', { sitemap: false }])
     })
@@ -431,8 +509,8 @@ describe('copy that depends on a switch follows the code behind the switch', () 
   it('does not describe the per-profile spend cap as built before a setting for it exists', () => {
     const settings = `${read('packages/agent/src/config.ts')}\n${read('.env.example')}`
     const built = /SPEND|_PER_(MONTH|YEAR)|perMonth|perYear|monthlyCap|yearlyCap/i.test(settings)
-    if (built) return // Then hold the $3 and $25 in the docs to the defaults, like the letter pace above.
-    for (const path of ['docs/PRICING.md', 'docs/costs.md']) {
+    if (built) return // Then hold the figures in the docs to the defaults, like the letter pace above.
+    for (const path of ['docs/PRICING.md', 'docs/spend-limits.md']) {
       const text = read(path).replace(/\s+/g, ' ')
       const at = text.indexOf('$3 a month and $25 a year')
       expect(at, path).toBeGreaterThan(0)
@@ -469,12 +547,32 @@ describe('copy that depends on a switch follows the code behind the switch', () 
     const line = LIMITS.find((l) => /limit on AI use per person/.test(l))
     expect(!!line).toBe(capped)
     if (!capped) return
-    expect(line).toBe('It works within a limit on AI use per person. If your account reaches it, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.')
+    expect(line).toBe('It works within a limit on AI use per person. The people on one plan also share a limit, which grows with each person added, so there can be less AI work for each of them than on a plan for one. At a limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue, and your activity log says so.')
     // What the line promises is what the code does: the activity line exists, and letters still go out over the cap.
     expect(read('packages/agent/src/budget.ts')).toMatch(/Your agent paused the work that uses AI: reading replies, web forms and scans\./)
     expect(read('apps/site/src/pages/terms.astro')).toMatch(/AI work has a limit per person/)
+    // The limit the people on a plan share: said before anybody buys, on the plans, beside the button and in the terms.
+    // "It grows with each person added" and "there can be less for each" are arithmetic, for every size.
+    expect(caps.addedMonthUsd > 0 && caps.addedYearUsd > 0).toBe(true)
+    for (const [first, added] of [[caps.monthUsd, caps.addedMonthUsd], [caps.yearUsd, caps.addedYearUsd]] as const) {
+      for (const n of PLAN_SIZES.slice(1)) {
+        expect(sharedLimitUsd(first, added, n)).toBeGreaterThan(sharedLimitUsd(first, added, n - 1))
+      }
+    }
+    for (const n of PLAN_SIZES.slice(1)) expect(n * caps.yearUsd).toBeGreaterThan(sharedLimitUsd(caps.yearUsd, caps.addedYearUsd, n))
+    expect(read('apps/site/src/pages/terms.astro')).toContain('The people on one plan also share a limit, which grows with each person added, so there can be less AI work for each of them than on a plan for one.')
+    expect(AI_LIMIT_LINE).toBe('There is a limit on AI work, which the people on a plan share. At the limit, reading replies, web forms and scans wait until there is room. Letters and deadlines continue.')
+    // On the two screens where the plan is bought it stands with the button: in one caption with the price that renews.
+    for (const path of ['apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx']) expect(read(path), path).toMatch(/\{renewsAt\([^\n]*\)\} \{AI_LIMIT_LINE\}/)
+    expect(read('apps/app/app/pricing.tsx')).toContain('{AI_LIMIT_LINE}')
+    expect(read('packages/agent/src/budget.ts')).toMatch(/Your household shares one limit on AI work/)
+    // The page for whoever runs Sepia has the default of each setting.
+    const settings = read('docs/spend-limits.md')
+    for (const [name, value] of [['SPEND_CAP_MONTH_USD', caps.monthUsd], ['SPEND_CAP_YEAR_USD', caps.yearUsd], ['SPEND_CAP_ADDED_MONTH_USD', caps.addedMonthUsd], ['SPEND_CAP_ADDED_YEAR_USD', caps.addedYearUsd], ['SPEND_CAP_GLOBAL_DAY_USD', caps.globalDayUsd], ['SPEND_CAP_SCAN_SHARE', caps.scanShare]] as const) expect(settings).toContain(`| \`${name}\` | ${value} |`)
+    expect(settings).toContain(`$${caps.addedYearUsd} and $${caps.addedMonthUsd} more for each person added`)
     // The self-host page names both caps, with the defaults the code uses.
     expect(read('apps/site/src/pages/self-host.astro')).toContain(`$${caps.monthUsd} of model calls in any 30 days and $${caps.yearUsd} in any 365 days`)
+    expect(read('apps/site/src/pages/pricing.astro')).toContain(`$${caps.monthUsd} of model calls in any 30 days`)
   })
 
   it('names a law without saying what it gives, until a lawyer has reviewed the law table', () => {
@@ -588,8 +686,11 @@ describe('the security and privacy pages list the facts', () => {
   it('the privacy policy says what a notification carries, who sees a name, what happens to a "not me" listing and to mail originals', () => {
     // Push: fixed words only (apps/api/src/push.ts), never a card's title or body.
     expect(PUSH_TEXT.own).toBe('Something in your account needs you.')
-    expect(read('apps/api/src/push.ts')).toMatch(/body: mine \? PUSH_TEXT\.own : PUSH_TEXT\.other|PUSH_TEXT\.(own|other)/)
-    expect(privacy).toContain('A notification carries one fixed line saying something needs you, and ids the app uses to open the right card. Never what the card says.')
+    expect(PUSH_TEXT.result).toBe('There is a result to see.')
+    // Only the sentences of PUSH_TEXT can be sent (the type of `body`), with a card's id or nothing.
+    expect(read('apps/api/src/push.ts')).toMatch(/type PushBody = Exclude<\(typeof PUSH_TEXT\)\[keyof typeof PUSH_TEXT\], typeof PUSH_TEXT\.title>/)
+    expect(read('apps/api/src/push.ts')).toMatch(/notify\(loginId: string, alert: \{ body: PushBody; channel: string; taskId\?: string \}\)/)
+    expect(privacy).toContain('A notification carries one fixed line, saying that something needs you or that there is a result to see, and at most an id the app uses to open the right card. Never what the card says, or what the result is.')
     // Household: a legal name goes to the person and to the owner and admins (who see progress), not to every member.
     expect(read('apps/api/src/household.ts')).toMatch(/name: v\.isMe \|\| v\.progress \? \(customer\?\.legalName \?\? null\) : null/)
     expect(privacy).toContain('The owner and admins of a household see each member’s name and progress totals. Other members do not.')
@@ -604,10 +705,10 @@ describe('the security and privacy pages list the facts', () => {
 
   it('the security page says what the export holds and what it leaves out, as the code lists it', () => {
     const left = Object.entries(EXPORT_COVERAGE).filter(([, where]) => where.startsWith('not exported'))
-    expect(left.map(([table]) => table).sort()).toEqual(['billing_events', 'held_turns', 'profile_view_links', 'spend'])
+    expect(left.map(([table]) => table).sort()).toEqual(['billing_events', 'customer_update_keys', 'held_turns', 'profile_view_links', 'spend'])
     const said = security.match(/It leaves out (\w+) internal records: ([^<]+)/)!
-    expect(said[1]).toBe('four')
-    for (const words of [/AI work for your account cost/, /operator hold put aside/, /payment notices already processed/, /private link sent to an adult you manage/]) expect(said[2]).toMatch(words)
+    expect(said[1]).toBe('five')
+    for (const words of [/AI work for your account cost/, /keeps us from sending an update twice/, /operator hold put aside/, /payment notices already processed/, /private link sent to an adult you manage/]) expect(said[2]).toMatch(words)
     // What it holds: screenshots of people-search too, the devices and the plan (account.ts).
     for (const table of ['people_search_listings', 'session', 'entitlements']) expect(EXPORT_COVERAGE[table], table).not.toMatch(/^not exported/)
     for (const words of [/your sign-in and devices/, /your plan/, /every screenshot/, /the people-search results/]) expect(security).toMatch(words)
@@ -674,12 +775,16 @@ describe('an access code and held letters, in the app', () => {
 
   it('no plan is offered for sale when the API has none to sell: the store is not even contacted', () => {
     const b = read('apps/app/src/billing/useBilling.ts')
-    expect(b).toMatch(/bindBilling\(\{ mode: signedIn && status\.data\?\.forSale \? status\.data\.mode : 'beta'/)
-    expect(b).toMatch(/live: status\.data\?\.mode === 'live' && status\.data\.forSale && kind !== 'beta'/)
+    expect(b).toMatch(/const enforced = status\.data\?\.mode === 'live'\n/)
+    expect(b).toMatch(/const sellsHere = enforced && status\.data!\.forSale && storeAvailable\n/)
+    expect(b).toMatch(/bindBilling\(\{ mode: signedIn && sellsHere \? 'live' : 'beta'/)
+    expect(b).toMatch(/const live = sellsHere && kind !== 'beta'\n/)
+    // And only by a screen that shows plans: looking at the audit makes nobody known to a store.
+    expect(b).toMatch(/if \(store && status\.data\) bind\(\)/)
   })
 
   it('explains on Home, and nowhere else, that letters have not started', () => {
-    const says = ['apps/app/app/(tabs)/home.tsx', 'apps/app/app/(tabs)/requests.tsx', 'apps/app/app/(tabs)/activity.tsx', 'apps/app/app/(tabs)/settings.tsx', 'apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/onboarding/screens/FirstLetters.tsx'].filter((path) => /lettersHeld\(/.test(read(path)))
+    const says = ['apps/app/app/(tabs)/home.tsx', 'apps/app/app/(tabs)/requests.tsx', 'apps/app/app/(tabs)/progress.tsx', 'apps/app/app/activity.tsx', 'apps/app/app/(tabs)/settings.tsx', 'apps/app/app/plan.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/onboarding/screens/FirstLetters.tsx'].filter((path) => /lettersHeld\(/.test(read(path)))
     expect(says).toEqual(['apps/app/app/(tabs)/home.tsx'])
   })
 })
@@ -689,7 +794,7 @@ describe('docs/PRICING.md', () => {
     const cell = (v: boolean | string) => (v === true ? '✓' : v === false ? '—' : v)
     const want = FEATURES.map((f) => `| ${f.label}${f.soon ? ' *(soon)*' : ''} | ${PLANS.map((p) => cell(f.plans[p.id])).join(' | ')} |`)
     const doc = read('docs/PRICING.md').split('\n')
-    const start = doc.indexOf('| Feature | Free | Sepia | Family | Self-hosted |')
+    const start = doc.indexOf('| Feature | Free | Sepia | Self-hosted |')
     expect(start).toBeGreaterThan(0)
     expect(doc.slice(start + 2, start + 2 + want.length)).toEqual(want)
     expect(doc[start + 2 + want.length]).toBe('')
@@ -697,6 +802,7 @@ describe('docs/PRICING.md', () => {
 
   it('carries the owner’s prices', () => {
     const doc = read('docs/PRICING.md')
-    for (const p of PLANS.filter((x) => x.id === 'sepia' || x.id === 'family')) expect(doc).toContain(`**${p.price}** ${p.priceNote}`)
+    const plan = PLANS.find((p) => p.id === 'sepia')!
+    expect(doc).toContain(`**${plan.price}** ${plan.priceNote}, and ${ADDED_PRICE} for each person added`)
   })
 })

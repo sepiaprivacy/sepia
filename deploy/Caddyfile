@@ -28,16 +28,46 @@
 	reverse_proxy api:8787
 }
 
+# Which phone apps may open this host's links by themselves. Apple and Google read these two files; without a valid
+# APPLE_TEAM_ID or ANDROID_CERT_SHA256 they are 404, never the web app's page. The paths are APP_LINK_PATHS in
+# packages/contracts (test/app-links.test.ts compares them).
+# https://developer.apple.com/documentation/xcode/supporting-associated-domains
+# https://developer.android.com/training/app-links/configure-assetlinks
+(app_links) {
+	@apple {
+		path /.well-known/apple-app-site-association
+		expression `"{$APPLE_TEAM_ID:}".matches("^[A-Z0-9]{10}$")`
+	}
+	handle @apple {
+		header Content-Type application/json
+		respond `{"applinks":{"details":[{"appIDs":["{$APPLE_TEAM_ID:}.com.sepiaprivacy.app"],"components":[{"/":"*","?":{"code":"*"},"exclude":true},{"/":"/auth/open"},{"/":"/register"},{"/":"/invite"},{"/":"/home"},{"/":"/request*"},{"/":"/progress"},{"/":"/update/*"},{"/":"/activity"},{"/":"/settings"},{"/":"/task/*"},{"/":"/people-search"},{"/":"/mailbox"},{"/":"/message/*"},{"/":"/plan"},{"/":"/people"},{"/":"/authorization"}]}]}}` 200
+	}
+	@google {
+		path /.well-known/assetlinks.json
+		expression `"{$ANDROID_CERT_SHA256:}".matches("^([0-9A-F]{2}:){31}[0-9A-F]{2}$")`
+	}
+	handle @google {
+		header Content-Type application/json
+		respond `[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.sepiaprivacy.app","sha256_cert_fingerprints":["{$ANDROID_CERT_SHA256:}"]}}]` 200
+	}
+	handle /.well-known/* {
+		respond 404
+	}
+}
+
 # Static Expo web export.
 {$APP_HOST} {
 	import security_headers
 	header X-Frame-Options "DENY"
 	encode zstd gzip
-	root * /srv/app
-	@immutable path /_expo/static/* /assets/*
-	header @immutable Cache-Control "public, max-age=31536000, immutable"
-	try_files {path} {path}.html {path}/index.html /index.html
-	file_server
+	import app_links
+	handle {
+		root * /srv/app
+		@immutable path /_expo/static/* /assets/*
+		header @immutable Cache-Control "public, max-age=31536000, immutable"
+		try_files {path} {path}.html {path}/index.html /index.html
+		file_server
+	}
 }
 
 # Public marketing site (apps/site, Astro static build) at the apex; www redirects to it.

@@ -18,7 +18,7 @@ export default function MessageScreen() {
         <Loading label="Loading the message" />
       ) : (
         <Screen width="reading" topInset={false} title={q.data ? q.data.subject || '(no subject)' : undefined} onRefresh={() => q.refetch()}>
-          {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+          {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
           {q.data ? (
             <>
               <MessageBody m={q.data} />

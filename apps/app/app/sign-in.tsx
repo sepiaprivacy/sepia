@@ -11,6 +11,7 @@ export default function SignIn() {
     <AuthForm
       mode="signIn"
       title="Welcome back."
+      quiet="Sign in to Sepia."
       lead="We'll email you a link that signs you in. No password to remember."
       next={params.next ?? null}
       onSwitchMode={() => router.replace({ pathname: '/register', params: params.next ? { next: params.next } : {} })}

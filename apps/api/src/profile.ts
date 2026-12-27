@@ -19,6 +19,7 @@ import { HTTPException } from 'hono/http-exception'
 import { AuthorizationError, authorizationView, normName, revokeAuthorization, signAuthorization, startRefusal, withdrawn } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { noticeAccountChange } from './notices.ts'
+import { isTimeZone } from './time-zone.ts'
 import { describeDevice, ipHint } from './device.ts'
 import { draftsFor, letterPreview, sendEmailConfirmation } from './onboarding.ts'
 import { forgetOldName, optOutsAwaitingApproval, startScan } from './people-search.ts'
@@ -173,7 +174,7 @@ export async function addEmail(deps: Deps, userId: string, profileId: string, ad
 export async function firstLetters(deps: Deps, profileId: string): Promise<FirstLetters> {
   const { store } = deps
   const customer = await store.ensureCustomer(profileId)
-  const [preview, stored, held] = await Promise.all([letterPreview(deps, profileId), store.listRequests(profileId), deps.outbound.paused()])
+  const [preview, stored, held] = await Promise.all([letterPreview(deps, profileId), store.listRequests(profileId), deps.outbound.lettersWait()])
   // Before the mailbox step nothing is queued yet: count what will be.
   const byForm = (stored.length ? stored : draftsFor(customer)).filter((r) => r.state === 'draft' && r.channel !== 'email').length
   return {
@@ -280,11 +281,29 @@ export function profileRoutes(app: Hono<Vars>, deps: Deps, input: Input, opts: {
 
   // The login's own choice, whatever profile is open.
   app.post('/api/notifications', async (c) => {
-    const { email } = await input(c, NotificationsInput)
+    const { email, pace, discreet, push, timeZone } = await input(c, NotificationsInput)
     const userId = c.get('userId')
+    if (timeZone !== undefined && !isTimeZone(timeZone)) return c.json({ error: 'invalid_input', message: 'That is not a time zone.' }, 400)
     await store.ensureCustomer(userId)
-    await store.setNoticeState(userId, { emailOff: !email })
-    await store.addEvent(userId, { actor: 'user', kind: 'notifications_changed', ref: null, summary: email ? 'You turned on email about your progress.' : 'You turned off email about your progress.' })
+    const before = await store.getNoticeState(userId)
+    // Choosing how often is also choosing to get them. A change here tries the address again after a bounce.
+    const on = email ?? (pace !== undefined ? true : undefined)
+    const patch = {
+      ...(on !== undefined ? { emailOff: !on } : {}),
+      ...(pace !== undefined ? { pace } : {}),
+      ...(discreet !== undefined ? { discreet } : {}),
+      ...(push?.needsYou !== undefined ? { pushNeedsYou: push.needsYou } : {}),
+      ...(push?.results !== undefined ? { pushResults: push.results } : {}),
+      ...(on !== undefined && before.trouble ? { trouble: null } : {}),
+    }
+    if (Object.keys(patch).length) await store.setNoticeState(userId, patch)
+    if (timeZone !== undefined) await store.setTimeZone(userId, timeZone)
+    const said = [
+      ...(on !== undefined && !on !== !!before.emailOff ? [on ? 'You turned on email about your progress.' : 'You turned off email about your progress.'] : []),
+      ...(pace !== undefined && pace !== (before.pace ?? 'right') ? ['You changed how often Sepia writes to you.'] : []),
+      ...(discreet !== undefined && discreet !== !!before.discreet ? [discreet ? 'You turned on discreet emails.' : 'You turned off discreet emails.'] : []),
+    ]
+    for (const summary of said) await store.addEvent(userId, { actor: 'user', kind: 'notifications_changed', ref: null, summary })
     return c.json(await me(c))
   })
 

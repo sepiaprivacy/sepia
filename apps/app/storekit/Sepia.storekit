@@ -1,0 +1,134 @@
+{
+  "identifier" : "5E91AF02",
+  "nonRenewingSubscriptions" : [],
+  "products" : [],
+  "settings" : {
+    "_failTransactionsEnabled" : false,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : []
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21000001",
+      "localizations" : [],
+      "name" : "Sepia",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "265.00",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6500000001",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "You and 4 more, each with their own agent",
+              "displayName" : "Sepia Privacy for 5 people",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "sepia_5_yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Sepia Privacy for 5 people, yearly",
+          "subscriptionGroupID" : "21000001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "216.00",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6500000002",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "You and 3 more, each with their own agent",
+              "displayName" : "Sepia Privacy for 4 people",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "sepia_4_yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Sepia Privacy for 4 people, yearly",
+          "subscriptionGroupID" : "21000001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "167.00",
+          "familyShareable" : false,
+          "groupNumber" : 3,
+          "internalID" : "6500000003",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "You and 2 more, each with their own agent",
+              "displayName" : "Sepia Privacy for 3 people",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "sepia_3_yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Sepia Privacy for 3 people, yearly",
+          "subscriptionGroupID" : "21000001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "118.00",
+          "familyShareable" : false,
+          "groupNumber" : 4,
+          "internalID" : "6500000004",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "You and 1 more, each with their own agent",
+              "displayName" : "Sepia Privacy for 2 people",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "sepia_2_yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Sepia Privacy for 2 people, yearly",
+          "subscriptionGroupID" : "21000001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        },
+        {
+          "adHocOffers" : [],
+          "codeOffers" : [],
+          "displayPrice" : "69.00",
+          "familyShareable" : false,
+          "groupNumber" : 5,
+          "internalID" : "6500000005",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Letters to data brokers, for one person",
+              "displayName" : "Sepia Privacy",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "sepia_yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Sepia Privacy, yearly",
+          "subscriptionGroupID" : "21000001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : []
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}

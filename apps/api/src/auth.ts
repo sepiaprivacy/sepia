@@ -22,9 +22,15 @@ import { forwardedIp, type Limits } from './limits.ts'
 import { describeDevice, ipHint } from './device.ts'
 import type { Logger } from './log.ts'
 import { aboutOneAddress } from './mail-watch.ts'
+import { notTodayMail, signInMail } from './account-words.ts'
+import { accountMail } from './notice-email.ts'
+import { isReviewLogin } from './review-ids.ts'
+import { REVIEW_PATH, reviewPlugin, type ReviewSignIn } from './review.ts'
 
 /** Origins the Expo app uses in development (Metro web, Expo Go). Only trusted outside cloud. */
 export const EXPO_DEV_ORIGINS = ['http://localhost:8081', 'http://127.0.0.1:8081', 'http://localhost:19006', 'http://localhost:19000', 'exp://']
+/** How long a sign-in link works. The email says it. */
+const LINK_MINUTES = 15
 export const APP_SCHEME = 'sepiaprivacy://'
 /** The `error` the app gets on its sign-in callback when the new-account limit refused the sign-up (auth/callback.tsx). */
 export const TOO_MANY_SIGNUPS = 'too_many_signups'
@@ -32,6 +38,28 @@ const TOO_MANY_SIGNUPS_TEXT = 'Too many new accounts were started from this netw
 
 export function trustedOrigins(env: Env): string[] {
   return [env.appUrl, APP_SCHEME, ...(env.mode === 'cloud' ? [] : EXPO_DEV_ORIGINS)]
+}
+
+/**
+ * The address a sign-in email carries. Asked for on the web: the API's own, which signs that browser in. Asked for in
+ * the phone app (its callback is the app's scheme): a page of the web app, `/auth/open`, with the same one-time token.
+ * - The installed app opens it by itself (universal links, App Links) and exchanges the token for its session. Neither
+ *   the session nor this token is ever put into a `sepiaprivacy:` address: any app may claim that scheme, and the token is
+ *   worth the session (RFC 8252, 8.1: https://www.rfc-editor.org/rfc/rfc8252#section-8.1).
+ * - `ask` is a random value the app made when it asked. It comes back in the link, so the app knows its own request from a
+ *   link somebody else sent (apps/app/app/auth/open.tsx).
+ * - Opened anywhere else, on a computer or in a browser, the page offers to sign in there.
+ * - Nothing happens until somebody acts, so a mail filter that follows links cannot use the token up.
+ */
+export function signInLink(url: string, appUrl: string): string {
+  const asked = new URL(url).searchParams
+  const callback = asked.get('callbackURL')
+  if (!callback?.startsWith(APP_SCHEME)) return url
+  const link = new URL(`${appUrl}/auth/open`)
+  link.searchParams.set('token', asked.get('token') ?? '')
+  const own = new URLSearchParams(callback.split('?')[1])
+  for (const k of ['ask', 'next']) if (own.get(k)) link.searchParams.set(k, own.get(k)!)
+  return link.toString()
 }
 
 /** `onUserCreated` gives every new login its own profile (profile id = user id) the moment it signs up. */
@@ -42,6 +70,8 @@ export function createAuth(deps: {
   log: Logger
   limits?: Limits
   onUserCreated: (userId: string) => Promise<unknown>
+  /** The store reviewers' demo account (review.ts). */
+  review: ReviewSignIn
   /** Every new session (a sign-in on some device). Errors are logged, never thrown: they must not block signing in. */
   onSessionCreated?: (session: { id: string; userId: string; userAgent?: string | null | undefined; ipAddress?: string | null | undefined }) => Promise<unknown>
 }) {
@@ -113,7 +143,11 @@ export function createAuth(deps: {
           // Where and on what device someone signed in is kept only as far as the person needs it to recognise their
           // own devices (the list in Settings, the notice about a new sign-in): "Chrome on Mac" and the network part
           // of the address. Never the browser's full string, never the full address.
-          before: async (session) => ({ data: { ...session, ipAddress: ipHint(session.ipAddress ?? null), userAgent: session.userAgent ? describeDevice(session.userAgent) : null } }),
+          before: async (session, ctx) => {
+            // The demo account opens with its key and in no other way: no link, no Google.
+            if (isReviewLogin(session.userId) && ctx?.path !== REVIEW_PATH) return false
+            return { data: { ...session, ipAddress: ipHint(session.ipAddress ?? null), userAgent: session.userAgent ? describeDevice(session.userAgent) : null } }
+          },
           after: async (session) => {
             await deps.onSessionCreated?.({ id: session.id, userId: session.userId, userAgent: session.userAgent, ipAddress: session.ipAddress }).catch((err) => log.warn('sign-in notice failed', { err }))
           },
@@ -123,7 +157,7 @@ export function createAuth(deps: {
     ...(google ? { socialProviders: google } : {}),
     plugins: [
       magicLink({
-        expiresIn: 15 * 60,
+        expiresIn: LINK_MINUTES * 60,
         storeToken: 'hashed',
         disableSignUp: closed && env.waitlistAllow.length === 0,
         sendMagicLink: async ({ email, url }, ctx) => {
@@ -137,24 +171,21 @@ export function createAuth(deps: {
           // tells anyone whether an address has an account.
           if (!known && deps.limits && !deps.limits.signUpAllowed(forwardedIp(ctx?.request?.headers))) {
             await deliver({
-              from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
               to: email,
-              subject: 'Sepia Privacy could not start your account today',
-              text: `You asked to sign in to Sepia Privacy with this address.\n\n${TOO_MANY_SIGNUPS_TEXT} A different network also works, for example mobile data instead of Wi-Fi.\n\nIf you did not ask for this, ignore this email.`,
+              ...accountMail(deps, notTodayMail(TOO_MANY_SIGNUPS_TEXT)),
             })
             log.warn('sign-up rate limited: a notice was sent instead of a link')
             return
           }
           const sent = await deliver({
-            from: `Sepia Privacy <no-reply@${env.notifyDomain}>`,
             to: email,
-            subject: 'Your Sepia Privacy sign-in link',
-            text: `Sign in to Sepia Privacy:\n\n${url}\n\nThis link works once and expires in 15 minutes. If you did not ask for it, ignore this email.`,
+            ...accountMail(deps, signInMail({ url: signInLink(url, env.appUrl), minutes: LINK_MINUTES })),
           })
           if (sent) log.info('magic link sent')
         },
       }),
       bearer({ requireSignature: true }),
+      reviewPlugin(deps.review),
       expo(),
     ],
   })

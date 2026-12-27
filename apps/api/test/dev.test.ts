@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Dashboard, InboundMail, Me, RequestDetail, Task } from '@sepia/contracts'
 import { transition, type Request, type RequestState } from '@sepia/core'
 import { BROKERS, STATES } from '../src/views.ts'
-import { confirmLink, DATABASE_URL, setup, type Harness } from './helpers.ts'
+import { confirmLink, DATABASE_URL, setup, type Harness, whenIts } from './helpers.ts'
+import { sendUpdates } from '../src/notices.ts'
 
 describe.skipIf(!DATABASE_URL)('dev mode', () => {
   let h: Harness
@@ -207,11 +208,14 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
   it('tasks: push on creation, resolve wakes the agent', async () => {
     expect((await h.call('POST', '/api/push-token', { token: 'short', platform: 'ios' })).status).toBe(400)
     expect((await h.call('POST', '/api/push-token', { token: 'ExponentPushToken[xyz123]', platform: 'ios' })).json).toEqual({ ok: true })
+    for (const t of await h.deps.store.listTasks(userId, 'open')) await h.deps.store.resolveTask(userId, t.id, null, 'dismissed')
     const taskId = await h.deps.store.addTask(userId, { ref: null, kind: 'question', title: 'Use your old address?', body: 'A broker asks.', options: ['Yes', 'No'] })
-    await vi.waitFor(() => expect(pushes).toHaveLength(1), 5000)
+    // Ten minutes for more cards to join it, then one alert in the hours alerts may come.
+    await sendUpdates(h.deps, whenIts(10, 0.01), userId)
+    expect(pushes).toHaveLength(1)
     expect(pushes[0]!.url).toBe('https://exp.host/--/api/v2/push/send')
     // What leaves for Expo, Apple and Google is the same fixed, generic text for every task: nothing of the task itself.
-    expect(pushes[0]!.body[0]).toEqual({ to: 'ExponentPushToken[xyz123]', title: 'Sepia Privacy', body: 'Something in your account needs you.', sound: 'default', data: { taskId, ref: null, kind: 'question' } })
+    expect(pushes[0]!.body[0]).toEqual({ to: 'ExponentPushToken[xyz123]', title: 'Sepia Privacy', body: 'Something in your account needs you.', sound: 'default', channelId: 'default', data: { taskId } })
     expect(JSON.stringify(pushes[0]!.body)).not.toMatch(/old address|broker asks/i)
 
     const done = (await h.call<Task>('POST', `/api/tasks/${taskId}/resolve`, { answer: 'Yes' })).json
@@ -229,6 +233,8 @@ describe.skipIf(!DATABASE_URL)('dev mode', () => {
     const res = await h.app.request(url.pathname, { headers: { authorization: `Bearer ${await currentToken()}` } })
     expect(res.headers.get('content-type')).toBe('image/png')
     expect(Buffer.from(await res.arrayBuffer())).toEqual(png)
+    expect(res.headers.get('cache-control')).toBe('private, max-age=3600')
+    expect((await h.app.request(url.pathname, { headers: { authorization: `Bearer ${await currentToken()}`, 'x-sepia-app': 'android/1.0.0+1' } })).headers.get('cache-control')).toBe('private, no-store')
     h.setToken(null)
     expect((await h.call('GET', url.pathname)).status).toBe(401)
   })

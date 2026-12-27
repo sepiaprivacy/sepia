@@ -7,7 +7,7 @@ import { z } from 'zod/v4'
 import { appliesTo, brokers as letterBrokers } from '@sepia/broker-data'
 import { getSite, optOutTarget, registryBrokerFor, siteAsBroker, siteNeeds, urlOnSite, type PeopleSearchSite } from '@sepia/broker-data/people-search'
 import { letterQueue } from './brokers.ts'
-import { applyEffects, applyTransition, bounceRequest, describeOutcomes, isDeadRecipient, isHeld, sendLetter } from './effects.ts'
+import { applyEffects, applyTransition, bounceRequest, describeOutcomes, isDeadRecipient, isHeld, isLettersWait, sendLetter } from './effects.ts'
 import { linkLadder, UNCONFIRMED_WAIT_DAYS } from './form-ladder.ts'
 import { afterOutage, fillOnce, linksIn, markStuck, pickLinks, runConfirm, runForm, waitWords } from './forms.ts'
 import { AWAITING_MAIL, checkPick, handoffTask, identifyFacts, isPeopleSearchRef, NEEDS_LABEL, listingIdOfRef, OPT_OUT_BACKOFF_MS, OPT_OUT_CONFIRM_GOAL, OPT_OUT_DUE, OPT_OUT_GOAL, OPT_OUT_ROUNDS, optOutValues, PEOPLE_SEARCH_TURN_NOTE, type AgentListing, type PickCheck } from './people-search.ts'
@@ -96,6 +96,7 @@ const sendLetters = removalTool({
   schema: z.object({ count: z.number().int().min(1).max(100).describe('How many letters to send now. Use the number next_steps suggests.') }),
   async run({ count }, turn) {
     if (turn.profile.firstLettersApprovedAt === null) return fail('First letters are held until the customer approves them. Nothing was sent.', 'Letters held: waiting for you to approve the first letters.')
+    if (turn.lettersWait) return fail('No letters go out right now, on our side. Code sends them later. Go on with other work.', 'Letters wait. They go out by themselves.')
     const requests = await turn.store.listRequests(turn.userId)
     const due = await computeDue(turn)
     const n = Math.min(count, due.lettersLeftToday)
@@ -123,6 +124,8 @@ const sendLetters = removalTool({
       } catch (err) {
         // The operator's hold: not a failed letter. The draft stays a draft and the turn stops.
         if (isHeld(err)) throw err
+        // The letters began to wait while this batch went out. The same: a draft, sent on a later day.
+        if ((turn.lettersWait = isLettersWait(err))) break
         const reason = `${ctx.broker.name}: ${err instanceof Error ? err.message : String(err)}`
         await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'letter_failed', ref: draft.ref, summary: `Could not send the deletion request to ${ctx.broker.name}.`, data: { error: reason } })
         // The broker's address is dead (not our sending): handled like a bounce, and the next broker gets its letter.
@@ -140,7 +143,7 @@ const sendLetters = removalTool({
       await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'letter_sent', ref: draft.ref, summary: `Sent a deletion request to ${ctx.broker.name}.` })
       sent.push(`${ctx.broker.name} (${draft.ref})`)
     }
-    const left = due.lettersLeftToday - sent.length
+    const left = turn.lettersWait ? 0 : due.lettersLeftToday - sent.length
     const result =
       (sent.length ? `Sent ${sent.length} letter${sent.length === 1 ? '' : 's'}: ${sent.join(', ')}.` : 'Sent nothing.') +
       (dead.length ? ` Address does not accept mail, moved to its web form or closed: ${dead.join(', ')}.` : '') +
@@ -377,6 +380,9 @@ async function refuseIdDemand(turn: Turn, site: PeopleSearchSite, listingId: str
   return `Refused in writing to ${broker.name} (${t.request.ref}): ${out}.`
 }
 
+/** The first moment of the next month, UTC: when the count of the email plan starts again. */
+const nextMonth = (now: number): number => Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1)
+
 /** A people-search confirmation email nothing can be done with: marked handled and written down, never left unread. */
 async function closePeopleSearchMail(turn: Turn, messageId: string, siteName: string | undefined, why: string, listing: AgentListing | null | undefined) {
   await turn.store.markHandled(turn.userId, messageId)
@@ -467,7 +473,7 @@ const peopleSearchOptOut = browserTool({
     }
     const blocker = siteNeeds(site)
     if (blocker === 'inactive') {
-      await s.setListingStatus(turn.userId, listingId, 'removed')
+      await s.setListingStatus(turn.userId, listingId, 'removed', { unproven: true })
       return fail(`${site.name} no longer runs a people search.`)
     }
     if (blocker) {
@@ -528,8 +534,12 @@ const peopleSearchOptOut = browserTool({
         const out = await refuseIdDemand(turn, site, listingId).catch(async (err) => {
           // The hold refused the written refusal: the listing is due again, so it is done once the hold is cleared.
           if (isHeld(err)) await s.setListingStatus!(turn.userId, listingId, listing.status, { retryAt: listing.retryAt, needs: null })
-          throw err
+          if (!isLettersWait(err)) throw err
+          // Letters wait for the month's email plan. The form would only ask for the document again, at a cost: next month.
+          await s.setListingStatus!(turn.userId, listingId, listing.status, { retryAt: nextMonth(turn.now), needs: null })
+          return null
         })
+        if (out === null) return fail(`${site.name}'s opt-out demands an ID document; we never send one. The written refusal waits: no letters go out right now. Code comes back to it; nothing more to do now.`, `${site.name}'s opt-out demanded ID, which Sepia never sends. The written refusal goes out later.`)
         return { ok: true, result: `${site.name}'s opt-out demands an ID document; we never send one. ${out}`, summary: `${site.name}'s opt-out demanded ID; refused. ${out}` }
       }
       // The form may have been sent: it is never sent a second time straight away.
@@ -540,11 +550,11 @@ const peopleSearchOptOut = browserTool({
     const maybeSent = !!lastTry && (lastTry.outcome === 'unconfirmed' || lastTry.submitPressed === true)
     // The one more try after an unconfirmed submit did not succeed either (or a site that sends no email was not
     // confirmed twice). A third copy helps nobody, and the customer cannot tell more than we can: it stops here for the
-    // operator, and the next scan shows whether the listing is gone.
+    // operator, and a later scan shows whether the listing is gone.
     if (secondTry || (maybeSent && site.confirmation === 'none' && listing.attempts > 0)) {
       await s.setListingStatus(turn.userId, listingId, 'failed', { retryAt: null })
-      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_unconfirmed', ref: null, summary: `${site.name}'s opt-out was tried again and its website still did not confirm it. Sepia stops here. The next scan shows whether your listing is gone.`, data: { listingId, siteId: site.id, final: true, outcomes: tries.map((t) => t.outcome) } })
-      return fail(`${site.name}'s opt-out was not confirmed after the second try (${tries.map((t) => t.outcome).join(', ')}). Stopped: no third copy is sent and the customer is not asked. Nothing more to do for it.`, `${site.name}'s opt-out was not confirmed after a second try. Sepia stops here; the next scan shows whether the listing is gone.`)
+      await turn.store.addEvent(turn.userId, { actor: 'agent', kind: 'ps_opt_out_unconfirmed', ref: null, summary: `${site.name}'s opt-out was tried again and its website still did not confirm it. Sepia stops here. A later scan shows whether your listing is gone.`, data: { listingId, siteId: site.id, final: true, outcomes: tries.map((t) => t.outcome) } })
+      return fail(`${site.name}'s opt-out was not confirmed after the second try (${tries.map((t) => t.outcome).join(', ')}). Stopped: no third copy is sent and the customer is not asked. Nothing more to do for it.`, `${site.name}'s opt-out was not confirmed after a second try. Sepia stops here; a later scan shows whether the listing is gone.`)
     }
     if (maybeSent) {
       // Not a failed round: the opt-out may have gone through. Wait for the site's email (it is matched to this

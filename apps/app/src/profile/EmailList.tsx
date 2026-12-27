@@ -7,7 +7,9 @@ import { useSession } from '../auth/session'
 import { Disclosure } from '../components/Disclosure'
 import { Text } from '../components/Text'
 import { Button, Chip, Field, Row, Rows } from '../components/ui'
+import { useDraft } from '../lib/drafts'
 import { haptics } from '../lib/haptics'
+import { useLayout } from '../theme/ThemeProvider'
 import { space } from '../theme/tokens'
 
 const valid = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).success
@@ -21,11 +23,12 @@ const valid = (s: string) => AddEmailInput.safeParse({ address: s.trim() }).succ
  */
 export function EmailList({ signInOffer }: { signInOffer: boolean }) {
   const qc = useQueryClient()
+  const { large } = useLayout()
   const session = useSession()
   const me = useMe()
   const emails = me.data?.customer?.knownEmails ?? []
   const signInEmail = (me.data?.user?.email ?? session.email ?? '').toLowerCase()
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useDraft('letters-email')
   const [busy, setBusy] = useState<string | null>(null)
   const [sent, setSent] = useState<string | null>(null)
   const done = (next: Me) => {
@@ -63,7 +66,7 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
         <Rows>
           {emails.map((e, i) => {
             const isSignIn = signInOffer && e.address === signInEmail
-            const state = !e.verifiedAt ? 'Not confirmed' : e.letters === false ? 'Left out' : 'In letters'
+            const chip = <Chip label={!e.verifiedAt ? 'Not confirmed' : e.letters === false ? 'Left out' : 'In letters'} tone={!e.verifiedAt ? 'warn' : e.letters === false ? 'neutral' : 'good'} />
             return (
               <Row
                 key={e.address}
@@ -81,12 +84,9 @@ export function EmailList({ signInOffer }: { signInOffer: boolean }) {
                       ? 'A new confirmation link is on its way. Check that inbox.'
                       : 'Not in letters yet: open the confirmation link we sent to this address.'
                 }
-                trailing={
-                  <View style={{ paddingTop: 4 }}>
-                    <Chip label={state} tone={!e.verifiedAt ? 'warn' : e.letters === false ? 'neutral' : 'good'} />
-                  </View>
-                }
+                trailing={large ? undefined : <View style={{ paddingTop: 4 }}>{chip}</View>}
               >
+                {large ? chip : null}
                 <View style={{ flexDirection: 'row', gap: space.xl, flexWrap: 'wrap', marginTop: -space.sm, marginBottom: -space.sm }}>
                   {!e.verifiedAt ? <TextAction label="Send the link again" busy={busy === e.address && resend.isPending} disabled={!!busy} onPress={() => resend.mutate(e.address)} /> : null}
                   {e.verifiedAt ? <TextAction label={e.letters === false ? 'Put in letters' : 'Leave out of letters'} busy={busy === e.address && inLetters.isPending} disabled={!!busy} onPress={() => inLetters.mutate({ address: e.address, letters: e.letters === false })} /> : null}

@@ -144,7 +144,7 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect(now.current).toMatchObject({ signedName: 'Jordan Rivera', text: preview.text })
     expect(now.history.map((x) => x.kind)).toEqual(['signed', 'superseded', 'signed'])
     expect((await h.deps.store.getProfile(jordan))?.legalName).toBe('Jordan Rivera')
-    expect(h.mail.lastTo('jordan@example.com')!.subject).toMatch(/legal name .* was changed/)
+    expect(h.mail.lastTo('jordan@example.com')!.subject).toBe('A name was changed')
     expect(h.mail.lastTo('jordan@example.com')!.text).not.toMatch(/Rivera/)
     // The feed says what happened without printing either name.
     const events = await h.deps.store.listEvents(jordan, {})
@@ -219,7 +219,7 @@ describe.skipIf(!DATABASE_URL)('your account', () => {
     expect(view.history.at(-1)).toMatchObject({ kind: 'revoked' })
     expect((await h.deps.store.listEvents(jordan, {})).some((e) => e.kind === 'authorization_revoked')).toBe(true)
     // The account is told by email, whoever was holding the device.
-    expect(h.mail.lastTo('jordan@example.com')!.subject).toMatch(/authorization .* was withdrawn/)
+    expect(h.mail.lastTo('jordan@example.com')!.subject).toBe('An authorization was withdrawn')
     // Queued and scheduled work is gone.
     const [jobs] = await h.deps.db.$client`select count(*)::int as n from pgboss.job where data->>'userId' = ${jordan} and state in ('created', 'retry')`
     expect(jobs!.n).toBe(0)

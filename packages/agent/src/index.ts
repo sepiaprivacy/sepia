@@ -1,14 +1,14 @@
 export { createAgentRunner, TurnHalted, type AgentRunnerDeps, type HaltReason, type PlanStanding } from './runner.ts'
-export { checkBudget, checkScanBudget, describeStop, noteBudgetStop, noteScanShare, CAP_MONTH_MS, CAP_YEAR_MS, SCAN_CAP_EVENT, SCAN_KINDS, SPEND_CAP_EVENT, type Budget, type BudgetStop, type ScanBudget, type SpendReader } from './budget.ts'
+export { checkBudget, checkScanBudget, describeStop, noteBudgetStop, noteScanShare, roomInShared, CAP_MONTH_MS, CAP_YEAR_MS, HOUSEHOLD_KEPT, SCAN_CAP_EVENT, SCAN_KINDS, SPEND_CAP_EVENT, type AgainFor, type Budget, type BudgetStop, type ScanBudget, type SharedLimit, type SpendReader } from './budget.ts'
 export { createBrowserClient, type BrowserClientOptions } from './browser.ts'
-export { applyEffects, applyTransition, bounceRequest, brokerHasForm, isDeadRecipient, isHeld, sendLetter, tellOutcomes, LETTER_LABEL, UNCLEAR_OPTIONS, VOUCH_OPTIONS, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
+export { applyEffects, applyTransition, bounceRequest, brokerHasForm, isDeadRecipient, isHeld, isLettersWait, sendLetter, tellOutcomes, LETTER_LABEL, UNCLEAR_OPTIONS, VOUCH_OPTIONS, type EffectContext, type EffectOutcome, type AgentProfile } from './effects.ts'
 export { createPiHarness, openrouterModel, providerPreferences, type AgentHarness, type HarnessRun, type HarnessResult, type HarnessTool, type PiHarnessOptions, type ProviderPreferences } from './harness.ts'
 export { browserModelConfigured, modelConfigured, modelSettings, type ModelSettings } from './endpoint.ts'
 export { createBrokerDirectory, letterOrder, letterQueue, withApprovedDomains, type BrokerDirectory } from './brokers.ts'
 export { readConfig, DEFAULT_MODEL, DEFAULT_MODEL_STRONG, type AgentConfig, type SpendCaps } from './config.ts'
 export { ALL_TOOLS, TOOL_NAMES, REMOVAL_TOOL_NAMES, BROWSER_TOOL_NAMES, NO_PLAN, OVER_BUDGET, FORM_GOAL, VERIFY_GOAL } from './tools.ts'
 export { systemPrompt, skill } from './skill.ts'
-export type { AgentStore, SpendEntry } from './turn.ts'
+export { removalWaitingUsd, type AgentStore, type SpendEntry } from './turn.ts'
 export {
   AWAITING_MAIL,
   OPT_OUT_BACKOFF_MS,

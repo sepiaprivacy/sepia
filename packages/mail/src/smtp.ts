@@ -220,6 +220,7 @@ export function createSmtpDriver(cfg: SmtpConfig, limiter: Limiter, deps: Driver
     kind: 'smtp',
     async send(mail: OutboundMail) {
       assertOwnSender(mail.from, (a) => a === self)
+      // compose() refuses anything but plain text here: this is the person's own mailbox, never no-reply@.
       const composed = await compose(mail, { messageIdDomain: cfg.messageIdDomain, redirectTo: cfg.redirectTo })
       await limiter.run(() => transport.sendMail({ envelope: { from: composed.envelopeFrom, to: [composed.envelopeTo] }, raw: composed.raw }))
       return { messageId: composed.messageId }

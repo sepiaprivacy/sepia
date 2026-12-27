@@ -22,11 +22,13 @@
 // What this cannot see is the server being down altogether. That needs a monitor outside it (docs/deploy.md).
 
 import { statfs } from 'node:fs/promises'
-import type { BrowserClient, MailDriver, SearchRequest } from '@sepia/contracts'
+import { PUSH_CHANNEL, type BrowserClient, type MailDriver, type SearchRequest } from '@sepia/contracts'
 import { heartbeatKey } from '@sepia/db'
 import { QUEUES } from './jobs.ts'
 import { errorsSince } from './log.ts'
-import { mailRefused } from './mail-watch.ts'
+import { mailRefused, mailRoom, MAIL_SHARE } from './mail-watch.ts'
+import { PUSH_TEXT } from './push.ts'
+import { webSales } from './stripe.ts'
 import type { Deps } from './wiring.ts'
 
 const MINUTE = 60_000
@@ -35,14 +37,14 @@ export const WAITING_ALERT_AFTER_MS = 3 * 24 * 60 * MINUTE
 /** An opt-out that was sent and is still not proven gone after this long is worth a look. */
 export const OPT_OUT_UNPROVEN_ALERT_MS = 30 * 24 * 60 * MINUTE
 const HOUR = 60 * MINUTE
+/** RevenueCat can take two hours to see that a web subscription was canceled in Stripe. */
+export const REFUND_RENEWS_ALERT_MS = 3 * HOUR
 
 export const OUTBOUND_PAUSED_KEY = 'outbound_paused'
 const ALERTS_KEY = 'alerts'
 const WATCH_START_KEY = 'ops_watch_started'
 /** When the operator's phone was last told that email is down: at most once per OPS_ALERT_REPEAT_HOURS. */
 const OPERATOR_PUSH_KEY = 'operator_push'
-/** The share of the month's emails (MAIL_PLAN_PER_MONTH) from which the operator is warned, while email still works. */
-const MAIL_PLAN_WARN = 0.8
 
 /** Heartbeat names (packages/db ops.ts `touchHeartbeat`). The backup container writes `backup` itself (backup.sh). */
 export const HEARTBEAT = { inbound: 'inbound-webhook', delivery: 'delivery-webhook', backup: 'backup' } as const
@@ -69,22 +71,45 @@ export class OutboundPausedError extends Error {
   }
 }
 
+/** The email plan is nearly used up. Letters alone wait: replies are read, and forms and opt-outs go on. */
+export class LettersWaitError extends Error {
+  /** How the agent recognises it (packages/agent `isLettersWait`): the letter stays due and the turn goes on. */
+  readonly lettersWait = true
+  constructor() {
+    super('Letters wait: the email plan is nearly used up, and the rest is for sign-in links. Nothing was sent; it stays due.')
+    this.name = 'LettersWaitError'
+  }
+}
+
 export interface OutboundHold {
-  /** True while outgoing letters and forms are held. The database flag is re-read at most every 5 seconds. */
+  /** True while the operator holds everything that goes out: letters, forms, opt-outs and agent turns. Re-read at most every 5 seconds. */
   paused(): Promise<boolean>
+  /** True while no letter goes out: the hold above, or the email plan has no room for letters this month. */
+  lettersWait(): Promise<boolean>
   /** Read the flag afresh on the next call (after this process changed it). */
   forget(): void
 }
 
-export function createOutboundHold(deps: { env: Pick<Deps['env'], 'outboundPaused'>; store: () => Pick<Deps['store'], 'getOpsState'>; now?: () => number }): OutboundHold {
+export function createOutboundHold(deps: { env: Pick<Deps['env'], 'outboundPaused'> & Partial<Pick<Deps['env'], 'mailPlanPerMonth'>>; store: () => Pick<Deps['store'], 'getOpsState'> & Partial<Pick<Deps['store'], 'mailSent'>>; now?: () => number }): OutboundHold {
   const now = deps.now ?? Date.now
-  let cached: { on: boolean; at: number } | null = null
+  let cached: { on: boolean; full: boolean; at: number } | null = null
+  const read = async () => {
+    const t = now()
+    if (!cached || t - cached.at > 5_000) {
+      const { mailPlanPerMonth = 0 } = deps.env
+      const store = deps.store()
+      // The last tenth of the mail plan is for sign-in links: letters wait for next month, or for a bigger plan.
+      const full = mailPlanPerMonth > 0 && !!store.mailSent && !(await mailRoom({ env: { mailPlanPerMonth }, store: { mailSent: () => store.mailSent!() } })).letters
+      cached = { on: (await store.getOpsState(OUTBOUND_PAUSED_KEY))?.value.on === true, full, at: t }
+    }
+    return cached
+  }
   return {
-    async paused() {
+    paused: async () => deps.env.outboundPaused || (await read()).on,
+    async lettersWait() {
       if (deps.env.outboundPaused) return true
-      const t = now()
-      if (!cached || t - cached.at > 5_000) cached = { on: (await deps.store().getOpsState(OUTBOUND_PAUSED_KEY))?.value.on === true, at: t }
-      return cached.on
+      const { on, full } = await read()
+      return on || full
     },
     forget() {
       cached = null
@@ -103,7 +128,10 @@ export function holdLetters(mail: MailDriver, hold: OutboundHold, notifyDomain: 
   return {
     kind: mail.kind,
     async send(m) {
-      if (addressOf(m.from) !== notice && (await hold.paused())) throw new OutboundPausedError()
+      if (addressOf(m.from) !== notice) {
+        if (await hold.paused()) throw new OutboundPausedError()
+        if (await hold.lettersWait()) throw new LettersWaitError()
+      }
       return mail.send(m)
     },
     provisionMailbox: (hint) => mail.provisionMailbox(hint),
@@ -230,8 +258,8 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
     const why = refused.why === 'limit' ? "the plan's sending limit is reached" : 'the account may not send (not approved yet, blocked, or a wrong token)'
     add('mail_refused', 'The mail provider refuses to send our email', `Our email to other people is refused, last ${ago(refused.at, now)}: ${why}. Sign-in links do not arrive, so nobody new can come in. Raise the plan or fix the account at the provider. An email to you or to our own domains may still arrive. This clears by itself with the next email that goes out to anybody else.`)
   }
-  const plan = num(env.raw.MAIL_PLAN_PER_MONTH, 0, 0, 100_000_000)
-  if (plan > 0 && mailed.n >= plan * MAIL_PLAN_WARN) add('mail_plan', 'The email plan is nearly used up', `${mailed.n} of ${plan} emails (MAIL_PLAN_PER_MONTH) went out this month. At the limit the provider stops everything, sign-in links included. Raise the plan now.`)
+  const plan = env.mailPlanPerMonth
+  if (plan > 0 && mailed.n >= plan * MAIL_SHARE.updates) add('mail_plan', 'The email plan is nearly used up', `${mailed.n} of ${plan} emails (MAIL_PLAN_PER_MONTH) went out this month. Progress email to customers waits from here, and letters to brokers wait from ${Math.floor(plan * MAIL_SHARE.letters)}, so that sign-in links keep going out. At the limit the provider stops those too. Raise the plan now, and MAIL_PLAN_PER_MONTH with it.`)
 
   // ── mail webhooks: silence is the failure ──
   const beat = async (name: string) => {
@@ -291,6 +319,14 @@ export async function checkOps(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'outb
     add('listings_failed', 'People-search opt-outs need a look', `${parts.join('; ').replace(/^./, (c) => c.toUpperCase())}. Customers were told it is on our list. See which sites with: pnpm --filter @sepia/api removals. After a fix: pnpm --filter @sepia/api people-search retry <site id>`)
   }
 
+  // ── web sales: who sold them, and refunds that left the subscription running ──
+  const web = await webSales(deps)
+  if (web.closedAt !== null)
+    add('web_sale_not_managed', 'A web sale was not sold by Stripe, and the web sells nothing now', `${some(web.ordinary.length, 'subscription was', 'subscriptions were')} sold as an ordinary Stripe sale and not through Managed Payments, the newest ${since(web.ordinary.at(-1)?.at ?? null)}. The sales tax on ${web.ordinary.length === 1 ? 'it' : 'them'} is ours. Nobody can start a purchase on the web until this is put right; the phone stores are not concerned. See which with: pnpm --filter @sepia/api ops web-sales. Then docs/billing.md "Who sold it".`)
+  if (web.failingSince !== null && now - web.failingSince > HOUR) add('web_sales_unchecked', 'Web sales cannot be checked', `Stripe has not answered since ${ago(web.failingSince, now)}, so nobody sees whether a web sale was sold by Stripe or by us. Check STRIPE_CHECK_KEY: a restricted key with "Subscriptions: Read".`)
+  const refunds = await store.refundedStillRenewing(env.billingSandbox)
+  if (old(refunds, REFUND_RENEWS_ALERT_MS)) add('refund_still_renews', 'A refunded web plan still renews', `${some(refunds.n, 'plan was', 'plans were')} refunded in Stripe, and the subscription was not canceled: the card is charged again at the renewal, whatever plan the person has now. In Stripe, cancel the subscription of every refunded payment. This clears within a day.`)
+
   // ── the switch itself: easy to forget once the incident is over ──
   if (await deps.outbound.paused()) {
     const state = (await store.getOpsState(OUTBOUND_PAUSED_KEY))?.value
@@ -344,7 +380,7 @@ export async function runOpsCheck(deps: Pick<Deps, 'env' | 'store' | 'mail' | 'o
     // is signed in with OPERATOR_EMAIL and has notifications on).
     const told = (await store.getOpsState(OPERATOR_PUSH_KEY))?.value.at
     const login = typeof told === 'number' && now - told < repeatMs ? null : await store.loginByEmail(env.operatorEmail)
-    if (login && deps.push && (await deps.push.notifyOperator(login)).sent) await store.setOpsState(OPERATOR_PUSH_KEY, { at: now })
+    if (login && deps.push && (await deps.push.notify(login, { body: PUSH_TEXT.operator, channel: PUSH_CHANNEL })).sent) await store.setOpsState(OPERATOR_PUSH_KEY, { at: now })
     return { alerts, emailed: false }
   }
 }

@@ -1,11 +1,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Platform } from 'react-native'
 import { useQueryClient } from '@tanstack/react-query'
 import { mockAuth } from '../api/mock'
 import { setActiveProfile } from '../api/profile'
 import { config, needsSignIn } from '../lib/config'
+import { drafts } from '../lib/drafts'
+import { clearExports } from '../lib/files'
+import { unguessable } from '../lib/random'
 import { forgetPush, registerPushIfGranted } from '../lib/push'
+import { outbox } from '../lib/undo'
 import { clearAllOnboarding } from '../onboarding/state'
-import { authCallbackURL, authClient, clearLocalAuth } from './client'
+import { openPurchase } from '../billing/openPurchase'
+import { authCallbackURL, authClient, clearLocalAuth, dropStoredSession, signInWithKey } from './client'
 import { memory } from './memory'
 
 export interface SendLinkOptions {
@@ -19,7 +25,10 @@ export interface Session {
   email: string | null
   /** Has this device ever been signed in? undefined while reading. */
   hasAccount: boolean | undefined
-  sendMagicLink(email: string, opts?: SendLinkOptions): Promise<void>
+  /** `key`: no link was sent, because this is the store reviewers' demo address, which signs in with a key. */
+  sendMagicLink(email: string, opts?: SendLinkOptions): Promise<'link' | 'key'>
+  /** The demo account of the store reviewers (apps/api/src/review.ts). */
+  signInWithKey?(email: string, key: string): Promise<void>
   /** Present when Google sign-in is configured. */
   signInWithGoogle?(opts?: SendLinkOptions): Promise<void>
   /** Mock mode only: stands in for clicking the link in the email. */
@@ -64,7 +73,7 @@ function NoSignIn({ children }: { children: ReactNode }) {
       status: 'none',
       email: null,
       hasAccount: true,
-      sendMagicLink: async () => {},
+      sendMagicLink: async () => 'link',
       signOut: async () => {},
       forgetLocally: async () => {
         await forgetUser()
@@ -81,16 +90,25 @@ function NoSignIn({ children }: { children: ReactNode }) {
  * (a legal name and a city must not greet the next person who uses this browser).
  */
 async function forgetUser() {
+  drafts.clear()
   await setActiveProfile(null)
   await memory.setReturnTo(null)
   await memory.setCode(null)
   await clearAllOnboarding()
+  clearExports()
 }
 
 /** The account is gone: this device should greet the next person as new (/register, not /sign-in). */
 async function forgetAccount() {
   await forgetUser()
   await memory.forgetAccount()
+  await openPurchase.set(null)
+}
+
+/** Before anything reads the keychain on a new install: what an earlier install left there goes (lib/secure.ts). */
+export async function forgetEarlierInstall() {
+  await dropStoredSession()
+  await forgetAccount()
 }
 
 function MockSession({ children }: { children: ReactNode }) {
@@ -116,6 +134,7 @@ function MockSession({ children }: { children: ReactNode }) {
       sendMagicLink: async (_address, opts) => {
         await memory.setReturnTo(opts?.next ?? null)
         await new Promise((r) => setTimeout(r, 600))
+        return 'link'
       },
       signInWithGoogle: async (opts) => {
         await memory.setReturnTo(opts?.next ?? null)
@@ -123,6 +142,7 @@ function MockSession({ children }: { children: ReactNode }) {
       },
       completeMockSignIn,
       signOut: async () => {
+        await outbox.flush()
         await mockAuth.signOut()
         await forgetUser()
         setEmail(null)
@@ -159,10 +179,14 @@ function LiveSession({ children }: { children: ReactNode }) {
       hasAccount,
       sendMagicLink: async (address: string, opts) => {
         await memory.setReturnTo(opts?.next ?? null)
-        const callbackURL = authCallbackURL(opts?.next)
+        // Written down before it is asked for: the email can be there before the answer is.
+        const callbackURL = authCallbackURL(opts?.next, Platform.OS === 'web' ? undefined : await memory.askForLink(unguessable))
         const res = await authClient.signIn.magicLink({ email: address.trim(), callbackURL, newUserCallbackURL: callbackURL })
         if (res.error) throw new Error(res.error.message || 'Could not send the link. Try again.')
+        if ((res.data as { key?: boolean } | null)?.key === true) return 'key'
+        return 'link'
       },
+      signInWithKey,
       signInWithGoogle: config.google
         ? async (opts) => {
             await memory.setReturnTo(opts?.next ?? null)
@@ -171,6 +195,7 @@ function LiveSession({ children }: { children: ReactNode }) {
           }
         : undefined,
       signOut: async () => {
+        await outbox.flush()
         // While still signed in: this phone stops getting alerts for the account that is leaving it.
         await forgetPush()
         await authClient.signOut()

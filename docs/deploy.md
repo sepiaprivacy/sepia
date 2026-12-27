@@ -124,8 +124,10 @@ postmark_return_path_domains = ["mail.sepiaprivacy.com", "notify.sepiaprivacy.co
    Return-Path in Postmark until both are green.
 4. **Webhook secret:** `openssl rand -hex 24`. In Postmark, on the `broker-letters` stream → Webhooks → Add webhook:
    URL `https://api.sepiaprivacy.com/api/mail/postmark`, HTTP Auth username `postmark`, password the secret; events
-   **Bounce**, **Spam Complaint** and **Delivery** (leave Open and Click off). A webhook on `outbound` is optional: the
-   API acknowledges events it cannot match to a letter and changes nothing for them.
+   **Bounce**, **Spam Complaint** and **Delivery** (leave Open and Click off). Add a second webhook on `outbound` with the same
+   URL and password, for **Bounce** and **Spam Complaint**: only then does progress email stop for an address that bounces or
+   reports it as spam, and only then does the app say so. A stream made for updates (`POSTMARK_UPDATES_STREAM`) needs the same one.
+   An event that matches neither a letter nor a customer is acknowledged and changes nothing.
 5. **Server `.env`** (`/opt/sepia/.env`; never in the repo or OpenTofu). Keep `MAIL_DRIVER=ses` and the SES lines,
    and add:
    ```sh
@@ -167,16 +169,60 @@ dc ps                              # status and health
 dc logs -f --tail 100 api          # logs (rotated: 10 MB × 5 per container)
 dc exec -T api pnpm -s --filter @sepia/api ops status   # health check and the hold switch ("When something is wrong")
 ./deploy.sh                        # re-deploy the current release (e.g. after editing .env)
-./deploy.sh <older-commit-sha>     # roll back
+./deploy.sh <older-commit-sha>     # go back to an earlier release ("Releasing, and going back")
 dc exec postgres psql -U sepia # database shell
 docker stats --no-stream           # memory per container
 ```
 
-`./deploy.sh` pulls from GHCR. Packages are private by default: either make them public (GitHub → Packages →
-package settings) or `docker login ghcr.io` on the server with a personal access token that has `read:packages`
-before running it by hand.
+`./deploy.sh` pulls from GHCR. Packages are private by default, and the workflow logs the server out after each deploy, so by hand
+nothing can be pulled. For a release whose images are all on the server that does not matter: the script says so and goes on with
+those. The running release and the one before it are always there. For an older one `docker login ghcr.io` first, with a personal
+access token that has `read:packages`, or make the packages public (GitHub → Packages → package settings).
 
-Images are tagged with the commit SHA and `latest`; `release.env` on the server records which SHA is running.
+Images are tagged with the commit SHA and `latest`. `release.env` on the server records which SHA is running, and `previous.env`
+which ran before it: its images are never cleaned up, however old they are.
+
+## Releasing, and going back
+
+A push to `main` deploys by itself, so everything that must be true before a release has to be true before the merge.
+
+**Before the merge**
+
+1. Every workflow is green on the exact commit that is merged. `deploy.yml` runs `ci.yml` alone: what `checks`, `mobile`, `infra-check`
+   and `self-host-smoke` would have said is not asked again.
+2. Compare the server's `.env` with `deploy/production.env.example` of the new release. A line in `.env` wins over a new default in the
+   code. Change the file now and restart nothing: the deploy reads it. Keep a copy of the old one on the server.
+3. Repository variables that go into the site. When the terms or the privacy policy changed in substance, `PUBLIC_LEGAL_EFFECTIVE` is the
+   day of the release, and people who have an account are told first.
+4. The email plan has room: `ops status` prints how many went out this month.
+5. Take a backup and see it finish: `dc run --rm backup now`.
+6. For a release that changes letters or forms, hold them so that none is cut in half: `ops hold-letters on "release"`, and wait two
+   minutes. The hold is in the database and lasts through the deploy.
+7. Pick a time after the daily jobs (they run between 03:00 and 16:30 UTC). Merge with a merge commit, not a squash: one revert undoes it.
+
+**During it** Postgres keeps running. The site and the app are away for seconds, the API while the old one stops (up to 60 seconds) and the
+new one migrates and starts. Mail that arrives in between is delivered again. A release that is not healthy within 180 seconds is taken
+back by the script.
+
+**Right after it**: the workflow is green, `https://api.<domain>/api/health` says `"ok":true` and `"email":"ok"`, `dc ps` shows every
+container healthy, `ops status` has no new alert, `dc logs --since 15m api` has no errors. A browser that was signed in still is, and a
+new sign-in link arrives. Then `ops hold-letters off`: the turns that waited are queued again.
+
+**Go back**, when something is wrong that a setting cannot fix:
+
+```sh
+dc exec -T api pnpm -s --filter @sepia/api ops hold-letters on "rollback"
+cat previous.env                        # the release that ran before
+./deploy.sh <that sha>
+```
+
+If its images are gone, run that commit's deploy again on GitHub: `gh run rerun <run id>`, possible for 30 days. It tests, builds and
+deploys the old commit, the site and the compose file too. **The database stays as it is.** Migrations only add, and the older release runs
+on them. Never restore a backup for a rollback: it would lose letters and replies. Put back the lines of `.env` and the repository
+variables that belong to the old release, look as above, and let letters go.
+
+Then make `main` match what runs: `git revert -m 1 <merge commit>` in a pull request. Until that is merged, the next push to `main`
+brings the new release back. To release it later, revert the revert.
 
 ## Waitlist
 
@@ -244,7 +290,7 @@ does not start with the settings below, so it could not be rolled back to.
    setting that is missing or unsafe stops the API: `dc logs api` names it. Fix `.env` and run `./deploy.sh`.
 6. **Look:** `https://api.<domain>/api/waitlist/status` says `{"open":true,"plans":"code"}`. Sign up with an address that
    has no account. `ops status` still says ON HOLD.
-7. **Codes:** `dc exec -T api pnpm -s --filter @sepia/api codes create --plan sepia --uses 10 --days 90 --label friends`.
+7. **Codes:** `dc exec -T api pnpm -s --filter @sepia/api codes create --people 1 --uses 10 --days 90 --label friends`.
    It prints the code and a link, once ([billing.md](billing.md#access-codes)). **A code's days run while letters are
    held**: 90 days used during a 60-day hold leave 30 days of removal. Give enough days to cover the hold, or hand codes
    out when letters are about to start.
@@ -257,11 +303,43 @@ Then set `PUBLIC_LETTERS_HELD=false` and run the deploy workflow, so the site st
 people who have one sign in as before, and their plans and codes go on. Then `PUBLIC_WAITLIST=true` and the deploy
 workflow, so the site shows the waitlist again. To stop the codes too: `codes disable <code id>` for each.
 
-What the operator hears: the health check emails `OPERATOR_EMAIL` when four fifths of `MAIL_PLAN_PER_MONTH` are used and
+**Progress email** to customers is off until you turn it on: docs/customer-updates.md "Switching it on".
+
+What the operator hears: the health check emails `OPERATOR_EMAIL` when four fifths of `MAIL_PLAN_PER_MONTH` are used (from
+there progress email waits, and from nine tenths letters to brokers do, and only letters, so that sign-in links keep room) and
 when the provider refuses to send. In the second case that email may not arrive either (an account that is not approved
 yet can write to your own domains and to nobody else, and that does not clear the alert): `/api/health` then says
 `"email":"refused"`, so have your outside monitor alert when the answer does not contain `"email":"ok"`. A phone that is
 signed in to the app with `OPERATOR_EMAIL` is notified too (once there is a phone app).
+
+## The phone apps
+
+The iPhone and Android apps are built by EAS, not by this workflow (`apps/app/README.md` "Store builds"). They call the same API.
+Four things about them are set in `/opt/sepia/.env`. All may stay empty, and nothing breaks:
+
+| Setting | Read by | What it does |
+|---|---|---|
+| `APPLE_TEAM_ID` | caddy | The 10-character team id (developer.apple.com → Membership). Serves `/.well-known/apple-app-site-association` on the app host, so the installed iPhone app opens sign-in links and invites by itself |
+| `ANDROID_CERT_SHA256` | caddy | The SHA-256 fingerprint of the **app signing key** (Play Console → Test and release → App integrity → App signing), as `AA:BB:…`. Serves `/.well-known/assetlinks.json` |
+| `APP_MIN_VERSION_IOS`, `APP_MIN_VERSION_ANDROID` | api | The oldest version still answered, like `1.2.0`. An older app shows "Update the app to go on." |
+| `APP_STORE_URL`, `PLAY_STORE_URL` | api | Where its button leads |
+
+Then `docker compose --env-file .env --env-file release.env -f docker-compose.prod.yml up -d` (a changed value recreates the
+container). Check:
+
+```sh
+curl -i https://app.<domain>/.well-known/apple-app-site-association   # 200 and JSON with your team id; 404 while it is not set
+curl -i https://app.<domain>/.well-known/assetlinks.json
+```
+
+Do this **before** the first build people install: a phone reads the file when the app is installed and when it is updated,
+and [seldom in between](https://docs.expo.dev/linking/ios-universal-links/). Until it is set, links open in the browser, which offers the app.
+
+The app host in `apps/app/app.json` (`associatedDomains`, `intentFilters`) is `app.sepiaprivacy.com`. If you host this for other
+people, change it there, with the bundle id and package, and in `deploy/Caddyfile`.
+
+**Raising the minimum version** locks people out until they update. Do it only when an API change breaks an old app, after the
+new version has been in both stores for a while.
 
 ## Backups
 
@@ -411,6 +489,11 @@ with what woke it (new mail, a timer, an answer). `ops hold-letters off` queues 
 active customer. If the API cannot be reached, set `OUTBOUND_PAUSED=1` in `.env` and run `./deploy.sh`; when you
 take the line out again and redeploy, the health check queues the remembered turns within 10 minutes.
 
+**Letters also wait when the email plan is nearly used up** (nine tenths of `MAIL_PLAN_PER_MONTH`). That is not this switch: replies
+are still read, and web forms, opt-outs and confirmation links go on. `ops status` says WAITING, the health check says why, and the
+letters go out with the first daily run of the next month, or after you have raised the plan and the number (`./deploy.sh`). To send them at once after
+that, run `ops hold-letters off`: it wakes every active customer.
+
 What the switch cannot stop: a letter already handed to the mail provider, and a web form the browser was
 already filling when the switch was thrown (one form, a few minutes at most). Nothing new starts after it.
 
@@ -434,8 +517,38 @@ The instance has 2 GB RAM plus a 2 GB swap file. Limits in `docker-compose.prod.
 | backup | 128 MB | 0.5 | normal |
 
 If Chromium runs out of memory, only the browser container restarts and the form run is reported as failed; the
-API and Postgres keep running. When `docker stats` shows the browser at its limit often, it is time for a second
-instance (see [costs.md](costs.md#scaling)).
+API and Postgres keep running. When `docker stats` shows the browser at its limit often, it is time to
+[grow](#growing-past-one-server).
+
+## Growing past one server
+
+- The browser is the bottleneck, not mail or the database. The browser service runs 2 jobs at a time (`BROWSER_CONCURRENCY`), and scans run
+  one at a time across all customers. An idle customer is rows in Postgres.
+- Signs that it is time: forms or scans queue for more than a day, `docker stats` shows the browser at its memory limit often, or the
+  instance's CPU burst capacity runs out (Lightsail console, Metrics, CPU burst capacity).
+- Do not go below 2 GB or to a plan with IPv6 only: a smaller instance cannot hold Chromium, Postgres and the API together, and many
+  broker websites and some mail servers are IPv4 only.
+
+Each step changes configuration, never application code: the app talks to Postgres through `DATABASE_URL`, to the
+browser through `BROWSER_URL`, to mail through its drivers, to files through S3, and its jobs live in Postgres
+(pg-boss), so any number of API containers can share the work.
+
+1. **Bigger instance** (4 GB): run two Chromium workers. Lightsail cannot resize in place and
+   OpenTofu's `prevent_destroy` blocks a plan that would replace the server, so: take a snapshot (Lightsail
+   console), create a new instance from it on the larger plan, move the static IP to it, then update
+   `instance_bundle_id` and import or re-point the OpenTofu state. DNS does not change.
+2. **Managed Postgres** (Lightsail managed database, RDS or Neon): restore the latest backup into it
+   (`pg_restore`, [above](#restore-a-backup)), set `DATABASE_URL` in `.env`, remove the `postgres` and `backup` services from
+   the compose file (the provider backs up), `./deploy.sh`. Frees memory on the instance for Chromium.
+3. **Separate browser workers:** start a second Lightsail instance (bootstrap.sh, same `browser` image), run only
+   the browser service on it with port 8790 open to the first instance's **private** IP, and set
+   `BROWSER_URL=http://<private-ip>:8790` on the first instance and `BROWSER_ALLOWED_HOSTS=<private-ip>` on the worker
+   (the service refuses a request addressed to a name it does not know). For several workers, put them behind a small
+   Caddy `reverse_proxy` with multiple upstreams, or run `--scale browser=N` on a bigger box.
+4. **More API containers or instances:** set `RUN_MIGRATIONS=false` on all but one, and either run more replicas
+   behind Caddy on the same box or add instances behind a load balancer. pg-boss distributes jobs and timers
+   across them. Raise `SPEND_CAP_GLOBAL_DAY_USD` to match ([spend-limits.md](spend-limits.md#caps)).
+5. **Beyond Lightsail:** the same images run on ECS Fargate or any container host.
 
 ## Security notes
 

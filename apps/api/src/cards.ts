@@ -6,7 +6,6 @@
 // and one plain sentence per answer. Answers are applied by answers.ts (letters) and people-search.ts (listings).
 
 import { isPeopleSearchRef, linksIn, PS_REF_PREFIX } from '@sepia/agent'
-import { getSite } from '@sepia/broker-data/people-search'
 import { LISTING_ANSWERS, type MessageDetail, type MessageRow, type Task } from '@sepia/contracts'
 import { law, shortName, type JurisdictionId, type Request } from '@sepia/core'
 import type { StoredMessage } from '@sepia/db'
@@ -18,6 +17,7 @@ import { mayAct, withdrawn } from './authorization.ts'
 import { removalAccess } from './billing.ts'
 import { COMPLAINT_OPTIONS, SNOOZE_DAYS } from './complaints.ts'
 import { awaitsApproval, optOutsAwaitingApproval } from './people-search.ts'
+import { getSite } from './sites.ts'
 import type { Vars } from './tenancy.ts'
 import { BROKERS } from './views.ts'
 import type { Deps } from './wiring.ts'
@@ -89,7 +89,7 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
       out.link = !gone && httpsOnly(listing.listingUrl) ? { label: `Open the listing on ${name}`, url: listing.listingUrl } : null
       say({
         [LISTING_ANSWERS.yes]: ctx.mode === 'dry_run' ? `Sepia writes down what it would send to ${name}. In test mode nothing is submitted.` : ctx.missing === 'withdrawn' || ctx.missing === 'person' ? `This answer cannot be taken now. Sepia asks ${name} to remove a listing only ${WHEN[ctx.missing]}.` : ctx.missing ? `Sepia keeps your answer. It asks ${name} to remove this listing ${WHEN[ctx.missing]}.` : `Sepia asks ${name} to remove this listing and keeps proof.`,
-        [LISTING_ANSWERS.no]: 'Sepia leaves this listing alone and does not ask about it again.',
+        [LISTING_ANSWERS.no]: 'Sepia deletes this listing and its screenshot, and does not ask about it again.',
       })
       return out
     }
@@ -98,10 +98,10 @@ async function present(deps: Deps, profileId: string, task: Task, ctx: CardConte
     const optOut = site && site.optOutUrl !== 'unknown' ? httpsOnly(site.optOutUrl) : null
     if (task.kind === 'verify_email') {
       out.messageId = await ctx.latestInbound(`${PS_REF_PREFIX}${listing.id}`)
-      say({ [LISTING_ANSWERS.done]: `Sepia records that you confirmed the removal with ${name}. The next scan checks that the listing is gone.` })
+      say({ [LISTING_ANSWERS.done]: `Sepia records that you confirmed the removal with ${name}. A later scan checks whether the listing is gone.` })
     } else {
       out.link = optOut ? { label: `Open ${name}'s opt-out page`, url: optOut } : null
-      say({ [LISTING_ANSWERS.done]: `Sepia records that you sent ${name}'s opt-out yourself. The next scan checks that the listing is gone.` })
+      say({ [LISTING_ANSWERS.done]: `Sepia records that you sent ${name}'s opt-out yourself. A later scan checks whether the listing is gone.` })
     }
     return out
   }
@@ -225,8 +225,10 @@ export function cardRoutes(app: Hono<Vars>, deps: Deps) {
   })
 
   app.get('/api/messages/:id', async (c: Context<Vars>) => {
-    const profileId = c.get('profileId')
-    const m = await store.getMessage(profileId, c.req.param('id')!)
+    // A button in an email opens a message of the login's own, also while the app shows somebody they manage.
+    let profileId = c.get('profileId')
+    let m = await store.getMessage(profileId, c.req.param('id')!)
+    if (!m && c.get('userId') !== profileId) m = await store.getMessage((profileId = c.get('userId')), c.req.param('id')!)
     if (!m) return c.json({ error: 'not_found' }, 404)
     const detail: MessageDetail = { ...toRow(await requestsOf(profileId), m), text: m.text, links: linksIn({ text: m.text }).slice(0, 20) }
     return c.json(detail)

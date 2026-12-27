@@ -11,6 +11,7 @@ import { HTTPException } from 'hono/http-exception'
 import { accessCodeRoutes } from './access-codes.ts'
 import { accountRoutes } from './account.ts'
 import { billingRoutes, billingWebhookRoute } from './billing.ts'
+import { appVersionRoutes, pictureCache } from './app-version.ts'
 import { EXPO_DEV_ORIGINS } from './auth.ts'
 import { buildDevReply, handleInbound } from './inbound.ts'
 import { bodyLimits, tooMany, whenAgain } from './limits.ts'
@@ -30,10 +31,14 @@ import { AUDIT_ONLY_REFUSAL } from './audit-only.ts'
 import { answerStartsWork, applyRequestAnswer, applyTaskAnswer, workRefusal } from './answers.ts'
 import { complaintRoutes } from './complaints.ts'
 import { mailboxRoutes } from './mailbox.ts'
+import { progressRoutes, updatesPublicRoutes } from './progress.ts'
+import { isTimeZone } from './time-zone.ts'
+import { noticeMailEvent } from './notices.ts'
 import { advance, approveFirstLetters, letterPreview, OnboardingError } from './onboarding.ts'
 import { AuthorizationError, signAuthorization, startRefusal, STOPPED_BY_PERSON } from './authorization.ts'
 import { acceptsAnswer, cardContext, cardRoutes, presentTask } from './cards.ts'
 import { addEmail, profileRoutes, requireAuthorization, saveProfile } from './profile.ts'
+import { reviewAuthGuard, reviewGuard } from './review.ts'
 import { sharedViewRoutes } from './shared-view.ts'
 import { buildDashboard, buildMe, buildRequestDetail } from './views.ts'
 import { ensureLocalUser, LOCAL_USER_ID, type Deps } from './wiring.ts'
@@ -97,6 +102,13 @@ export function createApp(deps: Deps) {
     const path = c.req.path.startsWith('/api/emails/confirm') ? '/api/emails/confirm' : c.req.path.replace(/^(\/api\/household\/(?:members|invites)\/)(?!accept$)[^/]+/, '$1:profileId')
     log.info('http', { reqId, method: c.req.method, path, status: c.res.status, ms: Math.round(performance.now() - t0) })
   })
+  // Nothing the API says is kept by a browser or a phone, unless the route says how long. Without this an iPhone writes
+  // each answer, with the request's session cookie, to a plain file (Library/Caches/…/Cache.db) that no sign-out clears.
+  // https://developer.apple.com/documentation/foundation/urlcache, https://www.rfc-editor.org/rfc/rfc9111#section-5.2.2.5
+  app.use('/api/*', async (c, next) => {
+    await next()
+    if (!c.res.headers.has('cache-control')) c.header('cache-control', 'no-store')
+  })
   app.use('*', bodyLimits)
   const appCors = cors({
     origin: (origin) => (allowedOrigin(deps, origin) ? origin : null),
@@ -140,12 +152,16 @@ export function createApp(deps: Deps) {
     return c.json({ ok: db, mode: env.mode, db, time: Date.now(), ...email, ...(env.auditOnly ? { auditOnly: true } : env.mode === 'self' ? { mail: mailHealthView(deps.mailHealth) } : {}) }, db ? 200 : 503)
   })
 
+  appVersionRoutes(app, env)
+
   if (deps.auth) {
     const auth = deps.auth
     // A sign-in link is an email to an address the caller chose: limited per address and per network address.
     app.post('/api/auth/sign-in/magic-link', async (c, next) => {
       const body = (await c.req.raw.clone().json().catch(() => null)) as { email?: unknown } | null
       if (typeof body?.email !== 'string') return next()
+      // The store reviewers' demo account has a key, not a link (review.ts). No email goes out; the app asks for the key.
+      if (deps.review.isDemo(body.email)) return c.json({ status: true, key: true })
       const rate = deps.limits.signIn(body.email, clientIp(c))
       if (rate.ok) return next()
       log.warn('sign-in link rate limited', { reqId: c.get('reqId') })
@@ -158,6 +174,7 @@ export function createApp(deps: Deps) {
       if (session) await store.removeSessionPushTokens(session.session.id)
       return next()
     })
+    app.use('/api/auth/*', reviewAuthGuard(deps))
     app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw))
   }
 
@@ -234,6 +251,7 @@ export function createApp(deps: Deps) {
     for (const event of events) {
       if (isMarketingStream(deps, event.stream)) outcomes.push((await handleMarketingMailEvent(deps, event)).status)
       else if (event.type === 'subscription') outcomes.push('ignored')
+      else if (await noticeMailEvent(deps, event)) outcomes.push('recorded')
       else outcomes.push((await handleMailEvent(deps, event)).status)
     }
     return c.json({ ok: true, received: events.length, outcomes })
@@ -241,6 +259,7 @@ export function createApp(deps: Deps) {
 
   billingWebhookRoute(app, deps)
   marketingPublicRoutes(app, deps)
+  updatesPublicRoutes(app, deps)
   waitlistRoutes(app, deps, { originAllowed: waitlistOrigin, clientIp })
   sharedViewRoutes(app, deps)
 
@@ -262,6 +281,7 @@ export function createApp(deps: Deps) {
     c.set('sessionId', session.session.id)
     return next()
   })
+  app.use('/api/*', reviewGuard(deps))
   app.use('/api/*', profileScope(store))
   // Scans per login per day, over every profile it manages (cloud only, like the per-profile limit in people-search.ts).
   app.post('/api/people-search/scan', async (c, next) => {
@@ -283,11 +303,16 @@ export function createApp(deps: Deps) {
   marketingRoutes(app, deps, input)
   complaintRoutes(app, deps)
   mailboxRoutes(app, deps)
+  progressRoutes(app, deps)
 
   // Customer routes below act on c.get('profileId') only: the caller's own profile or a dependent they manage.
 
   app.get('/api/me', async (c) => {
     const profileId = c.get('profileId')
+    // The app says which time zone it is in, so email comes in the person's own morning. A query, not a header: an
+    // older API ignores it, and no browser has to ask first.
+    const tz = c.req.query('tz')
+    if (tz && isTimeZone(tz)) await store.setTimeZone(c.get('userId'), tz)
     await advance(deps, profileId)
     return c.json(await me(c))
   })
@@ -360,7 +385,7 @@ export function createApp(deps: Deps) {
     if (!run || run.ref !== c.req.param('ref') || !run.screenshotKey) return c.json({ error: 'not_found' }, 404)
     const png = await store.readFile(run.screenshotKey)
     if (!png) return c.json({ error: 'not_found' }, 404)
-    return c.body(new Uint8Array(png), 200, { 'content-type': 'image/png', 'cache-control': 'private, max-age=3600' })
+    return c.body(new Uint8Array(png), 200, { 'content-type': 'image/png', 'cache-control': pictureCache(c) })
   })
 
   app.post('/api/tasks/:id/resolve', async (c) => {

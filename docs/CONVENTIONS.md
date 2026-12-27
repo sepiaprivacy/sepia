@@ -33,13 +33,15 @@ that need it.
 | `MAIL_OUTBOUND_DRIVER` | mail | `postmark` sends through Postmark while `MAIL_DRIVER` keeps receiving. Empty: `MAIL_DRIVER` sends too |
 | `POSTMARK_SERVER_TOKEN`, `POSTMARK_NOTIFY_SERVER_TOKEN` | mail (cloud) | Postmark server token; optional second server for customer email (defaults to the first) |
 | `POSTMARK_LETTERS_STREAM`, `POSTMARK_NOTIFY_STREAM` | mail (cloud) | Transactional stream ids: `broker-letters` (MAIL_DOMAIN), `outbound` (NOTIFY_DOMAIN) |
+| `POSTMARK_UPDATES_STREAM` | mail (cloud) | Optional transactional stream for progress email (NOTIFY_DOMAIN), apart from sign-in links. Empty: the notify stream. Never the letters stream. docs/customer-updates.md |
 | `POSTMARK_WEBHOOK_SECRET` | api, mail (cloud) | Basic auth password Postmark sends to `POST /api/mail/postmark` (24+ characters; required in cloud with Postmark) |
 | `MAIL_REDIRECT_TO` | mail, api | Staging safety: every outbound email goes here instead. With `MODE=cloud` sign-in links never do, and the API refuses to start with it and `WAITLIST_MODE=off`: sign-in links of new people would go to one address. To open sign-ups with no letter going out, use `OUTBOUND_PAUSED` |
-| `MAIL_PLAN_PER_MONTH` | api | Emails the provider's plan includes per calendar month (UTC). From four fifths of it the health check warns the operator. Empty: no early warning. A provider that refuses to send is always reported (`apps/api/src/mail-watch.ts`) |
+| `MAIL_PLAN_PER_MONTH` | api | Emails the provider's plan includes per calendar month (UTC). From four fifths of it the health check warns the operator and progress email waits; from nine tenths letters to brokers wait, and letters alone: replies are read, forms and opt-outs go on. The last tenth is for sign-in links, security and plan email. Empty: no early warning and no room kept. A provider that refuses to send is always reported (`apps/api/src/mail-watch.ts`) |
+| `CUSTOMER_UPDATES`, `UPDATES_ALLOW` | api | Progress email to customers, `on` or `off` (docs/customer-updates.md). Off: only what needs the person is written, and the app says so and offers no pace (`Me.notifications.updates`). Default on in dev and self, off in cloud. `UPDATES_ALLOW`: addresses or domains that get it while it is off |
 | `POSTMARK_BROADCAST_STREAM` | api, mail (cloud) | Postmark Broadcast stream for opt-in marketing email: `product-updates`. Must differ from the letters and notify streams. docs/marketing.md |
 | `MARKETING_DOMAIN`, `MARKETING_FROM` | api, mail | Marketing sending domain and From: `news.sepiaprivacy.com`, `Sepia Privacy <updates@news.sepiaprivacy.com>`. Must differ from `MAIL_DOMAIN` and `NOTIFY_DOMAIN` |
 | `COMPANY_POSTAL_ADDRESS` | api | Legal name and postal address in every marketing email (CAN-SPAM). Empty: marketing email refuses to send, and the hosted service cannot open sign-ups |
-| `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("Your audit found N listings"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
+| `MARKETING_AUTOMATIONS` | api | `on`: the hourly lifecycle email ("After your audit"). Default off; needs `COMPANY_POSTAL_ADDRESS` |
 | `MARKETING_BETA_FREE_SEGMENT` | api | Testing only. `1`: while `BILLING_MODE=beta`, accounts without a bought plan count as free for the `free_not_upgraded` segment |
 | `OPENROUTER_API_KEY` | agent, browser | Not needed with `MODEL_BASE_URL` |
 | `MODEL_BASE_URL`, `MODEL_API_KEY` | agent, browser | Any OpenAI-compatible server instead of OpenRouter, e.g. Ollama at `http://localhost:11434/v1` (`packages/agent/src/endpoint.ts`). The OpenRouter key is never sent there. Costs are reported as 0 |
@@ -78,17 +80,20 @@ that need it.
 | `PEOPLE_SEARCH_MODE` | api, agent | `approve` (the customer confirms "that's me", then Sepia submits the opt-out) \| `dry_run` (search and screenshot, never submit). Unset: `approve` when `MODE=cloud`, `dry_run` in `dev` and `self`. A value that is not recognised is `dry_run`. `auto` (sure matches removed without asking) is never a default: here it reads as `approve`, and the operator sets it for one profile with `pnpm --filter @sepia/api people-search mode <email> auto` |
 | `PEOPLE_SEARCH_EXTRA_SEARCHES` | api | Searches per site beyond the first, for the other names and past cities the person listed (default 3, 0 = off). Plain code only: they never call the model |
 | `PEOPLE_SEARCH_EXTRA_AI_SEARCHES` | api | The same on sites only the model can read (default 0, at most 2). Each is a paid model run on every scan, and no per-profile cap covers searches yet |
-| `PEOPLE_SEARCH_NAMES_PER_YEAR` | api | Different names one account may have searched in a year: its own, its dependents', and every "other name" listed on those profiles (default 6). An other name must also share the first name or the surname of the legal name. Not applied in `self` |
+| `PEOPLE_SEARCH_NAMES_PER_YEAR` | api | Different names one account may have searched in a year: its own, its dependents', and every "other name" listed on those profiles (default 7). An other name must also share the first name or the surname of the legal name. Not applied in `self` |
 | `PEOPLE_SEARCH_CONCURRENCY` | api | Sites searched at once per scan (default 2, max 4) |
 | `PEOPLE_SEARCH_RETRY_DELAY_MS` | api | Pause before re-trying a failed site search on the stronger model (default 30000) |
 | `LISTING_RESEARCH_MAX_COST_USD` | api | Model spend per scan for telling people with the same name apart (default 0.01; 0 = off). The agent opens unclear listings and reports facts; code checks each fact is on the page and decides. Never in the free audit. What a scan spent is stored on the scan (`people_search_scans.cost_micros`) |
-| `FAMILY_BETA` | api | `1` gives new households 4 seats (Family) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
+| `FAMILY_BETA` | api | `1` gives new households as many seats as a plan can have (5) while `BILLING_MODE=beta`. On by default in dev, off in cloud and self |
 | `BILLING_MODE` | api | `beta` (default: every account behaves as paid, nothing charged) \| `live` (plans enforced: free accounts get the audit, not removal). Live without the RevenueCat keys: nobody can buy a plan, and an access code gives one. docs/billing.md |
 | `REVENUECAT_SECRET_KEY` | api | Secret. RevenueCat secret API key (v1) for the REST reconcile. In cloud with `BILLING_MODE=live`: set it together with the next one, or neither (no store yet) |
 | `REVENUECAT_WEBHOOK_AUTH` | api | Secret. Exact `Authorization` header RevenueCat sends to `POST /api/billing/revenuecat`. Unset: the route is 404 |
+| `STRIPE_PRODUCTS` | api | Stripe's product or price ids of the yearly plans and their number of people: `prod_abc=1,prod_def=2`. Refused at startup when malformed. docs/billing.md "Stripe" |
+| `STRIPE_CHECK_KEY` | api | Secret. Restricted Stripe key (`rk_live_…`) with only "Subscriptions: Read". The health check sees with it whether each web sale was a Managed Payments sale; one that was not closes the web's checkout. In cloud without it the web sells nothing. A full key is refused, and a sandbox key while `BILLING_SANDBOX` is off. docs/billing.md "Who sold it" |
 | `BILLING_SANDBOX` | api | `on`: test purchases (a store's sandbox) count as a plan. Default `off` in cloud, `on` in dev and self. docs/billing.md "Test purchases" |
-| `BILLING_SANDBOX_ALLOW` | api | Emails or domains whose test purchases count while `BILLING_SANDBOX` is off: the App Review demo account, the team |
-| `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider |
+| `BILLING_SANDBOX_ALLOW` | api | Emails or domains whose test purchases count while `BILLING_SANDBOX` is off: the team, testers. The store reviewers' demo account needs no entry |
+| `EXPO_PUBLIC_REVENUECAT_IOS_KEY` / `_ANDROID_KEY` / `_WEB_KEY` | app | Public RevenueCat SDK keys per platform. Unset: that platform stays on the beta provider. The web key is the Stripe app's (`strp_…`); a build with a sandbox key (`strp_sb_…`) stops |
+| `EXPO_PUBLIC_REVENUECAT_WEB_SANDBOX` | app (web build) | `1`, for a staging build only: a Stripe sandbox key is allowed |
 | `WAITLIST_MODE` | api | `on` (default in cloud): no new accounts, `POST /api/waitlist` collects emails \| `off` (default in dev and self): sign-ups open. In cloud, `off` is refused at startup until `COMPANY_POSTAL_ADDRESS` is set, and with `BILLING_MODE=beta`, `MAIL_REDIRECT_TO` or `PEOPLE_SEARCH_AI=on`. docs/deploy.md "Open sign-ups" |
 | `WAITLIST_ALLOW` | api | Emails or domains (comma-separated) that may still create an account while `WAITLIST_MODE=on`: the team and testers |
 | `ALLOW_OPEN_BETA` | api | `1`: let the hosted API start with `WAITLIST_MODE=off` and `BILLING_MODE=beta`. Without it that pair is refused: every new account would get the paid service free |
@@ -98,14 +103,23 @@ that need it.
 | `PUBLIC_LETTERS_HELD` | site (build) | `true` while the operator holds all letters: the site says that letters have not started yet, wherever it says how fast they go. Set and cleared by hand with the hold (docs/deploy.md "Open sign-ups") |
 | `PUBLIC_API_URL` | site (build) | API the waitlist form posts to (default `https://api.sepiaprivacy.com`; `http://localhost:8787` in `astro dev`) |
 | `PUBLIC_LEGAL_ENTITY`, `PUBLIC_LEGAL_ADDRESS`, `PUBLIC_LEGAL_EFFECTIVE` | site (build) | The legal entity that runs the hosted service, its postal address (one line) and the day the terms and privacy policy take effect (`YYYY-MM-DD`). Never committed. Empty while `PUBLIC_WAITLIST=true`: the pages say they are not in force yet. With `PUBLIC_WAITLIST=false` the build fails unless all three are set |
+| `APP_MIN_VERSION_IOS`, `APP_MIN_VERSION_ANDROID` | api | The oldest app version the API answers, like `1.2.0` (empty: any). Compared with the `x-sepia-app` header the phone apps send; below it every route answers 426 `app_outdated`. Anything that is not a version is refused at startup. `apps/api/src/app-version.ts` |
+| `APP_STORE_URL`, `PLAY_STORE_URL` | api | The app's page in each store, behind its "update" button |
+| `REVIEW_EMAIL`, `REVIEW_KEY` | api | Secret (the key). The store reviewers' demo account: this address signs in with this key instead of a link, into one account of made-up data that can send nothing and spend nothing (`apps/api/src/review.ts`). Both or neither; the key must come from `pnpm --filter @sepia/api review key`. Refused in self mode. Empty, the default: off, and the account is deleted at the next start. docs/mobile-release.md "Reviewer access" |
+| `STORE_CONTACT_FIRST_NAME`, `_LAST_NAME`, `_PHONE`, `_EMAIL` | app (`eas metadata:push`) | Who App Review may call. Read only on the computer that pushes the listing, never committed. `apps/app/store/store.config.js` |
+| `EXPO_PUBLIC_AUTH_GOOGLE` | app (web build) | `1`: "Continue with Google". Web only: `app.config.js` refuses it in a store build |
+| `APPLE_TEAM_ID`, `ANDROID_CERT_SHA256` | caddy | Which apps may open the app host's links by themselves. Empty or malformed: those two files are 404. docs/deploy.md "The phone apps" |
+| `EAS_PROJECT_ID` | app (build) | The Expo project. Without it the app builds, and alerts are not offered. `apps/app/app.config.js` |
+| `GOOGLE_SERVICES_JSON` | app (Android build) | Path of Firebase's settings file, which alerts on Android need. Without it Android offers no alerts. `apps/app/app.config.js` |
 | `EXPO_PUBLIC_WAITLIST` | app | `true`: /register shows the waitlist without asking the API (otherwise `GET /api/waitlist/status` decides) |
 | `LETTERS_PER_DAY` | agent | First letters per customer per day (default 20) |
-| `REREQUEST_AFTER_DAYS` | agent | Ask a broker again this many days after it confirmed deletion or its request closed unanswered. `0` (default) is off; `365` is the yearly renewed request. By code, from the fixed `rerequest` letter, counted against `LETTERS_PER_DAY`: one renewed request per broker per period, and one left unanswered is chased like the first (a reminder, and a final notice where a law binds). docs/costs.md |
+| `REREQUEST_AFTER_DAYS` | agent | Ask a broker again this many days after it confirmed deletion or its request closed unanswered. `0` (default) is off; `365` is the yearly renewed request. By code, from the fixed `rerequest` letter, counted against `LETTERS_PER_DAY`: one renewed request per broker per period, and one left unanswered is chased like the first (a reminder, and a final notice where a law binds). docs/spend-limits.md |
 | `FORMS_PER_DAY` | agent | Broker web forms tried per customer per day, first contacts and retries together (default 5). A failed form is tried again after 1, 3 and 7 days. Then, where the broker takes email and has the request, the request goes on by letter; otherwise it goes to the operator's list (`pnpm --filter @sepia/api removals stuck`). "No form here" and "wants something we do not give" stop after two rounds. Our own outages are not counted: they are tried again after 15 minutes, 1 hour, 4 hours and then once a day (a browser service that was only full: an hour at most), and meanwhile no other browser job starts for that customer |
-| `SPEND_CAP_MONTH_USD` / `SPEND_CAP_YEAR_USD` | agent, api | Model dollars per profile in any 30 days / 365 days (default 3 / 25; 0 = off). Over a cap no model call or browser run starts for that profile; letters and deadlines continue. docs/costs.md "Caps" |
-| `SPEND_CAP_SCAN_SHARE` | agent, api | The part of the month's and the year's cap that people-search scans may use (default 0.5; 0 to 1). The rest is only for reading replies, web forms and opt-outs, so one scan cannot use the whole month. docs/costs.md "Scans have a share" |
+| `SPEND_CAP_MONTH_USD` / `SPEND_CAP_YEAR_USD` | agent, api | Model dollars per profile in any 30 days / 365 days (default 15 / 60; 0 = off). Over a cap no model call or browser run starts for that profile; letters and deadlines continue. docs/spend-limits.md "Caps" |
+| `SPEND_CAP_ADDED_MONTH_USD` / `SPEND_CAP_ADDED_YEAR_USD` | agent, api | What each person added to a plan adds, in any 30 days / 365 days, to the limit on model dollars that the plan's people share (default 15 / 50). That limit is the two caps above for the first person and these for each one more. Each person's own two caps hold inside it, and half of an equal share is kept for each. Never applies to a plan for one person or with `MODE=self`. docs/spend-limits.md "People on one plan share one limit" |
+| `SPEND_CAP_SCAN_SHARE` | agent, api | The most of every cap (a person's, a plan's and the service's day) that people-search scans may use (default 0.3; 0 to 1). The rest is only for reading replies, web forms, opt-outs and confirmation links. A site searched before also waits for the money that removal work needs. docs/spend-limits.md "Removal goes before searching" |
 | `SPEND_CAP_GLOBAL_DAY_USD` | agent, api | Model dollars for every profile together per UTC day (default 20; 0 = off). Over it all AI work waits for tomorrow and the API logs an error |
-| `BROWSER_STEP_COST_USD` | api | Dollars assumed per model step for a browser run that reports no cost (default 0.01). Those ledger rows are marked `estimated` |
+| `BROWSER_STEP_COST_USD` | api | Dollars counted per model step for a browser run that reports no cost (default 0.01). Those ledger rows are marked `estimated` |
 | `AGENT_MAX_COST_USD` / `AGENT_EARLY_STOPS_PER_DAY` | agent | Model dollars for one agent turn (default 0.25); turns cut short in 24 hours before retries wait for the daily check (default 4) |
 | `PEOPLE_SEARCH_AI` | api | Who gets model-driven scans: `paid` (default: a bought plan, also during the beta, or self-hosted with a key), `on`, `off`. Everyone else gets the free audit: plain code on the sites marked `plainSearch`, no model calls. So does every scan with `AUDIT_ONLY`, or while the browser service has no model |
 | `NAME_CHANGES_PER_90_DAYS` | api | How often a profile's legal name may be changed in 90 days (default 2). Stops an account being used to look up one name after another |
@@ -117,14 +131,16 @@ that need it.
 - `@sepia/mail`: `export function createMailDriver(env: NodeJS.ProcessEnv): MailDriver`
 - `@sepia/agent`: `export function applyTransition(ctx, transition)` (sends a transition's letters first and saves the
   request only when they have gone)
-- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean>; plan?: (profileId: string) => Promise<{ removal: boolean; period: 'monthly' | 'yearly' | null }>; held?: () => Promise<boolean>; log?: { error(msg: string, fields?: Record<string, unknown>): void } }): AgentRunner`
+- `@sepia/agent`: `export function createAgentRunner(deps: { store: Store; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal?: (profileId: string) => Promise<boolean>; plan?: (profileId: string) => Promise<{ removal: boolean; period: 'monthly' | 'yearly' | null }>; held?: () => Promise<boolean>; lettersWait?: () => Promise<boolean>; log?: { error(msg: string, fields?: Record<string, unknown>): void } }): AgentRunner`
   (`removal`: the API's billing check; without a plan every tool that sends refuses and replies are only filed.
   `plan`: the same with how the plan is paid; it wins when both are given. Only yearly plans are sold. A monthly
   period that arrives anyway works at a slower pace: docs/billing.md "Monthly plans are not sold"
-  `held`: the operator's hold on outgoing work, asked before every step.
+  `held`: the operator's hold on outgoing work, asked before every step. `lettersWait`: letters alone wait (the email plan).
   `log`: where an error that must not stop a turn is reported, such as a spend-ledger write that failed.)
-  and `export function checkBudget(store, caps, profileId, now)` (the spend caps, docs/costs.md) and
-  `checkScanBudget(...)` (the same, with the scans' share of each cap)
+  and `export function checkBudget(store, caps, profileId, now)` (the spend caps, docs/spend-limits.md) and
+  `checkScanBudget(...)` (the same for a search, with the scans' share of each cap, and what `removalWaitingUsd` sets aside when
+  the site was searched before). Both take the household that shares a limit (`apps/api/src/billing.ts` `sharedLimitOf`; the
+  runner asks its dep `shared`)
   and `export function createBrowserClient(env: NodeJS.ProcessEnv): BrowserClient`
   and `export function applyEffects(...)` (deterministic executor of `core` transition effects)
 - `@sepia/db`: `export function createDb(url: string)`, `export function createStore(db): Store`, `export { schema }`
@@ -140,19 +156,29 @@ that need it.
 - `@sepia/mail`: `export function createMarketingSender(env, deps?): MarketingSender` (opt-in product email on its own
   Postmark broadcast stream and domain; refuses the letters' or notify streams and domains)
 - `apps/api`: `pnpm --filter @sepia/api waitlist count|list [n]|export <file.csv>|invite <n>|remove <email>` (operator only)
-- `apps/api`: `pnpm --filter @sepia/api codes create --plan sepia|family --uses N --days D [--label TEXT] [--code WORD] [--until DAY] | list | disable <code id> | revoke <code id>`
+- `apps/api`: `pnpm --filter @sepia/api codes create --people N --uses N --days D [--label TEXT] [--code WORD] [--until DAY] | list | disable <code id> | revoke <code id>`
   (operator only: access codes, docs/billing.md "Access codes")
-- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing|clear-stop <profile id>`
+- `apps/api`: `pnpm --filter @sepia/api ops status|check|hold-letters on [reason]|hold-letters off|retention|tombstones|redo-deletions <file>|encrypt-existing|web-sales [open]|clear-stop <profile id>`
   (operator only, docs/deploy.md "When something is wrong" and "Restore a backup")
+- `apps/api`: `pnpm --filter @sepia/api store-check` (operator only: reads the RevenueCat project and asks our webhook, docs/billing.md
+  "The way to live"); `pnpm --filter @sepia/api local-stack --store` (a stand-in for RevenueCat, apps/app/storekit/README.md)
+- `apps/api`: `pnpm --filter @sepia/api review key|status|reset` (operator only: the store reviewers' demo account)
 - `deploy/backup`: `backup.sh`, `restore.sh <s3://… | file>`, `restore-drill.sh`; `scripts/restore-drill.sh` runs the drill locally,
   `scripts/check-compose.sh` checks the compose files keep secrets from the browser
-- `apps/api`: customer email about their own account (`src/notices.ts`: needs-you, first deletion, weekly summary, new
-  sign-in, export downloaded) goes from `NOTIFY_DOMAIN` through the same `MailDriver`; a daily `account-tick` job sends
-  the summaries, deletes dependents removed 30 days ago and sweeps rows left under deleted profiles
+- `apps/api`: `pnpm --filter @sepia/api updates preview <email|id> [--at TIME] | render <email|id> <folder> | samples <folder>|--mailpit | status`
+  (operator only, a dry run: what one account would get now and why not, every message its numbers can fill, every
+  email there is with made-up numbers and people; docs/customer-updates.md)
+- `apps/api`: email to customers. Updates about the work (`src/notices.ts` decides, `notice-facts.ts` counts,
+  `notice-words.ts` writes, `notice-email.ts` lays out, `notice-picture.ts` draws; job `updates-tick`, every 10 minutes) and account email (signing in,
+  security, plans: words in `account-words.ts`, `accountMail` in `notice-email.ts`) go from `NOTIFY_DOMAIN` through the same `MailDriver`. Only these may
+  carry HTML: a letter to a broker is plain text, and the drivers refuse anything else. The daily `account-tick` job
+  deletes dependents removed 30 days ago and sweeps rows left under deleted profiles
 - `apps/app`: Expo (expo-router) for iOS, Android and web; `pnpm --filter @sepia/app web` / `ios` / `android`; `expo export -p web` builds the static web app
 
 ## Rules
 
+- This repository is public. What the hosted service costs to run, earns or plans stays out of it: files, comments, tests, commit
+  messages and pull requests. Defaults here are for whoever runs Sepia themselves.
 - TypeScript strict, ESM, Node 22, pnpm 10. Exact dependency versions, each published at least two weeks ago.
 - `packages/core` (law table, letters, state machine), the data in `packages/broker-data` and `packages/contracts`
   are what everything else relies on. Change them in a pull request of their own, with a source for every changed
@@ -175,3 +201,21 @@ that need it.
   `example.org` and made-up people, and never call a real broker, mail provider or model provider.
 - Every environment variable the code reads is in `.env.example` with a one-line explanation.
 - Commit messages say what changed and why, in plain words.
+
+## The look of customer email
+
+Email is part of the brand from the first one, the sign-in link included. Somebody who came from sepiaprivacy.com must know at a
+glance that it is the same company. Read the site before drawing anything: `apps/site/src/pages/index.astro`, its components and
+styles, and the tokens in `packages/brand`. What makes it Sepia:
+
+- **Ink against paper.** A hard edge between the near-black ink field and the warm paper field, never a pale card floating on grey.
+- **Type is the picture.** Records, request numbers, dates and legal phrases set in the mono face are the artwork: the globe of records,
+  the wall of legal text, letters that break into pixels. In email that is a still drawing made from the same material, sent inside the
+  message (never loaded from a server), with real text beside it, so the email is complete without it.
+- **A large, short, centered headline in two tones**, ink and grey: "Disappear. Let Sepia do the paperwork."
+- **Few things, a lot of room.** One idea, one proof, one button in the site's button style. Mono capitals only for buttons and data.
+- **The line logo**, never the drawn mascot. No small label above a headline, no colored dots in buttons, no stock icons, no emoji.
+- **The art shows progress.** Records in the drawing are struck out or gone in the same share as the person's own numbers, so the picture
+  of month three is not the picture of day one. It must never show more than the data does, and never a real person's details.
+
+Every email follows this: sign-in, confirmation, invitations, security and billing too, not only the progress ones.

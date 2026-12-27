@@ -1,18 +1,19 @@
 import { useEffect, useState } from 'react'
 import { router, useLocalSearchParams } from 'expo-router'
-import { acceptCallbackCookie } from '../../src/auth/client'
 import { AuthShell } from '../../src/auth/AuthShell'
 import { isSafePath, memory } from '../../src/auth/memory'
 import { useSession } from '../../src/auth/session'
 import { Button, Loading } from '../../src/components/ui'
+import { OnPaper } from '../../src/ink/Frame'
 
 /**
- * Where the magic link (or Google) lands. On phones the API redirects to sepiaprivacy://auth/callback?cookie=… (Better
- * Auth's expo plugin); on web the browser already holds the session cookie. Then continue to `?next=` (e.g. an
- * invite), or the gate, which starts onboarding or opens the dashboard.
+ * Where a sign-in that began in this browser lands (a link, or Google): it already holds the session cookie. Then on
+ * to `?next=` (e.g. an invite), or the gate, which starts onboarding or opens the dashboard. In the phone app a link
+ * opens /auth/open instead, and Google returns inside the app. A session is never taken from an address: anybody can
+ * write a link, and one with a session in it would put this phone into the account of whoever wrote it.
  */
 export default function AuthCallback() {
-  const params = useLocalSearchParams<{ cookie?: string; error?: string; next?: string }>()
+  const params = useLocalSearchParams<{ error?: string; next?: string }>()
   const session = useSession()
   // too_many_signups: the API's limit on new accounts from one network address in a day (apps/api/src/auth.ts). The
   // link itself was fine, so asking for another would only fail the same way.
@@ -20,10 +21,6 @@ export default function AuthCallback() {
   const [failed, setFailed] = useState<string | null>(
     tooMany ? 'Try again tomorrow, or on another network.' : params.error ? 'That sign-in link has expired or was already used.' : null,
   )
-
-  useEffect(() => {
-    if (params.cookie) void acceptCallbackCookie(params.cookie).catch(() => setFailed('Could not finish signing in.'))
-  }, [params.cookie])
 
   useEffect(() => {
     if (session.status !== 'signedIn' && session.status !== 'none') return
@@ -43,10 +40,12 @@ export default function AuthCallback() {
 
   if (failed) {
     return (
-      <AuthShell shape="ring" title={tooMany ? 'Too many new accounts from this network today.' : 'You are not signed in yet.'} lead={failed}>
-        <Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => router.replace('/sign-in')} style={{ alignSelf: 'flex-start' }} />
-      </AuthShell>
+      <AuthShell scene={tooMany ? { kind: 'globe' } : undefined} shape="torn" title={tooMany ? 'Too many new accounts' : 'You are not'} quiet={tooMany ? 'from this network today.' : 'signed in yet.'} lead={failed} footer={<Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => router.replace('/sign-in')} />} />
     )
   }
-  return <Loading label="Signing you in" />
+  return (
+    <OnPaper>
+      <Loading label="Signing you in" />
+    </OnPaper>
+  )
 }

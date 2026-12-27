@@ -1,0 +1,9 @@
+{
+  "android.permission.INTERNET": "Talks to the Sepia API.",
+  "android.permission.ACCESS_NETWORK_STATE": "Knows when the connection is gone and back (expo-network), so a page can say so and load again.",
+  "android.permission.POST_NOTIFICATIONS": "Alerts. Android 13 and newer ask the person, and only after they turned alerts on.",
+  "android.permission.WAKE_LOCK": "Firebase Messaging: finishes showing an alert that arrives while the phone sleeps.",
+  "com.google.android.c2dm.permission.RECEIVE": "Firebase Messaging: receives alerts. The app's own copy of Google's messages, nobody else's.",
+  "com.android.vending.BILLING": "Buying a plan through Google Play.",
+  "com.sepiaprivacy.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION": "Made by AndroidX and held by this app alone: keeps other apps from sending messages to its internal receivers."
+}

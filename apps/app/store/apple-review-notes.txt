@@ -1,0 +1,33 @@
+WHAT THE APP DOES
+Sepia Privacy helps a person get their own data deleted by data brokers. With a free account it searches people-search sites for that person and shows what it finds. With a plan, and after the person signs an authorization in the app, it also sends deletion requests in their name and handles the answers.
+
+HOW TO SIGN IN
+The app has no passwords: people get a link by email. You cannot open our email, so there is a demo account.
+1. Tap "Sign in" and enter the user name above as the email. Tap "Email me a sign-in link".
+2. The next page asks for a demo key instead of sending an email. Enter the password above. Capitals and hyphens do not matter.
+The demo account is reached with this address and key only. Its people, companies, letters and replies are made up, and it can send nothing to anyone. Changes that would do that are refused with a message that says so. You can also create an ordinary account with any email address you can open: the audit is free.
+
+WHAT TO TRY
+- Home: the totals, and two questions that need an answer. Open one to see the choices and what each does.
+- Requests: open a company to read the letter, the reply and the dates.
+- Home, People-search scan: listings found, with screenshots, and one that asks "Is this you?".
+- Settings: pause the agent, the signed authorization, Your data (export, delete the account), People (a child managed by the account holder), alerts.
+- Your plan: one plan, sold as five yearly subscriptions, one for each number of people from 1 to 5. "Add a person" and "One less" choose between them. Restore and the link to manage them are there too. The demo account has the plan for 3 people free until a date, so everything is on. You can still buy any of the five in the sandbox: Your plan then shows the free plan and, below its date, the one you bought.
+- Delete the account: Settings, Your data, Delete my account. It is really deleted. Signing in again makes a new demo account.
+
+CONSENT AND OTHER PEOPLE'S DATA (5.1.1, 5.1.2)
+- A person may search only for themselves and for people they are allowed to act for: their child, or an adult who asked them to. They confirm this in writing. The number of names per account is limited, and it is not a tool for looking people up.
+- A search can return namesakes. We show them only to ask "Is this you?". "Not me" deletes the listing and its screenshot at once, and it is not asked about again.
+- Each form says under the field what a detail is used for and who receives it. The authorization page says that brokers, people-search sites and AI model providers receive details, which ones, and asks for agreement before anything is sent.
+- The app asks for no contacts, photos, location or advertising identifier. It sends a notification token only if alerts are turned on.
+
+ABOUT "TRACKING"
+We answered No. The app has no analytics library and no advertising. RevenueCat shows us totals of purchases. Sepia does write to data brokers, because the person asks us in writing to have the brokers delete them. The brokers get the details needed to find that person's record, as a legal request to delete it, and for nothing else.
+
+SUBSCRIPTIONS (3.1)
+Removal needs one of five yearly auto-renewable subscriptions in one group, the same service for 1 to 5 people, sold only through In-App Purchase in this app. A plan bought on our website also works here (3.1.3(b)). The app has no link to buy elsewhere.
+
+LEGAL
+We are not a law firm. The letters are fixed templates that ask for deletion under the privacy law of the person's state or country, where there is one. We promise no result.
+
+Contact: privacy@sepiaprivacy.com

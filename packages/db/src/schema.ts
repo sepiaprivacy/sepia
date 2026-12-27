@@ -48,9 +48,12 @@ export const customers = pgTable('customers', {
   /**
    * The login's notice choices and what was already sent, so nothing is mailed twice: `emailOff` (opted out of email
    * about their account's progress), `digestAt` (last weekly summary), `needsYouAt` (last "something needs you" mail),
-   * `firstDeletionAt` (the first-deletion milestone was mailed).
+   * `firstDeletionAt` (the first-deletion milestone was mailed). Also how often to write, discreet mode and the alerts
+   * chosen (account.ts `NoticeState`). What each message said is in `customer_updates`.
    */
   notifications: jsonb('notifications').$type<{ emailOff?: boolean; digestAt?: number; needsYouAt?: number; firstDeletionAt?: number; digestKey?: string }>(),
+  /** The login's time zone as its app reported it (IANA name), so email arrives in their morning. null: the main zone of their state. */
+  timeZone: text('time_zone'),
   firstLettersApprovedAt: ms('first_letters_approved_at'),
   lastAgentRunAt: ms('last_agent_run_at'),
   nextAgentRunAt: ms('next_agent_run_at'),
@@ -264,12 +267,21 @@ export const complaints = pgTable('complaints', {
   filedAt: ms('filed_at'),
 }, (t) => [index('complaints_user').on(t.userId)])
 
-/** A group of profiles under one plan (Sepia Family). `plan` and `seats` are the billing seam. */
+/**
+ * A group of profiles under one plan. `plan` and `seats` (how many people the plan covers) are the billing seam. In
+ * every `plan` column 'family' is the plan for four people that was once planned: no longer written, still read
+ * (core `peopleOf`), because access codes and accounts from then go on working.
+ */
 export const households = pgTable('households', {
   id: text('id').primaryKey(),
   name: text('name').notNull(), // PII
   plan: text('plan').$type<'free' | 'sepia' | 'family'>().notNull(),
   seats: integer('seats').notNull(),
+  /** The bigger number of seats the plan had until `seats_before_at`: the shared limit still counts it for work done then (core `limitAfterChange`). */
+  seatsBefore: integer('seats_before'),
+  seatsBeforeAt: ms('seats_before_at'),
+  /** When the plan was last made smaller (an end counts too). From then on places are given one by one (`seat_log.placed_at`). null: never. */
+  seatsSmallerAt: ms('seats_smaller_at'),
   createdBy: text('created_by').notNull(),
   createdAt: ms('created_at').notNull(),
 })
@@ -437,6 +449,8 @@ export const peopleSearchListings = pgTable('people_search_listings', {
   pickChecked: boolean('pick_checked').notNull().default(false),
   /** When the listing's own page was read and no longer showed the person. Only then is it "removed". */
   removedAt: ms('removed_at'),
+  /** When the listing was last seen again after it had been gone. Its site is searched again sooner for a year. */
+  returnedAt: ms('returned_at'),
   screenshotKey: text('screenshot_key'),
   lastScanId: text('last_scan_id'),
   /**
@@ -467,7 +481,7 @@ export const peopleSearchOptOuts = pgTable('people_search_opt_outs', {
   at: ms('at').notNull(),
 }, (t) => [index('people_search_opt_outs_listing').on(t.userId, t.listingId, t.at)])
 
-// ───────────── Spend: what the AI work for each profile cost (docs/costs.md) ─────────────
+// ───────────── Spend: what the AI work for each profile cost (docs/spend-limits.md) ─────────────
 
 /**
  * The spend ledger: one row per batch of model calls (an agent turn's model run, a listing-research run) and per
@@ -491,7 +505,13 @@ export const spend = pgTable('spend', {
   outcome: text('outcome'),
   steps: integer('steps').notNull().default(0),
   at: ms('at').notNull(),
-}, (t) => [index('spend_user_at').on(t.userId, t.at), index('spend_at').on(t.at)])
+  /**
+   * Set when a plan for several people paid for this run: an HMAC of the payer's profile id (the key `seat_log` uses). It is how
+   * the household's shared limit is added up, and it stays when the person leaves or their rows go to no one's id, so
+   * neither gives the household its money back. Emptied when the payer's own profile is deleted.
+   */
+  payerKey: text('payer_key'),
+}, (t) => [index('spend_user_at').on(t.userId, t.at), index('spend_at').on(t.at), index('spend_payer_at').on(t.payerKey, t.at)])
 
 /**
  * The permanent record of who a household plan has covered, so seats cannot be rotated to serve more people than the
@@ -506,6 +526,8 @@ export const seatLog = pgTable('seat_log', {
   startedAt: ms('started_at').notNull(),
   endedAt: ms('ended_at'),
   worked: boolean('worked').notNull().default(true),
+  /** When this person last got a place on a plan that had been made smaller. It counts while it is newer than `households.seats_smaller_at`. */
+  placedAt: ms('placed_at'),
 }, (t) => [primaryKey({ columns: [t.ownerKey, t.personKey] })])
 
 // ───────────── Billing: one entitlement per account (docs/billing.md) ─────────────
@@ -520,6 +542,8 @@ export const seatLog = pgTable('seat_log', {
 export const entitlements = pgTable('entitlements', {
   userId: text('user_id').primaryKey(),
   plan: text('plan').$type<'free' | 'sepia' | 'family'>().notNull(),
+  /** How many people the plan covers. null: a row from before sizes (core `peopleOf`). */
+  people: integer('people'),
   period: text('period').$type<'monthly' | 'yearly'>(),
   status: text('status').$type<'none' | 'active' | 'cancelled' | 'billing_issue' | 'paused' | 'expired' | 'refunded'>().notNull(),
   source: text('source').$type<'app_store' | 'play_store' | 'web' | 'promotional' | 'other'>(),
@@ -536,6 +560,11 @@ export const entitlements = pgTable('entitlements', {
   lastEventAt: ms('last_event_at'),
   /** When the state was last read from the RevenueCat REST API. */
   refreshedAt: ms('refreshed_at'),
+  /**
+   * Subscriptions that give no plan and can still charge the card: a renewal the store is still trying, a web plan that was
+   * refunded and never canceled. Apart from the plan above, so a new purchase does not hide them. null: none.
+   */
+  stillBilled: jsonb('still_billed').$type<{ why: 'unpaid' | 'refunded'; source: 'app_store' | 'play_store' | 'web' | 'promotional' | 'other'; since: number; sandbox: boolean; managementUrl: string | null }[]>(),
   updatedAt: ms('updated_at').notNull(),
 }, (t) => [index('entitlements_expires').on(t.expiresAt)])
 
@@ -549,6 +578,8 @@ export const accessCodes = pgTable('access_codes', {
   /** The operator's own note ("friends"). Never about a person. */
   label: text('label'),
   plan: text('plan').$type<'sepia' | 'family'>().notNull(),
+  /** How many people the plan covers. null: made before sizes (core `peopleOf`). */
+  people: integer('people'),
   /** How long the plan lasts from the day it is used. */
   days: integer('days').notNull(),
   maxUses: integer('max_uses').notNull(),
@@ -571,6 +602,8 @@ export const accessGrants = pgTable('access_grants', {
   userId: text('user_id'),
   personKey: text('person_key').notNull(),
   plan: text('plan').$type<'sepia' | 'family'>().notNull(),
+  /** How many people the plan covers. null: made before sizes (core `peopleOf`). */
+  people: integer('people'),
   startsAt: ms('starts_at').notNull(),
   expiresAt: ms('expires_at').notNull(),
   /** The operator took it back before its day. */
@@ -578,6 +611,69 @@ export const accessGrants = pgTable('access_grants', {
   /** The end of this plan was dealt with (the person was told, the household updated). */
   endedAt: ms('ended_at'),
 }, (t) => [uniqueIndex('access_grants_code_person').on(t.codeId, t.personKey), uniqueIndex('access_grants_code_user').on(t.codeId, t.userId), index('access_grants_user').on(t.userId)])
+
+// ───────────── Updates: what a customer was told about their own account (docs/customer-updates.md) ─────────────
+
+/**
+ * One row per message to a login: written before it is sent, finished after. It is what stops a fact from being told
+ * twice, and it is the list of past messages in the app. `told` holds ids, refs and times only, so the next message knows
+ * where this one ended; what the message said is encrypted.
+ */
+export const customerUpdates = pgTable('customer_updates', {
+  id: text('id').primaryKey(),
+  /** The login it is for. */
+  userId: text('user_id').notNull(),
+  kind: text('kind').notNull(),
+  /**
+   * `claimed`: being sent. A process that died in the middle leaves it so, and it is never sent again: nobody can know
+   * whether it went out. What it told counts as not told. `kept`: written for the app only, because the person chose not to get it by email.
+   */
+  status: text('status').$type<'claimed' | 'sent' | 'kept' | 'failed'>().notNull(),
+  /** The day it was for, where the person lives (YYYY-MM-DD). */
+  day: text('day').notNull(),
+  told: jsonb('told').$type<UpdateTold>().notNull(),
+  subject: text('subject').notNull(), // encrypted
+  /** Encrypted JSON: the message as the app shows it (contracts UpdateMessage). */
+  content: text('content').notNull(),
+  /** The email said only that there is an update. The app has the whole message. */
+  discreet: boolean('discreet').notNull().default(false),
+  at: ms('at').notNull(),
+  finishedAt: ms('finished_at'),
+}, (t) => [index('customer_updates_user').on(t.userId, t.at)])
+
+/**
+ * What a message uses up: its own name ("first-deletion") and the day or slot it fills ("regular:2027-02-09"). The
+ * primary key is what stops a second one, whatever restarted or ran twice. A message that failed gives its keys back.
+ */
+export const customerUpdateKeys = pgTable('customer_update_keys', {
+  userId: text('user_id').notNull(),
+  key: text('key').notNull(),
+  updateId: text('update_id').notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.key] }), index('customer_update_keys_update').on(t.updateId)])
+
+/** Where one message ended. Results are remembered one by one, by ref and time; the rest by the moment counted up to. */
+export interface ToldOfProfile {
+  /** Everything up to this moment was counted (letters, forms, answers). Absent on a message about one thing only. */
+  upTo?: number
+  deleted?: string[]
+  gone?: string[]
+  back?: string[]
+  optedOut?: string[]
+  noRecord?: string[]
+  /** Refs whose first answer had a message of its own. */
+  answered?: string[]
+}
+export interface UpdateTold {
+  profiles?: Record<string, ToldOfProfile>
+  /** Open cards it named, and how often each has been named now (0 first, 1 and 2 are the reminders). */
+  cards?: Record<string, number>
+  /** Something on our side that it explained ("hold", "limit", "browser"), and since when. */
+  ours?: Record<string, number>
+  /** Counts worth keeping because their rows are deleted later: what the first audit found. */
+  before?: { sites: number; pages: number; possible: number }
+  /** Which of its forms the message took ("dates", "notices"). */
+  variant?: string
+}
 
 // ───────────── Marketing email: opt-in product updates (docs/marketing.md) ─────────────
 // Keyed by the login (Better Auth user id = the account's own profile id). Dependents have no login, so no rows.

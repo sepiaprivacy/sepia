@@ -1,4 +1,6 @@
 export * from './tokens.ts'
 export * from './plans.ts'
 export * from './legal.ts'
+export * from './deletion.ts'
 export * from './logo.ts'
+export * from './list-globe.ts'

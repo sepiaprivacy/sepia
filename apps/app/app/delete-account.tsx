@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from 'react'
+import { Platform } from 'react-native'
 import { router, useLocalSearchParams } from 'expo-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import type { HouseholdMember } from '@sepia/contracts'
+import { KEPT } from '@sepia/brand'
 import { useExportData } from '../src/account/useExportData'
 import { api, ApiError, queryKeys, useMe } from '../src/api'
+import { rules } from '../src/billing/rules'
 import { SOURCE_NAME, useBilling } from '../src/billing/useBilling'
 import { clearOnboarding } from '../src/onboarding/state'
 import { useAuthGate } from '../src/auth/guard'
@@ -12,6 +15,8 @@ import { Screen } from '../src/components/Screen'
 import { Text } from '../src/components/Text'
 import { Button, Checkbox, Dashes, Field, Notice, Section } from '../src/components/ui'
 import { config, familiesEnabled } from '../src/lib/config'
+import { leftoverNote, nameOf } from '../src/billing/offer'
+import { longDate } from '../src/lib/format'
 import { haptics } from '../src/lib/haptics'
 import { memberFirstName, useProfile } from '../src/profile/ProfileProvider'
 
@@ -57,6 +62,8 @@ function DeleteOwnAccount() {
 
   const b = useBilling()
   const [knowsPlanStays, setKnowsPlanStays] = useState(false)
+  /** Why the page to cancel at did not open. */
+  const [noPage, setNoPage] = useState('')
   const others = household?.members.filter((m) => !m.isMe) ?? []
   const owner = meMember?.role === 'owner'
   const adultsOrInvites = others.filter((m) => m.kind !== 'dependent')
@@ -64,7 +71,10 @@ function DeleteOwnAccount() {
   const dependents = [...others.filter((m) => m.kind === 'dependent').map((m) => ({ profileId: m.profileId, name: m.name })), ...(owner ? (household?.removed ?? []).map((r) => ({ profileId: r.profileId, name: r.name })) : [])]
   // A plan that renews is not canceled by deleting the account: say so, with the way to cancel it.
   const plan = b.status
-  const renews = config.mode !== 'self' && !!plan && plan.mode === 'live' && plan.plan !== 'free' && plan.willRenew && plan.source !== 'promotional'
+  // Behind a bigger plan from a code there can be one that was bought, and that is the one that renews.
+  const sub = plan?.bought ?? plan
+  const leftover = config.mode !== 'self' && plan?.mode === 'live' ? leftoverNote({ stillBilled: plan.stillBilled }) : null
+  const renews = config.mode !== 'self' && !!plan && plan.mode === 'live' && !!sub && sub.plan !== 'free' && sub.willRenew && sub.source !== 'promotional'
   const mustRemoveOthers = (owner && adultsOrInvites.length > 0) || serverBlock?.code === 'owner_must_transfer_or_remove'
   const needsDependentConsent = (owner && dependents.length > 0) || serverBlock?.code === 'dependents_need_confirmation'
 
@@ -82,7 +92,7 @@ function DeleteOwnAccount() {
     },
   })
 
-  const planBlocks = renews || serverBlock?.code === 'subscription_active'
+  const planBlocks = renews || !!leftover || serverBlock?.code === 'subscription_active'
   const ready = typed.trim() === 'DELETE' && !mustRemoveOthers && (!needsDependentConsent || withDependents) && (!planBlocks || knowsPlanStays)
   const genericError = del.error && !(del.error instanceof ApiError && (del.error.code === 'owner_must_transfer_or_remove' || del.error.code === 'dependents_need_confirmation' || del.error.code === 'subscription_active')) ? del.error : null
 
@@ -97,11 +107,12 @@ function DeleteOwnAccount() {
 
       {planBlocks ? (
         <Section title="Your subscription">
-          <Notice tone="warn" action={<Button label="Manage subscription" variant="secondary" size="sm" onPress={() => void b.manage()} style={{ alignSelf: 'flex-start' }} />}>
-            {plan && plan.plan !== 'free'
-              ? `Your ${plan.plan === 'family' ? 'Sepia Family' : 'Sepia Privacy'} plan${plan.expiresAt ? ` renews on ${new Date(plan.expiresAt).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}` : ' is set to renew'}, billed through ${SOURCE_NAME[plan.source ?? 'other']}. `
+          <Notice tone="warn" action={b.managing.button ? <Button label="Manage subscription" variant="secondary" size="sm" onPress={() => void b.manage().catch((e: Error) => setNoPage(e.message))} style={{ alignSelf: 'flex-start' }} /> : undefined}>
+            {leftover ? `${leftover} ` : ''}
+            {!renews && leftover ? '' : sub && sub.plan !== 'free'
+              ? `Your plan, ${nameOf(sub.people)},${sub.expiresAt ? ` renews on ${longDate(sub.expiresAt)}` : ' is set to renew'}, billed through ${SOURCE_NAME[sub.source ?? 'other']}. `
               : 'Your plan is set to renew. '}
-            Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.
+            Deleting your account does not cancel it, and you will keep being charged. Cancel it there first.{b.managing.text && (renews || !leftover) ? ` ${b.managing.text}` : ''}{noPage ? ` ${noPage}` : ''}
           </Notice>
           <Checkbox checked={knowsPlanStays} onChange={setKnowsPlanStays} label="I understand my subscription is not canceled by deleting my account">
             <Text>I have canceled it, or I understand that it keeps renewing until I cancel it where I bought it.</Text>
@@ -112,7 +123,7 @@ function DeleteOwnAccount() {
       {familiesEnabled && household && meMember ? (
         <Section title="Your household">
           {mustRemoveOthers ? (
-            <Notice tone="warn" action={<Button label="Manage family" variant="secondary" size="sm" onPress={() => router.push('/family')} style={{ alignSelf: 'flex-start' }} />}>
+            <Notice tone="warn" action={<Button label="Manage people" variant="secondary" size="sm" onPress={() => router.push('/people')} style={{ alignSelf: 'flex-start' }} />}>
               {serverBlock?.code === 'owner_must_transfer_or_remove'
                 ? serverBlock.message
                 : `You own ${household.name}, and other adults${adultsOrInvites.some((m) => m.status === 'invited') ? ' or pending invites' : ''} are in it. Remove them (they keep their own accounts and data) or revoke the invites first. Transferring ownership isn't available yet.`}
@@ -178,7 +189,7 @@ function DeleteDependent({ m }: { m: HouseholdMember }) {
       await clearOnboarding(me.data?.user?.id ?? 'local', m.profileId)
       qc.setQueryData(queryKeys.household, next)
       void qc.invalidateQueries({ queryKey: queryKeys.household })
-      router.replace({ pathname: '/family', params: { purged: first } })
+      router.replace({ pathname: '/people', params: { purged: first } })
     },
   })
 
@@ -188,9 +199,9 @@ function DeleteDependent({ m }: { m: HouseholdMember }) {
         This permanently deletes everything Sepia holds for {full}. It can't be undone, and {first}'s agent stops for good.
       </Notice>
       <WhatGoes who={first} dependent />
-      <WhatStays />
+      <WhatStays dependent />
       <Section title="Your household">
-        <Text tone="muted">{first} leaves the household and their seat frees up. Nothing about you or other members changes.</Text>
+        <Text tone="muted">{first} leaves the household and their place is free again. Nothing about you or other members changes.</Text>
       </Section>
       {viewingThem ? (
         <Section title="Want a copy first?">
@@ -216,7 +227,7 @@ function WhatGoes({ who, dependent }: { who: string; dependent?: boolean }) {
           `${Your} profile: legal name, location, phone and every known email address`,
           'The signed authorization',
           'The privacy mailbox closes. Mail sent to it afterwards is dropped unread, and the address is never given to anyone else',
-          'Every request with its history, every letter and broker reply, form runs and their screenshots, tasks and the activity feed',
+          'Every request with its history, every letter and broker reply, form runs and their screenshots, tasks, the activity feed and every update we wrote to you',
           `${Your} agent stops and no new work starts. A web form or search that is running at this very moment may still finish; anything it writes is erased within about two hours`,
           ...(!dependent && config.mode !== 'self' ? ['Your sign-in, and every session on every device; notifications stop'] : []),
         ]}
@@ -228,15 +239,17 @@ function WhatGoes({ who, dependent }: { who: string; dependent?: boolean }) {
   )
 }
 
-function WhatStays() {
+/** The list the public page has too (@sepia/brand), and what only this account can still have: a subscription. */
+function WhatStays({ dependent }: { dependent?: boolean }) {
+  // Run by themselves there is no mailbox of ours, no plan and no company of ours that carries anything.
+  const kept = KEPT.filter((k) => (config.mode === 'self' ? k.id === 'requests' || k.id === 'count' : !(dependent && k.id === 'code')))
   return (
-    <Section title="What deletion can't reach">
+    <Section title="What stays">
       <Dashes
         items={[
-          "Requests already sent can't be unsent. Brokers keep their own record of the request, and data they already deleted stays deleted",
-          'Encrypted database backups expire on their own within 30 days; until then they are never restored for one person',
-          'An anonymous note that an account was deleted (when, and how many records), with nothing that identifies you',
-          ...(config.mode === 'self' ? [] : ['A subscription bought in the App Store, Google Play or on the web. Deleting your account does not cancel it: cancel it where you bought it']),
+          // The iPhone app does not name a code (src/billing/rules.ts).
+          ...kept.map((k) => `${k.id === 'code' && !rules.codes ? 'A free plan you used' : k.what}: ${k.id === 'code' && !rules.codes ? 'a scrambled record that it was used, so it is given once.' : k.text}`),
+          ...(config.mode === 'self' || dependent ? [] : [`${Platform.OS === 'web' ? 'A subscription bought in the App Store, Google Play or on the web' : 'A subscription'}. Deleting your account does not cancel it: cancel it where you bought it.`]),
         ]}
       />
     </Section>

@@ -1,0 +1,58 @@
+---
+// The public page both app stores ask for: how to have an account and its data deleted, for somebody who no longer has the
+// app. Google Play, "account deletion": https://support.google.com/googleplay/android-developer/answer/13327111
+// What is said here is what apps/api/src/account.ts does; the privacy policy (section 7) says the same.
+import Base from '../layouts/Base.astro'
+import PageHead from '../components/PageHead.astro'
+import { KEPT, PHONE_APPS } from '@sepia/brand'
+import { APP_URL, CANCEL_PATH, NO_SALES } from '../lib/site'
+import { legal } from '../lib/legal'
+
+const mail = `mailto:${legal.email}?subject=${encodeURIComponent('Delete my Sepia Privacy account')}`
+/** Before there are phone apps, "the app" is the web app, and nothing here speaks of another one. */
+const phones = PHONE_APPS !== 'none'
+const web = `${APP_URL}/sign-in?next=${encodeURIComponent('/delete-account')}`
+---
+
+<Base title="Delete your account" og="legal" description={`How to delete your Sepia Privacy account and its data: ${phones ? 'in the app, in a browser without the app,' : 'in the web app'} or by email. What is deleted, what is kept, and for how long.`}>
+  <PageHead shape="page" title="Delete your account." lede={`You can delete your Sepia Privacy account and its data yourself, at any time.${phones ? ' You do not need the app for it.' : ''}`}>
+    <div class="acts">
+      <a class="btn btn--ink" href={web}>Delete it in a browser</a>
+      <a class="btn btn--ghost" href={mail}>Ask by email</a>
+    </div>
+  </PageHead>
+
+  <div class="wrap page">
+    <div class="prose">
+      <h2>How to do it</h2>
+      <ul>
+        {phones && <li><strong>In the app, on iPhone or Android:</strong> Settings, Your data, Delete my account.</li>}
+        <li><strong>{phones ? 'In a browser, without the app:' : 'In the web app:'}</strong> <a href={web}>sign in here</a> with your email address. {phones ? 'The page that opens is the same one.' : 'The page that opens deletes the account. It is also under Settings, Your data, Delete my account.'}</li>
+        <li><strong>By email:</strong> write to <a href={mail}>{legal.email}</a> from the address you sign in with. We delete the account for you and tell you when it is done. We never ask for an ID.</li>
+      </ul>
+      <p>The page says what will go, offers a copy of your data first, and asks you to type DELETE. The account is then deleted at once.</p>
+
+      <h2>Before you delete</h2>
+      <ul>
+        {!NO_SALES && <li><strong>A subscription is not canceled by this.</strong> Cancel it first where you bought it: {phones && 'in the App Store, in Google Play, or '}on the web under {CANCEL_PATH}. If you cannot, write to us and we will help.</li>}
+        <li><strong>If you own a household with other adults in it,</strong> remove them first. They keep their own accounts. People you manage, such as your children, are deleted with you once you confirm it.</li>
+      </ul>
+
+      <h2>What is deleted</h2>
+      <p>Your sign-in, your name, place, email addresses and every other detail you gave, your signed authorization, your Sepia mailbox, every letter and reply, listings, screenshots, your household record and your plan’s record with us.</p>
+
+      <h2>What is kept, and for how long</h2>
+      <ul>
+        {KEPT.map((k) => <li><strong>{k.what}:</strong> {k.text}{k.id === 'others' && <> The <a href="/privacy#s7">privacy policy</a> lists them.</>}</li>)}
+      </ul>
+
+      <h2>Delete some of it and keep the account</h2>
+      <p>In the {phones ? 'app' : 'web app'} you can remove an email address or a detail, say that a listing is not you, delete a person you manage, or withdraw your authorization. By email you can ask for anything else to be deleted.</p>
+    </div>
+  </div>
+</Base>
+
+<style>
+  .acts { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+  .page { padding-block: 56px 112px; }
+</style>

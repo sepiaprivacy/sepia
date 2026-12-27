@@ -870,7 +870,7 @@ describe('people-search opt-outs share the same rules', () => {
     s.model.queue(call('people_search_opt_out', { listingId: id }))
     const second = await s.runner.runTurn(USER, { type: 'user', note: 'people-search opt-outs' })
     expect(s.browser.calls).toHaveLength(2)
-    expect(second.toolCalls[0]!.summary).toBe("Spokeo's opt-out was not confirmed after a second try. Sepia stops here; the next scan shows whether the listing is gone.")
+    expect(second.toolCalls[0]!.summary).toBe("Spokeo's opt-out was not confirmed after a second try. Sepia stops here; a later scan shows whether the listing is gone.")
     expect(await s.store.getListing!(USER, id)).toMatchObject({ status: 'failed', retryAt: null })
     expect(s.store.tasks).toEqual([])
     s.advance(30 * DAY)

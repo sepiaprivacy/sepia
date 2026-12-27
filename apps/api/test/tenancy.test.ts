@@ -114,7 +114,7 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
   it('creates a household: the caller becomes owner; seats come from the plan (FAMILY_BETA in dev)', async () => {
     expect(await household('alice')).toBeNull()
     const hh = (await h.callAs<Household>(t.alice!, 'POST', '/api/household', { name: 'The Lees' })).json
-    expect(hh).toMatchObject({ name: 'The Lees', plan: 'family', seats: 4, members: [{ profileId: id.alice, role: 'owner', kind: 'adult', status: 'active', isMe: true, canManage: true, name: 'Alice Lee' }] })
+    expect(hh).toMatchObject({ name: 'The Lees', plan: 'sepia', seats: 5, members: [{ profileId: id.alice, role: 'owner', kind: 'adult', status: 'active', isMe: true, canManage: true, name: 'Alice Lee' }] })
     expect((await h.callAs(t.alice!, 'POST', '/api/household', { name: 'Again' })).json).toMatchObject({ error: 'already_in_household' })
     expect(await household('bob')).toBeNull()
   })
@@ -270,7 +270,8 @@ describe.skipIf(!DATABASE_URL)('tenancy', () => {
   })
 
   it('invite expiry, revocation, wrong user and the seats limit', async () => {
-    // Seats: alice, sam, carol = 3 of 4.
+    // Seats: alice, sam, carol = 3 of 4 on a plan for four.
+    await h.deps.store.setHouseholdPlan((await h.deps.store.membershipOf(id.alice!))!.householdId, 'sepia', 4)
     await h.callAs(t.alice!, 'POST', '/api/household/invites', { email: 'eve@example.com' })
     const eveToken = inviteToken('eve@example.com')
     expect((await h.callAs(t.alice!, 'POST', '/api/household/invites', { email: 'frank@example.com' })).json).toMatchObject({ error: 'seats_full' })

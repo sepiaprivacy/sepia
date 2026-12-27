@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react'
-import { Modal, Pressable, View } from 'react-native'
-import { useTheme } from '../theme/ThemeProvider'
+import { View } from 'react-native'
 import { radius, space } from '../theme/tokens'
+import { Overlay } from './Overlay'
 import { Text } from './Text'
 import { Button } from './ui'
 
@@ -26,7 +26,6 @@ export function useConfirm(): Ask {
 }
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
-  const { c } = useTheme()
   const [open, setOpen] = useState<ConfirmOptions | null>(null)
   const resolver = useRef<((v: boolean) => void) | null>(null)
   const ask = useCallback<Ask>(
@@ -46,29 +45,18 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   return (
     <ConfirmContext.Provider value={ask}>
       {children}
-      <Modal visible={!!open} transparent animationType="fade" onRequestClose={() => close(false)} statusBarTranslucent>
-        <Pressable accessibilityLabel="Dismiss" onPress={() => close(false)} style={{ flex: 1, backgroundColor: c.overlay, alignItems: 'center', justifyContent: 'center', padding: space.lg }}>
-          <Pressable
-            role="alertdialog"
-            aria-modal
-            accessibilityViewIsModal
-            aria-label={open?.title}
-            onPress={() => {}}
-            style={{ width: '100%', maxWidth: 420, backgroundColor: c.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: c.line, padding: space.xl, gap: space.md }}
-          >
-            <Text variant="title" style={{ fontSize: 24, lineHeight: 30 }}>
-              {open?.title}
-            </Text>
-            <Text tone="muted" variant="callout">
-              {open?.message}
-            </Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: space.sm, marginTop: space.sm }}>
-              {open && !open.alertOnly ? <Button label={open.cancelLabel ?? 'Cancel'} variant="secondary" onPress={() => close(false)} /> : null}
-              {open ? <Button label={open.confirmLabel} variant={open.destructive ? 'danger' : 'primary'} onPress={() => close(true)} /> : null}
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <Overlay visible={!!open} onClose={() => close(false)} label={open?.title} role="alertdialog" style={{ justifyContent: 'center', padding: space.lg }} boxStyle={{ maxWidth: 420, borderRadius: radius.lg, padding: space.xl, gap: space.md }}>
+        <Text variant="title" style={{ fontSize: 24, lineHeight: 30 }}>
+          {open?.title}
+        </Text>
+        <Text tone="muted" variant="callout">
+          {open?.message}
+        </Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: space.sm, marginTop: space.sm }}>
+          {open && !open.alertOnly ? <Button label={open.cancelLabel ?? 'Cancel'} variant="secondary" onPress={() => close(false)} /> : null}
+          {open ? <Button label={open.confirmLabel} variant={open.destructive ? 'danger' : 'primary'} onPress={() => close(true)} /> : null}
+        </View>
+      </Overlay>
     </ConfirmContext.Provider>
   )
 }

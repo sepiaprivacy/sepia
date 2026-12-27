@@ -1,6 +1,7 @@
 // The demo runs on fixtures, and its numbers have to add up the way the server's do.
 
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { AUDIT_SITES } from '../src/data/fieldSites'
 
 vi.mock('react-native', () => ({ Platform: { OS: 'web' } }))
 vi.mock('expo-file-system', () => ({}))
@@ -40,6 +41,12 @@ describe('the demo dashboard', () => {
     expect(gone.map((s) => s.status)).toEqual(['not_found'])
     expect(r.totals.removed).toBe(1)
     expect(r.totals.notFound).toBe(r.sites.filter((s) => s.status === 'not_found').length - 1)
+  })
+
+  it('the audit lists as many sites as it says it searched', async () => {
+    const r = await api.peopleSearch()
+    expect(r.sites.filter((s) => s.status !== 'skipped' && (s.searchedAt || s.status === 'pending' || s.listings.length))).toHaveLength(r.scan!.sitesTotal)
+    expect(r.scan!.sitesTotal).toBe(AUDIT_SITES.length)
   })
 
   it('"I filed it" closes the request in the packet', async () => {

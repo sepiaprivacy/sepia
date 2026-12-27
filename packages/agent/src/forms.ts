@@ -199,7 +199,8 @@ export async function markStuck(turn: Turn, ctx: EffectContext, reason: StuckRea
     // By letter instead. If the letter could not go either, nothing changed and the next run comes back here.
     const how = request.state === 'verify_needed' ? `${broker.name}'s confirmation link could not be completed` : `${broker.name}'s web form could not be completed`
     const summary = done.applied ? `${how}, so your agent went on by email. ${tellOutcomes(done.outcomes)}`.trim() : `${how}. Your agent will go on by email as soon as the letter can be sent.`
-    if (announce) await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'form_by_letter', ref: request.ref, summary, data: { reason, outcome: last?.outcome ?? null, why: last?.reason ?? null } })
+    // A letter that waits comes back here every day until it may go: said once it has gone.
+    if (announce && !done.lettersWait) await turn.store.addEvent(turn.userId, { actor: 'system', kind: 'form_by_letter', ref: request.ref, summary, data: { reason, outcome: last?.outcome ?? null, why: last?.reason ?? null } })
     return fail(`${request.ref} (${broker.name}): ${reason}${last ? ` (last run: ${last.outcome}${last.reason ? `, ${last.reason}` : ''})` : ''}. ${done.applied ? `Code went on by letter: ${describeOutcomes(done.outcomes)}` : 'Code goes on by letter on a later run'}. Nothing more to do for it.`, summary, request.ref)
   }
   const summary = stuckSentence(reason, broker.name)

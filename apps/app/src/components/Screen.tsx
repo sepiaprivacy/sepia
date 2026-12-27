@@ -1,9 +1,11 @@
-import { createContext, useContext, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
-import { RefreshControl, ScrollView, View, type StyleProp, type ViewStyle } from 'react-native'
+import { createContext, useContext, useImperativeHandle, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
+import { RefreshControl, View, type ScrollView, type StyleProp, type ViewStyle } from 'react-native'
+import { useNavigation, useScrollToTop } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { haptics } from '../lib/haptics'
+import { NATIVE } from '../lib/platform'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
 import { maxContentWidth, maxReadingWidth, maxSectionWidth, space } from '../theme/tokens'
+import { KeyboardSafe, PageScroll } from './KeyboardSafe'
 import { Text } from './Text'
 
 const WIDTH = { wide: maxContentWidth, column: maxSectionWidth, reading: maxReadingWidth } as const
@@ -13,6 +15,26 @@ export const RailContext = createContext(false)
 
 /** Beside the rail every page, and the way back over it, starts on one left edge. Without a rail a page is centred. */
 export const usePageEdge = () => ({ alignSelf: useContext(RailContext) ? 'flex-start' : 'center' }) as const
+
+/**
+ * Has the page moved so far that its title is gone? Under a bar, the bar then shows the title and a line below it, which
+ * is what a phone's own bar does (Nav.tsx, BackBar). Never in a browser.
+ */
+export function usePastTitle(topInset: boolean) {
+  const navigation = useNavigation()
+  const [past, setPast] = useState(false)
+  const onPast = (now: boolean) => {
+    setPast(now)
+    if (!topInset) navigation.setOptions({ headerShadowVisible: now } as object)
+  }
+  return { past, onPast: NATIVE ? onPast : undefined }
+}
+
+/** Where a page ends under the clock, once something has gone there. */
+export function TopLine({ show }: { show: boolean }) {
+  const { c } = useTheme()
+  return NATIVE ? <View style={{ height: 1, marginBottom: -1, zIndex: 1, backgroundColor: show ? c.line : 'transparent' }} /> : null
+}
 
 /**
  * A scrolling page: safe areas, pull-to-refresh, and a width on wide screens: `wide` for the dashboard, `column` for
@@ -48,48 +70,56 @@ export function Screen({
   const { wide } = useLayout()
   const edge = usePageEdge()
   const [refreshing, setRefreshing] = useState(false)
+  const own = useRef<ComponentRef<typeof ScrollView>>(null)
+  useImperativeHandle(scrollRef, () => own.current!, [])
+  // The tab somebody is on, pressed again, goes back to the top, as everywhere on a phone.
+  useScrollToTop(own)
+  const { past, onPast } = usePastTitle(topInset)
   return (
-    <ScrollView
-      ref={scrollRef}
-      style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ paddingTop: topInset ? insets.top + (wide ? space.xxxl : space.xl) : wide ? space.lg : space.sm, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}
-      keyboardShouldPersistTaps="handled"
-      refreshControl={
-        onRefresh ? (
-          <RefreshControl
-            refreshing={refreshing}
-            tintColor={c.brand}
-            colors={[c.brand]}
-            onRefresh={async () => {
-              setRefreshing(true)
-              haptics.select()
-              try {
-                await onRefresh()
-              } finally {
-                setRefreshing(false)
-              }
-            }}
-          />
-        ) : undefined
-      }
-    >
-      <View style={[{ width: '100%', maxWidth: WIDTH[width], gap: space.xxl }, edge, contentStyle]}>
-        {top}
-        {title ? (
-          <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
-            <View style={{ flexShrink: 1 }}>
-              <Text variant={wide ? 'display' : 'title'}>{title}</Text>
-              {subtitle ? (
-                <Text tone="muted" style={{ marginTop: space.sm, maxWidth: 560 }}>
-                  {subtitle}
-                </Text>
-              ) : null}
+    // The top inset is outside what scrolls, so nothing passes under the clock.
+    <KeyboardSafe style={{ backgroundColor: c.bg, paddingTop: topInset ? insets.top : 0 }}>
+      {topInset ? <TopLine show={past} /> : null}
+      <PageScroll
+        ref={own}
+        onPast={onPast}
+        style={{ flex: 1, backgroundColor: c.bg }}
+        contentContainerStyle={{ paddingTop: topInset ? (wide ? space.xxxl : NATIVE ? space.lg : space.xl) : wide ? space.lg : space.sm, paddingBottom: insets.bottom + space.xxxl, paddingHorizontal: wide ? space.xxxl : space.lg }}
+        refreshControl={
+          onRefresh ? (
+            <RefreshControl
+              refreshing={refreshing}
+              tintColor={c.brand}
+              colors={[c.brand]}
+              onRefresh={async () => {
+                setRefreshing(true)
+                try {
+                  await onRefresh()
+                } finally {
+                  setRefreshing(false)
+                }
+              }}
+            />
+          ) : undefined
+        }
+      >
+        <View style={[{ width: '100%', maxWidth: WIDTH[width], gap: space.xxl }, edge, contentStyle]}>
+          {top}
+          {title ? (
+            <View style={{ flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : 'flex-start', justifyContent: 'space-between', gap: space.md }}>
+              <View style={{ flexShrink: 1 }}>
+                <Text variant={wide ? 'display' : 'title'}>{title}</Text>
+                {subtitle ? (
+                  <Text tone="muted" style={{ marginTop: space.sm, maxWidth: 560 }}>
+                    {subtitle}
+                  </Text>
+                ) : null}
+              </View>
+              {right}
             </View>
-            {right}
-          </View>
-        ) : null}
-        {children}
-      </View>
-    </ScrollView>
+          ) : null}
+          {children}
+        </View>
+      </PageScroll>
+    </KeyboardSafe>
   )
 }

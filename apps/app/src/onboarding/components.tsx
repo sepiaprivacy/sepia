@@ -1,105 +1,46 @@
-import { useEffect, type ReactNode } from 'react'
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import type { ReactNode } from 'react'
+import { Pressable, View } from 'react-native'
 import Ionicons from '@expo/vector-icons/Ionicons'
-import Animated, { Easing, FadeIn, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated'
 import { Button, type ButtonProps } from '../components/ui'
-import { balanced, fullLines, Text } from '../components/Text'
-import { Sepia, type SepiaPose } from '../guide/Sepia'
+import { PairedContext, usePaired } from '../ink/Frame'
+import { Fade } from '../components/Fade'
+import { fullLines, Text } from '../components/Text'
 import { haptics } from '../lib/haptics'
 import { useLayout, useTheme } from '../theme/ThemeProvider'
-import { maxColumnWidth, space } from '../theme/tokens'
+import { space } from '../theme/tokens'
 
-/** The column every step is set in, header included, so all edges line up. */
-export const stepColumn = { width: '100%', maxWidth: maxColumnWidth + space.xl * 2, alignSelf: 'center', paddingHorizontal: space.xl } as const
+/** One step of setup is one page of the frame that sign-up has too. */
+export { Frame as Step, Headline, Lead, Opening } from '../ink/Frame'
 
-/** Back, the phase name, and one thin rule that fills as setup goes on. */
-export function ProgressHeader({ progress, phase, onBack }: { progress: number; phase: string; onBack?: () => void }) {
-  const { c } = useTheme()
-  const reduced = useReducedMotion()
-  const w = useSharedValue(progress)
-  useEffect(() => {
-    w.value = reduced ? progress : withTiming(progress, { duration: 300, easing: Easing.inOut(Easing.ease) })
-  }, [progress, w, reduced])
-  const bar = useAnimatedStyle(() => ({ width: `${Math.round(w.value * 1000) / 10}%` }))
-  return (
-    <View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 48 }}>
-        {onBack ? (
-          <Pressable onPress={onBack} role="button" accessibilityLabel="Back" style={{ width: 44, height: 44, marginLeft: -12, alignItems: 'center', justifyContent: 'center' }}>
-            <Ionicons name="arrow-back" size={20} color={c.ink} />
-          </Pressable>
-        ) : (
-          <View />
-        )}
-        <Text variant="micro" tone="muted" maxFontSizeMultiplier={1.3}>
-          {phase}
-        </Text>
-      </View>
-      <View
-        style={{ height: 2, backgroundColor: c.line }}
-        role="progressbar"
-        accessibilityLabel={`${phase}, ${Math.round(progress * 100)} percent`}
-        aria-valuenow={Math.round(progress * 100)}
-        aria-valuemin={0}
-        aria-valuemax={100}
-      >
-        <Animated.View style={[{ height: 2, backgroundColor: c.brand }, bar]} />
-      </View>
-    </View>
-  )
+export function Cta(props: ButtonProps) {
+  return <Button size="lg" style={usePaired()} {...props} />
 }
 
-/**
- * One onboarding screen. Phones: scrolling content with the actions pinned at the bottom, in reach of a thumb. Wide
- * screens: the actions follow the content, side by side, as on the site.
- */
-export function Step({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
-  const insets = useSafeAreaInsets()
-  const { wide } = useLayout()
-  return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: wide ? space.xxxl : space.xxl, paddingBottom: wide ? space.xxxl * 2 : space.xl }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-        <View style={[stepColumn, { gap: space.xl }]}>
-          {children}
-          {wide && footer ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: space.sm }}>{footer}</View> : null}
-        </View>
-      </ScrollView>
-      {!wide && footer ? <View style={[stepColumn, { paddingTop: space.md, paddingBottom: Math.max(insets.bottom, space.lg) + space.sm, gap: space.sm }]}>{footer}</View> : null}
-    </KeyboardAvoidingView>
-  )
+export function SecondaryCta({ label, onPress }: { label: string; onPress: () => void }) {
+  return <Button size="lg" variant="secondary" label={label} onPress={onPress} style={usePaired()} />
 }
 
-/** The question of the screen. `quiet` is a second line in faint ink, like the second line of the site's hero. */
-export function Headline({ text, quiet, size = 'title' }: { text: string; quiet?: string; size?: 'title' | 'display' }) {
-  return (
-    <Text variant={size} style={balanced}>
-      {text}
-      {quiet ? (
-        // An inline span inside the heading, not a second heading.
-        <Text variant={size} tone="faint" role={undefined}>
-          {'\n'}
-          {quiet}
-        </Text>
-      ) : null}
-    </Text>
-  )
+/** Two buttons side by side. Where the page is narrow they share its width, so that they stay on one line or fill two. */
+export function Pair({ children }: { children: ReactNode }) {
+  return <PairedContext.Provider value>{children}</PairedContext.Provider>
 }
 
-export function Lead({ children }: { children: ReactNode }) {
+/** What stands above a button and must be read with it: small, centred, a line of its own. */
+export function Beside({ children, danger }: { children: ReactNode; danger?: boolean }) {
   return (
-    <Text tone="muted" style={{ fontSize: 17, lineHeight: 26 }}>
+    <Text variant={danger ? 'callout' : 'caption'} tone={danger ? 'danger' : 'muted'} center role={danger ? 'alert' : undefined} style={{ width: '100%' }}>
       {children}
     </Text>
   )
 }
 
-export function Cta(props: ButtonProps) {
-  return <Button size="lg" {...props} />
-}
-
-export function SecondaryCta({ label, onPress }: { label: string; onPress: () => void }) {
-  return <Button size="lg" variant="ghost" label={label} onPress={onPress} />
+/** A quiet sentence under the lead, centred like it. */
+export function Aside({ children }: { children: ReactNode }) {
+  return (
+    <Text variant="callout" tone="muted" center>
+      {children}
+    </Text>
+  )
 }
 
 /** The mark on a choice: a filled square or circle once it is taken. */
@@ -115,6 +56,7 @@ export function ChoiceMark({ on, multi }: { on: boolean; multi?: boolean }) {
 /** A selectable answer (single or multi select): one row of a list ruled by hairlines, not a box of its own. */
 export function Option({ label, detail, icon, selected, onPress, multi, last }: { label: string; detail?: string; icon?: keyof typeof Ionicons.glyphMap; selected: boolean; onPress: () => void; multi?: boolean; last?: boolean }) {
   const { c } = useTheme()
+  const { large } = useLayout()
   return (
     <Pressable
       role={multi ? 'checkbox' : 'radio'}
@@ -138,12 +80,14 @@ export function Option({ label, detail, icon, selected, onPress, multi, last }: 
       })}
     >
       {icon ? <Ionicons name={icon} size={20} color={selected ? c.ink : c.muted} /> : null}
-      <Text style={{ flex: 1, fontWeight: '500' }}>{label}</Text>
-      {detail ? (
-        <Text variant="micro" tone="faint" style={{ flexShrink: 1, textAlign: 'right' }}>
-          {detail}
-        </Text>
-      ) : null}
+      <View style={large ? { flex: 1 } : { display: 'contents' }}>
+        <Text style={{ flex: large ? undefined : 1, fontWeight: '500' }}>{label}</Text>
+        {detail ? (
+          <Text variant="micro" tone="faint" style={{ flexShrink: 1, textAlign: large ? 'left' : 'right' }}>
+            {detail}
+          </Text>
+        ) : null}
+      </View>
       {/* A long list of places reads better without sixty empty circles: a single choice is marked once it is made. */}
       {multi || selected ? <ChoiceMark on={selected} multi={multi} /> : null}
     </Pressable>
@@ -158,13 +102,13 @@ export function Facts({ children }: { children: ReactNode }) {
 
 export function Fact({ k, children }: { k: string; children: ReactNode }) {
   const { c } = useTheme()
-  const { width } = useLayout()
+  const { width, large } = useLayout()
   return (
-    <View style={{ flexDirection: 'row', gap: space.md, paddingVertical: space.md + 2, borderTopWidth: 1, borderTopColor: c.line }}>
-      <Text variant="micro" tone="faint" style={{ width: width < 480 ? 92 : 120, lineHeight: 22 }}>
+    <View style={{ flexDirection: large ? 'column' : 'row', gap: large ? space.xs : space.md, paddingVertical: space.md + 2, borderTopWidth: 1, borderTopColor: c.line }}>
+      <Text variant="micro" tone="faint" style={large ? undefined : { width: width < 480 ? 92 : 120, lineHeight: 22 }}>
         {k}
       </Text>
-      <View style={{ flex: 1, gap: space.xs }}>{typeof children === 'string' ? (
+      <View style={{ flex: large ? undefined : 1, gap: space.xs }}>{typeof children === 'string' ? (
           <Text variant="callout" style={fullLines}>
             {children}
           </Text>
@@ -177,20 +121,9 @@ export function Fact({ k, children }: { k: string; children: ReactNode }) {
 
 /** Fades lines in one after another: opacity only, no movement. */
 export function Reveal({ delay, children }: { delay: number; children: ReactNode }) {
-  const reduced = useReducedMotion()
-  return <Animated.View entering={reduced ? FadeIn.duration(1) : FadeIn.delay(delay).duration(400)}>{children}</Animated.View>
-}
-
-/** Sepia beside a line of its own, above the heading. The same size and place on every screen that has it. */
-export function Guide({ pose, children }: { pose: SepiaPose; children?: ReactNode }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, marginLeft: -space.xs }}>
-      <Sepia pose={pose} size={88} />
-      {children ? (
-        <Text variant="callout" tone="muted" style={{ flex: 1, maxWidth: 260 }}>
-          {children}
-        </Text>
-      ) : null}
-    </View>
+    <Fade delay={delay} duration={400}>
+      {children}
+    </Fade>
   )
 }

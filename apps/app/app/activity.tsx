@@ -1,13 +1,15 @@
 import { useMemo } from 'react'
-import { useDashboard, useMe, type ActivityItem } from '../../src/api'
-import { ActivityRow, AgentStatus } from '../../src/components/dashboard'
-import { Empty } from '../../src/components/Empty'
-import { Screen } from '../../src/components/Screen'
-import { ErrorState, Loading, Rows, Section } from '../../src/components/ui'
-import { dayLabel } from '../../src/lib/format'
+import { useDashboard, useMe, type ActivityItem } from '../src/api'
+import { useAuthGate } from '../src/auth/guard'
+import { ActivityRow, AgentStatus } from '../src/components/dashboard'
+import { Empty } from '../src/components/Empty'
+import { Screen } from '../src/components/Screen'
+import { ErrorState, Loading, Rows, Section } from '../src/components/ui'
+import { dayLabel } from '../src/lib/format'
 
-/** The agent's feed, grouped by day. */
+/** Every step, grouped by day: the log under the progress page. */
 export default function Activity() {
+  const gate = useAuthGate()
   const q = useDashboard()
   // Before setup is done there is no agent at work yet, so nothing says when it runs next (as on Home).
   const setUp = useMe().data?.customer?.onboardingStep === 'done'
@@ -22,10 +24,11 @@ export default function Activity() {
     return out
   }, [q.data?.activity])
 
+  if (gate) return gate
   if (q.isPending) return <Loading label="Loading activity" />
   return (
-    <Screen title="Activity" subtitle="Everything your agent and the brokers did." onRefresh={() => q.refetch()} width="column" right={q.data && setUp ? <AgentStatus agent={q.data.agent} /> : undefined}>
-      {q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : null}
+    <Screen title="Every step" topInset={false} subtitle="Everything your agent and the brokers did." onRefresh={() => q.refetch()} width="column" right={q.data && setUp ? <AgentStatus agent={q.data.agent} /> : undefined}>
+      {q.error ? <ErrorState error={q.error} since={q.dataUpdatedAt} onRetry={() => void q.refetch()} /> : null}
       {days.length === 0 && !q.error ? (
         <Empty pose="sleeping">Nothing yet. Your agent's first moves will show up here.</Empty>
       ) : null}

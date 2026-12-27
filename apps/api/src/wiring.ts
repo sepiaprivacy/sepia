@@ -5,7 +5,8 @@ import { closeDb, createCipher, createDb, createStore, type AppStore, type Db, t
 import { createAuth, type Auth } from './auth.ts'
 import { noMail, searchOnly } from './audit-only.ts'
 import { mayAct } from './authorization.ts'
-import { createRevenueCatClient, removalAccess, type RevenueCatClient } from './billing.ts'
+import { createRevenueCatClient, removalAccess, sharedLimitOf, type RevenueCatClient } from './billing.ts'
+import { createStripeClient, type StripeClient } from './stripe.ts'
 import { loadEnv, type Env } from './env.ts'
 import { createLocalFiles, createS3Files } from './files.ts'
 import { createJobs, type Jobs } from './jobs.ts'
@@ -14,9 +15,12 @@ import { createLimits, type Limits } from './limits.ts'
 import { createLogger, type Logger } from './log.ts'
 import { watchMail } from './mail-watch.ts'
 import { createOutboundHold, holdForms, holdLetters, type OutboundHold } from './ops.ts'
-import { loginsFor, noticeSignIn, noticeTaskCreated } from './notices.ts'
+import { noticeSignIn } from './notices.ts'
 import { createPush, type Push } from './push.ts'
-import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding } from '@sepia/agent'
+import { createReviewSignIn, noReviewForms, noReviewMail, noReviewTurns, type ReviewSignIn } from './review.ts'
+import { buildReviewAccount } from './review-data.ts'
+import { isReviewProfile } from './review-ids.ts'
+import { createAgentRunner, createBrowserClient, createPiHarness, envPeopleSearchMode, modelConfigured, modelSettings, providerPreferences, readConfig, type AgentHarness, type PlanStanding, type SharedLimit } from '@sepia/agent'
 import { createMailCheck, createMailDriver, createMailEvents, createMarketingSender, type MailEventSource, type MailProblem, type MarketingSender } from '@sepia/mail'
 import { newMailHealth, type MailHealth } from './mail-health.ts'
 
@@ -47,8 +51,12 @@ export interface Deps {
   outbound: OutboundHold
   /** null in self mode. */
   auth: Auth | null
+  /** Signing in to the store reviewers' demo account; refuses everything unless REVIEW_EMAIL and REVIEW_KEY are set. */
+  review: ReviewSignIn
   /** RevenueCat REST client; null without REVENUECAT_SECRET_KEY (then the webhook alone keeps entitlements). */
   revenuecat: RevenueCatClient | null
+  /** Reads who sold each web subscription; null without STRIPE_CHECK_KEY. */
+  stripe: StripeClient | null
   close(): Promise<void>
 }
 
@@ -60,7 +68,7 @@ export interface DepsOverrides {
   mailCheck?: (() => Promise<MailProblem[]>) | null
   marketingMail?: MarketingSender | null
   browser?: BrowserClient
-  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; held: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
+  agent?: (deps: { store: AppStore; mail: MailDriver; browser: BrowserClient; env: NodeJS.ProcessEnv; removal: (profileId: string) => Promise<boolean>; plan: (profileId: string) => Promise<PlanStanding>; shared: (profileId: string) => Promise<SharedLimit | null>; held: () => Promise<boolean>; lettersWait: () => Promise<boolean>; active: (profileId: string) => Promise<boolean> }) => AgentRunner
   /** null: no model loop, whatever the settings say (tests, which must never reach a model provider). */
   harness?: AgentHarness | null
   log?: Logger
@@ -88,49 +96,56 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
   const jobs = createJobs(env.databaseUrl, log.child({ component: 'jobs' }))
 
   let store: AppStore | undefined
+  // Who shares a limit on AI work, asked fresh each time: when a run's cost is written down and before each next one.
+  const shared = (profileId: string) => sharedLimitOf({ env, store: store! }, profileId)
+  let deps: Deps | undefined
+  const review = createReviewSignIn(() => deps!, buildReviewAccount)
   const limits = createLimits(env)
   const outbound = createOutboundHold({ env, store: () => store! })
   // Every letter passes the hold switch, whoever sends it (the agent, code effects, a turn already running).
   // Behind it every send is watched: counted against the email plan, and the operator told when the provider refuses.
   const watched = (driver: MailDriver) => watchMail(driver, { env, store: () => store!, log })
-  const mail: MailDriver = env.auditOnly ? noMail() : holdLetters(watched(overrides.mail ?? createMailDriver(env.raw)), outbound, env.notifyDomain)
+  const mail: MailDriver = env.auditOnly ? noMail() : noReviewMail(holdLetters(watched(overrides.mail ?? createMailDriver(env.raw)), outbound, env.notifyDomain), review.isDemo)
   // Sign-in links on the hosted service never follow the staging redirect (MAIL_REDIRECT_TO): a link opens an account,
   // so it goes to the address of that account or nowhere. (With sign-ups open the redirect is refused at startup.)
-  const signInMail: MailDriver = env.mode === 'cloud' && env.raw.MAIL_REDIRECT_TO?.trim() && !overrides.mail ? watched(createMailDriver({ ...env.raw, MAIL_REDIRECT_TO: '' })) : mail
-  const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), loginsFor: (profileId) => loginsFor({ store: store! }, profileId), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+  const signInMail: MailDriver = env.mode === 'cloud' && env.raw.MAIL_REDIRECT_TO?.trim() && !overrides.mail ? noReviewMail(watched(createMailDriver({ ...env.raw, MAIL_REDIRECT_TO: '' })), review.isDemo) : mail
+  const push = createPush({ store: () => store!, log: log.child({ component: 'push' }), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
   store = createStore(db, {
     cipher: createCipher(env.encryptionKey),
     files,
     scheduleWake: (userId, at, trigger) => jobs.scheduleWake(userId, at, trigger),
-    // A new card: the person's phone (generic text) and, at most once a day, their email (notices.ts).
-    onTaskCreated: (userId, task) => {
-      void push.notifyTask(userId, task)
-      void noticeTaskCreated({ env, store: store!, mail, log, outbound }, userId, task).catch((err) => log.warn('needs-you notice failed', { err }))
-    },
     peopleSearchMode: envPeopleSearchMode(env.raw),
     browserStepUsd: readConfig(env.raw).browserStepUsd,
+    payerOf: async (profileId) => (await shared(profileId))?.payerId ?? null,
   })
 
   const mailEvents = overrides.mailEvents !== undefined ? overrides.mailEvents : createMailEvents(env.raw)
   const marketingMail = overrides.marketingMail !== undefined ? overrides.marketingMail : env.mode === 'self' ? null : marketingSenderFrom(env, log)
   // Every form too. A scan only searches, so it is not held.
   const service = overrides.browser ?? createBrowserClient(env.raw)
-  const browser: BrowserClient = env.auditOnly ? searchOnly(service) : holdForms(service, outbound)
+  const browser: BrowserClient = env.auditOnly ? searchOnly(service) : noReviewForms(holdForms(service, outbound))
   // Billing is enforced inside the agent too: without a plan its removal tools refuse, and a plan paid by the month
   // works at the monthly pace (apps/api/src/billing.ts).
   const plan = async (profileId: string): Promise<PlanStanding> => {
+    if (isReviewProfile(profileId)) return { removal: false, period: null }
     const { removal, period } = await removalAccess({ env, store: store! }, profileId)
     return { removal, period }
   }
   const removal = async (profileId: string) => (await plan(profileId)).removal
   // A turn already running asks `held` before each step, so it stops at the next one when the switch is thrown.
   const held = () => outbound.paused()
+  // Letters alone wait when the email plan is nearly used up: the turn goes on without them.
+  const lettersWait = () => outbound.lettersWait()
   // And asks `active` before each letter and form try: the person may pause, withdraw or delete meanwhile.
   const active = agentMayAct({ env, store })
-  const agent: AgentRunner = overrides.agent
-    ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, held, active })
-    : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, held, active, log: log.child({ component: 'agent' }) })
+  const agent: AgentRunner = noReviewTurns(
+    overrides.agent
+      ? overrides.agent({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active })
+      : createAgentRunner({ store, mail, browser, env: env.raw, removal, plan, shared, held, lettersWait, active, log: log.child({ component: 'agent' }) }),
+  )
   const revenuecat = env.revenuecatSecretKey && env.mode !== 'self' ? createRevenueCatClient(env.revenuecatSecretKey, overrides.fetch) : null
+
+  const stripe = env.stripeCheckKey && env.mode !== 'self' ? createStripeClient(env.stripeCheckKey, overrides.fetch) : null
 
   const auth =
     env.mode === 'self'
@@ -140,13 +155,14 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
           mail: signInMail,
           env,
           limits,
+          review,
           log: log.child({ component: 'auth' }),
           onUserCreated: (userId) => store!.ensureCustomer(userId),
           // A sign-in from a device not already signed in is mailed to the account (notices.ts).
           onSessionCreated: (s) => noticeSignIn({ env, store: store!, mail, log }, s),
         })
 
-  return {
+  deps = {
     env,
     log,
     db,
@@ -166,12 +182,15 @@ export function createDeps(rawEnv: NodeJS.ProcessEnv = process.env, overrides: D
     limits,
     outbound,
     auth,
+    review,
     revenuecat,
+    stripe,
     async close() {
       await jobs.stop().catch((err) => log.warn('jobs stop failed', { err }))
       await closeDb(db).catch((err) => log.warn('db close failed', { err }))
     },
   }
+  return deps
 }
 
 /**
