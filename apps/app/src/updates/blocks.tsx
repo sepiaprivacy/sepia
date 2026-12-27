@@ -261,6 +261,11 @@ export function MessageView({ message: m, headline = true }: { message: UpdateMe
       {others.filter((s) => !leads(s)).map((s) => (
         <Block key={s.title} section={s} />
       ))}
+      {m.after?.map((t) => (
+        <Text key={t} variant="callout" tone="muted">
+          {t}
+        </Text>
+      ))}
     </View>
   )
 }

@@ -11,8 +11,9 @@
 //
 // Never twice: every message takes its keys in the database before it is sent (packages/db updates.ts), so a restart or
 // a second run at the same moment finds them taken. What it told is kept with it, so the next one starts where it ended.
-// A send that failed gives its keys back and is written again from what is true then. A process that died while sending
-// leaves the message claimed: it is not sent again, and what it would have said is said in the next one.
+// A send the provider refused gives its keys back and is written again from what is true then. Where nobody can know
+// whether it went out (the line broke, the provider answered with an error of its own, the process died), the message
+// stays claimed: it is not sent again, and what it would have said is said in the next one.
 //
 // Every email goes to the login's own sign-in address, from the notify domain, never from a customer mailbox. A
 // dependent has no login: what concerns them goes to the adults who manage them, without a name. Another adult in the
@@ -26,7 +27,7 @@ import { readConfig } from '@sepia/agent'
 import { entitlementOf, isEntitled, removalAccess } from './billing.ts'
 import { describeDevice } from './device.ts'
 import { listed } from './env.ts'
-import { mailRefused, mailRoom } from './mail-watch.ts'
+import { mailRefused, mailRoom, mayHaveLeft, refusalOf } from './mail-watch.ts'
 import { changedMail, downloadedMail, endsMail, newSignInMail, renewsMail, type AccountChange } from './account-words.ts'
 import { accountMail, discreetText, DISCREET, renderUpdate, senderOf, type AccountMail } from './notice-email.ts'
 import { answerDates, cardCounts, factsOf, isBigNews, isNews, newsOf, sitesSeen, toldAll, type Facts, type News } from './notice-facts.ts'
@@ -55,9 +56,13 @@ export const FREE_NEEDS_YOU_EVERY_MS = 30 * DAY
 export const REMIND_AFTER_DAYS = [3, 10] as const
 /** Cards that appear together are one alert. */
 export const ALERT_AFTER_MS = 10 * MINUTE
-/** Updates to one login in a calendar month, whatever happens: a loop never fills an inbox. */
-export const UPDATES_PER_MONTH = 20
-/** The same in the setting "everything as it happens", and for account email. */
+/**
+ * Updates to one login in a calendar month, by pace: more than each can come to by itself, so only a loop gets there.
+ * Past it a message is kept in the app and not emailed. What the person waits for (`ALWAYS_EMAILED`) goes out all the same.
+ */
+export const UPDATES_PER_MONTH: Record<UpdatePace, number> = { right: 25, everything: 93, daily: 31, weekly: 20, needs_me: 31 }
+const ALWAYS_EMAILED: ReadonlySet<UpdateMessage['kind']> = new Set(['needs_you', 'audit_ready', 'day_one', 'first_answer', 'first_deletion', 'first_gone', 'last_gone', 'ninety_days', 'year'])
+/** Account email to one login in a calendar month. */
 export const NOTICES_PER_MONTH = 40
 /** A "first" older than this is not news any more: it stands in the next ordinary message. */
 const FRESH_MS = 3 * DAY
@@ -134,6 +139,8 @@ export interface Situation {
   tz: string
   loginId: string
   email: string | null
+  /** An email with a question would reach them: an address that takes mail, and email not turned off. */
+  mailable: boolean
   state: NoticeState
   customer: Customer
   /** Messages that were really sent or kept, newest first. */
@@ -221,6 +228,7 @@ export async function situationOf(deps: UpdateDeps, login: UpdateLogin, now: num
     tz,
     loginId: userId,
     email: user?.email ?? null,
+    mailable: env.mode !== 'self' && !!user?.email && !state.emailOff && !state.trouble,
     state,
     customer,
     told,
@@ -263,6 +271,8 @@ type Regular = 'note' | 'week' | 'month' | 'ninety_days'
  * Which regular message the day calls for, from the dates alone. `n` counts days from the first letter (0 that day).
  * Weekly messages keep the weekday of the first letters, or Monday when that was a weekend, and the monthly one is on
  * the first such weekday of the month. A slot missed by an outage is caught up within three days.
+ * In the first week, letters alone are worth two mornings: the first one after they began, and the last one. An answer
+ * or a result is worth any.
  */
 export function rhythm(i: { pace: UpdatePace; first: string; today: string; last: string | null; news: boolean; bigNews: boolean; result: boolean; back: boolean; newRound: boolean; ninetyDone: boolean }): Regular | null {
   const n = daysBetween(i.first, i.today)
@@ -283,14 +293,17 @@ export function rhythm(i: { pace: UpdatePace; first: string; today: string; last
       if (workday(weekday) && i.news) return 'note'
       return daysBetween(i.last ?? i.first, i.today) >= 28 && monthDue ? 'month' : null
     default:
-      if (n <= 6) return workday(weekday) && i.news ? 'note' : null
+      if (n <= 6) {
+        const mornings = [1, 2, 3, 4, 5, 6].filter((d) => workday(weekdayOf(addDays(i.first, d))))
+        return workday(weekday) && (i.bigNews || (i.news && (n === mornings[0] || n === mornings.at(-1)))) ? 'note' : null
+      }
       if (n <= 13) return workday(weekday) && i.bigNews ? 'note' : null
       if (n < 90 || i.newRound) return open(weekSlot) ? 'week' : workday(weekday) && i.back ? 'note' : null
       return monthDue ? 'month' : workday(weekday) && (i.back || i.result) ? 'note' : null
   }
 }
 
-const noNews = (n: News): News => ({ ...n, gone: [], deleted: [], optedOut: [], noRecord: [], back: [], backAsked: 0, backAskedAt: null, answered: [], answeredCompanies: 0, idRefused: 0, pushedBack: 0, forms: 0, letters: 0, firstContacts: 0, reminders: [], finalNotices: [], filed: [], oldest: null, newest: null })
+const noNews = (n: News): News => ({ ...n, gone: [], deleted: [], deletedAgain: 0, optedOut: [], noRecord: [], back: [], backAsked: 0, backAskedAt: null, answered: [], answeredCompanies: 0, kinds: {}, idRefused: 0, pushedBack: 0, forms: 0, letters: 0, firstContacts: 0, reminders: [], finalNotices: [], remindersAnswered: 0, noticesAnswered: 0, filed: [], oldest: null, newest: null })
 
 /** The scene a message is written from. `fold`: with everything since the last regular one; without it, one thing only. */
 function sceneOf(s: Situation, fold: boolean, over: Partial<words.Scene> = {}): words.Scene {
@@ -308,6 +321,7 @@ function sceneOf(s: Situation, fold: boolean, over: Partial<words.Scene> = {}): 
     nextSearchAt: s.nextSearchAt,
     before: regular(s).length > 0,
     resumed: fold ? (resumedLine(s)?.text ?? null) : null,
+    milestones: new Set([...s.keys].flatMap((k) => (k.startsWith('milestone:') ? [Number(k.slice(10))] : []))),
     ...over,
   }
 }
@@ -332,13 +346,15 @@ function resumedLine(s: Situation): { cause: words.OurCause; text: string } | nu
 /** Cards that call for an email now: not seen in the app since they appeared, and not named at this stage before. */
 export function cardsDue(s: Situation): { ids: Record<string, number>; stage: number } | null {
   if (s.state.emailOff || !s.cards.length) return null
+  // A card is named by an email that reached them. A message only kept in the app names none, unless no email could.
+  const told = s.told.filter((r) => r.status === 'sent' || !s.mailable)
   // The free audit: nothing was ever sent and nobody works on it. Its questions are asked once, at most monthly.
   const auditOnly = !s.own.removal && s.own.facts.firstAt == null
   if (auditOnly) {
-    const last = Math.max(s.state.needsYouAt ?? 0, ...s.told.filter((r) => r.kind === 'needs_you' || r.kind === 'audit_ready').map((r) => r.at))
+    const last = Math.max(s.state.needsYouAt ?? 0, ...told.filter((r) => r.kind === 'needs_you' || r.kind === 'audit_ready').map((r) => r.at))
     if (last > s.now - FREE_NEEDS_YOU_EVERY_MS) return null
   }
-  const named = (id: string, createdAt: number) => Math.max(createdAt <= (s.state.needsYouAt ?? 0) ? 0 : -1, ...s.told.map((r) => r.told.cards?.[id] ?? -1))
+  const named = (id: string, createdAt: number) => Math.max(createdAt <= (s.state.needsYouAt ?? 0) ? 0 : -1, ...told.map((r) => r.told.cards?.[id] ?? -1))
   const due = s.cards
     .filter((c) => c.createdAt <= s.now && (s.seenAt ?? 0) <= c.createdAt)
     .map((c) => ({ id: c.id, stage: REMIND_AFTER_DAYS.filter((d) => s.now - c.createdAt >= d * DAY).length, was: named(c.id, c.createdAt) }))
@@ -367,9 +383,10 @@ function beginning(s: Situation): Due | null {
     const seen = sitesSeen(facts, (r) => r.scanId === scan.id)
     const pages = facts.pages.filter((l) => l.status !== 'removed')
     const all = [...pages, ...facts.possible]
-    const message = words.auditReady({ ...seen, pages: pages.length, possible: facts.possible.length, pictures: all.length > 0 && all.every((l) => l.screenshotKey != null), nothingSent: facts.firstAt == null && !facts.record.optOuts.length })
+    const message = words.auditReady({ ...seen, pages: pages.length, possible: facts.possible.length, pictures: all.length > 0 && all.every((l) => l.screenshotKey != null), nothingSent: facts.firstAt == null && !facts.record.optOuts.length, again: s.nextSearchAt != null && s.nextSearchAt > s.now ? dayName(localTime(s.nextSearchAt, s.tz).day, s.local.day) : null })
+    const asked = s.cards.filter((c) => c.own && c.kind === 'confirm_listing')
     // Its questions are part of it: they are not asked again the next morning.
-    return { message, keys: ['audit-ready'], told: { cards: Object.fromEntries(s.cards.filter((c) => c.own && c.kind === 'confirm_listing').map((c) => [c.id, 0])), before: { sites: seen.searched, pages: pages.length, possible: facts.possible.length } } }
+    return { message: asked.length ? { ...message, asks: true } : message, keys: ['audit-ready'], told: { cards: Object.fromEntries(asked.map((c) => [c.id, 0])), before: { sites: seen.searched, pages: pages.length, possible: facts.possible.length } } }
   }
   if (facts.firstAt != null && facts.record.letters.length && !s.keys.has('day-one')) {
     // The batch is out when no letter has gone for five minutes.
@@ -410,7 +427,12 @@ function single(s: Situation, morning: Regular | null): Due | null {
   const due = (key: string, item: ToldOfProfile, make: (scene: words.Scene) => UpdateMessage): Due => {
     const drop = (from: string[], gone: string[] | undefined) => from.filter((x) => !gone?.includes(x))
     const replies = drop(news.answered, item.answered)
-    const left: News = { ...news, deleted: drop(news.deleted, item.deleted), gone: drop(news.gone, item.gone), answered: replies, answeredCompanies: new Set(replies.map(refOf)).size }
+    const kinds = { ...news.kinds }
+    for (const r of news.answered) if (!replies.includes(r)) {
+      const kind = facts.record.replies.find((x) => `${x.ref}@${x.at}` === r)?.kind
+      if (kind && kinds[kind]) kinds[kind]!--
+    }
+    const left: News = { ...news, deleted: drop(news.deleted, item.deleted), gone: drop(news.gone, item.gone), answered: replies, answeredCompanies: new Set(replies.map(refOf)).size, kinds }
     const all = toldFold(s)
     return {
       message: make(sceneOf(s, rest, rest ? { news: left } : {})),
@@ -424,7 +446,7 @@ function single(s: Situation, morning: Regular | null): Due | null {
   if (gone.length && ((lastPage && !s.keys.has('last-gone')) || (!s.keys.has('first-gone') && !saidBefore('gone')))) {
     const token = lastPage ? gone.at(-1)! : gone[0]!
     const page = facts.pages.find((l) => l.id === refOf(token))
-    const message = (scene: words.Scene) => words.pageGone(scene, { checkedAt: timeOf(token), last: lastPage, picture: page?.screenshotKey != null, seenAt: page?.firstSeenAt })
+    const message = (scene: words.Scene) => words.pageGone(scene, { checkedAt: timeOf(token), last: lastPage, picture: page?.screenshotKey != null, seenAt: page?.firstSeenAt, asked: facts.record.optOuts.some((o) => o.listingId === refOf(token) && o.at <= timeOf(token)) })
     // More than one went at once: that is a number, and the regular message says it.
     if (gone.length === 1) return due(lastPage ? 'last-gone' : 'first-gone', { gone: [token] }, message)
   }
@@ -456,20 +478,23 @@ function regularMessage(s: Situation, which: Regular, cards: ReturnType<typeof c
   const first = Math.min(...working(s).map((w) => w.facts.firstAt!))
   const since = Math.max(first, ...regular(s).slice(0, 1).map((r) => r.at))
   const form = weekForm(s)
-  let message = which === 'note' ? words.note(scene) : which === 'week' ? words.week(scene, form) : which === 'month' ? words.month(scene, since, first) : s.own.facts.firstAt != null ? words.ninetyDays(scene, paceOf(s) === 'right') : words.month(scene, since, first)
+  let message = which === 'note' ? words.note(scene) : which === 'week' ? words.week(scene, form) : which === 'month' ? words.month(scene, since, first) : words.ninetyDays(scene, paceOf(s) === 'right')
   if (!message) return null
   const told: UpdateTold = { ...toldFold(s), ...(which === 'week' && form !== 'news' ? { variant: form } : {}) }
+  // "50 down" is said once, whatever the numbers do afterwards.
+  const reached = words.milestoneOf(scene, message)
   if (cards) {
     // Something only they can answer leads the morning, in place of a second email.
     const ask = needsYouMessage(s, cards.stage)
     if (message.kind !== 'ninety_days') message = { ...message, subject: ask.subject, headline: ask.headline, intro: ask.intro, sections: [...ask.sections, ...message.sections.filter((x) => x.title !== ask.sections[0]?.title)], paragraphs: [...ask.paragraphs, ...message.paragraphs], button: ask.button }
+    message = { ...message, asks: true }
     told.cards = cards.ids
   }
-  return { message, keys: [key, ...(which === 'ninety_days' ? ['ninety-days'] : [])], told }
+  return { message, keys: [key, ...(which === 'ninety_days' ? ['ninety-days'] : []), ...(reached && !cards ? [`milestone:${reached}`] : [])], told }
 }
 
-/** Has the plan a year behind it, and when does its report go? Thirty days before it ends or renews. */
-const yearAt = (s: Situation): number | null => (s.plan && s.own.facts.firstAt != null && s.plan.endsAt - s.own.facts.firstAt >= 330 * DAY ? s.plan.endsAt - 30 * DAY : null)
+/** Has the plan a year behind it, and when does its report go? Four weeks before it ends or renews, two days after the plan email. */
+const yearAt = (s: Situation): number | null => (s.plan && s.own.facts.firstAt != null && s.plan.endsAt - s.own.facts.firstAt >= 330 * DAY ? s.plan.endsAt - 28 * DAY : null)
 
 /** The one message this login should get now, or null. Pure: the same situation gives the same answer. */
 export function dueNow(s: Situation): Due | null {
@@ -479,6 +504,9 @@ export function dueNow(s: Situation): Due | null {
 
   const morning = s.local.hour < MORNING.to
   const cards = morning ? cardsDue(s) : null
+  // Somebody who wants only what needs them gets that by itself: the day's other message is only kept, and must not
+  // take the question with it.
+  if (cards && paceOf(s) === 'needs_me' && s.mailable) return { message: needsYouMessage(s, cards.stage), keys: [`needs:${s.local.day}`], told: { cards: cards.ids } }
   const active = working(s)
   const done = regular(s)
   const last = done[0]
@@ -486,7 +514,9 @@ export function dueNow(s: Situation): Due | null {
   if (active.length) {
     const news = active.map((w) => w.news)
     const pace = paceOf(s)
-    const first = localTime(Math.min(...active.map((w) => w.facts.firstAt!)), s.tz).day
+    // The reader's own rhythm. Somebody they manage sets it only when they have no work of their own.
+    const mine = s.own.active && s.own.facts.firstAt != null
+    const first = localTime(mine ? s.own.facts.firstAt! : Math.min(...active.map((w) => w.facts.firstAt!)), s.tz).day
     const today = s.local.day
     const early = last && s.now - last.at < 12 * HOUR
     if (morning && !early)
@@ -500,7 +530,7 @@ export function dueNow(s: Situation): Due | null {
         result: news.some((n) => n.deleted.length + n.gone.length > 0),
         back: news.some((n) => n.back.length > 0),
         newRound: active.some((w) => w.facts.record.letters.some((l) => l.letter === 'rerequest' && l.at > s.now - 45 * DAY)),
-        ninetyDone: s.keys.has('ninety-days'),
+        ninetyDone: !mine || s.keys.has('ninety-days'),
       })
     const report = yearAt(s)
     if (which === 'month' && report != null && Math.abs(report - s.now) < 14 * DAY && !s.keys.has(`year:${s.plan!.endsAt}`)) which = null
@@ -546,7 +576,7 @@ export function dueNow(s: Situation): Due | null {
 function oursDue(s: Situation): Due | null {
   if (!s.own.active || s.own.facts.firstAt == null) return null
   const st = s.own.facts.standing
-  const say = (cause: words.OurCause, since: number, waiting: number, key: string): Due | null => (s.keys.has(key) ? null : { message: words.ours(sceneOf(s, false), cause, waiting), keys: [key], told: { ours: { [cause]: since } } })
+  const say = (cause: words.OurCause, since: number, waiting: number, key: string): Due | null => (s.keys.has(key) ? null : { message: words.ours(sceneOf(s, false), cause, waiting, since), keys: [key], told: { ours: { [cause]: since } } })
   if (s.held && s.heldSince != null && s.heldSince <= s.now - 3 * DAY && st.toWrite) return say('hold', s.heldSince, st.toWrite, `ours:hold:${s.heldSince}`)
   const { limit, browser } = s.own.facts.record.trouble
   if (s.trouble.limitDays >= 3 && limit != null) return say('limit', limit, 0, `ours:limit:${s.local.day.slice(0, 7)}`)
@@ -557,7 +587,8 @@ function oursDue(s: Situation): Due | null {
 
 // ───────────── sending ─────────────
 
-export type Outcome = 'sent' | 'kept' | 'failed' | 'taken'
+/** `unknown`: it may have gone out, so it is not sent again. `refused`: the provider takes nothing from us now, for anybody. */
+export type Outcome = 'sent' | 'kept' | 'failed' | 'refused' | 'unknown' | 'taken'
 
 const monthOf = (now: number) => new Date(now).toISOString().slice(0, 7)
 async function countNotice(deps: Pick<Deps, 'store'>, loginId: string, kind: 'sentCount' | 'securityCount', now: number): Promise<void> {
@@ -587,18 +618,19 @@ function waitAfterFailures(ledger: readonly LedgerRow[], now: number): boolean {
 export async function emailOf(deps: Pick<Deps, 'env'> & Partial<Pick<Deps, 'log'>>, s: Pick<Situation, 'loginId' | 'state'>, message: UpdateMessage) {
   const stop = stopUrl(deps, s.loginId)
   if (s.state.discreet) {
-    const kind = message.kind === 'needs_you' ? 'needs' : 'update'
+    const kind = message.asks ? 'needs' : 'update'
     return { from: senderOf(deps, DISCREET.sender), subject: DISCREET[kind].subject, text: discreetText(kind), unsubscribeUrl: stop, stream: 'updates' as const }
   }
   const drawings = await drawingsFor(message, (err) => deps.log?.warn('the drawing in an update could not be made; it goes without', { err }))
-  return { from: senderOf(deps), ...renderUpdate(message, { appUrl: deps.env.appUrl, stopUrl: stop, drawings }), unsubscribeUrl: stop, stream: 'updates' as const }
+  return { from: senderOf(deps), ...renderUpdate(message, { appUrl: deps.env.appUrl, stopUrl: stop, drawings, pace: s.state.pace ?? 'right' }), unsubscribeUrl: stop, stream: 'updates' as const }
 }
 
 const RESULTS: ReadonlySet<UpdateMessage['kind']> = new Set(['audit_ready', 'first_deletion', 'first_gone', 'last_gone'])
 
-export async function deliver(deps: UpdateDeps, s: Situation, due: Due): Promise<Outcome> {
+/** `emailed: false`: past the month's number. It is kept in the app, like everything not emailed. */
+export async function deliver(deps: UpdateDeps, s: Situation, due: Due, emailed = true): Promise<Outcome> {
   const { store, log } = deps
-  const email = byEmail(deps, s, due.message.kind)
+  const email = emailed && byEmail(deps, s, due.message.kind)
   const id = await store.claimUpdate({ userId: s.loginId, kind: due.message.kind, keys: due.keys, day: s.local.day, told: due.told, message: due.message, discreet: email && !!s.state.discreet, at: s.now })
   if (!id) return 'taken'
   const alert = async () => {
@@ -609,6 +641,7 @@ export async function deliver(deps: UpdateDeps, s: Situation, due: Due): Promise
     await alert()
     return 'kept'
   }
+  let leaving = false
   try {
     const mail = await emailOf(deps, s, due.message)
     // Read once more, right before it leaves: they may have paused, switched this off or begun to delete the account.
@@ -617,6 +650,7 @@ export async function deliver(deps: UpdateDeps, s: Situation, due: Due): Promise
       await store.finishUpdate(id, 'failed')
       return 'taken'
     }
+    leaving = true
     await deps.mail.send({ to: s.email!, ...mail })
   } catch (err) {
     if ((err as { deadRecipient?: boolean }).deadRecipient) {
@@ -625,9 +659,15 @@ export async function deliver(deps: UpdateDeps, s: Situation, due: Due): Promise
       await store.finishUpdate(id, 'kept')
       return 'kept'
     }
-    log.warn('update not sent; it is tried again', { kind: due.message.kind, why: (err as { code?: string }).code ?? (err as Error).name })
+    const why = (err as { code?: string }).code ?? (err as Error).name
+    if (leaving && mayHaveLeft(err)) {
+      // It stays claimed, so it is never sent again. Nothing it held counts as told: the next message says it.
+      log.warn('update may have gone out; it is not sent again', { kind: due.message.kind, why })
+      return 'unknown'
+    }
+    log.warn('update not sent; it is tried again', { kind: due.message.kind, why })
     await store.finishUpdate(id, 'failed')
-    return 'failed'
+    return refusalOf(err) ? 'refused' : 'failed'
   }
   await store.finishUpdate(id, 'sent')
   await countNotice(deps, s.loginId, 'sentCount', s.now)
@@ -639,6 +679,8 @@ export interface UpdatesReport {
   sent: number
   kept: number
   failed: number
+  /** May have gone out: not sent again. */
+  unknown: number
   /** Not written now because the mail plan is nearly used up. They go out when there is room. */
   waiting: number
   alerts: number
@@ -648,40 +690,49 @@ export interface UpdatesReport {
  * The pass over every login, every ten minutes (jobs.ts `updates-tick`): one message each at most. Any number of these
  * can run at once. Updates stop well before the mail plan is used up, so that a sign-in link always has room.
  */
-export async function sendUpdates(deps: UpdateDeps, now = Date.now(), only?: string): Promise<UpdatesReport> {
-  const report: UpdatesReport = { sent: 0, kept: 0, failed: 0, waiting: 0, alerts: 0 }
-  const room = deps.env.mode === 'self' || ((await mailRoom(deps)).updates && !(await mailRefused(deps.store)))
+export async function sendUpdates(deps: UpdateDeps, at = Date.now(), only?: string): Promise<UpdatesReport> {
+  const report: UpdatesReport = { sent: 0, kept: 0, failed: 0, unknown: 0, waiting: 0, alerts: 0 }
+  const began = Date.now()
+  let refused = false
+  /** Asked before every email: a morning can bring more of them than the plan has left, and the last tenth is for signing in. */
+  const room = async () => !refused && (await mailRoom(deps)).updates && !(await mailRefused(deps.store))
   for (const login of await deps.store.updateLogins()) {
     if (isReviewProfile(login.userId) || (only && login.userId !== only)) continue
     try {
+      // The time of this login's turn: with many of them a run takes a while, and nothing goes out after nine.
+      const now = at + (Date.now() - began)
       const { hour } = localTime(now, zoneOf(login).name)
       if (hour < WAKING.from || hour >= WAKING.to) continue
       const s = await situationOf(deps, login, now)
       if (!s) continue
       report.alerts += await pushNeedsYou(deps, s)
-      if (switchedOn(deps, s.email)) await noticePlanDate(deps, s)
+      await noticePlanDate(deps, s)
       const ledger = await deps.store.updateLedger(login.userId)
       if (ledger.some((r) => r.status === 'claimed' && r.at > now - CLAIM_MS) || waitAfterFailures(ledger, now)) continue
       const due = switchedOn(deps, s.email) ? dueNow(s) : questionsOnly(s)
       if (!due) continue
+      let emailed = true
       if (byEmail(deps, s, due.message.kind)) {
-        if (!room) {
+        if (!(await room())) {
           report.waiting++
           continue
         }
-        const cap = paceOf(s) === 'everything' ? NOTICES_PER_MONTH : UPDATES_PER_MONTH
-        if (s.state.sentMonth === monthOf(now) && (s.state.sentCount ?? 0) >= cap) {
-          deps.log.warn('update not sent: this login had its monthly number', { kind: due.message.kind })
-          continue
+        if (!due.message.asks && !ALWAYS_EMAILED.has(due.message.kind) && s.state.sentMonth === monthOf(now) && (s.state.sentCount ?? 0) >= UPDATES_PER_MONTH[paceOf(s)]) {
+          emailed = false
+          if (await deps.store.claimKeys(login.userId, [`cap:${monthOf(now)}`])) deps.log.warn('a login had its monthly number of updates; the rest of the month is kept in the app', { kind: due.message.kind })
         }
       }
-      const out = await deliver(deps, s, due)
-      if (out !== 'taken') report[out]++
+      const out = await deliver(deps, s, due, emailed)
+      if (out === 'refused') {
+        // Nothing goes out for anybody now. The rest of this run writes nothing by email.
+        refused = true
+        report.failed++
+      } else if (out !== 'taken') report[out]++
     } catch (err) {
       deps.log.warn('update failed', { err })
     }
   }
-  if (report.waiting) deps.log.warn('updates wait: the mail plan is nearly used up, and sign-in links go first', { waiting: report.waiting })
+  if (report.waiting) deps.log.warn('updates wait: the mail plan is nearly used up or the provider refuses, and sign-in links go first', { waiting: report.waiting })
   return report
 }
 
@@ -717,15 +768,18 @@ async function pushResult(deps: UpdateDeps, s: Situation): Promise<void> {
 // ───────────── account email: always sent ─────────────
 
 /**
- * The end of a plan, or the day it renews: once for each such day, whatever else the person chose. Fourteen days before a
- * plan that ends. Thirty days before one that renews, and only to people who get no yearly report, which says it too.
+ * The end of a plan, or the day it renews and is charged again: once for each such day, whatever else is true of the
+ * person. Thirty days before a renewal, fourteen before an end. It depends on no report, no pace, no finished setup, no
+ * switch, and is sent while the work is paused too: nobody may learn of a charge from their card statement.
  */
 async function noticePlanDate(deps: UpdateDeps, s: Situation): Promise<boolean> {
   if (deps.env.mode === 'self' || !s.plan || !s.email || s.local.hour >= MORNING.to) return false
   const { endsAt, renews } = s.plan
-  if (s.now >= endsAt || s.now < endsAt - (renews ? 30 : 14) * DAY || (renews && !s.state.emailOff && paceOf(s) !== 'needs_me')) return false
+  if (s.now >= endsAt || s.now < endsAt - (renews ? 30 : 14) * DAY) return false
   const key = `plan:${renews ? 'renews' : 'ends'}:${endsAt}`
-  if (s.keys.has(key) || !(await deps.store.claimKeys(s.loginId, [key]))) return false
+  // At most one try a day where nobody can know whether the last one went out.
+  const today = `${key}:${s.local.day}`
+  if (s.keys.has(key) || s.keys.has(today) || !(await deps.store.claimKeys(s.loginId, [key, today]))) return false
   const day = dayName(localTime(endsAt, s.tz).day, s.local.day)
   const waiting = s.own.facts.standing.waiting
   const url = `${deps.env.appUrl}/plan`
@@ -734,7 +788,8 @@ async function noticePlanDate(deps: UpdateDeps, s: Situation): Promise<boolean> 
     await deps.mail.send({ to: s.email, ...accountMail(deps, mail, !!s.state.discreet) })
     return true
   } catch (err) {
-    await deps.store.releaseKeys(s.loginId, [key])
+    // Said twice is better than never, for a charge: a try that may have failed is repeated tomorrow.
+    await deps.store.releaseKeys(s.loginId, mayHaveLeft(err) ? [key] : [key, today])
     deps.log.warn('plan notice not sent; it is tried again', { err })
     return false
   }
@@ -835,7 +890,7 @@ export async function preview(deps: UpdateDeps, loginId: string, now = Date.now(
   const { facts } = s.own
   const scan = firstAudit(s)
   const answer = facts.record.replies.find((r) => r.kind !== 'auto_reply')
-  const page = facts.pages.find((l) => l.removedAt != null)
+  const page = facts.pages.find((l) => l.status === 'removed')
   const first = facts.firstAt
   const seen = scan && sitesSeen(facts, (r) => r.scanId === scan.id)
   const pages = facts.pages.filter((l) => l.status !== 'removed').length
@@ -846,7 +901,7 @@ export async function preview(deps: UpdateDeps, loginId: string, now = Date.now(
     ['note', first != null ? words.note(scene) : null],
     ['first-answer', answer && words.firstAnswer(scene, whatWeDid(s, answer), answer.ref)],
     ['first-deletion', facts.inWriting.size ? words.firstDeletion(scene, [...facts.inWriting][0]) : null],
-    ['page-gone', page && words.pageGone(scene, { checkedAt: page.removedAt!, last: facts.standing.pagesUp === 0, picture: page.screenshotKey != null, seenAt: page.firstSeenAt })],
+    ['page-gone', page && words.pageGone(scene, { checkedAt: page.removedAt!, last: facts.standing.pagesUp === 0, picture: page.screenshotKey != null, seenAt: page.firstSeenAt, asked: facts.record.optOuts.some((o) => o.listingId === page.id && o.at <= page.removedAt!) })],
     ['needs-you', s.cards.length ? needsYouMessage(s, 0) : null],
     ['week', first != null ? words.week(scene, weekForm(s)) : null],
     ['month', first != null ? words.month(scene, regular(s)[0]?.at ?? first, first) : null],

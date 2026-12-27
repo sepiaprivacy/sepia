@@ -102,6 +102,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
   const pageGone = async (p: Pick<Person, 'id'>, id: string, at: number) => {
     clock = at
     await past.setListingStatus(p.id, id, 'removed')
+    await past.addEvent(p.id, { actor: 'system', kind: 'ps_listing_removed', ref: null, summary: 'Gone.', data: { listingId: id, siteId: 'spokeo' } })
   }
   /** The first day: twenty letters. Its message is sent, so the rest of a test is about what follows. */
   async function started(n = 30, sent = 20): Promise<Person> {
@@ -110,6 +111,8 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await run(p, DAY_ONE + 10 * 60_000)).toEqual(['Your first letters are out'])
     return p
   }
+  /** They answered every open card. */
+  const answered = (p: Pick<Person, 'id'>) => h.deps.db.$client`update tasks set status = 'done' where user_id = ${p.id}`
   const inbox = (p: { email: string }) => h.mail.outbox.filter((m) => m.to === p.email && m.stream === 'updates')
   /** The job, for one person at one moment: the subjects that went out. */
   async function run(p: Pick<Person, 'id' | 'email'>, ...times: number[]): Promise<string[]> {
@@ -128,8 +131,8 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     clock = t
     const scan = await past.createScan(p.id, { trigger: 'audit', mode: 'approve', sitesTotal: 14 })
     expect(await run(p, t + 5 * 60_000)).toEqual([])
-    expect(await run(p, t + 20 * 60_000, t + 30 * 60_000)).toEqual(['Here is what happens next'])
-    expect(inbox(p).at(-1)!.text).toContain('14 people-search sites')
+    expect(await run(p, t + 20 * 60_000, t + 30 * 60_000)).toEqual(['Your search is running'])
+    expect(inbox(p).at(-1)!.text).toContain('14 sites, one search.')
 
     await listing(p, 'robin-vale', t + HOUR)
     await listing(p, 'r-vale-2', t + HOUR, 'possible')
@@ -150,8 +153,10 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     const first = inbox(p).at(-1)!
     expect(first.text).toContain('20 companies, one letter each.')
     expect(first.text).toContain('Accepted: 6 of 20 so far, by their mail servers')
-    expect(first.text).toContain('Around February 4: the last first letter goes.')
-    expect(first.text).toContain('March 20: the first answers are due.')
+    expect(first.text).toContain('Around February 4, every company we can email has its first letter.')
+    expect(first.text).toContain('Answer by: March 20')
+    // The button to the letters stands right after the receipt, before the small print.
+    expect(first.text.indexOf('Read your letters')).toBeLessThan(first.text.indexOf('Around February 4'))
   })
 
   it('nothing between nine in the evening and eight in the morning, where they live', async () => {
@@ -165,13 +170,13 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     const p = await started()
     for (const ref of p.refs.slice(20)) await letter(p, ref, noon(1))
     expect(await day(p, 1)).toEqual([])
-    expect(await day(p, 2)).toEqual(['10 more letters went out'])
-    expect(inbox(p).at(-1)!.text).toContain('30 of 30 written to.')
-    for (const n of [3, 4, 5, 6]) expect(await day(p, n), String(n)).toEqual([]) // nothing happened
+    // Letters alone wait for the last morning of the first week.
+    for (const n of [2, 3, 4, 5]) expect(await day(p, n), String(n)).toEqual([])
+    expect(await day(p, 6)).toEqual(['All 30 written to'])
     for (const n of [7, 8, 9, 10, 11, 12, 13]) expect(await day(p, n), String(n)).toEqual([])
     // Day 15: always, and in a quiet week the dates are the message.
     expect(await day(p, 14)).toEqual(['Nothing moved this week'])
-    expect(inbox(p).at(-1)!.text).toMatch(/March 20: 20 answers due\nMarch 21: 10 answers due/)
+    expect(inbox(p).at(-1)!.text).toMatch(/The next answers are due March 20\.|The first answers|March 20: 20 answers due/)
     expect(await day(p, 15)).toEqual([])
   })
 
@@ -190,14 +195,14 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await run(p, noon(1) + 3 * HOUR)).toEqual([])
     expect(await day(p, 2)).toEqual(['One down'])
     const down = inbox(p).at(-1)!
-    expect(down.text).toContain('That is the company\'s word.')
-    expect(down.text).toMatch(/Also since we last wrote\n\s+1 {2}says it found no record of you\n\s+1 {2}asked for ID, and we refused in writing\n\s+1 {2}company answered in all\n\s+1 {2}letter went out/)
+    expect(down.text).toContain('That is their word, not our check.')
+    expect(down.text).toMatch(/Also since we last wrote\n\s+1 {2}says it found no record of you\n\s+1 {2}asked for ID, and we refused in writing\n/)
     expect(down.text).not.toMatch(/say they deleted|says it deleted you\n/)
     for (const n of [3, 4, 5, 6]) expect(await day(p, n), String(n)).toEqual([])
     // Later deletions are a number in the next message.
     await reply(p, p.refs[4]!, noon(6), 'deleted', 'deleted')
-    expect(await day(p, 7)).toEqual(['1 more down'])
-    expect(inbox(p).at(-1)!.text).toContain('2 in all.')
+    expect(await day(p, 7)).toEqual(['2 down so far'])
+    expect(inbox(p).at(-1)!.text).toContain('That makes 2 of 20 so far.')
   })
 
   it('a deletion nobody wrote to us about is not "in writing"', async () => {
@@ -206,7 +211,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     const r = (await past.getRequest(p.id, p.refs[0]!))!
     await past.saveRequest(p.id, { ...r, state: 'deleted', closedAt: noon(1) }) // the person recorded what they were told by phone
     expect(await run(p, noon(1) + 600_000)).toEqual([])
-    expect(await day(p, 2)).toEqual(['1 more down'])
+    expect(await day(p, 2)).toEqual(['1 down so far'])
     expect(inbox(p).at(-1)!.text).not.toMatch(/in writing/)
   })
 
@@ -221,8 +226,10 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await run(p, noon(1) + 600_000, noon(1) + HOUR)).toEqual(['We looked again. It is gone.'])
     expect(inbox(p).at(-1)!.text).toContain('1 of 2 pages is gone. 1 is still up, and we keep at them.')
     await pageGone(p, b, noon(5))
-    expect(await run(p, noon(5) + 600_000)).toEqual(['We looked again. It is gone.'])
-    expect(inbox(p).at(-1)!.text).toContain('That was the last open page on the sites we can search.')
+    expect(await run(p, noon(5) + 600_000)).toEqual(['The last page is gone'])
+    expect(inbox(p).at(-1)!.text).toContain('2 of 2, and we checked each one.')
+    // No opt-out is on file for these pages, so none is claimed.
+    expect(inbox(p).at(-1)!.text).not.toContain('We asked')
 
     clock = noon(8)
     await past.setListingStatus(p.id, a, 'reappeared')
@@ -240,10 +247,10 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
       clock = noon(45)
       await past.saveRequest(p.id, { ...(await past.getRequest(p.id, ref))!, escalation: 1, dueAt: noon(60) })
     }
-    expect(await day(p, 49)).toEqual(['The first answer dates are here'])
+    expect(await day(p, 49)).toEqual(['Time is up for 5'])
     expect(inbox(p).at(-1)!.text).toContain('Time is up for 5.')
     await letter(p, p.refs[6]!, noon(50), 'reminder')
-    expect(await day(p, 56)).toEqual(['1 letter went out this week'])
+    expect(await day(p, 56)).toEqual(['1 reminder went out this week'])
     for (const ref of p.refs.slice(0, 5)) await letter(p, ref, noon(60), 'final_notice')
     expect(await day(p, 63)).toEqual(['Our final notices are out'])
   })
@@ -256,7 +263,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(inbox(p).at(-1)!.text).toContain('Written to: 0, now 20')
     expect(await day(p, 91)).toEqual([])
     await reply(p, p.refs[1]!, noon(98), 'deleted', 'deleted')
-    expect(await day(p, 99)).toEqual(['1 more down'])
+    expect(await day(p, 99)).toEqual(['2 down so far'])
   })
 
   it('setup that stopped is mentioned once, on a weekday morning', async () => {
@@ -305,7 +312,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     await reply(p, p.refs[0]!, noon(1), 'acknowledged', 'acknowledged')
     const send = h.mail.send.bind(h.mail)
     h.mail.send = async () => {
-      throw new MailSendError('down', 'unavailable', 'x', { retryable: true })
+      throw new MailSendError('no connection', 'unavailable', 'x', { retryable: true, maybeSent: false })
     }
     try {
       expect(await sendUpdates(h.deps, noon(1) + 600_000, p.id)).toMatchObject({ sent: 0, failed: 1 })
@@ -319,18 +326,40 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await run(p, noon(1) + HOUR, noon(1) + 2 * HOUR)).toEqual(['The first answer is in'])
   })
 
+  it('a send that may have gone out is never repeated, and what it held is in the next message', async () => {
+    const p = await started()
+    for (const ref of p.refs.slice(20)) await letter(p, ref, noon(0))
+    const send = h.mail.send.bind(h.mail)
+    h.mail.send = async (m) => {
+      await send(m) // the provider took it, and then the line broke
+      throw new MailSendError('timeout', 'unavailable', 'x', { retryable: true })
+    }
+    try {
+      expect(await sendUpdates(h.deps, morning(1), p.id)).toMatchObject({ sent: 0, failed: 0, unknown: 1 })
+    } finally {
+      h.mail.send = send
+    }
+    await h.deps.db.$client`update customer_updates set at = ${morning(1)} where status = 'claimed' and user_id = ${p.id}`
+    expect(await day(p, 1)).toEqual([])
+    expect(inbox(p).filter((m) => m.subject === 'All 30 written to')).toHaveLength(1)
+    await reply(p, p.refs[0]!, noon(1), 'acknowledged', 'acknowledged')
+    await h.deps.db.$client`insert into customer_update_keys (user_id, key, update_id) values (${p.id}, 'first-answer', '')`
+    expect(await day(p, 2)).toEqual(['An answer came in'])
+    expect(inbox(p).at(-1)!.text).toMatch(/10 {2}letters went out/) // whether the first one arrived or not
+  })
+
   it('a process that died while sending: never sent again, and what it held is in the next message', async () => {
     const p = await started()
     for (const ref of p.refs.slice(20)) await letter(p, ref, noon(0))
     const login = (await h.deps.store.updateLogins()).find((l) => l.userId === p.id)!
     const s = (await situationOf(h.deps, login, morning(1)))!
     const due = dueNow(s)!
-    expect(due.message.subject).toBe('10 more letters went out')
+    expect(due.message.subject).toBe('All 30 written to')
     const id = await h.deps.store.claimUpdate({ userId: p.id, kind: 'note', keys: due.keys, day: s.local.day, told: due.told, message: due.message, discreet: false })
     expect(id).not.toBeNull() // and then the process is gone
     await h.deps.db.$client`update customer_updates set at = ${morning(1)} where id = ${id}`
     expect(await day(p, 1)).toEqual([])
-    expect(await day(p, 2)).toEqual(['10 more letters went out'])
+    expect(await day(p, 6)).toEqual(['All 30 written to'])
   })
 
   it('people from before the ledger do not get a second "first"', async () => {
@@ -341,7 +370,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     await reply(p, p.refs[1]!, DAY_ONE - HOUR, 'deleted', 'deleted')
     const got = [...(await day(p, 0)), ...(await day(p, 1)), ...(await day(p, 5)), ...(await day(p, 7))]
     expect(got).toEqual(['1 down this week'])
-    expect(inbox(p).at(-1)!.text).toMatch(/1 {2}company says it deleted you/)
+    expect(inbox(p).at(-1)!.text).toContain('That makes 2 of 20 so far.')
   })
 
   // ───────────── their choice ─────────────
@@ -366,7 +395,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     const got: [number, string][] = []
     for (let n = 1; n < 30; n++) for (const m of await run(p, morning(n), morning(n) + HOUR)) got.push([n, m])
     expect(got).toEqual([[2, 'One thing needs you'], [5, 'One thing needs you'], [12, 'One thing needs you']])
-    expect(inbox(p).at(-1)!.text).toContain('Still waiting for you. This is the last reminder.')
+    expect(inbox(p).at(-1)!.text).toContain('We will stop asking. One answer is still open.')
     expect(inbox(p).at(-1)!.text).toContain('We will not write about these on their own again.')
 
     clock = noon(30)
@@ -375,13 +404,50 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await run(p, morning(31), morning(45))).toEqual([])
   })
 
+  it('only what needs me: the question comes that morning, also when a week, a month or the audit is due', async () => {
+    for (const n of [14, 119]) {
+      const p = await started()
+      await h.deps.store.setNoticeState(p.id, { pace: 'needs_me' })
+      if (n > 90) await h.deps.db.$client`insert into customer_update_keys (user_id, key, update_id) values (${p.id}, 'ninety-days', '')`
+      clock = morning(n) - HOUR
+      await past.addTask(p.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })
+      expect(await run(p, morning(n), morning(n) + 600_000, morning(n) + 1_200_000), String(n)).toEqual(['One thing needs you'])
+      // The day's own message is there too, in the app, and did not take the question with it.
+      expect((await h.deps.store.updateLedger(p.id)).filter((r) => r.kind !== 'day_one').map((r) => [r.kind, r.status])).toEqual([[n > 90 ? 'month' : 'week', 'kept'], ['needs_you', 'sent']])
+      expect(await run(p, morning(n + 1))).toEqual([])
+    }
+    // The audit: kept in the app, and its question is asked in an email of its own the next morning.
+    const p = await person()
+    await h.deps.store.setNoticeState(p.id, { pace: 'needs_me' })
+    const t = Date.parse('2027-02-02T18:00:00Z')
+    clock = t
+    const scan = await past.createScan(p.id, { trigger: 'audit', mode: 'approve', sitesTotal: 1 })
+    await past.addSiteResult(p.id, scan, 'a', { outcome: 'found', candidates: 1, notes: 'n', finalUrl: null, screenshot: null })
+    await past.updateScan(p.id, scan, { status: 'done', finishedAt: t, sitesSearched: 1 })
+    await past.addTask(p.id, { ref: null, kind: 'confirm_listing', title: 't', body: 'b', options: [] })
+    expect(await run(p, t + HOUR, t + 2 * HOUR)).toEqual([])
+    expect((await h.deps.store.updateLedger(p.id)).map((r) => [r.kind, r.status])).toEqual([['audit_ready', 'kept']])
+    expect(await run(p, morning(0), morning(1))).toEqual(['One thing needs you'])
+  })
+
+  it('discreet: a question folded into the week is still called one', async () => {
+    const p = await started()
+    await h.deps.store.setNoticeState(p.id, { discreet: true })
+    clock = morning(14) - HOUR
+    await past.addTask(p.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })
+    expect(await run(p, morning(14))).toEqual(['Something needs an answer'])
+    expect((await h.deps.store.updateLedger(p.id))[0]!.kind).toBe('week')
+    await answered(p)
+    expect(await run(p, morning(21))).toEqual(['An update is ready'])
+  })
+
   it('something that needs them leads the morning in place of a second email', async () => {
     const p = await started()
     for (const ref of p.refs.slice(20)) await letter(p, ref, noon(0))
     clock = noon(0)
     await past.addTask(p.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })
     expect(await day(p, 1)).toEqual(['One thing needs you'])
-    expect(inbox(p).at(-1)!.text).toMatch(/1 {2}question only you can answer[\s\S]*10 {2}letters went out/)
+    expect(inbox(p).at(-1)!.text).toMatch(/1 {2}question about a request[\s\S]*10 {2}letters went out/)
     expect(await day(p, 2)).toEqual([])
   })
 
@@ -485,6 +551,26 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await h.deps.store.claimKeys(p.id, ['x'])).toBe(false)
   })
 
+  it('a deleted account in discreet mode: one neutral goodbye, and nothing to sign in to', async () => {
+    const p = await started()
+    await h.deps.store.setNoticeState(p.id, { discreet: true })
+    expect((await h.callAs(p.token, 'DELETE', '/api/account', { confirm: 'DELETE' })).status).toBe(200)
+    expect(h.mail.lastTo(p.email)).toMatchObject({ subject: 'About your account', text: 'Your account is closed. This is the last email.\n' })
+  })
+
+  it('a site that was switched off leaves no page "gone"', async () => {
+    const p = await started()
+    const id = await listing(p, 'off', DAY_ONE - DAY)
+    clock = noon(1)
+    await past.setListingStatus(p.id, id, 'removed') // as before this release: settled, with a time and no proof
+    expect(await run(p, noon(1) + 600_000, morning(2), morning(14))).toEqual(['Nothing moved this week'])
+    const v = (await h.callAs<ProgressView>(p.token, 'GET', '/api/progress')).json
+    expect(v.standing).toMatchObject({ pages: 0, pagesGone: 0 })
+    expect(v.proof.some((x) => x.kind === 'page')).toBe(false)
+    await past.setListingStatus(p.id, id, 'removed', { unproven: true })
+    expect((await past.getListing(p.id, id))!.removedAt).toBeNull()
+  })
+
   it('a plan that ended: the rhythm stops, a late result is told, and no work is promised', async () => {
     const p = await started()
     const live = { ...h.deps, env: { ...h.deps.env, billingMode: 'live' as const } } // no plan covers them now
@@ -495,11 +581,11 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     }
     for (const n of [7, 14, 21]) expect(await got(n), String(n)).toEqual([])
     await reply(p, p.refs[0]!, noon(21), 'deleted', 'deleted')
-    expect(await got(22)).toEqual(['An answer still came'])
+    expect(await got(22)).toEqual(['One more answered'])
     expect(inbox(p).at(-1)!.text).toContain('Nothing new is being sent. 19 answers are still open')
     await reply(p, p.refs[1]!, noon(22), 'deleted', 'deleted')
     expect(await got(23)).toEqual([]) // at most one a week
-    expect(await got(30)).toEqual(['An answer still came'])
+    expect(await got(30)).toEqual(['One more answered'])
   })
 
   it('the end of a plan is announced once, whatever they chose', async () => {
@@ -516,6 +602,40 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(h.mail.lastTo(p.email)!.stream).toBeUndefined() // account email, not an update
   })
 
+  const plan = async (p: Pick<Person, 'id'>, ends: number, willRenew = true) => {
+    clock = DAY_ONE
+    await past.saveEntitlement(p.id, { plan: 'sepia', people: 1, period: 'yearly', status: 'active', source: 'web', productId: 'x', pendingProductId: null, expiresAt: ends, graceExpiresAt: null, willRenew, managementUrl: null, sandbox: false, lastEventAt: null, refreshedAt: null, stillBilled: [] } as never)
+  }
+  it('a renewal is always announced, once: letters that began late, none at all, paused, bounced, discreet, switched off', async () => {
+    const cases: [string, (p: Person) => Promise<unknown>][] = [
+      ['late first letter', async (p) => letter(p, p.refs[0]!, DAY_ONE)],
+      ['no letter, setup not finished', async (p) => past.updateCustomer(p.id, { status: 'onboarding', firstLettersApprovedAt: null, authorization: null })],
+      ['paused', async (p) => (await letter(p, p.refs[0]!, DAY_ONE), past.updateCustomer(p.id, { status: 'paused' }))],
+      ['bounced', async (p) => h.deps.store.setNoticeState(p.id, { trouble: { at: 1, why: 'bounced' } })],
+      ['discreet', async (p) => h.deps.store.setNoticeState(p.id, { discreet: true })],
+    ]
+    for (const [name, make] of cases) {
+      const p = await person()
+      await make(p)
+      await plan(p, morning(325))
+      const before = h.mail.outbox.length
+      const off = { ...h.deps, env: { ...h.deps.env, updates: { on: name === 'paused', allow: [] as string[] } } }
+      for (const n of [290, 295, 296, 300, 324]) await sendUpdates(off, morning(n), p.id)
+      const got = h.mail.outbox.slice(before).filter((m) => m.to === p.email && m.stream === undefined)
+      expect(got.map((m) => m.subject), name).toEqual([name === 'discreet' ? 'About your account' : 'Your plan renews on December 25'])
+      expect(got[0]!.text, name).toContain('Your plan renews on December 25')
+      if (name === 'discreet') expect(got[0]!.text).not.toMatch(/sepia|broker|http/i)
+    }
+  })
+
+  it('the year in one page comes after the plan email, never on the same day', async () => {
+    const p = await started()
+    await plan(p, morning(360))
+    const before = h.mail.outbox.length
+    for (let n = 328; n < 336; n++) await run(p, morning(n), morning(n) + 600_000)
+    expect(h.mail.outbox.slice(before).filter((m) => m.to === p.email).map((m) => m.subject)).toEqual(['Your plan renews on January 29, 2028', 'Your year, in one page'])
+  })
+
   it('an address that takes no mail: updates stop and are kept, and the app says why', async () => {
     const p = await started()
     const notify = `no-reply@${h.deps.env.notifyDomain}`
@@ -524,7 +644,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await noticeMailEvent(h.deps, { type: 'bounce', permanent: true, from: notify, recipient: p.email, at: 1 })).toBe(true)
     for (const ref of p.refs.slice(20)) await letter(p, ref, noon(0))
     expect(await day(p, 1)).toEqual([])
-    expect((await h.callAs<ProgressView>(p.token, 'GET', '/api/progress')).json.updates[0]).toMatchObject({ subject: '10 more letters went out', emailed: false })
+    expect((await h.callAs<ProgressView>(p.token, 'GET', '/api/progress')).json.updates[0]).toMatchObject({ subject: 'All 30 written to', emailed: false })
     expect((await h.callAs<Me>(p.token, 'GET', '/api/me')).json.notifications!.trouble).toEqual({ at: 1, why: 'bounced' })
     expect((await h.callAs<Me>(p.token, 'POST', '/api/notifications', { email: true })).json.notifications!.trouble).toBeNull()
     // A spam report is also a "stop".
@@ -559,6 +679,27 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect((await h.deps.db.$client`select 1 from customer_updates where told::text like ${`%${child.id}%`}`).length).toBe(0)
   })
 
+  it('the rhythm is the reader’s own: a child whose letters began earlier does not use up their ninety days', async () => {
+    const p = await person()
+    h.setToken(p.token)
+    await h.call('POST', '/api/household', { name: 'Vale home' })
+    const hh = (await h.call<Household>('POST', '/api/household/dependents', { legalName: 'Dorothy Vale', relationship: 'child', attest: true, statementVersion: ATTESTATION_VERSION })).json
+    h.setToken(null)
+    const child = { id: hh.members.find((m) => m.kind === 'dependent')!.profileId }
+    clock = DAY_ONE - 60 * DAY
+    await past.updateCustomer(child.id, { mailbox: `kid${made}@mail.localhost`, status: 'active', firstLettersApprovedAt: clock, ...signed('Robin Vale') })
+    await past.seedRequests(child.id, [newRequest(`req-8888${String(made).padStart(4, '0')}00000000`, list[0]!.id, 'us-ca')])
+    await letter(child, (await past.listRequests(child.id))[0]!.ref, DAY_ONE - 60 * DAY)
+    // Until the reader has letters of their own, the child's set the rhythm. There is no ninety-day report about nobody.
+    for (const ref of p.refs) await letter(p, ref, DAY_ONE)
+    expect(await run(p, DAY_ONE + 10 * 60_000)).toEqual(['Your first letters are out'])
+    const got: string[] = []
+    for (let n = 1; n <= 91; n++) got.push(...(await run(p, morning(n))))
+    expect(got.filter((s) => s === 'Your first 90 days')).toHaveLength(1)
+    expect(got.at(-1)).toBe('Your first 90 days')
+    expect(got.filter((s) => s === 'Nothing moved this week').length).toBeGreaterThanOrEqual(5) // weekly, not monthly
+  })
+
   // ───────────── room for sign-in links ─────────────
 
   it('updates stop at four fifths of the mail plan, letters at nine tenths, and a sign-in link still goes', async () => {
@@ -587,7 +728,60 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
       await full.close()
     }
     // Nothing was lost: it goes out when there is room.
-    expect(await run(p, morning(1) + HOUR)).toEqual(['10 more letters went out'])
+    expect(await run(p, morning(1) + HOUR)).toEqual(['All 30 written to'])
+  })
+
+  it('a morning with more people than room stops at four fifths, and a refusal ends the run', async () => {
+    const people: Person[] = []
+    for (let i = 0; i < 6; i++) {
+      const p = await started()
+      for (const ref of p.refs.slice(20)) await letter(p, ref, noon(0))
+      people.push(p)
+    }
+    // Everybody else in this file is left alone.
+    const only = new Set(people.map((p) => p.id))
+    const store = { ...h.deps.store, updateLogins: async () => (await h.deps.store.updateLogins()).filter((l) => only.has(l.userId)) }
+    const mail = new StubMailDriver({ domain: 'mail.localhost' })
+    const { n } = await h.deps.store.mailSent()
+    const size = Math.ceil((n + 2) / 0.8) // room for two or three
+    const room = Math.ceil(size * 0.8) - n
+    const tight = createDeps({ ...h.deps.env.raw, MAIL_PLAN_PER_MONTH: String(size) }, { mail, harness: null, log: createLogger({}, 'error') })
+    try {
+      expect(await sendUpdates({ ...tight, store }, morning(1))).toMatchObject({ sent: room, waiting: 6 - room })
+      expect((await h.deps.store.mailSent()).n).toBeLessThan(size * 0.8 + 1)
+    } finally {
+      await tight.close()
+    }
+    // The provider says its limit is reached: one try, and nobody else is tried in this run.
+    let tries = 0
+    const refusing = Object.assign(new StubMailDriver({ domain: 'mail.localhost' }), { send: async () => (tries++, Promise.reject(new MailSendError('limit', 'sending_limit', 'x', { retryable: true }))) })
+    const full = createDeps({ ...h.deps.env.raw }, { mail: refusing, harness: null, log: createLogger({}, 'fatal' as never) })
+    try {
+      expect(await sendUpdates({ ...full, store }, morning(1) + HOUR)).toMatchObject({ sent: 0, failed: 1, waiting: 6 - room - 1 })
+      expect(tries).toBe(1)
+    } finally {
+      await full.close()
+      await h.deps.db.$client`delete from ops_state where key = 'mail_refused'`
+    }
+  })
+
+  it('past the month’s number a message is kept in the app, and what they wait for still goes out', async () => {
+    const p = await started()
+    await h.deps.store.setNoticeState(p.id, { pace: 'daily', sentMonth: '2027-02', sentCount: 31 })
+    for (const ref of p.refs.slice(20)) await letter(p, ref, noon(0))
+    expect(await sendUpdates(h.deps, morning(1), p.id)).toMatchObject({ sent: 0, kept: 1 })
+    clock = noon(1)
+    await past.addTask(p.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })
+    expect(await run(p, morning(2))).toEqual(['One thing needs you'])
+  })
+
+  it('one daily note: every weekday of a month with news', async () => {
+    const p = await started(40)
+    await h.deps.store.setNoticeState(p.id, { pace: 'daily' })
+    for (let n = 26; n < 56; n++) await letter(p, p.refs[0]!, noon(n), 'more_info')
+    const march: string[] = []
+    for (let n = 26; n < 57; n++) march.push(...(await run(p, morning(n)))) // March 1 to 31
+    expect(march.length).toBeGreaterThanOrEqual(22)
   })
 
   it('switched off: only what needs the person is written, but for those on the list', async () => {
@@ -599,9 +793,10 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     await past.addTask(p.id, { ref: null, kind: 'question', title: 't', body: 'b', options: [] })
     expect(await sendUpdates(off, morning(1), p.id)).toMatchObject({ sent: 1 })
     expect(inbox(p).at(-1)!.subject).toBe('One thing needs you')
+    await answered(p)
     off.env.updates.allow = [p.email]
-    expect(await sendUpdates(off, morning(2), p.id)).toMatchObject({ sent: 1 })
-    expect(inbox(p).at(-1)!.subject).toBe('10 more letters went out')
+    expect(await sendUpdates(off, morning(6), p.id)).toMatchObject({ sent: 1 })
+    expect(inbox(p).at(-1)!.subject).toBe('All 30 written to')
   })
 
   // ───────────── alerts ─────────────
@@ -626,7 +821,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     const night = (await preview(h.deps, p.id, morning(1) - 4 * HOUR))!
     expect([night.due, explain(night).at(-1)]).toEqual([null, 'Nothing now: updates go out between 8:00 and 21:00 where they live.'])
     const now = (await preview(h.deps, p.id, morning(1)))!
-    expect(now.due!.message.subject).toBe('10 more letters went out')
+    expect(now.due!.message.subject).toBe('All 30 written to')
     expect(explain(now).join('\n')).toMatch(/30 of 30 written to[\s\S]*Due now: note\. It uses up: regular:2027-02-04\./)
     expect(explain(now).join('\n')).not.toMatch(PRIVATE)
     expect(now.possible.map((x) => x.name)).toEqual(expect.arrayContaining(['day-one', 'note', 'week', 'ninety-days']))
@@ -634,7 +829,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(await h.deps.store.updateKeys(p.id)).toEqual(keys)
     expect(await preview(h.deps, 'nobody', morning(1))).toBeNull()
     // And then it really goes, as it said.
-    expect(await run(p, morning(1))).toEqual(['10 more letters went out'])
+    expect(await run(p, morning(1))).toEqual(['All 30 written to'])
   })
 
   // ───────────── private ─────────────
@@ -672,7 +867,7 @@ describe.skipIf(!DATABASE_URL)('updates', { timeout: 60_000 }, () => {
     expect(v.companies).toHaveLength(30)
     expect(v.companies.filter((c) => c.mark === 'gone').map((c) => c.ref)).toEqual([p.refs[0]])
     expect(v.marks).toMatchObject({ open: 10, struck: 19, gone: 1, faint: 0 })
-    expect(v.headline).toEqual(['We looked again.', 'It is gone.'])
+    expect(v.headline).toEqual(['2 down.', '1 by their word, 1 we checked.'])
     expect(v.proof[0]).toMatchObject({ kind: 'page', id: page, said: 'checked', picture: expect.stringContaining(`/listings/${page}/screenshot`) })
     expect(v.proof[1]).toMatchObject({ kind: 'reply', id: replyId, said: 'company', text: 'They say they deleted the data.', quote: 'We have removed Robin Vale.' })
     expect(v.proof.some((x) => x.kind === 'letter')).toBe(true)

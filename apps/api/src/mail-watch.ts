@@ -11,7 +11,7 @@
 
 import type { MailDriver } from '@sepia/contracts'
 import type { AppStore } from '@sepia/db'
-import { MailSendError } from '@sepia/mail'
+import { MailSendError, neverConnected } from '@sepia/mail'
 import type { Env } from './env.ts'
 import type { Logger } from './log.ts'
 
@@ -48,6 +48,18 @@ export function refusalOf(err: unknown): Refusal | null {
   if (/^(LimitExceeded(Exception)?|Throttling(Exception)?|TooManyRequestsException)$/.test(String(name)) || /(daily message|sending) quota/i.test(String(message))) return 'limit'
   if (/^(SendingPausedException|AccountSuspendedException|AccountSendingPausedException)$/.test(String(name))) return 'blocked'
   return null
+}
+
+/**
+ * Could this message have gone out although sending it failed? Only a clear refusal, or a connection that never came
+ * about, says no. Whatever must not arrive twice is not sent again after a yes.
+ */
+export function mayHaveLeft(err: unknown): boolean {
+  if (err instanceof MailSendError) return err.maybeSent
+  if ((err as { held?: unknown } | null)?.held === true || refusalOf(err) || neverConnected(err)) return false
+  // Amazon SES answers a request it did not take with a 4xx.
+  const status = (err as { $metadata?: { httpStatusCode?: unknown } } | null)?.$metadata?.httpStatusCode
+  return !(typeof status === 'number' && status >= 400 && status < 500)
 }
 
 /** Was only this message refused, while mail to everybody else goes out? A dead or mistyped address, mostly. */

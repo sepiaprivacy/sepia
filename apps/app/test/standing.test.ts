@@ -33,8 +33,8 @@ describe('the agent in Settings', () => {
 describe('sentences about what comes next', () => {
   it('no next run is named when that run does nothing', () => {
     const idle = { status: 'idle' as const, nextRunAt: Date.now() + 3 * 3_600_000 }
-    expect(agentLine({ ...idle, held: false }, on)).toMatch(/^Agent idle · next run /)
-    expect(agentLine({ ...idle, held: true }, on)).toBe('Agent idle')
+    expect(agentLine({ ...idle, held: false }, on)).toMatch(/^Next check in /)
+    expect(agentLine({ ...idle, held: true }, on)).toBe('Letters on hold')
     expect(agentLine({ ...idle, held: false }, none)).toBe('Agent idle')
   })
   it('a queued request, a listing and the scan say what they wait for', () => {

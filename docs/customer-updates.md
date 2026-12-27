@@ -3,11 +3,12 @@
 The plan for every email and phone alert a customer gets about their own account, and how the code carries it out. For the
 owner, who decides what it should say, and for contributors, who change it.
 
-## The idea: your page
+## The idea: one drawing that empties
 
 Every customer has a drawing of their own: the globe from the front of the site, with one word on it for each company on
 their list. A word is struck through when we write, and disappears when the company says it deleted them. A ring around it
-has one stretch for each people-search page that shows them, and loses it when we opened the page again and they are gone.
+has one solid stretch for each people-search page that shows them, and only dots are left of it when we opened the page again and
+they are gone.
 Every message is that drawing as it stands today, plus one proof they can open and the next date somebody has to answer by.
 On day one it is full. Month by month it empties.
 
@@ -18,6 +19,14 @@ The page, the email and the report are the same thing: one set of functions coun
 - **Only what the data shows.** "Sent" is not "removed". "No record found" is not a deletion. A page we opened again and
   found empty ("we checked") is told apart from a company saying so ("they say"). In the drawing, only a company's own word
   that it deleted the person empties a place.
+- **Gone needs proof.** A page counts as gone only with the event that is written when it was read again. "We asked" is said only when
+  an opt-out for it went out before. A listing that was settled because its site was switched off is neither up nor gone.
+- **Silence is claimed only of who was silent.** A company that wrote anything before we chased it "let the date pass without a final
+  answer". "Did not answer" and "ignored us twice" are for those that wrote nothing.
+- **Their word and our check are never one number** without the split beside it: "11 down this week. 9 by their word, 2 we checked."
+- **"In all" counts companies, not states.** A yearly round opens requests again. What a company said before still counts, a second
+  yes is "confirmed again", and the key under the drawing says how many of the open ones were asked again.
+- **The first sentence is a fact**, never a sentence about the email: "The first answers are due March 20."
 - **Bad news has its line on the best day.** A page that came back or a request we could not finish is never left out.
 - **When nothing moved, the dates are the message**: who still has time, and until when. With no change, no date ahead and
   no search planned, nothing is sent.
@@ -47,12 +56,16 @@ Some customers hide from somebody. So:
 minutes. By the evening the person has seen the pages that show them, can read a real letter in their name, and knows the
 first answer date.
 
-**The first week** (days 2 to 7): a short note on weekday mornings, because about 20 letters really go out each day.
-**Week two**: only on mornings with an answer, a result, a form that went through or a push-back.
+**The first week** (days 2 to 7): a short note on weekday mornings with an answer, a result, a form that went through or a push-back.
+Letters alone are worth two of those mornings, the first and the last, each with the running total ("40 of 682 written to").
+**Week two**: the same, without a note about letters alone.
 **Day 15 to 90**: once a week, always, on the weekday the first letters went out (Monday if that was a weekend).
 **Day 91**: the 90-day report. **After that**: once a month, on the first such weekday, and one single message when something
-is confirmed or comes back. While a new round of letters is open it is weekly again. **Thirty days before the plan year
-ends**: the year in one page.
+is confirmed or comes back. While a new round of letters is open it is weekly again. **Four weeks before the plan year
+ends**: the year in one page, two days after the plan email that names the date.
+
+The days count from the reader's own first letter. Somebody they manage sets them only when the reader has no letters of their own,
+and then there is no 90-day report, because it is written about the reader.
 
 Four things do not wait for the morning: the first answer, the first deletion, the first page gone and the last one. At
 most one of these a day. In the morning they take the regular message with them, so nobody gets two.
@@ -61,40 +74,43 @@ most one of these a day. In the morning they take the regular message with them,
 
 Each message takes everything since the last regular one. The strongest fact gives the subject and the headline: page
 gone, deletion, page came back, push-back, answers, forms, letters. The rest are lines in a fixed order without the zeros.
-If something needs the person, that leads the morning in place of a second email. Weekend work is told on Monday.
+If something needs the person, that leads the morning in place of a second email (with the pace "only what needs me" it comes by
+itself, because the rest is only kept). Weekend work is told on Monday.
 
 ### Limits
 
-One regular message a day. 20 updates a month, 40 in the setting "everything". Nothing between 21:00 and 8:00 where they
-live. Account email is counted apart and is never held back.
+One regular message a day. A number of updates a month that no pace reaches by itself (25 at the right pace, 31 for one daily note, 93
+for everything: `UPDATES_PER_MONTH`), so only a loop gets there; past it messages are kept in the app. Questions, first results and
+the two reports go out all the same. Nothing between 21:00 and 8:00 where they live, looked at again for each person. Account
+email is counted apart and is never held back.
 
 ## The messages
 
 | # | Message | Subject | When |
 |---|---|---|---|
 | 01 | Sign-in link | Your sign-in link | At once |
-| 02 | Welcome | Here is what happens next | 15 minutes into a first audit that is still running |
+| 02 | Welcome | Your search is running | 15 minutes into a first audit that is still running |
 | 03 | Setup stopped | You were nearly done | The next weekday morning, once ever |
-| 04 | Audit ready | Your audit is ready | At once in waking hours |
+| 04 | Audit ready | Your audit is ready, Your audit could not finish | At once in waking hours |
 | 05 | First letters | Your first letters are out | When the first batch is out |
 | 06 | Letters on hold | Your letters are waiting | Two hours after approval while sending is on hold, once |
-| 07 | Morning note | "20 more letters went out", "3 answers came in", "They asked for your ID. We said no." | See the arc |
+| 07 | Morning note | "40 of 682 written to", "3 answers came in", "5 down so far", "They asked for your ID. We said no." | See the arc |
 | 08 | First answer | The first answer is in | Same day |
 | 09 | First deletion | One down | Same day, only when the company wrote it to us |
-| 10 | Page gone | We looked again. It is gone. | Same day for the first and the last one |
+| 10 | Page gone | We looked again. It is gone. The last page is gone | Same day for the first and the last one |
 | 11 | Page came back | One came back | The next weekday morning |
 | 12 | Needs you | 2 things need you | The next morning if the app was not opened since, again after 3 days, a last time after 10 |
 | 13 | Week | 11 down this week | See the arc |
 | 14 | Quiet week | Nothing moved this week | In place of 13 |
-| 15 | Dates arrive | The first answer dates are here, Our final notices are out | In place of 13, once each, when the reminders or notices really went |
-| 16 | Complaint ready | There is something to file, if you want to | As 12 |
+| 15 | Dates arrive | Time is up for 84, Our final notices are out | In place of 13, once each, when the reminders or notices really went |
+| 16 | Complaint ready | Your complaint is ready | As 12 |
 | 17 | Month | 6 down this month, A quiet month. We looked. | See the arc. "We looked" only when a search finished |
 | 18 | 90 days | Your first 90 days | Day 91 |
-| 19 | Year | Your year, in one page | 30 days before the plan year ends |
-| 20 | Our side is slow | Something is slow on our side | After three days, once for each time. One line when it runs again |
+| 19 | Year | Your year, in one page | 28 days before the plan year ends |
+| 20 | Our side stands still | Sending has stopped for now, Web forms have stopped for now, Part of the work is waiting | After three days, once for each time. One line when it runs again |
 | 21 | Someone they manage | An update for someone you manage | Part of the reader's own message; leads it when they have nothing new of their own |
-| 22 | Plan | Your plan has ended, will not renew, ends on March 15, was moved. There is a problem with your plan | At once, and 14 days before an end |
-| 23 | Late answer | An answer still came | A result for letters sent before the plan ended, at most weekly |
+| 22 | Plan | Your plan has ended, will not renew, ends on March 15, was moved. There is a problem with your plan | At once, 14 days before an end, and always 30 days before a renewal |
+| 23 | Late answer | One more answered | A result for letters sent before the plan ended, at most weekly |
 | 24 | Invitation | You have an invitation | At once |
 | 25 | Security | New sign-in to your account, Your data was downloaded, A name was changed, An authorization was withdrawn | At once, at any hour |
 | 26 | Goodbye | Your account is deleted | Right after a deletion |
@@ -110,7 +126,8 @@ the computer to dark mode to see the other half.
 **How often**: the right pace (default), everything as it happens (at most three a day), one daily note, once a week, only
 what needs me. **Discreet emails**: for anybody who shares a phone, a screen or an inbox. The sender is "Account updates",
 the text is plain, with no name of ours, no logo, no number and no link, and alerts are off. What it cannot hide: the
-sending address and the app on the phone still carry our name, and Settings has to say so. **Alerts**: "needs you" and
+sending address and the app on the phone still carry our name, and Settings has to say so. Three things are said in it all the same,
+without a name: the day a plan renews or ends, a charge that failed, and that a deleted account is closed (`AccountMail.discreet`). **Alerts**: "needs you" and
 "results", each with its own switch.
 
 Every update has two links: change how often (Settings, after sign-in) and stop these updates. The second opens a page with
@@ -124,13 +141,16 @@ Nothing is lost by choosing less: every message is written all the same and kept
 
 ## When it stops
 
-- **Paused**: nothing is written. When the work resumes, the next message starts where the last one ended.
+- **A plan that renews** is announced 30 days before, always: whatever the pace, with updates switched off, paused, before setup is
+  finished, and also when an earlier email bounced. Nobody may learn of a charge from a card statement.
+- **Paused**: nothing else is written. When the work resumes, the next message starts where the last one ended.
 - **The plan ended**: the regular messages stop. What still happens: a deletion or a page gone for a letter sent before the
   end is told, at most once a week, and questions about replies are asked.
 - **Deleted**: every message goes with the account, and one goodbye is sent.
 - **The address bounces**: updates stop and the app says why. A spam report also counts as "stop these updates".
 - **The mail plan runs short** (`MAIL_PLAN_PER_MONTH`): updates wait from four fifths of it, letters to brokers from nine
-  tenths. The last tenth is for sign-in links, security and plans. Both go on when there is room, and nothing is lost.
+  tenths. The last tenth is for sign-in links, security and plans. The room is looked at before every single email, and when the
+  provider refuses to send, the run stops emailing. Both go on when there is room, and nothing is lost.
 
 ## Never twice
 
@@ -139,15 +159,18 @@ its slot (`regular:2027-02-09`). The keys are taken in one transaction before th
 same moment, or after a restart, finds them taken. The row remembers what was told, by request and time, so the next message
 starts exactly where it ended.
 
-- A send that fails gives its keys back. It is tried again after 10 minutes, then 20, up to 4 hours, and written anew from
-  what is true then.
-- A process that dies while sending leaves its message claimed. Nobody can know whether it went out, so it is not sent
-  again; what it held is told in the next message.
+- A send the provider refused, or that never got a connection, gives its keys back. It is tried again after 10 minutes, then 20, up
+  to 4 hours, and written anew from what is true then.
+- Where nobody can know whether it went out (the line broke, the provider answered with an error of its own, the process died), the
+  message stays claimed. It is not sent again, and the Postmark driver does not repeat it either (`MailSendError.maybeSent`); what it
+  held is told in the next message. The one exception is the email about a plan's date: it is tried again the next day.
+- Milestones (10, 50, 100, 200 …) are keys too, so each is announced once.
 - Accounts from before this ledger: what the old weekly summary told is not told again.
 
 ## In the app
 
-**Progress** is a tab, in the place of Activity: what needs the person, the drawing with its key (each number opens the companies it
+**Progress** is a tab, in the place of Activity: what needs the person, a heading written from today's numbers (never from the last
+message, whose "this week" is over), the drawing with its key (each number opens the companies it
 counted), what is new since they were last there, proof, the dates ahead, what did not work, the reports and every message in
 full. The log of every step is one tap further (`/activity`). `/report/ninety_days` and `/report/year` have two copies, "mine, with
 names" and "to show somebody", and a browser saves either as a PDF. Settings has the pace, discreet emails and the two kinds of
@@ -177,6 +200,7 @@ country is used.
 | `notice-picture.ts` | The pictures inside an email, the drawing among them |
 | `account-words.ts` | Every sentence of account email: signing in, invitations, security, plans, goodbye |
 | `notice-samples.ts` | Every email with made-up numbers and people |
+| `notice-story.ts` | The made-up customer behind them, moved through a year by the real state machine and the real decisions |
 | `progress.ts` | The page, the reports, the stop link |
 | `time-zone.ts` | Whose morning it is |
 | `push.ts` | The fixed sentences of the alerts, and Expo |
@@ -185,7 +209,7 @@ The job is `updates-tick`, every ten minutes. Tests: `updates-rules.test.ts` and
 database), `updates.test.ts`, `packages/brand/test/list-globe.test.ts` and `apps/app/test/updates.test.ts`.
 
 To add a message: count it in `notice-facts.ts` from something that really exists, write it in `notice-words.ts`, decide its
-moment and its key in `notices.ts` `dueNow`, add a sample, and test when it comes, that it comes once, and that it stays
+moment and its key in `notices.ts` `dueNow`, add a sample (from the one customer in `notice-story.ts`), and test when it comes, that it comes once, and that it stays
 silent when the fact is not there.
 
 ## Looking before anything is sent
@@ -205,8 +229,8 @@ None of these sends to a customer or marks anything as told.
 
 1. The app with the progress page and the choices is live, on the web at least. Every update links there, and `/progress` is
    not among the addresses an older app on a phone opens, so those people get it in their browser.
-2. The mail plan fits. Nearly all mail in a customer's first month is letters, and a provider's free plan is not
-   enough. Set `MAIL_PLAN_PER_MONTH` to what the plan includes.
+2. The mail plan fits. Nearly all mail in a customer's first month is letters, `LETTERS_PER_DAY` a day, and a provider's free plan
+   is not enough ("How much mail"). Set `MAIL_PLAN_PER_MONTH` to what the plan includes.
 3. Make a transactional stream for updates at Postmark and set `POSTMARK_UPDATES_STREAM`, so a spam report about an update
    never blocks a sign-in link. Ask Postmark whether a weekly summary with our own one-click header belongs on it. Point the
    bounce and complaint webhook of that stream at the same address as the others.
@@ -217,9 +241,22 @@ None of these sends to a customer or marks anything as told.
 
 ## How much mail
 
-An estimate for one adult with a plan at the right pace, to be corrected from live testing: about 15 in the first month,
-about 6 a month in the second and third, about 1.5 after that, about 40 in the first year. Everything as it happens is about
-100, daily 75, weekly 55, only what needs me 5. A free audit gets two or three.
+Counted by moving one made-up customer through a year with the real rules (`notice-story.ts`: 682 companies, 17 pages; what the
+companies answer is made up), to be corrected from live testing. For one adult with a plan:
+
+| Pace | First 30 days | Days 31 to 90 | First year |
+|---|---|---|---|
+| The right pace | 16 | 11 | about 45 |
+| Everything as it happens | about 90 | about 160 | about 270 |
+| One daily note | 23 | 44 | about 85 |
+| Once a week | 7 | 10 | about 60 |
+| Only what needs me | 1 or 2 | 1 | 2 to 5 |
+
+Two or three account emails come on top (sign-in links, the plan). A free audit gets two or three in all. Against the letters it is
+little: first letters go out at `LETTERS_PER_DAY` until the list is through, and reminders and final notices follow at their
+deadlines. So **size the email plan by the letters**.
+Progress email waits from four fifths of `MAIL_PLAN_PER_MONTH` and letters from nine
+tenths. Raise `MAIL_PLAN_PER_MONTH` with the plan.
 
 
 ## How we know it works
@@ -254,12 +291,13 @@ printed report alike:
 | A receipt | What went out, when, accepted by whom, answer by when | `look: 'receipt'` |
 | Before and after | Our letter and their reply; the page then and now | `look: 'change'`: two dated moments |
 | Dates to wait for | The next answers | `look: 'dates'` |
-| One large number | What the audit found | `look: 'figure'` |
+| One large number | What the audit found, how many reminders or final notices went out | `look: 'figure'` |
 
 **The drawing** is made when the message is sent (`packages/brand/src/list-globe.ts`, `notice-picture.ts`), from the person's own
 counts: one mark for each, all of them on the side that can be seen. It counts what it drew, and an email whose drawing does not
-match its numbers goes without one. A place that emptied stays empty, so month three is day one with holes in it. A picture is
-70 to 140 KB. If drawing fails, the words are complete: the key under it says the same.
+match its numbers goes without one. A place that emptied stays empty, so month three is day one with holes in it. When a new yearly
+round is open the places of the companies that are asked again fill up again, and the key says that they had said yes. A picture is
+70 to 140 KB, is kept for the next person with the same numbers, and is made in pieces so that the API answers in between. If drawing fails, the words are complete: the key under it says the same.
 
 **Dark mode**: the page turns to ink and what was ink on paper is paper on ink (Apple Mail and others that read it). Gmail changes
 colors in its own way, which has to be looked at in Gmail itself. **Pictures off, or Outlook on Windows**: tables, solid

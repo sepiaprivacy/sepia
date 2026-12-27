@@ -353,7 +353,7 @@ pnpm --filter @sepia/api codes revoke <code id>   # the same, and end every plan
 - **The days run from the day it is used**, also while letters are held ([deploy.md](deploy.md#open-sign-ups)). Give enough
   days to cover a hold.
 - **The end.** Off at its last moment, at read time. The daily tick then writes it in the feed and emails the person
-  once ("Your plan with Sepia Privacy has ended"). Requests already sent keep their place.
+  once ("Your plan with Sepia Privacy has ended"). Answers to letters already sent are still filed.
 - **Cost.** `codes list` names the most the AI work of the uses left can cost, from the [spend caps](costs.md#caps): at the
   default caps at most $33 for a person with 90 days and $40 with a year; a code for several
   people counts as one plan, whose people share one limit (at most $145 with a year for four), and all of it stays under the daily stop for everybody over the time plans from the code can run

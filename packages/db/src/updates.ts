@@ -50,6 +50,8 @@ export interface ProgressRecord {
   forms: { id: string; ref: string; at: number }[]
   /** Opt-outs really submitted to a people-search site. */
   optOuts: { listingId: string; at: number }[]
+  /** Times a listing's own page was read again and no longer showed the person. Without one, "removed" is not proof. */
+  checkedGone: { listingId: string; at: number }[]
   /** A page that was gone and showed the person again. */
   back: { id: string; listingId: string; at: number }[]
   scans: { id: string; trigger: string; status: string; sitesTotal: number; sitesSearched: number; startedAt: number; finishedAt: number | null }[]
@@ -190,7 +192,7 @@ export function createUpdatesStore(db: Db, cipher: Cipher, now: () => number): U
           .from(requests)
           .where(eq(requests.userId, profileId))
           .orderBy(asc(requests.brokerId)),
-        db.select({ id: events.id, ref: events.ref, kind: events.kind, data: events.data, at: events.at }).from(events).where(and(mine, inArray(events.kind, ['letter_sent', 'letter_delivered', 'ps_listing_reappeared']))).orderBy(asc(events.at)),
+        db.select({ id: events.id, ref: events.ref, kind: events.kind, data: events.data, at: events.at }).from(events).where(and(mine, inArray(events.kind, ['letter_sent', 'letter_delivered', 'ps_listing_reappeared', 'ps_listing_removed']))).orderBy(asc(events.at)),
         db
           .select({ id: messages.id, ref: messages.ref, at: messages.at, handledAt: messages.handledAt, kind: messages.classifiedAs })
           .from(messages)
@@ -214,6 +216,7 @@ export function createUpdatesStore(db: Db, cipher: Cipher, now: () => number): U
         // The first letter's event carries no kind of its own (agent tools.ts); every later one does.
         letters: of('letter_sent').flatMap((m) => (m.ref ? [{ ref: m.ref, at: m.at, letter: ((open(m.data).letter as LetterKind | undefined) ?? 'request') }] : [])),
         delivered: of('letter_delivered').flatMap((m) => (m.ref ? [{ ref: m.ref, at: m.at }] : [])),
+        checkedGone: of('ps_listing_removed').map((m) => ({ listingId: String(open(m.data).listingId ?? ''), at: m.at })),
         back: of('ps_listing_reappeared').map((m) => ({ id: m.id, listingId: String(open(m.data).listingId ?? ''), at: m.at })),
         replies: replies.map((r) => ({ id: r.id, ref: r.ref!, at: r.handledAt ?? r.at, receivedAt: r.at, kind: r.kind as ReplyKind })),
         forms,

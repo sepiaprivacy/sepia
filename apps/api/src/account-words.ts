@@ -119,6 +119,7 @@ export const renewsMail = (o: { day: string; url: string }): AccountMail => ({
   intro: 'If you want to stop, turn renewal off before then.',
   button: plan(o.url),
   why: PLAN,
+  discreet: { text: `Your plan renews on ${o.day}. If you want to stop, turn renewal off before then.` },
 })
 
 export const endsMail = (o: { day: string; waiting: number; url: string }): AccountMail => ({
@@ -128,6 +129,7 @@ export const endsMail = (o: { day: string; waiting: number; url: string }): Acco
   paragraphs: ['After that nothing new is sent. Replies that still arrive are filed for you, and everything stays yours to read and download.'],
   button: plan(o.url),
   why: PLAN,
+  discreet: { text: `Your plan ends on ${o.day}.` },
 })
 
 export const cancelledMail = (o: { day: string; url: string }): AccountMail => ({
@@ -163,27 +165,29 @@ export const endedMail = (o: { moved: boolean; what: string | null; record: Plan
     : [],
   paragraphs: [
     ...(o.what ? [o.what] : []),
-    'No new letters, web forms or opt-outs, and no reminders. Requests that were already sent keep their place, and what brokers answer is still filed, so you can see how each one ended. You can still run the free audit, and export or delete your data at any time.',
+    'Answers to letters already sent are still filed for you. The free audit, your export and deletion all still work.',
     o.next,
   ],
   button: plan(o.url, o.button),
   why: PLAN,
 })
 
-export const cardMail = (o: { fix: string; until: string | null; url: string }): AccountMail => ({
+/** `where`: "in the App Store", "on the web". `until`: the day the plan ends if the charge keeps failing, in words. */
+export const cardMail = (o: { where: string; until: string | null; url: string }): AccountMail => ({
   subject: 'There is a problem with your plan',
   headline: ['Your card was not accepted.', o.until ? `The work carries on until ${o.until}.` : 'It is being tried again.'],
   intro: 'The charge for your plan did not go through.',
-  paragraphs: [o.fix, 'If it does not go through, the plan ends and your agent stops sending anything new. Requests already sent keep their place.'],
+  paragraphs: [`Update your card ${o.where} and nothing changes.`, `If the charge still fails ${o.until ? `on ${o.until}` : 'after the last try'}, the plan ends and we send nothing new. Answers to letters already sent are still filed for you.`],
   button: plan(o.url, 'Update your card'),
   why: PLAN,
+  discreet: { text: 'A charge for your plan did not go through. Update your card and nothing changes.' },
 })
 
 export const placeEndedMail = (o: { what: string; then: string; url: string }): AccountMail => ({
   subject: 'Your place on a shared plan has ended',
   headline: ['Your place on a shared plan has ended.', 'Your record stays yours.'],
   intro: 'Nothing new is sent from here on.',
-  paragraphs: [`${o.what} Whoever owns your household manages that plan.`, `${o.then} Your account and your data stay as they are. You can still run the free audit, and export or delete your data at any time.`],
+  paragraphs: [`${o.what} Whoever owns your household manages that plan.`, `${o.then} Your account stays as it is. The free audit, your export and deletion all still work.`],
   button: { label: 'Open your account', url: o.url },
   why: PLAN,
 })
@@ -199,4 +203,6 @@ export const goodbyeMail = (o: { backupDays: number; subscription: { message: st
   ],
   button: o.subscription?.url ? { label: 'Cancel the subscription', url: o.subscription.url } : null,
   why: 'This is the last email you get from us.',
+  // Nothing is left to sign in to, and signing in with this address would begin a new account.
+  discreet: { text: 'Your account is closed. This is the last email.', last: true },
 })

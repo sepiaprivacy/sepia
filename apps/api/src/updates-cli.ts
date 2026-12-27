@@ -41,7 +41,7 @@ async function everyPage(deps: Pick<Deps, 'env' | 'log'>): Promise<Page[]> {
   return [
     ...(await pagesOf(deps, updates)),
     ...(await pagesOf(deps, discreet, { discreet: true })),
-    { name: '27-discreet-account', mail: accountMail(deps, accountSamples(deps.env.appUrl)[0]!.mail, true) },
+    ...accountSamples(deps.env.appUrl).flatMap((a) => (a.name === '25-new-sign-in' || a.mail.discreet ? [{ name: `27-discreet-${a.name.slice(3)}`, mail: accountMail(deps, a.mail, true) }] : [])),
     ...accountSamples(deps.env.appUrl).map((a) => ({ name: a.name, mail: accountMail(deps, a.mail) })),
   ].sort((a, b) => (a.name < b.name ? -1 : 1))
 }

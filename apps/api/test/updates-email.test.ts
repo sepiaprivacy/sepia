@@ -80,7 +80,7 @@ describe('an update', () => {
       // The key under the drawing: every kind of mark there is, with its number.
       const key = [...mail.html.matchAll(/<td align="right"[^>]*white-space:nowrap;">(\d+(?: of \d+)?)<\/td>/g)].map((x) => x[1])
       const { open, struck, gone, faint, pagesUp, pagesGone } = m.marks
-      expect(key, name).toEqual([open, struck, gone, faint].filter(Boolean).map(String).concat(pagesUp + pagesGone ? [`${pagesGone} of ${pagesUp + pagesGone}`] : []))
+      expect(key, name).toEqual([open, struck, gone, faint].filter(Boolean).map(String).concat(pagesUp ? [String(pagesUp)] : [], pagesGone ? [`${pagesGone} of ${pagesUp + pagesGone}`] : []))
     }
   })
   it('a line fills up only as far as the number goes', () => {
@@ -103,6 +103,23 @@ describe('an update', () => {
     const plain = renderUpdate(m, o)
     expect(plain.html).not.toContain('cid:sepia-list')
     expect(plain.html).toContain('not written to yet')
+  })
+  it('has the name in it with pictures off, in dark mode too, and does not read the numbers out twice', () => {
+    for (const { name, mail } of drawn) {
+      for (const logo of ['logo', 'logo-light']) expect(mail.html.match(new RegExp(`<img[^>]*cid:sepia-${logo}"[^>]*>`))![0], name).toContain('alt="Sepia Privacy"')
+      const list = mail.html.match(/<img[^>]*cid:sepia-list"[^>]*>/)?.[0]
+      if (list) expect(list, name).toMatch(/alt="[^"\d]*The numbers are below\."/)
+    }
+  })
+  it('says how often they chose to be written to, and says once that nothing is tracked', () => {
+    const m = updates[0]!.message
+    expect(renderUpdate(m, { ...o, pace: 'weekly' }).text).toContain('Your updates come once a week. Change how often')
+    expect(renderUpdate(m, o).text).toContain('Your updates come at the right pace.')
+    expect(renderUpdate(m, o).text.match(/tracking/g)).toHaveLength(1)
+  })
+  it('draws the same list twice from memory', async () => {
+    const m = { open: 5, struck: 3, gone: 1, faint: 0, pagesUp: 2, pagesGone: 1 }
+    expect(await drawList(m, 300)).toBe(await drawList({ ...m }, 300))
   })
   it('names nobody and escapes what it is given', () => {
     const m = { ...updates[0]!.message, paragraphs: ['<img src=x onerror=1> & "quoted"'] }

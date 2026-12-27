@@ -945,6 +945,8 @@ export interface UpdateSection {
 export interface PageMarks {
   open: number
   struck: number
+  /** Of `struck`: companies that said they deleted the person in an earlier round, and were asked again since. */
+  again?: number
   gone: number
   faint: number
   pagesUp: number
@@ -963,6 +965,10 @@ export interface UpdateMessage {
   paragraphs: string[]
   /** `path`: a page of the app, opened after sign-in. */
   button: { label: string; path: string } | null
+  /** Small print after the button. */
+  after?: string[]
+  /** It leads with questions only the person can answer: discreet mode says that much, and nothing else about it. */
+  asks?: true
   /** Drawn from the numbers of that moment. null: this message has no drawing. */
   marks: PageMarks | null
   /** For the reports: the drawing on day one, beside `marks`. */
@@ -1014,10 +1020,19 @@ export interface ProgressStanding {
   waiting: number
   /** Written to, and that date has passed. */
   overdue: number
+  /**
+   * Of `waiting` and `overdue` together: companies that let the first date pass without a final answer. How many of them
+   * have a reminder, and how many the final notice after it. The rest get theirs next.
+   */
+  passed: number
+  reminded: number
+  noticed: number
   /** Sepia's own next step: a form, a confirmation link. */
   withSepia: number
   /** We could not reach the company or finish the request. */
   unable: number
+  /** Of these: companies that want something we do not hand over, such as an ID. No fix is coming for them. */
+  unableForGood: number
   /** Refused, or silent through every letter. */
   refused: number
   /** Still to be written to. */
@@ -1031,7 +1046,7 @@ export interface ProgressStanding {
 export interface ProgressView {
   generatedAt: number
   timeZone: string
-  /** The newest message's headline; null before there is one. Home shows the same words. */
+  /** Written from today's numbers, never a message's headline: "this week" would be true for one day only. null: nothing to count yet. */
   headline: [string, string] | null
   standing: ProgressStanding
   marks: PageMarks

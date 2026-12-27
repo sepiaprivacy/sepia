@@ -899,7 +899,8 @@ async function approveForRemoval(deps: Deps, userId: string, listing: ListingRec
   // agent's opt-out tool checks the same two things).
   const blocker = deps.env.auditOnly && site.active ? null : siteNeeds(site)
   if (blocker === 'inactive') {
-    await store.setListingStatus(userId, listing.id, 'removed')
+    // The site is off, so there is nobody to ask and no page to read. Settled, and never called gone.
+    await store.setListingStatus(userId, listing.id, 'removed', { unproven: true })
     return
   }
   if (blocker) {
@@ -1427,10 +1428,10 @@ export async function buildPeopleSearchReport(deps: Deps, userId: string): Promi
       // A site whose listing is gone is counted under `removed`, not here as well.
       notFound: sites.filter((s) => s.status === 'not_found' && !s.listings.length).length,
       // "Removed" means proven: the listing's own page was read and no longer shows the person.
-      removed: listings.filter((l) => l.status === 'removed').length,
+      removed: listings.filter((l) => l.status === 'removed' && l.removedAt !== null).length,
       // Sent to the site, not yet proven gone.
       checking: listings.filter((l) => SENT.includes(l.status)).length,
-      optedOut: listings.filter((l) => l.status === 'removed').length,
+      optedOut: listings.filter((l) => l.status === 'removed' && l.removedAt !== null).length,
     },
     sites,
   }

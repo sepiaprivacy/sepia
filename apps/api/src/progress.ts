@@ -92,11 +92,11 @@ export async function progressView(deps: Deps, userId: string, profileId: string
   return {
     generatedAt: now,
     timeZone: tz,
-    headline: updates[0]?.message.headline ?? null,
+    headline: words.pageHeadline(f),
     standing: f.standing,
     marks: f.marks,
     companies: onList.map((r) => ({ ref: r.ref, name: nameOf(r.brokerId), mark: markOf(r), label: STATES[r.state]!.label })),
-    recent: { since, lines: newsLines(newsOf(f, [{ upTo: since }], since, now), own ? 'you' : 'them') },
+    recent: { since, lines: newsLines(newsOf(f, [{ upTo: since }], since, now), own ? 'you' : 'them', true) },
     proof: await proofOf(deps, profileId, own, f),
     next: {
       dates: answerDates(f, now, tz),
@@ -119,8 +119,8 @@ export async function progressReport(deps: Deps, userId: string, profileId: stri
   const report = kind === 'year' ? words.year(scene, plan ?? { endsAt: now, renews: false }, from) : words.ninetyDays(scene)
   // The report is the page itself: it needs no button to it, and without a plan there is no plan line.
   const sections = report.sections.filter((s) => plan != null || s.title !== 'Your plan')
-  const about = (text: string) => (userId === profileId ? text : text.replace(/\bdeleted you\b/, 'deleted them').replace(/\brecord of you\b/, 'record of them').replace(/\bshowing you\b/, 'showing them').replace(/\byour ID\b/, 'ID').replace(/\byour name\b/, 'their name'))
-  const message = { ...report, button: null, sections: sections.map((s) => ({ ...s, lines: s.lines.map((l) => ({ ...l, text: about(l.text) })) })) }
+  const about = (text: string) => (userId === profileId ? text : text.replace(/\bdeleted you\b/, 'deleted them').replace(/\brecord of you\b/, 'record of them').replace(/\bopted you out\b/, 'opted them out').replace(/\byour ID\b/, 'ID').replace(/\bshowing you\b/, 'showing them').replace(/\byour ID\b/, 'ID').replace(/\byour name\b/, 'their name'))
+  const message = { ...report, headline: report.headline.map(about) as [string, string], intro: about(report.intro), button: null, sections: sections.map((s) => ({ ...s, lines: s.lines.map((l) => ({ ...l, text: about(l.text) })) })) }
   const brokerOf = new Map(f.record.requests.map((r) => [r.ref, r.brokerId]))
   const monthly = new Map<string, ProgressReport['months'][number] & { refs: Set<string> }>()
   const monthOf = (at: number) => {

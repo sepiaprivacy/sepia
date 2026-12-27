@@ -124,15 +124,17 @@ describe.skipIf(!DATABASE_URL)('plans, holds and deletion', () => {
     await send(event(p.id, 'BILLING_ISSUE', { grace_period_expiration_at_ms: grace }))
     const failed = h.mail.lastTo('lapsing@example.com')!
     expect(failed.subject).toBe('There is a problem with your plan')
-    expect(failed.text).toContain('Update it in the App Store')
-    expect(failed.text).toContain(new Date(Date.now() + 365 * DAY).toISOString().slice(0, 10))
+    expect(failed.text).toContain('Update your card in the App Store and nothing changes.')
+    // The date once more in words, never as a machine writes it.
+    expect(failed.text).toContain(`If the charge still fails on ${new Date(Date.now() + 365 * DAY).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}, the plan ends`)
+    expect(failed.text).not.toMatch(/\d{4}-\d{2}-\d{2}/)
     await send(event(p.id, 'EXPIRATION', { expiration_at_ms: Date.now() - 1000 }))
     const ended = h.mail.lastTo('lapsing@example.com')!
     expect(ended.subject).toBe('Your plan has ended')
-    expect(ended.text).toContain('what brokers answer is still filed')
+    expect(ended.text).toContain('Answers to letters already sent are still filed for you')
     expect(ended.from).toContain('no-reply@')
     const feed = await h.deps.store.listEvents(p.id, {})
-    expect(feed.find((e) => e.kind === 'plan_ended')!.summary).toContain('Requests already sent keep their place')
+    expect(feed.find((e) => e.kind === 'plan_ended')!.summary).toContain('Answers to letters already sent are still filed for you')
     // Neither names a broker or a result.
     expect(`${failed.text}${ended.text}`).not.toMatch(/deleted your|Acme|listing/i)
   })

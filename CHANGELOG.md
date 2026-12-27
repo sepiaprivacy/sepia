@@ -15,9 +15,10 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
   the export (`updates.json`), also when you run Sepia yourself, where nothing is emailed. The plan: [docs/customer-updates.md](docs/customer-updates.md).
   **It is off on a hosted service until you set `CUSTOMER_UPDATES=on`** (`UPDATES_ALLOW` turns it on for single addresses first);
   until then only "something needs you" is written, and the old weekly summary is gone. `pnpm --filter @sepia/api updates preview <email>`
-  shows what an account would get. New optional setting: `POSTMARK_UPDATES_STREAM`. The database gets two tables and one column by itself.
+  shows what an account would get. A plan that renews is announced
+  30 days before, whatever that switch says. New optional setting: `POSTMARK_UPDATES_STREAM`. The database gets two tables and one column by itself.
 - **Room for sign-in links in the email plan.** With `MAIL_PLAN_PER_MONTH` set, progress email waits from four fifths of the plan and
-  letters to brokers are held from nine tenths. Both go on by themselves next month, or when the number is raised.
+  letters to brokers are held from nine tenths, looked at before every email. Both go on by themselves next month, or when the number is raised.
 - **A Progress page in the app**, in the place of Activity: the list as a drawing that empties, what is new since the last visit, proof that
   can be opened, the dates ahead, what did not work, every message, and reports after 90 days and a year to keep as a PDF. In Settings
   and at the end of setup people choose how often you write. Also when you run Sepia yourself. The log of every step is at `/activity`.

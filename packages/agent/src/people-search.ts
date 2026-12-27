@@ -243,7 +243,7 @@ export interface PeopleSearchAgentStore {
   peopleSearchMode(userId: string): Promise<PeopleSearchMode>
   listListings(userId: string, statuses?: readonly ListingStatus[]): Promise<AgentListing[]>
   getListing(userId: string, id: string): Promise<AgentListing | null>
-  setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null; submittedAt?: number | null; confirmMailAt?: number | null; recordKnown?: boolean; pickChecked?: boolean }): Promise<void>
+  setListingStatus(userId: string, id: string, status: ListingStatus, extra?: { attempts?: number; retryAt?: number | null; needs?: ListingNeeds | null; submittedAt?: number | null; confirmMailAt?: number | null; recordKnown?: boolean; pickChecked?: boolean; unproven?: true }): Promise<void>
   setListingTask(userId: string, id: string, taskId: string | null): Promise<void>
   /** Evidence of an opt-out or confirmation-link attempt (screenshot kept). */
   addOptOutRun(userId: string, listingId: string, run: { kind: 'opt_out' | 'verify'; result: FillResult; dryRun: boolean }): Promise<string>

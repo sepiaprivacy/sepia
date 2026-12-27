@@ -20,6 +20,8 @@ export interface ListingStatusExtra {
   recordKnown?: boolean
   pickChecked?: boolean
   returnedAt?: number | null
+  /** With `removed` only: settled without its page having been read (the site is off). It carries no `removedAt`. */
+  unproven?: true
 }
 
 export interface ScanRecord {
@@ -419,7 +421,7 @@ export function createPeopleSearchStore(
       if (extra.pickChecked !== undefined) set.pickChecked = extra.pickChecked
       if (extra.returnedAt !== undefined) set.returnedAt = extra.returnedAt
       // "removed" is a claim: it carries the time the listing's page was read and found gone.
-      set.removedAt = status === 'removed' ? now() : null
+      set.removedAt = status === 'removed' && !extra.unproven ? now() : null
       await db.update(peopleSearchListings).set(set).where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
     },
     async recordSiteStat(siteId, outcome, model) {

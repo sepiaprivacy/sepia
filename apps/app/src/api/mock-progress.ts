@@ -33,8 +33,12 @@ function standingOf(rows: RequestRow[], pages: { up: number; gone: number }): Pr
     noRecord: n('no_record'),
     waiting: waiting.length - overdue,
     overdue,
+    passed: overdue,
+    reminded: 0,
+    noticed: 0,
     withSepia: n('with_sepia'),
     unable: n('unreachable'),
+    unableForGood: 0,
     refused: n('escalated') + n('closed'),
     toWrite: n('queued'),
     pages: pages.up + pages.gone,
@@ -50,18 +54,24 @@ const pagesOf = (r: PeopleSearchReport) => {
 
 const say = (n: number, one: string, many: string) => (n ? [{ n, text: n === 1 ? one : many }] : [])
 
+const split = (deleted: number, gone: number) => (deleted && gone ? `${deleted} by their word, ${gone} we checked.` : deleted ? (deleted === 1 ? 'By their own word.' : 'All by their own word.') : gone === 1 ? 'We checked it ourselves.' : 'We checked each one.')
+/** The same as the server's (apps/api notice-words.ts `pageHeadline`): from today's numbers. */
+const headingOf = (s: ProgressStanding): [string, string] | null =>
+  s.deleted + s.pagesGone ? [`${s.deleted + s.pagesGone} down.`, split(s.deleted, s.pagesGone)] : s.written ? [`${s.written} of ${s.list} written to.`, 'Nobody has said it deleted anything yet.'] : s.list ? [`${s.list} companies.`, 'None has been written to yet.'] : s.pagesUp ? [`${s.pagesUp} ${s.pagesUp === 1 ? 'page' : 'pages'}.`, 'Nobody has been asked yet.'] : null
+const resultsOf = (s: ProgressStanding) => [...(s.deleted ? [`${s.deleted} ${s.deleted === 1 ? 'says it' : 'say they'} deleted you.`] : []), ...(s.pagesGone ? [`${s.pagesGone} of ${s.pages} pages ${s.pagesGone === 1 ? 'is' : 'are'} gone.`] : [])].join(' ') || 'No deletion confirmed yet.'
+
 function messagesOf(w: MockWork, s: ProgressStanding, marks: PageMarks): { id: string; at: number; emailed: boolean; message: UpdateMessage }[] {
   const at = w.approvedAt
   if (!at) return []
   const all: { day: number; id: string; emailed?: boolean; message: UpdateMessage }[] = []
-  const message = (kind: UpdateKind, subject: string, headline: [string, string], intro: string, rest: Partial<UpdateMessage> = {}): UpdateMessage => ({ kind, subject, headline, intro, paragraphs: [], sections: [], button: { label: 'See your page', path: '/progress' }, marks: null, ...rest })
+  const message = (kind: UpdateKind, subject: string, headline: [string, string], intro: string, rest: Partial<UpdateMessage> = {}): UpdateMessage => ({ kind, subject, headline, intro, paragraphs: [], sections: [], button: { label: 'Open your progress', path: '/progress' }, marks: null, ...rest })
   const on = (day: number) => dayText(iso(at + day * DAY))
-  all.push({ day: -0.4, id: 'u-audit', message: message('audit_ready', 'Your audit is ready', ['Your audit is ready.', 'See what we found.'], 'The search is finished and the full report is in your account, with a picture of every page we found.', { paragraphs: ['Tell us which are yours. Nothing has been sent to anybody yet.'], sections: [{ title: 'What we found', look: 'figure', lines: [{ n: 3, text: 'pages look like you' }, { n: 1, text: 'page might be you, or somebody with the same name' }, { n: 7, text: 'sites searched' }] }], button: { label: 'Open the report', path: '/people-search' } }) })
-  all.push({ day: 0.2, id: 'u-day-one', message: message('day_one', 'Your first letters are out', ['Your first letters are out.', '20 companies, one letter each.'], 'Each one asks the company to delete what it holds about you and to say so in writing.', { paragraphs: ['Accepted means delivered. It does not mean read, and nothing is deleted yet.', 'You can read every letter, word for word.'], sections: [{ title: 'What went out', look: 'receipt', lines: [{ n: null, label: 'Letters', text: '20, one to each company' }, { n: null, label: 'Sent', text: on(0) }, { n: null, label: 'Accepted', text: '18 of 20 so far, by their mail servers' }, { n: null, label: 'Asks for', text: 'Deletion, confirmed in writing' }, { n: null, label: 'Answer by', text: on(45) }] }, { title: 'The next dates', look: 'dates', lines: [{ n: null, label: on(45), text: 'the first answers are due.' }] }], marks: { ...NONE, open: Math.max(0, s.list - 20), struck: Math.min(20, s.list), pagesUp: marks.pagesUp + marks.pagesGone } }) })
-  all.push({ day: 3, id: 'u-first', message: message('first_deletion', 'One down', ['One down.', 'We have it in writing.'], 'This is the first one, and you can read it yourself.', { paragraphs: ["A data broker on your list has written back to say it deleted your data. That is the company's word. We keep the letter and the reply together, so you can hold them to it."], sections: [{ title: 'Letter and reply', look: 'change', lines: [{ n: null, label: on(0), text: 'We asked them to delete you.' }, { n: null, label: on(3), text: 'They wrote that they did.' }] }], marks: { ...NONE, open: Math.max(0, s.list - 32), struck: 31, gone: 1, pagesUp: marks.pagesUp + marks.pagesGone } }) })
-  all.push({ day: 21, id: 'u-quiet', message: message('week', 'Nothing moved this week', ['Nothing moved this week.', 'Here is what is due.'], 'These are the dates we are watching.', { sections: [{ title: 'Answers due', look: 'dates', lines: [45, 46, 48].map((d, i) => ({ n: null, label: on(d), text: `${[14, 6, 9][i]} answers due` })) }], paragraphs: ['If a date passes in silence, we take the next step. You do not need to do anything.'] }) })
-  all.push({ day: 28, id: 'u-id', emailed: false, message: message('note', 'They asked for your ID. We said no.', ['They asked for your ID.', 'We said no.'], 'This is your page as it stands this morning.', { sections: [{ title: 'Since we last wrote', lines: [{ n: 1, text: 'asked for ID, and we refused in writing' }, { n: 3, text: 'companies answered in all' }] }] }) })
-  all.push({ day: 35, id: 'u-week', message: message('week', '4 down this week', ['4 down this week.', `${s.deleted + s.pagesGone} in all.`], 'This is your page as it stands this week.', { sections: [{ title: 'This week', lines: [...say(s.pagesGone, 'page we checked again is gone', 'pages we checked again are gone'), { n: 3, text: 'companies say they deleted you' }, { n: 7, text: 'companies answered in all' }] }, { title: 'Where it stands', lines: [{ n: s.written, of: s.list, text: 'written to' }, { n: s.deleted, of: s.written, text: 'say they deleted you' }, ...say(s.waiting, 'still has time to answer', 'still have time to answer'), ...say(s.unable, 'we could not finish, and that is ours to fix', 'we could not finish, and that is ours to fix')] }], marks }) })
+  all.push({ day: -0.4, id: 'u-audit', message: message('audit_ready', 'Your audit is ready', ['Your audit is ready.', 'See what we found.'], 'The full report is in your account, with a picture of every page we found.', { paragraphs: ['Tell us which are yours. Nothing has been sent to anybody yet.'], sections: [{ title: 'What we found', look: 'figure', lines: [{ n: 3, text: 'pages look like you' }, { n: 1, text: 'page might be you, or somebody with the same name' }, { n: 7, text: 'sites searched' }] }], button: { label: 'Open the report', path: '/people-search' } }) })
+  all.push({ day: 0.2, id: 'u-day-one', message: message('day_one', 'Your first letters are out', ['Your first letters are out.', '20 companies, one letter each.'], 'Each one asks the company to delete what it holds about you and to say so in writing.', { paragraphs: ['Accepted means delivered. It does not mean read, and nothing is deleted yet.'], sections: [{ title: 'What went out', look: 'receipt', lines: [{ n: null, label: 'Letters', text: '20' }, { n: null, label: 'Sent', text: on(0) }, { n: null, label: 'Accepted', text: '18 of 20 so far, by their mail servers' }, { n: null, label: 'Asks for', text: 'Deletion, confirmed in writing' }, { n: null, label: 'Answer by', text: on(45) }] }], button: { label: 'Read your letters', path: '/progress' }, after: ['You signed the authorization for this the day before. You can read or withdraw it in Settings.'], marks: { ...NONE, open: Math.max(0, s.list - 20), struck: Math.min(20, s.list), pagesUp: marks.pagesUp + marks.pagesGone } }) })
+  all.push({ day: 3, id: 'u-first', message: message('first_deletion', 'One down', ['One down.', 'We have it in writing.'], 'A company wrote that it deleted your data.', { paragraphs: ['That is their word, not our check. We keep both letters, so you can hold them to it.'], sections: [{ title: 'Letter and reply', look: 'change', lines: [{ n: null, label: on(0), text: 'We asked them to delete you.' }, { n: null, label: on(3), text: 'They wrote that they did.' }] }], marks: { ...NONE, open: Math.max(0, s.list - 32), struck: 31, gone: 1, pagesUp: marks.pagesUp + marks.pagesGone } }) })
+  all.push({ day: 21, id: 'u-quiet', message: message('week', 'Nothing moved this week', ['Nothing moved this week.', `The next answers are due ${on(45)}.`], 'No answer, no deletion, no page gone.', { sections: [{ title: 'Answers due', look: 'dates', lines: [{ n: null, label: on(45), text: '14 answers due' }] }], paragraphs: ['A company that stays silent gets a reminder and, where a privacy law binds it, a final notice after that.'], button: { label: 'See the dates', path: '/progress' } }) })
+  all.push({ day: 28, id: 'u-id', emailed: false, message: message('note', 'They asked for your ID. We said no.', ['They asked for your ID.', 'We said no.'], 'Your request stands without it.', { sections: [{ title: 'Since we last wrote', lines: [{ n: 1, text: 'asked for ID, and we refused in writing' }, { n: 2, text: 'say they have your request' }] }], button: { label: 'Read what we wrote', path: '/progress' } }) })
+  all.push({ day: 35, id: 'u-week', message: message('week', '4 down this week', ['4 down this week.', '3 by their word, 1 we checked.'], s.deleted && s.pagesGone ? `${s.deleted + s.pagesGone} so far: ${split(s.deleted, s.pagesGone)}` : `${s.deleted + s.pagesGone} so far.`, { sections: [{ title: 'This week', lines: [{ n: 1, text: 'page we checked again is gone' }, { n: 3, text: 'companies say they deleted you' }, { n: 7, text: 'companies answered' }] }, { title: 'Where it stands', lines: [...say(s.waiting, 'still has time to answer', 'still have time to answer'), ...say(s.unable, 'we could not reach or finish so far', 'we could not reach or finish so far')] }], button: { label: 'See which ones', path: '/progress' }, marks }) })
   return all.filter((m) => at + m.day * DAY <= w.now).map((m) => ({ id: m.id, at: at + m.day * DAY, emailed: m.emailed ?? true, message: m.message })).reverse()
 }
 
@@ -97,11 +107,11 @@ export function mockProgress(w: MockWork): ProgressView {
   return {
     generatedAt: w.now,
     timeZone: 'America/Los_Angeles',
-    headline: updates[0]?.message.headline ?? null,
+    headline: headingOf(s),
     standing: s,
     marks,
     companies: rows.map((r) => ({ ref: r.ref, name: r.broker, mark: markOfRow(r)!, label: r.label })),
-    recent: { since, lines: [...say(gone.filter((g) => g.at > since).length, 'page we checked again is gone', 'pages we checked again are gone'), ...say(fresh.filter((r) => r.text.includes('deleted the data')).length, 'company says it deleted you', 'companies say they deleted you'), ...say(fresh.length, 'company answered in all', 'companies answered in all')] },
+    recent: { since, lines: [...say(gone.filter((g) => g.at > since).length, 'page we checked again is gone', 'pages we checked again are gone'), ...say(fresh.filter((r) => r.text.includes('deleted the data')).length, 'company says it deleted you', 'companies say they deleted you'), ...say(fresh.length, 'company answered', 'companies answered')] },
     proof: [...gone, ...replies].sort((a, b) => b.at - a.at).slice(0, 12),
     next: {
       dates: [...by].map(([day, count]) => ({ day, count })).sort((a, b) => (a.day < b.day ? -1 : 1)),
@@ -135,13 +145,14 @@ export function mockReport(w: MockWork, kind: ProgressReport['kind']): ProgressR
     message: {
       kind,
       subject: kind === 'year' ? 'Your year, in one page' : 'Your first 90 days',
-      headline: kind === 'year' ? ['One year.', `${s.deleted} deletions by their word, ${s.pagesGone} ${s.pagesGone === 1 ? 'page' : 'pages'} gone.`] : ['90 days.', 'Here is all of it.'],
+      headline: kind === 'year' ? ['One year.', resultsOf(s)] : ['90 days.', resultsOf(s)],
       intro: 'Every number has the letters and replies behind it in your account.',
-      paragraphs: s.waiting ? [`${s.waiting} answers are still due.`] : [],
+      paragraphs: [],
       sections: [
         { title: 'Day one and today', lines: [{ n: s.written, was: 0, text: 'Written to' }, { n: s.answered, was: 0, text: 'Answered' }, { n: s.deleted, was: 0, text: 'Say they deleted you' }, { n: s.pagesUp, was: s.pages, text: 'Pages showing you' }] },
-        { title: 'What did not work', lines: [...say(s.noRecord, 'says it found no record of you. We do not count that as a removal.', 'say they found no record of you. We do not count that as a removal.'), ...say(s.refused, 'refused or stayed silent', 'refused or stayed silent'), ...say(s.unable, 'we could not reach or finish', 'we could not reach or finish')] },
-      ],
+        { title: 'Still open', lines: [...say(s.waiting, 'still has time to answer', 'still have time to answer'), ...say(s.withSepia, 'waits for a step of ours, such as its web form', 'wait for a step of ours, such as their web form'), ...say(s.toWrite, 'not written to yet', 'not written to yet')] },
+        { title: 'What did not work', lines: [...say(s.passed, 'let the date pass without a final answer', 'let the date pass without a final answer'), ...say(s.noRecord, 'says it found no record of you. We do not count that as a removal.', 'say they found no record of you. We do not count that as a removal.'), ...say(s.optedOut, 'opted you out, which is not a deletion', 'opted you out, which is not a deletion'), ...say(s.refused, 'refused, or let every date pass', 'refused, or let every date pass'), ...say(s.unable, 'we could not reach or finish so far', 'we could not reach or finish so far')] },
+      ].filter((x) => x.lines.length),
       button: null,
       marks: v.marks,
       before: { ...NONE, open: s.list, pagesUp: s.pages },

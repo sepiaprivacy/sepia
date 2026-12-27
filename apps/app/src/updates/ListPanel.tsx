@@ -72,17 +72,31 @@ function KeyRow({ sample, text, n, first, onPress }: { sample: ReactNode; text: 
   )
 }
 
+function Dots() {
+  const { c } = useTheme()
+  return (
+    <View style={{ width: 32, flexDirection: 'row', justifyContent: 'space-between' }}>
+      {[0, 1, 2, 3].map((i) => (
+        <View key={i} style={{ width: 3, height: 3, backgroundColor: c.muted }} />
+      ))}
+    </View>
+  )
+}
+
 /** What each kind of mark is and how many there are. Each line opens the companies behind it. */
 export function MarksKey({ marks: m, whom = 'you', links = true }: { marks: PageMarks; whom?: string; links?: boolean }) {
   const { c } = useTheme()
   const pages = m.pagesUp + m.pagesGone
   const go = (mark: 'open' | 'struck' | 'gone' | 'faint') => (links ? () => router.push({ pathname: '/requests', params: { filter: markFilter(mark) } }) : undefined)
+  const pagesLink = links ? () => router.push('/people-search') : undefined
   const rows = [
     m.open ? { id: 'open', sample: <Text variant="mono">NAME</Text>, text: 'not written to yet', n: nf(m.open), onPress: go('open') } : null,
-    m.struck ? { id: 'struck', sample: <Text variant="mono" color={c.brand} style={{ textDecorationLine: 'line-through' }}>NAME</Text>, text: 'written to, still open', n: nf(m.struck), onPress: go('struck') } : null,
+    m.struck ? { id: 'struck', sample: <Text variant="mono" color={c.brand} style={{ textDecorationLine: 'line-through' }}>NAME</Text>, text: m.again ? `written to, still open. ${nf(m.again)} of them said ${m.again === 1 ? 'it' : 'they'} deleted ${whom} and ${m.again === 1 ? 'was' : 'were'} asked again.` : 'written to, still open', n: nf(m.struck), onPress: go('struck') } : null,
     m.gone ? { id: 'gone', sample: null, text: m.gone === 1 ? `says it deleted ${whom}` : `say they deleted ${whom}`, n: nf(m.gone), onPress: go('gone') } : null,
-    m.faint ? { id: 'faint', sample: <Text variant="mono" color="#6B645D">NAME</Text>, text: 'ended another way, or stuck', n: nf(m.faint), onPress: go('faint') } : null,
-    pages ? { id: 'pages', sample: <Text variant="mono">. . .</Text>, text: pages === 1 ? 'people-search page gone' : 'people-search pages gone', n: `${nf(m.pagesGone)} of ${nf(pages)}`, onPress: links ? () => router.push('/people-search') : undefined } : null,
+    m.faint ? { id: 'faint', sample: <Text variant="mono" color="#8A837B">NAME</Text>, text: 'closed without a deletion, or stuck', n: nf(m.faint), onPress: go('faint') } : null,
+    // The marks of the ring: a solid stretch while a page shows the person, dots once it is gone.
+    m.pagesUp ? { id: 'pages-up', sample: <View style={{ width: 32, height: 4, backgroundColor: c.ink }} />, text: m.pagesUp === 1 ? 'people-search page still up' : 'people-search pages still up', n: nf(m.pagesUp), onPress: pagesLink } : null,
+    m.pagesGone ? { id: 'pages', sample: <Dots />, text: m.pagesGone === 1 ? 'page gone' : 'pages gone', n: `${nf(m.pagesGone)} of ${nf(pages)}`, onPress: pagesLink } : null,
   ].filter((r) => r !== null)
   return (
     <View>

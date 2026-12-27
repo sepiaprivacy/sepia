@@ -287,7 +287,7 @@ describe.skipIf(!DATABASE_URL)('access codes (BILLING_MODE=live, no store)', () 
     expect(await endGrants(h.deps)).toBe(0)
     const ended = await eventsOf(h, ida.id, 'plan_ended')
     expect(ended).toHaveLength(1)
-    expect(ended[0]!.summary).toBe('Your free plan has ended. Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.')
+    expect(ended[0]!.summary).toBe('Your free plan has ended. Nothing new is sent. Answers to letters already sent are still filed for you.')
     const mails = emailsTo('ida@example.com', /has ended/)
     expect(mails).toHaveLength(1)
     // Plans are not for sale, so the email does not send anybody to buy one.

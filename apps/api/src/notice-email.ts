@@ -12,7 +12,7 @@
 // section (contracts `UpdateSection.look`): a receipt for letters, two dated moments, dates to wait for, one large figure.
 
 import { placesOf } from '@sepia/brand'
-import type { InlineImage, PageMarks, UpdateLine, UpdateMessage, UpdateSection } from '@sepia/contracts'
+import type { InlineImage, PageMarks, UpdateLine, UpdateMessage, UpdatePace, UpdateSection } from '@sepia/contracts'
 import type { Env } from './env.ts'
 import { picture, type Drawings } from './notice-picture.ts'
 
@@ -48,7 +48,7 @@ const MONO = "'Geist Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace"
 /** The brand's values (packages/brand/src/tokens.ts; updates-rules.test.ts holds the two together), and hairlines as solid colors for old mail programs. */
 export const C = {
   paper: '#F1EEE7', paper2: '#E6E2D9', ink: '#1F1B18', muted: '#5F5852', quiet: '#716A64', rule: '#D3CEC4', track: '#D9D4C9',
-  onInk: '#F1EEE7', onInkMuted: '#A19C96', sepiaOnInk: '#C99B76', ruleOnInk: '#3A3531',
+  onInk: '#F1EEE7', onInkMuted: '#A19C96', sepiaOnInk: '#C99B76', ruleOnInk: '#3A3531', faintOnInk: '#8A837B',
 } as const
 
 // ───────────── the drawing: the person's list, as it stands ─────────────
@@ -60,30 +60,36 @@ export function drawing(m: PageMarks): { rows: ('open' | 'struck' | 'gone' | 'fa
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+/** A new round puts places back that were empty. The key says why. */
+export const againText = (n: number) => `${n} of them said ${n === 1 ? 'it' : 'they'} deleted you and ${n === 1 ? 'was' : 'were'} asked again`
 /** The drawing in words, for whoever cannot see it. */
 export function marksText(m: PageMarks): string {
   const parts = [
     ...(m.open ? [`${m.open} still to write to`] : []),
-    ...(m.struck ? [`${m.struck} written to and still open`] : []),
+    ...(m.struck ? [`${m.struck} written to and still open${m.again ? ` (${againText(m.again)})` : ''}`] : []),
     ...(m.gone ? [`${m.gone} ${m.gone === 1 ? 'says it' : 'say they'} deleted you`] : []),
-    ...(m.faint ? [`${m.faint} ended another way or stuck`] : []),
+    ...(m.faint ? [`${m.faint} closed without a deletion or stuck`] : []),
     ...(m.pagesUp + m.pagesGone ? [`${m.pagesGone} of ${count(m.pagesUp + m.pagesGone, 'page', 'pages')} gone`] : []),
   ]
   return parts.join(', ')
 }
 
+/** A stretch of the ring as it is drawn while a page still shows the person. */
+const STRETCH = `<span style="display:inline-block;width:32px;height:4px;background:${C.onInk};vertical-align:middle;font-size:0;line-height:0;">&nbsp;</span>`
 /** Under the drawing: what each kind of mark is, and how many there are. It says it all when pictures are off. */
 function key(m: PageMarks): string {
   const mono = `font-family:${MONO};font-size:13px;line-height:1.4;`
   const row = (sample: string, n: string, text: string) =>
     `<tr><td width="52" style="${mono}border-top:1px solid ${C.ruleOnInk};padding:9px 0;color:${C.onInk};">${sample}</td><td style="${mono}border-top:1px solid ${C.ruleOnInk};padding:9px 12px;color:${C.onInkMuted};">${text}</td><td align="right" style="${mono}border-top:1px solid ${C.ruleOnInk};padding:9px 0;color:${C.onInk};white-space:nowrap;">${n}</td></tr>`
   const all = m.pagesUp + m.pagesGone
+  const dots = `<span style="color:${C.onInkMuted};letter-spacing:4px;">&middot;&middot;&middot;</span>`
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0;">${[
     m.open ? row('NAME', `${m.open}`, 'not written to yet') : '',
-    m.struck ? row(`<s style="color:${C.sepiaOnInk};">NAME</s>`, `${m.struck}`, 'written to, still open') : '',
+    m.struck ? row(`<s style="color:${C.sepiaOnInk};">NAME</s>`, `${m.struck}`, m.again ? `written to, still open. ${againText(m.again)}.` : 'written to, still open') : '',
     m.gone ? row('&nbsp;', `${m.gone}`, m.gone === 1 ? 'says it deleted you' : 'say they deleted you') : '',
-    m.faint ? row('<span style="color:#6B645D;">NAME</span>', `${m.faint}`, 'ended another way, or stuck') : '',
-    all ? row('. . .', `${m.pagesGone} of ${all}`, all === 1 ? 'people-search page gone' : 'people-search pages gone') : '',
+    m.faint ? row(`<span style="color:${C.faintOnInk};">NAME</span>`, `${m.faint}`, 'closed without a deletion, or stuck') : '',
+    m.pagesUp ? row(STRETCH, `${m.pagesUp}`, m.pagesUp === 1 ? 'people-search page still up' : 'people-search pages still up') : '',
+    m.pagesGone ? row(dots, `${m.pagesGone} of ${all}`, m.pagesGone === 1 ? 'page gone' : 'pages gone') : '',
   ].join('')}</table>`
 }
 
@@ -188,7 +194,7 @@ const STYLE = `
 a{color:inherit}
 .half-line{text-wrap:balance}
 .alt{display:none}
-@media (max-width:520px){.pad{padding-left:22px!important;padding-right:22px!important}.head{font-size:32px!important}.fig{font-size:104px!important}.big{font-size:32px!important}.half{display:block!important;width:100%!important;padding:0!important}.half+.half{padding-top:28px!important}}
+@media (max-width:520px){.pad{padding-left:22px!important;padding-right:22px!important}.head{font-size:32px!important}.fig{font-size:104px!important}.big{font-size:32px!important}}
 @media (prefers-color-scheme:dark){
 body,.page{background:${C.ink}!important}
 .i{color:${C.onInk}!important}.m{color:#B2AEA7!important}.q{color:#9A958F!important}
@@ -213,9 +219,9 @@ export function render(m: Letterhead): Rendered {
   const art = !m.marks
     ? ''
     : d?.before && m.before
-      ? `${table(`<tr><td class="half" width="50%" valign="top" style="padding:0 8px 0 0;">${image(d.before.contentId, 380, 'Your list on day one')}${caption('Day one')}</td><td class="half" width="50%" valign="top" style="padding:0 0 0 8px;">${image(d.now.contentId, 380, `Your list today: ${marksText(m.marks)}`)}${caption('Today')}</td></tr>`, 'margin:0 0 30px;')}`
+      ? `${table(`<tr><td class="half" width="50%" valign="top" style="padding:0 8px 0 0;">${image(d.before.contentId, 380, 'Your list on day one.')}${caption('Day one')}</td><td class="half" width="50%" valign="top" style="padding:0 0 0 8px;">${image(d.now.contentId, 380, 'Your list today. The numbers are below.')}${caption('Today')}</td></tr>`, 'margin:0 0 30px;')}`
       : d
-        ? `<div style="padding:0 0 26px;">${image(d.now.contentId, 560, `Your list today: ${marksText(m.marks)}`)}</div>`
+        ? `<div style="padding:0 0 26px;">${image(d.now.contentId, 560, 'A drawing of your list. The numbers are below.')}</div>`
         : ''
   const ink = m.marks
     ? `${edge}${onInk(`${art}${key(m.marks)}`, d ? '20px 28px 30px' : '34px 40px 30px')}`
@@ -245,7 +251,7 @@ export function render(m: Letterhead): Rendered {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" class="page" bgcolor="${C.paper}" style="background:${C.paper};"><tr><td align="center">
 <!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0"><tr><td><![endif]-->
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;">
-${paper(`<img class="logo" src="cid:${picture('logo').contentId}" width="149" height="32" alt="Sepia Privacy" style="display:block;margin:0 auto;border:0;font-family:${SANS};font-size:17px;color:${C.ink};"><!--[if !mso]><!--><img class="alt" src="cid:${picture('logo-light').contentId}" width="149" height="32" alt="" style="display:none;margin:0 auto;border:0;"><!--<![endif]-->`, '40px 40px 0')}
+${paper(`<img class="logo" src="cid:${picture('logo').contentId}" width="149" height="32" alt="Sepia Privacy" style="display:block;margin:0 auto;border:0;font-family:${SANS};font-size:17px;color:${C.ink};"><!--[if !mso]><!--><img class="alt" src="cid:${picture('logo-light').contentId}" width="149" height="32" alt="Sepia Privacy" style="display:none;margin:0 auto;border:0;font-family:${SANS};font-size:17px;color:${C.onInk};"><!--<![endif]-->`, '40px 40px 0')}
 ${paper(
   `<h1 class="head i" style="margin:0;font-family:${SANS};font-weight:500;font-size:40px;line-height:1.06;letter-spacing:-0.028em;text-align:center;color:${C.ink};"><span class="half-line" style="display:block;">${esc(m.headline[0])}</span>${m.headline[1] ? `<span class="half-line q" style="display:block;color:${C.quiet};">${esc(m.headline[1])}</span>` : ''}</h1>` +
     `<p class="m" style="margin:20px auto 0;max-width:400px;font-family:${SANS};font-size:17px;line-height:1.5;text-align:center;text-wrap:balance;color:${C.muted};">${esc(m.intro)}</p>${PAUSE}`,
@@ -292,13 +298,22 @@ export function textOf(m: Letterhead): string {
   )
 }
 
+/** Why it came: the setting in use, by the name Settings gives it. */
+const PACE_LINE: Record<UpdatePace, string> = {
+  right: 'Your updates come at the right pace.',
+  everything: 'Your updates come as things happen.',
+  daily: 'Your updates come as one daily note.',
+  weekly: 'Your updates come once a week.',
+  needs_me: 'You get only what needs you.',
+}
+
 /** The email for one update. `stopUrl` turns updates off without signing in; every other link opens the app. */
-export function renderUpdate(m: UpdateMessage, o: { appUrl: string; stopUrl: string; drawings?: Drawings | null }): Rendered {
+export function renderUpdate(m: UpdateMessage, o: { appUrl: string; stopUrl: string; drawings?: Drawings | null; pace?: UpdatePace }): Rendered {
   return render({
     ...m,
     drawings: o.drawings ?? null,
     button: m.button && { label: m.button.label, url: `${o.appUrl}${m.button.path}` },
-    footer: ['You get this because Sepia Privacy works for you.', `[Change how often](${o.appUrl}/settings) or [stop these updates](${o.stopUrl}). Email about signing in, security and your plan still comes.`, 'Nothing in this email reports back that you opened it.'],
+    footer: [`${PACE_LINE[o.pace ?? 'right']} [Change how often](${o.appUrl}/settings) or [stop these updates](${o.stopUrl}). Email about signing in, security and your plan always comes.`, 'No tracking in this email.'],
   })
 }
 
@@ -332,11 +347,16 @@ export interface AccountMail {
   after?: string[]
   /** Why this came. The support address is added. */
   why?: string
+  /**
+   * What discreet mode says in its place. Only where not knowing costs the person something (a date they are charged on),
+   * or where there is nothing left to sign in to (`last`). Everything else is one neutral sentence.
+   */
+  discreet?: { text: string; last?: true }
 }
 
 /** One layout for all of them, ready to send but for the address. In self mode it is plain text. */
 export function accountMail(deps: MailEnv, m: AccountMail, discreet = false) {
-  if (discreet) return { from: senderOf(deps, DISCREET.sender), subject: DISCREET.account.subject, text: discreetText('account') }
+  if (discreet) return { from: senderOf(deps, DISCREET.sender), subject: DISCREET.account.subject, text: m.discreet ? (m.discreet.last ? `${m.discreet.text}\n` : `${m.discreet.text}\n\nSign in at the address you know to read more.\n`) : discreetText('account') }
   const { html, text, inline } = render({
     subject: m.subject,
     headline: m.headline,

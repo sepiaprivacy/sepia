@@ -69,7 +69,7 @@ export default function Progress() {
         <>
           <View style={{ flexDirection: wide ? 'row' : 'column', gap: wide ? space.xxxl : space.xl, alignItems: wide ? 'flex-start' : 'stretch' }}>
             <View style={{ flex: wide ? 1 : undefined, gap: space.xl, minWidth: 0 }}>
-              <TwoTone headline={v.headline ?? ownHeadline(v)} />
+              {v.headline ? <TwoTone headline={v.headline} /> : null}
               <Standing v={v} whom={whom} />
               {wide ? <Since v={v} /> : null}
             </View>
@@ -106,10 +106,6 @@ export default function Progress() {
     </Screen>
   )
 }
-
-/** Before a first message: the same facts in the same form. */
-const ownHeadline = ({ standing: s }: ProgressView): [string, string] =>
-  s.written ? [`${nf(s.written)} of ${nf(s.list)} written to.`, s.deleted ? `${nf(s.deleted)} by their word deleted.` : 'Nobody has said it deleted anything yet.'] : s.list ? [`${nf(s.list)} companies.`, 'None has been written to yet.'] : [`${nf(s.pagesUp)} ${s.pagesUp === 1 ? 'page' : 'pages'}.`, 'Nobody has been asked yet.']
 
 function Standing({ v: { standing: s }, whom }: { v: ProgressView; whom: string }) {
   if (!s.written && !s.pages) return null
@@ -250,7 +246,7 @@ function Next({ v: { next } }: { v: ProgressView }) {
               {dayText(first.day)}
             </Text>
             <Text variant="callout" tone="muted">
-              {first.count === 1 ? 'One company' : `${nf(first.count)} companies`} should have answered by then.{total > first.count ? ` ${nf(total - first.count)} more in the weeks after.` : ''} If a date passes in silence, we take the next step.
+              {first.count === 1 ? 'One company' : `${nf(first.count)} companies`} should have answered by then.{total > first.count ? ` ${nf(total - first.count)} more in the weeks after.` : ''} A company that stays silent gets a reminder and, where a privacy law binds it, a final notice after that.
             </Text>
           </View>
           <Calendar dates={next.dates} />
@@ -270,7 +266,8 @@ function Next({ v: { next } }: { v: ProgressView }) {
 function Unable({ v }: { v: ProgressView }) {
   const [all, setAll] = useState(false)
   const s = v.standing
-  const lines = [...(s.noRecord ? [{ n: s.noRecord, text: s.noRecord === 1 ? 'says it found no record. We do not count that as a removal.' : 'say they found no record. We do not count that as a removal.' }] : []), ...(s.optedOut ? [{ n: s.optedOut, text: 'opted out without confirming a deletion' }] : []), ...(s.refused ? [{ n: s.refused, text: 'refused, or stayed silent through every letter' }] : [])]
+  const chased = [...(s.reminded ? [`${nf(s.reminded)} ${s.reminded === 1 ? 'has' : 'have'} a reminder`] : []), ...(s.noticed ? [`${nf(s.noticed)} ${s.reminded ? '' : s.noticed === 1 ? 'has ' : 'have '}a final notice`] : [])]
+  const lines = [...(s.passed ? [{ n: s.passed, text: `let the date pass without a final answer.${chased.length ? ` ${chased.join(', ')}.` : ''}` }] : []), ...(s.noRecord ? [{ n: s.noRecord, text: s.noRecord === 1 ? 'says it found no record. We do not count that as a removal.' : 'say they found no record. We do not count that as a removal.' }] : []), ...(s.optedOut ? [{ n: s.optedOut, text: 'opted out, which is not a deletion' }] : []), ...(s.refused ? [{ n: s.refused, text: 'refused, or let every date pass' }] : [])]
   if (!lines.length && !v.unable.length) return null
   const shown = all ? v.unable : v.unable.slice(0, FEW)
   return (
@@ -279,7 +276,7 @@ function Unable({ v }: { v: ProgressView }) {
       {shown.length ? (
         <View style={{ gap: space.xs }}>
           <Text variant="caption" tone="muted">
-            {v.unable.length === 1 ? 'One company we' : `${nf(v.unable.length)} companies we`} could not reach or finish. That is ours to fix.
+            {v.unable.length === 1 ? 'One company we' : `${nf(v.unable.length)} companies we`} could not reach or finish so far.{s.unableForGood ? ` ${v.unable.length === 1 ? 'It wants' : s.unableForGood === 1 ? 'One wants' : `${nf(s.unableForGood)} want`} something we do not hand over, such as an ID.` : ''}
           </Text>
           {shown.map((u, i) => (
             <Row key={u.ref} label={brandName(u.name)} detail={u.label} onPress={() => router.push(`/request/${u.ref}`)} last={i === shown.length - 1} />

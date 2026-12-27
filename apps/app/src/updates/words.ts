@@ -41,7 +41,7 @@ export function markOfRow(r: Pick<RequestRow, 'standing' | 'sentAt'>): MarkKind 
   if (r.standing === 'queued' || (r.standing === 'with_sepia' && r.sentAt == null)) return 'open'
   return r.standing === 'waiting' || r.standing === 'with_sepia' ? 'struck' : 'faint'
 }
-export const MARK_LABEL: Record<MarkKind, string> = { open: 'Not written to yet', struck: 'Written to, still open', gone: 'Say they deleted', faint: 'Ended another way, or stuck' }
+export const MARK_LABEL: Record<MarkKind, string> = { open: 'Not written to yet', struck: 'Written to, still open', gone: 'Say they deleted', faint: 'Closed without a deletion, or stuck' }
 /** The list of requests, showing one kind of mark: a number under the drawing opens exactly the companies it counted. */
 export const markFilter = (m: MarkKind) => `mark:${m}` as const
 export type MarkFilter = ReturnType<typeof markFilter>

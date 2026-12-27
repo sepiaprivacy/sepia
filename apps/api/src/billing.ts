@@ -660,8 +660,8 @@ async function tellUncovered(deps: Deps, had: readonly string[], ended: boolean,
     const m = await deps.store.membershipOf(id)
     if (m?.kind !== 'adult' || (await removalAccess(deps, id, now)).removal) continue
     const what = ended ? 'The plan that covered you has ended.' : 'The plan that covered you now covers fewer people, and you are not one of them.'
-    const then = 'Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.'
-    await deps.store.addEvent(id, { actor: 'system', kind: 'plan_ended', ref: null, summary: `${what} ${then}`, data: { plan: 'free', status: 'none' } })
+    const then = 'Answers to letters already sent are still filed for you.'
+    await deps.store.addEvent(id, { actor: 'system', kind: 'plan_ended', ref: null, summary: `${what} Nothing new is sent. ${then}`, data: { plan: 'free', status: 'none' } })
     await billingEmail(deps, id, placeEndedMail({ what, then, url: `${deps.env.appUrl}/home` }))
   }
 }
@@ -719,7 +719,7 @@ async function planChanged(deps: Deps, userId: string, before: Before, live: Ent
     // Its renewal was not paid, and the store goes on trying: another purchase would be charged beside it.
     const tried = !moved && live ? openNow(live, now).find((o) => o.why === 'unpaid' && o.source === live.source) : undefined
     const what = moved ? 'Your plan was moved to another Sepia account.' : tried ? 'Your plan has stopped, because its renewal has not been paid.' : live?.status === 'refunded' ? 'Your plan was refunded and has ended.' : live?.source === 'code' ? 'Your free plan has ended.' : 'Your plan has ended.'
-    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_ended', ref: null, summary: billed ? `${what} Your agent sends nothing new. Requests already sent keep their place, and what brokers answer is still filed.` : what, data })
+    await deps.store.addEvent(userId, { actor: 'system', kind: 'plan_ended', ref: null, summary: billed ? `${what} Nothing new is sent. Answers to letters already sent are still filed for you.` : what, data })
     // `?code`: an address with it stays in the browser on an iPhone, where the app has no field for one (deploy/Caddyfile).
     const next = moved
       ? 'A plan covers one Sepia account at a time. It moves when somebody chooses Restore purchases, or buys a plan, in another Sepia account on a phone with the same Apple or Google account. To bring it back, sign in to this account on that phone and choose Restore purchases under Your plan.'
@@ -773,11 +773,11 @@ export async function applyEntitlement(deps: Deps, userId: string, prev: Entitle
   if (saved.status === 'billing_issue' && prev?.status !== 'billing_issue') {
     const until = Math.max(saved.expiresAt ?? 0, saved.graceExpiresAt ?? 0)
     // The email carries the address, also for a plan bought on the web: the phone apps may not link there and point to it.
-    const fix = `Update it ${storeAt(saved.source ?? 'other')}${until ? `; your plan stays on until ${new Date(until).toISOString().slice(0, 10)}` : ''}.`
-    await add(`A payment for your plan failed. ${fix}`, 'plan_billing_issue')
-    await billingEmail(deps, userId, cardMail({ fix, until: until ? dayOf(until) : null, url: saved.managementUrl ?? `${deps.env.appUrl}/plan` }))
+    const where = storeAt(saved.source ?? 'other')
+    await add(`A payment for your plan failed. Update your card ${where}.${until ? ` Your plan stays on until ${dayOf(until)}.` : ''}`, 'plan_billing_issue')
+    await billingEmail(deps, userId, cardMail({ where, until: until ? dayOf(until) : null, url: saved.managementUrl ?? `${deps.env.appUrl}/plan` }))
   } else if (saved.status === 'cancelled' && prev?.status !== 'cancelled' && saved.expiresAt) {
-    await add(`Your plan will not renew. It stays on until ${new Date(saved.expiresAt).toISOString().slice(0, 10)}.`, 'plan_cancelled')
+    await add(`Your plan will not renew. It stays on until ${dayOf(saved.expiresAt)}.`, 'plan_cancelled')
     await billingEmail(deps, userId, cancelledMail({ day: dayOf(saved.expiresAt), url: `${deps.env.appUrl}/plan` }))
   }
   return saved

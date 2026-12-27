@@ -130,11 +130,13 @@ export function agentStanding(s: Standing & { setUp: boolean; stopped: boolean; 
   return { label: 'Working', detail: 'Sends letters, reads replies and follows up.' }
 }
 
-/** Beside the title on Home and Activity. A next run is named only when that run will do something. */
+/** Beside the title on Home and Activity. A next check is named only when it will do something. Never "idle" to somebody whose plan is on. */
 export function agentLine(agent: Pick<Dashboard['agent'], 'status' | 'nextRunAt' | 'held'>, s: Pick<Standing, 'noPlan'>): string {
   if (agent.status === 'paused') return 'Agent paused'
   if (agent.status === 'working') return 'Agent working…'
-  return `Agent idle${agent.nextRunAt && !agent.held && !s.noPlan ? ` · next run ${relative(agent.nextRunAt)}` : ''}`
+  if (s.noPlan) return 'Agent idle'
+  if (agent.held) return 'Letters on hold'
+  return agent.nextRunAt ? `Next check ${relative(agent.nextRunAt)}` : 'Nothing due right now'
 }
 
 /** On a request that has not gone out yet. */

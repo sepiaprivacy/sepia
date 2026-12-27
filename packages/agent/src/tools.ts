@@ -467,7 +467,7 @@ const peopleSearchOptOut = browserTool({
     }
     const blocker = siteNeeds(site)
     if (blocker === 'inactive') {
-      await s.setListingStatus(turn.userId, listingId, 'removed')
+      await s.setListingStatus(turn.userId, listingId, 'removed', { unproven: true })
       return fail(`${site.name} no longer runs a people search.`)
     }
     if (blocker) {

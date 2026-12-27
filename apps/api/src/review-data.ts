@@ -215,7 +215,7 @@ export async function buildReviewAccount(deps: Deps, email: string): Promise<str
       if (gone === null) continue
       at(gone)
       await store.setListingStatus(profileId, id, 'removed')
-      await store.addEvent(profileId, { actor: 'agent', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone. Sepia read the page to check` })
+      await store.addEvent(profileId, { actor: 'agent', kind: 'ps_listing_removed', ref: null, summary: `Your listing on ${site.name} is gone. Sepia read the page to check`, data: { listingId: id, siteId: site.id } })
     }
     const latest = await run(3, 'scheduled')
     const asked = await listing(3, latest, { slug: 'jordan-kim-fresno', age: age + 1, city: 'Fresno, CA', verdict: 'possible', score: 55, reasons: ['Name matches.', 'Lists a city you lived in before (Fresno, CA).'] })
