@@ -71,8 +71,8 @@ export interface SpendStore {
   sharedTotals(payerIds: readonly string[], since: number): Promise<{ payerId: string; usd: number }[]>
   /** For each of these plans, what it spent in the window before it was made smaller (core `limitAfterChange`). 0 when it was not. */
   sharedBeforeChange(payers: readonly (PlanSize & { payerId: string })[], windowMs: number): Promise<number[]>
-  /** Dollars spent for every profile together since a time. */
-  spentByAllSince(since: number): Promise<number>
+  /** Dollars spent for every profile together since a time; only rows of `kinds` when given. */
+  spentByAllSince(since: number, kinds?: readonly string[]): Promise<number>
   /** Dollars per profile since a time, most expensive first. */
   spendByProfile(since: number, limit?: number): Promise<{ userId: string; usd: number }[]>
   spendReport(since: number): Promise<SpendReport>
@@ -155,8 +155,8 @@ export function createSpendStore(db: Db, now: () => number, opts: {
       )
     },
 
-    async spentByAllSince(since) {
-      const [row] = await db.select({ n: total }).from(spend).where(gte(spend.at, since))
+    async spentByAllSince(since, kinds) {
+      const [row] = await db.select({ n: total }).from(spend).where(and(gte(spend.at, since), kinds ? inArray(spend.kind, kinds as SpendKind[]) : undefined))
       return toUsd(row?.n)
     },
 

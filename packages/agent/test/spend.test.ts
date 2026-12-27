@@ -2,14 +2,14 @@
 // for one profile without stopping its letters, a turn that keeps failing backs off, and a monthly plan works at the
 // monthly pace.
 
-import { newRequest, PLAN_NUMBERS, PLAN_SIZES, sharedLimitUsd } from '@sepia/core'
+import { newRequest, PLAN_NUMBERS, PLAN_SIZES, REMOVAL_WORK_USD, sharedLimitUsd } from '@sepia/core'
 import { describe, expect, it } from 'vitest'
 import { FillResult, SearchResult } from '@sepia/contracts'
 import { checkBudget, checkScanBudget, HOUSEHOLD_KEPT, noteScanShare, roomInShared, SCAN_CAP_EVENT, SPEND_CAP_EVENT, type SharedLimit } from '../src/budget.ts'
 import { readConfig } from '../src/config.ts'
 import { BROWSER_TOOL_NAMES, OVER_BUDGET } from '../src/tools.ts'
 import { call, say } from '../src/testing/index.ts'
-import { createAgentRunner } from '../src/index.ts'
+import { createAgentRunner, removalWaitingUsd } from '../src/index.ts'
 import { DAY, TEST_CAPS, USER, firstLetters, setup } from './fixture.ts'
 
 const HOUR = 3_600_000
@@ -130,6 +130,77 @@ describe('spend caps', () => {
       }
       expect(days, `${people} people`).toBeGreaterThanOrEqual(90)
     }
+  })
+
+  it('removal comes first: a site is searched again only with money that waiting removal does not need', async () => {
+    const s = setup()
+    const caps = readConfig({}).caps // $11 in 30 days, $40 in a year
+    const again = (ownUsd: number) => checkScanBudget(s.store, caps, USER, s.now(), null, { ownUsd, planUsd: ownUsd })
+    expect(await again(0)).toMatchObject({ share: null, forRemoval: false })
+    // Forty-five web forms are due. With $1 spent there is room for them and for a search, with $2 there is not.
+    const forms = 45 * REMOVAL_WORK_USD.form
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 1 })
+    expect((await again(forms)).share).toBeNull()
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 1 })
+    expect(await again(forms)).toMatchObject({ stop: null, share: 'month', forRemoval: true })
+    // A site that was never searched is part of the cleanup: nothing can be removed before it is found.
+    expect(await checkScanBudget(s.store, caps, USER, s.now())).toMatchObject({ share: null })
+    // Nothing is waiting, and the last part of the limit is still kept for what comes tomorrow.
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 8.4 })
+    expect((await again(0)).share).toBeNull()
+    await s.store.addSpend!(USER, { kind: 'form', model: 'vision', usd: 0.1 })
+    expect(await again(0)).toMatchObject({ stop: null, share: 'month', forRemoval: true })
+    expect((await checkBudget(s.store, caps, USER, s.now())).stop).toBeNull()
+    // The person is told what goes first, and once in 30 days at most.
+    await noteScanShare(s.store, USER, await again(0), s.now())
+    s.advance(20 * DAY)
+    await noteScanShare(s.store, USER, { ...(await again(0)), share: 'month', forRemoval: true }, s.now())
+    const told = s.store.events.filter((e) => e.kind === SCAN_CAP_EVENT)
+    expect(told).toHaveLength(1)
+    expect(told[0]!.summary).toBe('Searching people-search sites again waits, because removal comes first: what is left of the AI limit for the last 30 days is kept for reading replies, web forms and opt-outs. The sites are searched when there is room again.')
+  })
+
+  it('one person\'s searching again also gives way to removal that waits for the others on the plan', async () => {
+    const s = setup()
+    const caps = readConfig(TEST_CAPS).caps
+    const two: SharedLimit = { payerId: USER, memberIds: [USER, 'u2'], people: 2 } // $4.80 together in 30 days
+    s.store.payers.set(USER, USER).set('u2', USER)
+    await s.store.addSpend!('u2', { kind: 'form', model: 'vision', usd: 2 })
+    const again = (planUsd: number) => checkScanBudget(s.store, caps, USER, s.now(), two, { ownUsd: 0, planUsd })
+    expect((await again(1)).share).toBeNull()
+    expect(await again(3)).toMatchObject({ stop: null, share: 'household_month', forRemoval: true })
+  })
+
+  it('scans of everybody together may use their part of the service\'s day, and removal has the rest', async () => {
+    const s = setup()
+    const caps = readConfig({}).caps // $20 a day, 30 percent of it for scans
+    for (const id of ['a', 'b']) await s.store.addSpend!(id, { kind: 'scan', model: 'vision', usd: 3 })
+    const b = await checkScanBudget(s.store, caps, USER, s.now())
+    expect(b).toMatchObject({ stop: null, share: 'global_day' })
+    // Not something to tell a person: it is the operator's limit, and gone tomorrow.
+    await noteScanShare(s.store, USER, b, s.now())
+    expect(s.store.events).toHaveLength(0)
+    s.advance(DAY)
+    expect((await checkScanBudget(s.store, caps, USER, s.now())).share).toBeNull()
+  })
+
+  it('counts what the removal work waiting now will cost, also what waits for another day, and not what is due later', async () => {
+    const s = setup({ env: { FORMS_PER_DAY: '1' } })
+    const deps = { store: s.store, env: s.env, brokers: s.brokers }
+    const waiting = () => removalWaitingUsd(deps, USER, s.now())
+    await firstLetters(s, 4)
+    expect(await waiting()).toBe(0) // letters are out, and nobody has answered
+    await s.replyFrom('bigbroker', 'We have deleted your data.')
+    expect(await waiting()).toBeCloseTo(REMOVAL_WORK_USD.reply, 10)
+    // Three brokers want their form. One may be tried today; the money for all three is set aside.
+    for (const id of ['acme', 'datacorp', 'peoplefind']) await s.store.saveRequest(USER, { ...(await s.requestFor(id)), state: 'form_needed', channel: 'form' })
+    expect(await waiting()).toBeCloseTo(REMOVAL_WORK_USD.reply + 3 * REMOVAL_WORK_USD.form, 10)
+    // A form that failed is tried again in days, not now.
+    const acme = await s.requestFor('acme')
+    await s.store.addFormRun(USER, acme.ref, { outcome: 'failed', finalUrl: null, screenshot: null, notes: '', steps: 1, model: 'vision', seconds: 1 })
+    expect(await waiting()).toBeCloseTo(REMOVAL_WORK_USD.reply + 2 * REMOVAL_WORK_USD.form, 10)
+    s.store.setProfile({ ...(await s.profile()), paused: true })
+    expect(await waiting()).toBe(0)
   })
 
   it('scans have their own share of each cap: at the share scanning stops and everything else has room', async () => {

@@ -113,7 +113,7 @@ export function mockPeopleSearchReport(legalName: string | null, city: string | 
   const listings = sites.flatMap((x) => x.listings)
   return {
     mode: 'approve',
-    nextScanAt: state.scannedAt == null ? null : state.scannedAt + 30 * DAY,
+    nextScanAt: state.scannedAt == null ? null : state.scannedAt + 90 * DAY,
     scan: state.scannedAt == null ? null : { id: 'mock-scan', status: running ? 'running' : 'done', trigger: 'audit', startedAt: state.scannedAt, finishedAt: running ? null : state.scannedAt + SCAN_MS, sitesSearched: searched, sitesTotal: searchable },
     totals: {
       sites: sites.filter((s) => s.status !== 'skipped').length,

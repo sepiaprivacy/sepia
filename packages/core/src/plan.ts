@@ -1,8 +1,9 @@
-// The one plan's numbers: what it costs, how many people it can cover, and how much AI work it carries. Every price, size and limit in the code comes from here.
+// The one plan's numbers: what it costs, how many people it can cover, how much AI work it carries, and how that work is
+// shared out between removing and searching. Every price, size and limit in the code comes from here.
 //
 // A STARTING PRICE. Nothing is on sale
-// yet. Changing a number here is all the code needs
-// (and the tables in docs/PRICING.md and docs/costs.md).
+// yet. Changing a number here is all the code needs; the docs name the prices and the limits too,
+// and apps/site/test/plan-numbers.test.ts holds them to this file.
 //
 // One plan, sold by the year. It covers one person, and people are added to it. No charge per removal, and the same
 // price at each renewal.
@@ -36,6 +37,26 @@ export const PLAN_NUMBERS = {
    * removal.
    */
   aiScanShare: 0.3,
+} as const
+
+/**
+ * Removal first. A site that was searched before is searched again only with money that removal does not need: what the
+ * removal work waiting right now will cost is set aside (`REMOVAL_WORK_USD`), and never less than this part of each limit,
+ * so that a reply that comes tomorrow can still be read.
+ */
+export const REMOVAL_KEPT = 0.05
+
+/** What is set aside for each piece of removal work that waits, in model dollars. A reserve that decides the order, not a price. */
+export const REMOVAL_WORK_USD = { form: 0.2, reply: 0.02, link: 0.05, optOut: 0.2 } as const
+
+/** How long after its last search a people-search site is searched again, in days. */
+export const SEARCH_AGAIN_DAYS = {
+  /** Any site: about every three months. */
+  usual: 90,
+  /** A site where an opt-out was sent or a listing was just removed (to see that it is gone), or where one came back before. */
+  soon: 30,
+  /** Scheduled scans of one person start at least this far apart, so that sites due in one week are searched together. */
+  apart: 7,
 } as const
 
 export const MAX_PEOPLE = PLAN_NUMBERS.maxPeople

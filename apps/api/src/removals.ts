@@ -117,7 +117,7 @@ const EVENT_LABEL: Record<string, string> = {
   agent_error: 'turns stopped by a model error',
   agent_budget: 'turns stopped at the step or cost limit',
   spend_cap: 'profiles told their AI work is waiting (spend cap)',
-  scan_cap: 'scans cut short: scanning used its share of a spend cap',
+  scan_cap: 'profiles told that searching waits: removal comes first, or scans used their share',
   mail_unverified: 'mail that failed the sender check',
   mail_set_aside: 'unverified mail handed to the customer',
   reply_unclear: 'replies nobody could classify, handed to the customer',
