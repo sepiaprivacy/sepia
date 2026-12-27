@@ -1,11 +1,12 @@
-import { ADMIN_ROUTES, type AdminActions, type AdminCustomerDetail, type AdminCustomerEmail, type AdminCustomers, type AdminLetters, type AdminLettersInput, type AdminLogs, type AdminMoney, type AdminOverview, type AdminSiteCheckStarted, type AdminSiteDetail, type AdminSites } from '@sepia/contracts'
+import { ADMIN_ROUTES, type AdminActivity, type AdminCustomerDetail, type AdminCustomerEmail, type AdminCustomers, type AdminLetters, type AdminLettersInput, type AdminMoney, type AdminOverview, type AdminSiteCheckStarted, type AdminSiteDetail, type AdminSites } from '@sepia/contracts'
 import { ask } from '../api/http'
 import { config } from '../lib/config'
 
 export type Query = Record<string, string | undefined>
 
 export interface AdminApi {
-  overview(): Promise<AdminOverview>
+  /** `since`: the start of the reader's own day. */
+  overview(since: number): Promise<AdminOverview>
   sites(): Promise<AdminSites>
   site(key: string): Promise<AdminSiteDetail>
   checkSite(key: string): Promise<AdminSiteCheckStarted>
@@ -15,8 +16,7 @@ export interface AdminApi {
   /** The same, with the reason. */
   email(number: string, reason: string): Promise<AdminCustomerEmail>
   money(): Promise<AdminMoney>
-  logs(q: Query): Promise<AdminLogs>
-  adminLog(cursor?: string): Promise<AdminActions>
+  activity(q: Query): Promise<AdminActivity>
   letters(input: AdminLettersInput): Promise<AdminLetters>
 }
 
@@ -34,7 +34,7 @@ const go = <T>(name: keyof typeof ADMIN_ROUTES, params?: Record<string, string>,
 }
 
 const live: AdminApi = {
-  overview: () => go('overview'),
+  overview: (since) => go('overview', {}, { since: String(since) }),
   sites: () => go('sites'),
   site: (key) => go('site', { key }),
   checkSite: (key) => go('siteCheck', { key }),
@@ -42,12 +42,23 @@ const live: AdminApi = {
   customer: (number) => go('customer', { number }),
   email: (number, reason) => go('customerEmail', { number }, {}, { reason }),
   money: () => go('money'),
-  logs: (q) => go('logs', {}, q),
-  adminLog: (cursor) => go('adminLog', {}, { cursor }),
+  activity: (q) => go('activity', {}, q),
   letters: (input) => go('letters', {}, {}, input),
+}
+
+/** Made-up data for design and tests, in three states: a quiet day with one customer, a bad day, and 2,000 customers. */
+export const SCENES = ['today', 'trouble', 'busy'] as const
+export type Scene = (typeof SCENES)[number]
+const SCENE = 'sepia.admin.scene'
+/** Which one: `?scene=trouble` in the address, and then for as long as the tab is open. */
+export function mockScene(): Scene {
+  const known = (v: string | null | undefined) => SCENES.find((s) => s === v)
+  const asked = known(new URLSearchParams(globalThis.location?.search ?? '').get('scene'))
+  if (asked) globalThis.sessionStorage?.setItem(SCENE, asked)
+  return asked ?? known(globalThis.sessionStorage?.getItem(SCENE)) ?? 'today'
 }
 
 /** The real API, or made-up answers with EXPO_PUBLIC_API_MOCK=1. Those are a file of their own, which a real build never loads. */
 export const admin: AdminApi = config.mock
-  ? (new Proxy({}, { get: (_, name: keyof AdminApi) => async (...args: unknown[]) => ((await import('./mock')).mockAdmin[name] as (...a: unknown[]) => unknown)(...args) }) as AdminApi)
+  ? (new Proxy({}, { get: (_, name: keyof AdminApi) => async (...args: unknown[]) => ((await import('./mock')).mockAdmin(mockScene())[name] as (...a: unknown[]) => unknown)(...args) }) as AdminApi)
   : live

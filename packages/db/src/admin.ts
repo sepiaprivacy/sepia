@@ -4,7 +4,7 @@
 //
 // The store reviewers' demo account is left out everywhere: its people, sites and letters are made up.
 
-import { and, asc, desc, eq, lt, sql, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, lt, sql, type SQL } from 'drizzle-orm'
 import { user } from './auth-schema.ts'
 import type { AccessGrantRecord } from './access-codes.ts'
 import { planFrom, type EntitlementRecord } from './billing.ts'
@@ -53,7 +53,8 @@ export interface PageTries {
   lastFailureAt: number | null
   /** The first failure after the last success. null: the newest try worked. */
   failingSince: number | null
-  days7: { tries: number; worked: number }
+  /** The first success after the last failure. null: the newest try failed. */
+  workingSince: number | null
   days30: { tries: number; worked: number }
   /** Outcomes of the newest tries of the last 14 days, newest first, ten at most. */
   latest: string[]
@@ -84,9 +85,20 @@ export interface TroubleFilter {
   kinds: readonly string[]
   since: number
   until?: number
-  site?: string
+  sites?: readonly string[]
   customer?: number
   before?: { at: number; id: string }
+  limit: number
+}
+
+export interface AdminLogFilter {
+  actions?: readonly string[]
+  sites?: readonly string[]
+  customer?: number
+  since?: number
+  until?: number
+  /** Older than this line. */
+  before?: number
   limit: number
 }
 
@@ -102,7 +114,7 @@ export interface AdminLogEntry {
 export interface AdminStore {
   addAdminLog(e: AdminLogEntry): Promise<void>
   /** Newest first. */
-  listAdminLog(opts: { before?: number; limit: number }): Promise<{ id: number; at: number; who: string; action: string; customer: number | null; site: string | null; reason: string | null; outcome: string }[]>
+  listAdminLog(f: AdminLogFilter): Promise<{ id: number; at: number; who: string; action: string; customer: number | null; site: string | null; reason: string | null; outcome: string }[]>
   customerByNumber(number: number): Promise<AdminCustomerRow | null>
   /** The sign-in address, or null for a dependent. The caller writes the admin log first. */
   loginEmail(userId: string): Promise<string | null>
@@ -116,12 +128,13 @@ export interface AdminStore {
   spendKinds(now: number, userId?: string): Promise<{ kind: SpendKind; days30: number; days365: number; runs365: number }[]>
   openTasks(userId: string): Promise<{ kind: string; n: number; oldestAt: number }[]>
   lastScan(userId: string): Promise<{ at: number; status: string; sitesSearched: number; sitesTotal: number } | null>
+  /** What was done for one profile since then, newest first, in quarters of an hour: letters, finished requests, listings seen to be gone, sites searched. */
+  done(userId: string, since: number): Promise<{ at: number; kind: 'letter' | 'request_done' | 'listing_gone' | 'search'; n: number }[]>
   /** What billing.ts needs to say who has which plan, for everybody at once. Names and invited addresses are left empty. */
   billingRows(): Promise<{ entitlements: EntitlementRecord[]; grants: AccessGrantRecord[]; members: MemberRecord[]; households: HouseholdRecord[] }>
-  today(dayStart: number): Promise<{ signUps: number; audits: number; requestsDone: number; listingsGone: number; letters: number; lettersFailed: number; lastLetterAt: number | null }>
+  today(dayStart: number): Promise<{ searches: number; forms: number; signUps: number; audits: number; requestsDone: number; listingsGone: number; letters: number; lettersFailed: number; lastLetterAt: number | null }>
   /** Per site and page, how the tries went. One site when given. Tries our own side stopped, and free audits that failed, do not count. */
   pageTries(now: number, site?: string): Promise<PageTries[]>
-  siteOutcomes(now: number, site: string): Promise<{ page: TriedPage; outcome: string; days7: number; days30: number; lastAt: number }[]>
   recentTries(site: string, limit: number): Promise<{ at: number; page: TriedPage; outcome: string; reason: string | null; customer: number | null }[]>
   /** Failed tries and events of trouble, newest first. */
   trouble(f: TroubleFilter): Promise<TroubleRow[]>
@@ -149,8 +162,22 @@ export function createAdminStore(db: Db, cipher: Cipher, now: () => number = Dat
       await db.insert(adminLog).values({ at: now(), who: cipher.encrypt(e.who), action: e.action, customerNumber: e.customerNumber ?? null, site: e.site ?? null, reason: e.reason ? cipher.encrypt(e.reason) : null, outcome: e.outcome })
     },
 
-    async listAdminLog({ before, limit }) {
-      const rows = await db.select().from(adminLog).where(before === undefined ? undefined : lt(adminLog.id, before)).orderBy(desc(adminLog.id)).limit(limit)
+    async listAdminLog(f) {
+      const rows = await db
+        .select()
+        .from(adminLog)
+        .where(
+          and(
+            f.before === undefined ? undefined : lt(adminLog.id, f.before),
+            f.since === undefined ? undefined : gte(adminLog.at, f.since),
+            f.until === undefined ? undefined : lt(adminLog.at, f.until),
+            f.customer === undefined ? undefined : eq(adminLog.customerNumber, f.customer),
+            f.actions && inArray(adminLog.action, [...f.actions]),
+            f.sites && inArray(adminLog.site, [...f.sites]),
+          ),
+        )
+        .orderBy(desc(adminLog.id))
+        .limit(f.limit)
       return rows.map((r) => ({ id: r.id, at: r.at, who: cipher.decrypt(r.who), action: r.action, customer: r.customerNumber, site: r.site, reason: r.reason === null ? null : cipher.decrypt(r.reason), outcome: r.outcome }))
     },
 
@@ -207,6 +234,20 @@ export function createAdminStore(db: Db, cipher: Cipher, now: () => number = Dat
       return r ? { at: Number(r.at), status: r.status, sitesSearched: r.searched, sitesTotal: r.total } : null
     },
 
+    async done(userId, since) {
+      const rows = await db.execute<{ at: string; kind: 'letter'; n: number }>(sql`
+        select max(at) as at, kind, sum(n)::int as n from (
+          select at, 'letter' as kind, 1 as n from messages where user_id = ${userId} and direction = 'out' and ref is not null and at >= ${since}
+          union all
+          select coalesce(closed_at, updated_at), 'request_done', 1 from requests where user_id = ${userId} and state in ('deleted', 'opted_out') and coalesce(closed_at, updated_at) >= ${since}
+          union all
+          select removed_at, 'listing_gone', 1 from people_search_listings where user_id = ${userId} and status = 'removed' and removed_at >= ${since}
+          union all
+          select at, 'search', 1 from people_search_results where user_id = ${userId} and outcome in ('found', 'none') and at >= ${since}
+        ) x group by kind, at / 900000 order by 1 desc`)
+      return [...rows].map((r) => ({ at: Number(r.at), kind: r.kind, n: r.n }))
+    },
+
     async billingRows() {
       const [bought, grants, members, groups] = await Promise.all([
         db.select().from(entitlements),
@@ -224,7 +265,7 @@ export function createAdminStore(db: Db, cipher: Cipher, now: () => number = Dat
 
     async today(start) {
       const id = sql`user_id`
-      const [[c], [s], [r], [l], [m], [f], [last]] = await Promise.all([
+      const [[c], [s], [r], [l], [m], [f], [last], [found], [sent]] = await Promise.all([
         db.execute<{ n: number }>(sql`select count(*)::int as n from customers c join "user" u on u.id = c.user_id where c.created_at >= ${start} and ${real(sql`c.user_id`)}`),
         db.execute<{ n: number }>(sql`select count(*)::int as n from people_search_scans where trigger = 'audit' and started_at >= ${start} and ${real(id)}`),
         db.execute<{ n: number }>(sql`select count(*)::int as n from requests where state in ('deleted', 'opted_out') and coalesce(closed_at, updated_at) >= ${start} and ${real(id)}`),
@@ -232,32 +273,27 @@ export function createAdminStore(db: Db, cipher: Cipher, now: () => number = Dat
         db.execute<{ n: number }>(sql`select count(*)::int as n from messages where direction = 'out' and ref is not null and at >= ${start} and ${real(id)}`),
         db.execute<{ n: number }>(sql`select count(*)::int as n from events where kind = 'letter_failed' and at >= ${start} and ${real(id)}`),
         db.execute<{ at: string | null }>(sql`select max(at) as at from messages where direction = 'out' and ref is not null and ${real(id)}`),
+        db.execute<{ n: number }>(sql`select count(*)::int as n from people_search_results where outcome in ('found', 'none') and at >= ${start} and ${real(id)}`),
+        db.execute<{ n: number }>(sql`select ((select count(*) from people_search_opt_outs where kind = 'opt_out' and not dry_run and outcome = 'submitted' and at >= ${start} and ${real(id)}) + (select count(*) from form_runs where kind <> 'confirm' and outcome = 'submitted' and at >= ${start} and ${real(id)}))::int as n`),
       ])
-      return { signUps: c!.n, audits: s!.n, requestsDone: r!.n, listingsGone: l!.n, letters: m!.n, lettersFailed: f!.n, lastLetterAt: ms(last!.at) }
+      return { searches: found!.n, forms: sent!.n, signUps: c!.n, audits: s!.n, requestsDone: r!.n, listingsGone: l!.n, letters: m!.n, lettersFailed: f!.n, lastLetterAt: ms(last!.at) }
     },
 
     async pageTries(t, site) {
-      const rows = await db.execute<{ site: string; page: TriedPage; ok_at: string | null; bad_at: string | null; since: string | null; n7: number; w7: number; n30: number; w30: number; latest: string[] | null }>(sql`
+      const rows = await db.execute<{ site: string; page: TriedPage; ok_at: string | null; bad_at: string | null; since: string | null; works_since: string | null; n30: number; w30: number; latest: string[] | null }>(sql`
         with tries as (
           select site, page, outcome, at, outcome in ${WORKED} as worked, row_number() over (partition by site, page order by at desc, id desc) as nth,
-            max(at) filter (where outcome in ${WORKED}) over (partition by site, page) as last_ok
+            max(at) filter (where outcome in ${WORKED}) over (partition by site, page) as last_ok, max(at) filter (where outcome not in ${WORKED}) over (partition by site, page) as last_bad
           from ${TRIES} t where page <> 'audit' and (reason is null or reason not in ${OURS}) and ${real(sql`user_id`)}${site === undefined ? sql`` : sql` and site = ${site}`}
         )
         select site, page,
           max(at) filter (where worked) as ok_at, max(at) filter (where not worked) as bad_at,
           min(at) filter (where not worked and at > coalesce(last_ok, 0)) as since,
-          count(*) filter (where at >= ${t - 7 * DAY})::int as n7, count(*) filter (where worked and at >= ${t - 7 * DAY})::int as w7,
+          min(at) filter (where worked and at > coalesce(last_bad, 0)) as works_since,
           count(*) filter (where at >= ${t - 30 * DAY})::int as n30, count(*) filter (where worked and at >= ${t - 30 * DAY})::int as w30,
           array_agg(outcome order by nth) filter (where nth <= 10 and at >= ${t - 14 * DAY}) as latest
         from tries group by site, page`)
-      return [...rows].map((r) => ({ site: r.site, page: r.page, lastSuccessAt: ms(r.ok_at), lastFailureAt: ms(r.bad_at), failingSince: ms(r.since), days7: { tries: r.n7, worked: r.w7 }, days30: { tries: r.n30, worked: r.w30 }, latest: r.latest ?? [] }))
-    },
-
-    async siteOutcomes(t, site) {
-      const rows = await db.execute<{ page: TriedPage; outcome: string; n7: number; n30: number; last: string }>(sql`
-        select page, outcome, count(*) filter (where at >= ${t - 7 * DAY})::int as n7, count(*)::int as n30, max(at) as last
-        from ${TRIES} t where site = ${site} and at >= ${t - 30 * DAY} and ${real(sql`user_id`)} group by 1, 2 order by 4 desc, 1, 2`)
-      return [...rows].map((r) => ({ page: r.page, outcome: r.outcome, days7: r.n7, days30: r.n30, lastAt: Number(r.last) }))
+      return [...rows].map((r) => ({ site: r.site, page: r.page, lastSuccessAt: ms(r.ok_at), lastFailureAt: ms(r.bad_at), failingSince: ms(r.since), workingSince: ms(r.works_since), days30: { tries: r.n30, worked: r.w30 }, latest: r.latest ?? [] }))
     },
 
     async recentTries(site, limit) {
@@ -279,7 +315,7 @@ export function createAdminStore(db: Db, cipher: Cipher, now: () => number = Dat
         ) x left join customers c on c.user_id = x.user_id
         where x.kind in (${kinds}) and x.at >= ${f.since} and ${real(sql`x.user_id`)}
           ${f.until === undefined ? sql`` : sql`and x.at < ${f.until}`}
-          ${f.site === undefined ? sql`` : sql`and x.site = ${f.site}`}
+          ${f.sites === undefined ? sql`` : f.sites.length ? sql`and x.site in (${sql.join(f.sites.map((k) => sql`${k}`), sql`, `)})` : sql`and false`}
           ${f.customer === undefined ? sql`` : sql`and c.number = ${f.customer}`}
           ${f.before === undefined ? sql`` : sql`and (x.at, x.id) < (${f.before.at}::bigint, ${f.before.id}::text)`}
         order by x.at desc, x.id desc limit ${f.limit}`)
