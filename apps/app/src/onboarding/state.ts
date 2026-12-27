@@ -59,12 +59,11 @@ export const PHASES: { label: string; steps: StepId[] }[] = [
   { label: 'Finish', steps: ['notifications', 'launch'] },
 ]
 export const phaseOf = (s: StepId) => PHASES.find((p) => p.steps.includes(s))?.label ?? ''
+/** The phases somebody goes through, in their order, for the bar. */
+export const phasesOf = (steps: readonly StepId[]) => [...new Set(steps.map(phaseOf))]
 
 /** Steps that would undo server work if you went back past them. */
 export const NO_BACK: ReadonlySet<StepId> = new Set(['welcome', 'mailbox', 'notifications', 'launch'])
-
-/** Screens drawn on ink, whatever the system scheme, like the steps on the site's home page. */
-export const NIGHT: ReadonlySet<StepId> = new Set(['agent'])
 
 export interface OnboardingData {
   step: StepId
@@ -181,7 +180,6 @@ export function useOnboardingState(initial: Partial<OnboardingData>, userId: str
     const d = { ...EMPTY, ...initial }
     return steps.includes(d.step) ? d : { ...d, step: 'welcome' }
   })
-  const [direction, setDirection] = useState<1 | -1>(1)
   const first = useRef(true)
   useEffect(() => {
     if (first.current) {
@@ -193,25 +191,20 @@ export function useOnboardingState(initial: Partial<OnboardingData>, userId: str
     void remember(key)
   }, [data, userId, profileId])
   const update = useCallback((patch: Partial<OnboardingData>) => setData((d) => ({ ...d, ...patch })), [])
-  const go = useCallback((step: StepId, dir: 1 | -1 = 1) => {
-    setDirection(dir)
-    setData((d) => ({ ...d, step }))
-  }, [])
+  const go = useCallback((step: StepId) => setData((d) => ({ ...d, step })), [])
   const next = useCallback(() => {
-    setDirection(1)
     setData((d) => {
       const i = steps.indexOf(d.step)
       return { ...d, step: steps[Math.min(steps.length - 1, i + 1)]! }
     })
   }, [steps])
   const back = useCallback(() => {
-    setDirection(-1)
     setData((d) => {
       const i = steps.indexOf(d.step)
       return { ...d, step: steps[Math.max(0, i - 1)]! }
     })
   }, [steps])
-  return { data, update, go, next, back, direction, steps, auditOnly }
+  return { data, update, go, next, back, steps, auditOnly }
 }
 
 export type OnboardingController = ReturnType<typeof useOnboardingState>

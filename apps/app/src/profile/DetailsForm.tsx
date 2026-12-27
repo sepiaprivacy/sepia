@@ -138,7 +138,7 @@ export function DetailsForm({ focus, onDone, setup = false }: { focus?: 'birthYe
         <Disclosure field="phones" />
       </View>
       {setup ? (
-        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'flex-start' } : undefined} />
+        <Button size="lg" label={empty ? 'Skip for now' : 'Save and continue'} variant={empty ? 'secondary' : 'primary'} loading={save.isPending} disabled={!yearOk || !!short.length || (!empty && !loaded)} onPress={() => (empty ? onDone?.() : save.mutate())} style={wide ? { alignSelf: 'center' } : undefined} />
       ) : (
         <Actions>
           <Button label={save.isSuccess && !save.isPending ? 'Saved' : 'Save details'} loading={save.isPending} disabled={!yearOk || !dateOk || clash || !!short.length} onPress={() => save.mutate()} />

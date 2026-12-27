@@ -24,16 +24,16 @@ export default function EmailConfirmed() {
           ? 'Letters sent from now on list this address, so brokers can find the records filed under it.'
           : 'It was already used, or a newer link replaced it. Open Sepia Privacy, go to Settings, and send the confirmation again.'
       }
-    >
-      <Button
-        label={signedIn ? 'Back to Sepia Privacy' : 'Open Sepia Privacy'}
-        size="lg"
-        onPress={() => {
-          void qc.invalidateQueries()
-          router.replace(signedIn && !ok ? '/settings' : '/')
-        }}
-        style={{ alignSelf: 'flex-start' }}
-      />
-    </AuthShell>
+      footer={
+        <Button
+          label={signedIn ? 'Back to Sepia Privacy' : 'Open Sepia Privacy'}
+          size="lg"
+          onPress={() => {
+            void qc.invalidateQueries()
+            router.replace(signedIn && !ok ? '/settings' : '/')
+          }}
+        />
+      }
+    />
   )
 }

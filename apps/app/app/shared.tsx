@@ -34,9 +34,7 @@ export default function Shared() {
   if (!d) {
     const gone = q.error instanceof ApiError && q.error.status === 404
     return (
-      <AuthShell shape="ring" title={gone ? 'This link does not work.' : "This page didn't load."} lead={q.error instanceof Error ? q.error.message : 'Something went wrong.'}>
-        {gone ? null : <Button label="Try again" size="lg" onPress={() => void q.refetch()} style={{ alignSelf: 'flex-start' }} />}
-      </AuthShell>
+      <AuthShell shape="ring" title={gone ? 'This link does not work.' : "This page didn't load."} lead={q.error instanceof Error ? q.error.message : 'Something went wrong.'} footer={gone ? undefined : <Button label="Try again" size="lg" onPress={() => void q.refetch()} />} />
     )
   }
   const failed = d.stoppedAt ? start.error : stop.error

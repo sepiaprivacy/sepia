@@ -9,7 +9,7 @@ import { haptics } from '../../lib/haptics'
 import { NATIVE } from '../../lib/platform'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
-import { Cta, Guide, Headline, Lead, Reveal, SecondaryCta, Step } from '../components'
+import { Cta, Headline, Lead, Opening, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
@@ -44,16 +44,20 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
     if (done) haptics.success()
   }, [done])
 
-  const text = !d?.scan
-    ? `Searching for ${who.dep ? who.first : 'you'}.`
+  const [text, quiet] = !d?.scan
+    ? ['Searching', `for ${who.dep ? who.first : 'you'}.`]
     : running
-      ? `Searching ${d.scan.sitesTotal} sites.`
+      ? ['Searching', `${d.scan.sitesTotal} people-search sites.`]
       : hits
-        ? `${who.dep ? who.first : 'You'} may be listed on ${hits} people-search ${hits === 1 ? 'site' : 'sites'}.`
-        : 'No clear listing on the sites we could read.'
+        ? [`${who.dep ? who.first : 'You'} may be listed`, `on ${hits} people-search ${hits === 1 ? 'site' : 'sites'}.`]
+        : ['No clear listing', 'on the sites we could read.']
+  const words = { mine: ctl.data.legalName }
 
   return (
     <Step
+      // While it searches, a lens; then the number of sites that came out of it. Both are made of the name that was searched.
+      scene={done && hits ? { kind: 'large', lines: [String(hits)], words } : { kind: 'shape', shape: 'lens', words }}
+      read={d?.scan ? { label: 'Sites in this search', value: String(d.scan.sitesTotal), state: running ? 'Searching' : done ? 'Audit done' : undefined } : undefined}
       footer={
         ctl.auditOnly ? (
           <Cta label="Open the full report" onPress={onAuditOnly} />
@@ -67,13 +71,12 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
         )
       }
     >
-      <Guide pose={done ? (hits ? 'shocked' : 'neutral') : 'thinking'} />
-      <View style={{ gap: space.md }}>
-        <Headline text={text} />
+      <Opening>
+        <Headline small text={text!} quiet={quiet} />
         <Lead>
           These are sites that publish people’s names, addresses and relatives. The free audit searches the ones Sepia can search with plain code{d?.scan ? ` (${d.scan.sitesTotal} today)` : ''}. It is not every such site, and not being found does not prove {who.dep ? `${who.first} is` : 'you are'} not listed.
         </Lead>
-      </View>
+      </Opening>
 
       {scanError ? <Notice tone="warn">{scanError}</Notice> : null}
       {q.error && !d ? <Notice tone="warn">The results could not be loaded. You can carry on and look at them on your dashboard.</Notice> : null}

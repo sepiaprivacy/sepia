@@ -56,18 +56,27 @@ function InApp({ token, next, ask }: OpenedLink) {
 
   if (state === 'ask') {
     return (
-      <AuthShell title="Sign in on this phone?" lead="This link signs you in to the account it was sent to. If you did not ask for it, cancel.">
-        <Button label="Sign in" size="lg" onPress={() => void go()} />
-        <Button label="Cancel" size="lg" variant="secondary" onPress={() => router.replace('/')} />
-      </AuthShell>
+      <AuthShell
+        title="Sign in on this phone?"
+        lead="This link signs you in to the account it was sent to. If you did not ask for it, cancel."
+        footer={
+          <>
+            <Button label="Sign in" size="lg" onPress={() => void go()} />
+            <Button label="Cancel" size="lg" variant="secondary" onPress={() => router.replace('/')} />
+          </>
+        }
+      />
     )
   }
   if (state === 'reading' || state === 'busy' || signedIn) return <Loading label="Signing you in" />
   const failed = FAILED[state]
   return (
-    <AuthShell shape="ring" title={failed.title} lead={failed.lead}>
-      <Button label={failed.again ? 'Try again' : state === 'too_many' ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => (failed.again ? void go() : router.replace('/sign-in'))} style={{ alignSelf: 'flex-start' }} />
-    </AuthShell>
+    <AuthShell
+      shape="ring"
+      title={failed.title}
+      lead={failed.lead}
+      footer={<Button label={failed.again ? 'Try again' : state === 'too_many' ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => (failed.again ? void go() : router.replace('/sign-in'))} />}
+    />
   )
 }
 
@@ -79,15 +88,19 @@ function InBrowser(link: OpenedLink) {
   const here = () => globalThis.location?.assign(webSignInURL(token, next))
   if (!token) {
     return (
-      <AuthShell shape="ring" title={FAILED.expired.title} lead={FAILED.expired.lead}>
-        <Button label="Send a new link" size="lg" onPress={() => router.replace('/sign-in')} style={{ alignSelf: 'flex-start' }} />
-      </AuthShell>
+      <AuthShell shape="ring" title={FAILED.expired.title} lead={FAILED.expired.lead} footer={<Button label="Send a new link" size="lg" onPress={() => router.replace('/sign-in')} />} />
     )
   }
   return (
-    <AuthShell title="Finish signing in." lead={`You asked for this link in the Sepia app. ${app ? 'It' : iphone ? 'To sign in there, tap the link in the email on this phone: it opens the app. The link' : 'To sign in there, open the email on your phone. The link'} works once, there or here.`}>
-      {app ? <Button label="Open the app" size="lg" onPress={() => globalThis.location?.assign(app)} /> : null}
-      <Button label="Continue in this browser" size="lg" variant={app ? 'secondary' : 'primary'} onPress={here} />
-    </AuthShell>
+    <AuthShell
+      title="Finish signing in."
+      lead={`You asked for this link in the Sepia app. ${app ? 'It' : iphone ? 'To sign in there, tap the link in the email on this phone: it opens the app. The link' : 'To sign in there, open the email on your phone. The link'} works once, there or here.`}
+      footer={
+        <>
+          {app ? <Button label="Open the app" size="lg" onPress={() => globalThis.location?.assign(app)} /> : null}
+          <Button label="Continue in this browser" size="lg" variant={app ? 'secondary' : 'primary'} onPress={here} />
+        </>
+      }
+    />
   )
 }

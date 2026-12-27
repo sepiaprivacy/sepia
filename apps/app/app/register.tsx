@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { Redirect, router, useLocalSearchParams } from 'expo-router'
-import { brand } from '@sepia/brand'
 import { MAX_PEOPLE } from '@sepia/core'
 import { AuthForm } from '../src/auth/AuthForm'
 import { useRedirectIfSignedIn } from '../src/auth/guard'
@@ -11,21 +10,25 @@ import { AUDIT_SITES } from '../src/data/fieldSites'
 import { Loading } from '../src/components/ui'
 import { usePlansStand, useWaitlistClosed, WaitlistLetter } from '../src/waitlist'
 
-const COPY: Record<Intent | 'default', { title: string; lead: string }> = {
+const COPY: Record<Intent | 'default', { title: string; quiet: string; lead: string }> = {
   default: {
-    title: brand.tagline,
-    lead: `Sepia has ${COVERAGE_LABEL} companies on its list that sell people's names, addresses and habits. Create your account to see where you are listed. With a plan, your agent asks them to delete you.`,
+    title: 'Stop being sold.',
+    quiet: 'Create your account.',
+    lead: `Sepia has ${COVERAGE_LABEL} companies on its list that sell people's names, addresses and habits. See where you are listed. With a plan, your agent asks them to delete you.`,
   },
   audit: {
-    title: 'Check where you are listed.',
+    title: 'Check where',
+    quiet: 'you are listed.',
     lead: `Create your account and the audit starts as soon as you give your name and where you live, before you sign anything. Sepia searches ${AUDIT_SITES.length} people-search sites and shows you what it finds, with screenshots.`,
   },
   protect: {
-    title: 'Take your name off the market.',
+    title: 'Take your name',
+    quiet: 'off the market.',
     lead: 'Create your account. With a plan, your agent writes to every broker on its list that takes email, in your name, reads the replies and follows up on each request.',
   },
   people: {
-    title: 'One plan, for you and the people you add.',
+    title: 'One plan,',
+    quiet: 'for you and the people you add.',
     lead: `Start with your own account. Then you add people to your plan, up to ${MAX_PEOPLE} in total: adults join with their own login, and you manage children and adults you care for. Each person has their own agent.`,
   },
 }
@@ -83,8 +86,9 @@ export default function Register() {
     <AuthForm
       mode="register"
       title={copy.title}
+      quiet={copy.quiet}
       lead={copy.lead}
-      shape={intent === 'audit' ? 'lens' : undefined}
+      scene={intent === 'audit' ? { kind: 'shape', shape: 'lens', words: 'records' } : undefined}
       next={params.next ?? null}
       onSwitchMode={toSignIn}
       // In the beta every plan is free, so there is no code to ask for.

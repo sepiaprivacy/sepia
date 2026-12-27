@@ -1,7 +1,7 @@
 import { router, useLocalSearchParams } from 'expo-router'
 import { AuthShell } from '../src/auth/AuthShell'
-import { Text } from '../src/components/Text'
 import { Button } from '../src/components/ui'
+import { Lead } from '../src/ink/Frame'
 import { config } from '../src/lib/config'
 
 /** After an account is deleted. Outside the auth gate: there is no session any more, and that is the point. */
@@ -19,16 +19,15 @@ export default function Goodbye() {
           'Your data is gone from this copy of Sepia Privacy, and your agent has stopped.'
         ) : (
         <>
-          <Text tone="muted" style={{ fontSize: 17, lineHeight: 25 }}>
+          <Lead>
             {others ? `Your data and the data of the ${others === 1 ? 'person' : `${others} people`} you managed are gone from Sepia. ` : 'Your data is gone from Sepia. '}
             Your agent has stopped and your privacy mailbox is closed.
-          </Text>
-          <Text tone="muted">Encrypted backups expire on their own within {days} days. Thank you for trusting us with this, and take care.</Text>
+          </Lead>
+          <Lead>Encrypted backups expire on their own within {days} days. Thank you for trusting us with this, and take care.</Lead>
         </>
         )
       }
-    >
-      <Button label={config.mode === 'self' ? 'Start again' : 'Back to the start'} variant="secondary" onPress={() => router.replace('/')} style={{ alignSelf: 'flex-start' }} />
-    </AuthShell>
+      footer={<Button label={config.mode === 'self' ? 'Start again' : 'Back to the start'} size="lg" variant="secondary" onPress={() => router.replace('/')} />}
+    />
   )
 }

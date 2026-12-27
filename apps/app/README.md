@@ -178,7 +178,7 @@ visitors go to `/register`, or `/sign-in` if this device has signed in before. R
 ## Screens
 
 Onboarding (`src/onboarding`, one route, after registration; 14 screens in cloud mode, 12 in self mode, 12 for a
-dependent), in phases shown on the progress bar. Progress is saved on the device per account and per profile, cleared
+dependent), in phases shown in the bar. Progress is saved on the device per account and per profile, cleared
 on sign-out, and trusted only as far as the server agrees with it (`reconcile` in `state.ts`):
 
 1. **Welcome**
@@ -322,13 +322,27 @@ The app follows sepiaprivacy.com. Theme tokens (`src/theme/tokens.ts`) come from
 site's CSS: paper (`#F1EEE7`) and ink (`#1F1B18`) in light mode (the default), the site's ink panels in dark mode, one
 muted sepia accent (`brand`) for dots, labels and links. The primary action (`accent`) is an ink button on paper, or a
 paper button on ink; green and red appear only as status colours. Flat surfaces, hairline borders, 4 to 8 px radii, no
-gradients, and no motion beyond short fades. Every text/background pair is AA in both schemes.
+gradients, and no motion beyond short fades and the type pictures below. Every text/background pair is AA in both schemes.
 
 Geist (text and headlines) and Geist Mono (labels, buttons, data) are bundled in `assets/fonts` (SIL OFL) and loaded
 by `expo-font`: no runtime network fetch. `<Text>` maps a weight to the matching font file; the `micro` and `mono`
 variants use Geist Mono. The logo (`src/components/Logo.tsx`) is drawn from `@sepia/brand`'s geometry. The cartoon
-mascot (`src/guide/Sepia.tsx`) is a small static illustration for onboarding and empty states only, never on the auth
-screens. Confirmations use an in-app dialog (`src/components/Confirm.tsx`), not `window.confirm`.
+mascot (`src/guide/Sepia.tsx`) is a small static illustration for empty states only, never in sign-up, sign-in or setup.
+Confirmations use an in-app dialog (`src/components/Confirm.tsx`), not `window.confirm`.
+
+**Sign-up and setup are one frame** (`src/ink/Frame.tsx`), the site's: an ink bar with the line logo and the phases, then paper
+with the words beside ink with a picture made of type. On a phone the ink is the top of the page and breaks into it. A
+screen gives the frame a `scene`, a read-out and its buttons, and draws no layout of its own.
+
+- **Scenes** (`src/ink/scene.ts`): the site's globe of made-up records, a line of it with the name that is typed, the place on a
+  map, a shape or a number made of words, a globe of the companies that are written to. Only three things may be shown: what
+  the person typed on this device, what the server said, and records that are plainly made up and say so. A company is
+  struck through only when the server says its letter was sent.
+- **Browser** (`stage.ts`): one canvas, 20 to 30 frames a second, none when it is out of sight, and none some 40 seconds after
+  the last change. **Phone** (`still.ts`): still pictures with a fade between them, drawn as outlines and lines of text after
+  the page itself, so a key press never waits for them. With reduced motion both stand still. Screen readers skip them.
+- **Data:** `node apps/app/scripts/gen-ink.mjs` writes the glyph outlines from the bundled fonts, and with two public map files the
+  map. `gen:brokers` writes the company names (`src/data/letterCompanies.ts`).
 
 `node apps/app/scripts/build-brand-assets.mjs` regenerates the fonts (from the site's `@fontsource` packages), the
 icon, adaptive icon, splash and favicon PNGs (from `packages/brand/assets/logo-tile.svg`, with the site's `sharp`), and

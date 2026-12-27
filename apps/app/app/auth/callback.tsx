@@ -39,9 +39,7 @@ export default function AuthCallback() {
 
   if (failed) {
     return (
-      <AuthShell shape="ring" title={tooMany ? 'Too many new accounts from this network today.' : 'You are not signed in yet.'} lead={failed}>
-        <Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => router.replace('/sign-in')} style={{ alignSelf: 'flex-start' }} />
-      </AuthShell>
+      <AuthShell shape="ring" title={tooMany ? 'Too many new accounts from this network today.' : 'You are not signed in yet.'} lead={failed} footer={<Button label={tooMany ? 'Back to sign-in' : 'Send a new link'} size="lg" onPress={() => router.replace('/sign-in')} />} />
     )
   }
   return <Loading label="Signing you in" />

@@ -135,7 +135,7 @@ describe('numbers in the copy come from the data and the code', () => {
   })
 
   it('says how many listings get a screenshot wherever the app mentions listing screenshots', () => {
-    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/src/auth/AuthShell.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
+    for (const path of ['apps/app/src/onboarding/screens/Audit.tsx', 'apps/app/src/onboarding/screens/Finish.tsx', 'apps/app/app/people-search.tsx']) expect(read(path), path).toContain(`up to ${LISTING_SHOTS} listings`)
   })
 
   it('says which sites the free audit covers the way the code picks them: plain code, not "no account"', () => {

@@ -84,6 +84,9 @@ How to update: [docs/self-host.md](docs/self-host.md#updating).
 
 ### Changed
 
+- **Sign-up and setup look like the site**: paper beside ink, a short centred question, and pictures made of type instead of the
+  cartoon. The steps, their order, what you sign and what is sent are the same. The name you type is drawn into the picture
+  on your own device; every other record in it is made up.
 - **The re-check of people-search sites is described as it is.** The site, the app, the store texts and the docs said the sites are
   re-checked monthly. A scan starts every 30 days, but the limit on AI work lets it search only some of the sites, so a full
   round takes about two months or longer, and some sites turn the search away. The scans themselves did not change. To search

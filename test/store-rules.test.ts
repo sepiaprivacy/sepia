@@ -65,7 +65,8 @@ describe('the screens and the stores’ rules', () => {
     expect(finish).toMatch(/style=\{large \? \{ flex: 1 \} : \{ display: 'contents' \}\}>\s*<Text variant="headline" role=\{undefined\} style=\{large \? undefined : \{ flex: 1 \}\}>\s*\{p\.name\}/)
     expect(read('src/onboarding/screens/Audit.tsx')).toMatch(/large \? \{ gap: 2 \} : \{ flexDirection: 'row'[\s\S]{0,400}adjustsFontSizeToFit: true/)
     // The page after "Create my account" starts at its heading, not where the form was scrolled to.
-    expect(read('src/auth/AuthShell.tsx')).toContain('<PageScroll key={title}')
+    expect(read('src/auth/AuthShell.tsx')).toContain('<Frame page={title}')
+    expect(read('src/ink/Frame.tsx').match(/<PageScroll key=\{page\}/g)).toHaveLength(2)
   })
 
   it('no web page writes a sign-in token into an address of our scheme, which any app can claim', () => {

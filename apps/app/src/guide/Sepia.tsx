@@ -1,5 +1,5 @@
-// Sepia, the cartoon cuttlefish: a small, static illustration for onboarding and empty states only. It is not the logo
-// (that is the line-drawn mark in components/Logo.tsx), it never moves, and it never appears on the sign-in screens.
+// Sepia, the cartoon cuttlefish: a small, static illustration for empty states only. It is not the logo (that is the
+// line-drawn mark in components/Logo.tsx), it never moves, and it never appears in sign-up, sign-in or setup.
 // The art comes from packages/brand/docs/SEPIA.md; every pose is a transparent PNG in packages/brand/assets/.
 
 import { Image, View, type ImageSourcePropType, type StyleProp, type ViewStyle } from 'react-native'
