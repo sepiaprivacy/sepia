@@ -1,30 +1,22 @@
 import { useEffect } from 'react'
 import { ActivityIndicator, View } from 'react-native'
-import type { Group } from '@sepia/contracts'
-import { usePeopleSearch, type PeopleSearchSiteRow } from '../../api'
+import { usePeopleSearch } from '../../api'
 import { useBilling } from '../../billing/useBilling'
+import { SiteProof } from '../../components/SiteProof'
 import { Text } from '../../components/Text'
-import { Dot, Notice, PulseDot } from '../../components/ui'
+import { Dot, Facts, Notice, PulseDot } from '../../components/ui'
 import { haptics } from '../../lib/haptics'
 import { NATIVE } from '../../lib/platform'
+import { answerCounts, siteResult, sinceThen } from '../../lib/search-proof'
 import { useLayout, useTheme } from '../../theme/ThemeProvider'
 import { space } from '../../theme/tokens'
 import { Cta, Headline, Lead, Opening, Pair, Reveal, SecondaryCta, Step } from '../components'
 import type { OnboardingController } from '../state'
 import { useWho } from '../subject'
 
-const STATUS: Record<PeopleSearchSiteRow['status'], { label: string; group: Group | null }> = {
-  found: { label: 'Found', group: 'stuck' },
-  possible: { label: 'Possibly you', group: 'needs_you' },
-  not_found: { label: 'Not found', group: null },
-  error: { label: 'Could not be read', group: null },
-  pending: { label: 'Searching…', group: null },
-  skipped: { label: 'Not searched', group: null },
-}
-
 /**
  * The free audit, as it happens: the people-search sites Sepia can search with plain code, searched for the name
- * and place just given, each result shown the moment it exists. Nothing here is estimated or invented. From here a
+ * and place just given, each result shown the moment it exists and open to its proof. Nothing here is estimated or invented. From here a
  * person either sets up removal or keeps the audit and goes to their dashboard.
  */
 export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingController; onAuditOnly: () => void; scanError: string | null }) {
@@ -40,6 +32,9 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
   const searched = d?.sites.filter((s) => s.status !== 'skipped' && (s.searchedAt || s.status === 'pending' || s.listings.length)) ?? []
   const hits = d ? d.totals.found + d.totals.possible : 0
   const done = !!d?.scan && !running
+  const counts = done ? answerCounts(d) : null
+  // Every site refused or was unreadable: that is no result at all, and not a clean one.
+  const silent = done && !hits && counts !== null && !counts[0]!.value
   useEffect(() => {
     if (done) haptics.success()
   }, [done])
@@ -48,7 +43,9 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
     ? ['Searching', `for ${who.dep ? who.first : 'you'}.`]
     : running
       ? ['Searching', `${d.scan.sitesTotal} people-search sites.`]
-      : hits
+      : silent
+        ? ['No site gave an answer', 'this time.']
+        : hits
         ? [`${who.dep ? who.first : 'You'} may be listed`, `on ${hits} people-search ${hits === 1 ? 'site' : 'sites'}.`]
         : ['No clear listing', 'on the sites we could read.']
   const words = { mine: ctl.data.legalName }
@@ -88,6 +85,8 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
       {scanError ? <Notice tone="warn">{scanError}</Notice> : null}
       {q.error && !d ? <Notice tone="warn">The results could not be loaded. You can carry on and look at them on your dashboard.</Notice> : null}
 
+      {counts ? <Facts items={counts.map(({ label, value }) => ({ k: label, v: `${value} ${value === 1 ? 'site' : 'sites'}` }))} /> : null}
+
       <View accessibilityLiveRegion="polite" aria-live="polite" style={searched.length ? { borderBottomWidth: 1, borderBottomColor: c.line } : undefined}>
         {!d?.scan ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md }} role="progressbar" accessibilityLabel="Starting the search">
@@ -96,27 +95,34 @@ export function AuditScreen({ ctl, onAuditOnly, scanError }: { ctl: OnboardingCo
           </View>
         ) : null}
         {searched.map((s) => {
-          const st = STATUS[s.status]
+          const st = siteResult(s, who.dep ? who.first : null, running)
+          const people = s.listings.slice(0, 2).map((l) => [l.name, l.age, l.locations[0]].filter(Boolean).join(', '))
+          const since = sinceThen(s)
           return (
             <Reveal key={s.siteId} delay={0}>
-              <View style={{ paddingVertical: space.md, borderTopWidth: 1, borderTopColor: c.line, gap: 2 }}>
-                <View style={large ? { gap: 2 } : { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md }}>
-                  {/* A site's name is often one long word. At the largest text it takes a line of its own, and shrinks before it breaks. */}
-                  <Text style={{ flexShrink: 1, fontWeight: '500' }} {...(large ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.5 } : null)}>{s.name}</Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
-                    {st.group ? <Dot group={st.group} size={6} /> : null}
-                    <Text variant="micro" tone={s.status === 'found' || s.status === 'possible' ? 'ink' : 'muted'}>
-                      {s.status === 'possible' ? `Possibly ${who.you}` : st.label}
-                    </Text>
+              <View style={{ paddingVertical: space.md, borderTopWidth: 1, borderTopColor: c.line }}>
+                <SiteProof site={s} says={[s.name, st.label, ...people, since].filter(Boolean).join('. ')}>
+                  <View style={large ? { gap: 2 } : { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md }}>
+                    {/* A site's name is often one long word. At the largest text it takes a line of its own, and shrinks before it breaks. */}
+                    <Text style={{ flexShrink: 1, fontWeight: '500' }} {...(large ? { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.5 } : null)}>{s.name}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.sm }}>
+                      {st.tone === 'neutral' ? null : <Dot group={st.tone === 'bad' ? 'stuck' : 'needs_you'} size={6} />}
+                      <Text variant="micro" tone={st.tone === 'neutral' ? 'muted' : 'ink'}>
+                        {st.label}
+                      </Text>
+                    </View>
                   </View>
-                </View>
-                {s.listings.slice(0, 2).map((l) => (
-                  <Text key={l.id} variant="callout" tone="muted">
-                    {l.name}
-                    {l.age ? `, ${l.age}` : ''}
-                    {l.locations[0] ? `, ${l.locations[0]}` : ''}
-                  </Text>
-                ))}
+                  {people.map((p, i) => (
+                    <Text key={i} variant="callout" tone="muted" style={{ marginTop: 2 }}>
+                      {p}
+                    </Text>
+                  ))}
+                  {since ? (
+                    <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>
+                      {since}
+                    </Text>
+                  ) : null}
+                </SiteProof>
               </View>
             </Reveal>
           )

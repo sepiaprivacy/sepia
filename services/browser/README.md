@@ -245,6 +245,21 @@ construction:
   waits for the form to appear and the page to load first. Without a model the search still runs: code reads the page,
   and only the agent step is left out (`no_model_key` when code finds nothing). The
   agent then reads the results page (`app/prefill.py`).
+- A name is typed as first and last name, never with the middle name (`SearchInputs.search_name`): a site with one name
+  box splits it after the first word and would look for the surname "Middle Last".
+- The outcome comes from what the page says (`app/answer.py`), never from an empty page or from the model's word alone:
+  - `none`: one visible sentence of the main text says there are no results and names the first and last name searched,
+    on the site's own domain, on a loaded page that shows nobody of that name, twice in a row. A place in the sentence
+    must be one the site was asked for. Any sign of somebody with the surname, in any common spelling, on a link or a button,
+    or a count of results, makes it `failed`: a wrong "nobody" is the worst error here. English only.
+  - `captcha_failed`: the page is a human check, or holds nothing but a CAPTCHA box before the search was sent. A widget
+    on any other page is not a check.
+  - `blocked`: access denied, too many requests, or results only behind a sign-up or a payment.
+  - `failed`: anything else, also a page that merely shows nothing.
+- `proof` says how to check the outcome: start and final address, page title, the name, whether it was sent (`nameSent`), the
+  place really searched, start and end time, the HTTP status, the deciding sentence and which browser it was. `answer` is only ever a sentence that
+  stands on the page; `why` (`models.Why`) names what else decided, or why there is no answer. It holds the person's name and is never logged. With
+  `BROWSER_SEARCH_FALLBACKS` it is the last browser's.
 - The model's report is a pydantic `SearchReport`; listing links off the site's domains are dropped. Code, not the
   model, then opens each listing (pausing between them) and takes its screenshot.
 - Logs carry the site's host only, never the search URL or inputs (they hold the person's name).

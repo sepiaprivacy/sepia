@@ -61,7 +61,7 @@ We ran it on a Mac on 2026-12-23 with a made-up person with a very common name, 
   take longer than Sepia waits, and the report then says the site was not read. Sepia does not get around such checks.
 - Not tested yet: Linux and Windows with a browser on the computer.
 
-Seven sites are not all of them, and "not found" does not prove you are not listed.
+Seven sites are not all of them, and "No match shown" does not prove you are not listed.
 
 **When you want them to remove you**
 

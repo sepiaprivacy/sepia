@@ -70,7 +70,7 @@ async def read(monkeypatch, pg, body: str):
 	async def evaluate(session, expression):
 		return await session.pg.evaluate(expression)
 
-	async def cleared(session):
+	async def cleared(session, **kw):
 		return True
 
 	monkeypatch.setattr(results, 'evaluate', evaluate)

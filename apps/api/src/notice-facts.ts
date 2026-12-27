@@ -309,11 +309,15 @@ export const dueWithin = (dates: readonly { day: string; count: number }[], toda
 
 const SEARCHED = new Set(['found', 'none'])
 const TURNED_AWAY = new Set(['blocked', 'captcha_failed'])
-/** Sites looked at in a window or in one scan. A site that turned us away was not searched, and is said apart. */
-export function sitesSeen(f: Facts, which: (r: ProgressRecord['sites'][number]) => boolean): { searched: number; turnedAway: number } {
+/**
+ * Sites looked at in a window or in one scan. A site that turned us away (a human check, a block) was not searched, and
+ * is said apart; so is one that was opened and could not be read (`unread`).
+ */
+export function sitesSeen(f: Facts, which: (r: ProgressRecord['sites'][number]) => boolean): { searched: number; turnedAway: number; unread: number } {
   const rows = f.record.sites.filter(which)
   const ok = new Set(rows.filter((r) => SEARCHED.has(r.outcome)).map((r) => r.siteId))
-  return { searched: ok.size, turnedAway: distinct(rows.filter((r) => TURNED_AWAY.has(r.outcome) && !ok.has(r.siteId)).map((r) => r.siteId)) }
+  const away = new Set(rows.filter((r) => TURNED_AWAY.has(r.outcome) && !ok.has(r.siteId)).map((r) => r.siteId))
+  return { searched: ok.size, turnedAway: away.size, unread: distinct(rows.filter((r) => r.outcome === 'failed' && !ok.has(r.siteId) && !away.has(r.siteId)).map((r) => r.siteId)) }
 }
 
 /** Cards the person has to answer. Approving the first letters is part of setup and is never written about. */

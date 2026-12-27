@@ -33,7 +33,7 @@ const jsonLd = [{
 ---
 
 <Base title="Data broker removal pricing" og="pricing" description={`Sepia Privacy pricing: a free audit, ${single.price} for one person and ${ADDED_PRICE} for each person you add, up to ${MAX_PEOPLE}, or free and open source if you host it yourself.`} jsonLd={jsonLd}>
-  <PageHead shape="coin" title={`Search ${audit.count} people-search sites, free. Then Sepia writes to the brokers.`} lede={`The free audit searches ${audit.count} people-search sites and shows what it finds, with screenshots. A site that turns the search away is shown as could not be read. A plan sends a deletion letter to each of the ${coverage.emailLabel} brokers on Sepia’s list that take email, reads the replies and follows up on each request. ${WAITLIST || FOR_SALE ? 'Cancel any time; your' : 'Your'} letters and replies stay yours to export.`} />
+  <PageHead shape="coin" title={`Search ${audit.count} people-search sites, free. Then Sepia writes to the brokers.`} lede={`The free audit searches ${audit.count} people-search sites and shows what it finds, with screenshots. A site that turns the search away, asks for a human check or cannot be read is shown as such. A plan sends a deletion letter to each of the ${coverage.emailLabel} brokers on Sepia’s list that take email, reads the replies and follows up on each request. ${WAITLIST || FOR_SALE ? 'Cancel any time; your' : 'Your'} letters and replies stay yours to export.`} />
 
   <Edge from="paper" />
   <section class="ink plans-sec" aria-labelledby="plans-h">

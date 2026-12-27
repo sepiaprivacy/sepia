@@ -120,6 +120,28 @@ PEOPLE_RESULTS = f"""<!doctype html><html><head><title>Acme People - Results</ti
 <p><a href="/optout">Remove my info</a> · <a href="/checkout?report=1">Full report $1</a></p></body></html>"""
 
 
+def _people_page(body: str, title: str = 'Acme People') -> str:
+	return f'<!doctype html><html><head><title>{title}</title>{_STYLE}</head><body>{body}</body></html>'
+
+
+# What people-search sites answered in a real audit, with a made-up name: a plain "not found", the same beside an
+# embedded CAPTCHA widget, a human check, a refusal, and a page that merely shows nothing.
+PEOPLE_NONE = _people_page('<h1>We didn\'t find <b>Jane Public</b>.</h1><p>Check the spelling and search again.</p>')
+PEOPLE_NONE_WIDGET = _people_page('<p>No Result for <span>"Jane Public"</span></p><div class="g-recaptcha" style="width:304px;height:78px"></div>')
+PEOPLE_CHECK = _people_page('<h1>people.example</h1>'
+	'<p>Verify you are human by completing the action below.</p><p>people.example needs to review the security of your connection before proceeding.</p>')
+PEOPLE_RESULTS_WIDGET = PEOPLE_RESULTS.replace('</body>', '<div class="g-recaptcha" style="width:304px;height:78px"></div></body>')
+PEOPLE_REFUSED = _people_page('<h1>Access denied</h1><p>Contact the site owner.</p>')
+PEOPLE_EMPTY = _people_page('<h1>Acme People</h1><p>Search millions of records.</p>')
+
+# "No results", and people of that name all the same: in other states, with a bare age, on buttons.
+_NONE = '<p>No results for Jane Public</p>'
+PEOPLE_NONE_STATES = _people_page(_NONE + ''.join(f'<a href="/r/{i}"><div>{n}</div><div>{s}</div><div>View Report</div></a>' for i, (n, s) in enumerate([('Jane Public', 'Virginia'), ('Jane B Public', 'Texas')])))
+PEOPLE_NONE_AGE = _people_page(_NONE + '<a href="/r/1"><div>Jane Public</div><div>38</div><div>Virginia</div></a>')
+PEOPLE_NONE_BUTTONS = _people_page(_NONE + '<button>Jane Public, age 38, Austin, TX</button>')
+PEOPLE_OTHER_WORDS = _people_page('<p>Nobody by that name in our files.</p><h2>Contact us</h2><div class="g-recaptcha" style="width:304px;height:78px"></div>')
+
+
 def _listing(name: str, age: int, place: str) -> str:
 	return (f'<!doctype html><html><head><title>{name} - Acme People</title>{_STYLE}</head><body>'
 		f'<h1>{name}</h1><p>Age {age}</p><p>{place}</p></body></html>')
@@ -172,6 +194,8 @@ PAGES = {
 	'/confirm': CONFIRM, '/confirm-button': CONFIRM_BUTTON, '/confirm-expired': CONFIRM_EXPIRED, '/confirm-expired-thanks': CONFIRM_EXPIRED_THANKS,
 	'/frame-inner': FRAME_INNER,
 	'/challenge': CHALLENGE, '/challenge-stuck': CHALLENGE_STUCK, '/badge': RECAPTCHA_BADGE,
+	'/people/none': PEOPLE_NONE, '/people/none-widget': PEOPLE_NONE_WIDGET, '/people/check': PEOPLE_CHECK, '/people/results-widget': PEOPLE_RESULTS_WIDGET, '/people/refused': PEOPLE_REFUSED, '/people/empty': PEOPLE_EMPTY,
+	'/people/none-states': PEOPLE_NONE_STATES, '/people/none-age': PEOPLE_NONE_AGE, '/people/none-buttons': PEOPLE_NONE_BUTTONS, '/people/other-words': PEOPLE_OTHER_WORDS,
 	'/people': PEOPLE_SEARCH, '/people/results': PEOPLE_RESULTS, '/optout': OPT_OUT, '/optout-choose': OPT_OUT_CHOOSE,
 	'/person/jane-q-public-oakland-ca': _listing('Jane Q Public', 38, 'Oakland, CA'),
 	'/person/jane-public-austin-tx': _listing('Jane Public', 71, 'Austin, TX'),

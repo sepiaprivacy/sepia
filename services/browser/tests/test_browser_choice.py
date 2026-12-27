@@ -176,7 +176,7 @@ async def test_fills_names_city_and_a_state_list(monkeypatch, page):
 
 async def test_fills_one_name_and_one_place(monkeypatch, page):
 	done, url = await fill(monkeypatch, page, form('<input name="q" placeholder="Full name"><input name="loc" placeholder="City, State or Zip">' + GO))
-	assert done and url == 'https://people.example/results?q=Jane+Q+Public&loc=Oakland%2C+CA'
+	assert done and url == 'https://people.example/results?q=Jane+Public&loc=Oakland%2C+CA'
 
 
 @pytest.mark.parametrize('html', [

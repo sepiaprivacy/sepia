@@ -13,6 +13,7 @@ import logging
 import re
 from typing import Any
 
+from .answer import human_check_page
 from .guard import challenge_cleared
 from .models import SearchRequest
 from .prefill import STATE_NAMES, evaluate
@@ -124,11 +125,11 @@ def card(href: str, text: str, first: str, last: str, link: str = '') -> Candida
 
 async def read_results(session: Any, req: SearchRequest) -> list[CandidateReport]:
 	"""The listings on the current results page that name the person, people in the searched state first. Never raises."""
-	words = req.inputs.fullName.lower().split()
-	first, last = (req.inputs.firstName or words[0]).lower(), (req.inputs.lastName or words[-1]).lower()
+	first, last = (n.lower() for n in req.inputs.names())
 	try:
 		for _ in range(int(_WAIT_SECONDS)):
-			if not await challenge_cleared(session):
+			# Only a page that is a human check stops the reading: a widget beside the results does not.
+			if not await challenge_cleared(session, present=human_check_page):
 				return []
 			cards = await evaluate(session, f'({_CARDS_JS})({first!r}, {last!r})')
 			found = [c for c in (card(x['href'], x['text'], first, last, x.get('link', '')) for x in cards or []) if c]

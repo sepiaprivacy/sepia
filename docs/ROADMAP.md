@@ -102,7 +102,7 @@ Make removal work end to end, prove it, launch.
 | --- | --- | --- |
 | People on one plan (households): invites, dependents, strict isolation | built | |
 | Data export and account deletion | built | |
-| Free audit report in the app: found / possibly / not found, with screenshots | built | |
+| Free audit report in the app: each site’s result, open to its proof: name and place searched, time, address reached, what the page said, screenshot | built | |
 | Sending through Postmark (SES receives replies) | built | Account approval pending |
 | Waitlist while sign-ups are closed | live | |
 | Every personal field says what it is used for and who receives it | live | |

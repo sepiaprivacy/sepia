@@ -48,7 +48,7 @@ const jsonLd = [
 const steps = [
   {
     t: 'Audit',
-    b: `As soon as you give your name and where you live, Sepia runs a free check. It searches ${audit.count} people-search sites: ${audit.list}. A site that turns the search away is shown as could not be read. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you. The other ${audit.notScanned} sites in the catalog are named in your report as not scanned.`,
+    b: `As soon as you give your name and where you live, Sepia runs a free check. It searches ${audit.count} people-search sites: ${audit.list}. A site that turns the search away, asks for a human check or cannot be read is shown as such. You get a screenshot of up to ${LISTING_SHOTS} listings per site that may be you. The other ${audit.notScanned} sites in the catalog are named in your report as not scanned.`,
   },
   {
     t: 'Set up',

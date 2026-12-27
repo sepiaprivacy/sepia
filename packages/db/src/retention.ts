@@ -5,7 +5,8 @@ import { and, eq, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
 import { session, verification } from './auth-schema.ts'
-import { peopleSearchListings, peopleSearchOptOuts, peopleSearchResults, peopleSearchScans } from './schema.ts'
+import { NAMES_PEOPLE } from './people-search.ts'
+import { peopleSearchAttempts, peopleSearchListings, peopleSearchOptOuts, peopleSearchResults, peopleSearchScans } from './schema.ts'
 
 export interface RetentionStore {
   /**
@@ -19,9 +20,14 @@ export interface RetentionStore {
    * a later scan and the person is not asked about it again.
    */
   emptyRejectedListing(userId: string, id: string): Promise<void>
-  /** Results-page screenshots older than `before` (they show everyone with a similar name). */
+  /** Results-page screenshots older than `before` (they show everyone with a similar name). Not the picture of a page that is gone: it shows nobody. One row per file: a result and the search that decided it name the same one. */
   resultScreenshotsBefore(before: number, limit?: number): Promise<{ id: string; userId: string; key: string }[]>
   forgetResultScreenshots(ids: string[]): Promise<void>
+  /**
+   * Empties the title and the line quoted from a page that listed people, in searches older than `before`: they can be
+   * about somebody else with the name. With them goes the address, when the browser ended on one person's own page. What a page said when it listed nobody stays, and so does the rest of the record.
+   */
+  forgetQuotedPeople(before: number): Promise<number>
   /**
    * Scans still `running` that started before `before` and have no job left on `jobQueue` (it crashed for the last
    * time, or was lost). Marked failed, so the report stops showing them as running; returns how many.
@@ -76,16 +82,34 @@ export function createRetentionStore(db: Db, cipher: Cipher, now: () => number):
     },
 
     async resultScreenshotsBefore(before, limit = 500) {
-      const rows = await db
-        .select({ id: peopleSearchResults.id, userId: peopleSearchResults.userId, key: peopleSearchResults.screenshotKey })
-        .from(peopleSearchResults)
-        .where(and(isNotNull(peopleSearchResults.screenshotKey), lt(peopleSearchResults.at, before)))
-        .limit(limit)
-      return rows.map((r) => ({ id: r.id, userId: r.userId, key: r.key! }))
+      const rows = await db.execute<{ id: string; user_id: string; key: string }>(sql`
+        select min(id) as id, user_id, screenshot_key as key from (
+          select id, user_id, screenshot_key from ${peopleSearchResults} where screenshot_key is not null and at < ${before}
+          union all select id, user_id, screenshot_key from ${peopleSearchAttempts} where screenshot_key is not null and at < ${before} and outcome <> 'gone'
+        ) old group by user_id, screenshot_key limit ${limit}`)
+      return [...rows].map((r) => ({ id: r.id, userId: r.user_id, key: r.key }))
     },
 
     async forgetResultScreenshots(ids) {
-      if (ids.length) await db.update(peopleSearchResults).set({ screenshotKey: null }).where(inArray(peopleSearchResults.id, ids))
+      if (!ids.length) return
+      // By file, not by row: whatever names a deleted file stops naming it.
+      const [results, attempts] = await Promise.all([
+        db.select({ key: peopleSearchResults.screenshotKey }).from(peopleSearchResults).where(inArray(peopleSearchResults.id, ids)),
+        db.select({ key: peopleSearchAttempts.screenshotKey }).from(peopleSearchAttempts).where(inArray(peopleSearchAttempts.id, ids)),
+      ])
+      const keys = [...results, ...attempts].map((r) => r.key).filter((k): k is string => !!k)
+      if (!keys.length) return
+      await db.update(peopleSearchResults).set({ screenshotKey: null }).where(inArray(peopleSearchResults.screenshotKey, keys))
+      await db.update(peopleSearchAttempts).set({ screenshotKey: null }).where(inArray(peopleSearchAttempts.screenshotKey, keys))
+    },
+
+    async forgetQuotedPeople(before) {
+      const rows = await db
+        .update(peopleSearchAttempts)
+        .set({ page: null })
+        .where(and(inArray(peopleSearchAttempts.outcome, NAMES_PEOPLE), isNotNull(peopleSearchAttempts.page), lt(peopleSearchAttempts.at, before)))
+        .returning({ id: peopleSearchAttempts.id })
+      return rows.length
     },
 
     async failStaleScans(before, jobQueue) {

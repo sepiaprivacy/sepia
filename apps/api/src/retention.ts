@@ -16,6 +16,8 @@ export interface RetentionCounts {
   rejectedListings: number
   /** Screenshots of search results pages. */
   resultScreenshots: number
+  /** Lines quoted from pages that listed people with the name. */
+  quotedPeople: number
   files: number
   sessions: number
   signInLinks: number
@@ -26,7 +28,7 @@ export interface RetentionCounts {
 
 export async function runRetention(deps: Pick<Deps, 'env' | 'store' | 'log'>, now = Date.now()): Promise<RetentionCounts> {
   const { env, store, log } = deps
-  const counts: RetentionCounts = { rejectedListings: 0, resultScreenshots: 0, files: 0, sessions: 0, signInLinks: 0, staleScans: 0, spentCodeUses: 0 }
+  const counts: RetentionCounts = { rejectedListings: 0, resultScreenshots: 0, quotedPeople: 0, files: 0, sessions: 0, signInLinks: 0, staleScans: 0, spentCodeUses: 0 }
   const remove = async (key: string) => {
     await store.deleteFile(key)
     counts.files++
@@ -51,6 +53,9 @@ export async function runRetention(deps: Pick<Deps, 'env' | 'store' | 'log'>, no
     counts.resultScreenshots += batch.length
     if (batch.length < 500) break
   }
+
+  // The line quoted from such a page goes with its picture. What a page said when it listed nobody is kept.
+  counts.quotedPeople = await store.forgetQuotedPeople(now - env.retention.resultsScreenshotDays * DAY)
 
   // Sign-in leftovers: ended sessions, and sign-in links past their 15 minutes (each row holds an email address).
   // The devices those sessions registered for notifications stay (push.ts): signing out removes them, time does not.

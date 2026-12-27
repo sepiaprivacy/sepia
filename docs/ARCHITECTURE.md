@@ -328,7 +328,7 @@ text exactly as signed, and every signature, replacement and withdrawal), `reque
 as received; letters rebuilt from the stored text, since no raw copy of outgoing mail is kept) with
 `messages/index.txt` and `index.json`, `form-runs/` (index and screenshots), `tasks.json`, `updates.json` (every
 message Sepia wrote about the work), `people-search.json`
-(listings with the phone numbers on them, opt-outs, every scan and site result) with `people-search/` (listing,
+(listings with the phone numbers on them, opt-outs, every scan and site result, and every single search with its proof) with `people-search/` (listing,
 results-page and opt-out screenshots), `activity.json` (with the detail stored per entry), `household.json` (your
 membership only) and `marketing.json`. `EXPORT_COVERAGE` in account.ts maps every table that holds a person's rows to
 its export file, and a test fails when a new such table is not in it. Three exports per profile per hour; each writes
@@ -462,12 +462,29 @@ money that removal does not need ([spend-limits.md](spend-limits.md#how-often-a-
   sites at a time): searches every searchable site under the legal name, then under the other names and past cities
   the person listed (capped, only where the first search got an answer, and by plain code only: an extra search
   never calls the model, so sites only the model can read get none unless `PEOPLE_SEARCH_EXTRA_AI_SEARCHES` is set),
-  retries a failed search once on `BROWSER_MODEL_STRONG`, opens a `possible` listing's own page to compare more detail (a "deep check", never in the
+  retries a search whose page could not be read once on `BROWSER_MODEL_STRONG` (never one that met a human check or a refusal), opens a `possible` listing's own page to compare more detail (a "deep check", never in the
   free audit; its spend is capped per scan and stored on the scan), stores results (`people_search_*` tables, PII
   encrypted, screenshots under `screenshots/<profile>/ps/`), records `broker_stats` per site (`ps:<site>`).
+- **How a search ended** is one of five, and each has to be shown, not assumed: `found`, `none` (the page says in words that it
+  has nothing for the name searched), `captcha_failed` (the page is a human check), `blocked` (access denied, too many
+  requests, a paywall) and `failed` (nothing on the page could be read as an answer). `none` is about one page on one day: it
+  never settles a listing (see "Removed" below) and is never worded as "you are not listed".
+- **The record of every search** (`people_search_attempts`): one row for each name, each place and each second try, written as
+  soon as the search is over. It holds what the browser service reports (`contracts SearchProof`): the name and place searched, start and
+  end time, the web address it started and ended on, the page title, the sentence that decided the outcome (word for word, or none), why
+  there is none (`contracts SearchWhy`), whether the name was sent at all, the HTTP status and which browser it was,
+  plus the sha256 of the screenshot, all encrypted. A service that is down or too old to report leaves a record with those
+  fields empty. `people_search_results` stays the one outcome per site and scan, and names the screenshot of the search
+  that decided it. `GET /api/people-search` returns per site `outcome` and `attempts` (the newest scan's), and in `totals` how many
+  sites answered, asked for a human check, turned Sepia away or could not be read;
+  `GET /api/people-search/attempts/<id>/screenshot` is the picture. Only for the profile the request acts on. All of it is in the export
+  (`people-search.json`, `searches`). Each look at a listing's own page after an opt-out has a row too, with `listing_id` and
+  the verdict (`gone`, `listed`, `unreadable`): it is what "Removed" rests on, shown as the listing's `check` and exported as
+  `listingChecks`. A deep check has none. A search that failed on our side is counted as `notSearched`, never against the site. A newer
+  search that could not be read and does not replace the result is given as the site's `latest`. With `BROWSER_SEARCH_FALLBACKS` a row holds the last browser's proof.
 - **Schedule:** a daily `people-search-tick` queues each customer's first scan, then a scan of the sites whose turn has come (at most one a
   week; `searchAgainAt`: 90 days after a site's last search, 30 where an opt-out was sent, a listing was just removed or one came
-  back within a year), and a daily retry of sites whose search failed in the last four days. It also settles opt-outs whose confirmation email never came
+  back within a year), and a daily retry of sites that could not be read in the last four days. It also settles opt-outs whose confirmation email never came
   (two days: sent again once, then marked failed) and deletes "possibly you" listings nobody answered and no scan
   has seen for 35 days.
   The first scan also starts when first letters are approved.

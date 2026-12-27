@@ -4,6 +4,7 @@ is scripted. Needs Chromium (`uv run playwright install chromium`); skipped when
 from __future__ import annotations
 
 import base64
+import time
 from dataclasses import replace
 from typing import Any
 
@@ -139,9 +140,69 @@ async def test_search_refuses_opt_out_pages_and_other_typing(site, monkeypatch):
 
 async def test_search_with_no_results(site, monkeypatch):
 	monkeypatch.setattr('app.agent.read_results', _leave_it_to_the_agent)
-	res = await run_search(request(site), settings(), llm=ScriptedSearchLLM([], {'outcome': 'none', 'candidates': [], 'notes': 'No results.'}))
-	assert res.outcome == 'none' and res.candidates == []
-	assert res.screenshot is not None
+	nobody = {'outcome': 'none', 'candidates': [], 'notes': 'No results.'}
+	# The page lists two people: a model that says "none" is not believed.
+	res = await run_search(request(site), settings(), llm=ScriptedSearchLLM([], nobody))
+	assert res.outcome == 'failed' and res.candidates == [] and res.screenshot is not None
+	# The page itself says so: no model is asked at all.
+	llm = ScriptedSearchLLM([], nobody)
+	res = await run_search(request(site, '/people/none?name=Jane%20Public'), settings(), llm=llm)
+	assert (res.outcome, res.candidates, llm.calls) == ('none', [], 0), res.notes
+
+
+async def search_page(site, path: str):
+	return await run_search(request(site, path).model_copy(update={'useAi': False, 'timeoutSeconds': 60}), settings())
+
+
+@pytest.mark.parametrize('path,outcome,answer', [
+	('/people/none?name=Jane%20Public', 'none', "We didn't find Jane Public."),
+	('/people/none-widget?name=Jane%20Public', 'none', 'No Result for "Jane Public"'),
+	('/people/check?name=Jane%20Public', 'captcha_failed', 'Verify you are human by completing the action below.'),
+	('/people/refused?name=Jane%20Public', 'blocked', 'Access denied'),
+	('/people/empty?name=Jane%20Public', 'failed', None),
+])
+async def test_every_outcome_comes_with_its_proof(site, path, outcome, answer):
+	before = time.time() * 1000
+	res = await search_page(site, path)
+	assert res.outcome == outcome, res.notes
+	p = res.proof
+	assert (p.startUrl, p.finalUrl, p.answer, p.browser) == (site.base_url + path, site.base_url + path, answer, 'local')
+	assert (p.searchedName, p.searchedPlace, p.pageTitle) == ('Jane Public', None, 'Acme People')
+	assert before - 1 <= p.startedAt <= p.finishedAt <= time.time() * 1000 + 1
+	assert res.screenshot
+	assert (p.nameSent, res.why) == (True, 'no_answer' if outcome == 'failed' else None)
+
+
+@pytest.mark.parametrize('path,why', [
+	('/people/none-states', 'no_answer'), ('/people/none-age', 'no_answer'), ('/people/none-buttons', 'no_answer'), ('/people/other-words', 'captcha_box'),
+])
+async def test_a_page_that_may_list_somebody_or_speaks_unknown_words_is_unread(site, path, why):
+	res = await search_page(site, f'{path}?name=Jane%20Public')
+	assert (res.outcome, res.proof.answer, res.why) == ('failed', None, why), res.notes
+
+
+async def test_a_check_before_the_search_says_the_name_was_never_sent(site):
+	res = await search_page(site, '/people/check')
+	assert (res.outcome, res.proof.nameSent, res.proof.searchedPlace) == ('captcha_failed', False, None), res.notes
+
+
+async def test_a_model_that_saw_somebody_and_says_none_is_not_believed(site):
+	seen = {'listing_url': 'https://elsewhere.example/1', 'name': 'Jane Public', 'age': 38, 'locations': ['Austin, TX'], 'relatives': [], 'phones': []}
+	res = await run_search(request(site, '/people/empty?name=Jane%20Public'), settings(), llm=ScriptedSearchLLM([], {'outcome': 'none', 'candidates': [seen], 'notes': 'Nobody.'}))
+	assert (res.outcome, res.proof.answer, res.why) == ('blocked', None, 'no_link'), res.notes
+
+
+async def test_people_are_read_beside_an_embedded_captcha_widget(site):
+	res = await search_page(site, '/people/results-widget?name=Jane%20Public')
+	assert res.outcome == 'found' and [c.name for c in res.candidates] == ['Jane Q Public', 'Jane Public'], res.notes
+
+
+async def test_one_name_box_is_filled_without_the_middle_name(site):
+	# mylife.com, 2026-12: one box for the whole name. The site took everything after the first word for the surname.
+	res = await run_search(request(site, '/people').model_copy(update={'useAi': False}), settings())
+	assert res.outcome == 'found' and any(v == '/people/results?name=Jane+Public&state=CA' for v in site.visits)
+	assert (res.proof.searchedName, res.proof.nameSent, res.proof.searchedPlace) == ('Jane Public', True, 'CA')  # the form has no box for a city
+	assert res.proof.answer == '2 results for Jane Q Public'
 
 
 async def test_search_fills_the_form_in_code_before_the_agent(site):

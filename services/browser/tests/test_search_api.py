@@ -7,7 +7,7 @@ import asyncio
 import httpx
 
 from app.main import create_app
-from app.models import FillRequest, FillResult, SearchCandidate, SearchRequest, SearchResult
+from app.models import FillRequest, FillResult, SearchCandidate, SearchProof, SearchRequest, SearchResult
 from tests.test_api import GOOD as FILL, PNG_1PX, ok_runner, settings
 
 SEARCH = {
@@ -36,6 +36,17 @@ async def test_search_returns_contract_shape():
 	body = r.json()
 	assert set(body) == KEYS and body['outcome'] == 'found'
 	assert set(body['candidates'][0]) == CANDIDATE_KEYS
+
+
+async def test_the_proof_is_sent_when_there_is_one_and_left_out_when_not():
+	async def with_proof(req: SearchRequest) -> SearchResult:
+		proof = SearchProof(startUrl=req.url, searchedName='Jane Public', nameSent=True, startedAt=1, finishedAt=2, browser='local')
+		return (await ok_search(req)).model_copy(update={'proof': proof})
+
+	async with client(search=with_proof) as c:
+		body = (await c.post('/search', json=SEARCH)).json()
+	assert set(body) == KEYS | {'proof'}
+	assert set(body['proof']) == {'startUrl', 'finalUrl', 'pageTitle', 'searchedName', 'nameSent', 'searchedPlace', 'startedAt', 'finishedAt', 'answer', 'httpStatus', 'browser'}
 
 
 async def test_search_rejects_bad_requests():

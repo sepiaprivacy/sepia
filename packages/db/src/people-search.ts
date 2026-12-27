@@ -2,13 +2,13 @@
 // mode override. Rows only, no policy: matching is @sepia/core, the flow is apps/api/src/people-search.ts and the
 // agent's tools. Every query filters by the profile id. PII is encrypted; listing URLs are found by an HMAC.
 
-import { randomUUID } from 'node:crypto'
-import { and, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from 'drizzle-orm'
-import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput } from '@sepia/contracts'
+import { createHash, randomUUID } from 'node:crypto'
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm'
+import type { FillResult, ListingNeeds, ListingStatus, MatchVerdict, PeopleSearchMode, ScanTrigger, SearchHintsInput, SearchProof, SearchWhy } from '@sepia/contracts'
 import { nameParts } from '@sepia/core'
 import type { Db } from './client.ts'
 import type { Cipher } from './crypto.ts'
-import { brokerStats, dependentAttestations, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks } from './schema.ts'
+import { brokerStats, dependentAttestations, peopleSearchAttempts, peopleSearchListings, peopleSearchNames, peopleSearchOptOuts, peopleSearchProfiles, peopleSearchResults, peopleSearchScans, tasks } from './schema.ts'
 
 /** Extra fields a status change may carry. */
 export interface ListingStatusExtra {
@@ -51,10 +51,63 @@ export interface SiteResultRecord {
   candidates: number
   notes: string
   finalUrl: string | null
+  /** Set when our side failed, not the site. */
+  reason: string | null
   /** The searches run on this site (the legal name, then other names and past cities). */
   queries: SiteQuery[]
   screenshotKey: string | null
   at: number
+}
+
+/**
+ * What one search did and saw. The fields are the browser service's own (`SearchProof`); from a service that sends
+ * none, or that could not be reached, only what the API knows by itself is filled in and the rest is null.
+ */
+export interface AttemptProof extends Omit<SearchProof, 'browser'> {
+  browser: string | null
+}
+
+export interface NewAttempt {
+  scanId: string
+  siteId: string
+  /** Not a search but a look at this listing's own page. */
+  listingId?: string
+  /** What was looked for, in words: "Mary Jones in Columbus, OH". */
+  label: string
+  outcome: string
+  /** Set when our side failed, not the site. */
+  reason?: string
+  notes: string
+  why?: SearchWhy
+  screenshot: string | null
+  proof: AttemptProof
+  /** The listings the search ended with: when the browser ended on one's own page, that address goes with what the page said. */
+  listed?: readonly string[]
+}
+
+export interface AttemptRecord extends AttemptProof, Pick<NewAttempt, 'scanId' | 'siteId' | 'label' | 'outcome' | 'notes' | 'why'> {
+  id: string
+  listingId: string | null
+  reason: string | null
+  screenshotKey: string | null
+  /** Of the PNG as it was taken. It stays when the screenshot is deleted, so a copy the person saved can still be checked. */
+  screenshotSha256: string | null
+  at: number
+}
+
+/** The encrypted JSON of an attempt. What the page printed has its own column: it can go sooner than the rest. */
+type AttemptDetails = Omit<AttemptProof, 'answer' | 'pageTitle'> & Pick<AttemptRecord, 'label' | 'notes' | 'why' | 'screenshotSha256'>
+/** `finalUrl` only when the search ended on one person's own page: `details` then has the site's address alone. */
+type AttemptPage = Pick<AttemptProof, 'answer' | 'pageTitle'> & { finalUrl?: string }
+
+/** Outcomes of a page that named people: what it printed can be about somebody else. */
+export const NAMES_PEOPLE = ['found', 'listed']
+
+/** An attempt as it is read back. Used by the report and by the export (account.ts). */
+export function toAttempt(row: typeof peopleSearchAttempts.$inferSelect, cipher: Pick<Cipher, 'decrypt'>): AttemptRecord {
+  const d = JSON.parse(cipher.decrypt(row.details)) as AttemptDetails
+  const page: AttemptPage = row.page === null ? { answer: null, pageTitle: null } : JSON.parse(cipher.decrypt(row.page))
+  return { ...d, ...page, id: row.id, scanId: row.scanId, siteId: row.siteId, listingId: row.listingId, outcome: row.outcome, reason: row.reason, screenshotKey: row.screenshotKey, at: row.at }
 }
 
 export interface ListingDetails {
@@ -185,7 +238,20 @@ export interface PeopleSearchStore {
   latestFullScanAt(userId: string): Promise<number | null>
   /** Retry scans queued since a time (the retries a full scan has had). */
   retryScansSince(userId: string, since: number): Promise<number>
-  addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null; steps?: number; costUsd?: number | null; reason?: string; queries?: SiteQuery[] }): Promise<string>
+  /**
+   * Keeps one search of a site with its screenshot, as soon as it is over: what is known of it then survives a scan that is cut off.
+   */
+  addSearchAttempt(userId: string, a: NewAttempt): Promise<string>
+  /** Per site, in the order they ran: the searches of its newest scan, and of the scan its newest result is from (mostly the same). */
+  latestAttempts(userId: string): Promise<AttemptRecord[]>
+  /** The newest look at each listing's own page. */
+  latestPageChecks(userId: string): Promise<AttemptRecord[]>
+  getAttempt(userId: string, id: string): Promise<AttemptRecord | null>
+  /**
+   * What a scan came to on one site. `attemptId`: the search that decided it, whose screenshot is then the result's.
+   * A site keeps the screenshots of one scan: a result that has one deletes those of earlier scans.
+   */
+  addSiteResult(userId: string, scanId: string, siteId: string, r: { outcome: string; candidates: number; notes: string; finalUrl: string | null; screenshot: string | null; attemptId?: string; steps?: number; costUsd?: number | null; reason?: string; queries?: SiteQuery[] }): Promise<string>
   /** The newest result per site. */
   latestSiteResults(userId: string): Promise<SiteResultRecord[]>
   /**
@@ -259,7 +325,9 @@ export interface PeopleSearchStore {
 }
 
 /** `reason` of a search that never reached the site: our browser or our model was down. */
-const OUTAGES = ['unreachable', 'browser_error', 'model_error']
+export const OUTAGES: readonly string[] = ['unreachable', 'browser_error', 'model_error']
+
+const SAFE_ID = /^[A-Za-z0-9_-]+$/
 
 const id = (prefix: string) => `${prefix}_${randomUUID().replace(/-/g, '')}`
 
@@ -340,6 +408,40 @@ export function createPeopleSearchStore(
     startedAt: row.startedAt,
     finishedAt: row.finishedAt,
   })
+
+  /**
+   * A results page shows every namesake, so a site keeps the screenshots of one scan only (`keep`). The line quoted
+   * from a page that listed people goes with them.
+   */
+  async function forgetEarlierPictures(userId: string, siteId: string, keep: string) {
+    const [results, attempts] = [peopleSearchResults, peopleSearchAttempts]
+    const kept = new Set((await db.select({ key: attempts.screenshotKey }).from(attempts).where(and(eq(attempts.userId, userId), eq(attempts.siteId, siteId), isNull(attempts.listingId), eq(attempts.scanId, keep)))).map((r) => r.key))
+    const oldResults = (await db.select({ id: results.id, key: results.screenshotKey }).from(results).where(and(eq(results.userId, userId), eq(results.siteId, siteId), isNotNull(results.screenshotKey)))).filter((r) => !kept.has(r.key))
+    const old = and(eq(attempts.userId, userId), eq(attempts.siteId, siteId), isNull(attempts.listingId), ne(attempts.scanId, keep))
+    const oldAttempts = await db.select({ scanId: attempts.scanId, key: attempts.screenshotKey }).from(attempts).where(and(old, isNotNull(attempts.screenshotKey)))
+    for (const key of new Set([...oldResults, ...oldAttempts].map((r) => r.key!))) await files.delete?.(key)
+    // The whole folder of an earlier scan: also a picture whose row was never written because the process died.
+    for (const scanId of new Set(oldAttempts.map((r) => r.scanId))) if (SAFE_ID.test(scanId)) await files.deletePrefix?.(`screenshots/${userId}/ps/results/${siteId}/${scanId}/`)
+    if (oldResults.length) await db.update(results).set({ screenshotKey: null }).where(inArray(results.id, oldResults.map((r) => r.id)))
+    await db.update(attempts).set({ screenshotKey: null, page: sql`case when ${attempts.outcome} = 'found' then null else ${attempts.page} end` }).where(and(old, or(isNotNull(attempts.screenshotKey), and(eq(attempts.outcome, 'found'), isNotNull(attempts.page)))))
+  }
+
+  /**
+   * "Not me": the record of the site's searches keeps nothing that can be about that person. The line and the title from
+   * pages that listed people go; so does the picture of a search that ended on the listing's own page, and every look at it.
+   */
+  async function forgetInSearches(userId: string, l: { id: string; siteId: string; listingUrl: string }) {
+    const t = peopleSearchAttempts
+    await db.delete(t).where(and(eq(t.userId, userId), eq(t.listingId, l.id)))
+    const mine = and(eq(t.userId, userId), eq(t.siteId, l.siteId), eq(t.outcome, 'found'), isNotNull(t.page))
+    for (const row of await db.select().from(t).where(mine)) {
+      if (!row.screenshotKey || normalizeListingUrl(toAttempt(row, cipher).finalUrl ?? '') !== normalizeListingUrl(l.listingUrl)) continue
+      await files.delete?.(row.screenshotKey)
+      await db.update(t).set({ screenshotKey: null }).where(eq(t.id, row.id))
+      await db.update(peopleSearchResults).set({ screenshotKey: null }).where(and(eq(peopleSearchResults.userId, userId), eq(peopleSearchResults.screenshotKey, row.screenshotKey)))
+    }
+    await db.update(t).set({ page: null }).where(mine)
+  }
 
   async function getModeOverride(userId: string) {
     const [row] = await db.select({ mode: peopleSearchProfiles.mode }).from(peopleSearchProfiles).where(eq(peopleSearchProfiles.userId, userId))
@@ -551,16 +653,53 @@ export function createPeopleSearchStore(
         .where(and(eq(peopleSearchScans.userId, userId), eq(peopleSearchScans.trigger, 'retry'), sql`${peopleSearchScans.startedAt} >= ${since}`))
       return row?.n ?? 0
     },
+    async addSearchAttempt(userId, a) {
+      await alive(userId)
+      const aid = id('psa')
+      const safe = SAFE_ID.test(userId) && SAFE_ID.test(a.scanId) && /^[a-z0-9-]+$/.test(a.siteId)
+      // A look at a listing's own page is kept in the listing's folder, and goes with it.
+      const screenshotKey = await shot(userId, a.listingId && SAFE_ID.test(a.listingId) ? `${a.listingId}/checks/${aid}` : safe ? `results/${a.siteId}/${a.scanId}/${aid}` : aid, a.screenshot)
+      const { answer, pageTitle, ...proof } = a.proof
+      const page: AttemptPage = { answer, pageTitle }
+      if (proof.finalUrl && a.listed?.some((url) => normalizeListingUrl(url) === normalizeListingUrl(proof.finalUrl!))) {
+        page.finalUrl = proof.finalUrl
+        proof.finalUrl = `${new URL(proof.finalUrl).origin}/`
+      }
+      const screenshotSha256 = a.screenshot ? createHash('sha256').update(Buffer.from(a.screenshot, 'base64')).digest('hex') : null
+      const details: AttemptDetails = { ...proof, label: a.label, notes: a.notes, ...(a.why ? { why: a.why } : {}), screenshotSha256 }
+      await db.insert(peopleSearchAttempts).values({ id: aid, userId, scanId: a.scanId, siteId: a.siteId, listingId: a.listingId ?? null, outcome: a.outcome, reason: a.reason || null, details: encJson(details), page: answer === null && pageTitle === null && !page.finalUrl ? null : encJson(page), screenshotKey, at: now() })
+      return aid
+    },
+    async latestAttempts(userId) {
+      const [t, r] = [peopleSearchAttempts, peopleSearchResults]
+      const [newest, decided] = await Promise.all([
+        db.selectDistinctOn([t.siteId], { siteId: t.siteId, scanId: t.scanId }).from(t).where(and(eq(t.userId, userId), isNull(t.listingId))).orderBy(t.siteId, desc(t.seq)),
+        db.selectDistinctOn([r.siteId], { siteId: r.siteId, scanId: r.scanId }).from(r).where(eq(r.userId, userId)).orderBy(r.siteId, desc(r.at)),
+      ])
+      const wanted = new Set([...newest, ...decided].map((x) => `${x.siteId}|${x.scanId}`))
+      if (!newest.length) return []
+      const rows = await db.select().from(t).where(and(eq(t.userId, userId), isNull(t.listingId), inArray(t.scanId, [...new Set([...newest, ...decided].map((x) => x.scanId))]))).orderBy(asc(t.seq))
+      return rows.filter((x) => wanted.has(`${x.siteId}|${x.scanId}`)).map((x) => toAttempt(x, cipher))
+    },
+    async latestPageChecks(userId) {
+      const t = peopleSearchAttempts
+      const rows = await db.selectDistinctOn([t.listingId]).from(t).where(and(eq(t.userId, userId), isNotNull(t.listingId))).orderBy(t.listingId, desc(t.seq))
+      return rows.map((x) => toAttempt(x, cipher))
+    },
+    async getAttempt(userId, aid) {
+      const [row] = await db.select().from(peopleSearchAttempts).where(and(eq(peopleSearchAttempts.userId, userId), eq(peopleSearchAttempts.id, aid)))
+      return row ? toAttempt(row, cipher) : null
+    },
     async addSiteResult(userId, scanId, siteId, r) {
       await alive(userId)
       const rid = id('psr')
-      // A results page shows every namesake, so only the newest one per site is kept: the folder is emptied first.
-      const safe = /^[A-Za-z0-9_-]+$/.test(userId) && /^[a-z0-9-]+$/.test(siteId)
-      if (safe && r.screenshot) {
-        await files.deletePrefix?.(`screenshots/${userId}/ps/results/${siteId}/`)
-        await db.update(peopleSearchResults).set({ screenshotKey: null }).where(and(eq(peopleSearchResults.userId, userId), eq(peopleSearchResults.siteId, siteId)))
-      }
-      const screenshotKey = await shot(userId, safe ? `results/${siteId}/${rid}` : rid, r.screenshot)
+      const safe = SAFE_ID.test(userId) && /^[a-z0-9-]+$/.test(siteId)
+      // The deciding search has its picture already: the result names that file, it does not keep a second one.
+      const [decided] = r.attemptId ? await db.select({ key: peopleSearchAttempts.screenshotKey, details: peopleSearchAttempts.details }).from(peopleSearchAttempts).where(and(eq(peopleSearchAttempts.userId, userId), eq(peopleSearchAttempts.id, r.attemptId))) : []
+      if (safe && (r.screenshot || decided?.key)) await forgetEarlierPictures(userId, siteId, scanId)
+      const screenshotKey = decided?.key ?? (await shot(userId, safe ? `results/${siteId}/${rid}` : rid, r.screenshot))
+      // As the search keeps it: a stranger's own page is not named here either.
+      if (decided) r = { ...r, finalUrl: decJson<AttemptDetails>(decided.details).finalUrl }
       await db.insert(peopleSearchResults).values({ id: rid, userId, scanId, siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.encrypt(r.notes), finalUrl: enc(r.finalUrl), queries: r.queries?.length ? encJson(r.queries) : null, screenshotKey, reason: r.reason || null, steps: r.steps ?? null, costUsd: r.costUsd ?? null, at: now() })
       return rid
     },
@@ -570,13 +709,13 @@ export function createPeopleSearchStore(
         .from(peopleSearchResults)
         .where(eq(peopleSearchResults.userId, userId))
         .orderBy(peopleSearchResults.siteId, desc(peopleSearchResults.at))
-      return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), queries: r.queries ? decJson<SiteQuery[]>(r.queries) : [], screenshotKey: r.screenshotKey, at: r.at }))
+      return rows.map((r) => ({ id: r.id, scanId: r.scanId, siteId: r.siteId, outcome: r.outcome, candidates: r.candidates, notes: cipher.decrypt(r.notes), finalUrl: dec(r.finalUrl), reason: r.reason, queries: r.queries ? decJson<SiteQuery[]>(r.queries) : [], screenshotKey: r.screenshotKey, at: r.at }))
     },
     async lastSearchedAt(userId, notSearched, since = 0) {
       const rows = await db
         .select({ siteId: peopleSearchResults.siteId, at: sql<string>`max(${peopleSearchResults.at})` })
         .from(peopleSearchResults)
-        .where(and(eq(peopleSearchResults.userId, userId), gte(peopleSearchResults.at, since), or(isNull(peopleSearchResults.reason), notInArray(peopleSearchResults.reason, OUTAGES)), notInArray(peopleSearchResults.outcome, [...notSearched])))
+        .where(and(eq(peopleSearchResults.userId, userId), gte(peopleSearchResults.at, since), or(isNull(peopleSearchResults.reason), notInArray(peopleSearchResults.reason, [...OUTAGES])), notInArray(peopleSearchResults.outcome, [...notSearched])))
         .groupBy(peopleSearchResults.siteId)
       return new Map(rows.map((r) => [r.siteId, Number(r.at)]))
     },
@@ -628,6 +767,7 @@ export function createPeopleSearchStore(
         .set({ details: encJson(kept), screenshotKey: null, updatedAt: now() })
         .where(and(eq(peopleSearchListings.userId, userId), eq(peopleSearchListings.id, lid)))
       if (l.taskId) await scrubListingQuestion(userId, l.taskId)
+      await forgetInSearches(userId, l)
       if (/^[A-Za-z0-9_-]+$/.test(userId) && /^[A-Za-z0-9_-]+$/.test(lid)) await files.deletePrefix?.(`screenshots/${userId}/ps/${lid}/`)
     },
     async expireUnanswered(before) {
@@ -729,10 +869,11 @@ export function createPeopleSearchStore(
     },
 
     async deletePeopleSearch(tx, userId) {
-      const n = async (table: typeof peopleSearchScans | typeof peopleSearchResults | typeof peopleSearchListings | typeof peopleSearchOptOuts) =>
+      const n = async (table: typeof peopleSearchScans | typeof peopleSearchAttempts | typeof peopleSearchResults | typeof peopleSearchListings | typeof peopleSearchOptOuts) =>
         (await tx.delete(table).where(eq(table.userId, userId)).returning({ k: table.id })).length
       return {
         peopleSearchScans: await n(peopleSearchScans),
+        peopleSearchAttempts: await n(peopleSearchAttempts),
         peopleSearchResults: await n(peopleSearchResults),
         peopleSearchListings: await n(peopleSearchListings),
         peopleSearchOptOuts: await n(peopleSearchOptOuts),

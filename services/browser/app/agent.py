@@ -16,11 +16,12 @@ from .config import OPENROUTER_BASE_URL, Settings, provider_preferences, redact
 from browser_use import Agent, BrowserSession
 from browser_use.llm.openai.chat import ChatOpenAI
 
+from .answer import PageAnswer, found_line, look, name_sent, quote, read_answer, searched_place
 from .domains import allowed_domains, host_allowed, on_domains, resolves_privately, search_allowed_domains
 from .evidence import clean, confirmation_sentence, link_expired, page_text, quote_in_values, quote_on_page, reads_as_confirmation, reads_as_failure
 from .guard import challenge_cleared, challenge_present, GuardedTools, JobBudget
 from .meter import Meter, MeteredOpenRouter, meter_of
-from .models import ID_DEMANDS, JobKind, ListingPage, FillRequest, FillResult, FormOutcome, Missing, SearchCandidate, SearchOutcome, SearchRequest, SearchResult
+from .models import ID_DEMANDS, JobKind, ListingPage, FillRequest, FillResult, FormOutcome, Missing, SearchCandidate, SearchOutcome, SearchProof, SearchRequest, SearchResult, Why
 from .prefill import evaluate, prefill_search_form
 from .prompt import FormReport, build_task, system_extension
 from .providers import BrowserProvider, make_provider
@@ -33,6 +34,8 @@ log = logging.getLogger('sepia.browser.agent')
 # Seconds kept back from the job's budget for the screenshot and teardown.
 _EVIDENCE_RESERVE = 15
 _NOTES_MAX = 600
+# What the name can be typed into on a search form.
+_NAME_FIELDS = {'firstName', 'lastName', 'fullName'}
 
 # Clicking a file input (or its label, or input.click() from script) never opens a file chooser.
 _NO_FILE_CHOOSER_JS = r"""
@@ -517,23 +520,41 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	"""Search one people-search site. Never raises. Never submits anything but the site's search; never types anything
 	but the search inputs; never leaves the site's domains; never visits opt-out, account or payment pages."""
 	started = time.monotonic()
+	started_at = int(time.time() * 1000)
 	model = req.model or settings.model
 	own_mode = settings.provider == 'own'
 
 	meter = Meter()
+	typed: set[str] = set()  # fields of the site's search that were filled in: the place is only claimed when it was asked
+	said = PageAnswer()
 
-	def result(outcome: SearchOutcome, notes: str, *, candidates: list[SearchCandidate] | None = None, final_url: str | None = None, shot: str | None = None, steps: int = 0, reason: str = '') -> SearchResult:
+	def result(outcome: SearchOutcome, notes: str, *, candidates: list[SearchCandidate] | None = None, final_url: str | None = None, shot: str | None = None, steps: int = 0, reason: str = '', why: Why | None = None) -> SearchResult:
+		reached = bool(final_url and final_url.startswith('http'))
 		return SearchResult(
 			outcome=outcome, candidates=candidates or [], finalUrl=final_url, screenshot=shot, notes=notes[:_NOTES_MAX], steps=steps, model=model,
-			seconds=round(time.monotonic() - started, 1), reason=reason, costUsd=meter.cost_usd, promptTokens=meter.prompt_tokens, completionTokens=meter.completion_tokens,
+			seconds=round(time.monotonic() - started, 1), reason=reason, costUsd=meter.cost_usd, promptTokens=meter.prompt_tokens, completionTokens=meter.completion_tokens, why=why,
+			proof=SearchProof(
+				startUrl=req.url,
+				finalUrl=final_url if reached else None,
+				pageTitle=quote(said.title),
+				searchedName=req.inputs.search_name(),
+				# A name in the address counts only once a page came back.
+				nameSent=bool(typed & _NAME_FIELDS) or (reached and name_sent(req, typed)),
+				searchedPlace=str(searched_place(req, typed)) or None,
+				startedAt=started_at,
+				finishedAt=int(time.time() * 1000),
+				answer=quote(said.text),
+				httpStatus=said.status or None,
+				browser=settings.provider,
+			),
 		)
 
 	if not on_domains(req.url, req.domains):
-		return result('failed', 'The search URL is not on the site\'s domains.')
+		return result('failed', 'The search URL is not on the site\'s domains.', why='not_opened')
 	if forbidden_for_search(req.url):
-		return result('failed', 'The search URL is an opt-out, account or payment page.')
+		return result('failed', 'The search URL is an opt-out, account or payment page.', why='not_opened')
 	if settings.block_private and await asyncio.to_thread(resolves_privately, req.url):
-		return result('failed', 'The address is not on the public internet.')
+		return result('failed', 'The address is not on the public internet.', why='not_opened')
 	# Code reads the page first, so a missing model only means that there is no second step to fall back on.
 	problem = settings.model_problem(model) if llm is None and req.useAi else None
 	use_ai = req.useAi and problem is None
@@ -554,7 +575,7 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 	error: str | None = None
 	final_url: str | None = None
 	shot: str | None = None
-	captcha_on_page = False
+	page_open = False
 	read: list[CandidateReport] = []  # listings code read off the results page; the agent is then not needed
 	opened = False
 	deadline = started + req.timeoutSeconds - _EVIDENCE_RESERVE
@@ -568,10 +589,14 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			opened = True
 			# Fill the site's own search form in code when we clearly can; the agent then starts on the results page.
 			initial_actions = [{'navigate': {'url': req.url, 'new_tab': False}}]
-			if await _prepare_search_page(session, req):
+			page_open = await _prepare_search_page(session, req, typed)
+			if page_open:
 				initial_actions = []
 				read = await read_results(session, req)
-			if not read and use_ai:
+				if not read:
+					said = await read_answer(session, req, searched_place(req, typed), name_sent(req, typed))
+			# A page that plainly says "no results" for this name needs no model to say it again.
+			if not read and use_ai and said.kind != 'none':
 				agent = Agent(
 					task=build_search_task(req, settings.captcha_attempts, own_mode),
 					llm=llm,
@@ -606,7 +631,10 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 			else:
 				log.exception('search job failed')
 
-		final_url, shot, captcha_on_page = await _evidence(session)
+		if session is not None and opened and agent is not None:
+			typed |= tools.typed_keys | set(tools.filled)
+			said = await read_answer(session, req, searched_place(req, typed), name_sent(req, typed))
+		final_url, shot, _ = await _evidence(session)
 
 		report: SearchReport | None = SearchReport(outcome='found', candidates=read, notes='Read from the results page.') if read else None
 		if agent is not None:
@@ -618,6 +646,8 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		steps = agent.history.number_of_steps() if agent is not None else 0
 		kept = clean_candidates(report.candidates, final_url or req.url, req.domains, req.maxCandidates) if report else []
 
+		if kept and session is not None:
+			said = await _what_found_it(session, kept[0].name)
 		# Code, not the model, opens each listing and takes its screenshot.
 		candidates: list[SearchCandidate] = []
 		for c in kept:
@@ -629,17 +659,36 @@ async def _search_once(req: SearchRequest, settings: Settings, llm: Any | None =
 		await _close_provider(provider)
 		shutil.rmtree(workdir, ignore_errors=True)
 
-	if not read and not use_ai and error is None and not captcha_on_page:
-		notes = 'Plain code found nothing it could read on this page.'
+	if not read and not use_ai and error is None and said.kind is None:
+		notes = 'Plain code found nothing it could read on this page.' if page_open else 'The page could not be opened.'
 		# A missing setting is ours to fix: the caller keeps it off the site's record and does not try again.
-		return result('failed', f'{notes} No model could be asked: {problem}' if problem else notes, final_url=final_url, shot=shot, reason='no_model_key' if problem else '')
-	outcome, notes = decide_search_outcome(report, len(candidates), captcha_on_page=captcha_on_page, timed_out=timed_out, error=error, refused=tools.blocked_inputs + tools.blocked_urls)
+		return result('failed', f'{notes} No model could be asked: {problem}' if problem else notes, final_url=final_url, shot=shot, reason='no_model_key' if problem else '', why='not_opened' if not page_open else 'no_model' if problem else said.why or 'no_answer')
+	outcome, notes = decide_search_outcome(report, len(candidates), page=said.kind, timed_out=timed_out, error=error, refused=tools.blocked_inputs + tools.blocked_urls)
 	# Ours, not the site's: the browser never started, or the model never answered. The caller keeps it off the site's record.
 	ours = 'browser_error' if not opened else 'model_error' if meter.provider_down and report is None else ''
-	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps, reason=ours)
+	why: Why | None = None
+	if outcome not in ('found', 'none'):
+		if said.kind == outcome:
+			why = said.why
+		elif outcome == 'blocked' and report is not None and report.candidates:
+			why = 'no_link'
+		elif outcome == 'failed':
+			opened_page = bool(final_url and final_url.startswith('http'))
+			why = 'broke' if error else 'not_opened' if not opened_page else 'timed_out' if timed_out else said.why or 'no_answer'
+	return result(outcome, notes, candidates=candidates, final_url=final_url, shot=shot, steps=steps, reason=ours, why=why)
 
 
-async def _prepare_search_page(session: BrowserSession, req: SearchRequest) -> bool:
+async def _what_found_it(session: BrowserSession, name: str) -> PageAnswer:
+	"""The title of the results page and the line on it that shows the first listing, for the proof. Never raises."""
+	try:
+		view = await asyncio.wait_for(look(session), timeout=10)
+		return PageAnswer(text=found_line(view, name), title=view.title, status=view.status)
+	except Exception:
+		log.warning('could not read the results page for the proof', exc_info=True)
+		return PageAnswer()
+
+
+async def _prepare_search_page(session: BrowserSession, req: SearchRequest, typed: set[str] | None = None) -> bool:
 	"""Open the search start page and try the site's own search form in code before the agent runs. True when the page
 	is already open (so the agent must not navigate to it again); False when the agent should navigate itself. Never
 	raises: a failure just leaves the agent to do it the way it always has."""
@@ -649,7 +698,7 @@ async def _prepare_search_page(session: BrowserSession, req: SearchRequest) -> b
 		log.warning('could not open the search start page', exc_info=True)
 		return False
 	try:
-		if await prefill_search_form(session, req):
+		if await prefill_search_form(session, req, typed):
 			log.info('filled the search form in code before the agent')
 	except Exception:
 		log.warning('search form prefill failed; the agent will try', exc_info=True)

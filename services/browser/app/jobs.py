@@ -126,7 +126,8 @@ class JobQueue:
 		runner = self._search_runner
 
 		def abandoned(seconds: float, _pressed: bool) -> SearchResult:
-			return SearchResult(outcome='failed', candidates=[], finalUrl=None, screenshot=None, notes=f'Job abandoned after {req.timeoutSeconds + HARD_CAP_GRACE}s.', steps=0, model=req.model or '', seconds=seconds)
+			# No proof: nobody read the page, and which browser had it last is not known here.
+			return SearchResult(outcome='failed', candidates=[], finalUrl=None, screenshot=None, notes=f'Job abandoned after {req.timeoutSeconds + HARD_CAP_GRACE}s.', steps=0, model=req.model or '', seconds=seconds, why='cut_off')
 
 		# Search URLs carry the person's name: log the host only.
 		return await self._run(lambda: runner(req), req.timeoutSeconds, urlparse(req.url).hostname or '?', abandoned)
